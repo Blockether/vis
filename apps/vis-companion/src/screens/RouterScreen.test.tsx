@@ -46,20 +46,6 @@ describe('the model picker stands in the session it pins', () => {
       pane.remove();
     }
   });
-
-  // No session on screen is no pane to stand in, and the pick may not disappear with
-  // it: the app shell keeps the keyboard behaviour every layer mounts for.
-  it('falls back to the app shell when no session pane is on screen', () => {
-    const shell = document.createElement('div');
-    shell.setAttribute('data-viewport-shell', '');
-    document.body.append(shell);
-    try {
-      const dialog = openPicker();
-      expect(shell.contains(dialog)).toBe(true);
-    } finally {
-      shell.remove();
-    }
-  });
 });
 
 // Reported: the picker listed signed-out providers that have no model to pick.

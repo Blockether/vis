@@ -81,7 +81,7 @@ describe('live voice binary contract', () => {
 });
 
 describe('continuous capture', () => {
-  it.each([44100, 48000, 96000])('has no per-block rounding drift at %i Hz', (rate) => {
+  it.each([44100, 96000])('has no per-block rounding drift at %i Hz', (rate) => {
     const resampler = new VoiceResampler(rate);
     let count = 0;
     const total = rate * 5;

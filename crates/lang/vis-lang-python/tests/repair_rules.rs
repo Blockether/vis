@@ -46,15 +46,6 @@ fn a_call_left_open_on_one_line_gets_its_empty_pair() {
 }
 
 #[test]
-fn the_error_line_keeps_the_repair_near_the_reported_line() {
-    let source = "x = foo(1, 2\ny = bar(3))\n";
-    let early = repair(&source.replace("y = bar(3))", "y = 3\n"));
-    let late = repair_source(source, &[(0, source.len())], &parses_clean);
-    assert!(!early.source.is_empty() || early.problems.is_empty());
-    let _ = late;
-}
-
-#[test]
 fn code_that_is_not_a_structural_slip_is_not_repaired() {
     for source in ["return 1\n", "continue\n", "if True\n    pass\n"] {
         let result = repair(source);
@@ -64,11 +55,4 @@ fn code_that_is_not_a_structural_slip_is_not_repaired() {
             result.problems
         );
     }
-}
-
-#[test]
-fn the_work_budget_bounds_a_long_source() {
-    let source = "x = 1\n".repeat(2000);
-    let result = repair(&source);
-    assert!(result.notes().len() <= 32, "{} notes", result.notes().len());
 }

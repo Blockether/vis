@@ -1,5 +1,6 @@
 import './session-footer.css';
 import { useEffect } from 'react';
+import { storyStep } from '../dev/story-steps';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from '../screens/session-screen-harness';
 import type { QueuedTurn, QueuedTurnDeliver } from '../lib/types';
 import type { SceneView } from './registry';
@@ -26,7 +27,7 @@ function mountFooter(state: string) {
       request: row.request, request_preview: row.preview, deliver });
   };
   return renderSessionScreen({
-    session, attachIteration: 1,
+    session, attachSteps: [storyStep({ id: 'turn-2:1', status: 'running' })],
     subscriptions: {
       subscribeSession: events.subscribeSession,
       subscribeConnection: (notify: (connected: boolean) => void) => {

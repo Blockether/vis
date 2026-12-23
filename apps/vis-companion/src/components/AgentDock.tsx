@@ -1,5 +1,5 @@
 import { type ReactNode, useContext, useId, useState } from 'react';
-import { blockBusyDetail, providerWaitDetail, type BlockBusy, type ProviderWait } from '../lib/running-turn';
+import { blockBusyDetail, providerWaitDetail, type BlockBusy, type ProviderWait } from '../lib/turn-progress';
 import { TimeLabel } from './ui/time-label';
 import { useClock } from '../lib/clock';
 import { useCommands } from '../lib/command-registry';
@@ -20,7 +20,7 @@ export function TeamPhase({ phase, startedAt, wait, busy }: {
   const now = useClock(startedAt !== undefined || !!wait || !!busy);
   const detail = wait ? providerWaitDetail(wait, now) : busy ? blockBusyDetail(busy, now) : null;
   return (
-    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong px-(--layout-md) face-app type-turn-meta emphasis-regular slant-aside text-code-duration">
+    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong px-(--layout-gutter) face-app type-turn-meta emphasis-regular slant-aside text-code-duration">
       <div className="flex footer-row-height items-center gap-(--layout-gap)" aria-hidden="true">
         <LoadingIcon className="size-3.5 shrink-0 text-white" />
         <span className="truncate">{phase}...</span>
@@ -84,7 +84,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, renderPh
   const dock = (
     <section
       aria-label="Subagents of this turn"
-      className={mix ? "w-full border border-edge-strong px-(--layout-md) face-app type-team text-white" : "mb-(--layout-compact) border border-edge-strong bg-panel face-app type-team text-white"}
+      className={mix ? "w-full border border-edge-strong face-app type-team text-white" : "mb-(--layout-compact) border border-edge-strong bg-panel face-app type-team text-white"}
       data-agent-dock
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}

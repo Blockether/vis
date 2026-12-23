@@ -54,6 +54,11 @@ fn package_contract_table() {
                     root
                 }
                 Some("sandbox") => embed(both, "sandbox"),
+                Some("relative_path") => {
+                    let mut root = valid[both]["value"].clone();
+                    root["sandbox"] = json!({"boot_read":[value]});
+                    root
+                }
                 Some("browser") => embed(browser, "browser"),
                 Some("browser_launch" | "browser_entry") => {
                     let mut root = valid[browser]["value"].clone();

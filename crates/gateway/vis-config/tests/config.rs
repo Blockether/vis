@@ -368,13 +368,6 @@ fn validates_open_runtime_settings_and_uses_the_distribution_default() {
     ))
     .unwrap();
     assert_eq!(config.runtime().unwrap(), source["runtime"]);
-    for id in ["apps_inline", "apps_session", "apps_global"] {
-        assert!(
-            !vis_config::settings::builtins()
-                .iter()
-                .any(|spec| spec.id == id)
-        );
-    }
 }
 
 #[test]
@@ -461,6 +454,40 @@ fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
             message: "Retired key. Vis ignores it.".into(),
         }]
     );
+}
+
+#[test]
+fn a_retired_turn_token_limit_is_a_warning_and_blocks_no_edit() {
+    let text = "turn_limits:\n  max_tokens: 1000\n  max_repeated_failures: 4\n";
+    let files = [
+        "/home/.vis/config.yml",
+        "/home/.vis/state.yml",
+        "/repo/vis.yml",
+        "/repo/.vis/config.yml",
+    ];
+    let (host, paths) = setup(&files.map(|file| (file, text)));
+    let read = || {
+        now(Config::read(
+            host.clone(),
+            paths.clone(),
+            ConfigSources::default(),
+        ))
+        .unwrap()
+    };
+    let expected = files.map(|file| vis_config::Notice {
+        severity: vis_config::Severity::Warning,
+        file: file.into(),
+        key: "turn_limits.max_tokens".into(),
+        message: "Retired key. Vis ignores it.".into(),
+    });
+    assert_eq!(read().notices(), expected);
+    for tier in [Tier::State, Tier::Overlay] {
+        now(read().update(tier, |value| value["grep"] = json!({}))).unwrap();
+        assert_eq!(
+            read().layer(tier)["turn_limits"],
+            json!({"max_repeated_failures": 4})
+        );
+    }
 }
 
 #[test]

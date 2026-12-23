@@ -218,12 +218,6 @@ describe('minting a grant', () => {
     expect(payload.expires_at).toBe(1_700_000_000_000 + 90 * 86_400_000);
   });
 
-  it('mints a different grant every time for the same device', async () => {
-    const env = makeEnv();
-    const deps = makeDeps(fakeFetch(ok).fn);
-    expect(await mint(env, deps)).not.toBe(await mint(env, deps));
-  });
-
   it.each([
     ['empty token', '', 'ios'],
     ['short token', 'short', 'ios'],

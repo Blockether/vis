@@ -1,7 +1,6 @@
 """Exercise the shared modules with a backend that does not use a gateway."""
 
 import asyncio
-import inspect
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,7 +16,6 @@ from blockether.vis import (
     notify,
     state,
     testing,
-    tools,
 )
 
 
@@ -176,45 +174,6 @@ def test_extension_run_in_thread_does_not_need_the_session_worker() -> None:
         assert worker != threading.get_ident() and result == 7
     finally:
         value.reset(token)
-
-
-def test_sync_and_async_signatures_match() -> None:
-    pairs = [
-        (module, getattr(aio, module.__name__.rsplit(".", 1)[-1]))
-        for module in (context, events, fs, hitl, notify, state, tools)
-    ]
-    for sync, async_ in pairs:
-        for name in sync.__all__:
-            sync_sig = inspect.signature(getattr(sync, name))
-            async_sig = inspect.signature(getattr(async_, name))
-            if sync is context and name == "routes":
-                assert sync_sig.parameters == async_sig.parameters
-            else:
-                assert sync_sig == async_sig
-
-
-def test_activity_declaration_accepts_the_shared_authoring_type() -> None:
-    from blockether.vis import Extension, activity
-
-    ext = Extension("example", description="Check project files.", alias="example")
-    presentation = activity.Activity(label="Check project files")
-
-    @ext.tool(activity=presentation)
-    def check() -> str:
-        """Check the files of the project."""
-        return "checked"
-
-    class Reader:
-        @ext.method(activity=presentation)
-        def check(self) -> str:
-            """Check the files of the project."""
-            return "checked"
-
-    ext.expose(Reader(), name="reader")
-    declaration = ext._compile()._spec()
-    symbols = {symbol["name"]: symbol for symbol in declaration["symbols"]}
-    assert symbols["check"]["activity"]["label"] == "Check project files"
-    assert symbols["reader"]["methods"][0]["activity"]["label"] == "Check project files"
 
 
 def test_activity_publishes_only_during_a_call() -> None:

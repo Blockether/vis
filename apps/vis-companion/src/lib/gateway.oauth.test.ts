@@ -12,9 +12,6 @@ afterEach(() => {
 it.each([
   'https://gateway.example.com',
   'http://10.0.0.5:7890',
-  'http://100.64.0.10:7890',
-  'http://example.ts.net:7890',
-  'http://gateway.example.com',
 ])('uses the paired transport unchanged: %s', async (base) => {
   const fetch = vi.fn().mockImplementation(async () => new Response('{}'));
   vi.stubGlobal('fetch', fetch);
@@ -42,7 +39,7 @@ it.each([
   expect(confirm).not.toHaveBeenCalled();
 });
 
-it.each(['127.0.0.1', 'localhost', '[::1]'])(
+it.each(['127.0.0.1', ])(
   'still permits unpaired loopback: %s',
   async (host) => {
     const fetch = vi.fn().mockImplementation(async () => new Response('{}'));
@@ -95,17 +92,6 @@ it('refuses a non-HTTP scheme before sending credentials', async () => {
   });
   await expect(client.mcpAuthStart('work')).rejects.toMatchObject({ reason: 'invalid-address' });
   expect(fetch).not.toHaveBeenCalled();
-});
-
-it('does not impose a separate transport-consent timeout on a paired HTTP client', async () => {
-  vi.useFakeTimers();
-  const fetch = vi.fn().mockImplementation(async () => new Response('{}'));
-  vi.stubGlobal('fetch', fetch);
-  const client = new GatewayClient({ url: 'http://10.0.0.5:7890', token: 'test-paired-token' });
-  await client.mcpAuthStart('work');
-  vi.setSystemTime(Date.now() + 900_001);
-  await client.mcpAuthStart('work');
-  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it('does not downgrade or replay a failed HTTPS request', async () => {

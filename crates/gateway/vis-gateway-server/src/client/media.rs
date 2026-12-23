@@ -337,7 +337,12 @@ mod tests {
     use super::model_path;
 
     #[test]
-    fn selecting_a_voice_does_not_accept_its_license() {
+    fn only_the_accept_flag_accepts_the_terms() {
+        assert_eq!(
+            model_path("speech", "zonos3-local", None, false),
+            "/v1/speech/model?engine=zonos3-local"
+        );
+        // A voice name must not add the flag.
         assert_eq!(
             model_path(
                 "speech",
@@ -346,14 +351,6 @@ mod tests {
                 false
             ),
             "/v1/speech/model?engine=zonos3-local&voice_id=ryan%26is_license_accepted%3Dtrue"
-        );
-    }
-
-    #[test]
-    fn only_the_accept_flag_accepts_the_terms() {
-        assert_eq!(
-            model_path("speech", "zonos3-local", None, false),
-            "/v1/speech/model?engine=zonos3-local"
         );
         assert_eq!(
             model_path("speech", "zonos3-local", None, true),

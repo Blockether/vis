@@ -1,25 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { mergeStoredPrefix } from '../../lib/running-turn';
-import type { Session, SessionAttached, TranscriptTurn } from '../../lib/types';
+import { useCallback, useLayoutEffect } from 'react';
+import type { Session, TranscriptTurn } from '../../lib/types';
 import type { SessionParts } from './model';
-import { OPENING_RAMP_MAX_MS } from './reading';
-import {
-  isSettledRow, proveTranscriptSteps, recoverHeldTurns, rowId, settledTurnRow, stoppedTurnRow,
-  withStoppedWork,
-} from './turn-data';
+import { isSettledRow, rowId, settledTurnRow } from './turn-data';
 
 export function useTranscriptHistory({
   route: { client, subscriptions, sid },
   conversation: { setTurns, turns, setTurnsFresh },
   sessionNotices: { setError },
-  turnState: {
-    setLoading, setRunning, runningTurn, setRunningTurn, setCancelledTurnSnapshots, settlingTurn,
-    setSettlingTurn, settlingTurnRef, turnsRef,
-  },
+  turnState: { setLoading, setRunning, runningTurn, setRunningTurn, turnsRef },
   transcriptWindow: { setHandedOverRowId, widenWindowForHandover },
   historyOffset: { setEarlierRemaining },
   followState: { transcriptRef },
-  runningTurnState: { runningTurnRef, endedTurnIdsRef },
+  runningTurnState: { runningTurnRef },
   submissionState: { setHidePendingPrompt },
   readingPlace: { initialScrollPendingRef },
   transcriptFollow: { followThroughHandover },
@@ -39,22 +31,18 @@ export function useTranscriptHistory({
     if (!column?.style.minHeight) return;
     void column.offsetHeight;
     column.style.minHeight = '';
-  }, [runningTurn, settlingTurn, turns, transcriptRef]);
+  }, [runningTurn, turns, transcriptRef]);
 
   const handOverSettledRow = useCallback(
     (row: TranscriptTurn) => {
       const streamed = runningTurnRef.current;
       const tid = rowId(row);
       if (!streamed || streamed.id !== tid) return;
-      if (stoppedTurnRow(row)) {
-        setCancelledTurnSnapshots((current) => withStoppedWork(current, streamed));
-      }
       holdTranscriptHeight();
-      endedTurnIdsRef.current.add(tid);
       runningTurnRef.current = null;
       client.rememberRunningTurn(sid, null);
       setRunning(false);
-      // The durable row inherits the streamed trace in the same render.
+      // The row inherits the streamed trace in the same render.
       setHandedOverRowId(tid);
       widenWindowForHandover();
       setRunningTurn(null);
@@ -62,23 +50,9 @@ export function useTranscriptHistory({
     },
     [
   client, sid, holdTranscriptHeight, widenWindowForHandover, followThroughHandover,
-  runningTurnRef, setCancelledTurnSnapshots, endedTurnIdsRef, setRunning, setHandedOverRowId,
-  setRunningTurn,
+  runningTurnRef, setRunning, setHandedOverRowId, setRunningTurn,
 ],
   );
-
-  const handOverRetainedRow = useCallback((row: TranscriptTurn) => {
-    const held = settlingTurnRef.current;
-    if (!held || held.id !== row.turn_id) return;
-    if (stoppedTurnRow(row)) setCancelledTurnSnapshots((current) => withStoppedWork(current, held));
-    holdTranscriptHeight();
-    setHandedOverRowId(row.turn_id);
-    settlingTurnRef.current = null;
-    setSettlingTurn(null);
-  }, [
-    holdTranscriptHeight, settlingTurnRef, setCancelledTurnSnapshots, setHandedOverRowId,
-    setSettlingTurn,
-  ]);
 
   const proveHistory = useCallback((rows: readonly TranscriptTurn[] | null) => {
     const recovery = subscriptions.recovery(sid);
@@ -92,16 +66,8 @@ export function useTranscriptHistory({
         setHidePendingPrompt(true);
       }
       recovery.proveStoredTurn(tid);
-      proveTranscriptSteps(recovery, tid, row);
     }
   }, [sid, subscriptions, runningTurnRef, setHidePendingPrompt]);
-  const recoverTraces = useCallback((rows: readonly TranscriptTurn[], signal: AbortSignal, snapshot?: SessionAttached, allowParked = false) =>
-    recoverHeldTurns(client, sid, subscriptions.recovery(sid), rows, signal, (tid, patch) => {
-      setTurns((current) => current.some((row) => rowId(row) === tid)
-        ? current.map((row) => rowId(row) === tid ? { ...row, ...patch } : row)
-        : current);
-    }, snapshot, allowParked), [client, sid, subscriptions, setTurns]);
-
   // Pass the session's meta `row` and the transcript is re-read ONLY when that
   // row says a turn was persisted since the copy already on screen — a long
   // session's transcript is tens of megabytes, so a blind re-read is the most
@@ -125,8 +91,6 @@ export function useTranscriptHistory({
         proveHistory(next);
         const finished = settledTurnRow(next, runningTurnRef.current?.id ?? '');
         if (finished) handOverSettledRow(finished);
-        const retained = settledTurnRow(next, settlingTurnRef.current?.id ?? '');
-        if (retained) handOverRetainedRow(retained);
         if (!next || next === turnsRef.current) {
           setTurnsFresh(true);
           // Unchanged: keep the painted turns, their object identities, and the
@@ -164,64 +128,10 @@ export function useTranscriptHistory({
       }
     },
     [
-  client, sid, handOverSettledRow, handOverRetainedRow, proveHistory, runningTurnRef,
-  settlingTurnRef, turnsRef, setTurnsFresh, initialScrollPendingRef, setLoading, setTurns,
+  client, sid, handOverSettledRow, proveHistory, runningTurnRef, turnsRef, setTurnsFresh, initialScrollPendingRef, setLoading, setTurns,
   setEarlierRemaining, setError,
 ],
   );
 
-  return {
-    holdTranscriptHeight, handOverSettledRow, handOverRetainedRow, proveHistory, recoverTraces,
-    loadTranscript,
-  };
-}
-
-export function useOpeningPrefix({
-  route: { client, subscriptions, sid },
-  runningTurnState: { runningTurnRef, updateRunningTurn },
-}: Pick<SessionParts, 'route' | 'runningTurnState'>) {
-  const [prefixRead, setPrefixRead] = useState<{
-    sid: string; tid: string; before: number; replace: ReadonlySet<number>;
-  } | null>(null);
-  const pendingPrefix = useRef<typeof prefixRead>(null);
-  const [openingPrefix, setOpeningPrefix] = useState<typeof prefixRead>(null);
-  useEffect(() => {
-    if (!prefixRead || prefixRead.sid !== sid) return;
-    const held = runningTurnRef.current;
-    const { tid, before, replace } = prefixRead;
-    if (held?.id !== tid) return;
-    const complete = new Set(held.iterations.flatMap((step) => {
-      const position = step.position ?? 0;
-      return !step.partial && position > 0 && position < before ? [position] : [];
-    }));
-    const reveal = () => setOpeningPrefix((held) => held === prefixRead ? null : held);
-    if (complete.size === before - 1 && [...replace].every((position) => complete.has(position))) {
-      reveal();
-      return;
-    }
-    const controller = new AbortController();
-    pendingPrefix.current = prefixRead;
-    const timer = window.setTimeout(reveal, OPENING_RAMP_MAX_MS);
-    void client.turnTrace(sid, tid, controller.signal, undefined, true).then((rows) => {
-      if (controller.signal.aborted || runningTurnRef.current?.id !== tid) return;
-      updateRunningTurn((turn) => turn?.id === tid ? mergeStoredPrefix(turn, rows, before, replace) : turn);
-      for (const [index, row] of rows.entries()) {
-        const position = row.position ?? index + 1;
-        if (!row.partial && position > 0 && position < before) complete.add(position);
-      }
-      subscriptions.recovery(sid)?.proveSteps(tid, complete);
-    }).catch(() => undefined).finally(() => {
-      if (controller.signal.aborted) return;
-      window.clearTimeout(timer);
-      pendingPrefix.current = null;
-      reveal();
-    });
-    return () => {
-      window.clearTimeout(timer);
-      pendingPrefix.current = null;
-      controller.abort();
-    };
-  }, [client, prefixRead, sid, subscriptions, updateRunningTurn, runningTurnRef]);
-
-  return { prefixRead, setPrefixRead, pendingPrefix, openingPrefix, setOpeningPrefix };
+  return { holdTranscriptHeight, handOverSettledRow, proveHistory, loadTranscript };
 }

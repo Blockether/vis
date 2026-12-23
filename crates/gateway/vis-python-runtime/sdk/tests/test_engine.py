@@ -32,10 +32,37 @@ from blockether.vis import (
     hitl,
     ui,
 )
+from blockether.vis.activity import ActivityProjection
+from blockether.vis.transcript import TurnTranscript
 from blockether.vis.types import Event
 from sdk_fixture import PROVIDER_EXTENSION as PROVIDER_EXTENSION
 from sdk_fixture import engine_command, real_client, write_config
 from sdk_fixture import sdk_fixture as sdk_fixture
+
+
+class ActivityFeed:
+    """Give the whole Activity receipts that each event of a stream changes."""
+
+    def __init__(self):
+        self.turns = {}
+
+    def __call__(self, event):
+        if event.type not in ("step.updated", "block.updated"):
+            return []
+        held = self.turns.setdefault(event.turn_id, TurnTranscript(event.turn_id))
+        held.apply(event)
+        position = (
+            event.data["step"]["position"]
+            if event.type == "step.updated"
+            else int(event.data["step_id"].rpartition(":")[2])
+        )
+        return [
+            ActivityProjection.from_wire(block["activity"])
+            for step in held.steps
+            if step["position"] == position
+            for block in step["blocks"]
+            if block.get("activity")
+        ]
 
 
 def activity_rows(projection):
@@ -136,17 +163,20 @@ def test_real_agent_tool_view_activity_and_cancellation(tmp_path, monkeypatch, e
             terminal_seen = False
             opened_views = {}
             closed_ids = set()
+            feed = ActivityFeed()
             with session.events(
                 cursor=turn.cursor, reconnects=0, idle_timeout=30
             ) as events:
                 for event in events:
                     seen.append(event)
+                    receipts = feed(event)
                     progress_seen |= any(
                         row.presentation
                         and row.presentation["summary"] == "Awaiting answer"
-                        for row in activity_rows(event.activity)
+                        for receipt in receipts
+                        for row in activity_rows(receipt)
                     )
-                    if event.type == "iteration.error":
+                    if event.type == "step.updated" and event.data["step"].get("error"):
                         pytest.fail(f"fixture engine error: {str(event.data)[:1200]}")
                     if event.type == "view.open":
                         opened_views[event.view.kind] = event.view.view_id
@@ -179,6 +209,7 @@ def test_real_agent_tool_view_activity_and_cancellation(tmp_path, monkeypatch, e
                         "turn.completed",
                         "turn.failed",
                         "turn.cancelled",
+                        "turn.interrupted",
                     }
                     # Cancellation can end the turn before the worker closes its input.
                     if (
@@ -208,7 +239,9 @@ def test_real_agent_tool_view_activity_and_cancellation(tmp_path, monkeypatch, e
             # omits the live picture already delivered by open/patch.
             assert set(closed_views["input"].to_wire()) == {"reason"}
             assert closed_views["live"].view is None
-            rows = [row for event in seen for row in activity_rows(event.activity)]
+            replay = ActivityFeed()
+            receipts = [receipt for event in seen for receipt in replay(event)]
+            rows = [row for receipt in receipts for row in activity_rows(receipt)]
             assert any(
                 row.presentation
                 and row.presentation["headline"] == "SDK flow"
@@ -229,7 +262,7 @@ def test_real_agent_tool_view_activity_and_cancellation(tmp_path, monkeypatch, e
             assert View.list(session=session) == []
             if mode == "complete":
                 assert any(e.type == "view.patch" for e in seen)
-                assert any(e.activity and e.activity.counts.succeeded for e in seen)
+                assert any(receipt.counts.succeeded for receipt in receipts)
                 assert any(
                     row.presentation
                     and row.presentation["summary"] == "success"
@@ -263,9 +296,10 @@ def test_real_agent_cancellation_reclaims_native_extension_wait(
         session = Session.create(root=str(work))
         turn = session.send("Cancel an extension blocked in C")
         pid = None
+        feed = ActivityFeed()
         with session.events(cursor=turn.cursor, reconnects=0) as events:
             for event in events:
-                for row in activity_rows(event.activity):
+                for row in (r for a in feed(event) for r in activity_rows(a)):
                     presentation = row.presentation
                     if presentation and presentation["headline"] == "Native wait":
                         pid = int(presentation["summary"])
@@ -274,6 +308,7 @@ def test_real_agent_cancellation_reclaims_native_extension_wait(
                     "turn.completed",
                     "turn.failed",
                     "turn.cancelled",
+                    "turn.interrupted",
                 }:
                     break
         assert pid and pid != os.getpid(), "extension did not enter its native wait"
@@ -391,8 +426,8 @@ def test_real_council_disabled(tmp_path, monkeypatch, engines):
             if message["role"] == "system"
         )
         (turn,) = json.loads(session.transcript().content)["turns"]
-        forms = [form for row in turn["iterations"] for form in row.get("forms", ())]
-        assert [(form.get("error"), form.get("stdout")) for form in forms] == [
+        blocks = [block for step in turn["steps"] for block in step["blocks"]]
+        assert [(block.get("error"), block.get("stdout")) for block in blocks] == [
             (None, "Council tools are unavailable\n")
         ]
         session.delete()
@@ -494,11 +529,14 @@ def test_real_concurrent_sessions_keep_repeated_turns_isolated(
                                 cursor=turn.cursor, reconnects=0
                             ) as events:
                                 for event in events:
-                                    assert event.type != "iteration.error", event.data
+                                    if event.type == "step.updated":
+                                        step = event.data["step"]
+                                        assert not step.get("error"), step
                                     if event.type in {
                                         "turn.completed",
                                         "turn.failed",
                                         "turn.cancelled",
+                                        "turn.interrupted",
                                     }:
                                         assert event.type == "turn.completed", (
                                             event.data
@@ -801,15 +839,17 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
             finally:
                 release.set()
             operations = {}
+            feed = ActivityFeed()
             with session.events(cursor=turn.cursor, reconnects=0) as events:
                 for event in events:
-                    for row in activity_rows(event.activity):
+                    for row in (r for a in feed(event) for r in activity_rows(a)):
                         if row.operation.startswith("council."):
                             operations[row.id] = row.operation
                     if event.type in {
                         "turn.completed",
                         "turn.failed",
                         "turn.cancelled",
+                        "turn.interrupted",
                     }:
                         break
             # User request: the UI shows the Council, so a Council call has no row.
@@ -1032,14 +1072,12 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch):
         parent = Session.create(title="Managed parent", root=str(work))
         turn = parent.send("Delegate a bounded task")
         assert turn.wait(timeout=30)["status"] == "completed"
-        trace = client.routes.get_session_turn(
-            parent.id, turn.id, query={"include": "trace"}
-        )["trace"]
+        read = client.routes.get_session_turn_steps(parent.id, turn.id)
         children = [
             line.removeprefix("Fixture child: ")
-            for row in trace["iterations"]
-            for form in row.get("forms", ())
-            for line in form.get("stdout", "").splitlines()
+            for step in read["steps"]
+            for block in step["blocks"]
+            for line in block.get("stdout", "").splitlines()
             if line.startswith("Fixture child: ")
         ]
         assert len(children) == 1
@@ -1152,7 +1190,7 @@ def test_shortcuts_omit_optional_nulls_at_the_real_gateway(
             session.delete()
 
 
-def test_attach_and_raw_events_use_protocol_25(tmp_path, monkeypatch, engines):
+def test_attach_and_raw_events_use_protocol_26(tmp_path, monkeypatch, engines):
     with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (
         client,
         work,
@@ -1164,16 +1202,16 @@ def test_attach_and_raw_events_use_protocol_25(tmp_path, monkeypatch, engines):
             handshake["min_client"],
             handshake["min_gateway"],
         ) == (
-            25,
-            25,
-            25,
+            26,
+            26,
+            26,
         )
         old = httpx.get(
             f"{client._backend._url}/v1/attach",
             headers={
                 "Authorization": "Bearer sdk-fixture-token",
-                "X-Vis-Protocol": "24",
-                "X-Vis-Min-Gateway-Protocol": "24",
+                "X-Vis-Protocol": "25",
+                "X-Vis-Min-Gateway-Protocol": "25",
             },
             timeout=30,
         )

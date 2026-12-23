@@ -216,24 +216,6 @@ fn refuses_schema_without_modifying_file() {
 }
 
 #[test]
-fn new_stores_omit_retired_iteration_columns() {
-    let store = SqliteStore::memory().unwrap();
-    store
-        .read(|db| {
-            let count: i64 = db.query_row(
-                "SELECT count(*) FROM pragma_table_info('session_turn_iteration')
-                 WHERE name IN ('llm_assistant_raw', 'council_input',
-                                'presentation_content', 'presentation_status', 'presentation_repair')",
-                [],
-                |r| r.get(0),
-            )?;
-            assert_eq!(count, 0);
-            Ok(())
-        })
-        .unwrap();
-}
-
-#[test]
 fn upgrades_old_iteration_layout_without_rewriting_rows() {
     use vis_store::{IterationReadOptions, IterationStore as _, NewIteration};
 
@@ -442,6 +424,78 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
     verify();
 }
 
+/// Upgrades that only add, drop or rename columns. A column is `table.name`.
+#[test]
+fn upgrades_that_only_change_columns() {
+    for (generation, undo, present, absent) in [
+        (
+            38,
+            "ALTER TABLE session_agent ADD COLUMN allowed_models TEXT
+               CHECK (allowed_models IS NULL OR json_valid(allowed_models));
+             ALTER TABLE session_agent ADD COLUMN fallback_model TEXT
+               CHECK (fallback_model IS NULL OR json_valid(fallback_model));",
+            &[][..],
+            &[
+                "session_agent.allowed_models",
+                "session_agent.fallback_model",
+            ][..],
+        ),
+        (
+            43,
+            "ALTER TABLE session_soul DROP COLUMN llm_pref_at;
+             ALTER TABLE session_turn_state DROP COLUMN llm_root_account;",
+            &[
+                "session_soul.llm_pref_at",
+                "session_turn_state.llm_root_account",
+            ],
+            &[],
+        ),
+        (
+            46,
+            "ALTER TABLE session_team RENAME COLUMN busy_started_at TO busy_since;",
+            &["session_team.busy_started_at"],
+            &["session_team.busy_since"],
+        ),
+    ] {
+        let temp = Temp::new();
+        SqliteStore::open(&temp.0).unwrap().close();
+        let conn = Connection::open(temp.0.join("store.db")).unwrap();
+        conn.execute_batch(&format!(
+            "{undo} UPDATE vis_schema SET generation={generation} WHERE id=1;"
+        ))
+        .unwrap();
+        drop(conn);
+        let store = SqliteStore::open(&temp.0).unwrap();
+        store
+            .read(|db| {
+                let now: i64 =
+                    db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
+                        r.get(0)
+                    })?;
+                assert_eq!(now, GENERATION, "from {generation}");
+                let names = crate::rows(
+                    db,
+                    "SELECT s.name || '.' || c.name
+                     FROM sqlite_schema AS s, pragma_table_info(s.name) AS c
+                     WHERE s.type='table'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )?;
+                for (list, expected) in [(present, true), (absent, false)] {
+                    for column in list {
+                        assert_eq!(
+                            names.iter().any(|name| name == column),
+                            expected,
+                            "{column} after generation {generation}"
+                        );
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
 #[test]
 fn upgrades_generation_31_with_display_request() {
     let temp = Temp::new();
@@ -598,40 +652,6 @@ fn upgrades_generation_39_to_secrets_with_a_key_and_an_expiry() {
 }
 
 #[test]
-fn upgrades_generation_38_without_the_subagent_model_columns() {
-    let temp = Temp::new();
-    SqliteStore::open(&temp.0).unwrap().close();
-    let conn = Connection::open(temp.0.join("store.db")).unwrap();
-    conn.execute_batch(
-        "ALTER TABLE session_agent ADD COLUMN allowed_models TEXT
-           CHECK (allowed_models IS NULL OR json_valid(allowed_models));
-         ALTER TABLE session_agent ADD COLUMN fallback_model TEXT
-           CHECK (fallback_model IS NULL OR json_valid(fallback_model));
-         UPDATE vis_schema SET generation=38 WHERE id=1;",
-    )
-    .unwrap();
-    drop(conn);
-    let store = SqliteStore::open(&temp.0).unwrap();
-    store
-        .read(|db| {
-            let generation: i64 =
-                db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
-                    r.get(0)
-                })?;
-            assert_eq!(generation, GENERATION);
-            let left: i64 = db.query_row(
-                "SELECT count(*) FROM pragma_table_info('session_agent')
-                 WHERE name IN ('allowed_models','fallback_model')",
-                [],
-                |r| r.get(0),
-            )?;
-            assert_eq!(left, 0);
-            Ok(())
-        })
-        .unwrap();
-}
-
-#[test]
 fn upgrades_generation_40_without_the_routing_policy_and_keeps_secrets() {
     let temp = Temp::new();
     SqliteStore::open(&temp.0).unwrap().close();
@@ -671,61 +691,66 @@ fn upgrades_generation_40_without_the_routing_policy_and_keeps_secrets() {
 }
 
 #[test]
-fn upgrades_generation_43_with_the_route_columns() {
+fn upgrades_generation_49_with_the_turn_steps_and_no_rewrite() {
+    use serde_json::json;
+    use vis_store::{IterationStore as _, StepStore as _};
     let temp = Temp::new();
-    SqliteStore::open(&temp.0).unwrap().close();
-    let conn = Connection::open(temp.0.join("store.db")).unwrap();
-    conn.execute_batch(
-        "ALTER TABLE session_soul DROP COLUMN llm_pref_at;
-         ALTER TABLE session_turn_state DROP COLUMN llm_root_account;
-         UPDATE vis_schema SET generation=43 WHERE id=1;",
-    )
-    .unwrap();
-    drop(conn);
     let store = SqliteStore::open(&temp.0).unwrap();
+    let sid = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: sid,
+            ..Default::default()
+        })
+        .unwrap();
     store
-        .read(|db| {
-            let generation: i64 =
-                db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
-                    r.get(0)
-                })?;
-            assert_eq!(generation, GENERATION);
-            let columns: i64 = db.query_row(
-                "SELECT (SELECT count(*) FROM pragma_table_info('session_soul') WHERE name='llm_pref_at')
-                  + (SELECT count(*) FROM pragma_table_info('session_turn_state') WHERE name='llm_root_account')",
-                [],
-                |r| r.get(0),
-            )?;
-            assert_eq!(columns, 2);
-            Ok(())
+        .iteration_append(&vis_store::NewIteration {
+            turn_id: turn.clone(),
+            forms: vec![json!({"src":"read()","tool_call_id":"call"})],
+            ..Default::default()
         })
         .unwrap();
-}
+    let calls = |store: &SqliteStore| store.turn_iterations(&turn, Default::default()).unwrap();
+    let old = calls(&store);
+    let ddl = |store: &SqliteStore| {
+        store
+            .read(|db| {
+                rows(
+                    db,
+                    "SELECT sql FROM sqlite_schema WHERE tbl_name='session_turn_step' AND sql IS NOT NULL ORDER BY name",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+            })
+            .unwrap()
+    };
+    let fresh = ddl(&store);
+    assert_eq!(fresh.len(), 2);
+    store
+        .write(|db| {
+            Ok(db.execute_batch(
+                "DROP TABLE session_turn_step; UPDATE vis_schema SET generation=49 WHERE id=1;",
+            )?)
+        })
+        .unwrap();
+    drop(store);
 
-#[test]
-fn upgrades_generation_46_with_the_team_busy_start() {
-    let temp = Temp::new();
-    SqliteStore::open(&temp.0).unwrap().close();
-    let conn = Connection::open(temp.0.join("store.db")).unwrap();
-    conn.execute_batch(
-        "ALTER TABLE session_team RENAME COLUMN busy_started_at TO busy_since;
-         UPDATE vis_schema SET generation=46 WHERE id=1;",
-    )
-    .unwrap();
-    drop(conn);
     let store = SqliteStore::open(&temp.0).unwrap();
-    let names: Vec<String> = store
-        .read(|db| {
-            crate::rows(
-                db,
-                "SELECT name FROM pragma_table_info('session_team')",
-                [],
-                |r| r.get(0),
-            )
-        })
-        .unwrap();
-    assert!(names.iter().any(|n| n == "busy_started_at"), "{names:?}");
-    assert!(!names.iter().any(|n| n == "busy_since"), "{names:?}");
+    assert_eq!(ddl(&store), fresh);
+    assert_eq!(calls(&store), old);
+    // The old turn keeps its calls: a reader makes its steps from them.
+    let ids = [turn.clone()];
+    assert!(store.turns_steps(&ids).unwrap()[&turn].is_empty());
+    // A resumed old turn stores its next step.
+    let step =
+        json!({"id":format!("{turn}:2"),"position":2,"revision":1,"status":"running","blocks":[]});
+    assert!(store.step_put(&turn, None, &step).unwrap());
+    assert_eq!(store.turns_steps(&ids).unwrap()[&turn][0].step, step);
 }
 
 #[test]
@@ -1342,28 +1367,6 @@ fn legacy_json_compaction_is_bounded_and_resumes_after_reopen() {
 }
 
 #[test]
-fn new_stores_omit_redundant_indexes_and_fts_prefixes() {
-    let store = SqliteStore::memory().unwrap();
-    store
-        .read(|db| {
-            let count: i64 = db.query_row(
-                "SELECT count(*) FROM sqlite_schema WHERE name IN (
-                'idx_session_turn_iteration_session_turn_state', 'idx_attachment_iteration',
-                'idx_session_soul_project', 'idx_session_state_soul',
-                'idx_session_turn_soul_state', 'idx_session_turn_state_soul',
-                'idx_extension_aggregate_ext_kind', 'idx_extension_aggregate_ext_key'
-            ) OR (name IN ('transcript_request_fts', 'transcript_reply_fts')
-                  AND sql LIKE '%prefix%')",
-                [],
-                |r| r.get(0),
-            )?;
-            assert_eq!(count, 0);
-            Ok(())
-        })
-        .unwrap();
-}
-
-#[test]
 fn attachment_maintenance_preserves_bytes_and_drains_one_row() {
     use vis_store::AttachmentStore as _;
     let temp = Temp::new();
@@ -1629,12 +1632,6 @@ fn matches_fts(store: &SqliteStore, table: &str, term: &str) -> bool {
             )? != 0)
         })
         .unwrap()
-}
-
-#[test]
-fn sessions_and_checkpoints_do_not_pin_runtime_releases() {
-    let store = SqliteStore::memory().unwrap();
-    assert_no_release_columns(&store);
 }
 
 fn assert_no_release_columns(store: &SqliteStore) {

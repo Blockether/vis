@@ -14,8 +14,6 @@ use vis_gateway_core::{
     turns::{Call, Turns},
 };
 
-use vis_testkit::counterexample::Vocabulary;
-
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";
 const OTHER: &str = "00000000-0000-4000-8000-000000000002";
 
@@ -58,6 +56,7 @@ fn facts(id: &str) -> SessionFacts {
         is_claimed: false,
         was_failed: false,
         was_interrupted: false,
+        team: vis_contract::agents::TeamCounts::default(),
     }
 }
 
@@ -389,120 +388,22 @@ fn a_part_is_new_then_same_after_accept_then_changed() {
     assert_eq!(alpha["parts"][0]["status"], "changed");
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Caller {
-    Spoof,
-    Bound,
-    Foreign,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Attribution {
-    Human,
-    Agent,
-    Denied,
-}
-
-const AUDIT: Vocabulary<Caller, Attribution> = Vocabulary {
-    invariant: "INV-AUTH-004",
-    tool: "audit-header-subsets",
-    version: "1",
-    actions: &[
-        ("SpoofAgent", Caller::Spoof),
-        ("BoundAgent", Caller::Bound),
-        ("ForeignAgent", Caller::Foreign),
-    ],
-    decisions: &[
-        ("Human", Attribution::Human),
-        ("Agent", Attribution::Agent),
-        ("Denied", Attribution::Denied),
-    ],
-};
-
-fn audit_request(g: &Gateway, caller: Caller) -> Request {
-    let path = format!("/v1/sessions/{LEADER}/prompt-audit/decisions");
-    let mut req = Request::new("POST", &path).with_body(
-        json!({
-            "variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"keep"
-        })
-        .to_string()
-        .into_bytes(),
-    );
-    req.headers
-        .insert("x-vis-protocol", g.protocol()["protocol"].to_string());
-    match caller {
-        Caller::Spoof => {
-            req.headers.insert("x-vis-caller", "agent");
-            req
-        }
-        Caller::Bound => req.with_agent_session(LEADER),
-        Caller::Foreign => req.with_agent_session(OTHER),
-    }
-}
-
-fn replay(case: &vis_testkit::counterexample::Case<Caller, Attribution>) {
-    let world = World::with_rules("rules");
-    let g = gateway(&world);
-    case.check(|caller| {
-        let before = world.decisions.borrow().clone();
-        let reply = vis_gateway_core::testing::ready(g.handle(audit_request(&g, caller)));
-        if reply.status == 403 {
-            assert_eq!(*world.decisions.borrow(), before);
-            return Attribution::Denied;
-        }
-        assert_eq!(reply.status, 200);
-        match body(&reply)["by"].as_str() {
-            Some("human") => Attribution::Human,
-            Some("agent") => Attribution::Agent,
-            _ => panic!("missing audit attribution"),
-        }
-    })
-    .expect("unexpected attribution at step");
-}
-
-#[test]
-fn replay_audit_counterexample() {
-    let case = AUDIT
-        .decode(include_str!("fixtures/counterexamples/caller.json"))
-        .unwrap();
-    assert_eq!(case.seed, 3);
-    assert_eq!(case.trace, [(Caller::Spoof, Attribution::Human)]);
-    // The historical header-based rule misattributed this request to an agent.
-    let g = gateway(&World::with_rules("rules"));
-    let legacy = case.check(|caller| {
-        let req = audit_request(&g, caller);
-        if req.headers.get("x-vis-caller") == Some("agent") {
-            Attribution::Agent
-        } else {
-            Attribution::Human
-        }
-    });
-    assert_eq!(legacy, Err(1));
-    replay(&case);
-}
-
-#[test]
-fn replay_audit_counterexample_across_callers() {
-    let manual = Vocabulary {
-        tool: "manual",
-        ..AUDIT
-    };
-    let case = manual
-        .decode(include_str!(
-            "fixtures/counterexamples/caller_sequence.json"
-        ))
-        .unwrap();
-    assert_eq!(case.trace.len(), 4);
-    replay(&case);
-    replay(&case);
-}
-
 #[test]
 fn socket_headers_do_not_set_audit_provenance() {
     let world = World::with_rules("rules");
     let g = gateway(&world);
     for session in [LEADER, OTHER] {
-        let mut req = audit_request(&g, Caller::Spoof);
+        let path = format!("/v1/sessions/{LEADER}/prompt-audit/decisions");
+        let mut req = Request::new("POST", &path).with_body(
+            json!({
+                "variant":"alpha/leader/interactive","key":"vis | Common rules","verdict":"keep"
+            })
+            .to_string()
+            .into_bytes(),
+        );
+        req.headers
+            .insert("x-vis-protocol", g.protocol()["protocol"].to_string());
+        req.headers.insert("x-vis-caller", "agent");
         req.headers.insert("x-vis-caller-session", session);
         let reply = vis_gateway_core::testing::ready(g.handle(req));
         assert_eq!(reply.status, 200);
@@ -625,20 +526,6 @@ fn only_a_developer_build_serves_the_audit_of_any_session() {
     let g = gateway(&world);
     let (status, _) = vis_gateway_core::testing::ready(call(&g, "GET", &path, None, None)).unwrap();
     assert_eq!(status, 200);
-}
-
-#[test]
-fn no_session_lists_the_audit_command() {
-    let world = World::with_rules("rules");
-    let g = gateway(&world);
-    let catalog = vis_gateway_core::testing::ready(vis_gateway_core::turns::slashes::catalog(
-        &g,
-        &facts(LEADER),
-        vis_gateway_core::extensions::Channel::Web,
-    ))
-    .unwrap();
-    let commands = catalog["commands"].as_array().unwrap();
-    assert!(!commands.iter().any(|row| row["name"] == "/prompt-audit"));
 }
 
 #[test]
@@ -889,36 +776,6 @@ fn send_queues_the_open_requests_and_refuses_when_none_is_open() {
 }
 
 #[test]
-fn the_auditor_session_is_created_once() {
-    let world = World::with_rules("rules");
-    let g = gateway(&world);
-    let path = format!("/v1/sessions/{LEADER}/prompt-audit/auditor");
-    let (status, first) =
-        vis_gateway_core::testing::ready(call(&g, "POST", &path, Some(json!({})), None)).unwrap();
-    assert_eq!(status, 200);
-    let (_, second) =
-        vis_gateway_core::testing::ready(call(&g, "POST", &path, Some(json!({})), None)).unwrap();
-    assert_eq!(first["session_id"], second["session_id"]);
-    assert_eq!(world.created.get(), 1);
-    // The auditor knows its role from its own system prompt.
-    let auditor = first["session_id"].as_str().expect("an id").to_owned();
-    let settings = world.settings_of(&SettingOwner::Session(auditor));
-    let role = settings["system_prompt"].as_str().expect("a role");
-    assert!(role.starts_with(&format!("You are the prompt auditor of session {LEADER}.")));
-    assert!(role.contains(&format!("GET /v1/sessions/{LEADER}/prompt-audit")));
-
-    let (_, audit) = vis_gateway_core::testing::ready(call(
-        &g,
-        "GET",
-        &format!("/v1/sessions/{LEADER}/prompt-audit"),
-        None,
-        None,
-    ))
-    .unwrap();
-    assert_eq!(audit["auditor"]["session_id"], first["session_id"]);
-}
-
-#[test]
 fn the_ledger_of_the_extension_reads() {
     let world = World::with_rules("rules");
     *world.baseline.borrow_mut() = Some(
@@ -946,6 +803,7 @@ fn the_ledger_of_the_extension_reads() {
             "{\"id\":\"b\",\"at\":30,\"by\":\"agent\",\"key\":\"project | Main AGENTS.md\",",
             "\"variant\":\"alpha/leader/interactive\",\"digest\":\"2222222222222222\",",
             "\"verdict\":\"question\",\"note\":\"who owns this?\"}\n",
+            "not json\n",
         )
         .into(),
     );

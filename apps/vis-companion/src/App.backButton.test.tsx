@@ -188,7 +188,7 @@ describe("the phone's back button", () => {
           routes: {
             '/v1/sessions/lead': {
               ...lead, queued_turns: [], transcript: {
-                turns: [{ turn_id: 'turn-1', request: 'Go', status: 'done', answer: 'Done.', iterations: [], agents: [agent] }],
+                turns: [{ turn_id: 'turn-1', request: 'Go', status: 'done', content: [{ id: 'answer', type: 'prose', markdown: 'Done.' }], steps: [], revisions: [], agents: [agent] }],
                 offset: 0, total: 1, has_more: false,
               },
             },

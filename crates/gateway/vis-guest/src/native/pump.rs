@@ -12,7 +12,7 @@ use writer::Writer;
 
 use crate::native::{
     CallbackCancel, ControlPipes, Error, HostCalls, HostRequest, LaunchPurpose, LaunchStdio,
-    Launcher, Package,
+    Launcher, Package, StopScope,
     package::{CommandKind, CommandPaths},
     process::Process,
 };
@@ -225,6 +225,7 @@ impl PackageRuntime {
             host: self.host,
             namespace: self.namespace,
             role,
+            logs: self.logs,
         });
         let reader = Arc::clone(&live);
         let decode = self.launcher.extension_decoder();
@@ -414,10 +415,13 @@ struct Live {
     host: Arc<dyn HostCalls>,
     namespace: Namespace,
     role: Role,
+    logs: Option<PathBuf>,
 }
 
 #[derive(Default)]
 struct State {
+    /// The host asked the worker to stop, so its exit is not a failure.
+    stopping: bool,
     reverse: u64,
     retired: BTreeSet<FrameId>,
     pending: BTreeMap<FrameId, Pending>,
@@ -706,7 +710,10 @@ impl Live {
                 budget = CANCEL;
                 Effect::None
             }
-            Operation::Stop {} => Effect::None,
+            Operation::Stop {} => {
+                state.stopping = true;
+                Effect::None
+            }
             Operation::HostCall { .. } => return Err(protocol()),
         };
         let (send, wait) = mpsc::channel();
@@ -722,6 +729,12 @@ impl Live {
             }
             return;
         }
+        let expected = self.aborting.load(Ordering::Acquire)
+            || self
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .stopping;
         self.close_lane(&reason);
         if let Sharing::Process(packages) = &self.sharing {
             for lane in packages
@@ -733,12 +746,20 @@ impl Live {
                 lane.close_lane(&reason);
             }
         }
-        drop(
-            self.process
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take(),
-        );
+        let process = self
+            .process
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(mut process) = process {
+            let ended = process.stop(StopScope::Tree, || {});
+            if !expected {
+                crate::log::line(
+                    None,
+                    format_args!("{}", failure_line(&reason, &ended, self.logs.as_deref())),
+                );
+            }
+        }
         // A local worker has no child process to stop. It waits for EOF
         // while the reply reader holds this Live, including its writer.
         self.writer
@@ -1185,6 +1206,29 @@ fn protocol() -> Fault {
         "The runtime worker sent an invalid frame.",
     )
 }
+/// Why a worker ended when the host did not ask it to. The status is the
+/// worker's own if it ended first, or SIGTERM or SIGKILL from this host.
+fn failure_line(
+    reason: &Fault,
+    ended: &super::Result<Option<std::process::ExitStatus>>,
+    logs: Option<&std::path::Path>,
+) -> String {
+    let status = match ended {
+        Ok(Some(status)) => status.to_string(),
+        Ok(None) => "no exit status".into(),
+        Err(error) => error.to_string(),
+    };
+    let mut line = format!("{} Worker ended with {status}.", reason.message);
+    // The file exists only if the worker wrote to standard error.
+    if let Some(log) = logs
+        .map(|dir| dir.join("worker.log"))
+        .filter(|log| log.is_file())
+    {
+        line.push_str(&format!(" Output: {}", log.display()));
+    }
+    line
+}
+
 fn stopped() -> Fault {
     fault("runtime-stopped", "The runtime worker stopped.")
 }
@@ -1311,6 +1355,7 @@ mod tests {
             host,
             namespace: Namespace("session-scope".into()),
             role,
+            logs: None,
         });
         let reader = Arc::clone(&live);
         thread::spawn(move || {
@@ -1344,6 +1389,91 @@ mod tests {
             json!({"id":message["id"],"value":{"protocol_version":PROTOCOL_VERSION,"capabilities":[]}}),
         );
         hello.join().unwrap().unwrap();
+    }
+
+    /// Run the command as it is, with the worker's real pipes and logs.
+    #[cfg(unix)]
+    struct Direct;
+
+    #[cfg(unix)]
+    #[derive(Debug)]
+    struct DirectChild(std::process::Child);
+
+    #[cfg(unix)]
+    impl Launcher for Direct {
+        fn spawn(
+            &self,
+            mut command: std::process::Command,
+            purpose: LaunchPurpose,
+            stdio: LaunchStdio,
+        ) -> io::Result<Box<dyn crate::native::WorkerProcess>> {
+            stdio.apply_for(&mut command, &purpose)?;
+            Ok(Box::new(DirectChild(command.spawn()?)))
+        }
+    }
+
+    #[cfg(unix)]
+    impl crate::native::WorkerProcess for DirectChild {
+        fn id(&self) -> u32 {
+            self.0.id()
+        }
+        fn take_control(&mut self) -> Option<ControlPipes> {
+            Some(ControlPipes::new(
+                self.0.stdin.take()?,
+                self.0.stdout.take()?,
+            ))
+        }
+        fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+            self.0.try_wait()
+        }
+        fn capture_descendants(&mut self, _: StopScope) -> io::Result<()> {
+            Ok(())
+        }
+        fn signal(&mut self, _: StopScope, _: bool) -> io::Result<()> {
+            self.0.kill()
+        }
+        fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
+            self.0.wait()
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_that_ends_by_itself_reports_its_status_and_output() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let logs = temp.path().join("logs");
+        for (end, expected) in [("exit 7", "exit status: 7"), ("kill -9 $$", "signal: 9")] {
+            let entry = temp.path().join("worker");
+            std::fs::write(&entry, format!("#!/bin/sh\necho cause >&2\n{end}\n")).unwrap();
+            std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let (host, _callbacks) = mpsc::channel();
+            let runtime = PackageRuntime::native(
+                entry,
+                temp.path().to_owned(),
+                Arc::new(Direct),
+                Arc::new(Host(host)),
+                Namespace("session-scope".into()),
+            )
+            .with_logs(logs.clone());
+            let mut process = runtime.launch(Role::Extension).unwrap();
+            let mut pipes = process.take_control().unwrap();
+            assert_eq!(pipes.read.read(&mut [0]).unwrap(), 0);
+            let log = logs.join("worker.log");
+            let deadline = Instant::now() + REQUEST;
+            while !log.is_file() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            // Let the shell finish its exit after it closed the pipe.
+            thread::sleep(Duration::from_millis(100));
+            let line = failure_line(
+                &stopped(),
+                &process.stop(StopScope::Tree, || {}),
+                Some(&logs),
+            );
+            assert!(line.contains(expected), "{line}");
+            assert!(line.contains(&log.display().to_string()), "{line}");
+        }
     }
 
     #[test]

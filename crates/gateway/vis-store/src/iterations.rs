@@ -40,6 +40,9 @@ pub struct NewIteration {
     pub prompt_cache_continuity: Option<String>,
     #[serde(default)]
     pub returned_empty_code: bool,
+    /// The position of the transcript step that this model call made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_position: Option<i64>,
     #[serde(default)]
     pub attachments: Vec<NewAttachment>,
 }
@@ -113,20 +116,10 @@ pub struct IterationUsage {
     pub cost_usd: f64,
     /// Cache warms priced beside this step.
     pub cache_warm_cost_usd: f64,
+    pub finished_at: Option<i64>,
+    pub llm_full_duration_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub llm_routing: Option<Routing>,
-}
-
-/// One step as `read_session` shows it: its forms, no answer or trace.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct HistoryStep {
-    pub id: String,
-    pub position: i64,
-    pub status: TurnStatus,
-    pub duration_ms: Option<i64>,
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub forms: Vec<Value>,
 }
 
 /// Blocks of a turn's latest attempt, counted without reading them.
@@ -150,13 +143,14 @@ pub struct IterationMeta {
     pub replay_revision: String,
 }
 
+/// One stored transcript step of the latest attempt of a turn.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct TurnTrace {
-    pub iterations: Vec<Iteration>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prefix_revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub trace_revision: Option<String>,
+pub struct StoredStep {
+    pub position: i64,
+    /// The model call of this step, once it is saved.
+    pub iteration_id: Option<String>,
+    /// `gateway.json` `$defs/step`, as the gateway sends it.
+    pub step: Value,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -180,9 +174,16 @@ impl Default for IterationReadOptions {
 }
 
 /// The fields a later model request can replay. Trace and usage readers use `Iteration`.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ReplayIteration {
+    /// The step that a scope such as `t1/i2` names.
     pub position: i64,
+    /// The stored tool calls. A call that did not end has `unfinished`: `interrupted` when
+    /// it ran, `not_run` when it never started.
     pub forms: Vec<Value>,
     pub assistant_prose: Option<String>,
+    /// The messages that the user sent into the turn and this step received.
+    pub user_input: Vec<Value>,
+    /// The turn stopped before the model call was saved. The data is from the step view.
+    pub is_unfinished: bool,
 }

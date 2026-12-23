@@ -497,7 +497,7 @@ fn messages_merges_usage_deltas_and_keeps_signature_and_order() {
 }
 
 #[test]
-fn incomplete_is_not_truncated_and_broken_tools_do_not_complete() {
+fn incomplete_is_not_truncated_and_broken_tools_carry_their_error() {
     let mut stream = responses::Stream::default();
     stream.feed(Event::Json { name:None, data:json!({"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}) });
     assert!(stream.eof().is_empty());
@@ -509,14 +509,172 @@ fn incomplete_is_not_truncated_and_broken_tools_do_not_complete() {
     let mut stream = chat::Stream::default();
     let events = stream.feed(Event::Json{ name:None, data:json!({"choices":[{"delta":{"tool_calls":[{"id":"bad","function":{"name":"py3","arguments":"{broken"}}]},"finish_reason":"tool_calls"}]}) });
     assert!(
-        !events
-            .iter()
-            .any(|e| matches!(e, StreamEvent::ToolCallEnd { .. }))
+        matches!(&events[..], [.., StreamEvent::ToolCallEnd { call, .. }, StreamEvent::Finish { .. }]
+            if call.input == json!({}))
     );
-    assert!(stream.response().parts.is_empty());
+    assert!(
+        stream
+            .response()
+            .continuation
+            .broken_calls
+            .contains_key("bad")
+    );
     let mut stream = messages::Stream::default();
     assert!(
         matches!(&stream.eof()[0], StreamEvent::Error {failure} if failure.code.as_deref()==Some("stream_truncated"))
+    );
+}
+
+/// Bad JSON in the arguments is repaired when only a string is wrong. Otherwise the reply
+/// keeps the call and says what is wrong: it is never a stream error.
+#[test]
+fn bad_tool_arguments_are_repaired_or_reported_with_the_call() {
+    let run = |mut stream: Box<dyn StreamCodec>, frames: Vec<Value>| {
+        let mut events = Vec::new();
+        for data in frames {
+            events.extend(stream.feed(Event::Json { name: None, data }));
+        }
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, StreamEvent::Error { .. })),
+            "{events:?}"
+        );
+        stream.response()
+    };
+    for (args, input) in [
+        (
+            "{\"code\":\"a\nb\tc\u{1}\"}",
+            Some(json!({"code":"a\nb\tc\u{1}"})),
+        ),
+        (
+            r#"{"code":"\d+ \u12 \n"}"#,
+            Some(json!({"code":"\\d+ \\u12 \n"})),
+        ),
+        ("", Some(json!({}))),
+        ("{\"code\":", None),
+        ("[1]", None),
+    ] {
+        for reply in [
+            run(
+                Box::<chat::Stream>::default(),
+                vec![
+                    json!({"choices":[{"delta":{"tool_calls":[{"id":"c","function":{"name":"py3","arguments":args}}]}}]}),
+                    json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+                ],
+            ),
+            run(
+                Box::<messages::Stream>::default(),
+                vec![
+                    json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c","name":"py3"}}),
+                    json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":args}}),
+                    json!({"type":"content_block_stop","index":0}),
+                    json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}}),
+                    json!({"type":"message_stop"}),
+                ],
+            ),
+            run(
+                Box::<responses::Stream>::default(),
+                vec![
+                    json!({"type":"response.completed","response":{"status":"completed","output":[
+                        {"type":"function_call","id":"fc_1","call_id":"c","name":"py3","status":"completed","arguments":args}]}}),
+                ],
+            ),
+        ] {
+            let [
+                Part {
+                    content: Content::ToolCall(call),
+                    ..
+                },
+            ] = &reply.parts[..]
+            else {
+                panic!("one call for {args:?}: {:?}", reply.parts)
+            };
+            assert_eq!(call.input, input.clone().unwrap_or_else(|| json!({})));
+            let error = reply.continuation.broken_calls.get(&call.id);
+            assert_eq!(error.is_none(), input.is_some(), "{args:?}: {error:?}");
+            if let Some(error) = error {
+                assert!(
+                    error.contains("JSON object") && error.ends_with(args),
+                    "{error}"
+                );
+            }
+        }
+    }
+}
+
+/// Every protocol keeps the calls of a reply that hit the output limit, and says it was cut.
+#[test]
+fn a_cut_reply_keeps_its_calls_without_a_stream_error() {
+    let run = |mut stream: Box<dyn StreamCodec>, frames: Vec<Value>, code: Option<&str>| {
+        let mut events = Vec::new();
+        for data in frames {
+            events.extend(stream.feed(Event::Json { name: None, data }));
+        }
+        events.extend(stream.eof());
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, StreamEvent::Error { .. })),
+            "{events:?}"
+        );
+        let reply = stream.response();
+        assert_eq!(reply.finish, Some(FinishReason::MaxTokens));
+        let input = code.map_or_else(|| json!({}), |code| json!({"code":code}));
+        assert!(
+            matches!(&reply.parts[..], [Part { content: Content::ToolCall(call), .. }]
+                if call.name == "py3" && call.input == input),
+            "{:?}",
+            reply.parts
+        );
+    };
+    for (args, code) in [
+        ("{\"code\":\"print(\\\"a", Some("print(\"a")),
+        ("{\"code\":\"a\\", Some("a")),
+        ("{\"code\":\"a\\u00", Some("a")),
+        ("{\"co", None),
+        ("", None),
+    ] {
+        run(
+            Box::<chat::Stream>::default(),
+            vec![
+                json!({"choices":[{"delta":{"tool_calls":[{"id":"c","function":{"name":"py3","arguments":args}}]}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"length"}]}),
+            ],
+            code,
+        );
+        run(
+            Box::<messages::Stream>::default(),
+            vec![
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c","name":"py3"}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":args}}),
+                json!({"type":"content_block_stop","index":0}),
+                json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}),
+                json!({"type":"message_stop"}),
+            ],
+            code,
+        );
+        let item = json!({"type":"function_call","id":"fc_1","call_id":"c","name":"py3","status":"incomplete","arguments":args});
+        let end = json!({"type":"response.incomplete","response":{"status":"incomplete",
+            "incomplete_details":{"reason":"max_output_tokens"},"output":[item]}});
+        run(Box::<responses::Stream>::default(), vec![end.clone()], code);
+        run(
+            Box::<responses::Stream>::default(),
+            vec![
+                json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c","name":"py3","arguments":""}}),
+                json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"fc_1","delta":args}),
+                json!({"type":"response.output_item.done","output_index":0,"item":item}),
+                end,
+            ],
+            code,
+        );
+    }
+    run(
+        Box::<gemini::Stream>::default(),
+        vec![
+            json!({"candidates":[{"content":{"parts":[{"functionCall":{"name":"py3","args":{"code":"a"}}}]},"finishReason":"MAX_TOKENS"}]}),
+        ],
+        Some("a"),
     );
 }
 
@@ -624,7 +782,7 @@ fn cache_marks_the_shared_system_and_three_transcript_tails() {
 }
 
 #[test]
-fn overload_after_answer_is_not_retryable() {
+fn overload_after_answer_is_retryable() {
     use vis_llm_providers::error::{Category, Evidence, classify};
     let mut stream = messages::Stream::default();
     stream.feed(Event::Json { name:None, data:json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}) });
@@ -638,33 +796,7 @@ fn overload_after_answer_is_not_retryable() {
     assert_eq!(failure.status, Some(529));
     let classification = classify(&Evidence::from(failure), 0);
     assert_eq!(classification.category, Category::GatewayUnavailable);
-    assert!(!classification.retryable);
-}
-
-#[test]
-fn progress_script_matches_sse_and_message_framing() {
-    let input = include_bytes!("../../../../tests/providers/responses-progress.sse");
-    let mut sse = responses::Stream::default();
-    let from_bytes = decode(&mut sse, input, 1);
-    let mut frames = responses::Stream::default();
-    let from_frames: Vec<_> = core::str::from_utf8(input)
-        .unwrap()
-        .lines()
-        .filter_map(|line| {
-            serde_json::from_str(line.strip_prefix("data: ")?)
-                .ok()
-                .map(|data| Event::Json { name: None, data })
-        })
-        .flat_map(|event| frames.feed(event))
-        .collect();
-    assert_eq!(from_bytes, from_frames);
-    assert_eq!(sse.response(), frames.response());
-    assert_eq!(sse.response().parts[1], text("ok"));
-    let advances = from_bytes
-        .iter()
-        .filter(|e| !matches!(e, StreamEvent::Usage { .. }))
-        .count();
-    assert_eq!(advances, 3);
+    assert!(classification.retryable);
 }
 
 #[test]

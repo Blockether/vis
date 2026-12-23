@@ -46,7 +46,7 @@ pub(crate) fn listing(listings: &[Listing]) -> Value {
     quiet("ls", "observation", "Listed", &paths.join(", "))
 }
 
-/// The row of one finished shell command.
+/// The current row of one shell command.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 pub(crate) fn shell(snapshot: &Value) -> Value {
     let command = snapshot["command"].as_str().unwrap_or_default().trim();
@@ -78,6 +78,12 @@ pub(crate) fn shell(snapshot: &Value) -> Value {
     let mut presentation = json!({"headline": clean(head), "summary": "", "content": [terminal]});
     let mut row = quiet(verb, "external", "Ran", command);
     put(&mut row, "presenter", json!("shell"));
+    match snapshot["status"].as_str() {
+        Some("running") => put(&mut row, "state", json!("running")),
+        Some("failed") => put(&mut row, "state", json!("failed")),
+        Some("stopped") => put(&mut row, "state", json!("cancelled")),
+        _ => {}
+    }
     if let Some(exit) = exit {
         if let Some(terminal) = presentation
             .get_mut("content")
@@ -181,25 +187,6 @@ fn put(value: &mut Value, key: &str, field: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_read_is_a_quiet_observation_of_its_file() {
-        let row = call(
-            &Replay::new("show", vec![json!("src/queue.rs")], Map::new()),
-            None,
-        )
-        .unwrap();
-        assert_eq!(row["signal"], "observation");
-        assert_eq!(
-            row["fallback"],
-            json!({"headline": "Read", "object": "src/queue.rs"})
-        );
-        assert_eq!(
-            row["resources"],
-            json!([{"type": "file", "id": "src/queue.rs"}])
-        );
-        assert!(row.get("presentation").is_none());
-    }
 
     #[test]
     fn a_refused_edit_is_a_failed_mutation() {

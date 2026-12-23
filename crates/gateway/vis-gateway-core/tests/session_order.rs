@@ -51,6 +51,7 @@ fn row(id: &str, title: &str, created: i64, active: i64) -> SessionFacts {
         is_claimed: false,
         was_failed: false,
         was_interrupted: false,
+        team: vis_contract::agents::TeamCounts::default(),
     }
 }
 
@@ -104,7 +105,7 @@ fn get(order: Option<&'static str>, path: &str) -> Value {
         },
     );
     let mut req = Request::new("GET", path);
-    req.headers.insert("x-vis-protocol", "25");
+    req.headers.insert("x-vis-protocol", "26");
     let res = ready(g.handle(req));
     let Body::Bytes(bytes) = &res.body else {
         panic!("expected JSON bytes")

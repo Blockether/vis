@@ -13,8 +13,13 @@ import { SessionScreen, type SessionScreenHandle } from './SessionScreen';
 import { attachmentCapabilities } from '../lib/attachment-fixtures';
 import { attached } from '../lib/session-attached-fixture';
 import { retryColdRead } from '../lib/subscriptions';
-import type { RunningTurn } from '../lib/running-turn';
-import type { Session, SessionAttached, SseEvent } from '../lib/types';
+import type { RunningTurn } from './session/live-turn';
+import { stepRevisions, storyStep, type StoryStep } from '../dev/story-steps';
+import { SessionTranscript } from '../lib/session-transcript';
+import { attachAction } from '../lib/transcript-store';
+import type {
+  AttachedTurn, Session, SessionAttached, SseEvent, TranscriptBlock, TranscriptStep, TranscriptTurn, TurnSteps,
+} from '../lib/types';
 
 /** The parts of the gateway client and hub this screen touches. */
 type Fake = Record<string, unknown>;
@@ -47,6 +52,52 @@ export function sessionFixture(overrides: Partial<Session> = {}): Session {
   } as Session;
 }
 
+/** A transcript row that holds all its steps. */
+export function turnRow({ steps = [], ...fields }: Partial<TranscriptTurn> = {}): TranscriptTurn {
+  return { turn_id: 't1', status: 'completed', content: [], revisions: stepRevisions(steps), ...fields, steps };
+}
+
+/** Step `position` of a turn with the ids of the contract; `running` unless told otherwise. */
+export function turnStep(tid: string, position = 1, fields: StoryStep = {}): TranscriptStep {
+  return storyStep({ id: `${tid}:${position}`, position, status: 'running', ...fields });
+}
+
+const stepFrame = (tid: string, extra: Record<string, unknown> & { type: string }): SseEvent =>
+  ({ session_id: 's1', turn_id: tid, ...extra });
+
+/** `step.updated` of a whole step. */
+export const stepUpdated = (tid: string, step: TranscriptStep, extra: Record<string, unknown> = {}): SseEvent =>
+  stepFrame(tid, { type: 'step.updated', step, ...extra });
+
+/** `step.text` on the held revision `base`. */
+export const stepText = (
+  tid: string, base: number, text: string,
+  { position = 1, field = 'assistant_prose', offset = 0, ...extra }: Record<string, unknown> = {},
+): SseEvent => stepFrame(tid, { type: 'step.text', step_id: `${tid}:${position}`, base_revision: base,
+  revision: base + 1, field, offset, text, ...extra });
+
+/** `block.updated` on the held revision `base`. */
+export const blockUpdated = (
+  tid: string, base: number, block: Partial<TranscriptBlock> = {},
+  { position = 1, ...extra }: Record<string, unknown> = {},
+): SseEvent => stepFrame(tid, { type: 'block.updated', step_id: `${tid}:${position}`, base_revision: base,
+  revision: base + 1, block: { index: 0, id: `${tid}:${position}:${block.index ?? 0}`, status: 'running', ...block }, ...extra });
+
+/** The terminal frame of a turn with the revision of every step. */
+export const turnEnded = (
+  tid: string, steps: readonly TranscriptStep[] = [],
+  { status = 'completed', ...extra }: Record<string, unknown> = {},
+): SseEvent => stepFrame(tid, { type: `turn.${String(status)}`, status, steps: stepRevisions(steps), ...extra });
+
+/** `turn` of `session.attached` for a turn that runs with `steps`. */
+export function attachedTurn(
+  tid: string, steps: readonly TranscriptStep[] = [], start: Partial<AttachedTurn['start']> = {},
+  extra: Partial<AttachedTurn> = {},
+): AttachedTurn {
+  return { turn_id: tid, start: { turn_id: tid, request: 'Keep working', ...start }, steps: stepRevisions(steps),
+    open_step: steps.find((step) => step.status === 'running'), ...extra };
+}
+
 export function renderSessionScreen({
   session = sessionFixture(),
   client: clientOverrides = {},
@@ -54,8 +105,8 @@ export function renderSessionScreen({
   onOpenSession = () => {},
   talk,
   fresh,
-  attachIteration,
-  attachFrames = [],
+  attachSteps = [],
+  attachProgress,
   sessionRef,
 }: {
   sessionRef?: Ref<SessionScreenHandle>;
@@ -68,8 +119,10 @@ export function renderSessionScreen({
   talk?: string;
   /** The session was just made, as after New session. */
   fresh?: boolean;
-  attachIteration?: number;
-  attachFrames?: SseEvent[];
+  /** The steps of the running turn that `session.attached` reports. */
+  attachSteps?: TranscriptStep[];
+  /** The last `turn.progress` payload of that snapshot. */
+  attachProgress?: Record<string, unknown>;
 } = {}) {
   const nothing = () => null;
   const known: Fake = {
@@ -88,7 +141,6 @@ export function renderSessionScreen({
     capabilities: () => Promise.resolve(attachmentCapabilities),
     voiceModel: () => Promise.resolve(null),
     queuedTurns: () => Promise.resolve({ turns: [], paused: null }),
-    turnTrace: () => Promise.resolve(null),
     submitTurn: () => Promise.resolve(null),
     cancelTurn: () => Promise.resolve(null),
     cancelCurrentTurn: () => Promise.resolve(null),
@@ -105,10 +157,52 @@ export function renderSessionScreen({
     onProviderLimits: () => () => {},
     ...clientOverrides,
   };
+  // The one holder of steps: the real store, as the client has it. Every transcript read goes
+  // through it. A read of steps answers from the rows that the gateway gave, unless a test
+  // hands over `readTurnSteps`.
+  const stores = new Map<string, SessionTranscript>();
+  const given = new Map<string, TranscriptTurn>();
+  const cachedRows = (sid: string) =>
+    ((known.cachedTranscript as ((sid: string) => unknown) | undefined)?.(sid) ?? []) as TranscriptTurn[];
+  known.readTurnSteps ??= async (sid: string, tid: string, positions?: readonly number[]) => {
+    const row = cachedRows(sid).find((turn) => turn.turn_id === tid) ?? given.get(tid);
+    const wanted = positions && new Set(positions);
+    const steps = (row?.steps ?? []).filter((step) => !wanted || wanted.has(step.position));
+    return { turn_id: tid, revisions: row?.revisions ?? [], steps };
+  };
+  const storeOf = (sid: string): SessionTranscript => {
+    let store = stores.get(sid);
+    if (!store) {
+      store = new SessionTranscript((...read) =>
+        (known.readTurnSteps as (sid: string, ...read: unknown[]) => Promise<TurnSteps>)(sid, ...read));
+      store.page(cachedRows(sid), store.state.seq);
+      stores.set(sid, store);
+    }
+    return store;
+  };
+  known.sessionTranscript ??= storeOf;
+  const held = (sid: string, rows: TranscriptTurn[], since: number) => {
+    for (const row of rows) given.set(row.turn_id, row);
+    storeOf(sid).page(rows, since);
+    return storeOf(sid).withAllSteps(rows);
+  };
   // With no read already in flight, a cold open's `openingTranscript` IS a newest-page
   // `transcript` read, so a test that stages `transcript` stages the open as well.
-  known.openingTranscript ??= (...args: unknown[]) =>
-    (known.transcript as (...read: unknown[]) => unknown)(...args);
+  known.openingTranscript ??= known.transcript;
+  for (const name of ['transcript', 'openingTranscript', 'transcriptIfMoved', 'transcriptEarlier']) {
+    const read = known[name] as ((...args: unknown[]) => Promise<TranscriptTurn[] | null>) | undefined;
+    if (!read) continue;
+    known[name] = async (sid: string, ...args: unknown[]) => {
+      const since = storeOf(sid).state.seq;
+      const rows = await read(sid, ...args);
+      return rows && held(sid, rows, since);
+    };
+  }
+  known.turnSteps ??= (sid: string, tid: string, signal?: AbortSignal, urgent?: boolean) => {
+    const row = cachedRows(sid).find((turn) => turn.turn_id === tid) ?? given.get(tid);
+    return storeOf(sid).complete(row ?? { turn_id: tid, revisions: [] }, signal, urgent);
+  };
+  known.heldTurnSteps ??= (sid: string, turn: TranscriptTurn) => storeOf(sid).heldSteps(turn);
   const call = (name: string, ...args: unknown[]) => (known[name] as ((...args: unknown[]) => unknown) | undefined)?.(...args);
   known.settingsItems ??= async (ids: string[], globals: string[], target: unknown, signal: AbortSignal) => Object.fromEntries(
     await Promise.all([
@@ -118,8 +212,7 @@ export function renderSessionScreen({
   );
   const readOpen = async (sid: string, event: SessionAttached, signal: AbortSignal) => {
     const row = await call('session', sid, signal, true);
-    const held = await call('transcriptIfMoved', sid, row, signal);
-    const transcript = held ?? await call('cachedTranscript', sid) ?? await call('openingTranscript', sid, signal);
+    const transcript = await call('transcriptIfMoved', sid, row, signal) ?? await call('cachedTranscript', sid) ?? await call('openingTranscript', sid, signal);
     return { session: row, transcript, attach: { epoch: event.epoch, cursor: event.seq },
       liveViews: await call('liveViews', sid, signal) ?? [], inputViews: await call('inputViews', sid, signal) ?? [],
       model: { model: await call('sessionModel', sid, signal), default: await call('defaultModel', signal, sid) },
@@ -137,8 +230,6 @@ export function renderSessionScreen({
     return read;
   };
   known.noteSessionDefaultModel ??= (_sid: string, model: unknown) => model;
-  known.turnForSettle ??= async () => null;
-  known.rememberSettledTurn ??= () => null;
   // Anything else the screen or one of its children reaches for answers the way
   // an empty gateway does: a cache knows nothing, a request resolves to nothing.
   // Naming every member instead would make this harness a second, staler copy
@@ -169,15 +260,14 @@ export function renderSessionScreen({
     const tid = session.current_turn_id ?? held?.id;
     const live = session.live ?? (held?.status === 'running' || session.status === 'running');
     if (!live || !tid) return attached(sid);
-    const iteration = attachIteration ?? Math.max(0, ...(held?.iterations.map((step) => (step.position ?? 0) + 1) ?? []));
-    const frames: SseEvent[] = [{ type: 'turn.started', session_id: sid, turn_id: tid,
+    return attached(sid, { turn: attachedTurn(tid, attachSteps, {
       request: session.running_request ?? held?.request ?? '',
-      request_kind: session.running_request_kind ?? held?.requestKind, council: session.running_council ?? held?.council,
-      position: session.running_position ?? held?.position, created_at: session.running_created_at ?? held?.createdAt,
-      started_at: session.running_started_at ?? held?.startedAt }];
-    if (held?.answer) frames.push({ type: 'content.block.delta', field: 'markdown', text: held.answer,
-      block_id: 'answer', turn_id: tid, iteration, offset: 0 });
-    return attached(sid, { turn: { turn_id: tid, iteration, is_truncated: false, frames: frames.concat(attachFrames) } });
+      request_kind: session.running_request_kind ?? held?.requestKind,
+      council: session.running_council ?? held?.council,
+      position: session.running_position ?? held?.position,
+      created_at: session.running_created_at ?? held?.createdAt,
+      started_at: session.running_started_at ?? held?.startedAt,
+    }, { progress: attachProgress }) });
   };
   subscriptions.subscribeOpenSession ??= (sid: string, listener: (event: SseEvent) => void) => {
     const snapshot = opening(sid);
@@ -194,9 +284,15 @@ export function renderSessionScreen({
   let openListener: ((event: SseEvent) => void) | undefined;
   const subscribeOpen = subscriptions.subscribeOpenSession as typeof subscribe;
   subscriptions.subscribeOpenSession = (sid: string, listener: (event: SseEvent) => void) => {
-    openListener = listener;
-    const off = subscribeOpen(sid, listener);
-    return () => { if (openListener === listener) openListener = undefined; off(); };
+    // As the hub does: the store has an event before the screen gets it.
+    const deliver = (event: SseEvent) => {
+      storeOf(sid).dispatch(event.type === 'session.attached'
+        ? attachAction((event as SessionAttached).turn) : { type: 'event', event });
+      listener(event);
+    };
+    openListener = deliver;
+    const off = subscribeOpen(sid, deliver);
+    return () => { if (openListener === deliver) openListener = undefined; off(); };
   };
 
   const screenFor = (sid: string) => (

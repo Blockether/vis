@@ -466,7 +466,7 @@ fn run_markdown(out: &mut String, run: &[(&str, &Value)]) {
 "
         );
     }
-    let forms: Vec<_> = run.iter().flat_map(|(_, s)| array(&s["forms"])).collect();
+    let forms: Vec<_> = run.iter().flat_map(|(_, s)| array(&s["blocks"])).collect();
     let thinking: Vec<_> = run
         .iter()
         .filter_map(|(_, s)| nonblank(&s["thinking"]))
@@ -574,7 +574,7 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Value) {
         .map(str::trim)
         .collect();
     let mut run = Vec::new();
-    for step in array(&turn["iterations"]) {
+    for step in array(&turn["steps"]) {
         let prose = string(&step["assistant_prose"]).trim();
         let prose = if answer.contains(&prose) { "" } else { prose };
         let inputs = !array(&step["user_input"]).is_empty();
@@ -584,7 +584,7 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Value) {
                 run.clear();
             }
         } else if nonblank(&step["thinking"]).is_none()
-            && array(&step["forms"]).is_empty()
+            && array(&step["blocks"]).is_empty()
             && array(&step["attachments"]).is_empty()
         {
             continue;

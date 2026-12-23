@@ -68,30 +68,6 @@ fn plain_text_and_malformed_tags_stay_as_written() {
     );
 }
 
-#[test]
-fn a_line_with_only_a_section_tag_is_removed() {
-    let template = "Rules.\n  {{#shell_on}}\nUse `{{shell}}`.\n  {{/shell_on}}\nEnd.";
-    let on = render(
-        template,
-        Facts {
-            shell_on: true,
-            session_root: "",
-        },
-    );
-    let verb = if cfg!(windows) { "powershell" } else { "bash" };
-    assert_eq!(on, format!("Rules.\nUse `{verb}`.\nEnd."));
-    assert_eq!(
-        render(
-            template,
-            Facts {
-                shell_on: false,
-                session_root: ""
-            }
-        ),
-        "Rules.\nEnd."
-    );
-}
-
 /// Spec files from github.com/mustache/spec (MIT, see the LICENSE beside them).
 const SPEC: [(&str, &str); 3] = [
     (

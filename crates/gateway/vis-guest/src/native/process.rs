@@ -105,28 +105,39 @@ impl Process {
         }
     }
 
-    pub(crate) fn stop(&mut self, scope: StopScope, close_peer: impl FnOnce()) -> Result<()> {
+    /// Stop the worker and return its status. The status is its own if it ended
+    /// before this call.
+    pub(crate) fn stop(
+        &mut self,
+        scope: StopScope,
+        close_peer: impl FnOnce(),
+    ) -> Result<Option<ExitStatus>> {
         let Some(mut child) = self.child.take() else {
             close_peer();
-            return Ok(());
+            return Ok(None);
         };
         let deadline = Instant::now() + STOP_LIMIT;
         #[cfg(target_os = "linux")]
         let spawn_thread = self.spawn_thread.take();
         let captured = child.capture_descendants(scope);
         close_peer();
-        if scope == StopScope::Worker && wait_reaped(&mut *child, Instant::now() + TERM_GRACE) {
-            return captured.map_err(Error::Io);
+        if scope == StopScope::Worker
+            && let Some(status) = wait_reaped(&mut *child, Instant::now() + TERM_GRACE)
+        {
+            return captured.map(|()| Some(status)).map_err(Error::Io);
         }
         let term = child.signal(scope, false);
-        let reaped = wait_reaped(&mut *child, Instant::now() + TERM_GRACE);
+        let mut status = wait_reaped(&mut *child, Instant::now() + TERM_GRACE);
         // Force remaining descendants even when the worker already exited.
-        let kill = if !reaped || scope == StopScope::Tree {
+        let kill = if status.is_none() || scope == StopScope::Tree {
             child.signal(scope, true)
         } else {
             Ok(())
         };
-        if !reaped && !wait_reaped(&mut *child, deadline) {
+        if status.is_none() {
+            status = wait_reaped(&mut *child, deadline);
+        }
+        if status.is_none() {
             // Keep the spawning thread alive while the process is reaped.
             thread::spawn(move || {
                 #[cfg(target_os = "linux")]
@@ -135,17 +146,21 @@ impl Process {
             });
             return Err(Error::Deadline("shutdown"));
         }
-        captured.and(term).and(kill).map_err(Error::Io)
+        captured
+            .and(term)
+            .and(kill)
+            .map(|()| status)
+            .map_err(Error::Io)
     }
 }
 
-fn wait_reaped(child: &mut dyn WorkerProcess, deadline: Instant) -> bool {
+fn wait_reaped(child: &mut dyn WorkerProcess, deadline: Instant) -> Option<ExitStatus> {
     loop {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return true;
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
         }
         if Instant::now() >= deadline {
-            return false;
+            return None;
         }
         thread::sleep(POLL.min(deadline.saturating_duration_since(Instant::now())));
     }

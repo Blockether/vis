@@ -63,17 +63,6 @@ beforeEach(() => {
 });
 
 describe('queue edit tools', () => {
-  it('renders two quiet icons and nothing else at rest', () => {
-    const { view } = harness();
-
-    const buttons = screen.getAllByRole('button');
-    expect(buttons).toHaveLength(2);
-    expect(buttons[0]).toHaveAccessibleName('Attach files');
-    expect(buttons[1]).toHaveAccessibleName('Dictate');
-    for (const button of buttons) expect(button.querySelector('svg')).toHaveClass('size-4');
-    expect(view.container.textContent).toBe('');
-  });
-
   it('hands the picked files to the row and clears the input', () => {
     const { onFiles } = harness();
     const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });

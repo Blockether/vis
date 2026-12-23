@@ -15,14 +15,14 @@ const first = {
   turn_id: 'turn-1',
   request: 'The previous question',
   status: 'completed',
-  iterations: [],
+  steps: [], revisions: [],
   content: [{ id: 'answer-1', type: 'prose', markdown: 'The previous answer' }],
 };
 const latest = {
   turn_id: 'turn-2',
   request: 'The new question',
   status: 'completed',
-  iterations: [],
+  steps: [], revisions: [],
   content: [{ id: 'answer-2', type: 'prose', markdown: 'The new answer' }],
 };
 const body = (turns: typeof first[]) => new Response(JSON.stringify({

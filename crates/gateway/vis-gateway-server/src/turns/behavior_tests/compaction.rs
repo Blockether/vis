@@ -57,7 +57,7 @@ fn seed_two_pairs(db: &vis_store_sqlite::SqliteStore, sid: &str) {
             turn_id: turn.clone(),
             forms: vec![json!({
                 "src":format!("{id}()"), "stdout":output,
-                "tool_name":Runtime::default().tool_name, "tool_call_id":id
+                "tool_name":TOOL, "tool_call_id":id
             })],
             ..Default::default()
         })
@@ -314,7 +314,7 @@ fn rescue_keeps_a_memory_dominated_prefix_and_literal_user_markers() {
                 turn_id: turn.clone(),
                 forms: vec![json!({
                     "src":"read()", "stdout":"old raw log",
-                    "tool_name":Runtime::default().tool_name, "tool_call_id":format!("old{i}")
+                    "tool_name":TOOL, "tool_call_id":format!("old{i}")
                 })],
                 ..Default::default()
             })

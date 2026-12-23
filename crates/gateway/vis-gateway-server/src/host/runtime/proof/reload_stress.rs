@@ -1,4 +1,9 @@
 //! Reload the extensions at each awkward moment of a running turn.
+//!
+//! Run `tools/test-env stage` first. `tools/test-env stage --paths` prints the package stage and
+//! the jail resources. Set `VIS_TEST_SESSION_PACKAGE` to the staged Python package directory and
+//! `VIS_GATEWAY_RESOURCES` to the jail resources. Then run
+//! `cargo test -p vis-gateway-server --lib reload_stress -- --ignored --test-threads=1`.
 
 use super::*;
 
@@ -490,6 +495,37 @@ async fn a_stop_after_the_block_keeps_its_result() {
             out.is_some_and(|out| out.contains("ended")),
             "the settled result was dropped"
         );
+    }))
+    .await;
+}
+
+/// The model must know what a block did before a stop cut it.
+#[tokio::test]
+#[ignore = "Needs the pinned runtime package and OS jail resources"]
+async fn a_stop_in_a_block_keeps_its_output_so_far() {
+    run(Box::pin(async {
+        let rig = Rig::new().await;
+        let started = rig.root.join("started");
+        let source = format!(
+            "import time\nprint('half done', flush=True)\nopen({started:?}, 'w').close()\ntime.sleep(30)"
+        );
+        let cancel = Cancel::default();
+        let (out, ()) = tokio::join!(
+            rig.turn.run_cancellable(rig.call(&source), &cancel),
+            async {
+                while !started.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                cancel.stop();
+            }
+        );
+        let out = out.unwrap();
+        assert_eq!(
+            out.unfinished,
+            Some(vis_engine::transcript::Unfinished::Interrupted)
+        );
+        assert_eq!(out.stdout.as_deref().map(str::trim), Some("half done"));
+        assert_eq!(out.error, None);
     }))
     .await;
 }

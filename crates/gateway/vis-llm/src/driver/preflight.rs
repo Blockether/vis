@@ -130,8 +130,14 @@ impl ModelDriver {
         if facts.provider == "openai-codex" && style == ApiStyle::Responses {
             return Ok(None);
         }
-        // This check does not reserve output tokens by default.
-        let limit = model.input_budget(0);
+        // This check does not reserve output tokens. A default window is only a guess, so it
+        // never refuses a request: the provider decides.
+        let is_known = model.context.or(model.input_limit).is_some();
+        let limit = if is_known {
+            model.input_budget(0)
+        } else {
+            u64::MAX
+        };
         let direct =
             style == ApiStyle::Messages && facts.base_url == "https://api.anthropic.com/v1";
         let count = context::check(

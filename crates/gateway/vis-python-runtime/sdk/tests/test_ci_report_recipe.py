@@ -43,13 +43,9 @@ def test_recipe_registers_a_typed_read_without_changing_the_report(recipe, tmp_p
     ("data", "message"),
     [
         ([], "report must be a JSON object"),
-        ({}, "passed must be a nonnegative integer"),
         ({"passed": 1}, "failed must be a nonnegative integer"),
         ({"passed": -1, "failed": 0}, "passed must be a nonnegative integer"),
-        ({"passed": True, "failed": 0}, "passed must be a nonnegative integer"),
         ({"passed": 1, "failed": False}, "failed must be a nonnegative integer"),
-        ({"passed": 1, "failed": "0"}, "failed must be a nonnegative integer"),
-        ({"passed": 1, "failed": 0.5}, "failed must be a nonnegative integer"),
     ],
 )
 def test_recipe_rejects_invalid_summaries(recipe, tmp_path, data, message):

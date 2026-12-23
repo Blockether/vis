@@ -838,23 +838,21 @@ impl Stream {
             self.output.failure(&response["error"], kind, events);
             return;
         }
+        let incomplete = kind == "response.incomplete" || response["status"] == "incomplete";
         for (i, item) in array(response, "output").enumerate() {
-            if item["type"] != "function_call"
-                || (kind != "response.incomplete" && response["status"] != "incomplete")
-            {
-                let n = self
-                    .item_ids
-                    .get(str_at(item, "id"))
-                    .copied()
-                    .or_else(|| self.inferred.remove(str_at(item, "type")))
-                    .unwrap_or(i as u64);
-                self.item(n, item, true, events);
-            }
+            let n = self
+                .item_ids
+                .get(str_at(item, "id"))
+                .copied()
+                .or_else(|| self.inferred.remove(str_at(item, "type")))
+                .unwrap_or(i as u64);
+            // Calls that did not arrive whole settle with the finish reason.
+            let is_whole = !incomplete || item["type"] != "function_call";
+            self.item(n, item, is_whole, events);
         }
         if response["usage"].is_object() {
             self.output.usage(openai_usage(&response["usage"]), events);
         }
-        let incomplete = kind == "response.incomplete" || response["status"] == "incomplete";
         if incomplete {
             self.output.data.continuation.stop_details =
                 response.get("incomplete_details").cloned();

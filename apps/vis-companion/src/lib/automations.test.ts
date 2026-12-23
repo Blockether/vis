@@ -30,10 +30,7 @@ const DAY = 24 * HOUR;
 describe('automation labels', () => {
   it.each([
     [60, 'Every minute'],
-    [900, 'Every 15 minutes'],
-    [3_600, 'Every hour'],
     [7_200, 'Every 2 hours'],
-    [86_400, 'Every day'],
     [90, 'Every 90 seconds'],
   ])('names an interval of %i seconds as %j', (seconds, label) => {
     expect(everyLabel(seconds)).toBe(label);

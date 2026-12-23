@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
-import { IterationTrace } from '../components/ChatContent';
-import type { TranscriptIteration } from '../lib/types';
+import { StepTrace } from '../components/ChatContent';
+import { storySteps } from '../dev/story-steps';
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 const PASTE = [
@@ -13,7 +13,7 @@ const PASTE = [
 ].join('\n');
 const AFTER =
   ' upewnij sie ze nowy vis-agent desktop pieknie koze uruchomic desktop, upewnij sie ze scisgnieta apka desktopowa potrafi tez zainstalowac vis gateway i go uruchomic zarowno na windowsie linuxie jak i macu';
-const iterations: TranscriptIteration[] = [
+const steps = storySteps([
   {
     position: 1,
     user_input: [
@@ -23,7 +23,7 @@ const iterations: TranscriptIteration[] = [
       },
     ],
   },
-];
+]);
 
 /** A paste folded into a chip in its sentence. States: closed, open. */
 export function PasteChipScene({ state, ready }: { state: string; ready: () => void }) {
@@ -38,7 +38,7 @@ export function PasteChipScene({ state, ready }: { state: string; ready: () => v
   }, [ready, state]);
   return (
     <div className="mx-auto max-w-3xl p-(--layout-lg)">
-      <IterationTrace whole iterations={iterations} />
+      <StepTrace whole steps={steps} />
     </div>
   );
 }

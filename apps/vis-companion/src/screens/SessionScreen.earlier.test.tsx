@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
+import { GatewayError } from '@/lib/gateway';
 import { renderSessionScreen } from './session-screen-harness';
 
 type Watcher = { notify: IntersectionObserverCallback; targets: Set<Element> };
@@ -21,7 +22,7 @@ const row = (index: number) => ({
   turn_id: `t${index}`,
   request: `Turn ${index}`,
   status: 'completed',
-  iterations: [],
+  steps: [], revisions: [],
 });
 const rows = (from: number, to: number) => Array.from({ length: to - from }, (_, at) => row(from + at));
 
@@ -30,9 +31,11 @@ function sessionHolding(
   held: number,
   total: number,
   transcriptEarlier: (signal: AbortSignal) => Promise<unknown>,
+  subscriptions = {},
 ) {
   let offset = total - held;
   return renderSessionScreen({
+    subscriptions,
     client: {
       cachedTranscript: () => rows(offset, total),
       transcriptWindow: () => ({ offset, total }),
@@ -188,6 +191,32 @@ describe('scrolling up to the oldest turn', () => {
       scrollNearOldest();
       expect(transcriptEarlier).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it('silently resumes older history when the gateway returns', async () => {
+    const listeners = new Set<(live: boolean) => void>();
+    const message = 'network error: Failed to fetch';
+    const read = vi.fn(async () => rows(0, 30))
+      .mockRejectedValueOnce(new GatewayError(0, message));
+    sessionHolding(6, 30, read, {
+      subscribeConnection(fn: (live: boolean) => void) {
+        listeners.add(fn);
+        fn(false);
+        return () => listeners.delete(fn);
+      },
+    });
+    await screen.findByText('Turn 24');
+    await act(async () => scrollNearOldest());
+    expect(read).toHaveBeenCalledOnce();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    expect(screen.queryByText('Try again')).not.toBeInTheDocument();
+    act(() => listeners.forEach((fn) => fn(true)));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      scrollNearOldest();
+      expect(screen.getByText('Turn 23')).toBeInTheDocument();
+    });
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('waits for the reader to retry a failed page', async () => {

@@ -101,7 +101,8 @@ import type {
   Toggle,
   TurnComment,
   TranscriptAttachment,
-  TranscriptIteration,
+  TranscriptStep,
+  TurnSteps,
   TranscriptTurn,
   ForkPoint,
   PushDevice,
@@ -130,6 +131,7 @@ import type {
   FileOpener,
 } from './types';
 import { PROTOCOL_HEADERS } from './compat';
+import { SessionTranscript } from './session-transcript';
 import { inputViewsFromWire, type HumanInputRequest } from './human-input';
 import type { ViewAction, ViewActionOutcome } from './view';
 import type { McpAppRpcAnswer } from './mcp-app';
@@ -1189,8 +1191,8 @@ export const FIRST_PAINT_TURNS = 2;
 /** Older history and catch-up reads use larger pages. */
 export const TRANSCRIPT_PAGE = 24;
 
-/** Complete turn traces kept in memory for the next visit. */
-export const TURN_TRACE_CACHE_LIMIT = 2 * TRANSCRIPT_PAGE;
+/** The row of a finished turn that stands in until the stored row is read. */
+export type SettledTurn = TranscriptTurn & { provisional?: true };
 
 /** One windowed transcript response. */
 export interface TranscriptPage {
@@ -4993,9 +4995,7 @@ export class GatewayClient {
     for (const key of Array.from(this.attachmentFetches.keys())) {
       if (key.startsWith(`${sid}\u0000`)) this.attachmentFetches.delete(key);
     }
-    for (const key of Array.from(this.turnTraces.keys())) {
-      if (key.startsWith(`${sid}\u0000`)) this.turnTraces.delete(key);
-    }
+    this.transcripts.delete(sid);
     scheduleSnapshotFlush(snapshotStores);
   }
 
@@ -5667,6 +5667,7 @@ export class GatewayClient {
     const archivedAt = this.cachedSession(sid)?.archived_at;
     const sections = 'queued,transcript,live_views,input_views,model';
     const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=8&attachments=descriptors&summary=true`;
+    const since = this.sessionTranscript(sid).state.seq;
     const answer = await this.request<Session & SessionViewsAnswer & {
       attach: AttachFloor; queued_turns: SubmittedTurn[]; queue_paused: unknown;
       transcript: { turns: TranscriptTurn[]; total: number; offset: number; has_more: boolean };
@@ -5685,7 +5686,7 @@ export class GatewayClient {
     const session = this.storeSessionDetail(sid, currentArchive === archivedAt ? row : { ...row, archived_at: currentArchive });
     const history = await this.storeTranscriptPage(sid, {
       turns: transcript.turns, offset: transcript.offset, total: transcript.total, hasMore: transcript.has_more,
-    }, true, signal);
+    }, since, true, signal);
     signal.throwIfAborted();
     this.storeQueuedTurns(sid, queued_turns);
     this.queuePaused.set(sid, queuePausedFromWire(queue_paused));
@@ -6209,6 +6210,9 @@ export class GatewayClient {
       const at = index ? index.get(turn.turn_id) : start + i;
       if (at === undefined) {
         fresh.push(turn);
+      } else if (turn.status === 'running' && (merged[at] as SettledTurn).provisional) {
+        // The page was read before the turn ended.
+        continue;
       } else if (!sameJson(merged[at], turn)) {
         if (merged === previous) merged = previous.slice();
         merged[at] = turn;
@@ -6403,11 +6407,25 @@ export class GatewayClient {
     limit: number,
     urgent: boolean,
   ): Promise<TranscriptTurn[]> {
+    const since = this.sessionTranscript(sid).state.seq;
     const page = await this.fetchTranscriptPage(sid, { limit }, undefined, urgent);
-    return this.storeTranscriptPage(sid, page, urgent);
+    return this.storeTranscriptPage(sid, page, since, urgent);
   }
 
-  private async storeTranscriptPage(sid: string, page: TranscriptPage, urgent: boolean, signal?: AbortSignal): Promise<TranscriptTurn[]> {
+  /** Put the steps of read turns in the store and take from it the steps of each turn. */
+  private holdSteps(sid: string, turns: TranscriptTurn[], since: number): TranscriptTurn[] {
+    const store = this.sessionTranscript(sid);
+    store.page(turns, since);
+    return store.wholeRows(turns);
+  }
+
+  private async storeTranscriptPage(
+    sid: string,
+    page: TranscriptPage,
+    since: number,
+    urgent: boolean,
+    signal?: AbortSignal,
+  ): Promise<TranscriptTurn[]> {
     const key = this.snapshotKey('transcript', sid);
     const compose = () => {
       const cached = this.cachedTranscript(sid);
@@ -6438,6 +6456,8 @@ export class GatewayClient {
         windowOffset: adjoins ? Math.min(heldOffset, page.offset) : page.offset,
       };
     };
+    const fetched = this.holdSteps(sid, page.turns, since);
+    page = { ...page, turns: fetched };
     let { turns, windowOffset } = compose();
     // A 'running' row we hold from BEFORE this page is a placeholder that no newest
     // page covers again: the byte cap can answer with ONE large newest turn (a
@@ -6463,7 +6483,7 @@ export class GatewayClient {
       const held = new Set(turns.map((turn) => turn.turn_id));
       turns = this.mergeTurns(
         turns,
-        repaired.flat().filter((turn) => held.has(turn.turn_id)),
+        this.holdSteps(sid, repaired.flat().filter((turn) => held.has(turn.turn_id)), since),
         'tail',
       );
     }
@@ -6518,13 +6538,15 @@ export class GatewayClient {
     const window = this.transcriptWindow(sid);
     if (window.offset <= 0) return null;
     const offset = Math.max(0, window.offset - limit);
+    const since = this.sessionTranscript(sid).state.seq;
     const page = await this.fetchTranscriptPage(
       sid,
       { offset, limit: window.offset - offset },
       signal,
       urgent,
     );
-    const turns = this.mergeTurns(this.cachedTranscript(sid), page.turns, 'head');
+    const turns = this.mergeTurns(
+      this.cachedTranscript(sid), this.holdSteps(sid, page.turns, since), 'head');
     writeSnapshot(key, turns);
     transcriptWindows.set(key, { offset: page.offset, total: page.total });
     return turns;
@@ -6591,7 +6613,8 @@ export class GatewayClient {
     // While it still does, the turn's own events drive the reread; reading the
     // page on every 5 s reconcile tick of a running turn was pure waste.
     const provisional = !!cached?.some(
-      (turn) => turn.status === 'running' && !turnStillLive(row, turn),
+      (turn) => (turn as SettledTurn).provisional ||
+        (turn.status === 'running' && !turnStillLive(row, turn)),
     );
     // …and the rows we hold have to ACCOUNT for the row we are revalidating
     // against. `total` is the gateway's own count of this session's turns — the
@@ -6642,7 +6665,7 @@ export class GatewayClient {
   /**
    * ONE produced artifact's retained source —
    * `GET /v1/sessions/:sid/iterations/:iid/attachments/:idx`, the endpoint the
-   * `iteration.completed` / transcript descriptors index. `<img src>` cannot
+   * step and transcript descriptors index. `<img src>` cannot
    * carry the bearer header a token-gated gateway demands, so the bytes are
    * fetched WITH the auth headers and retained as both a Blob and an object URL.
    *
@@ -7507,7 +7530,7 @@ export class GatewayClient {
     sid: string,
     tid: string,
     signal?: AbortSignal,
-  ): Promise<Pick<TranscriptTurn, 'status' | 'content' | 'request' | 'request_kind' | 'council' | 'iteration_count'> | null> {
+  ): Promise<Pick<TranscriptTurn, 'status' | 'content' | 'request' | 'request_kind' | 'council'> | null> {
     try {
       const row = await this.request<Record<string, unknown>>(
         'GET',
@@ -7530,7 +7553,6 @@ export class GatewayClient {
       }
       return {
         status,
-        ...(typeof row.iteration_count === 'number' ? { iteration_count: row.iteration_count } : {}),
         request: typeof row.display_request === 'string' ? row.display_request
           : typeof row.request === 'string' ? row.request : undefined,
         ...(row.request_kind === 'user' || row.request_kind === 'council' ? { request_kind: row.request_kind } : {}),
@@ -7545,22 +7567,19 @@ export class GatewayClient {
     }
   }
 
-  /** A finished turn and its stored steps, without fetching a history page. */
-  async turnForSettle(sid: string, tid: string, signal?: AbortSignal): Promise<TranscriptTurn | null> {
-    const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}?include=trace&wait_ms=400`;
-    const { trace, ...row } = await this.request<TranscriptTurn & {
-      trace?: { iterations?: TranscriptIteration[]; trace_revision?: string };
-    }>('GET', path, undefined, signal);
-    if (row.turn_id !== tid || !isTerminalTurnStatus(row.status ?? '') || !Array.isArray(row.content) ||
-        typeof row.completed_at !== 'number' || typeof row.position !== 'number' ||
-        !Array.isArray(trace?.iterations) || trace.iterations.length !== row.iteration_count) return null;
-    return { ...row, iterations: trace.iterations, iterations_offset: 0,
-      iterations_total: trace.iterations.length, trace_revision: trace.trace_revision };
-  }
-
-  /** Replace the same row, or append only when the absolute positions meet. */
-  rememberSettledTurn(sid: string, row: TranscriptTurn): TranscriptTurn[] | null {
+  /**
+   * Put the row of a finished turn in the cached window and keep its verdict. It replaces
+   * the row of its turn, or follows the last row when the positions meet.
+   */
+  settleTurn(sid: string, row: SettledTurn): TranscriptTurn[] | null {
     if (this.isSessionDeleted(sid)) return null;
+    const verdict = terminalTurnKey(this.base, sid, row.turn_id);
+    snapshots.delete(verdict);
+    snapshots.set(verdict, row.status ?? 'completed');
+    trimSnapshotKind(verdict);
+    if (this.cachedRunningTurn<{ id?: string }>(sid)?.turn.id === row.turn_id) {
+      snapshots.delete(this.snapshotKey('running-turn', sid));
+    }
     const key = this.snapshotKey('transcript', sid);
     const held = this.cachedTranscript(sid) ?? [];
     const window = transcriptWindows.get(key);
@@ -7571,61 +7590,64 @@ export class GatewayClient {
       (tail ? typeof tail.position === 'number' && row.position === tail.position + 1
         : window.total === 0 && (row.position === 0 || row.position === 1));
     if (index < 0 && !append) return null;
-    const turns = append ? [...held, row] : held.map((turn, at) => at === index ? { ...turn, ...row } : turn);
+    const turns = append ? [...held, row] : held.map((turn, at) => at === index ? row : turn);
     writeSnapshot(key, turns);
     if (append) transcriptWindows.set(key, { ...window, total: window.total + 1 });
-    // The turn is proven, but the session metadata has not been re-read.
+    // The turn is proven, but the stored row and the session metadata are not read.
     transcriptStamps.delete(key);
     return turns;
   }
 
-  /** Complete traces by session and turn, in least recently used order. */
-  private readonly turnTraces = new Map<string, { rows: TranscriptIteration[]; revision?: string }>();
+  /** The transcript stores by session, in least recently used order. */
+  private readonly transcripts = new Map<string, SessionTranscript>();
 
-  /** The complete steps of `turn`, or null when this process has not read all of them. */
-  cachedTurnTrace(sid: string, turn: TranscriptTurn): TranscriptIteration[] | null {
-    const key = `${sid}\u0000${turn.turn_id}`;
-    const trace = this.turnTraces.get(key);
-    const total = turn.iterations_total ?? (turn.iterations_offset ?? 0) + (turn.iterations?.length ?? 0);
-    if (!trace || trace.revision !== turn.trace_revision || trace.rows.length < total) return null;
-    this.turnTraces.delete(key);
-    this.turnTraces.set(key, trace);
-    return trace.rows;
+  /** The one holder of the steps of a session. A cached transcript seeds it. */
+  sessionTranscript(sid: string): SessionTranscript {
+    let store = this.transcripts.get(sid);
+    this.transcripts.delete(sid);
+    if (!store) {
+      store = new SessionTranscript((turnId, positions, signal, urgent) =>
+        this.readTurnSteps(sid, turnId, positions, signal, urgent));
+      store.page(this.cachedTranscript(sid) ?? [], store.state.seq);
+    }
+    this.transcripts.set(sid, store);
+    for (const [held, other] of this.transcripts) {
+      if (this.transcripts.size <= SESSION_CACHE_LIMIT) break;
+      if (!other.observed) this.transcripts.delete(held);
+    }
+    return store;
   }
 
-  /** Read after the close commit, not from a trace warm started before its event. */
-  filedViewTrace(sid: string, tid: string, signal: AbortSignal): Promise<TranscriptIteration[]> {
-    return this.turnTrace(sid, tid, signal);
-  }
-
-  async turnTrace(
-    sid: string, tid: string, signal?: AbortSignal, turn?: TranscriptTurn, urgent = false,
-  ): Promise<TranscriptIteration[]> {
-    const revision = turn?.trace_revision;
-    const before = turn?.iterations_offset;
-    const prefixQuery = revision && before ? `&before=${before}&trace_revision=${encodeURIComponent(revision)}` : '';
-    const { trace } = await this.request<{
-      trace?: { iterations?: TranscriptIteration[]; prefix_revision?: string; trace_revision?: string };
-    }>(
+  private async readTurnSteps(
+    sid: string,
+    tid: string,
+    positions?: readonly number[],
+    signal?: AbortSignal,
+    urgent = false,
+  ): Promise<TurnSteps> {
+    const query = positions?.length ? `?positions=${positions.join(',')}` : '';
+    const answer = await this.request<TurnSteps>(
       'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}?include=trace${prefixQuery}`,
+      `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/steps${query}`,
       undefined,
       signal,
       urgent,
     );
-    if (!Array.isArray(trace?.iterations)) throw new Error('Could not load turn steps.');
-    const prefix = !!prefixQuery && trace.prefix_revision === revision;
-    const rows = prefix ? trace.iterations.concat(turn?.iterations ?? []) : trace.iterations;
-    if (signal?.aborted || this.isSessionDeleted(sid)) return rows;
-    const key = `${sid}\u0000${tid}`;
-    this.turnTraces.delete(key);
-    this.turnTraces.set(key, { rows, revision: prefix ? revision : trace.trace_revision });
-    while (this.turnTraces.size > TURN_TRACE_CACHE_LIMIT) {
-      const oldest = this.turnTraces.keys().next();
-      if (oldest.done) break;
-      this.turnTraces.delete(oldest.value);
+    if (!Array.isArray(answer?.revisions) || !Array.isArray(answer.steps)) {
+      throw new Error('Could not load turn steps.');
     }
-    return rows;
+    return answer;
+  }
+
+  /** Every step of a turn. Only the missing and stale ones are read. */
+  turnSteps(sid: string, tid: string, signal?: AbortSignal, urgent = false): Promise<TranscriptStep[]> {
+    const row = this.cachedTranscript(sid)?.find((turn) => turn.turn_id === tid);
+    return this.sessionTranscript(sid).complete(row ?? { turn_id: tid, revisions: [] }, signal, urgent);
+  }
+
+  /** Every step of `turn`, or null when the store does not hold them all. */
+  heldTurnSteps(sid: string, turn: TranscriptTurn): TranscriptStep[] | null {
+    return this.sessionTranscript(sid).heldSteps(turn);
   }
 
   /**

@@ -159,7 +159,6 @@ pub(crate) async fn join(
     let providers = providers::start(
         configuration.clone(),
         store.clone(),
-        events.clone(),
         http.clone(),
         owned_stdio,
         #[cfg(any(
@@ -407,7 +406,7 @@ impl Factories for NativeExecution {
                     .find_map(|key| body.get(*key)?.as_u64())
             })
             .or(call.request.max_tokens)
-            .unwrap_or_else(|| model.output_budget());
+            .unwrap_or_else(|| model.compaction_reserve());
         i64::try_from(model.input_budget(reserve)).ok()
     }
 

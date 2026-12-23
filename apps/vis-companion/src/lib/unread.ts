@@ -29,10 +29,10 @@ export function visibleAnsweredTurnCount(
   runningRequestKind: string | null | undefined = session?.running_request_kind,
 ): number {
   const settledTranscriptTurns = turns.filter(
-    (turn) => turn.request_kind !== 'council' && !['running', 'pending', 'cancelled', 'interrupted'].includes(turn.status ?? ''),
+    (turn) => turn.request_kind !== 'council' && !['running', 'pending', 'cancelled', 'interrupted', 'unknown'].includes(turn.status ?? ''),
   ).length;
   const settledRunningTurn = runningRequestKind !== 'council' && runningTurnStatus != null
-    && !['running', 'pending', 'cancelled', 'interrupted'].includes(runningTurnStatus) ? 1 : 0;
+    && !['running', 'pending', 'cancelled', 'interrupted', 'unknown'].includes(runningTurnStatus) ? 1 : 0;
   return Math.max(answeredTurnCount(session), settledTranscriptTurns + settledRunningTurn);
 }
 

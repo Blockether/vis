@@ -123,7 +123,10 @@ pub enum Status {
     Queued,
     Completed,
     Failed,
+    /// A person stopped the turn, or a leader stopped its subagent.
     Cancelled,
+    /// The gateway stopped before the turn ended.
+    Interrupted,
     Suspended,
     Sent,
 }
@@ -622,6 +625,20 @@ pub struct Delivery {
     pub turn_id: String,
     pub input: Submission,
     pub presentation: Presentation,
+}
+
+impl Delivery {
+    /// The `user_input` row of the step that gets this input.
+    pub fn user_input(&self) -> Value {
+        let mut row = json!({"queued_turn_id": self.turn_id, "request": self.presentation.request});
+        if let Some(display) = &self.presentation.display_request {
+            row["display_request"] = json!(display);
+        }
+        if !self.presentation.attachment_previews.is_empty() {
+            row["attachment_previews"] = json!(self.presentation.attachment_previews);
+        }
+        row
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1136,26 +1153,6 @@ impl SessionQueue {
             ));
             false
         });
-        if !deliveries.is_empty() {
-            let messages: Vec<_> = deliveries
-                .iter()
-                .map(|d| {
-                    let mut m =
-                        json!({"queued_turn_id": d.turn_id, "request": d.presentation.request});
-                    if let Some(s) = &d.presentation.display_request {
-                        m["display_request"] = json!(s);
-                    }
-                    if !d.presentation.attachment_previews.is_empty() {
-                        m["attachment_previews"] = json!(d.presentation.attachment_previews);
-                    }
-                    m
-                })
-                .collect();
-            events.push(Event::new(
-                "turn.input",
-                json!({"turn_id": into,"iteration": iteration,"messages": messages}),
-            ));
-        }
         (deliveries, events)
     }
 
@@ -1287,7 +1284,8 @@ impl SessionQueue {
             Landing::Completed => Status::Completed,
             Landing::Failed => Status::Failed,
             Landing::Suspended => Status::Suspended,
-            Landing::UserCancelled | Landing::Shutdown => Status::Cancelled,
+            Landing::UserCancelled => Status::Cancelled,
+            Landing::Shutdown => Status::Interrupted,
         };
         turn.completed_at = Some(now);
         turn.iteration_count = Some(count);

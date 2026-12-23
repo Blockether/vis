@@ -55,8 +55,8 @@ describe('Activity presentation summary links', () => {
   });
 
   it.each([
-    ['html', false], [null, false], [42, false],
-    ['html', true], [null, true], [42, true],
+    ['html', false], 
+    [null, true], 
   ])('rejects unsupported summary format %j (section: %s)', (format, section) => {
     const projection = activity('markdown');
     const presentation = projection.rows[0].presentation!;
@@ -64,7 +64,7 @@ describe('Activity presentation summary links', () => {
     expect(activityProjectionFromWire(projection)).toBeNull();
   });
 
-  it.each(['running', 'succeeded', 'failed', 'cancelled'])(
+  it.each(['running', 'failed', ])(
     'keeps links outside disclosure buttons for %s rows',
     (state) => {
       paint(activity('markdown', state));

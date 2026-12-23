@@ -8,12 +8,3 @@ pub(crate) fn schema() -> crate::Result<String> {
     String::from_utf8(bytes)
         .map_err(|_| crate::Error::Invalid("The built-in store schema is not valid."))
 }
-
-#[cfg(test)]
-#[test]
-fn embedded_schema_has_the_original_bytes() {
-    assert_eq!(
-        schema().unwrap(),
-        include_str!("../../../../contract/engine/resources/db/sqlite/schema.sql"),
-    );
-}

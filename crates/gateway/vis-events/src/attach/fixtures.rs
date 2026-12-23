@@ -10,9 +10,6 @@ fn override_limits(case: &Value) -> AttachLimits {
     fields!(
         max_step_bytes,
         max_seed_bytes,
-        max_delta_text_bytes,
-        max_step_keys,
-        max_frame_bytes,
         max_missed_events,
         max_missed_bytes,
         max_sse_frame_bytes
@@ -30,14 +27,14 @@ fn contract_attach_stream_fixture() {
         let limits = override_limits(case);
         let mut step = None;
         for raw in case["log"].as_array().unwrap() {
-            OpenStep::apply(
+            LiveTurn::apply(
                 &mut step,
                 &Rc::new(Event::from_wire(raw.clone()).unwrap()),
                 limits,
             );
         }
         assert_eq!(
-            step.as_deref().map_or(Value::Null, OpenStep::wire),
+            step.as_deref().map_or(Value::Null, LiveTurn::wire),
             case["state"],
             "{}",
             case["name"]
@@ -90,7 +87,7 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
     fn take(
         stream: &mut Attachment,
         cx: &mut Context<'_>,
-        tail: &mut Option<Rc<OpenStep>>,
+        tail: &mut Option<Rc<LiveTurn>>,
         seq: &mut u64,
     ) {
         let Poll::Ready(Some((_, item))) = stream.poll_item(cx) else {
@@ -100,20 +97,12 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
             AttachItem::Snapshot(capture) => {
                 *tail = None;
                 *seq = capture.head;
-                if let Some(step) = &capture.step {
-                    for row in step.wire()["frames"].as_array().unwrap() {
-                        OpenStep::apply(
-                            tail,
-                            &Rc::new(Event::from_wire(row.clone()).unwrap()),
-                            AttachLimits::default(),
-                        );
-                    }
-                }
+                tail.clone_from(&capture.step);
             }
             AttachItem::Live(event) => {
                 assert_eq!(event.seq(), *seq + 1);
                 *seq = event.seq();
-                OpenStep::apply(tail, &event, AttachLimits::default());
+                LiveTurn::apply(tail, &event, AttachLimits::default());
             }
             other => panic!("unexpected item: {other:?}"),
         }
@@ -156,14 +145,14 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
             } else {
                 iteration += u64::from(choice == 4);
                 (
-                    Kind::BlockOutput,
-                    json!({"turn_id":format!("turn-{turn}"),"iteration":iteration,"form_index":choice % 3,"stdout":seq.to_string()}),
+                    Kind::StepUpdated,
+                    json!({"turn_id":format!("turn-{turn}"),"step":{"id":format!("turn-{turn}:{iteration}"),"position":iteration,"revision":seq,"status":"running","blocks":[]}}),
                 )
             };
             let event = hub
                 .publish(kind, sid, seq, body.as_object().unwrap().clone(), true)
                 .unwrap();
-            OpenStep::apply(&mut full, &event, AttachLimits::default());
+            LiveTurn::apply(&mut full, &event, AttachLimits::default());
             if seq == cut {
                 let handle = hub.attach_handle("key", None).unwrap();
                 let mut permit = std::pin::pin!(handle.control());
@@ -197,8 +186,8 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
         assert_eq!(through, 100);
         assert!(sse.poll_item(&mut cx).is_pending());
         assert_eq!(
-            full.as_deref().map(OpenStep::wire),
-            tail.as_deref().map(OpenStep::wire),
+            full.as_deref().map(LiveTurn::wire),
+            tail.as_deref().map(LiveTurn::wire),
             "seed {seed}"
         );
     }
@@ -299,4 +288,192 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
     assert_eq!(marker.seq(), seq);
     assert_eq!(marker.as_wire()["event_type"], "turn.queued");
     assert!(bytes(marker.as_wire()) < 1024);
+}
+
+fn step_cases() -> Vec<Value> {
+    let fixture = vis_testkit::load_fixture("transcript-steps");
+    fixture["cases"].as_array().unwrap().clone()
+}
+
+fn event(raw: &Value) -> Rc<Event> {
+    Rc::new(Event::from_wire(raw.clone()).unwrap())
+}
+
+fn revisions(steps: &Value) -> Vec<Value> {
+    steps.as_array().unwrap().iter().map(revision_of).collect()
+}
+
+fn open_step(steps: &Value) -> Option<&Value> {
+    steps
+        .as_array()
+        .unwrap()
+        .last()
+        .filter(|step| step["status"] == "running")
+}
+
+/// The state that attach has after a restart before `log[at]`: the resumed start and the
+/// stored revisions.
+fn restarted(log: &[Value], stored: &Value) -> Option<Rc<LiveTurn>> {
+    let mut state = None;
+    LiveTurn::apply(&mut state, &event(&log[0]), AttachLimits::default());
+    Rc::make_mut(state.as_mut().unwrap()).seed_steps(&revisions(stored));
+    state
+}
+
+#[test]
+fn every_attach_point_gives_the_steps_of_the_transcript_fixture() {
+    for case in step_cases() {
+        let log = case["log"].as_array().unwrap();
+        let mut state = None;
+        for (at, raw) in log.iter().enumerate() {
+            let expected = &case["states"][at];
+            if case["restart"] == at {
+                state = restarted(log, expected);
+            }
+            // The end of a turn that the restart did not resume comes to the same state.
+            if case["restart"] != at || at + 1 == log.len() {
+                LiveTurn::apply(&mut state, &event(raw), AttachLimits::default());
+            }
+            let name = format!("{} {at}", case["name"]);
+            if at + 1 == log.len() {
+                assert!(state.is_none(), "{name}");
+                break;
+            }
+            let wire = state.as_deref().unwrap().wire();
+            vis_testkit::assert_schema("gateway", "attach_transcript", &wire);
+            assert_eq!(wire["turn_id"], log[0]["turn_id"], "{name}");
+            assert_eq!(wire["start"], payload(&log[0]), "{name}");
+            assert_eq!(wire["steps"], json!(revisions(expected)), "{name}");
+            assert_eq!(wire.get("open_step"), open_step(expected), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_lost_event_never_gives_a_wrong_open_step() {
+    for case in step_cases() {
+        let log = case["log"].as_array().unwrap();
+        let last = log.len() - 1;
+        for lost in 1..last {
+            if case["restart"] == lost {
+                continue;
+            }
+            let mut state = None;
+            for at in 0..last {
+                let expected = &case["states"][at];
+                if at == lost {
+                    continue;
+                }
+                if case["restart"] == at {
+                    state = restarted(log, expected);
+                } else {
+                    LiveTurn::apply(&mut state, &event(&log[at]), AttachLimits::default());
+                }
+                let name = format!("{} lost {lost}, at {at}", case["name"]);
+                let wire = state.as_deref().unwrap().wire();
+                if let Some(held) = wire.get("open_step") {
+                    assert_eq!(Some(held), open_step(expected), "{name}");
+                }
+                // A whole step repairs its row and, by `previous`, the row before it.
+                if log[at]["type"] == "step.updated" {
+                    assert_eq!(wire["steps"], json!(revisions(expected)), "{name}");
+                    assert_eq!(wire.get("open_step"), open_step(expected), "{name}");
+                }
+            }
+            LiveTurn::apply(&mut state, &event(&log[last]), AttachLimits::default());
+            assert!(state.is_none());
+        }
+    }
+}
+
+fn long_turn(positions: u64, code: usize) -> Rc<LiveTurn> {
+    let mut state = None;
+    let mut feed = |kind, body: Value| {
+        let fields = body.as_object().unwrap().clone();
+        let event = Rc::new(Event::new(kind, "A", 1, 1, fields));
+        LiveTurn::apply(&mut state, &event, AttachLimits::default());
+    };
+    feed(
+        Kind::TurnStarted,
+        json!({"turn_id":"t","request":"Check.","created_at":0,"started_at":0}),
+    );
+    for position in 1..=positions {
+        let is_open = position == positions;
+        let blocks = if is_open {
+            json!([{"id":format!("t:{position}:0"),"index":0,"status":"running","code":"x".repeat(code)}])
+        } else {
+            json!([])
+        };
+        feed(
+            Kind::StepUpdated,
+            json!({"turn_id":"t","step":{"id":format!("t:{position}"),"position":position,
+                "revision":1,"status":if is_open { "running" } else { "done" },"blocks":blocks}}),
+        );
+    }
+    state.unwrap()
+}
+
+#[test]
+fn an_open_step_that_does_not_fit_is_absent_and_its_revision_stays() {
+    let limits = AttachLimits::default();
+    let wire = long_turn(2, limits.max_step_bytes).wire();
+    vis_testkit::assert_schema("gateway", "attach_transcript", &wire);
+    assert!(wire.get("open_step").is_none());
+    assert_eq!(wire["steps"][1]["id"], "t:2");
+    assert_eq!(wire["steps"][1]["status"], "running");
+    // The step fits its own limit, but not the frame beside many revisions.
+    let request = AttachRequest {
+        session_id: "00000000-0000-0000-0000-000000000001".into(),
+        attach_id: 1,
+        resume: None,
+    };
+    for (positions, is_sent) in [(2, true), (5000, false)] {
+        let turn = long_turn(positions, limits.max_step_bytes - 1000).wire();
+        assert!(turn.get("open_step").is_some());
+        let frame = attached_frame(limits, &request, "epoch", 1, 1, turn, None);
+        vis_testkit::assert_schema("gateway", "session_attached", &frame);
+        assert_eq!(frame["turn"].get("open_step").is_some(), is_sent);
+        assert_eq!(
+            frame["turn"]["steps"].as_array().unwrap().len() as u64,
+            positions
+        );
+        assert!(!vis_codec::sse::encode_frame(&frame).unwrap().elided);
+    }
+}
+
+#[test]
+fn an_elided_step_frame_names_its_turn_and_step() {
+    let large = "x".repeat(vis_codec::sse::MAX_FRAME_BYTES);
+    let step = json!({"id":"t:3","position":3,"revision":2,"status":"running","thinking":large,"blocks":[]});
+    for (kind, body) in [
+        (Kind::StepUpdated, json!({"turn_id":"t","step":step})),
+        (
+            Kind::StepText,
+            json!({"turn_id":"t","step_id":"t:3","base_revision":1,"revision":2,
+                "field":"thinking","offset":0,"text":large}),
+        ),
+        (
+            Kind::BlockUpdated,
+            json!({"turn_id":"t","step_id":"t:3","base_revision":1,"revision":2,
+                "block":{"id":"t:3:0","index":0,"status":"running","code":large}}),
+        ),
+    ] {
+        let event = Event::new(kind, "A", 7, 1, body.as_object().unwrap().clone());
+        let frame = vis_codec::sse::encode_frame(event.as_wire()).unwrap();
+        assert!(frame.elided);
+        let mut items = vis_codec::sse::Decoder::default()
+            .push(&frame.bytes)
+            .unwrap();
+        let Some(vis_codec::sse::Item::Event(sent)) = items.pop() else {
+            panic!("expected one event")
+        };
+        let sent: Value = serde_json::from_str(&sent.data).unwrap();
+        for marker in [&sent, event.replay_elision().as_wire()] {
+            assert_eq!(marker["type"], "event.elided");
+            assert_eq!(marker["event_type"], kind.name());
+            assert_eq!(marker["turn_id"], "t");
+            assert_eq!(marker["step_id"], "t:3");
+            vis_testkit::assert_schema("gateway", "event_elided_payload", marker);
+        }
+    }
 }

@@ -104,7 +104,6 @@ function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHead
 export type SessionHeaderModel = Readonly<{
   title: string;
   sessionId: string;
-  connected: boolean;
   /** `provider@label/model`, when the session runs on one of several accounts of a provider. */
   route?: string | null;
   goal?: SessionGoal | null;
@@ -308,7 +307,7 @@ export function SessionHeader({
       className={`z-10 pane-header-height gap-0 window-top:min-h-(--layout-touch) ${sessionBarClass()}`}
     >
       {navigation}
-      <div className="flex min-w-0 flex-1 flex-col justify-center px-(--layout-md) py-(--layout-xs) mouse:py-0">
+      <div className="flex min-w-0 flex-1 items-center gap-(--layout-xs) px-(--layout-md) py-(--layout-xs) mouse:py-0">
         <div className="flex min-w-0 items-center gap-(--layout-xs)" data-session-title>
           <SessionTitle model={model} rename={renaming ? commands.rename : undefined}
             stopRename={() => setRenaming(false)} openMenu={openMenu} expanded={menu !== null} />
@@ -326,14 +325,8 @@ export function SessionHeader({
         </Button>
         </div>
         {model.route && (
-          <div className="truncate face-app type-compact-control text-dialog-hint" title="The account this session runs on">
+          <div className="max-w-[35%] shrink-0 truncate face-app type-compact-control text-dialog-hint" title={model.route}>
             {model.route}
-          </div>
-        )}
-        {!model.connected && (
-          <div className="flex min-w-0 items-center gap-(--layout-compact) face-app type-compact-control text-dialog-hint">
-            <span className="size-1.5 shrink-0 animate-pulse bg-turn-edge motion-reduce:animate-none" />
-            <span className="shrink-0">Reconnecting</span>
           </div>
         )}
       </div>

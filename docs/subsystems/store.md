@@ -41,6 +41,20 @@ The gateway reuses a session's `FoldSnapshot` while `fold_head` matches.
 The cache uses the context TTL, LRU eviction and size cap. Changes to the
 global session revision alone leave the snapshot valid.
 
+### Transcript steps
+
+`session_turn_step` has one row per attempt and step position. `view` is the step
+as the gateway sends it ([Transcript](../TRANSCRIPT.md)). `step_put` replaces a row
+only with a higher revision. `iteration_id` names the saved model call of the step.
+The host reads the files of the step through it.
+
+`turn_finish` closes an open step of its run. `interrupt_open_steps` closes the steps
+that a stopped gateway left open.
+
+Migration adds the empty table and rewrites no row, so its time does not grow with
+the store. A turn from before generation 50 has only `session_turn_iteration` rows.
+The host reads them as steps with revision 1 and the status of the row.
+
 ## Add a backend
 
 1. Create a backend crate under `crates/gateway/` and implement `vis_store::Store`. Use `vis_store::Error`, including `Error::Conflict` for a lost write race and `Error::Closed` for a closed store.
@@ -202,7 +216,9 @@ global session revision alone leave the snapshot valid.
 | export session tree | Not implemented. Export must read the tree in one snapshot, resolve offloaded bytes through the attachment host, and deduplicate them by SHA-256. A raw SQL dump is not a portable snapshot. |
 | import session tree | Not implemented. Import must remap the full graph, resolve the destination root and group under the same writer, retain the import receipt, and settle live rows. Committing only a subset would corrupt the restored tree. |
 | with read snapshot | Not public. Multi-step reads in this crate already use one SQLite read transaction. The core port needs a typed compound read before callers can request arbitrary cross-operation snapshots; do not expose a connection or call public readers under the writer lock. |
-| read turn trace | `turn_trace` — Durable Activity references still need the first-page join. |
+| store transcript step | `step_put` |
+| read transcript steps | `turns_steps` — Has only steps that the gateway sent. |
+| close steps of a stopped gateway | `interrupt_open_steps` |
 | session turn window | `session_turn_window` |
 | previous session request usage | `previous_session_request_usage` |
 | list session turns council inputs | `turns_council_inputs` |

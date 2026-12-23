@@ -13,7 +13,7 @@ const runningTurn = () => ({
     id: 'turn-1',
     request: 'Check the logs',
     answer: '',
-    iterations: [],
+    steps: [], revisions: [],
     startedAt: Date.now(),
     status: 'running',
   },

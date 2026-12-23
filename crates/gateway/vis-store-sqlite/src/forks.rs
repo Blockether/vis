@@ -251,7 +251,7 @@ fn copy_turn(
     for from in rows(
         db,
         "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",
-        [old_state],
+        [&old_state],
         |r| r.get::<_, String>(0),
     )? {
         // The same query in this transaction built the map.
@@ -278,6 +278,15 @@ fn copy_turn(
             }
         }
         copy(db, "session_turn_iteration", &fields, &from, &changes)?;
+    }
+    for mut step in crate::steps::state_steps(db, &old_state)? {
+        step.iteration_id = step
+            .iteration_id
+            .and_then(|from| iterations.get(&from).cloned());
+        if let Some(input) = step.step.get_mut("user_input") {
+            remap_attachment_ids(input, |id| attachments.get(id).map(|(new, _)| new.as_str()));
+        }
+        crate::steps::put_copy(db, &state, &id, step)?;
     }
     for (from, (to, owner)) in attachments {
         copy(

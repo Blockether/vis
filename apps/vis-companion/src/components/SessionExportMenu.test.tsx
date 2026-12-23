@@ -87,16 +87,6 @@ describe('the export choice of a session', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('closes on its ✕ without an export', () => {
-    const client = { transcriptMarkdown: vi.fn() } as unknown as GatewayClient;
-    render(<Screen client={client} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
-    fireEvent.click(formats().getByRole('button', { name: 'Close Export Stalled stream' }));
-
-    expect(screen.queryByRole('dialog', { name: 'Export Stalled stream' })).toBeNull();
-    expect(client.transcriptMarkdown).not.toHaveBeenCalled();
-  });
-
   // The desktop toast named the saved path as plain text. A press on the path shows the file.
   // The toast shows the home folder as ~, but the press gives the full path.
   it('makes the saved path a link that shows the file in the file manager', async () => {

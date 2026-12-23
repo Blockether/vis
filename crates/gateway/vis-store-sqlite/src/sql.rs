@@ -1,7 +1,7 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 49;
+pub(crate) const GENERATION: i64 = 50;
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[

@@ -49,6 +49,35 @@ fn mac_jail(dir: &Path) -> Jail {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "needs the pinned macOS jail release resources"]
+fn an_unconfined_worker_that_ends_at_start_keeps_its_status_and_output() {
+    let temp = Temp::new();
+    let launcher = Launcher::unconfined(mac_jail(&temp.0), temp.0.clone(), temp.0.clone());
+    // The child can end before or after the launcher reads its group.
+    for round in 0..50 {
+        let log = temp.0.join(format!("{round}.log"));
+        let mut command = Command::new(temp.0.join("missing"));
+        command.current_dir(&temp.0);
+        let mut child = launcher
+            .spawn(
+                command,
+                LaunchPurpose::Extension {
+                    run_dir: temp.0.clone(),
+                },
+                LaunchStdio {
+                    stdout: None,
+                    stderr: Some(fs::File::create(&log).unwrap().into()),
+                },
+            )
+            .unwrap();
+        assert!(!child.wait().unwrap().success());
+        let output = fs::read_to_string(&log).unwrap();
+        assert!(output.contains("No such file"), "{output}");
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "needs the pinned macOS jail release resources"]
 fn real_seatbelt_allows_one_write_and_blocks_denied_paths() {
     let temp = Temp::new();
     let root = &temp.0;

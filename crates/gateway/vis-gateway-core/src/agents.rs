@@ -898,23 +898,27 @@ pub fn progress_field(
     )]
     let (key, text) = match kind {
         // The driver publishes accepted progress prose in one delta before running its code.
-        Kind::ContentBlockDelta
-            if fields
-                .get("block_id")?
-                .as_str()?
-                .rsplit_once(':')?
-                .0
-                .ends_with(":assistant-prose")
+        Kind::StepText
+            if fields.get("field")?.as_str()? == "assistant_prose"
                 && fields.get("offset")?.as_u64()? == 0 =>
         {
             ("note", fields.get("text")?.as_str()?.trim().to_owned())
         }
-        Kind::IterationCompleted => (
+        Kind::StepUpdated if fields.get("step")?.get("status")? != "running" => (
             "note",
-            fields.get("assistant_prose")?.as_str()?.trim().to_owned(),
+            fields
+                .get("step")?
+                .get("assistant_prose")?
+                .as_str()?
+                .trim()
+                .to_owned(),
         ),
-        Kind::BlockActivity | Kind::BlockOutput => {
-            let rows = fields.get("activity")?.get("rows")?.as_array()?;
+        Kind::BlockUpdated => {
+            let rows = fields
+                .get("block")?
+                .get("activity")?
+                .get("rows")?
+                .as_array()?;
             let row = rows
                 .iter()
                 .rev()
@@ -3051,19 +3055,19 @@ mod tests {
         let event = |kind, payload: Value| progress_field(kind, payload.as_object().unwrap());
         assert_eq!(
             event(
-                Kind::ContentBlockDelta,
-                json!({"block_id":"t:reasoning:1","text":"private","offset":0})
+                Kind::StepText,
+                json!({"field":"thinking","text":"private","offset":0})
             ),
             None
         );
         for (kind, fields) in [
             (
-                Kind::ContentBlockDelta,
-                json!({"block_id":"t:assistant-prose:1","offset":0,"text":"Checking workers."}),
+                Kind::StepText,
+                json!({"field":"assistant_prose","offset":0,"text":"Checking workers."}),
             ),
             (
-                Kind::BlockActivity,
-                json!({"activity":{"rows":[{"presentation":{"headline":"Reading","summary":"src.rs"},"state":"running"}]}}),
+                Kind::BlockUpdated,
+                json!({"block":{"activity":{"rows":[{"presentation":{"headline":"Reading","summary":"src.rs"},"state":"running"}]}}}),
             ),
         ] {
             let (field, text) = event(kind, fields).unwrap();

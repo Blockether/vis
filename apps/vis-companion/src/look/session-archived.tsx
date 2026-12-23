@@ -1,14 +1,14 @@
 import { useEffect } from 'react';
-import { IterationTrace } from '../components/ChatContent';
+import { StepTrace } from '../components/ChatContent';
 import { SessionArchivedBar } from '../components/SessionArchived';
-import type { TranscriptIteration } from '../lib/types';
+import { storySteps } from '../dev/story-steps';
 
-const iterations: TranscriptIteration[] = [
+const steps = storySteps([
   {
     position: 1,
     user_input: [{ request: 'Check that the gateway marks the session archived after a sync.' }],
-  } as TranscriptIteration,
-];
+  },
+]);
 
 const noop = () => {};
 const ERROR = 'Gateway unreachable. Try again.';
@@ -18,7 +18,7 @@ export function SessionArchivedScene({ state, ready }: { state: string; ready: (
   return (
     <div className="flex h-dvh flex-col">
       <div className="mx-auto w-full max-w-3xl flex-1 overflow-hidden p-(--layout-lg)">
-        <IterationTrace whole iterations={iterations} />
+        <StepTrace whole steps={steps} />
       </div>
       <SessionArchivedBar
         archivedAt={new Date(2026, 11, 18, 14, 36).getTime()}

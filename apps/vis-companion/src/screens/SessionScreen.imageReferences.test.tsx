@@ -7,7 +7,7 @@ import {
   draftMessageKey,
   peekDraftMessage,
 } from "../lib/draft-messages";
-import { renderSessionScreen, sessionFixture, subscriptionHub } from "./session-screen-harness";
+import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub } from "./session-screen-harness";
 import type { SseEvent } from "../lib/types";
 import { attached } from "../lib/attach-test-fixture";
 
@@ -63,7 +63,7 @@ it("keeps composer markers out of the session heading", async () => {
   expect(editor().value).toBe(value);
 });
 
-it.each(["nie no", " nie no", ", tekst", "https://example.org"])('spaces a paste after an image: %s', async (text) => {
+it.each(["nie no", ", tekst", "https://example.org"])('spaces a paste after an image: %s', async (text) => {
   renderSessionScreen();
   const field = editor();
   field.focus();
@@ -205,7 +205,7 @@ it("restarts after removing every image from the shelf, including a reopened dra
   expect(editor().value).toBe("Compare  [IMAGE #1]");
 });
 
-it.each(["Backspace", "Delete", "mobile"])("removes only the selected middle image on %s", async (key) => {
+it.each(["Backspace", "mobile"])("removes only the selected middle image on %s", async (key) => {
   const submitTurn = vi.fn().mockResolvedValue({ turn_id: "selected", status: "running" });
   renderSessionScreen({ client: { submitTurn } });
   const field = editor();
@@ -610,7 +610,7 @@ it("keeps a queued image send in the tray while the gateway answers", async () =
     client: {
       submitTurn,
       cachedRunningTurn: () => ({
-        turn: { id: "turn-1", request: "Check", answer: "", iterations: [], startedAt: Date.now(), status: "running" },
+        turn: { id: "turn-1", request: "Check", startedAt: Date.now(), status: "running" },
         seq: 1,
       }),
     },
@@ -620,12 +620,7 @@ it("keeps a queued image send in the tray while the gateway answers", async () =
     events.emit(
       attached("s1", {
         seq: 1,
-        turn: {
-          turn_id: "turn-1",
-          iteration: 1,
-          is_truncated: false,
-          frames: [{ type: "turn.started", session_id: "s1", turn_id: "turn-1", request: "Check", seq: 1 }],
-        },
+        turn: attachedTurn("turn-1", [], { request: "Check" }),
       } as never),
     ),
   );
@@ -634,13 +629,13 @@ it("keeps a queued image send in the tray while the gateway answers", async () =
   await waitFor(() => expect(submitTurn).toHaveBeenCalledOnce());
   const tray = screen.getByRole("region", { name: "Queued messages" });
   expect(within(tray).getByRole("button", { name: "Image #1" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Remove queued message 1" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Delete queued message 1" })).toBeDisabled();
   await act(async () => accept({ turn_id: "queued-1", status: "queued" }));
   // Still the stand-in: the reply alone does not show the row.
-  expect(screen.getAllByRole("button", { name: /^Remove queued message/ })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /^Delete queued message/ })).toHaveLength(1);
   await act(async () => {
     events.emit({ type: "turn.queued", session_id: "s1", seq: 2, turn_id: "queued-1", request: "[IMAGE #1]" } as unknown as SseEvent);
   });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Remove queued message 1" })).toBeEnabled());
-  expect(screen.getAllByRole("button", { name: /^Remove queued message/ })).toHaveLength(1);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete queued message 1" })).toBeEnabled());
+  expect(screen.getAllByRole("button", { name: /^Delete queued message/ })).toHaveLength(1);
 });

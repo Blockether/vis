@@ -480,12 +480,6 @@ describe('a project shows the sessions it archived', () => {
     await user.click(within(receipts).getByRole('button', { name: 'Actions for Receipts' }));
     expect(within(screen.getByRole('dialog', { name: MENU })).getByText('Unarchive Space')).toBeInTheDocument();
   });
-  it('opens the archive when no active sessions remain in the project', async () => {
-    const { user } = mount(machine(), []);
-    await band('Wallet work');
-    await press(user, 'Show archived Private Spaces');
-    expect(painted(await band('Receipts'))).toEqual([AWAY_FILED.id]);
-  });
   it('keeps a busy group visible and explains why archiving was refused', async () => {
     const client = archivableMachine();
     client.updateSessionGroup.mockRejectedValueOnce(

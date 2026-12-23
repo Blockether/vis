@@ -1,6 +1,6 @@
 import { testTitle, workTitle, type ActivityRow } from './activity';
 import { attachmentIsArtifact, isVisualization } from './artifacts';
-import type { IterationAttachment, TranscriptForm } from './types';
+import type { IterationAttachment, TranscriptBlock } from './types';
 
 const testNames = new Intl.ListFormat('en');
 
@@ -15,9 +15,8 @@ function summaryHeading(text: string): string {
   return heading;
 }
 
-function blockSource(form: TranscriptForm | undefined): string {
-  const source = form?.code ?? form?.source ?? form?.src ?? form?.display_code;
-  return typeof source === 'string' ? source : '';
+function blockSource(block: TranscriptBlock | undefined): string {
+  return block?.code ?? block?.display_code ?? '';
 }
 
 export function commandLabel(text: string): string {
@@ -84,21 +83,21 @@ function activityTitle(row: ActivityRow | undefined): string {
 export function digestCaption(
   thinking: string,
   rows: ActivityRow[],
-  forms: TranscriptForm[],
+  blocks: TranscriptBlock[],
   attachments: IterationAttachment[],
-  counts?: { running: number; failed: number; cancelled: number },
+  counts?: { running: number; failed: number; cancelled: number; notRun?: number },
 ): { icon: 'image' | 'edit' | ReturnType<typeof operationIcon>; title: string } {
-  if (thinking && !forms.length && !rows.length && !attachments.length) {
+  if (thinking && !blocks.length && !rows.length && !attachments.length) {
     const first = thinking.trimStart().split(/\r?\n/, 1)[0].trim();
     const label = summaryHeading(first) || first || 'Thinking';
     const comma = label.length > 64 ? label.search(/,(?!\d)/) : -1;
     return { icon: 'terminal', title: comma > 0 ? label.slice(0, comma).trimEnd() : label };
   }
-  const source = blockSource(forms.at(-1));
+  const source = blockSource(blocks.at(-1));
   const heading = summaryHeading(thinking);
   const file = attachments.filter(attachmentIsArtifact).at(-1);
   const row = rows.find((item) => item.state === 'running') ?? rows.at(-1);
-  const operation = row?.operation ?? forms.at(-1)?.op;
+  const operation = row?.operation ?? blocks.at(-1)?.op;
   // A failed call has no attachment yet. Never put its markup in the caption.
   const attempt = !file && !row && /^\s*(?:await\s+)?(visualize|attach)\s*\(/m.exec(source)?.[1];
   if (isVisualization(file?.filename, file?.media_type) || operation === 'visualize' ||
@@ -125,8 +124,9 @@ export function digestCaption(
     if (shell) fallback = 'Shell command';
     // A preview has no source yet.
     else if (counts.running) fallback = source ? 'Running code' : 'Preparing tool call';
-    else fallback = counts.failed ? 'Execution failed' : 'Execution cancelled';
-  }
+    else fallback = counts.failed ? 'Execution failed'
+      : blocks.some((block) => block.status === 'interrupted') ? 'Execution interrupted' : 'Execution cancelled';
+  } else if (counts?.notRun && counts.notRun === blocks.length) fallback = 'Code not run';
   return {
     icon: edit ? 'edit' : operationIcon(row),
     // The tools name the work. A thinking heading only fills in before the first operation.

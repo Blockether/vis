@@ -88,9 +88,9 @@ Tests use a fake Keychain and loopback Enterprise Server.
 | Chat and Messages | Chat text and tool deltas. Messages visible text, thinking progress and settled usage. Last usage wins, so output-only reports zero input tokens. |
 | Thinking count | Without a count, subtract the byte estimate of visible output (bytes/4) from total. |
 | Gemini and Responses | Complete signed Gemini replay without a synthetic tool result. Responses text, reasoning, usage and fixed-rate cost. |
-| Limits | Two Google quota errors compare class, retryability and delay. Ten shared header cases compare request, token and unified windows. Eight retry plans compare budget, hints and policy. Date-form `Retry-After` uses the normal ladder. The default fleet sets no RPM or TPM gates. |
-| Routing | `llm.routing/provider-fallback` after 429 budget exhaustion or a transient 5xx swap. `llm.routing/model-fallback` after excluding an unsupported model. Compare 429 (`Retry-After: 1`), 503, 529 and 400 (`model_not_supported`) in `tests/providers/routing.json` and `llm_routing_trace` on a settled iteration. `provider.retry` tracks retries separately. |
-| OAuth | `tests/providers/reauthentication.json` checks refresh and error projection with an in-memory store and a refused expired or revoked grant. After a first visible delta, native loopback expires the credential and keeps the partial turn. Refused refresh blocks the next model request, reports `rejected` and emits typed `iteration.error`. New PKCE sign-in replaces the account for the next stream. Logout clears saved Vis credentials without remote revocation. |
+| Limits | Two Google quota errors compare class, retryability and delay. Ten shared header cases compare request, token and unified windows. Eight retry plans compare budget, hints and policy. `Retry-After` is read as seconds, fractions of a second or a date, and `retry-after-ms` wins. The default fleet sets no RPM or TPM gates. |
+| Routing | `llm.routing/provider-fallback` after 429 budget exhaustion or a transient 5xx swap. `llm.routing/model-fallback` after excluding an unsupported model. Compare 429 (`Retry-After: 1`), 503, 529 and 400 (`model_not_supported`) in `tests/providers/routing.json` and `llm_routing_trace` on a settled iteration. `turn.progress` with `provider-retry` tracks retries separately. |
+| OAuth | `tests/providers/reauthentication.json` checks refresh and error projection with an in-memory store and a refused expired or revoked grant. After a first visible delta, native loopback expires the credential and keeps the partial turn. Refused refresh blocks the next model request, reports `rejected` and closes the step as `failed` with a typed `error`. New PKCE sign-in replaces the account for the next stream. Logout clears saved Vis credentials without remote revocation. |
 
 ### Offline evidence by preset
 
@@ -156,7 +156,7 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 | Anthropic Threads | Check the history suffix before continuing. On a cursor miss, replay once before output. A paused thread rejects input. A refused answer cannot continue. System or tool changes drop old signed thinking on replay. OAuth and explicit server fallback use full Messages. |
 | Threads storage | Keep a bounded cursor in Vis home for five minutes with opaque message ID and request identity and history hashes. Omit text and credentials. Remove before continuing. Expiry or identity or history changes cause a miss. |
 | Claude refusal fallback | When enabled on supported models, request the server default fallback. Keep response text and serving model and discard the first model's thinking and tools. Trace refusal category and requested and serving model. Price at the serving model's declared rate. |
-| Watchdog | `provider.retry` gives reason, model, attempt, budget, delay and phase. `no-response` waits for headers, `stream-idle` for bytes and `stream-stalled` for model progress. The message distinguishes the first byte from later bytes and omits provider bodies and transport exceptions. A scripted clock checks header timeout and same-route retry. The native journal checks the schema. |
+| Watchdog | `turn.progress` with `progress: "provider-retry"` gives `attempt`, `max_retries`, `delay_ms` and the `error` type and message; `reason` is one of the values below or the failure category. One ladder in `ModelDriver` counts every retry of a route, also after partial output. A broken or silent stream gets three. `no-response` waits for headers, `stream-idle` for bytes and `stream-stalled` for model progress. The message distinguishes the first byte from later bytes and omits provider bodies and transport exceptions. A scripted clock checks header timeout and same-route retry. The engine tests check the schema. |
 | Codex pricing | `codex_fast_mode` and legacy `service_tier` apply only to Codex routes. Fast prices each priced token class at 2× and ultrafast at 6×. Token counts stay fixed. |
 | Image attachments | Validate base64, signature, count and size. Complete inline images save with the iteration. Read descriptors from artifacts and bytes from iteration attachments. Skip URLs and partial images. Replay and checkpoints omit bytes. |
 | Utilization | Cache reads use the last eight requests on the same session and route, for five minutes from request start. Save utilization with the iteration. The live meter stays in memory. Cache reads measure past use only. |
@@ -210,7 +210,7 @@ probe_api() {
   shift 2
   printf 'header = "Authorization: Bearer %s"\n' "$(cat "$VIS_PROBE_HOME/gateway.token")" |
     curl --config - --silent --show-error --fail-with-body -X "$method" \
-      -H 'x-vis-protocol: 25' -H 'accept: application/json' "$@" "$VIS_PROBE_URL/$route"
+      -H 'x-vis-protocol: 26' -H 'accept: application/json' "$@" "$VIS_PROBE_URL/$route"
 }
 probe_provider() {
   id=$1
@@ -240,7 +240,7 @@ Sign in or set the key for the account or local server under test. Run its row:
 | Mistral | `probe_provider mistral` |
 | OpenCode Go | `probe_provider opencode-go` |
 
-Set `model` to a listed model this account can use. The turn can incur charges. Use a disposable project folder. Poll the turn GET until it ends, then check provider and model in the trace.
+Set `model` to a listed model this account can use. The turn can incur charges. Use a disposable project folder. Poll the turn GET until it ends, then check provider and model in the steps.
 
 ```sh
 probe_api PATCH v1/router --json "$(jq -nc --arg p "$id" --arg m "$model" \
@@ -251,7 +251,7 @@ sid=$(probe_api POST v1/sessions --json "$(jq -nc \
 tid=$(probe_api POST "v1/sessions/$sid/turns" \
   --json '{"request":"Reply with one word: ready."}' | jq -er .turn_id)
 probe_api GET "v1/sessions/$sid/turns/$tid"
-probe_api GET "v1/sessions/$sid/turns/$tid?include=trace"
+probe_api GET "v1/sessions/$sid/turns/$tid/steps"
 ```
 
 | Preset | Live checks |

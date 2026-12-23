@@ -167,14 +167,6 @@ def test_live_table_from_async_script(connect):
     asyncio.run(exercise())
 
 
-def test_attach_app_from_sync_script(connect):
-    with connect(Client) as client, client.bind(session="one"):
-        app = View.attach(ui.app("Jobs", _table(), key="app"))
-        assert app.placement == "attachment"
-        assert app.state()["nodes"][0]["id"] == "jobs"
-        assert app.close(summary="Done") == {"summary": "Done"}
-
-
 def test_attach_app_from_async_script(connect):
     async def exercise():
         async with connect(AsyncClient) as client, client.bind(session="one"):
@@ -342,20 +334,6 @@ def test_local_reload_reopens_keyed_app_and_disconnects_apps_without_hook():
             abandoned.action({"action": "activate", "node_id": "go"})["reason"]
             == "disconnected"
         )
-
-
-def test_local_inline_view_and_form_refusal():
-    from blockether.vis import hitl
-
-    with testing.LocalBackend() as backend, backend.bind(session_id="one"):
-        with View.open(
-            "Inline", ui.plaintext("name", value="Ada"), placement="inline"
-        ) as view:
-            assert view.values() == {"name": "Ada"}
-        backend.answer_with({"name": "Ada"})
-        with pytest.raises(ValueError, match="does not take menu nodes"):
-            hitl.ask("Name", {"type": "menu"})
-        assert hitl.ask("Name", ui.plaintext("name")).values == {"name": "Ada"}
 
 
 def test_local_unjailed_shell_tracks_named_command_cwd_pid_and_exit(tmp_path):

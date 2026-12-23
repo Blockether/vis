@@ -18,11 +18,9 @@ def test_repair_is_a_pure_decision():
     }
 
 
-def test_decision_builders_take_markers_from_the_gateway_schema(monkeypatch):
-    monkeypatch.setattr(hooks, "rule", lambda name, key, *_: f"{name}/{key}")
-    assert hooks.block("Stop")["marker"] == "gateway/hook_block"
-    assert hooks.repair("x", notes=["Add x"])["marker"] == "gateway/hook_repair"
-    assert hooks.env({"MODE": "dev"})["marker"] == "gateway/hook_env"
+def test_env_is_a_pure_decision():
+    variables = {"MODE": "dev", "TOKEN": None}
+    assert hooks.env(variables) == {"marker": "env", "env": variables}
 
 
 @pytest.mark.parametrize(

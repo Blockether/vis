@@ -3,12 +3,11 @@
 import importlib
 import sys
 import types
-from dataclasses import fields, is_dataclass
 from importlib.resources import files
 
 import pytest
 from blockether.vis.errors import ProtocolError
-from blockether.vis.types import Event, Response
+from blockether.vis.types import Event
 
 
 def test_namespace_coexists_with_unrelated_modules(monkeypatch):
@@ -74,50 +73,6 @@ assert 'blockether.vis._types_generated' not in sys.modules
         timeout=20,
     )
     assert result.returncode == 0, result.stderr
-
-
-def test_extension_is_available_from_the_sdk_namespace():
-    from blockether.vis import Extension
-
-    assert Extension is importlib.import_module("blockether.vis").Extension
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        *(
-            f"blockether.vis.{name}"
-            for name in ("client", "local", "engine", "extension")
-        ),
-        "blockether.vis_contract",
-    ],
-)
-def test_retired_import_paths_are_not_installed(name):
-    assert importlib.util.find_spec(name) is None
-
-
-def test_sdk_records_are_frozen_slotted_dataclasses():
-    for cls in (Event, Response):
-        assert is_dataclass(cls)
-        assert cls.__dataclass_params__.frozen
-        assert "__dict__" not in cls.__dict__
-        assert all(f.type for f in fields(cls))
-    event = Event.from_wire(
-        {
-            "type": "turn.delta",
-            "session_id": "s",
-            "seq": 1,
-            "turn_id": "t",
-            "delta": "hello",
-        }
-    )
-    assert (event.type, event.session_id, event.seq, event.turn_id) == (
-        "turn.delta",
-        "s",
-        1,
-        "t",
-    )
-    assert event.data == {"delta": "hello"}
 
 
 @pytest.mark.parametrize(

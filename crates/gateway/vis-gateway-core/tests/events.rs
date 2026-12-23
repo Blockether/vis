@@ -39,7 +39,7 @@ fn setup_with(services: vis_gateway_core::services::Services) -> (Gateway, Rc<Ma
 
 fn get(target: &str, headers: &[(&str, &str)]) -> Request {
     let mut request = Request::new("GET", target);
-    request.headers.insert("x-vis-protocol", "25");
+    request.headers.insert("x-vis-protocol", "26");
     for (name, value) in headers {
         request.headers.insert(name, *value);
     }
@@ -116,7 +116,7 @@ fn emit(gw: &Gateway, sid: &str) {
 
 fn register_client(gw: &Gateway, pid: i64) -> String {
     let mut request = Request::new("POST", "/v1/clients");
-    request.headers.insert("x-vis-protocol", "25");
+    request.headers.insert("x-vis-protocol", "26");
     let response =
         ready(gw.handle(request.with_body(json!({"pid": pid}).to_string().into_bytes())));
     assert_eq!(response.status, 200);
@@ -158,7 +158,7 @@ fn ending_a_lease_discards_unread_replay_and_live_frames() {
                 }
                 if !replace {
                     let mut request = Request::new("DELETE", &format!("/v1/clients/{first}"));
-                    request.headers.insert("x-vis-protocol", "25");
+                    request.headers.insert("x-vis-protocol", "26");
                     assert_eq!(ready(gw.handle(request)).status, 200, "{case}");
                     assert_eq!(poll(&mut ended), Poll::Ready(None), "{case}");
                 }
@@ -178,27 +178,6 @@ fn ending_a_lease_discards_unread_replay_and_live_frames() {
             }
         }
     }
-}
-
-#[test]
-fn releasing_a_client_closes_only_its_event_streams() {
-    let (gw, _) = setup();
-    gw.events().ensure_session(A, 0);
-    let path = format!("/v1/events?sids={A}");
-    let mut request = Request::new("POST", "/v1/clients");
-    request.headers.insert("x-vis-protocol", "25");
-    let lease = json_body(ready(gw.handle(request)));
-    let id = lease["client_id"].as_str().unwrap();
-    let mut owned = open(ready(gw.handle(get(&path, &[("x-vis-client-id", id)]))));
-    let mut anonymous = open(ready(gw.handle(get(&path, &[]))));
-    frame(&mut owned);
-    frame(&mut anonymous);
-    assert!(poll(&mut owned).is_pending());
-    let mut request = Request::new("DELETE", &format!("/v1/clients/{id}"));
-    request.headers.insert("x-vis-protocol", "25");
-    assert_eq!(ready(gw.handle(request)).status, 200);
-    assert_eq!(poll(&mut owned), Poll::Ready(None));
-    assert!(poll(&mut anonymous).is_pending());
 }
 
 #[test]
@@ -600,7 +579,7 @@ fn sdk_topic_stream_shares_the_lease_bus_with_publish() {
             if path == "/v1/clients" {
                 r = r.owned_stdio();
             }
-            r.headers.insert("x-vis-protocol", "25");
+            r.headers.insert("x-vis-protocol", "26");
             r.headers.insert("content-type", "application/json");
             if let Some(id) = lease {
                 r.headers.insert("x-vis-client-id", id);

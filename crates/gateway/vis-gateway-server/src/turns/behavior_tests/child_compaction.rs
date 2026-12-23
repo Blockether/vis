@@ -1,6 +1,6 @@
 //! Child requests use their own pressure and fold state, not the parent's.
 use super::{DelegationCheckpoint, MessageKind, Role, pressure_message, text_message};
-use crate::turns::behavior_tests::{Harness, Home, Script, Scripted, child_of, run, status};
+use crate::turns::behavior_tests::{Harness, Home, Script, Scripted, TOOL, child_of, run, status};
 use serde_json::json;
 use std::rc::Rc;
 use vis_engine::context::{Budget, utilization};
@@ -156,7 +156,7 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
             .unwrap();
         db.iteration_append(&NewIteration {
             turn_id: turn.clone(),
-            forms: vec![json!({"src":"read()", "stdout":"all tests pass", "tool_name":vis_engine::prompt::Runtime::default().tool_name, "tool_call_id":"read"})],
+            forms: vec![json!({"src":"read()", "stdout":"all tests pass", "tool_name":TOOL, "tool_call_id":"read"})],
             ..Default::default()
         }).unwrap();
         db.turn_finish(

@@ -10,7 +10,7 @@ const ROOT = '/project';
 const GROUP = 'ready-group';
 const conn = { url: 'http://gateway.example.com' };
 const turns = [{
-  turn_id: 'answer', request: 'A question', status: 'completed', iterations: [],
+  turn_id: 'answer', request: 'A question', status: 'completed', steps: [], revisions: [],
   content: [{ id: 'prose', type: 'prose', markdown: 'The grouped answer is ready.' }],
 }];
 

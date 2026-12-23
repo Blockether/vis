@@ -324,13 +324,20 @@ fn call(messages: Vec<Message>) -> CallRequest {
     }
 }
 fn run(driver: &ModelDriver, messages: Vec<Message>) -> Vec<Part> {
+    run_retried(driver, messages, &mut Vec::new())
+}
+fn run_retried(
+    driver: &ModelDriver,
+    messages: Vec<Message>,
+    retries: &mut Vec<Retry>,
+) -> Vec<Part> {
     let mut frames = ready(driver.request(call(messages))).unwrap();
     loop {
         match ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).expect("frame") {
             ProviderFrame::Reply(reply) => return reply.parts,
             ProviderFrame::Failure(error) => panic!("{error:?}"),
             ProviderFrame::Classified(error) => panic!("{error:?}"),
-            ProviderFrame::Retry { .. } => panic!("unexpected retry frame"),
+            ProviderFrame::Retry(retry) => retries.push(*retry),
             ProviderFrame::Event(_) => {}
             ProviderFrame::Cache(_) => panic!("unexpected cache checkpoint"),
         }
@@ -880,17 +887,6 @@ fn fallback_trace_matches_the_recorded_routing() {
 
 #[test]
 fn response_header_timeout_reports_same_route_retry_evidence() {
-    use crate::{Notice, Observer};
-    use vis_engine::driver::Run;
-
-    #[derive(Default)]
-    struct Watch(RefCell<Vec<Notice>>);
-    impl Observer for Watch {
-        fn retry(&self, _: &Run, _: u64, notice: Notice) {
-            self.0.borrow_mut().push(notice);
-        }
-    }
-
     let time = Rc::new(Time::default());
     time.1.set(true);
     let mock = Rc::new(Mock {
@@ -898,32 +894,32 @@ fn response_header_timeout_reports_same_route_retry_evidence() {
         ..Mock::default()
     });
     mock.reject.set(true);
-    let observer = Rc::new(Watch::default());
     let driver = with_time(mock.clone(), time)
         .with_policy(
-            observer.clone(),
+            Rc::new(()),
             Timeouts {
                 headers: 5,
                 ..Timeouts::default()
             },
         )
         .build();
-    run(&driver, vec![text_message(Role::User, "Headers")]);
+    let mut retries = Vec::new();
+    run_retried(
+        &driver,
+        vec![text_message(Role::User, "Headers")],
+        &mut retries,
+    );
     assert_eq!(mock.http.get(), 2);
-    let notices = observer.0.borrow();
-    let [retry] = notices.as_slice() else {
-        panic!("expected one retry")
-    };
-    assert_eq!(retry.category, Category::ConnectTimeout);
-    assert_eq!(retry.provider, retry.next_provider);
-    assert_eq!((retry.attempt, retry.delay_ms), (1, 1000));
-    let evidence = retry.watchdog.as_ref().unwrap();
-    assert_eq!(evidence.max_retries, 2);
-    assert_eq!(evidence.model, "gpt-6.2-sol");
-    assert_eq!(evidence.reason, "no-response");
     assert_eq!(
-        evidence.message,
-        "Stream TTFT timeout (5ms with no response headers)."
+        retries,
+        [Retry {
+            reason: "no-response".into(),
+            message: "Stream TTFT timeout (5ms with no response headers).".into(),
+            model: "gpt-6.2-sol".into(),
+            attempt: 1,
+            max_retries: 3,
+            delay_ms: 1000,
+        }]
     );
 }
 
@@ -943,7 +939,7 @@ fn ready_comment_pings_do_not_extend_the_semantic_deadline() {
         )
         .build();
     let mut request = call(vec![text_message(Role::User, "ping")]);
-    request.attempt = 1;
+    request.turn_features = json!({"retry":false}).as_object().cloned();
     let mut frames = ready(driver.request(request)).unwrap();
     let result = ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).unwrap();
     let ProviderFrame::Classified(failure) = result else {
@@ -1006,7 +1002,7 @@ fn provider_network_limits_override_the_driver_defaults() {
     config.providers[0].network = json!({"first_byte_timeout_ms": 4, "semantic_timeout_ms": 0});
     driver.configure(config);
     let mut request = call(vec![text_message(Role::User, "first byte")]);
-    request.attempt = 1;
+    request.turn_features = json!({"retry":false}).as_object().cloned();
     let mut frames = ready(driver.request(request)).unwrap();
     let result = ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).unwrap();
     let ProviderFrame::Classified(failure) = result else {
@@ -1059,7 +1055,7 @@ fn idle_and_total_deadlines_are_not_first_byte_timeouts() {
             .with_policy(Rc::new(()), limits)
             .build();
         let mut request = call(vec![text_message(Role::User, "idle")]);
-        request.attempt = 1;
+        request.turn_features = json!({"retry":false}).as_object().cloned();
         let mut frames = ready(driver.request(request)).unwrap();
         let result = ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).unwrap();
         let ProviderFrame::Classified(failure) = result else {
@@ -1311,6 +1307,25 @@ fn dropped_websocket_streams_retry_then_the_same_call_ends_over_http() {
     assert_eq!(mock.handshakes.get(), 6);
     assert_eq!(mock.http.get(), 2);
     assert_eq!(sleeps, [250, 500, 1000, 2000, 4000]);
+}
+
+/// The caller already got thinking, so the route retries and says that the thinking is void.
+#[test]
+fn a_socket_lost_after_thinking_is_a_visible_retry() {
+    let mock = Rc::new(Mock::default());
+    let thinking = json!({"type":"response.reasoning_summary_text.delta","item_id":"rs_1",
+        "output_index":0,"summary_index":0,"delta":"old"});
+    mock.response
+        .borrow_mut()
+        .extend([thinking.to_string().into_bytes(), b"lost".to_vec()]);
+    let driver = with_time(mock, Rc::new(Sleeps::default())).build();
+    let mut retries = Vec::new();
+    run_retried(
+        &driver,
+        vec![text_message(Role::User, "Think")],
+        &mut retries,
+    );
+    assert_eq!(retries.len(), 1, "{retries:?}");
 }
 
 #[test]

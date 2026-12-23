@@ -96,19 +96,6 @@ fn package_and_worker_messages_match_the_contract_pin() {
 }
 
 #[test]
-fn extension_worker_rejects_the_removed_session_wire() {
-    for frame in [
-        json!({"id": 1, "op": "hello", "protocol_version": 1, "role": "session", "limits": {}}),
-        json!({"id": 2, "op": "eval", "block": "old", "source": "pass", "limits": {}}),
-    ] {
-        assert!(validate_root_schema("runtime-protocol", &frame).is_err());
-        if frame["op"] != "hello" {
-            assert!(serde_json::from_value::<runtime::Frame>(frame).is_err());
-        }
-    }
-}
-
-#[test]
 fn result_null_is_not_an_absent_value() {
     let sample = json!({"value":null,"stdout":"","settled":true});
     round_trip::<runtime::Evaluation>("null", &sample);

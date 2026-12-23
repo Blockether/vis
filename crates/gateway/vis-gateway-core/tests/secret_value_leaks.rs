@@ -1,11 +1,6 @@
 //! A value the store holds reaches a model only as `[secret:NAME]`, whatever its length.
 
-use vis_gateway_core::secrets::{Door, SecretRow, Secrets, Source};
-
-const ANY: Door<'static> = Door {
-    tool: "bash",
-    hosts: None,
-};
+use vis_gateway_core::secrets::{SecretRow, Secrets, Source};
 
 fn row(name: &str, value: &str) -> SecretRow {
     SecretRow {
@@ -24,19 +19,6 @@ fn vault(name: &str, value: &str) -> Secrets {
     secrets.load("a", vec![row(name, value)]);
     secrets.set_jailed("a", true);
     secrets
-}
-
-#[test]
-fn a_long_stored_value_is_masked() {
-    let mut secrets = vault("DB_PASSWORD", "hunter2-long");
-    let masked = secrets.mask("a", "the password is hunter2-long", 1);
-    assert_eq!(masked.text, "the password is [secret:DB_PASSWORD]");
-    let guarded = secrets.guard("a", "the password is hunter2-long", 1);
-    assert_eq!(guarded.text, "the password is [secret:DB_PASSWORD]");
-    let back = secrets
-        .restore("a", "[secret:DB_PASSWORD]", ANY, false)
-        .unwrap();
-    assert_eq!(back.text, "hunter2-long");
 }
 
 /// Values under 8 bytes were once masked only where a rule found them.

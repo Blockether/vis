@@ -75,7 +75,15 @@ impl Checkpoint {
 pub(crate) struct Recovered {
     pub checkpoint: Checkpoint,
     pub state_id: String,
+    pub replay: Replay,
+}
+
+/// What the stopped run of a turn left.
+#[derive(Default)]
+pub(crate) struct Replay {
     pub steps: Vec<Step>,
+    /// The steps without a saved model call, in the gaps and after the last saved step.
+    pub unfinished: Vec<db::ReplayIteration>,
 }
 
 pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate> {
@@ -147,9 +155,10 @@ pub(super) use db::parked_step_filter as replay_filter;
 fn replay_steps(
     db: &dyn db::Store,
     sid: &str,
+    tid: &str,
     state: &str,
     expected: i64,
-) -> db::Result<Option<Vec<Step>>> {
+) -> db::Result<Option<Replay>> {
     let mut steps = Vec::new();
     let saved = match db.extension_aggregate_list(&replay_filter(sid, state)) {
         Ok(saved) => saved,
@@ -170,12 +179,22 @@ fn replay_steps(
         }
     }
     steps.sort_unstable_by_key(|step| step.position);
-    let complete = steps.len() as i64 == expected
-        && steps
-            .iter()
-            .zip(1_u64..)
-            .all(|(step, position)| step.position == position);
-    Ok(complete.then_some(steps))
+    if steps.len() as i64 != expected {
+        return Ok(None);
+    }
+    // Each position has a saved step or the view of a step that did not finish.
+    let unfinished = delivered::unfinished(db, sid, tid, &steps)?;
+    let mut positions: Vec<_> = steps
+        .iter()
+        .map(|step| step.position)
+        .chain(unfinished.iter().map(|step| step.position.max(0) as u64))
+        .collect();
+    positions.sort_unstable();
+    let complete = positions
+        .into_iter()
+        .zip(1_u64..)
+        .all(|(position, expected)| position == expected);
+    Ok(complete.then_some(Replay { steps, unfinished }))
 }
 
 pub(super) fn park(db: &dyn db::Store, run: &Run, clean: bool) -> db::Result<bool> {
@@ -208,6 +227,23 @@ impl NativeStore {
 
     pub(crate) fn pending_turns(&self) -> StoreFuture<'_, db::PendingTurns> {
         self.call(|w| w.db.list_pending_turns())
+    }
+
+    /// Give the pending turns to a process that is gone, as after a real restart.
+    #[cfg(test)]
+    pub(crate) fn disown_pending_turns(&self) -> StoreFuture<'_, ()> {
+        self.call(|w| {
+            let gone = db::PendingOwner {
+                owner_pid: Some(4_000_000),
+                owner_started_at: None,
+            };
+            for row in w.db.list_pending_turns()?.turns {
+                if let Some(state) = w.db.turn_states(&row.turn_id)?.pop() {
+                    w.db.swap_parked_run(&row, &state.state_id, gone, &row.payload)?;
+                }
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn resume_turn(
@@ -252,8 +288,9 @@ impl NativeStore {
                 w.db.abandon_parked_run(&row, Some(&initial.state_id))?;
                 return Ok(None);
             }
-            let replay = replay_steps(&*w.db, sid, &initial.state_id, initial.iteration_count)?;
-            let Some(steps) = replay else {
+            let replay =
+                replay_steps(&*w.db, sid, tid, &initial.state_id, initial.iteration_count)?;
+            let Some(replay) = replay else {
                 // The saved steps are damaged, so this turn cannot resume with its own
                 // history. Interrupt it instead of stopping every later turn.
                 glog!(session = sid; "Cannot replay the turn steps: {tid}");
@@ -273,7 +310,7 @@ impl NativeStore {
             }
             Ok(Some(Recovered {
                 checkpoint,
-                steps,
+                replay,
                 state_id: initial.state_id,
             }))
         })
@@ -418,12 +455,12 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(got.steps, steps);
+        assert_eq!(got.replay.steps, steps);
         let other = Route {
             provider: "other".into(),
             model: "fallback".into(),
         };
-        for (resumed, original) in got.steps.iter().zip(&steps) {
+        for (resumed, original) in got.replay.steps.iter().zip(&steps) {
             assert_eq!(
                 resumed.replay(Some(&other), None),
                 original.replay(Some(&other), None)
@@ -574,7 +611,7 @@ mod tests {
         for row in store.pending_turns().await.unwrap().turns {
             let tid = row.turn_id.clone();
             if let Some(got) = store.resume_turn(row, owner, None).await.unwrap() {
-                assert_eq!(got.steps.len(), 1);
+                assert_eq!(got.replay.steps.len(), 1);
                 resumed.push(tid);
             }
         }
@@ -621,7 +658,9 @@ mod tests {
                     content: second.content.take(),
                     scope: second.scope.clone(),
                 })?;
-                assert!(replay_steps(&*w.db, &run.session_id, &run.run_id, 3)?.is_none());
+                assert!(
+                    replay_steps(&*w.db, &run.session_id, &run.turn_id, &run.run_id, 3)?.is_none()
+                );
                 Ok(())
             })
             .await

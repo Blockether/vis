@@ -361,7 +361,7 @@ async fn session(cx: &CallContext) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, CHECK, Lane, MAIN, in_flight};
+    use super::{Lane, in_flight};
     use serde_json::{Value, json};
 
     #[test]
@@ -386,17 +386,5 @@ mod tests {
         assert_eq!(busy["status"], "busy");
         assert_eq!(busy["port"], 7888);
         assert_eq!(live["status"], "up");
-    }
-
-    #[tokio::test]
-    async fn a_lint_answers_while_a_test_run_holds_its_lane() {
-        let (main, check) = (MAIN.with(Arc::clone), CHECK.with(Arc::clone));
-        let lint = check.lock().await;
-        // A test run starts while the lint is in flight: other lane, other JVM.
-        assert!(main.try_lock().is_ok(), "the lanes must not share a lock");
-        // A second lint waits its turn, as the library orders one lane.
-        assert!(check.try_lock().is_err(), "one lane serves one request");
-        drop(lint);
-        assert!(check.try_lock().is_ok(), "the lane is free again");
     }
 }

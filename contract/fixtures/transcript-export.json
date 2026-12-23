@@ -37,7 +37,15 @@
             "finished_at": 1794819601000
           }
         ],
-        "iterations_chunk": "vis-chunk-1"
+        "revisions": [
+          {
+            "id": "lead-turn:1",
+            "position": 1,
+            "revision": 1,
+            "status": "done"
+          }
+        ],
+        "steps_chunk": "vis-chunk-1"
       }
     ],
     "child_session_ids": [
@@ -88,7 +96,15 @@
                 "finished_at": 1794819601000
               }
             ],
-            "iterations_chunk": "vis-chunk-2"
+            "revisions": [
+              {
+                "id": "child-turn:1",
+                "position": 1,
+                "revision": 1,
+                "status": "done"
+              }
+            ],
+            "steps_chunk": "vis-chunk-2"
           }
         ],
         "child_session_ids": [
@@ -124,7 +140,15 @@
             "request": "read the logs",
             "status": "completed",
             "created_at": 1794819600000,
-            "iterations_chunk": "vis-chunk-3"
+            "revisions": [
+              {
+                "id": "grand-turn:1",
+                "position": 1,
+                "revision": 1,
+                "status": "done"
+              }
+            ],
+            "steps_chunk": "vis-chunk-3"
           }
         ],
         "child_session_ids": [],
@@ -135,9 +159,9 @@
     }
   },
   "chunks": {
-    "vis-chunk-1": "i65WKsgvzizJzM9TsjLQUUrMKy5PLVKyUgrJSFUoSCwqTi1SKM7ILCjWU6qNBQA=",
-    "vis-chunk-2": "i65WKsgvzizJzM9TsjLQUUrMKy5PLVKyUgrJSFUoSCwqTi1SyCxWSMusSE3RU6qNBQA=",
-    "vis-chunk-3": "i65WKsgvzizJzM9TsjLQUUrMKy5PLVKyUgrJSFXIyU8vVkgsSlVIzklNzNNTqo0FAA==",
+    "vis-chunk-1": "NYtBCoRADAS/Ijmr4HXesTcRGZ2AQZkM6ehF9u+byx67ump+SQolujiXwW+raaKemkJctFKaejJ+BP8Bz34jgqKVw8yABKu+NlNwHJ+Du5YNbB0OaRjD2i7dz6jm5bv8AA==",
+    "vis-chunk-2": "NYtBCsMwDAS/YnROC7n6Hb2FENxYJaLBMlqlFEr+Hl163NmZ6UdSKdO6yV5vfljLIw3UFeKijfI4kPFH8B/w4geiqNo4zAJIsOZLNwXH8dg49WJgS4L0ki/Xe4jPXdd3hNN8zhc=",
+    "vis-chunk-3": "NYsxDoNADAS/cnJNItHeO+gQigxngZWTjWxDE+XvcZNyZ2fmD3CDCruhtEdcJnWEAU51DlaBOg5gdLP/hwfG5Vk0FUoT3TmZxOs0dcpjOqh03b2gUdk6oTzTW7tu7+zm5bv8AA==",
     "vis-chunk-4": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
   }
 }

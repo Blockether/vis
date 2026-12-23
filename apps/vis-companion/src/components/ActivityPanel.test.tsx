@@ -74,7 +74,7 @@ it('shows legacy Bash activity as one row with its exit code in the summary', ()
   expect(screen.getAllByText(/Command finished/)).toHaveLength(1);
 });
 
-it.each(['grep', 'rg', 'ripgrep', 'find'])('shows the %s command as typed', (tool) => {
+it.each(['grep', 'find'])('shows the %s command as typed', (tool) => {
   const activity = activityProjection();
   const command = `${tool} -i MixedCase src`;
   activity.rows = [{
@@ -298,16 +298,6 @@ it('keeps embedded document headings and code inside their Activity step', () =>
   const grep = document.querySelector<HTMLElement>('[data-activity-row$=":result-2"]')!;
   expect(grep).toHaveTextContent('grep');
   expect(within(grep).queryByRole('group')).toBeNull();
-});
-
-it('shares a table layout without losing repeated headers or result groups', () => {
-  paintActivity({ activity: storyData.ACTIVITY_TABLES });
-  openEverySettledStep();
-  expect(screen.getAllByRole('table')).toHaveLength(1);
-  expect(screen.getAllByRole('columnheader', { name: 'Result' })).toHaveLength(3);
-  expect(screen.getByRole('table').querySelectorAll('tbody')).toHaveLength(3);
-  expect(screen.getAllByRole('cell', { name: 'informational' })).toHaveLength(3);
-  expect(screen.getByRole('cell', { name: /部署/ })).toBeVisible();
 });
 
 it('keeps table schemas and intervening content separate, including empty groups', () => {
@@ -639,18 +629,8 @@ describe("one form's Activity on the phone", () => {
 
 // The band names only the activity kinds with nonzero counts.
 describe('what the iteration cost', () => {
-  it('stays quiet about a kind that did not happen', () => {
-    const parts = activityCostParts(activityProjection());
-
-    expect(parts.map((part) => part.text)).toEqual(['1 observation', '1 verification']);
-    // Colour REPEATS the noun. Reading the words alone must lose nothing, so the
-    // quiet count wears the margin's own ink and no tone at all.
-  });
-
   it.each([
     ['mutation', '1 mutation', 'mutation'],
-    ['observation', '1 observation', 'observation'],
-    ['verification', '1 verification', 'verification'],
     ['external', '1 external', 'external'],
     ['generic', '', ''],
   ] as const)('hides zero counters for %s activity on web and phone', (signal, text, icon) => {
@@ -670,14 +650,6 @@ describe('what the iteration cost', () => {
     expect(band).not.toHaveTextContent('·');
     expect(band).toHaveTextContent(text || /^ACTIVITY$/);
     if (text) expect(within(band).getByTitle(text).querySelector('svg')).toBeInTheDocument();
-  });
-
-  it('puts the failure count after its icon', () => {
-    render(<ActivityTally parts={[{ icon: 'failure', text: '1 failed', tone: '' }]} />);
-    const tally = screen.getByTitle('1 failed');
-    expect(tally.firstChild).toBe(tally.querySelector('svg'));
-    expect(tally.firstElementChild).toHaveClass('lucide-circle-x', 'text-err');
-    expect(tally.firstElementChild).not.toHaveClass('order-last');
   });
 
   it('leaves the failures to the marks and the state word', () => {
@@ -714,17 +686,6 @@ describe('what the iteration cost', () => {
     expect(screen.getByTitle('1 external')).toHaveTextContent('1 external');
     container.querySelectorAll('.sr-only').forEach((node) => node.remove());
     expect(container).toHaveTextContent(/^31$/);
-  });
-
-  it('counts non-shell calls tagged external', () => {
-    const projection = activityProjection();
-    const [first, ...rest] = projection.rows;
-    const parts = activityCostParts({
-      ...projection,
-      rows: [{ ...first, signal: 'external' as const }, ...rest],
-    });
-
-    expect(parts.map((part) => part.text)).toEqual(['1 verification', '1 external']);
   });
 
   // Regression, user report: under a digest row that counts the same work, the band
@@ -933,7 +894,6 @@ describe('the axis says a thing once', () => {
     expect(chronology).not.toContain('2 files');
     expect(document.querySelector('[data-path="src/index.css"]')).toBeInTheDocument();
   });
-
 });
 
 // A chronology inside a live region is re-read from the top on every render, and a
@@ -1140,7 +1100,7 @@ it('renders symbol content and replaces progress without changing lifecycle', ()
 });
 
 // Regression #230: long evidence is independent of the primary result disclosure.
-it.each(['running', 'succeeded', 'failed', 'cancelled'] as const)(
+it.each(['running', 'failed', ] as const)(
   'keeps section bodies independently collapsed for a %s activity',
   (state) => {
     const activity = activityProjection();

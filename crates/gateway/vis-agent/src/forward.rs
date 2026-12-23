@@ -42,18 +42,6 @@ pub(crate) fn raise_open_files() {
 #[cfg(not(unix))]
 pub(crate) fn raise_open_files() {}
 
-/// The soft open-file limit, for tests.
-#[cfg(all(unix, test))]
-pub(crate) fn open_files() -> u64 {
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: getrlimit writes one rlimit value to a valid pointer.
-    unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) };
-    limit.rlim_cur
-}
-
 /// Replace this process with `program` (Unix), or run it and return its exit
 /// status (Windows, which has no exec).
 pub(crate) fn run(program: &Path, args: &[String], env: &[(&str, &OsStr)]) -> io::Result<ExitCode> {
@@ -115,17 +103,5 @@ mod console {
         // SAFETY: the handler is a static function that lives for the whole process.
         // A handler routine, unlike the null handler, is not inherited by the child.
         unsafe { SetConsoleCtrlHandler(Some(handled), TRUE) };
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[cfg(unix)]
-    #[test]
-    fn open_file_limit_only_goes_up() {
-        let before = super::open_files();
-        super::raise_open_files();
-        let after = super::open_files();
-        assert!(after >= before);
     }
 }

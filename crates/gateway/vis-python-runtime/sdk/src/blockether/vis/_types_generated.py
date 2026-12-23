@@ -2532,7 +2532,12 @@ class TurnCouncil(TypedDict):
 TurnOpenStatus: TypeAlias = Literal["pending", "queued", "streaming"]
 
 
-TurnExecutionTerminalStatus: TypeAlias = Literal["completed", "failed", "cancelled"]
+TurnExecutionTerminalStatus: TypeAlias = Literal[
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+]
 
 
 TurnSettledStatus: TypeAlias = (
@@ -2558,36 +2563,6 @@ class TurnCost(TypedDict):
     total_cost: float
 
 
-RuntimeBlockKind: TypeAlias = Literal["code"]
-
-
-class TranscriptForm(TypedDict):
-    block_kind: NotRequired[RuntimeBlockKind]
-    display_language: NotRequired[RuntimeDisplayLanguage]
-
-
-class TraceRun(TypedDict):
-    """The run of a step. The gateway puts the steps of a turn into runs
-    (contract/fixtures/trace-runs.json). A client puts adjacent steps with the same
-    head together. A step without run is a run of its own.
-    """
-
-    head: int
-    kind: Literal["steps", "error"]
-    error: NotRequired[dict[str, JSONValue]]
-
-
-class TranscriptIteration(TypedDict):
-    forms: NotRequired[list[TranscriptForm]]
-    run: NotRequired[TraceRun]
-
-
-class TurnTrace(TypedDict):
-    iterations: list[TranscriptIteration] | None
-    prefix_revision: NotRequired[str]
-    trace_revision: NotRequired[str]
-
-
 class TurnRecord(TypedDict):
     """One turn of a session as the turn routes answer it. The engine can add fields."""
 
@@ -2609,7 +2584,6 @@ class TurnRecord(TypedDict):
     council: NotRequired[TurnCouncil | None]
     tokens: NotRequired[TurnTokens]
     cost: NotRequired[TurnCost]
-    trace: NotRequired[TurnTrace]
     seq: NotRequired[int]
 
 
@@ -2659,10 +2633,510 @@ class SessionAttachCursor(TypedDict):
     cursor: int
 
 
+StepStatus: TypeAlias = Literal["running", "done", "failed", "cancelled", "interrupted"]
+
+
+class StepRevision(TypedDict):
+    """The revision of one step, without its data."""
+
+    id: str
+    position: int
+    revision: int
+    status: StepStatus
+
+
+VoiceSpeechText: TypeAlias = str
+
+
+class ContentBlockVariant1(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["conversation"]
+    phase: Literal["progress", "answer"]
+    text: VoiceSpeechText
+
+
+class ContentBlockVariant2(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["visual"]
+    markdown: str
+
+
+class ContentBlockVariant3(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["silence"]
+    reason: Literal["user_requested"]
+
+
+class ContentBlockVariant4(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["prose"]
+    markdown: str
+
+
+class ContentBlockVariant5(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["speech"]
+    text: CommonNonBlankString
+
+
+class ContentBlockVariant6(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["code"]
+    text: str
+    language: NotRequired[CommonNonBlankString]
+
+
+class ContentBlockVariant7(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["tool"]
+    tool: CommonNonBlankString
+    status: Literal["cancelled", "completed", "failed", "pending", "running"]
+
+
+class ContentBlockVariant8(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["reasoning"]
+    text: str
+    visibility: NotRequired[Literal["private", "visible"]]
+
+
+CommonSnakeCaseId: TypeAlias = str
+
+
+class ContentBlockVariant9(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["error"]
+    code: CommonSnakeCaseId
+    message: CommonNonBlankString
+    retryable: NotRequired[bool]
+
+
+class ContentBlockVariant10(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["attachment"]
+    attachment_id: CommonNonBlankString
+    name: CommonNonBlankString
+    media_type: CommonNonBlankString
+
+
+class ContentBlockVariant11(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["notice"]
+    code: CommonSnakeCaseId
+    message: CommonNonBlankString
+
+
+ContentBlock: TypeAlias = (
+    ContentBlockVariant1
+    | ContentBlockVariant2
+    | ContentBlockVariant3
+    | ContentBlockVariant4
+    | ContentBlockVariant5
+    | ContentBlockVariant6
+    | ContentBlockVariant7
+    | ContentBlockVariant8
+    | ContentBlockVariant9
+    | ContentBlockVariant10
+    | ContentBlockVariant11
+)
+
+
+ContentContent: TypeAlias = list[ContentBlock]
+
+
+class StepUserInputItem(TypedDict):
+    queued_turn_id: str
+    request: str
+    display_request: NotRequired[str]
+    attachment_previews: NotRequired[list[dict[str, JSONValue]]]
+
+
+RuntimeBlockKind: TypeAlias = Literal["code"]
+
+
+ActivityState: TypeAlias = Literal[
+    "idle",
+    "running",
+    "succeeded",
+    "failed",
+    "cancelled",
+]
+
+
+class ActivityCounts(TypedDict):
+    running: int
+    succeeded: int
+    failed: int
+    cancelled: int
+
+
+ActivityPresenter: TypeAlias = Literal[
+    "generic",
+    "shell",
+    "tests",
+    "patch",
+    "observation",
+    "lint",
+    "repl",
+    "format",
+    "list",
+]
+
+
+ActivitySignal: TypeAlias = Literal[
+    "generic",
+    "observation",
+    "mutation",
+    "verification",
+    "external",
+]
+
+
+class ActivityResource(TypedDict):
+    type: str
+    id: str
+
+
+class ActivityEvidenceVariant1(TypedDict):
+    kind: Literal["arguments", "result", "error"]
+    text: str
+
+
+class ActivityDiffLine(TypedDict):
+    kind: Literal["header", "hunk", "context", "addition", "deletion"]
+    text: str
+    is_redacted: NotRequired[Literal[True]]
+
+
+class ActivityEvidenceVariant2(TypedDict):
+    kind: Literal["diff"]
+    text: str
+    lines: list[ActivityDiffLine]
+    additions: int
+    deletions: int
+    modifications: int
+    is_truncated: bool
+    is_redacted: bool
+
+
+ActivityEvidence: TypeAlias = ActivityEvidenceVariant1 | ActivityEvidenceVariant2
+
+
+ActivityTextFormat: TypeAlias = Literal["inline", "markdown"]
+
+
+class ActivityFallback(TypedDict):
+    """The headline and object when a row has no presentation. Old rows can omit this
+    value.
+    """
+
+    headline: str
+    object: NotRequired[str]
+
+
+class ActivityContentVariantItem1(TypedDict):
+    type: Literal["heading"]
+    text: str
+
+
+class ActivityContentVariantItem2(TypedDict):
+    type: Literal["text"]
+    text: str
+
+
+class ActivityContentVariantItem3(TypedDict):
+    type: Literal["markdown"]
+    text: str
+
+
+class ActivityContentVariantItem4(TypedDict):
+    type: Literal["code"]
+    text: str
+    language: NotRequired[str]
+    start_line: NotRequired[ViewCodeStartLine]
+    marks: NotRequired[ViewCodeMarks]
+
+
+class ActivityContentVariantItem5(TypedDict):
+    type: Literal["tally"]
+    segments: ViewTallySegments
+    total: NotRequired[ViewTallyTotal]
+
+
+class ActivityContentVariantItem6(TypedDict):
+    type: Literal["compare"]
+    rows: ViewCompareRows
+
+
+class ActivityContentVariantItem7(TypedDict):
+    type: Literal["steps"]
+    steps: list[ViewStep]
+
+
+class ActivityContentVariantItem8(TypedDict):
+    type: Literal["badge"]
+    badges: list[ViewBadgeItem]
+
+
+class ActivityContentVariantItem9(TypedDict):
+    type: Literal["diff"]
+    text: str
+    language: NotRequired[str]
+
+
+class ActivityContentVariantItem10(TypedDict):
+    type: Literal["table"]
+    columns: list[str]
+    rows: list[list[str]]
+    paths: NotRequired[list[str]]
+
+
+class ActivityContentVariantItem11(TypedDict):
+    type: Literal["image"]
+    attachment_id: str
+    label: str
+
+
+class ActivityContentVariantItem12(TypedDict):
+    type: Literal["video"]
+    attachment_id: str
+    label: str
+
+
+class ActivityContentVariantItem13(TypedDict):
+    type: Literal["audio"]
+    attachment_id: str
+    label: str
+
+
+class ActivityContentVariantItem14(TypedDict):
+    type: Literal["file"]
+    attachment_id: str
+    label: str
+
+
+class ActivityContentVariantItem15(TypedDict):
+    type: Literal["progress"]
+    label: str
+    value: NotRequired[float]
+    total: NotRequired[float]
+
+
+class ActivityContentVariantItem16LinesItem(TypedDict):
+    text: str
+    stream: Literal["stdout", "stderr"]
+
+
+class ActivityContentVariantItem16(TypedDict):
+    type: Literal["terminal"]
+    command: list[str]
+    lines: list[ActivityContentVariantItem16LinesItem]
+    omitted_lines: NotRequired[int]
+    exit: NotRequired[int]
+
+
+ActivityContent: TypeAlias = list[
+    ActivityContentVariantItem1
+    | ActivityContentVariantItem2
+    | ActivityContentVariantItem3
+    | ActivityContentVariantItem4
+    | ActivityContentVariantItem5
+    | ActivityContentVariantItem6
+    | ActivityContentVariantItem7
+    | ActivityContentVariantItem8
+    | ActivityContentVariantItem9
+    | ActivityContentVariantItem10
+    | ActivityContentVariantItem11
+    | ActivityContentVariantItem12
+    | ActivityContentVariantItem13
+    | ActivityContentVariantItem14
+    | ActivityContentVariantItem15
+    | ActivityContentVariantItem16
+]
+
+
+class ActivitySection(TypedDict):
+    headline: str
+    summary: str
+    trail: NotRequired[list[str]]
+    summary_format: NotRequired[ActivityTextFormat]
+    content: ActivityContent
+
+
+ActivityHandleId: TypeAlias = str
+
+
+ActivityVerdict: TypeAlias = Literal["passed", "failed"]
+
+
+class ActivityPresentation(TypedDict):
+    headline: JSONValue
+    summary: JSONValue
+    summary_format: NotRequired[JSONValue]
+    trail: NotRequired[list[dict[str, JSONValue]]]
+    outcome: NotRequired[JSONValue]
+    aside: NotRequired[str]
+    content: ActivityContent
+    sections: NotRequired[list[ActivitySection]]
+    handle_id: NotRequired[ActivityHandleId]
+    verdict: NotRequired[ActivityVerdict]
+
+
+class ActivityRow2(TypedDict):
+    id: str
+    sequence: int
+    operation: str
+    presenter: ActivityPresenter
+    signal: ActivitySignal
+    state: ActivityState
+    summary: str
+    resources: list[ActivityResource]
+    evidence: list[ActivityEvidence]
+    argument_key: NotRequired[str]
+    read_key: NotRequired[str]
+    group_token: NotRequired[str]
+    duration_ms: NotRequired[int]
+    result_summary: NotRequired[str]
+    error_summary: NotRequired[str]
+    summary_format: NotRequired[ActivityTextFormat]
+    result_format: NotRequired[ActivityTextFormat]
+    is_truncated: NotRequired[Literal[True]]
+    fallback: NotRequired[ActivityFallback]
+    presentation: NotRequired[ActivityPresentation]
+    handle_id: NotRequired[ActivityHandleId]
+
+
+class ActivityRow1(TypedDict):
+    id: str
+    sequence: int
+    operation: str
+    presenter: ActivityPresenter
+    signal: ActivitySignal
+    state: ActivityState
+    summary: str
+    resources: list[ActivityResource]
+    evidence: list[ActivityEvidence]
+    argument_key: NotRequired[str]
+    read_key: NotRequired[str]
+    group_token: NotRequired[str]
+    duration_ms: NotRequired[int]
+    result_summary: NotRequired[str]
+    error_summary: NotRequired[str]
+    summary_format: NotRequired[ActivityTextFormat]
+    result_format: NotRequired[ActivityTextFormat]
+    is_truncated: NotRequired[Literal[True]]
+    children: NotRequired[list[ActivityRow2]]
+    fallback: NotRequired[ActivityFallback]
+    presentation: NotRequired[ActivityPresentation]
+    handle_id: NotRequired[ActivityHandleId]
+
+
+class ActivityRow(TypedDict):
+    id: str
+    sequence: int
+    operation: str
+    presenter: ActivityPresenter
+    signal: ActivitySignal
+    state: ActivityState
+    summary: str
+    resources: list[ActivityResource]
+    evidence: list[ActivityEvidence]
+    argument_key: NotRequired[str]
+    read_key: NotRequired[str]
+    group_token: NotRequired[str]
+    duration_ms: NotRequired[int]
+    result_summary: NotRequired[str]
+    error_summary: NotRequired[str]
+    summary_format: NotRequired[ActivityTextFormat]
+    result_format: NotRequired[ActivityTextFormat]
+    is_truncated: NotRequired[Literal[True]]
+    children: NotRequired[list[ActivityRow1]]
+    fallback: NotRequired[ActivityFallback]
+    presentation: NotRequired[ActivityPresentation]
+    handle_id: NotRequired[ActivityHandleId]
+
+
+class ActivityProjectionHistory(TypedDict):
+    id: str
+    revision: int
+    total: int
+    after: int
+    next_after: int | None
+
+
+class ActivityProjection(TypedDict):
+    state: ActivityState
+    counts: ActivityCounts
+    rows: list[ActivityRow]
+    history: NotRequired[ActivityProjectionHistory]
+
+
+class StepBlock(TypedDict):
+    """One tool call of a step, whole. Live events, attach and reads use this shape. A
+    cancelled or interrupted block with neither started_at nor duration_ms never
+    ran: show it as not run, without a timer.
+    """
+
+    id: str
+    index: int
+    status: StepStatus
+    code: NotRequired[str | None]
+    display_code: NotRequired[str]
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
+    scope: NotRequired[str]
+    started_at: NotRequired[int]
+    op: NotRequired[str]
+    render_segments: NotRequired[JSONValue]
+    result_kind: NotRequired[str]
+    result_detail: NotRequired[JSONValue]
+    tag: NotRequired[JSONValue]
+    tool_call_id: NotRequired[str]
+    llm_model: NotRequired[str]
+    silent: NotRequired[bool]
+    stdout: NotRequired[str]
+    error: NotRequired[str]
+    duration_ms: NotRequired[int]
+    activity: NotRequired[ActivityProjection]
+
+
+class TraceRun(TypedDict):
+    """The run of a step. The gateway puts the steps of a turn into runs
+    (contract/fixtures/trace-runs.json). A client puts adjacent steps with the same
+    head together. A step without run is a run of its own.
+    """
+
+    head: int
+    kind: Literal["steps", "error"]
+    error: NotRequired[dict[str, JSONValue]]
+
+
+class Step(TypedDict):
+    """One step of a turn, whole. Live events, attach and reads use this shape. See
+    docs/TRANSCRIPT.md.
+    """
+
+    id: str
+    position: int
+    revision: int
+    status: StepStatus
+    started_at: NotRequired[int]
+    duration_ms: NotRequired[int]
+    thinking: NotRequired[str]
+    assistant_prose: NotRequired[str]
+    presentation_content: NotRequired[ContentContent]
+    user_input: NotRequired[list[StepUserInputItem]]
+    attachments: NotRequired[list[dict[str, JSONValue]]]
+    error: NotRequired[dict[str, JSONValue]]
+    llm_model: NotRequired[str]
+    blocks: list[StepBlock]
+    run: NotRequired[TraceRun]
+
+
 class TranscriptTurnsItem(TypedDict):
     turn_id: str
-    iterations: list[TranscriptIteration]
-    trace_revision: NotRequired[str]
+    revisions: list[StepRevision]
+    steps: list[Step]
     display_request: NotRequired[str]
     council: NotRequired[TurnCouncil | None]
 
@@ -3619,21 +4093,12 @@ class TurnQueueStep(TypedDict):
 
 
 SessionEventType: TypeAlias = Literal[
-    "block.activity",
-    "block.output",
-    "block.preview",
-    "block.started",
-    "content.block.completed",
-    "content.block.delta",
-    "content.block.started",
+    "block.updated",
     "context.updated",
     "event.elided",
     "extensions.reloaded",
-    "iteration.completed",
-    "iteration.error",
     "notification",
     "provider.limits_changed",
-    "provider.retry",
     "queue.paused",
     "queue.resumed",
     "secrets.stored",
@@ -3652,6 +4117,8 @@ SessionEventType: TypeAlias = Literal[
     "settings.changed",
     "speech.committed",
     "speech.invalidated",
+    "step.text",
+    "step.updated",
     "stream.ready",
     "subscription.ready",
     "task.ended",
@@ -3661,7 +4128,7 @@ SessionEventType: TypeAlias = Literal[
     "turn.cancelled",
     "turn.completed",
     "turn.failed",
-    "turn.input",
+    "turn.interrupted",
     "turn.progress",
     "turn.queued",
     "turn.queued.deleted",
@@ -4026,6 +4493,16 @@ class TurnList(TypedDict):
 
 
 OwnerTurnWaitTimeout: TypeAlias = None
+
+
+class TurnSteps(TypedDict):
+    """Whole steps of a turn, live or stored, by position. revisions lists every step
+    of the turn.
+    """
+
+    turn_id: str
+    revisions: list[StepRevision]
+    steps: list[Step]
 
 
 class TurnAttachments(TypedDict):
@@ -4974,233 +5451,14 @@ class ExtensionParameter(TypedDict):
     doc: NotRequired[str]
 
 
-class BlockActivityData(TypedDict):
-    """The `data` of an event of type `block.activity`."""
+class BlockUpdatedData(TypedDict):
+    """The `data` of an event of type `block.updated`."""
 
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    form_index: int
-    iteration: NotRequired[int]
-    run: NotRequired[TraceRun]
-    schema: int
-    ts: int
-
-
-class BlockOutputData(TypedDict):
-    """The `data` of an event of type `block.output`."""
-
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    form_index: int
-    iteration: NotRequired[int]
-    code: NotRequired[str | None]
-    display_code: NotRequired[str]
-    block_kind: NotRequired[RuntimeBlockKind]
-    display_language: NotRequired[RuntimeDisplayLanguage]
-    scope: NotRequired[str]
-    started_at: NotRequired[int]
-    op: NotRequired[str]
-    render_segments: NotRequired[JSONValue]
-    result_kind: NotRequired[str]
-    result_detail: NotRequired[JSONValue]
-    tag: NotRequired[JSONValue]
-    tool_call_id: NotRequired[str]
-    llm_model: NotRequired[str]
-    is_timeout: NotRequired[bool]
-    is_repaired: NotRequired[bool]
-    silent: NotRequired[bool]
-    stdout: NotRequired[str]
-    error: NotRequired[str]
-    duration_ms: NotRequired[int]
-    run: NotRequired[TraceRun]
-    schema: int
-    ts: int
-
-
-class BlockPreviewData(TypedDict):
-    """The `data` of an event of type `block.preview`."""
-
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    form_index: int
-    iteration: NotRequired[int]
-    code: NotRequired[str | None]
-    display_code: NotRequired[str]
-    block_kind: NotRequired[RuntimeBlockKind]
-    display_language: NotRequired[RuntimeDisplayLanguage]
-    scope: NotRequired[str]
-    started_at: NotRequired[int]
-    op: NotRequired[str]
-    render_segments: NotRequired[JSONValue]
-    result_kind: NotRequired[str]
-    result_detail: NotRequired[JSONValue]
-    tag: NotRequired[JSONValue]
-    tool_call_id: NotRequired[str]
-    llm_model: NotRequired[str]
-    is_timeout: NotRequired[bool]
-    is_repaired: NotRequired[bool]
-    run: NotRequired[TraceRun]
-    schema: int
-    ts: int
-
-
-class BlockStartedData(TypedDict):
-    """The `data` of an event of type `block.started`."""
-
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    form_index: int
-    iteration: NotRequired[int]
-    code: NotRequired[str | None]
-    display_code: NotRequired[str]
-    block_kind: NotRequired[RuntimeBlockKind]
-    display_language: NotRequired[RuntimeDisplayLanguage]
-    scope: NotRequired[str]
-    started_at: NotRequired[int]
-    op: NotRequired[str]
-    render_segments: NotRequired[JSONValue]
-    result_kind: NotRequired[str]
-    result_detail: NotRequired[JSONValue]
-    tag: NotRequired[JSONValue]
-    tool_call_id: NotRequired[str]
-    llm_model: NotRequired[str]
-    is_timeout: NotRequired[bool]
-    is_repaired: NotRequired[bool]
-    run: NotRequired[TraceRun]
-    schema: int
-    ts: int
-
-
-class ContentBlockCompletedData(TypedDict):
-    """The `data` of an event of type `content.block.completed`."""
-
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    block_id: str
-    iteration: NotRequired[int]
-    run: NotRequired[TraceRun]
-    schema: int
-    ts: int
-
-
-class ContentBlockDeltaData(TypedDict):
-    """The `data` of an event of type `content.block.delta`."""
-
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    block_id: str
-    field: Literal["text", "markdown"]
-    text: str
-    offset: int
-    iteration: NotRequired[int]
-    run: NotRequired[TraceRun]
-    schema: int
-    ts: int
-
-
-VoiceSpeechText: TypeAlias = str
-
-
-class ContentBlockVariant1(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["conversation"]
-    phase: Literal["progress", "answer"]
-    text: VoiceSpeechText
-
-
-class ContentBlockVariant2(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["visual"]
-    markdown: str
-
-
-class ContentBlockVariant3(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["silence"]
-    reason: Literal["user_requested"]
-
-
-class ContentBlockVariant4(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["prose"]
-    markdown: str
-
-
-class ContentBlockVariant5(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["speech"]
-    text: CommonNonBlankString
-
-
-class ContentBlockVariant6(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["code"]
-    text: str
-    language: NotRequired[CommonNonBlankString]
-
-
-class ContentBlockVariant7(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["tool"]
-    tool: CommonNonBlankString
-    status: Literal["cancelled", "completed", "failed", "pending", "running"]
-
-
-class ContentBlockVariant8(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["reasoning"]
-    text: str
-    visibility: NotRequired[Literal["private", "visible"]]
-
-
-CommonSnakeCaseId: TypeAlias = str
-
-
-class ContentBlockVariant9(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["error"]
-    code: CommonSnakeCaseId
-    message: CommonNonBlankString
-    retryable: NotRequired[bool]
-
-
-class ContentBlockVariant10(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["attachment"]
-    attachment_id: CommonNonBlankString
-    name: CommonNonBlankString
-    media_type: CommonNonBlankString
-
-
-class ContentBlockVariant11(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["notice"]
-    code: CommonSnakeCaseId
-    message: CommonNonBlankString
-
-
-ContentBlock: TypeAlias = (
-    ContentBlockVariant1
-    | ContentBlockVariant2
-    | ContentBlockVariant3
-    | ContentBlockVariant4
-    | ContentBlockVariant5
-    | ContentBlockVariant6
-    | ContentBlockVariant7
-    | ContentBlockVariant8
-    | ContentBlockVariant9
-    | ContentBlockVariant10
-    | ContentBlockVariant11
-)
-
-
-class ContentBlockStartedData(TypedDict):
-    """The `data` of an event of type `content.block.started`."""
-
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    block: ContentBlock
-    iteration: NotRequired[int]
+    step_id: str
+    base_revision: int
+    revision: int
+    block: StepBlock
+    row_ids: NotRequired[list[str]]
     run: NotRequired[TraceRun]
     schema: int
     ts: int
@@ -5219,6 +5477,7 @@ class EventElidedData(TypedDict):
 
     event_type: str
     reason: Literal["frame_size", "replay_unavailable"]
+    step_id: NotRequired[str]
     view_id: NotRequired[str]
     scope: NotRequired[Literal["fleet"]]
     schema: int
@@ -5229,40 +5488,6 @@ class ExtensionsReloadedData(TypedDict):
     """The `data` of an event of type `extensions.reloaded`."""
 
     reload_id: str
-    schema: int
-    ts: int
-
-
-ContentContent: TypeAlias = list[ContentBlock]
-
-
-class IterationCompletedData(TypedDict):
-    """The `data` of an event of type `iteration.completed`."""
-
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    done: NotRequired[bool]
-    thinking: NotRequired[str | None]
-    assistant_prose: NotRequired[str]
-    attachments: NotRequired[list[dict[str, JSONValue]]]
-    iteration: NotRequired[int]
-    presentation_content: NotRequired[ContentContent]
-    run: NotRequired[TraceRun]
-    schema: int
-    ts: int
-
-
-class IterationErrorData(TypedDict):
-    """The `data` of an event of type `iteration.error`."""
-
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    error: NotRequired[str | None]
-    thinking: NotRequired[str | None]
-    error_data: NotRequired[dict[str, JSONValue]]
-    provider_error_data: NotRequired[dict[str, JSONValue]]
-    iteration: NotRequired[int]
-    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -5285,21 +5510,6 @@ class ProviderLimitsChangedData(TypedDict):
     """The `data` of an event of type `provider.limits_changed`."""
 
     provider_id: str
-    schema: int
-    ts: int
-
-
-class ProviderRetryData(TypedDict):
-    """The `data` of an event of type `provider.retry`."""
-
-    position: NotRequired[int]
-    created_at: NotRequired[int]
-    attempt: NotRequired[int]
-    max_retries: NotRequired[int]
-    delay_ms: NotRequired[int]
-    error: NotRequired[dict[str, JSONValue]]
-    event: NotRequired[dict[str, JSONValue]]
-    iteration: NotRequired[int]
     schema: int
     ts: int
 
@@ -5341,11 +5551,93 @@ class SessionAgentNameUpdatedData(TypedDict):
 AttachEpoch: TypeAlias = str
 
 
-class AttachTurn(TypedDict):
+TurnStartData: TypeAlias = JSONValue
+
+
+class TurnStartedPayload(TypedDict):
+    """The payload of turn.started."""
+
     turn_id: str
-    iteration: int
-    is_truncated: bool
-    frames: list[SessionEvent]
+    position: NotRequired[int]
+    created_at: NotRequired[int]
+    request: NotRequired[str | None]
+    display_request: NotRequired[str | None]
+    request_kind: NotRequired[str]
+    council: NotRequired[TurnCouncil | None]
+    started_at: NotRequired[int]
+    is_queued: NotRequired[bool]
+    resumed: NotRequired[bool]
+    idempotency_key: NotRequired[str]
+    attachments: NotRequired[list[TurnStartData]]
+
+
+class TurnProgressPayloadTranscription(TypedDict):
+    """The recording that the turn waits on: its position among the recordings without
+    words, and the percent that is text already.
+    """
+
+    recording: int
+    recordings: int
+    percent: NotRequired[int]
+
+
+class TurnProgressPayloadExtensionWait(TypedDict):
+    stage: Literal["waiting", "preparing"]
+    started_at: int
+    package: NotRequired[str]
+
+
+class TurnProgressPayloadError(TypedDict):
+    """With progress provider-retry: why the request is sent again."""
+
+    type: NotRequired[str]
+    message: str
+
+
+class TurnProgressPayload(TypedDict):
+    """The payload of turn.progress: what the turn does now. busy_ms, silent_ms and
+    deadline_in_ms are clocks of a long wait.
+    """
+
+    turn_id: str
+    position: NotRequired[int]
+    created_at: NotRequired[int]
+    progress: str
+    display_language: NotRequired[RuntimeDisplayLanguage]
+    iteration: NotRequired[int]
+    reason: NotRequired[str]
+    model: NotRequired[str]
+    cmd: NotRequired[str]
+    op: NotRequired[str]
+    phrase: NotRequired[str]
+    label: NotRequired[str]
+    busy_ms: NotRequired[int]
+    deadline_in_ms: NotRequired[int]
+    cpu_percent: NotRequired[float]
+    silent_ms: NotRequired[int]
+    connection: NotRequired[Literal["alive", "silent"]]
+    awaiting_output: NotRequired[bool]
+    deadline_action: NotRequired[Literal["retry", "timeout"]]
+    transcription: NotRequired[TurnProgressPayloadTranscription]
+    extension_wait: NotRequired[TurnProgressPayloadExtensionWait]
+    attempt: NotRequired[int]
+    max_retries: NotRequired[int]
+    delay_ms: NotRequired[int]
+    error: NotRequired[TurnProgressPayloadError]
+
+
+class AttachTranscript(TypedDict):
+    """The running turn at attach: its start, the revision of every step, and the open
+    step. open_step is absent when no step is open or when it does not fit; then the
+    client reads it.
+    """
+
+    turn_id: str
+    start: TurnStartedPayload
+    is_start_truncated: NotRequired[Literal[True]]
+    steps: list[StepRevision]
+    open_step: NotRequired[Step]
+    progress: NotRequired[TurnProgressPayload]
 
 
 class SessionAttached(TypedDict):
@@ -5358,7 +5650,7 @@ class SessionAttached(TypedDict):
     is_live: bool
     server_time_ms: int
     missed: NotRequired[list[SessionEvent]]
-    turn: AttachTurn | None
+    turn: AttachTranscript | None
 
 
 class SessionCreatedData(TypedDict):
@@ -5563,6 +5855,29 @@ class SpeechInvalidatedData(TypedDict):
     ts: int
 
 
+class StepTextData(TypedDict):
+    """The `data` of an event of type `step.text`."""
+
+    step_id: str
+    base_revision: int
+    revision: int
+    field: Literal["thinking", "assistant_prose"]
+    offset: int
+    text: str
+    run: NotRequired[TraceRun]
+    schema: int
+    ts: int
+
+
+class StepUpdatedData(TypedDict):
+    """The `data` of an event of type `step.updated`."""
+
+    step: Step
+    previous: NotRequired[StepRevision]
+    schema: int
+    ts: int
+
+
 AttachStreamId: TypeAlias = str
 
 
@@ -5622,9 +5937,10 @@ class TurnAttachmentUpdatedData(TypedDict):
 class TurnCancelledData(TypedDict):
     """The `data` of an event of type `turn.cancelled`."""
 
+    steps: NotRequired[list[StepRevision]]
     position: NotRequired[int]
     created_at: NotRequired[int]
-    status: str
+    status: TurnSettledStatus
     request_kind: NotRequired[str]
     subagent: NotRequired[bool]
     idempotency_key: NotRequired[str]
@@ -5637,9 +5953,10 @@ class TurnCancelledData(TypedDict):
 class TurnCompletedData(TypedDict):
     """The `data` of an event of type `turn.completed`."""
 
+    steps: NotRequired[list[StepRevision]]
     position: NotRequired[int]
     created_at: NotRequired[int]
-    status: str
+    status: TurnSettledStatus
     request_kind: NotRequired[str]
     subagent: NotRequired[bool]
     idempotency_key: NotRequired[str]
@@ -5652,9 +5969,10 @@ class TurnCompletedData(TypedDict):
 class TurnFailedData(TypedDict):
     """The `data` of an event of type `turn.failed`."""
 
+    steps: NotRequired[list[StepRevision]]
     position: NotRequired[int]
     created_at: NotRequired[int]
-    status: str
+    status: TurnSettledStatus
     request_kind: NotRequired[str]
     subagent: NotRequired[bool]
     idempotency_key: NotRequired[str]
@@ -5664,21 +5982,18 @@ class TurnFailedData(TypedDict):
     ts: int
 
 
-class TurnInputDataMessagesItem(TypedDict):
-    queued_turn_id: str
-    request: str
-    display_request: NotRequired[str]
-    attachment_previews: NotRequired[list[dict[str, JSONValue]]]
+class TurnInterruptedData(TypedDict):
+    """The `data` of an event of type `turn.interrupted`."""
 
-
-class TurnInputData(TypedDict):
-    """The `data` of an event of type `turn.input`."""
-
+    steps: NotRequired[list[StepRevision]]
     position: NotRequired[int]
     created_at: NotRequired[int]
-    iteration: NotRequired[int]
-    messages: list[TurnInputDataMessagesItem]
-    run: NotRequired[TraceRun]
+    status: TurnSettledStatus
+    request_kind: NotRequired[str]
+    subagent: NotRequired[bool]
+    idempotency_key: NotRequired[str]
+    content: NotRequired[list[ContentBlock]]
+    error: NotRequired[str]
     schema: int
     ts: int
 
@@ -5697,6 +6012,13 @@ class TurnProgressDataExtensionWait(TypedDict):
     stage: Literal["waiting", "preparing"]
     started_at: int
     package: NotRequired[str]
+
+
+class TurnProgressDataError(TypedDict):
+    """With progress provider-retry: why the request is sent again."""
+
+    type: NotRequired[str]
+    message: str
 
 
 class TurnProgressData(TypedDict):
@@ -5722,7 +6044,10 @@ class TurnProgressData(TypedDict):
     deadline_action: NotRequired[Literal["retry", "timeout"]]
     transcription: NotRequired[TurnProgressDataTranscription]
     extension_wait: NotRequired[TurnProgressDataExtensionWait]
-    run: NotRequired[TraceRun]
+    attempt: NotRequired[int]
+    max_retries: NotRequired[int]
+    delay_ms: NotRequired[int]
+    error: NotRequired[TurnProgressDataError]
     schema: int
     ts: int
 
@@ -5805,9 +6130,6 @@ class TurnQueuedUpdatedData(TypedDict):
     edit: NotRequired[QueuedTurnEditHold]
     schema: int
     ts: int
-
-
-TurnStartData: TypeAlias = JSONValue
 
 
 class TurnStartedData(TypedDict):
@@ -6017,6 +6339,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/turns/:tid": "TurnRecord",
     "GET /v1/sessions/:sid/turns/:tid/attachments": "TurnAttachments",
     "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link": "TurnAttachmentLink",
+    "GET /v1/sessions/:sid/turns/:tid/steps": "TurnSteps",
     "GET /v1/sessions/:sid/usage": "SessionUsage",
     "GET /v1/sessions/:sid/vc": "SessionVc",
     "GET /v1/sessions/:sid/views/input/:view-id": "SdkInputWait",
@@ -6194,64 +6517,14 @@ RESPONSE_TYPES: dict[str, str] = {
 if TYPE_CHECKING:
     from blockether.vis._backend._transport import Event
     from blockether.vis._backend._transport_types import ViewJournalEvent
-    from blockether.vis.activity import ActivityProjection
 
-    class BlockActivityEvent(Event):
-        """An event of type `block.activity`."""
+    class BlockUpdatedEvent(Event):
+        """An event of type `block.updated`."""
 
-        type: Literal["block.activity"]
+        type: Literal["block.updated"]
         seq: int
         turn_id: str
-        data: BlockActivityData
-        activity: ActivityProjection
-
-    class BlockOutputEvent(Event):
-        """An event of type `block.output`."""
-
-        type: Literal["block.output"]
-        seq: int
-        turn_id: str
-        data: BlockOutputData
-
-    class BlockPreviewEvent(Event):
-        """An event of type `block.preview`."""
-
-        type: Literal["block.preview"]
-        seq: int
-        turn_id: str
-        data: BlockPreviewData
-
-    class BlockStartedEvent(Event):
-        """An event of type `block.started`."""
-
-        type: Literal["block.started"]
-        seq: int
-        turn_id: str
-        data: BlockStartedData
-
-    class ContentBlockCompletedEvent(Event):
-        """An event of type `content.block.completed`."""
-
-        type: Literal["content.block.completed"]
-        seq: int
-        turn_id: str
-        data: ContentBlockCompletedData
-
-    class ContentBlockDeltaEvent(Event):
-        """An event of type `content.block.delta`."""
-
-        type: Literal["content.block.delta"]
-        seq: int
-        turn_id: str
-        data: ContentBlockDeltaData
-
-    class ContentBlockStartedEvent(Event):
-        """An event of type `content.block.started`."""
-
-        type: Literal["content.block.started"]
-        seq: int
-        turn_id: str
-        data: ContentBlockStartedData
+        data: BlockUpdatedData
 
     class ContextUpdatedEvent(Event):
         """An event of type `context.updated`."""
@@ -6274,22 +6547,6 @@ if TYPE_CHECKING:
         seq: int
         data: ExtensionsReloadedData
 
-    class IterationCompletedEvent(Event):
-        """An event of type `iteration.completed`."""
-
-        type: Literal["iteration.completed"]
-        seq: int
-        turn_id: str
-        data: IterationCompletedData
-
-    class IterationErrorEvent(Event):
-        """An event of type `iteration.error`."""
-
-        type: Literal["iteration.error"]
-        seq: int
-        turn_id: str
-        data: IterationErrorData
-
     class NotificationEvent(Event):
         """An event of type `notification`."""
 
@@ -6303,14 +6560,6 @@ if TYPE_CHECKING:
         type: Literal["provider.limits_changed"]
         seq: int
         data: ProviderLimitsChangedData
-
-    class ProviderRetryEvent(Event):
-        """An event of type `provider.retry`."""
-
-        type: Literal["provider.retry"]
-        seq: int
-        turn_id: str
-        data: ProviderRetryData
 
     class QueuePausedEvent(Event):
         """An event of type `queue.paused`."""
@@ -6427,6 +6676,22 @@ if TYPE_CHECKING:
         turn_id: str
         data: SpeechInvalidatedData
 
+    class StepTextEvent(Event):
+        """An event of type `step.text`."""
+
+        type: Literal["step.text"]
+        seq: int
+        turn_id: str
+        data: StepTextData
+
+    class StepUpdatedEvent(Event):
+        """An event of type `step.updated`."""
+
+        type: Literal["step.updated"]
+        seq: int
+        turn_id: str
+        data: StepUpdatedData
+
     class SubscriptionReadyEvent(Event):
         """An event of type `subscription.ready`."""
 
@@ -6487,13 +6752,13 @@ if TYPE_CHECKING:
         turn_id: str
         data: TurnFailedData
 
-    class TurnInputEvent(Event):
-        """An event of type `turn.input`."""
+    class TurnInterruptedEvent(Event):
+        """An event of type `turn.interrupted`."""
 
-        type: Literal["turn.input"]
+        type: Literal["turn.interrupted"]
         seq: int
         turn_id: str
-        data: TurnInputData
+        data: TurnInterruptedData
 
     class TurnProgressEvent(Event):
         """An event of type `turn.progress`."""
@@ -6621,21 +6886,12 @@ if TYPE_CHECKING:
         data: VoiceUtteranceData
 
     StreamEvent: TypeAlias = (
-        BlockActivityEvent
-        | BlockOutputEvent
-        | BlockPreviewEvent
-        | BlockStartedEvent
-        | ContentBlockCompletedEvent
-        | ContentBlockDeltaEvent
-        | ContentBlockStartedEvent
+        BlockUpdatedEvent
         | ContextUpdatedEvent
         | EventElidedEvent
         | ExtensionsReloadedEvent
-        | IterationCompletedEvent
-        | IterationErrorEvent
         | NotificationEvent
         | ProviderLimitsChangedEvent
-        | ProviderRetryEvent
         | QueuePausedEvent
         | QueueResumedEvent
         | SecretsStoredEvent
@@ -6652,6 +6908,8 @@ if TYPE_CHECKING:
         | SettingsChangedEvent
         | SpeechCommittedEvent
         | SpeechInvalidatedEvent
+        | StepTextEvent
+        | StepUpdatedEvent
         | SubscriptionReadyEvent
         | TaskEndedEvent
         | TaskStartedEvent
@@ -6660,7 +6918,7 @@ if TYPE_CHECKING:
         | TurnCancelledEvent
         | TurnCompletedEvent
         | TurnFailedEvent
-        | TurnInputEvent
+        | TurnInterruptedEvent
         | TurnProgressEvent
         | TurnQueuedEvent
         | TurnQueuedDeletedEvent

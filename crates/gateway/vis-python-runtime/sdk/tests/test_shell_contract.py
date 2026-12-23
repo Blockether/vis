@@ -34,12 +34,3 @@ def test_the_outside_shell_gives_the_engine_answer(case, tmp_path, monkeypatch):
             | {key for key in fields if key.startswith(("stdout", "stderr"))}
         )
     assert RUNNER["drive"](_shell_runtime.start, case) == expect
-
-
-def test_each_exception_names_its_reason_and_is_a_real_difference():
-    for case in TABLE["cases"]:
-        for door in ("outside", "tools"):
-            exception = case.get(door)
-            if exception is not None:
-                assert exception["reason"] in TABLE["exceptions"], case["name"]
-                assert exception["expect"] != case["expect"], case["name"]

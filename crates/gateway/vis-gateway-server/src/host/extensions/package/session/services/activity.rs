@@ -7,7 +7,6 @@ use std::{
     rc::{Rc, Weak},
 };
 use vis_engine::driver::Run;
-use vis_events::Kind;
 use vis_gateway_core::{ApiError, Gateway};
 use vis_guest::CallId;
 
@@ -23,6 +22,7 @@ const MAX_ROWS: usize = 64;
 const MAX_PRESENTATION: usize = 256 * 1024;
 
 struct Projection {
+    native: Option<Value>,
     form: Form,
     rows: Vec<Row>,
     bytes: usize,
@@ -203,6 +203,7 @@ impl Activity {
             *projection = None;
         }
         let p = projection.get_or_insert_with(|| Projection {
+            native: None,
             form,
             rows: Vec::new(),
             bytes: 0,
@@ -272,30 +273,42 @@ impl Activity {
             if !changed {
                 return Ok(true);
             }
-            let Some(activity) = p.wire(None) else {
-                return Ok(true);
-            };
-            let (run, iteration, index) = &p.form;
-            vis_events::Fields::from_iter([
-                ("turn_id".into(), json!(run.turn_id)),
-                ("iteration".into(), json!(iteration)),
-                ("form_index".into(), json!(index)),
-                ("activity".into(), activity),
-            ])
+            p.fields()
         };
+        self.send(fields).await?;
+        Ok(true)
+    }
+
+    pub(in super::super) async fn native(&self, view: Value) {
+        let Some(form) = self.active.form(&self.sid) else {
+            return;
+        };
+        let fields = {
+            let mut slot = self.projection.borrow_mut();
+            if slot.as_ref().is_some_and(|p| p.form != form) {
+                *slot = None;
+            }
+            let p = slot.get_or_insert_with(|| Projection {
+                native: None,
+                form,
+                rows: Vec::new(),
+                bytes: 0,
+            });
+            p.native = Some(view);
+            p.fields()
+        };
+        let _ = self.send(fields).await;
+    }
+
+    async fn send(&self, fields: Option<vis_events::Fields>) -> Result<(), ApiError> {
+        let Some(fields) = fields else { return Ok(()) };
         if let Some(gw) = self.gateway.upgrade() {
             gw.services()
                 .events
-                .publish_view(
-                    Some(&self.sid),
-                    Kind::BlockActivity,
-                    gw.ports().clock.wall_ms(),
-                    fields,
-                    true,
-                )
+                .block_activity(&self.sid, fields)
                 .await?;
         }
-        Ok(true)
+        Ok(())
     }
 
     pub(in super::super) fn finish(&self, receipt: &mut Option<Value>) {
@@ -306,9 +319,8 @@ impl Activity {
             return;
         }
         projection.cancel_running();
-        if let Some(merged) = projection.wire(receipt.as_mut()) {
-            *receipt = Some(merged);
-        }
+        let native = receipt.take().or_else(|| projection.native.take());
+        *receipt = projection.wire(native);
     }
 
     /// The driver reads the last projection after it revokes the form, before turn end.
@@ -325,12 +337,44 @@ impl Activity {
         }
         let mut p = slot.take()?;
         p.cancel_running();
-        p.wire(None)
+        let native = p.native.take();
+        p.wire(native)
     }
 }
 
 impl Projection {
+    fn fields(&self) -> Option<vis_events::Fields> {
+        let activity = self.wire(self.native.clone())?;
+        let (run, iteration, index) = &self.form;
+        Some(vis_events::Fields::from_iter([
+            ("turn_id".into(), json!(run.turn_id)),
+            ("iteration".into(), json!(iteration)),
+            ("form_index".into(), json!(index)),
+            ("activity".into(), activity),
+        ]))
+    }
+
     fn cancel_running(&mut self) {
+        if let Some(native) = self.native.as_mut()
+            && let Some(rows) = native["rows"].as_array_mut()
+        {
+            for row in rows {
+                if row["state"] == "running" {
+                    row["state"] = json!("cancelled");
+                }
+            }
+            let running = native["counts"]["running"].as_u64().unwrap_or_default();
+            if running > 0 {
+                let cancelled = native["counts"]["cancelled"].as_u64().unwrap_or_default();
+                native["counts"]["cancelled"] = json!(cancelled + running);
+                native["counts"]["running"] = json!(0);
+                if native["counts"]["failed"] == 0 {
+                    native["state"] = json!("cancelled");
+                } else {
+                    native["state"] = json!("failed");
+                }
+            }
+        }
         for row in &mut self.rows {
             if row.state == State::Running {
                 row.state = State::Cancelled;
@@ -338,13 +382,13 @@ impl Projection {
         }
     }
 
-    fn wire(&self, native: Option<&mut Value>) -> Option<Value> {
+    fn wire(&self, native: Option<Value>) -> Option<Value> {
         if !self.rows.iter().any(|row| row.shown().is_some()) {
-            return None;
+            return native;
         }
         let mut rows = Vec::new();
         let mut counts = [0; 4];
-        if let Some(native) = native {
+        if let Some(mut native) = native {
             for (count, key) in counts.iter_mut().zip(STATES) {
                 *count = native
                     .get("counts")
@@ -421,6 +465,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_shell_and_extension_share_the_active_form_until_cancel() {
+        let active = Active::default();
+        let activity = Activity::new(Weak::new(), active.clone(), "session".into());
+        let invocation = vis_engine::driver::Invocation {
+            run: Run {
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+                run_id: "run".into(),
+            },
+            iteration: 1,
+            index: 0,
+            call: vis_llm_providers::canonical::ToolCall {
+                id: "call".into(),
+                name: "py3".into(),
+                input: json!({}),
+            },
+            source: String::new(),
+            provider: None,
+        };
+        let owner = active.begin(&invocation);
+        let native = json!({"state":"running","counts":{"running":1,"failed":0,"succeeded":0,"cancelled":0},
+            "rows":[{"id":"call-1","sequence":1,"operation":"bash","presenter":"shell","signal":"external",
+            "state":"running","summary":"cargo test","resources":[],"evidence":[]}]});
+        activity.native(native.clone()).await;
+        let fields = || {
+            activity
+                .projection
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .fields()
+                .unwrap()
+        };
+        assert_eq!(fields()["activity"], native);
+        assert_eq!(fields()["turn_id"], "turn");
+        assert_eq!(fields()["iteration"], 1);
+        assert_eq!(fields()["form_index"], 0);
+        let call = CallId("test-tool".into());
+        let tool = activity
+            .begin(
+                &call,
+                "js.run_tests",
+                &json!({"activity":{"presenter":"tests"}}),
+            )
+            .unwrap();
+        let result = json!({"language":"js","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true,"freshness":"stable"});
+        tool.finish(State::Succeeded, Some(&result)).await;
+        let mixed = fields();
+        assert_eq!(mixed["activity"]["rows"][0]["id"], "call-1");
+        assert_eq!(mixed["activity"]["rows"][1]["id"], "test-tool");
+        assert_eq!(mixed["activity"]["counts"]["running"], 1);
+        assert_eq!(mixed["activity"]["counts"]["succeeded"], 1);
+        drop(owner);
+        let cancelled = activity.cancel(&invocation.run, 1, 0).unwrap();
+        assert_eq!(cancelled["rows"][0]["id"], "call-1");
+        assert_eq!(cancelled["rows"][0]["state"], "cancelled");
+        assert_eq!(cancelled["rows"][1]["state"], "succeeded");
+        assert_eq!(cancelled["counts"]["running"], 0);
+        assert_eq!(cancelled["counts"]["cancelled"], 1);
+    }
+
+    #[tokio::test]
     async fn finished_activity_keeps_tests_beside_native_calls() {
         let active = Active::default();
         let activity = Activity::new(Weak::new(), active.clone(), "session".into());
@@ -492,11 +598,7 @@ mod tests {
         assert_eq!(receipt["rows"][0]["id"], "call-1");
         assert_eq!(receipt["state"], "failed");
         assert_eq!(receipt["counts"]["succeeded"], 1);
-        vis_testkit::assert_schema(
-            "gateway",
-            "block_activity_payload",
-            &json!({"turn_id":"turn","iteration":1,"form_index":0,"activity":receipt}),
-        );
+        vis_testkit::assert_schema("activity", "projection", &receipt);
     }
 
     #[test]
@@ -522,6 +624,7 @@ mod tests {
             bytes: 0,
         };
         *activity.projection.borrow_mut() = Some(Projection {
+            native: None,
             form: (run.clone(), 1, 0),
             bytes: 0,
             rows: vec![
@@ -529,8 +632,6 @@ mod tests {
                 row("nested", State::Succeeded),
             ],
         });
-        let payload =
-            |activity| json!({"turn_id":"turn","iteration":1,"form_index":0,"activity":activity});
         let before = activity
             .projection
             .borrow()
@@ -538,8 +639,7 @@ mod tests {
             .unwrap()
             .wire(None)
             .unwrap();
-        let fields = payload(&before);
-        vis_testkit::assert_schema("gateway", "block_activity_payload", &fields);
+        vis_testkit::assert_schema("activity", "projection", &before);
         assert_eq!(before["state"], "running");
         assert_eq!(
             before["counts"],
@@ -547,8 +647,7 @@ mod tests {
         );
         assert!(activity.cancel(&run, 1, 1).is_none());
         let after = activity.cancel(&run, 1, 0).unwrap();
-        let fields = payload(&after);
-        vis_testkit::assert_schema("gateway", "block_activity_payload", &fields);
+        vis_testkit::assert_schema("activity", "projection", &after);
         assert_eq!(after["state"], "cancelled");
         assert_eq!(after["rows"][0]["state"], "cancelled");
         assert_eq!(after["rows"][1]["state"], "succeeded");

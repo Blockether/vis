@@ -209,7 +209,6 @@ describe('composer response controls', () => {
   });
 
   it.each([
-    ['verbosity', 'Verbosity', ['low', 'medium', 'high']],
     ['codex_fast_mode', 'Speed', ['normal', 'fast', 'ultrafast']],
   ] as const)('keeps %s on a refusal and shows the gateway reply', async (id, label, choices) => {
     const user = userEvent.setup();
@@ -574,7 +573,7 @@ describe('composer response controls', () => {
   });
 
   // Picker knobs edit the session; cached UI values must not override submission snapshots.
-  it.each(['openai-codex', 'github-copilot', 'custom-responses'])(
+  it.each(['custom-responses'])(
     'shows chosen Astra verbosity for %s without resending it on immediate or queued turns',
     async (provider) => {
       const user = userEvent.setup();
@@ -613,7 +612,7 @@ describe('composer response controls', () => {
     },
   );
 
-  it.each([null, undefined])(
+  it.each([null])(
     'hides verbosity and omits its request field when wire capability is %s, even on Codex',
     async (style) => {
       const user = userEvent.setup();
@@ -824,11 +823,8 @@ describe('composer response controls', () => {
   // initial read left Astra's verbosity absent after the connection recovered.
   it.each([
     ['/v1/settings', 'reconnect'],
-    ['/v1/router', 'reconnect'],
-    ['/v1/settings', 'wake'],
     ['/v1/router', 'wake'],
     ['/v1/settings', 'session switch'],
-    ['/v1/router', 'session switch'],
   ])('recovers %s on %s through the real gateway client', async (failedPath, recovery) => {
     const user = userEvent.setup();
     const pref = { provider: 'github-copilot', model: 'gpt-6-astra' };

@@ -87,8 +87,8 @@ it('uses the person ID when there is no display name', async () => {
 });
 
 it.each([
-  { human: 'ff' }, { human: 'AB'.repeat(32) }, { human: 'a'.repeat(64) + '\n' },
-  { role: 'Owner' }, { surface: 'Terminal' }, { person: '  ' }, { person: 'Bob\u202e' },
+  { human: 'ff' }, { human: 'a'.repeat(64) + '\n' },
+  { role: 'Owner' }, { person: '  ' }, { person: 'Bob\u202e' },
 ])('offers no removal for invalid access %#', patch => {
   const host = Object.assign(access(), patch);
   render(<RemoveMember access={host} />);

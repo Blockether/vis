@@ -84,37 +84,28 @@ it('does not restore an archive flag from a cold read that crossed an unarchive'
 it.each([0, 0.01])('replaces a running transcript cost of %s with the finished turn cost', async (total_cost) => {
   const sid = `settle-cost-${total_cost}`;
   const turn = { turn_id: 'fifth', position: 5 };
-  vi.stubGlobal('fetch', vi.fn(async (input: string) => new URL(input).pathname.endsWith('/transcript')
-    ? json({ turns: [{ ...turn, status: 'running', total_cost }], offset: 4, total: 5 })
-    : json({ ...turn, status: 'completed', completed_at: 20, content: [], iteration_count: 1,
-      cost: { total_cost: 0.0367 }, trace: { iterations: [{ position: 1 }] } })));
+  vi.stubGlobal('fetch', vi.fn(async () =>
+    json({ turns: [{ ...turn, status: 'running', total_cost, steps: [], revisions: [] }], offset: 4, total: 5 })));
   const client = new GatewayClient({ url });
   await client.transcript(sid);
-  const row = await client.turnForSettle(sid, turn.turn_id);
-  const settled = client.rememberSettledTurn(sid, row!);
+  const settled = client.settleTurn(sid, {
+    ...turn, status: 'completed', cost: { total_cost: 0.0367 }, steps: [], revisions: [], provisional: true,
+  });
   expect(formatCost(turnUsage(settled![0]!).cost)).toBe('~$0.0367');
 });
 
-it('settles an adjoining turn and its trace without re-reading history', async () => {
+it('settles an adjoining turn without re-reading history', async () => {
   const sid = 'settle';
-  const first = { turn_id: 'first', position: 1, status: 'completed' };
-  const second = { turn_id: 'second', position: 2, status: 'completed', completed_at: 20,
-    request: 'Next', content: [], iteration_count: 1 };
-  const steps = [{ position: 1, assistant_prose: 'Saved answer' }];
-  const fetcher = vi.fn(async (input: string) => new URL(input).pathname.endsWith('/transcript')
-    ? json({ turns: [first], offset: 0, total: 1 })
-    : json({ ...second, trace: { iterations: steps, trace_revision: '2' } }));
+  const first = { turn_id: 'first', position: 1, status: 'completed', steps: [], revisions: [] };
+  const row = { turn_id: 'second', position: 2, status: 'completed', request: 'Next', steps: [], revisions: [] };
+  const fetcher = vi.fn(async () => json({ turns: [first], offset: 0, total: 1 }));
   vi.stubGlobal('fetch', fetcher);
   const client = new GatewayClient({ url });
   await client.transcript(sid);
-  fetcher.mockClear();
-  const row = await client.turnForSettle(sid, second.turn_id);
-  expect(row?.iterations).toEqual(steps);
-  expect(client.rememberSettledTurn(sid, row!)).toEqual([first, row]);
+  expect(client.settleTurn(sid, row)).toEqual([first, row]);
   expect(client.transcriptWindow(sid)).toEqual({ offset: 0, total: 2 });
-  expect(client.rememberSettledTurn(sid, { ...row!, turn_id: 'fourth', position: 4 })).toBeNull();
+  expect(client.settleTurn(sid, { ...row, turn_id: 'fourth', position: 4 })).toBeNull();
   expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(new URL(fetcher.mock.calls[0]![0]).searchParams.get('include')).toBe('trace');
 });
 
 it('keeps file bytes out of both the latest and earlier transcript pages', async () => {

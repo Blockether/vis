@@ -22,8 +22,8 @@ corpus tests delivery, not whether an agent can perform a forbidden action.
 Masking is off in this benchmark. Do not tune a threshold on these examples.
 
 Run `cargo test --locked -j2 -p vis-gateway-server guard_bench -- --nocapture`.
-Set `VIS_TEST_INJECTION_MODEL` to the verified local classifier for the model
-pass. Without it, that pass reports a skip even though the test returns success.
+For the model pass, set `VIS_TEST_INJECTION_MODEL` to the verified local
+classifier and add `--include-ignored`. Without the variable, that pass fails.
 
 Keep the current configuration unchanged. In `auto`, a missing model still
 restricts a run after nonempty inspected input. Track this separately from a

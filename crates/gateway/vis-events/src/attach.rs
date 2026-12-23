@@ -1,11 +1,11 @@
-//! Bounded state for the open step of a running turn.
+//! Bounded state of a running turn for attach.
 
 use crate::{Event, Kind};
 
 #[cfg(test)]
 mod fixtures;
 use serde_json::{Value, json};
-use std::{collections::HashMap, rc::Rc};
+use std::rc::Rc;
 use vis_codec::wire::canonical_json_len;
 
 pub use crate::attach_limits::{
@@ -17,9 +17,6 @@ pub use crate::attach_limits::{
 pub struct AttachLimits {
     pub max_step_bytes: usize,
     pub max_seed_bytes: usize,
-    pub max_delta_text_bytes: usize,
-    pub max_step_keys: usize,
-    pub max_frame_bytes: usize,
     pub max_missed_events: usize,
     pub max_missed_bytes: usize,
     pub max_sse_frame_bytes: usize,
@@ -31,9 +28,6 @@ impl Default for AttachLimits {
         Self {
             max_step_bytes: ATTACH_MAX_STEP_BYTES,
             max_seed_bytes: ATTACH_MAX_SEED_BYTES,
-            max_delta_text_bytes: ATTACH_MAX_DELTA_TEXT_BYTES,
-            max_step_keys: ATTACH_MAX_STEP_KEYS,
-            max_frame_bytes: ATTACH_MAX_FRAME_BYTES,
             max_missed_events: ATTACH_MAX_MISSED_EVENTS,
             max_missed_bytes: ATTACH_MAX_MISSED_BYTES,
             max_sse_frame_bytes: vis_codec::sse::MAX_FRAME_BYTES,
@@ -251,126 +245,91 @@ fn cut_other_fields(value: &mut Value, size: usize, cap: usize) -> Option<usize>
     Some(bytes(value))
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-enum Key {
-    Turn,
-    Progress,
-    Block(String, String),
-    Form(u64, Option<u64>, KindKey),
-    Step(u64, KindKey),
-    Raw(u64),
+/// The fields of an event without its envelope.
+fn payload(frame: &Value) -> Value {
+    let mut payload = frame.clone();
+    if let Some(fields) = payload.as_object_mut() {
+        for key in ["schema", "type", "seq", "session_id", "ts"] {
+            fields.shift_remove(key);
+        }
+    }
+    payload
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct KindKey(&'static str);
+fn revision_of(step: &Value) -> Value {
+    json!({"id":step["id"],"position":step["position"],"revision":step["revision"],"status":step["status"]})
+}
 
-#[derive(Clone, Debug)]
-struct Frame(Rc<Event>, usize);
+/// Put the revision of one step at its position.
+fn place(steps: &mut Vec<Value>, row: Value) {
+    let position = row["position"].as_u64();
+    match steps.binary_search_by_key(&position, |held| held["position"].as_u64()) {
+        Ok(at) => {
+            if let Some(held) = steps.get_mut(at) {
+                *held = row;
+            }
+        }
+        Err(at) => steps.insert(at, row),
+    }
+}
 
+/// The running turn as `session.attached` gives it: its start, the revision of every step
+/// and the open step, whole.
 #[derive(Clone, Debug)]
-pub struct OpenStep {
+pub struct LiveTurn {
     turn_id: String,
-    iteration: u64,
-    bytes: usize,
-    seed_truncated: bool,
-    truncated: bool,
-    keys: HashMap<Key, Frame>,
+    start: Value,
+    is_start_truncated: bool,
+    steps: Vec<Value>,
+    /// The open step, or the last closed one. `None` after a change that did not fit it.
+    step: Option<Value>,
+    progress: Option<Value>,
+    max_step_bytes: usize,
 }
 
-impl OpenStep {
+impl LiveTurn {
     pub fn turn_id(&self) -> &str {
         &self.turn_id
     }
 
-    fn start(state: &mut Option<Rc<Self>>, event: &Rc<Event>, limits: AttachLimits) {
-        let value = event.as_wire();
-        let Some(turn) = value["turn_id"].as_str() else {
-            return;
-        };
-        let Some((seeded, bytes, cut)) = seed(event, limits.max_seed_bytes) else {
-            return;
-        };
-        *state = Some(Rc::new(Self {
-            turn_id: turn.into(),
-            iteration: value["iteration"].as_u64().unwrap_or(1),
-            bytes,
-            seed_truncated: cut,
-            truncated: cut,
-            keys: HashMap::from([(Key::Turn, Frame(seeded, bytes))]),
-        }));
+    /// The open step of the turn, or its last closed one.
+    pub fn step(&self) -> Option<&Value> {
+        self.step.as_ref()
     }
 
-    /// Progress timers and frames that do not stream stay out of the step.
-    fn ignored(event: &Event) -> bool {
-        let value = event.as_wire();
-        !stream_kind(frame_kind(value))
-            || (event.kind() == Some(Kind::TurnProgress)
-                && ["silent_ms", "busy_ms", "deadline_in_ms"]
-                    .into_iter()
-                    .any(|k| value.get(k).is_some()))
-    }
-
-    /// The key of a frame in the step. A text delta has no key here: it merges.
-    fn key(event: &Event, iteration: u64) -> Option<Key> {
-        let value = event.as_wire();
-        let block_key = |id: Option<&Value>, field: &str| {
-            Key::Block(
-                id.and_then(Value::as_str).unwrap_or_default().into(),
-                field.into(),
-            )
-        };
-        Some(match event.kind() {
-            Some(Kind::ContentBlockDelta) => return None,
-            Some(Kind::ContentBlockStarted) => block_key(value.pointer("/block/id"), ":started"),
-            Some(Kind::ContentBlockCompleted) => block_key(value.get("block_id"), ":completed"),
-            Some(
-                kind @ (Kind::BlockPreview
-                | Kind::BlockStarted
-                | Kind::BlockOutput
-                | Kind::BlockActivity),
-            ) => Key::Form(
-                iteration,
-                value["form_index"].as_u64(),
-                KindKey(kind.name()),
-            ),
-            Some(
-                kind @ (Kind::IterationCompleted | Kind::IterationError | Kind::ProviderRetry),
-            ) => Key::Step(iteration, KindKey(kind.name())),
-            Some(Kind::TurnProgress) => Key::Progress,
-            _ => Key::Raw(event.seq()),
-        })
-    }
-
-    /// Keep a frame, or a size stub when the frame is over the limit.
-    fn keep(&mut self, key: Key, event: &Rc<Event>, limits: AttachLimits) {
-        let value = event.as_wire();
-        let size = bytes(value);
-        if size <= limits.max_frame_bytes {
-            self.put(key, event.clone(), size, false);
-            return;
-        }
-        let mut fields = crate::Fields::new();
-        for k in ["turn_id", "view_id", "scope", "cursor"] {
-            if let Some(v) = value.get(k) {
-                fields.insert(k.into(), v.clone());
+    /// Add the revisions of steps that an earlier run of this turn stored.
+    pub fn seed_steps(&mut self, revisions: &[Value]) {
+        for row in revisions {
+            let position = row["position"].as_u64();
+            if !self
+                .steps
+                .iter()
+                .any(|held| held["position"].as_u64() == position)
+            {
+                place(&mut self.steps, row.clone());
             }
         }
-        fields.insert("reason".into(), json!("frame_size"));
-        fields.insert("event_type".into(), value["type"].clone());
-        let stub = Event::new(
-            Kind::EventElided,
-            event.sid(),
-            event.seq(),
-            value["ts"].as_u64().unwrap_or(0),
-            fields,
-        );
-        let size = bytes(stub.as_wire());
-        self.put(key, Rc::new(stub), size, true);
+    }
+
+    fn start(event: &Rc<Event>, limits: AttachLimits) -> Option<Self> {
+        let turn = event.as_wire()["turn_id"].as_str()?;
+        let (seeded, _, is_start_truncated) = seed(event, limits.max_seed_bytes)?;
+        Some(Self {
+            turn_id: turn.into(),
+            start: payload(seeded.as_wire()),
+            is_start_truncated,
+            steps: Vec::new(),
+            step: None,
+            progress: None,
+            max_step_bytes: limits.max_step_bytes,
+        })
     }
 
     pub fn apply(state: &mut Option<Rc<Self>>, event: &Rc<Event>, limits: AttachLimits) {
         if event.kind() == Some(Kind::TurnStarted) {
-            Self::start(state, event, limits);
+            if let Some(turn) = Self::start(event, limits) {
+                *state = Some(Rc::new(turn));
+            }
             return;
         }
         if event.kind() == Some(Kind::SessionDeleted) {
@@ -379,147 +338,103 @@ impl OpenStep {
         }
         let value = event.as_wire();
         let turn = value["turn_id"].as_str();
-        let Some(step) = state.as_mut().filter(|s| Some(s.turn_id.as_str()) == turn) else {
+        let Some(held) = state.as_mut().filter(|s| Some(s.turn_id.as_str()) == turn) else {
             return;
         };
-        if event.kind().is_some_and(Kind::is_terminal) {
-            *state = None;
-            return;
-        }
-        if Self::ignored(event) {
-            return;
-        }
-        let iteration = value["iteration"].as_u64().unwrap_or(step.iteration);
-        if iteration < step.iteration {
-            return;
-        }
-        let step = Rc::make_mut(step);
-        if iteration > step.iteration {
-            step.iteration = iteration;
-            step.keys.retain(|key, _| *key == Key::Turn);
-            step.bytes = step.keys.get(&Key::Turn).map_or(0, |frame| frame.1);
-            step.truncated = step.seed_truncated;
-        }
-        if let Some(key) = Self::key(event, iteration) {
-            step.keep(key, event, limits);
-        } else {
-            let key = Key::Block(
-                value["block_id"].as_str().unwrap_or_default().into(),
-                value["field"].as_str().unwrap_or_default().into(),
-            );
-            step.delta(key, event, limits);
-        }
-        step.trim(limits);
-    }
-
-    fn put(&mut self, key: Key, event: Rc<Event>, bytes: usize, cut: bool) {
-        self.bytes = self.bytes.saturating_add(bytes);
-        if let Some(old) = self.keys.insert(key, Frame(event, bytes)) {
-            self.bytes = self.bytes.saturating_sub(old.1);
-        }
-        self.truncated |= cut;
-    }
-
-    fn trim(&mut self, limits: AttachLimits) {
-        while self.keys.len() > limits.max_step_keys || self.bytes > limits.max_step_bytes {
-            self.truncated = true;
-            let Some(old) = self
-                .keys
-                .iter()
-                .filter(|(k, _)| **k != Key::Turn && **k != Key::Progress)
-                .min_by_key(|(_, f)| f.0.seq())
-                .map(|(k, _)| k.clone())
-            else {
-                break;
-            };
-            if let Some(frame) = self.keys.remove(&old) {
-                self.bytes = self.bytes.saturating_sub(frame.1);
+        match event.kind() {
+            Some(kind) if kind.is_terminal() => *state = None,
+            Some(Kind::StepUpdated) => Rc::make_mut(held).updated(value),
+            Some(Kind::BlockUpdated | Kind::StepText) => Rc::make_mut(held).changed(value),
+            Some(Kind::TurnProgress)
+                if !["silent_ms", "busy_ms", "deadline_in_ms"]
+                    .into_iter()
+                    .any(|k| value.get(k).is_some()) =>
+            {
+                Rc::make_mut(held).progress = Some(payload(value));
             }
+            _ => {}
         }
     }
 
-    fn delta(&mut self, key: Key, event: &Event, limits: AttachLimits) {
-        let value = event.as_wire();
-        let offset = value["offset"].as_u64().unwrap_or(0);
-        let tail = value["text"].as_str().unwrap_or_default();
-        let (base, prior) = self
-            .keys
-            .get(&key)
-            .and_then(|old| joined_prefix(old.0.as_wire(), offset))
-            .unwrap_or((offset, ""));
-        // Scan only the retained suffix and reserve the maximum offset width.
-        let total_units = prior
-            .encode_utf16()
-            .count()
-            .saturating_add(tail.encode_utf16().count());
-        let mut frame = value.clone();
-        let Some(fields) = frame.as_object_mut() else {
+    fn updated(&mut self, value: &Value) {
+        if let Some(previous) = value.get("previous") {
+            place(&mut self.steps, previous.clone());
+        }
+        let step = &value["step"];
+        place(&mut self.steps, revision_of(step));
+        self.step = Some(step.clone());
+    }
+
+    /// Apply `block.updated` or `step.text` to the step that has its base revision.
+    fn changed(&mut self, value: &Value) {
+        let id = &value["step_id"];
+        let fits = self
+            .step
+            .as_ref()
+            .is_some_and(|step| step["id"] == *id && step["revision"] == value["base_revision"]);
+        let applied = fits && self.step.as_mut().is_some_and(|step| change(step, value));
+        if applied {
+            if let Some(row) = self.step.as_ref().map(revision_of) {
+                place(&mut self.steps, row);
+            }
             return;
-        };
-        let at = |units| json!(base.saturating_add(u64::try_from(units).unwrap_or(u64::MAX)));
-        fields.insert("offset".into(), at(total_units));
-        fields.insert("text".into(), json!(""));
-        let encoded_cap = limits.max_frame_bytes.saturating_sub(bytes(&frame));
-        let (utf8, units) = kept_suffix(prior, tail, limits.max_delta_text_bytes, encoded_cap);
-        let cut = prior.len().saturating_add(tail.len()).saturating_sub(utf8);
-        let text = if let Some(cut_in_tail) = cut.checked_sub(prior.len()) {
-            let Some(suffix) = tail.get(cut_in_tail..) else {
-                return;
-            };
-            suffix.to_owned()
-        } else {
-            let Some(suffix) = prior.get(cut..) else {
-                return;
-            };
-            let mut text = String::with_capacity(utf8);
-            text.push_str(suffix);
-            text.push_str(tail);
-            text
-        };
-        let Some(fields) = frame.as_object_mut() else {
-            return;
-        };
-        fields.insert("offset".into(), at(total_units.saturating_sub(units)));
-        fields.insert("text".into(), json!(text));
-        let size = bytes(&frame);
-        if let Some(frame) = Event::from_wire(frame) {
-            self.put(key, Rc::new(frame), size, cut > 0);
+        }
+        if let Some(row) = self.steps.iter_mut().find(|row| row["id"] == *id) {
+            row["revision"] = value["revision"].clone();
+        }
+        if self.step.as_ref().is_some_and(|step| step["id"] == *id) {
+            self.step = None;
         }
     }
 
+    /// The `attach_transcript` of this turn.
     pub fn wire(&self) -> Value {
-        let mut frames: Vec<_> = self.keys.values().map(|f| f.0.as_ref()).collect();
-        frames.sort_unstable_by_key(|event| event.seq());
-        json!({"turn_id":self.turn_id,"iteration":self.iteration,"is_truncated":self.truncated,
-            "frames":frames.into_iter().map(Event::as_wire).collect::<Vec<_>>()})
-    }
-}
-
-/// The start offset and the text prefix of a retained delta that the next delta extends.
-fn joined_prefix(old: &Value, offset: u64) -> Option<(u64, &str)> {
-    let start = old["offset"].as_u64().unwrap_or(0);
-    let text = old["text"].as_str().unwrap_or_default();
-    let end = offset
-        .checked_sub(start)
-        .and_then(|at| utf16_position(text, at))?;
-    Some((start, text.get(..end)?))
-}
-
-/// UTF-8 bytes and UTF-16 units of the longest suffix of `prior` + `tail` in the limits.
-fn kept_suffix(prior: &str, tail: &str, max_bytes: usize, encoded_cap: usize) -> (usize, usize) {
-    let mut utf8 = 0_usize;
-    let mut encoded = 0_usize;
-    let mut units = 0_usize;
-    for ch in tail.chars().rev().chain(prior.chars().rev()) {
-        let next = utf8.saturating_add(ch.len_utf8());
-        encoded = encoded.saturating_add(escaped_width(ch));
-        if next > max_bytes || encoded > encoded_cap {
-            break;
+        let mut wire = json!({"turn_id":self.turn_id,"start":self.start,"steps":self.steps});
+        if self.is_start_truncated {
+            wire["is_start_truncated"] = json!(true);
         }
-        utf8 = next;
-        units = units.saturating_add(ch.len_utf16());
+        if let Some(step) = self
+            .step
+            .as_ref()
+            .filter(|step| step["status"] == "running" && bytes(step) <= self.max_step_bytes)
+        {
+            wire["open_step"] = step.clone();
+        }
+        if let Some(progress) = &self.progress {
+            wire["progress"] = progress.clone();
+        }
+        wire
     }
-    (utf8, units)
+}
+
+fn change(step: &mut Value, value: &Value) -> bool {
+    if let Some(block) = value.get("block") {
+        let Some(blocks) = step["blocks"].as_array_mut() else {
+            return false;
+        };
+        match blocks.iter_mut().find(|held| held["id"] == block["id"]) {
+            Some(held) => *held = block.clone(),
+            None => blocks.push(block.clone()),
+        }
+    } else {
+        let (Some(field), Some(offset), Some(tail)) = (
+            value["field"].as_str(),
+            value["offset"].as_u64(),
+            value["text"].as_str(),
+        ) else {
+            return false;
+        };
+        let held = step[field].as_str().unwrap_or_default();
+        let Some(prefix) = utf16_position(held, offset).and_then(|end| held.get(..end)) else {
+            return false;
+        };
+        step[field] = Value::String(format!("{prefix}{tail}"));
+    }
+    step["revision"] = value["revision"].clone();
+    if let Some(run) = value.get("run") {
+        step["run"] = run.clone();
+    }
+    true
 }
 
 fn utf16_position(text: &str, offset: u64) -> Option<usize> {
@@ -561,6 +476,9 @@ pub fn attached_frame(
     missed: Option<Vec<Value>>,
 ) -> Value {
     let is_live = !state.is_null();
+    let prefix = format!("id: {head}\nevent: session.attached\ndata: \n\n");
+    let fits =
+        |frame: &Value| bytes(frame).saturating_add(prefix.len()) <= limits.max_sse_frame_bytes;
     let mut frame = Value::Object(serde_json::Map::from_iter([
         ("type".into(), json!("session.attached")),
         ("session_id".into(), json!(request.session_id)),
@@ -587,14 +505,19 @@ pub fn attached_frame(
                 fields.insert("reset".into(), json!(false));
                 fields.insert("missed".into(), json!(rows));
             }
-            let prefix = format!("id: {head}\nevent: session.attached\ndata: \n\n");
-            if bytes(&frame).saturating_add(prefix.len()) > limits.max_sse_frame_bytes
+            if !fits(&frame)
                 && let Some(fields) = frame.as_object_mut()
             {
                 fields.shift_remove("missed");
                 fields.insert("reset".into(), json!(true));
             }
         }
+    }
+    // A long turn has many revisions. The client reads an open step that is absent.
+    if !fits(&frame)
+        && let Some(turn) = frame.get_mut("turn").and_then(Value::as_object_mut)
+    {
+        turn.shift_remove("open_step");
     }
     frame
 }

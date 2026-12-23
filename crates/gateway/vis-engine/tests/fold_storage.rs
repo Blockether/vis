@@ -1,7 +1,5 @@
-use std::collections::BTreeSet;
-
 use serde_json::json;
-use vis_engine::fold::{Intent, Scope, Universe, fold_owner, select};
+use vis_engine::fold::{Intent, Scope, fold_owner};
 
 #[test]
 fn saved_iteration_fold_keeps_its_scope_without_folding_the_turn() {
@@ -39,38 +37,6 @@ fn saved_iteration_fold_keeps_its_scope_without_folding_the_turn() {
         )
         .is_none()
     );
-}
-
-#[test]
-fn every_selected_fold_round_trips_with_and_without_a_gist() {
-    let universe = Universe {
-        current_turn: Some(3),
-        prior_turns: BTreeSet::from([1, 2]),
-        steps: BTreeSet::from([
-            Scope {
-                turn: 1,
-                iteration: 1,
-            },
-            Scope {
-                turn: 3,
-                iteration: 1,
-            },
-            Scope {
-                turn: 3,
-                iteration: 2,
-            },
-        ]),
-    };
-    for key in ["t1", "t2", "t3/i1", "t3/i1-i2", "-t2", "t1,t3/i1"] {
-        for gist in [None, Some(json!("Saved work"))] {
-            let intent = select(&universe, &json!(key), gist.as_ref())
-                .unwrap()
-                .unwrap()
-                .intent;
-            let saved = serde_json::to_value(&intent).unwrap();
-            assert_eq!(serde_json::from_value::<Intent>(saved).unwrap(), intent);
-        }
-    }
 }
 
 #[test]

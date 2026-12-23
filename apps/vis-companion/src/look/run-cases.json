@@ -2,10 +2,20 @@
  "settled": [
   {
    "assistant_prose": "Najpierw czytam kolejkę.",
-   "forms": [
+   "position": 1,
+   "id": "step-1",
+   "run": {
+    "head": 1,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-1:0",
+     "index": 0,
+     "status": "done",
      "code": "show('src/queue.rs')\nshow('src/worker.rs')",
-     "source": "show('src/queue.rs')\nshow('src/worker.rs')",
      "duration_ms": 20,
      "activity": {
       "state": "succeeded",
@@ -61,20 +71,24 @@
       ]
      }
     }
-   ],
-   "position": 1,
-   "id": "step-1",
-   "run": {
-    "head": 1,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "thinking": "Gdzie jeszcze woła się requeue?",
-   "forms": [
+   "position": 2,
+   "id": "step-2",
+   "run": {
+    "head": 1,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-2:0",
+     "index": 0,
+     "status": "done",
      "code": "grep({'query': 'requeue'})",
-     "source": "grep({'query': 'requeue'})",
      "duration_ms": 18,
      "activity": {
       "state": "succeeded",
@@ -104,20 +118,24 @@
       ]
      }
     }
-   ],
-   "position": 2,
-   "id": "step-2",
-   "run": {
-    "head": 1,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "assistant_prose": "Poprawiam licznik prób.",
-   "forms": [
+   "position": 3,
+   "id": "step-3",
+   "run": {
+    "head": 3,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-3:0",
+     "index": 0,
+     "status": "done",
      "code": "edit('src/queue.rs', …)",
-     "source": "edit('src/queue.rs', …)",
      "duration_ms": 5,
      "activity": {
       "state": "succeeded",
@@ -152,20 +170,24 @@
       ]
      }
     }
-   ],
-   "position": 3,
-   "id": "step-3",
-   "run": {
-    "head": 3,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "assistant_prose": "Uruchamiam testy kolejki.",
-   "forms": [
+   "position": 4,
+   "id": "step-4",
+   "run": {
+    "head": 4,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-4:0",
+     "index": 0,
+     "status": "done",
      "code": "bash('cargo test -p queue')",
-     "source": "bash('cargo test -p queue')",
      "duration_ms": 1200,
      "activity": {
       "state": "failed",
@@ -217,13 +239,7 @@
       ]
      }
     }
-   ],
-   "position": 4,
-   "id": "step-4",
-   "run": {
-    "head": 4,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "user_input": [
@@ -232,10 +248,20 @@
      "request": "Sprawdź też worker.rs"
     }
    ],
-   "forms": [
+   "position": 5,
+   "id": "step-5",
+   "run": {
+    "head": 5,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-5:0",
+     "index": 0,
+     "status": "done",
      "code": "show('src/worker.rs')",
-     "source": "show('src/worker.rs')",
      "duration_ms": 3,
      "activity": {
       "state": "succeeded",
@@ -270,40 +296,40 @@
       ]
      }
     }
-   ],
-   "position": 5,
-   "id": "step-5",
-   "run": {
-    "head": 5,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "assistant_prose": "Zastanawiam się nad podejściem.",
    "thinking": "Licznik musi rosnąć przed sprawdzeniem limitu, inaczej ostatnia próba wypada.",
-   "forms": [],
    "position": 6,
    "id": "step-6",
    "run": {
     "head": 6,
     "kind": "steps"
-   }
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": []
   },
   {
    "assistant_prose": "Liczę limit prób.",
-   "forms": [
-    {
-     "code": "max_attempts = 5\nprint([n for n in range(max_attempts)])",
-     "source": "max_attempts = 5\nprint([n for n in range(max_attempts)])",
-     "duration_ms": 2
-    }
-   ],
    "position": 7,
    "id": "step-7",
    "run": {
     "head": 7,
     "kind": "steps"
-   }
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
+    {
+     "id": "step-7:0",
+     "index": 0,
+     "status": "done",
+     "code": "max_attempts = 5\nprint([n for n in range(max_attempts)])",
+     "duration_ms": 2
+    }
+   ]
   },
   {
    "error": {
@@ -318,11 +344,14 @@
      "message": "Provider timeout."
     }
    },
-   "forms": [
+   "revision": 1,
+   "status": "failed",
+   "blocks": [
     {
-     "error": {
-      "message": "Provider timeout."
-     }
+     "id": "step-8:0",
+     "index": 0,
+     "status": "failed",
+     "error": "Provider timeout."
     }
    ]
   },
@@ -339,20 +368,33 @@
      "message": "Provider timeout."
     }
    },
-   "forms": [
+   "revision": 1,
+   "status": "failed",
+   "blocks": [
     {
-     "error": {
-      "message": "Provider timeout."
-     }
+     "id": "step-9:0",
+     "index": 0,
+     "status": "failed",
+     "error": "Provider timeout."
     }
    ]
   },
   {
    "assistant_prose": "Czytam resztę modułów.",
-   "forms": [
+   "position": 10,
+   "id": "step-10",
+   "run": {
+    "head": 10,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-10:0",
+     "index": 0,
+     "status": "done",
      "code": "show('src/queue.rs')\nshow('src/worker.rs')\nshow('src/job.rs')\nshow('src/retry.rs')\nshow('src/store.rs')\nshow('tests/queue_test.rs')\nshow('Cargo.toml')\nshow('README.md')\nshow('src/lib.rs')\nshow('src/config.rs')",
-     "source": "show('src/queue.rs')\nshow('src/worker.rs')\nshow('src/job.rs')\nshow('src/retry.rs')\nshow('src/store.rs')\nshow('tests/queue_test.rs')\nshow('Cargo.toml')\nshow('README.md')\nshow('src/lib.rs')\nshow('src/config.rs')",
      "duration_ms": 60,
      "activity": {
       "state": "succeeded",
@@ -576,20 +618,24 @@
       ]
      }
     }
-   ],
-   "position": 10,
-   "id": "step-10",
-   "run": {
-    "head": 10,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "assistant_prose": "Testy jeszcze raz.",
-   "forms": [
+   "position": 11,
+   "id": "step-11",
+   "run": {
+    "head": 11,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-11:0",
+     "index": 0,
+     "status": "done",
      "code": "bash('cargo test -p queue')",
-     "source": "bash('cargo test -p queue')",
      "duration_ms": 1100,
      "activity": {
       "state": "succeeded",
@@ -636,22 +682,26 @@
       ]
      }
     }
-   ],
-   "position": 11,
-   "id": "step-11",
-   "run": {
-    "head": 11,
-    "kind": "steps"
-   }
+   ]
   }
  ],
  "live": [
   {
    "assistant_prose": "Najpierw czytam kolejkę.",
-   "forms": [
+   "position": 1,
+   "id": "step-1",
+   "run": {
+    "head": 1,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-1:0",
+     "index": 0,
+     "status": "done",
      "code": "show('src/queue.rs')\nshow('src/worker.rs')",
-     "source": "show('src/queue.rs')\nshow('src/worker.rs')",
      "duration_ms": 20,
      "activity": {
       "state": "succeeded",
@@ -707,20 +757,24 @@
       ]
      }
     }
-   ],
-   "position": 1,
-   "id": "step-1",
-   "run": {
-    "head": 1,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "thinking": "Gdzie jeszcze woła się requeue?",
-   "forms": [
+   "position": 2,
+   "id": "step-2",
+   "run": {
+    "head": 1,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-2:0",
+     "index": 0,
+     "status": "done",
      "code": "grep({'query': 'requeue'})",
-     "source": "grep({'query': 'requeue'})",
      "duration_ms": 18,
      "activity": {
       "state": "succeeded",
@@ -750,20 +804,24 @@
       ]
      }
     }
-   ],
-   "position": 2,
-   "id": "step-2",
-   "run": {
-    "head": 1,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "assistant_prose": "Poprawiam licznik prób.",
-   "forms": [
+   "position": 3,
+   "id": "step-3",
+   "run": {
+    "head": 3,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-3:0",
+     "index": 0,
+     "status": "done",
      "code": "edit('src/queue.rs', …)",
-     "source": "edit('src/queue.rs', …)",
      "duration_ms": 5,
      "activity": {
       "state": "succeeded",
@@ -798,20 +856,24 @@
       ]
      }
     }
-   ],
-   "position": 3,
-   "id": "step-3",
-   "run": {
-    "head": 3,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "assistant_prose": "Uruchamiam testy kolejki.",
-   "forms": [
+   "position": 4,
+   "id": "step-4",
+   "run": {
+    "head": 4,
+    "kind": "steps"
+   },
+   "revision": 1,
+   "status": "done",
+   "blocks": [
     {
+     "id": "step-4:0",
+     "index": 0,
+     "status": "done",
      "code": "bash('cargo test -p queue')",
-     "source": "bash('cargo test -p queue')",
      "duration_ms": 1200,
      "activity": {
       "state": "failed",
@@ -863,13 +925,7 @@
       ]
      }
     }
-   ],
-   "position": 4,
-   "id": "step-4",
-   "run": {
-    "head": 4,
-    "kind": "steps"
-   }
+   ]
   },
   {
    "position": 5,
@@ -879,10 +935,14 @@
     "kind": "steps"
    },
    "assistant_prose": "Uruchamiam pełne testy.",
-   "forms": [
+   "revision": 1,
+   "status": "running",
+   "blocks": [
     {
+     "id": "step-5:0",
+     "index": 0,
+     "status": "running",
      "code": "bash('cargo test --workspace')",
-     "source": "bash('cargo test --workspace')",
      "activity": {
       "state": "running",
       "counts": {
@@ -927,8 +987,7 @@
         }
        }
       ]
-     },
-     "is_running": true
+     }
     }
    ]
   }

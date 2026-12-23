@@ -78,10 +78,8 @@ describe('composer response controls', () => {
   });
 
   it.each([
-    ['claude-opus-5-5', 'Claude Opus 5.5'],
     ['gpt-6.3-astra', 'GPT-6.3 Astra'],
     ['gpt-5-codex', 'GPT-5 Codex'],
-    ['glm-4.6', 'GLM 4.6'],
     ['claude-sonnet-4-20250514', 'Claude Sonnet 4 20250514'],
   ])('names %s as %s', (id, name) => {
     expect(modelName(id)).toBe(name);

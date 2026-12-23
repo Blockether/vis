@@ -459,6 +459,14 @@ class Routes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _types.TurnAttachments: ...
+    def get_session_turn_steps(
+        self,
+        session_id: str,
+        turn_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.TurnSteps: ...
     def get_session_turns(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.TurnList: ...
@@ -1954,6 +1962,14 @@ class AsyncRoutes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _types.TurnAttachments: ...
+    async def get_session_turn_steps(
+        self,
+        session_id: str,
+        turn_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.TurnSteps: ...
     async def get_session_turns(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.TurnList: ...

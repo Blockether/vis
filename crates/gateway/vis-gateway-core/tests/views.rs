@@ -138,6 +138,7 @@ impl Store for ViewSession {
                     is_claimed: false,
                     was_failed: false,
                     was_interrupted: false,
+                    team: vis_contract::agents::TeamCounts::default(),
                 }),
             )
         })
@@ -176,7 +177,7 @@ fn setup_store(clock: Rc<ManualClock>, store: Rc<dyn Store>) -> Gateway {
 
 fn request(method: &str, path: &str, lease: &str, body: Value) -> Request {
     let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-    req.headers.insert("x-vis-protocol", "25");
+    req.headers.insert("x-vis-protocol", "26");
     req.headers.insert("authorization", "Bearer test-token");
     if !lease.is_empty() {
         req.headers.insert("x-vis-client-id", lease);

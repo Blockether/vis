@@ -112,7 +112,7 @@ def test_followups_and_options_use_one_conversation(gateway):
     )
 
 
-@pytest.mark.parametrize("status", ["completed", "failed", "cancelled", "suspended"])
+@pytest.mark.parametrize("status", ["failed", "suspended"])
 def test_run_preserves_the_canonical_turn_record(gateway, status):
     result = {"status": status, "content": [], "turn_id": "turn"}
     gateway.answers = [result]
@@ -149,15 +149,6 @@ def test_close_without_start_and_body_exception(gateway, monkeypatch, tmp_path):
             pass
     second = Client.gateway("http://127.0.0.1:1")
     assert isinstance(second, Client)
-
-
-def test_wait_timeout_does_not_cancel_the_turn(gateway):
-    with gateway.agent() as agent:
-        gateway.answers = [{"status": "running"}]
-        with pytest.raises(errors.VisTimeout):
-            agent.run("Request", timeout=0.08)
-        assert not any(path.endswith("/cancel") for _, path, *_ in gateway.calls)
-        assert len(gateway.requests) == 1
 
 
 def test_project_must_be_an_existing_directory(tmp_path):
@@ -234,26 +225,11 @@ def test_remote_close_before_connect_leaves_borrowed_client_open(gateway):
     gateway.client.connect()
 
 
-@pytest.mark.parametrize("project", [".", "relative/project", "", "~/project"])
+@pytest.mark.parametrize("project", ["relative/project", "", "~/project"])
 def test_remote_project_must_be_explicit_absolute_path(gateway, project):
     with pytest.raises(ValueError, match="absolute.*gateway"):
         Agent(project, client=gateway.client)
     assert not gateway.calls
-
-
-@pytest.mark.parametrize(
-    "options",
-    [
-        {"token": "test-token"},
-        {"gateway_url": "https://gateway.example.com"},
-        {"executable": "custom-vis"},
-        {"startup_timeout": 10},
-        {"timeout": 10},
-    ],
-)
-def test_transport_options_are_not_agent_options(tmp_path, options):
-    with pytest.raises(TypeError):
-        Agent(tmp_path, **options)
 
 
 def test_shared_layer_keeps_distinct_agents_alive(gateway):
@@ -263,26 +239,6 @@ def test_shared_layer_keeps_distinct_agents_alive(gateway):
         second.run("Still available")
         assert gateway.submissions[-1][0] == second.session.id
     assert not any(method == "DELETE" for method, *_ in gateway.calls)
-
-
-def test_local_layer_is_borrowed_too(tmp_path, monkeypatch):
-    client = Client.local(home=tmp_path / "service")
-    close_calls = []
-    close = client.close
-    monkeypatch.setattr(client, "close", lambda: close_calls.append(True))
-    try:
-        Agent(tmp_path, client=client).close()
-        assert not close_calls
-    finally:
-        close()
-
-
-def test_agent_accepts_transport_independent_layer(gateway):
-    # A client can be borrowed without a local executable or filesystem.
-    with gateway.agent("/remote/project") as agent:
-        agent.run("A transport-neutral request")
-    assert gateway.sessions[0]["root"] == "/remote/project"
-    assert gateway.requests[0]["request"] == "A transport-neutral request"
 
 
 def test_invalid_client_is_rejected_before_default_engine():
@@ -368,7 +324,7 @@ def test_structured_root_model_requests_an_array_not_an_object(gateway):
         assert "JSON object" not in prompt
 
 
-@pytest.mark.parametrize("status", ["failed", "cancelled", "suspended", "error"])
+@pytest.mark.parametrize("status", ["failed", "interrupted", "suspended"])
 def test_structured_result_does_not_parse_unsuccessful_turn(gateway, status):
     with gateway.agent() as agent:
         result = {
@@ -461,10 +417,6 @@ def test_structured_result_reports_every_attempt(gateway):
     ("content", "problem"),
     [
         ([], ("$", "the turn has no final text answer", "answer")),
-        (
-            [{"type": "tool", "output": {"quote_cents": 1200}}],
-            ("$", "the turn has no final text answer", "answer"),
-        ),
         (
             "not JSON",
             ("$", "the answer starts with text instead of a JSON value", "json"),

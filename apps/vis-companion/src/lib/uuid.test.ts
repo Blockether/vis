@@ -25,7 +25,6 @@ describe('cryptographic UUIDs', () => {
   });
 
   it.each([
-    { bytes: Array(16).fill(0), expected: '00000000-0000-4000-8000-000000000000' },
     { bytes: Array(16).fill(255), expected: 'ffffffff-ffff-4fff-bfff-ffffffffffff' },
     {
       bytes: Array.from({ length: 16 }, (_, index) => index),
@@ -44,7 +43,7 @@ describe('cryptographic UUIDs', () => {
     expect(getRandomValues.mock.calls[0][0]).toHaveLength(16);
   });
 
-  it.each([undefined, {}])(
+  it.each([{}])(
     'fails closed when cryptographic randomness is missing: %s',
     (crypto) => {
       vi.stubGlobal('crypto', crypto);

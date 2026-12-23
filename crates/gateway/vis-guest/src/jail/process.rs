@@ -353,9 +353,16 @@ fn child_streams(
     let mut child = child;
     #[cfg(target_os = "macos")]
     {
-        // SAFETY: the PID is held by the child until it is reaped.
-        if group && unsafe { libc::getpgid(pid) } != pid {
-            return Err(io::Error::other("The process has no private group."));
+        if group {
+            // SAFETY: the PID is held by the child until it is reaped.
+            let found = unsafe { libc::getpgid(pid) };
+            // A child that already ended has no group. Keep it: its owner
+            // reads the exit status and the output that names the cause.
+            let ended =
+                found == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+            if found != pid && !ended {
+                return Err(io::Error::other("The process has no private group."));
+            }
         }
         child.group = group;
     }

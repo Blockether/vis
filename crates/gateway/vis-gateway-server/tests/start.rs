@@ -49,7 +49,7 @@ fn send_json(
 ) -> serde_json::Value {
     let body = data.to_string();
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 25\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 26\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let wire = exchange(port, req.as_bytes());
@@ -665,7 +665,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     );
     let refused = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: 100\r\nConnection: close\r\n\r\n");
     assert!(refused.starts_with("HTTP/1.1 426 Upgrade Required\r\n"));
-    let lease = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 25\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n");
+    let lease = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 26\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n");
     assert!(lease.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(
         serde_json::from_str::<serde_json::Value>(lease.split_once("\r\n\r\n").unwrap().1).unwrap()
@@ -687,7 +687,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     exercise_mcp_cli(&test.root, port);
     exercise_speech_cli(&test.root, port);
     for (body, expected) in [("{}", 200), (r#"{"timeout_ms":-1}"#, 400)] {
-        let wire = exchange(port, format!("POST /v1/admin/drain HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 25\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        let wire = exchange(port, format!("POST /v1/admin/drain HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 26\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
         assert!(wire.starts_with(&format!("HTTP/1.1 {expected} ")), "{wire}");
         let data = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
         if expected == 200 {
@@ -1025,7 +1025,7 @@ fn launcher_retries_a_missed_probe_without_spawning() {
                 (
                     200,
                     serde_json::json!({"status":"ok", "pid":pid, "db":db, "secret_match":true,
-                    "protocol":{"protocol":25,"min_client":25,"min_gateway":25}}),
+                    "protocol":{"protocol":26,"min_client":26,"min_gateway":26}}),
                 )
             } else {
                 (
@@ -1321,7 +1321,7 @@ fn version_control_never_blocks_a_session_route() {
     // The old branch list does not dispatch.
     let wire = exchange(
         port,
-        format!("GET /v1/sessions/{twin}/vc/branches HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 25\r\n\r\n").as_bytes(),
+        format!("GET /v1/sessions/{twin}/vc/branches HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 26\r\n\r\n").as_bytes(),
     );
     assert!(wire.starts_with("HTTP/1.1 404 "), "{wire}");
     assert_eq!(calls_for(&repos[0]), 1);
@@ -1330,7 +1330,7 @@ fn version_control_never_blocks_a_session_route() {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(
         stream,
-        "GET /v1/events?sids={twin} HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 25\r\nAccept: text/event-stream\r\n\r\n"
+        "GET /v1/events?sids={twin} HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 26\r\nAccept: text/event-stream\r\n\r\n"
     )
     .unwrap();
     let (send, receive) = mpsc::channel();
@@ -1953,7 +1953,6 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     assert_eq!(lines[2]["error"]["code"], -32602);
 }
 
-/// Start `vis` for `root` and return it with its port once it is ready.
 #[test]
 #[ignore = "Set VIS_TEST_SLASH_RUNTIME, VIS_TEST_SLASH_INTERPRETER and VIS_TEST_EXTENSION_RESOURCES"]
 fn installed_slash_runs_without_a_model_and_binds_view_actions() {
@@ -2151,6 +2150,7 @@ fn installed_slash_runs_without_a_model_and_binds_view_actions() {
     action(views()[0]["id"].as_str().unwrap(), "Delivered 1");
 }
 
+/// Start `vis` for `root` and return it with its port once it is ready.
 fn start_ready(root: &std::path::Path, root_dir: &std::path::Path) -> (Child, u16) {
     start_command(cli(root), root, root_dir)
 }
@@ -2390,13 +2390,24 @@ fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
     assert_eq!(queued["status"], "queued", "{queued}");
     let path = format!("{base}/turns?status=queued");
     let before = send_json(port, "GET", &path, Value::Null, 200);
-    let mut dead = test.daemon.take().unwrap();
+    let dead = test.daemon.as_mut().unwrap();
     Command::new("kill")
         .args(["-TERM", &dead.id().to_string()])
         .status()
         .unwrap();
     drop(held);
-    dead.wait().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(status) = dead.try_wait().unwrap() {
+            assert!(status.success(), "gateway shutdown failed: {status}");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "gateway did not stop after SIGTERM"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
     thread::sleep(Duration::from_millis(1100));
     let (daemon, port) = start_ready(&test.root, &root_dir);
     test.daemon = Some(daemon);

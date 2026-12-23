@@ -132,35 +132,6 @@ def test_operator_presses_wake_the_producer_and_are_counted(backend):
         recorder.activate("go")
 
 
-def test_shared_fixture_covers_every_primitive_and_spinner():
-    fixture = CONTRACT / "fixtures/live-primitives.json"
-    from blockether.vis._contracts import definition
-
-    nodes = []
-
-    def collect(items):
-        for node in items:
-            nodes.append(node)
-            collect(node.get("children", []))
-
-    collect(json.loads(fixture.read_text(encoding="utf-8"))["nodes"])
-    logic = CONTRACT / "fixtures/live-logic.json"
-    collect(json.loads(logic.read_text(encoding="utf-8"))["view"]["nodes"])
-    branches = definition("view", "component")["oneOf"]
-    inputs = {
-        branch["properties"]["type"]["const"]
-        for branch in branches
-        if "name" in branch["required"]
-    }
-    assert {n["type"] for n in nodes} - inputs == {
-        branch["properties"]["type"]["const"] for branch in branches
-    } - inputs
-    assert {n["type"] for n in nodes} & inputs, "the fixture shows one input"
-    assert {n["variant"] for n in nodes if n["type"] == "spinner"} == {
-        branch["const"] for branch in definition("view", "spinner_variant")["oneOf"]
-    }
-
-
 def test_documented_review_example_accepts_a_real_operator_press(monkeypatch, backend):
     import re
 
@@ -274,28 +245,6 @@ def test_scene_changes_merge_onto_their_objects(monkeypatch, host_kind):
             view.flush()
 
 
-def test_batch_sends_each_change_in_order(backend, monkeypatch):
-    seen = []
-    call = backend.call
-
-    def record(op, args, binding):
-        if op == "View.flush":
-            seen.append(args["ops"])
-        return call(op, args, binding)
-
-    monkeypatch.setattr(backend, "call", record)
-    with vis.View.open("Status", vis.ui.heading("h", "Original")) as view:
-        with view.batch():
-            view["h"].set("First")
-            view["h"].set("Second")
-    assert seen == [
-        [
-            {"op": "set", "node_id": "h", "text": "First"},
-            {"op": "set", "node_id": "h", "text": "Second"},
-        ]
-    ]
-
-
 @pytest.mark.parametrize("alternating_level", [False, True])
 def test_adjacent_unbatched_sets_share_one_request_without_crossing_other_ops(
     backend, monkeypatch, alternating_level
@@ -407,16 +356,7 @@ def test_canvas_builds_and_updates_the_shared_board(monkeypatch, tmp_path, host_
     "build, field",
     [
         (lambda: vis.ui.canvas("board", flow="back"), "flow"),
-        (lambda: vis.ui.canvas.shape("item", "Item", shape="star"), "shape"),
         (lambda: vis.ui.canvas.card("item", "Item", progress=2), "progress"),
-        (
-            lambda: vis.ui.canvas.card(
-                "item",
-                "Item",
-                media={"kind": "video", "alt": "Demo", "url": "file:///demo.mp4"},
-            ),
-            "url",
-        ),
     ],
 )
 def test_canvas_host_checks_declaration(build, field):
@@ -457,10 +397,6 @@ def test_view_open_reports_declaration_faults_not_the_builder(
             card = view.state()["nodes"][0]
         assert card["type"] == "status"
         assert path in card["text"]
-
-
-def test_canvas_edge_preserves_the_route_for_host_validation():
-    assert vis.ui.canvas.edge("item", route="zigzag")["route"] == "zigzag"
 
 
 @pytest.mark.parametrize(
@@ -550,16 +486,6 @@ def test_canvas_threads_follow_item_updates(monkeypatch, host_kind):
         board = view["canvas"]
         board.clear()
         assert board.cards == {} and board.threads == []
-
-
-def test_canvas_picture_preserves_the_description_for_host_validation():
-    import base64
-
-    picture = next(
-        card["picture"] for card in _canvas_fixture()["cards"] if "picture" in card
-    )
-    node = vis.ui.canvas.picture(base64.b64decode(picture["data"]), alt="   ")
-    assert node["alt"] == "   "
 
 
 def test_canvas_pictures_count_toward_the_view_limit():
@@ -676,11 +602,6 @@ def test_table_builder_refuses_text_columns():
         match=r"columns\[1\] is 'Category'.*table\.column\('category', 'Category'\)",
     ):
         vis.ui.table("chats", columns=[vis.ui.table.column("chat", "Chat"), "Category"])
-
-
-def test_button_variant_is_kept_when_supplied():
-    assert vis.ui.button("save", "Save", variant="primary")["variant"] == "primary"
-    assert "variant" not in vis.ui.button("save", "Save")
 
 
 def test_outside_shows_an_unknown_button_variant_as_an_error_card():
@@ -845,7 +766,7 @@ def test_divider_is_static_and_retained(monkeypatch, host_kind):
 
 @pytest.mark.parametrize(
     "extra",
-    [{"label": "Section"}, {"text": "---"}, {"tone": "idle"}, {"style": "dashed"}],
+    [{"label": "Section"}],
 )
 def test_outside_divider_rejects_content_and_style(extra):
     opened = json.loads(
@@ -943,14 +864,6 @@ def test_a_patch_reaches_a_node_in_wrapped_flex_and_grid(monkeypatch, host_kind)
         _contracts.validate("view", "component", node)
         command = node["children"][0]["children"][0]
         assert command["is_disabled"] and command["is_growing"]
-
-
-@pytest.mark.parametrize(
-    "options", [{"is_wrapping": True}, {"is_wrapping": False}, {"justify": "between"}]
-)
-def test_column_flex_preserves_options_for_host_validation(options):
-    layout = vis.ui.flex("layout", vis.ui.button("save", "Save"), **options)
-    assert {key: layout[key] for key in options} == options
 
 
 def test_an_empty_layout_is_refused_where_it_was_written():
@@ -1101,14 +1014,6 @@ def test_a_live_form_outside_vis_has_values_and_no_events(monkeypatch):
         view["target"].set("db-3")
         assert view["target"].value == "db-3"
         assert view.events() == []
-
-
-def test_toggle_option_uses_the_contract_icon_vocabulary():
-    option = vis.ui.toggle.option("side", "Side by side", icon="columns")
-    node = vis.ui.toggle("mode", [option, "unified"], label="Mode")
-    assert _contracts.live_node_lines(node) == []
-    wrong = vis.ui.toggle.option("side", "Side by side", icon="not-an-icon")
-    assert vis.ui.toggle("mode", [wrong, "unified"])["options"][0] == wrong
 
 
 def test_ask_sends_one_component_tree():

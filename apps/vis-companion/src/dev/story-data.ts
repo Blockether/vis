@@ -31,6 +31,8 @@ import type { PendingAttachment } from '../lib/attachments';
 import { GatewayClient, type SessionMatch } from '../lib/gateway';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import { liveViewFromWire, type LiveView } from '../lib/live-view';
+import { SessionTranscript } from '../lib/session-transcript';
+import { stepRevisions, storySteps } from './story-steps';
 import STORY_DOC_HTML from './story-coverage.html?raw';
 import liveViewWire from '../lib/live-view.fixture.json';
 import livePrimitivesWire from '../../../../contract/fixtures/live-primitives.json';
@@ -48,7 +50,7 @@ import type {
   SessionGroup,
   SessionUsage,
   SlashCommand,
-  TranscriptIteration,
+  TranscriptStep,
   TranscriptTurn,
 } from '../lib/types';
 import type { GwHealth } from '../components/fleet-health';
@@ -1615,7 +1617,7 @@ export const STORY_ARTIFACTS: SessionArtifact[] = [
  * A TURN AS A THREAD — the fixture the transcript's own shape is drawn from.
  *
  * Three steps of one answer: two settled, the third still moving. It is written
- * as ITERATIONS rather than as finished markup because `IterationTrace` is what
+ * as STEPS rather than as finished markup because `StepTrace` is what
  * groups them — thinking, program, receipt and activity all come out of these
  * objects — so a change to that grouping shows up here instead of in a screen.
  *
@@ -1625,13 +1627,13 @@ export const STORY_ARTIFACTS: SessionArtifact[] = [
  * progress note, which starts the next group, and is unfinished, which is the only
  * state that draws the live marker and runs the line past its own step.
  */
-export const STORY_TURN_ITERATIONS: TranscriptIteration[] = [
+export const STORY_TURN_STEPS: TranscriptStep[] = storySteps([
   {
     id: 'i1',
     position: 1,
     thinking:
       'The rail has to be one line per turn, not one per step, or a turn with six steps reads as six unrelated things.\n\nSo the line belongs to the section and the step marker straddles it. Find where the transcript groups iterations before changing anything.',
-    forms: [
+    blocks: [
       {
         scope: 'python',
         display_code:
@@ -1646,7 +1648,7 @@ export const STORY_TURN_ITERATIONS: TranscriptIteration[] = [
   {
     id: 'i2',
     position: 2,
-    forms: [
+    blocks: [
       {
         scope: 'python',
         display_code: 'print(patch("src/components/ChatContent.tsx", edits))',
@@ -1663,47 +1665,52 @@ export const STORY_TURN_ITERATIONS: TranscriptIteration[] = [
   {
     id: 'i3',
     position: 3,
+    status: 'running',
     thinking: 'Now prove it: the suite first, then the story sheet at both widths.',
     assistant_prose: 'The rail is one line now. Next, the suite and the story sheet.',
-    forms: [
+    blocks: [
       {
         scope: 'python',
         display_code: 'sh = await bash("npm test", cwd=companion)\nprint(sh.logs(-20))',
+        status: 'running',
         activity: ACTIVITY_RUNNING,
       },
     ],
   },
-];
+]);
 
 /**
  * The same turn once it has landed. Nothing is moving, so every marker is closed
  * and the thread stops at the last step — the state a transcript is READ in, and
  * the one a running-only fixture never shows.
  */
-export const STORY_TURN_ITERATIONS_SETTLED: TranscriptIteration[] = STORY_TURN_ITERATIONS.map(
-  (iteration) => ({
-    ...iteration,
-    duration_ms: iteration.duration_ms ?? 3100,
-    forms: (iteration.forms ?? []).map((form) => ({
-      ...form,
-      duration_ms: form.duration_ms ?? 3100,
-      result_kind: iteration.id === 'i2' ? 'error' : 'ok',
-      // The middle step FAILED and the turn carried on past it; the last one was
-      // STOPPED before it finished. A settled sheet where everything worked is
-      // the one sheet that proves nothing: the marker for a step that ended
-      // badly — and the marker for one that never ended at all — have to be
-      // findable from the gutter alone, months later, in a transcript nobody is
-      // reading closely, because the row beside them no longer says a word
-      // about it.
+export const STORY_TURN_STEPS_SETTLED: TranscriptStep[] = STORY_TURN_STEPS.map((step) => {
+  // The middle step FAILED and the turn carried on past it; the last one was
+  // STOPPED before it finished. A settled sheet where everything worked is
+  // the one sheet that proves nothing: the marker for a step that ended
+  // badly — and the marker for one that never ended at all — have to be
+  // findable from the gutter alone, months later, in a transcript nobody is
+  // reading closely, because the row beside them no longer says a word
+  // about it.
+  const status = step.id === 'i2' ? 'failed' : step.id === 'i3' ? 'cancelled' : 'done';
+  return {
+    ...step,
+    status,
+    duration_ms: step.duration_ms ?? 3100,
+    blocks: step.blocks.map((block) => ({
+      ...block,
+      status,
+      duration_ms: block.duration_ms ?? 3100,
+      result_kind: status === 'failed' ? 'error' : 'ok',
       activity:
-        iteration.id === 'i2'
+        status === 'failed'
           ? ACTIVITY_FAILED
-          : iteration.id === 'i3'
+          : status === 'cancelled'
             ? { ...ACTIVITY_SETTLED, state: 'cancelled' as const }
             : ACTIVITY_SETTLED,
     })),
-  }),
-);
+  };
+});
 
 /**
  * A LONG turn — the one the fold exists for.
@@ -1715,11 +1722,16 @@ export const STORY_TURN_ITERATIONS_SETTLED: TranscriptIteration[] = STORY_TURN_I
  * Cycled from the settled fixture so the marks alternate and every render of
  * this sheet is the same one.
  */
-export const STORY_TURN_ITERATIONS_LONG: TranscriptIteration[] = Array.from(
+export const STORY_TURN_STEPS_LONG: TranscriptStep[] = Array.from(
   { length: 120 },
   (_, index) => {
-    const source = STORY_TURN_ITERATIONS_SETTLED[index % STORY_TURN_ITERATIONS_SETTLED.length];
-    return { ...source, id: `long-i${index}`, position: index };
+    const source = STORY_TURN_STEPS_SETTLED[index % STORY_TURN_STEPS_SETTLED.length];
+    return {
+      ...source,
+      id: `long-i${index}`,
+      position: index,
+      blocks: source.blocks.map((block) => ({ ...block, id: `long-i${index}:${block.index}` })),
+    };
   },
 );
 /**
@@ -1734,7 +1746,8 @@ export const STORY_EXCHANGE_TURN: TranscriptTurn = {
   turn_id: 'turn-exchange',
   request: 'The steps of a turn read as a pile. Make them read as one thread.',
   status: 'completed',
-  iterations: STORY_TURN_ITERATIONS_SETTLED,
+  steps: STORY_TURN_STEPS_SETTLED,
+  revisions: stepRevisions(STORY_TURN_STEPS_SETTLED),
   content: [
     {
       id: 'exchange-answer',
@@ -1761,6 +1774,8 @@ export const STORY_COMPOSER_SESSION: Session = {
 };
 const composerStoryTurns = [STORY_EXCHANGE_TURN];
 const composerStoryNoop = () => {};
+// The story holds whole turns, so it never reads steps.
+const composerStoryTranscript = new SessionTranscript(async () => ({ turn_id: '', steps: [], revisions: [] }));
 const composerStoryAnswers: Record<string, unknown> = {
   base: 'http://gateway.example.com',
   cachedSession: () => STORY_COMPOSER_SESSION,
@@ -1775,7 +1790,9 @@ const composerStoryAnswers: Record<string, unknown> = {
   capabilities: async () => attachmentCapabilities,
   voiceModel: async () => null,
   queuedTurns: async () => ({ turns: [], paused: null }),
-  turnTrace: async () => null,
+  sessionTranscript: () => composerStoryTranscript,
+  turnSteps: async () => [],
+  heldTurnSteps: () => null,
   retainAttachment: () => composerStoryNoop,
 };
 export const STORY_COMPOSER_CLIENT = new Proxy(composerStoryAnswers, {
@@ -1801,13 +1818,13 @@ export const STORY_COMPOSER_SUBSCRIPTIONS = {
 } as unknown as SessionSubscriptionHub;
 
 /** First migrated symbol: the listing owns its heading, totals and entries. */
-export const STORY_LISTING: TranscriptIteration[] = [
+export const STORY_LISTING: TranscriptStep[] = storySteps([
   {
     id: 'listing',
     position: 1,
-    forms: [
+    blocks: [
       {
-        source: 'paths = ls("apps/vis-companion/src")\nprint(paths)',
+        code: 'paths = ls("apps/vis-companion/src")\nprint(paths)',
         duration_ms: 42,
         activity: {
           state: 'succeeded',
@@ -1847,10 +1864,10 @@ export const STORY_LISTING: TranscriptIteration[] = [
       },
     ],
   },
-];
+]);
 
 /** The exact single-directory contract plus explicit batch sections. */
-export const ACTIVITY_LISTING = STORY_LISTING[0].forms![0].activity!;
+export const ACTIVITY_LISTING = STORY_LISTING[0].blocks[0].activity!;
 export const ACTIVITY_LISTING_BATCH: ActivityProjection = {
   ...ACTIVITY_LISTING,
   rows: [
@@ -2002,13 +2019,6 @@ export const STORY_PROVIDER_ERRORS: ContentBlock[] = [
     'One tool declaration uses a schema feature this provider does not accept.',
     'Fix the named tool schema or choose a provider that supports it.',
     { status: 400, provider: 'bedrock' },
-  ),
-  storyProviderError(
-    'output-budget-too-small',
-    'Output token budget too small',
-    'The configured output budget is below the provider minimum.',
-    'Raise max_output_tokens to the stated minimum, then retry.',
-    { status: 400, provider: 'openai' },
   ),
   storyProviderError(
     'invalid-request',

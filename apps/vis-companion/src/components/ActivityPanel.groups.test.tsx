@@ -103,16 +103,3 @@ it('keeps an extension disclosure open when its fallback gains a headline', () =
   expect(screen.getByRole('button', { name: /Read ×2/ })).toBeVisible();
 });
 
-it('puts the group spinner at the right edge while a command runs', () => {
-  const activity = activityProjectionFromWire(groupingCases[0].projection)!;
-  const shell = (id: string, sequence: number, duration_ms?: number) => ({
-    ...activity.rows[0], id, sequence, duration_ms, operation: 'bash', presenter: 'shell' as const,
-    state: duration_ms === undefined ? 'running' as const : 'succeeded' as const,
-    children: undefined, resources: [], evidence: [],
-    presentation: { headline: id, summary: '', content: [] },
-  });
-  activity.rows = [shell('rustfmt', 1, 540), shell('cargo test', 2)];
-  render(<ActivityPanel activity={activity} inline />);
-  const head = screen.getByRole('button', { name: /^Shell ×2/ });
-  expect(within(head).getByTitle('1 running')).toHaveClass('ml-auto');
-});

@@ -2,13 +2,12 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { renderSessionScreen } from './session-screen-harness';
+import { renderSessionScreen, turnRow } from './session-screen-harness';
 
-const row = (turn_id: string, request: string, request_kind?: string) => ({
+const row = (turn_id: string, request: string, request_kind?: 'user' | 'council') => turnRow({
   turn_id,
   request,
   request_kind,
-  status: 'completed',
   content: [{ id: `${turn_id}-answer`, type: 'prose', markdown: `Answer to ${request}` }],
 });
 

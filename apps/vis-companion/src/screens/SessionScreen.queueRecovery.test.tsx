@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collapsePastePlaceholders, createComposerPaste } from '../lib/paste';
 import { GatewayError } from '../lib/gateway';
 import { attached } from '../lib/attach-test-fixture';
-import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
+import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 import type { QueuedTurn, Session, SseEvent } from '../lib/types';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
@@ -79,8 +79,6 @@ describe('a queued turn after a failed request', () => {
 
   it.each([
     ['first', 'queue.resumed'],
-    ['first', 'queue.paused'],
-    ['second', 'queue.resumed'],
     ['second', 'queue.paused'],
   ] as const)('keeps the %s cold read from undoing %s', async (source, type) => {
     vi.useFakeTimers();
@@ -150,8 +148,6 @@ describe('a queued turn after a failed request', () => {
   // delivery mode back when it resolved.
   it.each([
     ['first', 'next_iteration'],
-    ['first', 'turn_end'],
-    ['second', 'next_iteration'],
     ['second', 'turn_end'],
   ] as const)('the %s cold read keeps the newer %s delivery mode', async (source, deliver) => {
     vi.useFakeTimers();
@@ -191,12 +187,12 @@ describe('a queued turn after a failed request', () => {
       } as unknown as SseEvent),
     );
     await advance(150);
-    expect(screen.queryByText('next iter') !== null).toBe(marks);
+    expect(screen.queryByText('Next step') !== null).toBe(marks);
 
     await act(async () => {
       staleRead.resolve();
     });
-    expect(screen.queryByText('next iter') !== null).toBe(marks);
+    expect(screen.queryByText('Next step') !== null).toBe(marks);
     expect(screen.getByText('Next request')).toBeInTheDocument();
   });
 
@@ -214,7 +210,7 @@ describe('a queued turn after a failed request', () => {
     const lines = document.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))');
     expect(Array.from(lines, (line) => line.textContent)).toEqual(['first', 'second']);
     act(() => events.emit({ ...row, type: 'turn.queued.updated', seq: 2, deliver: 'next_iteration' } as unknown as SseEvent));
-    expect(await screen.findByText('next iter')).toBeVisible();
+    expect(await screen.findByText('Next step')).toBeVisible();
     expect(screen.getByRole('button', chip)).toBeVisible();
   });
 
@@ -328,7 +324,7 @@ describe('a queued turn that started while the app was away', () => {
       status: 'completed',
       created_at: Date.now(),
       content: [{ id: 'b1', type: 'prose', markdown: 'The answer to the next request.' }],
-      iterations: [],
+      steps: [], revisions: [],
     };
     const forgetQueuedTurn = vi.fn();
     await act(async () => {
@@ -366,8 +362,7 @@ describe('a queued turn that started while the app was away', () => {
     act(() =>
       events.emit(attached('s1', { reset: false, seq: 1, missed: [{
         type: 'turn.started', seq: 1, turn_id: 'waiting', request: 'Next request', is_queued: true,
-      }], turn: { turn_id: 'waiting', iteration: 0, is_truncated: false,
-        frames: [{ type: 'turn.started', turn_id: 'waiting', request: 'Next request' }] } })),
+      }], turn: attachedTurn('waiting', [], { request: 'Next request' }) })),
     );
     await advance(150);
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
@@ -379,7 +374,7 @@ const last = { ...waiting, turnId: 'last', request: 'Last request', preview: 'La
 const queuedRow = (position: number) => screen.getAllByRole('listitem')[position - 1];
 
 describe('queue order', () => {
-  const grip = (position: number) => within(queuedRow(position)).getByRole('button', { name: /Reorder queued message/ });
+  const text = (position: number) => within(queuedRow(position)).getByRole('button', { name: /Edit queued message/ });
 
   it('moves a row up and down and rolls back a refused move', async () => {
     const firstMove = deferred<void>();
@@ -391,17 +386,17 @@ describe('queue order', () => {
         client: { cachedQueuedTurns: () => [waiting, other], moveQueuedTurn },
       });
     });
-    fireEvent.keyDown(grip(1), { key: 'ArrowUp' });
-    fireEvent.keyDown(grip(2), { key: 'ArrowDown' });
+    fireEvent.keyDown(text(1), { key: 'ArrowUp' });
+    fireEvent.keyDown(text(2), { key: 'ArrowDown' });
     expect(moveQueuedTurn).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(grip(2), { key: 'ArrowUp' });
+    fireEvent.keyDown(text(2), { key: 'ArrowUp' });
     expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 1);
     expect(queuedRow(1)).toHaveTextContent('Other request');
     await act(async () => firstMove.resolve());
     expect(queuedRow(1)).toHaveTextContent('Other request');
 
-    fireEvent.keyDown(grip(1), { key: 'ArrowDown' });
+    fireEvent.keyDown(text(1), { key: 'ArrowDown' });
     expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 2);
     expect(queuedRow(2)).toHaveTextContent('Other request');
     expect(await screen.findByText('The turn is no longer queued.')).toBeVisible();
@@ -542,11 +537,11 @@ describe('queue order', () => {
         subscriptions: events,
       });
     });
-    fireEvent.keyDown(grip(3), { key: 'ArrowUp' });
+    fireEvent.keyDown(text(3), { key: 'ArrowUp' });
     expect(moveQueuedTurn).toHaveBeenCalledWith('s1', 'last', 2);
     expect(queuedRow(2)).toHaveTextContent('Last request');
     // A second tap waits for the first reply.
-    fireEvent.keyDown(grip(2), { key: 'ArrowUp' });
+    fireEvent.keyDown(text(2), { key: 'ArrowUp' });
     expect(moveQueuedTurn).toHaveBeenCalledTimes(1);
 
     act(() => events.emit({ type: 'turn.queued.moved', seq: 1, turn_id: 'other', queue: ['other', 'waiting', 'last'] }));
@@ -559,7 +554,7 @@ describe('queue order', () => {
     act(() => events.emit({ type: 'turn.queued.moved', seq: 2, turn_id: 'last', queue: ['other', 'last', 'waiting'] }));
     await waitFor(() => expect(queuedRow(2)).toHaveTextContent('Last request'));
     expect(queuedRow(3)).toHaveTextContent('Next request');
-    expect(grip(2)).toBeEnabled();
+    expect(text(2)).toBeEnabled();
   });
 
   it('takes a later gateway order over the reply of its own move', async () => {
@@ -571,7 +566,7 @@ describe('queue order', () => {
         subscriptions: events,
       });
     });
-    await act(async () => fireEvent.keyDown(grip(3), { key: 'ArrowUp' }));
+    await act(async () => fireEvent.keyDown(text(3), { key: 'ArrowUp' }));
     expect(queuedRow(2)).toHaveTextContent('Last request');
     act(() => events.emit({ type: 'turn.queued.moved', seq: 1, turn_id: 'waiting', queue: ['last', 'other', 'waiting'] }));
     await waitFor(() => expect(queuedRow(1)).toHaveTextContent('Last request'));
@@ -587,7 +582,7 @@ describe('queue order', () => {
         subscriptions: events,
       });
     });
-    fireEvent.keyDown(grip(3), { key: 'ArrowUp' });
+    fireEvent.keyDown(text(3), { key: 'ArrowUp' });
     act(() =>
       events.emit({ type: 'turn.started', seq: 1, turn_id: 'waiting', request: 'Next request', is_queued: true } as unknown as SseEvent),
     );

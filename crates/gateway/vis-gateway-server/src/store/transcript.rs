@@ -1,5 +1,5 @@
+use super::steps;
 use super::*;
-use vis_gateway_core::activity::history_id;
 
 impl NativeStore {
     pub(crate) fn recording_rows(
@@ -21,6 +21,31 @@ impl NativeStore {
                     .remove(&turn)
                     .unwrap_or_default())
             }
+        })
+    }
+
+    /// The files of a message that the user sent into a running turn, as the queue had them.
+    pub(crate) fn sent_files(
+        &self,
+        sid: String,
+        id: String,
+    ) -> StoreFuture<'_, Vec<serde_json::Map<String, Value>>> {
+        self.call(move |w| {
+            let rows =
+                w.db.sent_attachments(&sid, &id, &db::AttachmentReadOptions::default())?;
+            Ok(rows
+                .into_iter()
+                .map(|row| {
+                    [
+                        ("media_type", Some(row.info.media_type)),
+                        ("filename", row.info.filename),
+                        ("base64", row.base64.flatten()),
+                    ]
+                    .into_iter()
+                    .filter_map(|(key, value)| Some((key.to_owned(), json!(value?))))
+                    .collect()
+                })
+                .collect())
         })
     }
 
@@ -50,16 +75,23 @@ pub(super) fn load(
     let page = db.session_turn_window(sid, query.limit.unwrap_or(i64::MAX), query.offset)?;
     let ids = page.turns.into_iter().map(|t| t.id).collect::<Vec<_>>();
     let mut turns = db.session_read_turns(sid, &ids)?;
-    let mut steps = db.turns_iterations(
-        &ids,
-        db::IterationReadOptions {
-            request_health: false,
-        },
-    )?;
-    let step_ids: Vec<_> = steps.values().flatten().map(|i| i.id.clone()).collect();
-    let mut step_attachments = db.iterations_attachments_meta(&step_ids)?;
-    let activity = activity_pages(db, sid, steps.values().flatten())?;
-    let mut routing = routing_traces(logs, sid, steps.values().flatten());
+    let mut steps = steps::load(db, sid, &turns)?;
+    // The routing trace of a fallback call is only in the logs.
+    let fallbacks = steps
+        .values()
+        .flat_map(|found| &found.calls)
+        .filter(|call| call["is_llm_fallback"] == true)
+        .filter_map(|call| call["iteration_id"].as_str().map(str::to_owned))
+        .collect();
+    let mut routing = db::logs::read_routing(logs, sid, &fallbacks);
+    for call in steps.values_mut().flat_map(|found| &mut found.calls) {
+        if let Some(trace) = call["iteration_id"]
+            .as_str()
+            .and_then(|id| routing.remove(id))
+        {
+            call["llm_routing_trace"] = json!(trace);
+        }
+    }
     let inline_limit = match query.attachments {
         TranscriptAttachments::InlineSmall => Some(256 * 1024),
         TranscriptAttachments::Descriptors => Some(-1),
@@ -103,9 +135,16 @@ pub(super) fn load(
         .into_iter()
         .filter_map(|id| {
             let turn = turns.remove(&id)?;
-            let iter = steps.remove(&id).unwrap_or_default();
-            let mut fields = json!(turn);
+            let found = steps.remove(&id).unwrap_or_default();
+            let mut fields = turn_fields(&turn);
             fields["request"] = json!(turn_request(&turn));
+            // The turn has the route of its last call. A step names only its model.
+            let last = found.calls.last();
+            for key in ["llm_selected", "llm_actual", "llm_routing_trace"] {
+                fields[key] = last.map_or(Value::Null, |call| call[key].clone());
+            }
+            fields["is_llm_fallback"] =
+                json!(last.is_some_and(|call| call["is_llm_fallback"] == true));
             // `display_request` stays when it is set: the request with each paste folded.
             if let Some(a) = attachments.remove(&id) {
                 let visible: Vec<_> = a
@@ -125,16 +164,11 @@ pub(super) fn load(
                     fields["team_clock"] = json!(clock);
                 }
             }
-            let mut iterations: Vec<Value> = iter
-                .into_iter()
-                .map(|it| display_iteration(it, &mut step_attachments, &activity, &mut routing))
-                .collect();
-            vis_gateway_core::trace_run::stamp_turn_error(&mut iterations, fields.get("error"));
-            vis_gateway_core::trace_run::assign(&mut iterations);
             Some(TranscriptTurn {
                 id,
                 fields,
-                iterations,
+                steps: found.steps,
+                calls: found.calls,
             })
         })
         .collect();
@@ -145,22 +179,35 @@ pub(super) fn load(
     })
 }
 
+/// The stored turn, with the status that every other read gives.
+fn turn_fields(turn: &db::Turn) -> Value {
+    let mut fields = json!(turn);
+    if turn.is_cancelled() {
+        fields["status"] = json!("cancelled");
+    } else if turn.meta.status == db::TurnStatus::Interrupted
+        && let Some(fields) = fields.as_object_mut()
+    {
+        // An old row of a stopped gateway also names a cancel.
+        fields.remove("prior_outcome");
+    }
+    fields
+}
+
 /// Turns for `read_session`: each turn's own row with its block counts, and with
-/// `steps` the iterations it ran, without attachments, activity or agents. Only
-/// the columns the index shows are read.
+/// `with_steps` its steps, without agents or turn attachments.
 pub(super) fn history(
     db: &dyn db::Store,
     sid: &str,
     offset: i64,
     limit: i64,
-    steps: bool,
+    with_steps: bool,
 ) -> db::Result<TranscriptPage> {
     let page = db.session_turn_window(sid, limit, Some(offset))?;
     let ids = page.turns.into_iter().map(|t| t.id).collect::<Vec<_>>();
     let mut turns = db.session_read_turns(sid, &ids)?;
     let mut counts = db.turns_block_counts(&ids)?;
-    let mut iterations = if steps {
-        db.turns_history_steps(&ids)?
+    let mut steps = if with_steps {
+        steps::load(db, sid, &turns)?
     } else {
         BTreeMap::new()
     };
@@ -169,28 +216,16 @@ pub(super) fn history(
         .filter_map(|id| {
             let turn = turns.remove(&id)?;
             let count = counts.remove(&id).unwrap_or_default();
-            let mut fields = json!(turn);
+            let found = steps.remove(&id).unwrap_or_default();
+            let mut fields = turn_fields(&turn);
             fields["request"] = json!(turn_request(&turn));
             fields["block_count"] = json!(count.blocks);
             fields["failed_block_count"] = json!(count.failed);
-            let mut rows: Vec<Value> = iterations
-                .remove(&id)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|step| {
-                    let mut forms = step.forms;
-                    forms.iter_mut().for_each(display_stdout);
-                    json!({"id": step.id, "position": step.position, "status": step.status,
-                        "duration_ms": step.duration_ms,
-                        "llm_actual": {"provider": step.provider, "model": step.model},
-                        "forms": forms})
-                })
-                .collect();
-            vis_gateway_core::trace_run::stamp_turn_error(&mut rows, fields.get("error"));
             Some(TranscriptTurn {
                 id,
                 fields,
-                iterations: rows,
+                steps: found.steps,
+                calls: found.calls,
             })
         })
         .collect();
@@ -199,149 +234,6 @@ pub(super) fn history(
         offset: page.offset,
         rows,
     })
-}
-
-fn activity_pages<'a>(
-    db: &dyn db::Store,
-    sid: &str,
-    steps: impl Iterator<Item = &'a db::Iteration>,
-) -> db::Result<BTreeMap<String, Value>> {
-    use std::collections::BTreeSet;
-    let ids = steps
-        .filter_map(|it| it.forms.as_ref())
-        .flatten()
-        .filter_map(history_id)
-        .collect::<BTreeSet<_>>();
-    let mut found = BTreeMap::new();
-    for id in ids {
-        if let Some(page) = activity::page(
-            db,
-            sid,
-            id,
-            ActivityQuery {
-                after: 0,
-                limit: 32,
-                search: None,
-            },
-        )? {
-            found.insert(id.to_owned(), page.projection);
-        }
-    }
-    Ok(found)
-}
-
-pub(super) fn trace(
-    db: &dyn db::Store,
-    logs: &Path,
-    sid: &str,
-    turn: &str,
-    before: Option<usize>,
-    revision: Option<&str>,
-) -> db::Result<Value> {
-    let trace = db.turn_trace(turn, before, revision)?;
-    let mut attachments = db.iterations_attachments_meta(
-        &trace
-            .iterations
-            .iter()
-            .map(|it| it.id.clone())
-            .collect::<Vec<_>>(),
-    )?;
-    let activity = activity_pages(db, sid, trace.iterations.iter())?;
-    let mut routing = routing_traces(logs, sid, trace.iterations.iter());
-    let mut iterations: Vec<Value> = trace
-        .iterations
-        .into_iter()
-        .map(|it| display_iteration(it, &mut attachments, &activity, &mut routing))
-        .collect();
-    // A prefix starts at the first step, so its runs are the runs of the full trace.
-    vis_gateway_core::trace_run::assign(&mut iterations);
-    let mut answer = json!({ "iterations": iterations });
-    if let Some(revision) = trace.prefix_revision {
-        answer["prefix_revision"] = json!(revision);
-    }
-    if let Some(revision) = trace.trace_revision {
-        answer["trace_revision"] = json!(revision);
-    }
-    Ok(answer)
-}
-
-/// The routing traces of the fallback steps, from the log files. Log maintenance can
-/// delete a file: the step then keeps its routing summary without a trace.
-fn routing_traces<'a>(
-    logs: &Path,
-    sid: &str,
-    steps: impl Iterator<Item = &'a db::Iteration>,
-) -> BTreeMap<String, Vec<Value>> {
-    let ids = steps
-        .filter(|it| it.llm_routing.as_ref().is_some_and(|r| r.fallback))
-        .map(|it| it.id.clone())
-        .collect();
-    db::logs::read_routing(logs, sid, &ids)
-}
-
-fn display_iteration(
-    mut it: db::Iteration,
-    attachments: &mut BTreeMap<String, Vec<db::AttachmentMeta>>,
-    activity: &BTreeMap<String, Value>,
-    routing: &mut BTreeMap<String, Vec<Value>>,
-) -> Value {
-    if let Some(forms) = &mut it.forms {
-        for form in forms {
-            display_stdout(form);
-            if let Some(id) = history_id(form) {
-                if let Some(page) = activity.get(id) {
-                    form["activity"] = page.clone();
-                } else if let Some(obj) = form.as_object_mut() {
-                    obj.remove("activity");
-                }
-            }
-        }
-    }
-    let key = it.id.clone();
-    it.llm_routing = None;
-    let routing_trace = routing.remove(&key);
-    let mut row = json!(it);
-    if let Some(fields) = row.as_object_mut() {
-        fields.remove("request_health");
-        if let Some(trace) = routing_trace.filter(|trace| !trace.is_empty()) {
-            fields.insert("llm_routing_trace".into(), json!(trace));
-        }
-        let thinking = fields.entry("thinking").or_insert(Value::Null);
-        if thinking.as_str().is_some_and(|text| text.trim().is_empty()) {
-            *thinking = Value::Null;
-        }
-        for scope in ["actual", "selected"] {
-            let provider = fields.get(&format!("llm_{scope}_provider"));
-            let model = fields.get(&format!("llm_{scope}_model"));
-            if provider.is_some() || model.is_some() {
-                fields.insert(
-                    format!("llm_{scope}"),
-                    json!({"provider":provider,"model":model}),
-                );
-            }
-        }
-    }
-    if let Some(rows) = attachments.remove(&key) {
-        let descriptors = descriptors(&key, rows);
-        if !descriptors.is_empty() {
-            row["attachments"] = json!(descriptors);
-        }
-    }
-    row
-}
-
-fn display_stdout(form: &mut Value) {
-    if let Some(fields) = form.as_object_mut() {
-        let stdout = fields.shift_remove("stdout");
-        let output = fields.shift_remove("stdout_preview").or(stdout);
-        if let Some(output) = output.as_ref().and_then(Value::as_str) {
-            fields.insert(
-                "stdout".into(),
-                json!(vis_gateway_core::tool_output::inline(output).0),
-            );
-        }
-        fields.shift_remove("model_text");
-    }
 }
 
 fn descriptor(iteration: &str, index: usize, info: db::AttachmentInfo) -> Value {

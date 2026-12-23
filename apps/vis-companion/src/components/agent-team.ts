@@ -1,7 +1,7 @@
 import { useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 import agentsSchema from '../../../../contract/schema/agents.json';
 import { mergeAgents, type GatewayClient } from '../lib/gateway';
-import type { Subagent, TeamClock, TranscriptIteration, TranscriptTurn } from '../lib/types';
+import type { Subagent, TeamClock, TranscriptStep, TranscriptTurn } from '../lib/types';
 import { councilLine, escapeMarkdown, leadLine } from '../lib/council-markdown';
 import { answerMarkdown, outlineStatus } from '../lib/transcript-outline';
 import { SessionEventsContext } from '../lib/session-events';
@@ -196,74 +196,78 @@ export interface LeaderLane extends Span {
   note?: string;
   /** The ended turn failed: an error. */
   isFailed?: boolean;
-  /** The ended turn stopped: an interrupt or a cancel. */
+  /** A person or a leader stopped the ended turn. */
   isCancelled?: boolean;
+  /** The gateway stopped before the turn ended. */
+  isInterrupted?: boolean;
 }
 
-// The newest line of a leader: the answer once its turn ended, else the prose of its newest step.
+// The newest line of a leader: the prose of its newest step.
 // Prose is Markdown, so the note shows it without its markers.
-function leaderNote(iterations: readonly TranscriptIteration[], isEnded: boolean): string | undefined {
-  for (let index = iterations.length - 1; index >= 0; index -= 1) {
-    const step = iterations[index];
-    const text = (isEnded && step.answer?.trim()) || (step.presentation_content
+function leaderNote(steps: readonly TranscriptStep[]): string | undefined {
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = steps[index];
+    const text = step.presentation_content
       ? answerMarkdown(step.presentation_content)
-      : step.assistant_prose?.trim());
+      : step.assistant_prose?.trim();
     if (text) return councilLine(text) || undefined;
   }
   return undefined;
 }
 
-// The start of each form of a step. A live form carries its own start. A stored form does not:
-// the forms of a step ran one after another and ended when the step was written, at its `created_at`.
-function formStarts(iteration: TranscriptIteration): (number | undefined)[] {
-  const forms = iteration.forms ?? [];
-  const written = typeof iteration.created_at === 'number' ? iteration.created_at : undefined;
-  let end = written;
-  const starts: (number | undefined)[] = new Array(forms.length);
-  for (let index = forms.length - 1; index >= 0; index -= 1) {
-    const { started_at: at, duration_ms: duration } = forms[index];
-    end = end != null && typeof duration === 'number' ? end - duration : undefined;
-    starts[index] = typeof at === 'number' ? at : end;
+// The start of each block of a step. A block without its own start is placed from the end of the
+// step: the blocks of a step run one after another, and the last one ends with the step.
+function blockStarts(step: TranscriptStep): (number | undefined)[] {
+  const { blocks, started_at: started, duration_ms: took } = step;
+  let end = started != null && took != null ? started + took : undefined;
+  const starts: (number | undefined)[] = new Array(blocks.length);
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const { started_at: at, duration_ms: duration } = blocks[index];
+    end = end != null && duration != null ? end - duration : undefined;
+    starts[index] = at ?? end;
   }
   return starts;
 }
 
 /**
- * The leader lane of a turn. A recorded wait starts in its form and lasts for its recorded
- * duration, or to now if it is still active. A form without wait evidence counts as work.
+ * The leader lane of a turn. A recorded wait starts in its block and lasts for its recorded
+ * duration, or to now if it is still active. A block without wait evidence counts as work.
  */
 export function leaderLane(
   start: number | null | undefined,
   end: number | null | undefined,
-  given: readonly TranscriptIteration[] | null = [],
+  given: readonly TranscriptStep[] | null = [],
 ): LeaderLane | undefined {
   if (start == null) return undefined;
-  // A turn row or a story may carry no step list at all.
-  const iterations = given ?? [];
+  // A story may carry no step list at all.
+  const steps = given ?? [];
   const waits: Span[] = [];
-  for (const iteration of iterations) {
-    const starts = formStarts(iteration);
-    (iteration.forms ?? []).forEach((form, index) => {
+  for (const step of steps) {
+    const starts = blockStarts(step);
+    step.blocks.forEach((block, index) => {
       const at = starts[index];
       if (at === undefined) return;
-      for (const row of form.activity?.rows ?? []) {
+      for (const row of block.activity?.rows ?? []) {
         if (row.operation !== 'council.wait') continue;
         if (typeof row.duration_ms === 'number') waits.push({ start: at, end: at + row.duration_ms });
-        else if (end == null && row.state === 'running') waits.push({ start: at });
+        else if (end == null && block.status === 'running' && row.state === 'running') waits.push({ start: at });
       }
     });
   }
-  return { start, end: end ?? undefined, waits: waits.sort((a, b) => a.start - b.start), note: leaderNote(iterations, end != null) };
+  return { start, end: end ?? undefined, waits: waits.sort((a, b) => a.start - b.start), note: leaderNote(steps) };
 }
 
 /**
- * The leader lane of a stored turn. Undefined when the turn gives no start or no end. A stored step
- * has no answer: the answer of the turn is its first prose block, and it is the note of the leader.
+ * The leader lane of a stored turn. Undefined when the turn gives no start or no end. The answer of
+ * the turn is its first prose block, and it is the note of the leader.
  */
-export function storedLeaderLane(turn: TranscriptTurn): LeaderLane | undefined {
+export function storedLeaderLane(
+  turn: Pick<TranscriptTurn, 'created_at' | 'completed_at' | 'duration_ms' | 'content' | 'status' | 'prior_outcome'>
+    & { steps?: TranscriptStep[] },
+): LeaderLane | undefined {
   const start = turn.created_at;
   const end = turn.completed_at ?? (start != null && turn.duration_ms != null ? start + turn.duration_ms : undefined);
-  const lane = end == null ? undefined : leaderLane(start, end, turn.iterations);
+  const lane = end == null ? undefined : leaderLane(start, end, turn.steps ?? []);
   if (!lane) return undefined;
   const answer = turn.content?.find((block) => block.type === 'prose' && block.markdown?.trim())?.markdown;
   const note = (answer && leadLine(answer)) || lane.note;
@@ -274,6 +278,7 @@ export function storedLeaderLane(turn: TranscriptTurn): LeaderLane | undefined {
     note,
     ...(outcome === 'failed' ? { isFailed: true } : {}),
     ...(outcome === 'cancelled' ? { isCancelled: true } : {}),
+    ...(outcome === 'interrupted' ? { isInterrupted: true } : {}),
   };
 }
 
@@ -368,8 +373,12 @@ export function leaderParts(leader: LeaderLane, now: number): { start: number; e
  */
 export const agentKey = (agent: Subagent, index: number) => agent.id?.toUpperCase() ?? `A${index + 1}`;
 
-/** The status word of a leader with its ink: running while its turn runs, then done, cancelled after a stop, or failed after an error. */
+/**
+ * The status word of a leader with its ink: running while its turn runs, then done, cancelled by a
+ * person or a leader, stopped with the gateway, or failed after an error.
+ */
 export function leaderStatus(leader: LeaderLane): { text: string; ink: string } {
+  if (leader.end != null && leader.isInterrupted) return { text: 'stopped', ink: 'text-warn' };
   const status = leader.end == null ? 'running' : leader.isCancelled ? 'cancelled' : leader.isFailed ? 'failed' : 'completed';
   return agentStatus({ status } as Subagent);
 }

@@ -290,7 +290,8 @@ impl SessionStore for SqliteStore {
                         root: root_id.as_ref().and_then(|id| roots.get(id).cloned()),
                         root_id,
                         agent: agents.remove(&id),
-                        team: teams.remove(&id),
+                        // The count of the same read has no group for a session without agents.
+                        team: teams.remove(&id).unwrap_or_default(),
                     };
                     (id, facts)
                 })

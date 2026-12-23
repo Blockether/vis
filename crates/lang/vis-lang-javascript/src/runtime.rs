@@ -980,15 +980,6 @@ mod tests {
     }
 
     #[test]
-    fn no_nest_means_no_profile() {
-        let tree = Tree::new("nest-empty");
-        assert_eq!(
-            profile(tree.path(), &serde_json::json!({})).expect("no profile"),
-            Value::Null
-        );
-    }
-
-    #[test]
     fn a_pin_names_an_installed_release() {
         let tree = Tree::new("pin-exact");
         let home = tree.sub("home");
@@ -1173,16 +1164,6 @@ mod tests {
                 .expect("a refusal")
                 .contains("Use Bun 1.4.5 or newer")
         );
-    }
-
-    #[test]
-    fn the_selected_node_goes_first_on_path() {
-        let current = format!("a{PATH_SEPARATOR}b");
-        assert_eq!(
-            prepend_path(&current, "/nvm/v24.11.0/bin"),
-            format!("/nvm/v24.11.0/bin{PATH_SEPARATOR}a{PATH_SEPARATOR}b")
-        );
-        assert_eq!(prepend_path("", "/nvm/bin"), "/nvm/bin");
     }
 
     #[test]

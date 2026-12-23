@@ -1,0 +1,59 @@
+//! A field whose contract gives absent and null different meanings.
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer, ser};
+
+/// Use it with `#[serde(default, skip_serializing_if = "Nullable::is_absent")]`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Nullable<T> {
+    #[default]
+    Absent,
+    Null,
+    Value(T),
+}
+
+impl<T> Nullable<T> {
+    #[must_use]
+    pub const fn is_absent(&self) -> bool {
+        matches!(self, Self::Absent)
+    }
+
+    #[must_use]
+    pub const fn value(&self) -> Option<&T> {
+        match self {
+            Self::Value(value) => Some(value),
+            Self::Absent | Self::Null => None,
+        }
+    }
+}
+
+impl<T: Serialize> Serialize for Nullable<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Value(value) => serializer.serialize_some(value),
+            Self::Null => serializer.serialize_none(),
+            // The field lacks `skip_serializing_if`. Null would be another meaning.
+            Self::Absent => Err(ser::Error::custom("an absent field cannot be written")),
+        }
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Nullable<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Option::<T>::deserialize(deserializer)?.map_or(Self::Null, Self::Value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Nullable;
+
+    #[test]
+    fn an_absent_field_is_never_written_as_null() {
+        assert_eq!(serde_json::to_string(&Nullable::Value(1)).unwrap(), "1");
+        assert_eq!(
+            serde_json::to_string(&Nullable::<u8>::Null).unwrap(),
+            "null"
+        );
+        assert!(serde_json::to_string(&Nullable::<u8>::Absent).is_err());
+    }
+}

@@ -1,31 +1,32 @@
-import { activityStreamDecoder } from './activity';
 import type { GatewayStreamReason } from './diagnostics';
 import {
   applyAgentChanges, ATTACH_RETRY_MS, GatewayError, isAttachAccessError, mergeAgents, nextAttachRetryDelay, queuedTurnFromWire, REQUEST_TIMEOUT_MS,
   taskFromWire, teamChangesFromWire, teamClocksFromWire, teamRowsFromWire, TURN_STREAM_EVENT_TYPES, TURN_TERMINAL_EVENT_TYPES,
   type AgentChange, type AttachControl, type AttachFloor, type BackgroundTask, type GatewayClient, type StreamReady,
 } from './gateway';
+import { attachAction } from './transcript-store';
 import { registerMemoryOwner, type MemoryCell } from './perf';
+import { TURN_TERMINAL_EVENTS } from './gateway-vocabulary.generated';
 import type { SessionAttached, SseEvent, Subagent, TeamClock } from './types';
 import { onAway, onWake } from './wake';
 
 type SessionListener = (event: SseEvent) => void;
 /** Frames after which a turn is no longer in the queue. */
-const QUEUE_LEAVE_EVENTS = new Set([
+const QUEUE_LEAVE_EVENTS = new Set<string>([
   'turn.queued.deleted', 'turn.queued.drained', 'turn.queued.sent',
-  'turn.started', 'turn.completed', 'turn.failed', 'turn.cancelled',
+  'turn.started', ...TURN_TERMINAL_EVENTS,
 ]);
 type ConnectionListener = (connected: boolean) => void;
 type ResumePoint = { after: number; epoch: string };
 type Elision = {
-  kind: 'elision'; seq: number; epoch: string; type: string; tid: string; iteration?: number; viewId?: string;
-  due?: number; attempts: number; parked?: boolean; byIdAttempts?: number;
+  kind: 'elision'; seq: number; epoch: string; type: string; tid: string; viewId?: string;
+  due?: number; attempts: number;
 };
 type Receipt = { kind: 'receipt'; tid: string; due?: number };
 type Unresolved = Elision | Receipt;
-type ColdWindow = { floor?: AttachFloor; held: ReadonlySet<string>; drop: (tid: string) => void };
+type ColdWindow = { floor?: AttachFloor };
 type ColdReads = {
-  seq: number; epoch: string; openTid?: string; gaps: Set<number | undefined>; window?: ColdWindow;
+  seq: number; epoch: string; openTid?: string; window?: ColdWindow;
   accepting: boolean; hasScreen: boolean; pending: number; failed: boolean;
 };
 type ActiveGeneration = { kind: 'attached'; id: number; epoch: string; orderSeq: number; isLive: boolean; hasDetail: boolean };
@@ -49,7 +50,6 @@ type Session = {
   teamListeners: Set<() => void>;
   idleSince?: number;
   suggestion?: { tid: string; text: string };
-  decode: ReturnType<typeof activityStreamDecoder>;
   taskChanges: Map<string, { seq: number; row: BackgroundTask | null }>;
   teamChanges: Map<string, AgentChange>;
   teamClockChanges: Map<string, TeamClock>;
@@ -80,7 +80,7 @@ function activeGeneration(state: Generation): ActiveGeneration | undefined {
 
 function resumePoint(entry: Session, fromPrior = false): ResumePoint | undefined {
   const { state, recovery } = entry;
-  if (recovery.blocksResume || recovery.baselineIncomplete) return undefined;
+  if (recovery.hasElisions || recovery.baselineIncomplete) return undefined;
   if (state.kind === 'attached') return resumePointFor(state);
   return state.prior && (fromPrior || state.resume) ? resumePointFor(state.prior) : state.resume;
 }
@@ -91,7 +91,6 @@ function resumePointFor(state: ActiveGeneration): ResumePoint {
 
 const SUBMIT_ATTACH_WAIT_MS = 15_000;
 const ELIDED_START_WAIT_MS = 8_000;
-const BY_ID_ATTEMPTS = 3;
 const SNAPSHOT_WAIT_MAX_MS = 120_000;
 const SNAPSHOT_MISS_LIMIT = 3;
 const COLD_RETRY_MS = [400, 800, 1_600];
@@ -128,14 +127,6 @@ function leavesQueue(type: string): boolean {
   return type === 'turn.queued.deleted' || type === 'turn.queued.drained' || type === 'turn.queued.sent';
 }
 
-function traceEvent(type: string): boolean {
-  return type !== 'turn.started' && TURN_STREAM_EVENT_TYPES.has(type);
-}
-
-function byIdEvent(type: string): boolean {
-  return traceEvent(type) || TURN_TERMINAL_EVENT_TYPES.has(type);
-}
-
 function isReceipt(type: string): boolean {
   return type === 'turn.started' || TURN_TERMINAL_EVENT_TYPES.has(type);
 }
@@ -144,14 +135,12 @@ function isReceipt(type: string): boolean {
 export class SessionRecovery {
   private readonly unresolved = new Map<string, Unresolved>();
   private readonly submissions = new Set<Map<string, 'seen' | 'queued' | 'removed'>>();
-  private readonly traces = new Map<string, { signal: AbortSignal; result: Promise<void>; trailing?: () => Promise<void> }>();
   private timer?: ReturnType<typeof setTimeout>;
   private queue?: { controller: AbortController; trailing?: (signal: AbortSignal) => Promise<void> };
   private cold?: ColdReads;
   private incomplete = false;
 
   get baselineIncomplete(): boolean { return this.incomplete; }
-  private explicitSnapshot?: SessionAttached;
 
   private readonly changed: () => void;
 
@@ -161,25 +150,18 @@ export class SessionRecovery {
     return [...this.unresolved.values()].some((item) => item.kind === 'elision');
   }
 
-  get blocksResume(): boolean {
-    return [...this.unresolved.values()].some((item) => item.kind === 'elision' && !item.parked);
-  }
-
   elisions(filter: (item: Elision) => boolean): Elision[] {
     return [...this.unresolved.values()].filter((item): item is Elision => item.kind === 'elision' && filter(item));
   }
 
   noteElision(event: SseEvent, epoch: string): void {
     if (typeof event.seq !== 'number' || typeof event.event_type !== 'string') return;
+    // A step that did not fit is read by the transcript store.
+    if (TURN_STREAM_EVENT_TYPES.has(event.event_type)) return;
     const key = `elision:${epoch}:${event.seq}`;
-    const previous = this.unresolved.get(key);
-    if (previous?.kind === 'elision') {
-      previous.iteration ??= typeof event.iteration === 'number' ? event.iteration : undefined;
-      return;
-    }
+    if (this.unresolved.has(key)) return;
     this.unresolved.set(key, { kind: 'elision', seq: event.seq, epoch, type: event.event_type,
       tid: typeof event.turn_id === 'string' ? event.turn_id : '',
-      iteration: typeof event.iteration === 'number' ? event.iteration : undefined,
       viewId: typeof event.view_id === 'string' ? event.view_id : undefined,
       due: event.event_type === 'turn.started' ? Date.now() : undefined, attempts: 0 });
     this.changed();
@@ -254,54 +236,18 @@ export class SessionRecovery {
     if (changed) this.changed();
   }
 
-  proveSteps(tid: string, positions: ReadonlySet<number>): void {
-    this.proveElisions((item) => item.tid === tid && item.iteration !== undefined &&
-      positions.has(item.iteration) && traceEvent(item.type));
-  }
-
-  traceElisions(tid?: string): Elision[] {
-    return this.elisions((item) => !!item.tid && (tid === undefined || item.tid === tid) && traceEvent(item.type));
-  }
-
-  byIdElisions(allowParked: boolean): Elision[] {
-    return this.elisions((item) => !!item.tid && byIdEvent(item.type) &&
-      (allowParked || !item.parked) && (item.byIdAttempts ?? 0) < BY_ID_ATTEMPTS);
-  }
-
-  allowsParked(snapshot: SessionAttached): boolean { return this.explicitSnapshot === snapshot; }
-
-  readTrace(tid: string, signal: AbortSignal, read: () => Promise<void>): Promise<void> {
-    const run = async () => { if (!signal.aborted) await read().catch(() => {}); };
-    const pending = this.traces.get(tid);
-    if (pending && !pending.signal.aborted) {
-      pending.trailing = run;
-      return pending.result;
-    }
-    const result = run().then(async () => {
-      const flight = this.traces.get(tid);
-      if (flight?.result === result) await flight.trailing?.();
-    }).finally(() => {
-      if (this.traces.get(tid)?.result === result) this.traces.delete(tid);
-    });
-    this.traces.set(tid, { signal, result });
-    return result;
-  }
-
   proveStoredTurn(tid: string): void {
     this.proveReceipt(tid);
     this.proveElisions((item) => item.tid === tid &&
       (item.type === 'turn.started' || TURN_TERMINAL_EVENT_TYPES.has(item.type)));
   }
 
-  deliverSnapshot(snapshot: SessionAttached, explicit: boolean, deliver: () => void): void {
+  deliverSnapshot(snapshot: SessionAttached, deliver: () => void): void {
     const cold = snapshot.reset ? { seq: snapshot.seq, epoch: snapshot.epoch, openTid: snapshot.turn?.turn_id,
-      gaps: new Set(snapshot.turn?.frames.filter((frame) => frame.type === 'event.elided').map((frame) => frame.seq)),
       accepting: true, hasScreen: false, pending: 0, failed: false } : undefined;
     this.cold = cold;
     this.incomplete = !!cold;
-    this.explicitSnapshot = explicit ? snapshot : undefined;
     deliver();
-    this.explicitSnapshot = undefined;
     if (cold) {
       cold.accepting = false;
       this.finishCold(cold);
@@ -331,21 +277,11 @@ export class SessionRecovery {
     if (cold.failed) return;
     this.incomplete = false;
     if (!cold.hasScreen) return;
-    const { window } = cold;
-    const floor = window?.floor;
+    const floor = cold.window?.floor;
     const through = floor?.epoch === cold.epoch ? Math.min(floor.cursor, cold.seq) : cold.seq;
-    this.proveElisions((item) => {
-      if (item.epoch === cold.epoch && (item.seq > through || cold.gaps.has(item.seq))) return false;
-      if (item.type === 'turn.started') return false;
-      if (!item.tid || !byIdEvent(item.type)) return true;
-      if (!window || item.tid === cold.openTid) return false;
-      if (window.held.has(item.tid)) {
-        item.parked = true;
-        return false;
-      }
-      window.drop(item.tid);
-      return true;
-    });
+    // The cold read has every other fact up to `through`.
+    this.proveElisions((item) => !(item.epoch === cold.epoch && item.seq > through) &&
+      item.type !== 'turn.started' && !(!!item.tid && item.tid === cold.openTid));
   }
 
   private attachDue(item: Unresolved, waiting: boolean): number {
@@ -412,9 +348,7 @@ export class SessionRecovery {
     this.wakeAt(Infinity);
     this.abortQueue();
     this.submissions.clear();
-    this.traces.clear();
     this.cold = undefined;
-    this.explicitSnapshot = undefined;
     // Keep proof gaps, but stop work owned by the old screen.
     for (const item of this.unresolved.values()) item.due = undefined;
   }
@@ -525,7 +459,6 @@ export class SessionSubscriptionHub {
     if (!entry) {
       entry = {
         state: { kind: 'detached' }, recovery: new SessionRecovery(() => this.scheduleControl()), listeners: new Set(), teamListeners: new Set(),
-        decode: activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES),
         taskChanges: new Map(), teamChanges: new Map(), teamClockChanges: new Map(),
         goalChanged: false, nameChanged: false,
       };
@@ -1082,7 +1015,6 @@ export class SessionSubscriptionHub {
         }
         return;
       }
-      entry.decode = activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES);
       entry.taskChanges.clear();
       entry.teamChanges.clear();
       entry.teamClockChanges.clear();
@@ -1097,27 +1029,12 @@ export class SessionSubscriptionHub {
           this.applyLive(sid, entry, missed, snapshot.epoch);
         }
       }
-      for (const frame of snapshot.turn?.frames ?? []) {
-        entry.decode(frame);
-        if (frame.type === 'event.elided') {
-          entry.recovery.noteElision({ ...frame, iteration: frame.iteration ?? snapshot.turn?.iteration }, snapshot.epoch);
-        }
-      }
-      entry.recovery.deliverSnapshot(snapshot, state.explicit, () => this.notify(entry, snapshot));
-      for (const frame of snapshot.turn?.frames ?? []) {
-        if (frame.type === 'event.elided' || (snapshot.turn?.is_truncated &&
-            (frame.type === 'turn.started' || frame.type === 'content.block.delta'))) continue;
-        entry.recovery.proveFrame(frame, snapshot.epoch);
-      }
-      if (snapshot.turn) {
-        const { turn_id: tid, is_truncated: cut } = snapshot.turn;
-        entry.recovery.proveReceipt(tid);
-        if (!cut) {
-          entry.recovery.proveElisions((item) => item.type === 'turn.started' && item.tid === tid);
-          if (!snapshot.turn.frames.some((frame) => frame.type === 'event.elided')) {
-            entry.recovery.proveSteps(tid, new Set([snapshot.turn.iteration]));
-          }
-        }
+      const turn = snapshot.turn;
+      this.client.sessionTranscript?.(sid)?.dispatch(attachAction(turn));
+      entry.recovery.deliverSnapshot(snapshot, () => this.notify(entry, snapshot));
+      if (turn) {
+        entry.recovery.proveReceipt(turn.turn_id);
+        entry.recovery.proveElisions((item) => item.type === 'turn.started' && item.tid === turn.turn_id);
       }
       // A listener can retire the attach during delivery.
       if (entry.state !== state) return;
@@ -1169,17 +1086,21 @@ export class SessionSubscriptionHub {
     if (event.type === 'session.team_updated') this.noteTeam(sid, entry, event);
     if (event.type === 'session.goal_updated') entry.goalChanged = true;
     if (event.type === 'session.agent_name_updated') entry.nameChanged = true;
-    const decoded = entry.decode(event) as SseEvent;
-    // Recent sessions still receive frames while their editors are unmounted.
-    if (decoded.type === 'turn.started' || decoded.type === 'turn.queued' || TURN_TERMINAL_EVENT_TYPES.has(decoded.type)) {
-      entry.suggestion = decoded.type === 'turn.completed' && typeof decoded.turn_id === 'string'
-        ? { tid: decoded.turn_id, text: '' } : undefined;
-    } else if (decoded.type === 'session.prompt_suggested' && entry.suggestion &&
-      entry.suggestion.tid === decoded.turn_id && typeof decoded.text === 'string') {
-      entry.suggestion.text = decoded.text;
+    if (TURN_STREAM_EVENT_TYPES.has(event.type) && event.type !== 'turn.progress' ||
+        TURN_TERMINAL_EVENT_TYPES.has(event.type) || event.type === 'event.elided' &&
+        (!!event.step_id || TURN_TERMINAL_EVENT_TYPES.has(String(event.event_type)))) {
+      this.client.sessionTranscript?.(sid)?.dispatch({ type: 'event', event });
     }
-    this.noteQueue(sid, decoded);
-    this.notify(entry, decoded);
+    // Recent sessions still receive frames while their editors are unmounted.
+    if (event.type === 'turn.started' || event.type === 'turn.queued' || TURN_TERMINAL_EVENT_TYPES.has(event.type)) {
+      entry.suggestion = event.type === 'turn.completed' && typeof event.turn_id === 'string'
+        ? { tid: event.turn_id, text: '' } : undefined;
+    } else if (event.type === 'session.prompt_suggested' && entry.suggestion &&
+      entry.suggestion.tid === event.turn_id && typeof event.text === 'string') {
+      entry.suggestion.text = event.text;
+    }
+    this.noteQueue(sid, event);
+    this.notify(entry, event);
     entry.recovery.proveFrame(event, epoch);
   }
 

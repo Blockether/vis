@@ -125,6 +125,14 @@ pub trait Events {
             .map_err(|_| ApiError::new(500, "internal-error", "The event sequence is unavailable."))
         })
     }
+    /// New Activity of a running block. It reaches the step that the turn runs.
+    fn block_activity<'a>(
+        &'a self,
+        _sid: &'a str,
+        _fields: vis_events::Fields,
+    ) -> ApiFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
     fn load_session<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
         Box::pin(async move { Ok(self.hub().head(session).is_some()) })
     }

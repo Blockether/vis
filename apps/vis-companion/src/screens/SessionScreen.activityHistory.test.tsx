@@ -3,7 +3,7 @@
 import type { ActivityProjection } from '../lib/activity';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture, turnStep } from './session-screen-harness';
 import {
   groupedActivityHistoryPage,
   GROUPED_ACTIVITY_HISTORY_IDS as ids,
@@ -33,11 +33,11 @@ it('opens the Review placeholder without expanding the inline patch', async () =
       sessionReview,
       cachedRunningTurn: () => ({
         turn: {
-          id: 'edit-turn', request: 'Edit', answer: '', status: 'running', startedAt: Date.now(),
-          iterations: [{ id: 'edit-iteration', position: 1, forms: [{ block_id: 0, source: 'edit()', activity }] }],
+          id: 'edit-turn', request: 'Edit', status: 'running', startedAt: Date.now(),
         }, seq: 42,
       }),
     },
+    attachSteps: [turnStep('edit-turn', 1, { blocks: [{ code: 'edit()', activity }] })],
   });
   fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
   fireEvent.click(await screen.findByRole('button', { name: `Review ${path}` }));
@@ -61,24 +61,15 @@ it.each([false, true])('loads grouped history without bulk controls (failure: %s
         turn: {
           id: 'grouped-activity-turn',
           request: 'Inspect grouped activity',
-          answer: '',
           status: 'running',
           startedAt: Date.now(),
-          iterations: [
-            {
-              id: 'grouped-iteration',
-              position: 1,
-              forms: activities.map((activity, block_id) => ({
-                block_id,
-                source: 'inspect_run()',
-                activity,
-              })),
-            },
-          ],
         },
         seq: 42,
       }),
     },
+    attachSteps: [turnStep('grouped-activity-turn', 1, {
+      blocks: activities.map((activity) => ({ code: 'inspect_run()', activity })),
+    })],
   });
   expect(activityPage).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));

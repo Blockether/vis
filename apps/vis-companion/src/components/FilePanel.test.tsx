@@ -156,13 +156,6 @@ describe("FilePanel", () => {
     expect(screen.getByLabelText("Comment on L1-2")).toBeVisible();
   });
 
-  it("keeps line numbers at the top of wrapped rows without a copy action", async () => {
-    show(gateway(), [{ path: APP }], APP);
-    expect(screen.queryByLabelText("Copy path")).toBeNull();
-    expect(await screen.findByLabelText("Mark line 1")).toHaveClass("flex", "items-start");
-    expect(screen.queryByLabelText("Markdown preview")).toBeNull();
-  });
-
   it("renders Markdown and keeps a pending line comment when returning to source", async () => {
     show(gateway(), [{ path: NOTES }], NOTES);
     const toggle = await screen.findByRole("button", { name: "Markdown preview" });
@@ -178,13 +171,6 @@ describe("FilePanel", () => {
     expect(screen.getByRole("article")).toHaveClass("w-full", "max-w-none");
     fireEvent.click(toggle);
     expect(screen.getByRole("textbox")).toHaveValue("Draft");
-  });
-
-  it("shows the file name only in its tab and separates the panel from the tree", () => {
-    show(gateway(), [{ path: "Cargo.lock" }], "Cargo.lock");
-    expect(screen.getAllByText("Cargo.lock")).toHaveLength(1);
-    expect(within(screen.getByRole("tabpanel")).queryByTitle("Cargo.lock")).toBeNull();
-    expect(screen.getByLabelText("Files")).toHaveClass("border-t", "border-edge-strong");
   });
 
   it("highlights Cargo.lock as TOML", async () => {

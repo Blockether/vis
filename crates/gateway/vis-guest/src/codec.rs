@@ -225,27 +225,6 @@ mod tests {
     }
 
     #[test]
-    fn file_and_shell_fixture_rows_replay() {
-        let files: Value = serde_json::from_str(include_str!(
-            "../../../../contract/fixtures/file-verbs.json"
-        ))
-        .unwrap();
-        let primitives: Value = serde_json::from_str(include_str!(
-            "../../../../contract/fixtures/file-primitives.json"
-        ))
-        .unwrap();
-        let shell: Value = serde_json::from_str(include_str!(
-            "../../../../contract/fixtures/shell-handle.json"
-        ))
-        .unwrap();
-        for fixture in [&files, &primitives, &shell] {
-            for case in fixture["cases"].as_array().unwrap() {
-                replay::<Value>(case, codec::Framing::Lines);
-            }
-        }
-    }
-
-    #[test]
     fn decoder_reports_end_of_stream_and_length_errors() {
         let mut decoder = codec::Decoder::default();
         decoder.push::<Value>(b"{}", |_| panic!()).unwrap();

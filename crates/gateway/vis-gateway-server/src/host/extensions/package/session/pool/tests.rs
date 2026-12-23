@@ -94,13 +94,12 @@ async fn installed_packages_keep_their_own_state_in_shared_and_dedicated_workers
         .expect("Set VIS_TEST_RUNTIME_PACKAGES to the runtime's packages capability.")
         .parse()
         .unwrap();
-    let runtime = Arc::new(
-        discover_installed(Path::new(&staged))
-            .unwrap()
-            .into_iter()
-            .find(|package| package.descriptor().id == vis_config::distribution_runtime())
-            .unwrap(),
-    );
+    let package = discover_installed(Path::new(&staged))
+        .unwrap()
+        .into_iter()
+        .find(|package| package.descriptor().id == vis_config::distribution_runtime())
+        .unwrap();
+    let runtime = Arc::new(crate::host::runtime::interpreter::bind(package, &Value::Null).unwrap());
     tokio::task::LocalSet::new()
         .run_until(async {
             prove(runtime.clone(), &resources, false, shared).await;
@@ -123,7 +122,7 @@ async fn loose(home: &Path, runtime: &Arc<Package>, resources: &Path) -> Snapsho
         directory.join("gamma.py"),
         r#"import os
 from blockether.vis import Extension, context
-ext = Extension("gamma", description="Inspect this worker.")
+ext = Extension("gamma", description="Inspect this worker.", prompt="Use proof.")
 
 async def proof() -> list:
     """Inspect this worker."""

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
+import { GatewayError } from '../../lib/gateway';
 import { untilScrollRests } from '../../lib/reader-gesture';
 import { ballastHeight } from '../../lib/viewport';
 import type { SessionParts } from './model';
@@ -10,14 +11,17 @@ export function useEarlierTurns({
   route: { client, sid },
   conversation: { setTurns, turns },
   sessionNotices: { setError },
-  turnState: { loading },
+  turnState: { loading, connected },
   transcriptWindow: { setVisibleTurnCount },
   historyOffset: { earlierRemaining, setEarlierRemaining },
-  historyRequest: { loadingEarlier, setLoadingEarlier, earlierFailed, setEarlierFailed, earlierSidRef },
+  historyRequest: {
+    loadingEarlier, setLoadingEarlier, earlierFailed, setEarlierFailed, earlierRetry, setEarlierRetry,
+    earlierDelay, earlierSidRef,
+  },
   followState: { scrollRef, transcriptRef, followingRef, ballastRef, checkEarlierRef },
   readingPlace: { restoring },
   scrollAnchors: { earlierTurnsRef, mountedTurnsRef, settleBallast },
-  transcriptHistory: { proveHistory, recoverTraces },
+  transcriptHistory: { proveHistory },
   sessionEvents: { transcriptProofSignal },
   visibleTurns: { windowedTurns, visibleStart, renderStart, earlierTotal },
 }: Pick<SessionParts,
@@ -81,8 +85,9 @@ export function useEarlierTurns({
   };
   // A page only joins the held rows: the window counts from the newest turn, so
   // nothing on screen moves. The mark then reveals them as it reveals each held row.
-  const readEarlierPage = () => {
-    if (loadingEarlier || earlierFailed || earlierRemaining <= 0) return;
+  const readEarlierPage = (retry = false) => {
+    if (loadingEarlier || earlierFailed || (earlierRetry && !retry) || earlierRemaining <= 0) return;
+    if (retry) setEarlierRetry(null);
     setLoadingEarlier(true);
     const asked = sid;
     const signal = transcriptProofSignal.current;
@@ -90,22 +95,38 @@ export function useEarlierTurns({
       .transcriptEarlier(sid, signal, undefined, true)
       .then((older) => {
         if (earlierSidRef.current !== asked) return;
+        earlierDelay.current = 1000;
         // No page means the window already starts at the first turn.
         if (older && !signal?.aborted) {
           proveHistory(older);
           setTurns(older);
-          if (signal) void recoverTraces(older, signal);
         }
         setEarlierRemaining(client.transcriptWindow(sid).offset);
       })
       .catch((cause: unknown) => {
         if (signal?.aborted || earlierSidRef.current !== asked) return;
-        // A failed page waits for the reader's retry, not for the next scroll past it.
+        if (cause instanceof GatewayError && [0, 502, 503, 504].includes(cause.status)) {
+          earlierDelay.current = Math.min(30000, earlierDelay.current * 2);
+          setEarlierRetry('waiting');
+          return;
+        }
         setEarlierFailed(true);
         setError((cause as Error).message);
       })
       .finally(() => setLoadingEarlier(false));
   };
+
+  const retryEarlierPage = useEffectEvent(() => readEarlierPage(true));
+  // The interrupted prefetch may have moved the marker out of view. Resume
+  // that read independently of scrolling, without revealing extra rows.
+  useEffect(() => {
+    if (!earlierRetry || !connected || loadingEarlier || loading || earlierSidRef.current !== sid) return;
+    // A renewed stream can retry at once. A failed HTTP read on a live
+    // stream backs off. Cancel either timer when the session changes.
+    const delay = earlierRetry === 'ready' ? 0 : earlierDelay.current;
+    const timer = window.setTimeout(retryEarlierPage, delay);
+    return () => window.clearTimeout(timer);
+  }, [earlierRetry, connected, loadingEarlier, loading, sid, earlierRemaining, earlierSidRef, earlierDelay]);
   const earlierMarkRef = useRef<HTMLDivElement>(null);
   const loadEarlierRef = useRef(loadEarlierTurns);
   useEffect(() => {
@@ -115,6 +136,7 @@ export function useEarlierTurns({
     !restoring &&
     !loading &&
     !earlierFailed &&
+    !earlierRetry &&
     renderStart === visibleStart &&
     (visibleStart > 0 || (earlierRemaining > 0 && !loadingEarlier));
   useEffect(() => {

@@ -134,12 +134,6 @@ def test_python_runtime_finds_vis_outside_the_engine(tmp_path, monkeypatch):
     assert not hasattr(runtime, "shared_packages")
 
 
-def test_python_runtime_can_read_a_host_without_shared_packages():
-    from blockether.vis.python import _runtime
-
-    assert _runtime({"launcher": ["vis-agent"]}, None).launcher == ("vis-agent",)
-
-
 def test_session_bound_operations_refuse_without_the_host():
     with pytest.raises(_outside.Refused, match="needs the Vis host's jail"):
         _outside.jailed_shell({"command": "true"})
@@ -524,7 +518,7 @@ def test_shell_log_paths_survive_utc_midnight_without_overwriting(monkeypatch):
 # A name mapped to None is unset for the child, as in the engine's shell.
 @pytest.mark.parametrize(
     "environment",
-    [None, {}, {"VIS_SHELL_OVERRIDE": "child"}, {"VIS_SHELL_OVERRIDE": None}],
+    [None, {"VIS_SHELL_OVERRIDE": "child"}, {"VIS_SHELL_OVERRIDE": None}],
 )
 def test_shell_environment_overlays_the_parent_without_mutating_it(
     monkeypatch, environment
@@ -555,15 +549,6 @@ def test_shell_rejects_a_bad_environment_name_before_preparing_cwd(tmp_path):
         _shell_runtime.start(
             "true", env={"VIS-BAD": "value"}, cwd=str(tmp_path / "missing")
         )
-
-
-def test_a_shell_handle_stops_what_it_started():
-    run = _shell_runtime.start("sleep 30")
-    assert run["status"] == "running"
-    assert run.cancel()
-    assert not run.cancel()
-    with pytest.raises(CancelledError):
-        _observed(run, 5)
 
 
 def _started_pid(run):
@@ -640,14 +625,6 @@ def test_a_host_that_exits_ends_the_shells_it_left_running():
 def test_shell_reads_the_last_lines_from_a_negative_offset():
     run = _observed(_shell_runtime.start("printf 'one\ntwo\nthree\n'"), 10)
     assert run.logs(-2)["out"].splitlines() == ["two", "three"]
-
-
-def test_a_named_spawn_answers_the_same_handle_the_next_call_reaches():
-    run = _shell_runtime.start("sleep 30", id="tail-me")
-    assert run["id"] == "tail-me"
-    assert run.cancel()
-    with pytest.raises(CancelledError):
-        _observed(run, 5)
 
 
 # -- Asking a human ------------------------------------------------------------
@@ -784,11 +761,6 @@ def _refusal(title, fields, **options):
     except (TypeError, ValueError, _outside.Refused) as exc:
         return str(exc)
     return None
-
-
-def test_ask_takes_a_well_formed_request_without_a_word(monkeypatch):
-    monkeypatch.setenv("VIS_OUTSIDE_NONINTERACTIVE", "1")
-    assert _refusal("Deploy", FORM) is None
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,8 @@
 use super::*;
 
 pub const COUNT_TIMEOUT_MS: u64 = 10_000;
+/// Messages requires `max_tokens`. This is what a model with an unknown maximum gets.
+pub const DEFAULT_MAX_TOKENS: u64 = 32_000;
 const TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
@@ -198,7 +200,7 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
     }
     let mut body = json!({"model":request.model});
     body["messages"] = Value::Array(content);
-    body["max_tokens"] = json!(request.max_tokens.unwrap_or(4096));
+    body["max_tokens"] = json!(request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS));
     if stream_requested(request, facts) {
         body["stream"] = json!(true);
     }
@@ -259,7 +261,7 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
         body["max_tokens"] = json!(
             body["max_tokens"]
                 .as_u64()
-                .unwrap_or(4096)
+                .unwrap_or(DEFAULT_MAX_TOKENS)
                 .max(budget.saturating_add(1024))
         );
     }

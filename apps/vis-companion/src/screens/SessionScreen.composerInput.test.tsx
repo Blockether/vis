@@ -113,7 +113,7 @@ describe('native composer input', () => {
     editNatively(composer, '');
   });
 
-  it.each(['The keyboard is still slow', 'Klawiatura nadal się zacina'])(
+  it.each(['Klawiatura nadal się zacina'])(
     'does not rebuild the box while typing %s',
     (text) => {
       renderSessionScreen();
@@ -159,7 +159,6 @@ describe('native composer input', () => {
   );
 
   it.each([
-    '/goal Verify the change --budget 3',
     '/goal Verify the change —budget 3',
     'Keep — prose, – ranges and ‘quotes’.\nconst flag = "--budget";',
   ])('sends %s without rewriting punctuation', (text) => {

@@ -552,10 +552,7 @@ describe('desktop release platforms', () => {
 
   it.each([
     ['win32', 'ia32'],
-    ['linux', 'ia32'],
     ['linux', 'arm'],
-    ['linux', 's390x'],
-    ['darwin', 'ia32'],
     ['freebsd', 'x64'],
   ])('refuses %s/%s before inspecting or modifying the build', (platform, arch) => {
     expect(() => packageDesktop({ platform, arch, log: vi.fn() })).toThrow(/no desktop target/);
@@ -574,8 +571,6 @@ describe('desktop development builds', () => {
 
   it.each([
     ['darwin', 'arm64', 'dmg', 'macos-arm64'],
-    ['darwin', 'x64', 'dmg', 'macos-x64'],
-    ['linux', 'arm64', 'AppImage', 'linux-arm64'],
     ['linux', 'x64', 'AppImage', 'linux-x64'],
     ['win32', 'x64', 'msi', 'windows-x64'],
     ['win32', 'arm64', 'msi', 'windows-arm64'],

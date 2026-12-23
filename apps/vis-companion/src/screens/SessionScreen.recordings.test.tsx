@@ -19,7 +19,7 @@ describe('persisted recording transcriptions', () => {
       turn_id: 'recorded-turn',
       request: 'Summarize the meeting',
       status: 'completed',
-      iterations: [],
+      steps: [], revisions: [],
       attachments: [attachment],
     };
     const fetchTurnAttachments = vi
@@ -53,7 +53,7 @@ describe('persisted recording transcriptions', () => {
       turn_id: 'unavailable-turn',
       request: 'Listen',
       status: 'completed',
-      iterations: [],
+      steps: [], revisions: [],
       attachments: [
         {
           filename: 'memo.wav',
@@ -82,7 +82,7 @@ describe('persisted recording transcriptions', () => {
       size: 28_000_000,
       transcription_status: 'unavailable',
     };
-    const turn = { turn_id: 'memo-turn', request: 'Listen', status: 'completed', iterations: [], attachments: [attachment] };
+    const turn = { turn_id: 'memo-turn', request: 'Listen', status: 'completed', steps: [], revisions: [], attachments: [attachment] };
     const fetchTurnAttachments = vi
       .fn()
       .mockResolvedValueOnce([attachment])
@@ -108,7 +108,7 @@ describe('pending recording reads', () => {
     turn_id: 'recorded-turn',
     request: 'Summarize the meeting',
     status: 'completed',
-    iterations: [],
+    steps: [], revisions: [],
     attachments: [
       { id: 'r', filename: 'm.m4a', media_type: 'audio/mp4', base64: 'AAAA', transcription_status: 'pending' },
     ],
@@ -155,7 +155,7 @@ describe('pending recording reads', () => {
   it('uses the initial read for words stored at insert without waiting for an event', async () => {
     vi.useFakeTimers();
     const [attachment] = pendingTurn.attachments;
-    const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [attachment], iterations: [] };
+    const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [attachment], steps: [], revisions: [] };
     const fetchTurnAttachments = vi.fn().mockResolvedValue([
       { ...attachment, duration: 12, transcription_status: undefined, transcription: 'Words at insert.' },
     ]);
@@ -179,7 +179,7 @@ describe('pending recording reads', () => {
     const hub = subscriptionHub();
     const [attachment] = pendingTurn.attachments;
     const staged = { ...attachment, id: undefined };
-    const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [staged], iterations: [] };
+    const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [staged], steps: [], revisions: [] };
     const fetchTurnAttachments = vi.fn().mockResolvedValueOnce([staged]).mockResolvedValue([
       { ...attachment, transcription: 'Words stored at insert.', transcription_status: undefined },
     ]);
@@ -209,7 +209,7 @@ describe('pending recording reads', () => {
     vi.useFakeTimers();
     const hub = subscriptionHub();
     const [attachment] = pendingTurn.attachments;
-    const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [attachment], iterations: [] };
+    const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [attachment], steps: [], revisions: [] };
     const fetchTurnAttachments = vi.fn().mockResolvedValue([attachment]);
     renderSessionScreen({
       client: {
@@ -333,7 +333,7 @@ describe('pending recording reads', () => {
       turn_id: 'memo-turn',
       request: 'Listen',
       status: 'completed',
-      iterations: [],
+      steps: [], revisions: [],
       attachments: [{ id: 'r', filename: 'm.m4a', media_type: 'audio/mp4', transcription_status: 'unavailable' }],
     };
     const fetchTurnAttachments = vi.fn().mockResolvedValue(unmeasured.attachments);

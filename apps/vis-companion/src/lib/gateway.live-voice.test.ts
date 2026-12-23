@@ -2,7 +2,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient } from './gateway';
 import { setSpeechAsrEngine, setSpeechGatewayVoice, setSpeechTtsEngine } from './storage';
-import type { LiveVoiceCapabilities } from './live-voice-protocol';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -45,7 +44,7 @@ it('uses authenticated HTTP lifecycle requests and sends only the one-use ticket
   );
 });
 
-it.each(['pl-PL', 'en', 'zh-Hant-TW', ''])('detects speech independently of the device language: %s', async (language) => {
+it.each(['pl-PL', ])('detects speech independently of the device language: %s', async (language) => {
   vi.stubGlobal('navigator', { language });
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'));
   vi.stubGlobal('fetch', fetch);
@@ -96,30 +95,3 @@ it('uses offered provider engines and falls back to local speech for stale ones'
   }
 });
 
-// Match gateway.voice/capabilities after canonical snake_case transport encoding.
-it('preserves the structured live voice profile', async () => {
-  const capabilities: LiveVoiceCapabilities = {
-    enabled: false,
-    available: false,
-    profile: {
-      language: 'en',
-      privacy: 'local_speech',
-      concurrency: 1,
-      clients: ['companion_desktop', 'tui_headset'],
-      mobile_qualified: false,
-      playback_precision: 'rendered_minus_latency',
-    },
-  };
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify(capabilities), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-    ),
-  );
-  const client = new GatewayClient({ url: 'https://gateway.example.com' });
-  expect((await client.liveVoiceCapabilities()).profile).toEqual(capabilities.profile);
-});

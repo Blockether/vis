@@ -69,7 +69,9 @@ fn fixture() -> (Gateway, Rc<Host>, mpsc::Sender<()>) {
 
 fn request(path: &str) -> Request {
     let mut request = Request::new("GET", path);
-    request.headers.insert("x-vis-protocol", "25");
+    request
+        .headers
+        .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
     request
 }
 

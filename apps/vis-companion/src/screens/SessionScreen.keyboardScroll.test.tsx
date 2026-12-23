@@ -2,7 +2,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
 import { noteReaderGesture } from '../lib/reader-gesture';
 import { flushParked } from '../lib/parked';
 
@@ -35,18 +35,11 @@ const SHELL = 800;
 const KEYBOARD = 274;
 
 function transcript() {
-  return [1, 2, 3].map((position) => ({
+  return [1, 2, 3].map((position) => turnRow({
     turn_id: `t${position}`,
     request: `question ${position}`,
     status: 'completed',
-    iterations: [
-      {
-        position,
-        id: `i${position}`,
-        assistant_prose: `answer ${position}`,
-        forms: [],
-      },
-    ],
+    steps: [turnStep(`t${position}`, 1, { status: 'done', assistant_prose: `answer ${position}` })],
   }));
 }
 
@@ -251,7 +244,7 @@ describe("the keyboard against the reader's place", () => {
         transcript: async () => transcript(),
         cachedRunningTurn: () => ({
           seq: 1,
-          turn: { id: 'live', request: 'first', answer: '', iterations: [], startedAt: Date.now(), status: 'running' },
+          turn: { id: 'live', request: 'first', startedAt: Date.now(), status: 'running' },
         }),
         submitTurn: async () => ({ turn_id: 'next', status: 'queued' }),
       },

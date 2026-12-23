@@ -1,5 +1,5 @@
 {
-  "description": "One transcript model (docs/TRANSCRIPT.md). states[i] has the steps after log[i], as a read returns them. stored is the final read. restart is the index of the first event after a gateway restart: every client attaches there. A client that saw log[..i], missed the events up to j, attached and read the rest must hold stored. The same is true when any set of events between turn.started and the terminal event is lost.",
+  "description": "One transcript model (docs/TRANSCRIPT.md). states[i] has the steps after log[i], as a read returns them. stored is the final read. restart is the index of the first event after a gateway restart: every client attaches there. A client that saw log[..i], missed the events up to j, attached and read the rest must hold stored. The same is true when any set of events between turn.started and the terminal event is lost. A cancelled or interrupted block with neither started_at nor duration_ms never ran. The event at restart can be the end of the turn.",
   "cases": [
     {
       "name": "two steps with two blocks complete",
@@ -235,7 +235,7 @@
             "status": "running",
             "blocks": [],
             "run": {
-              "head": 2,
+              "head": 1,
               "kind": "steps"
             }
           },
@@ -557,7 +557,7 @@
             "status": "running",
             "blocks": [],
             "run": {
-              "head": 2,
+              "head": 1,
               "kind": "steps"
             }
           }
@@ -1325,7 +1325,7 @@
             "status": "running",
             "blocks": [],
             "run": {
-              "head": 2,
+              "head": 1,
               "kind": "steps"
             }
           },
@@ -1353,7 +1353,7 @@
             "code": "await tests()"
           },
           "run": {
-            "head": 2,
+            "head": 1,
             "kind": "steps"
           }
         },
@@ -1376,7 +1376,7 @@
             "duration_ms": 3
           },
           "run": {
-            "head": 2,
+            "head": 1,
             "kind": "steps"
           }
         },
@@ -1403,7 +1403,7 @@
               }
             ],
             "run": {
-              "head": 2,
+              "head": 1,
               "kind": "steps"
             }
           },
@@ -1624,7 +1624,7 @@
             "status": "running",
             "blocks": [],
             "run": {
-              "head": 2,
+              "head": 1,
               "kind": "steps"
             }
           }
@@ -1672,7 +1672,7 @@
               }
             ],
             "run": {
-              "head": 2,
+              "head": 1,
               "kind": "steps"
             }
           }
@@ -1722,7 +1722,7 @@
               }
             ],
             "run": {
-              "head": 2,
+              "head": 1,
               "kind": "steps"
             }
           }
@@ -1772,7 +1772,7 @@
               }
             ],
             "run": {
-              "head": 2,
+              "head": 1,
               "kind": "steps"
             }
           }
@@ -1822,7 +1822,7 @@
               }
             ],
             "run": {
-              "head": 2,
+              "head": 1,
               "kind": "steps"
             }
           }
@@ -1873,7 +1873,7 @@
             }
           ],
           "run": {
-            "head": 2,
+            "head": 1,
             "kind": "steps"
           }
         }
@@ -2598,7 +2598,7 @@
             "status": "done",
             "blocks": [],
             "run": {
-              "head": 1,
+              "head": 2,
               "kind": "steps"
             },
             "assistant_prose": "Done."
@@ -2747,7 +2747,7 @@
             "status": "done",
             "blocks": [],
             "run": {
-              "head": 1,
+              "head": 2,
               "kind": "steps"
             },
             "assistant_prose": "Done."
@@ -2772,7 +2772,7 @@
             "status": "done",
             "blocks": [],
             "run": {
-              "head": 1,
+              "head": 2,
               "kind": "steps"
             },
             "assistant_prose": "Done."
@@ -2798,10 +2798,780 @@
           "status": "done",
           "blocks": [],
           "run": {
-            "head": 1,
+            "head": 2,
             "kind": "steps"
           },
           "assistant_prose": "Done."
+        }
+      ]
+    },
+    {
+      "name": "cancel keeps the calls that never ran",
+      "log": [
+        {
+          "schema": 1,
+          "seq": 1,
+          "ts": 1765000000001,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "turn.started",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "request": "Run the tests.",
+          "position": 1,
+          "created_at": 1765000000000,
+          "started_at": 1765000000001
+        },
+        {
+          "schema": 1,
+          "seq": 2,
+          "ts": 1765000000002,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "step.updated",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "step": {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 1,
+            "status": "running",
+            "blocks": [],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        },
+        {
+          "schema": 1,
+          "seq": 3,
+          "ts": 1765000000003,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "block.updated",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "step_id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+          "base_revision": 1,
+          "revision": 2,
+          "block": {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+            "index": 0,
+            "status": "running",
+            "code": "await tests()",
+            "started_at": 1765000000100
+          },
+          "run": {
+            "head": 1,
+            "kind": "steps"
+          }
+        },
+        {
+          "schema": 1,
+          "seq": 4,
+          "ts": 1765000000004,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "step.updated",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "step": {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 3,
+            "status": "cancelled",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "cancelled",
+                "code": "await tests()",
+                "started_at": 1765000000100,
+                "duration_ms": 9
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+                "index": 1,
+                "status": "cancelled",
+                "code": "ls()",
+                "tool_call_id": "call-1"
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+                "index": 2,
+                "status": "cancelled",
+                "code": "cat('a.txt')",
+                "tool_call_id": "call-2"
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            },
+            "duration_ms": 40
+          }
+        },
+        {
+          "schema": 1,
+          "seq": 5,
+          "ts": 1765000000005,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "turn.cancelled",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "status": "cancelled",
+          "position": 1,
+          "steps": [
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+              "position": 1,
+              "revision": 3,
+              "status": "cancelled"
+            }
+          ]
+        }
+      ],
+      "states": [
+        [],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 1,
+            "status": "running",
+            "blocks": [],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        ],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 2,
+            "status": "running",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "running",
+                "code": "await tests()",
+                "started_at": 1765000000100
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        ],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 3,
+            "status": "cancelled",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "cancelled",
+                "code": "await tests()",
+                "started_at": 1765000000100,
+                "duration_ms": 9
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+                "index": 1,
+                "status": "cancelled",
+                "code": "ls()",
+                "tool_call_id": "call-1"
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+                "index": 2,
+                "status": "cancelled",
+                "code": "cat('a.txt')",
+                "tool_call_id": "call-2"
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            },
+            "duration_ms": 40
+          }
+        ],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 3,
+            "status": "cancelled",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "cancelled",
+                "code": "await tests()",
+                "started_at": 1765000000100,
+                "duration_ms": 9
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+                "index": 1,
+                "status": "cancelled",
+                "code": "ls()",
+                "tool_call_id": "call-1"
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+                "index": 2,
+                "status": "cancelled",
+                "code": "cat('a.txt')",
+                "tool_call_id": "call-2"
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            },
+            "duration_ms": 40
+          }
+        ]
+      ],
+      "stored": [
+        {
+          "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+          "position": 1,
+          "revision": 3,
+          "status": "cancelled",
+          "blocks": [
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+              "index": 0,
+              "status": "cancelled",
+              "code": "await tests()",
+              "started_at": 1765000000100,
+              "duration_ms": 9
+            },
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+              "index": 1,
+              "status": "cancelled",
+              "code": "ls()",
+              "tool_call_id": "call-1"
+            },
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+              "index": 2,
+              "status": "cancelled",
+              "code": "cat('a.txt')",
+              "tool_call_id": "call-2"
+            }
+          ],
+          "run": {
+            "head": 1,
+            "kind": "steps"
+          },
+          "duration_ms": 40
+        }
+      ]
+    },
+    {
+      "name": "a fatal result keeps the calls that never ran",
+      "log": [
+        {
+          "schema": 1,
+          "seq": 1,
+          "ts": 1765000000001,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "turn.started",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "request": "Run the tests.",
+          "position": 1,
+          "created_at": 1765000000000,
+          "started_at": 1765000000001
+        },
+        {
+          "schema": 1,
+          "seq": 2,
+          "ts": 1765000000002,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "step.updated",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "step": {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 1,
+            "status": "running",
+            "blocks": [],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        },
+        {
+          "schema": 1,
+          "seq": 3,
+          "ts": 1765000000003,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "block.updated",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "step_id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+          "base_revision": 1,
+          "revision": 2,
+          "block": {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+            "index": 0,
+            "status": "running",
+            "code": "await tests()",
+            "started_at": 1765000000100
+          },
+          "run": {
+            "head": 1,
+            "kind": "steps"
+          }
+        },
+        {
+          "schema": 1,
+          "seq": 4,
+          "ts": 1765000000004,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "block.updated",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "step_id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+          "base_revision": 2,
+          "revision": 3,
+          "block": {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+            "index": 0,
+            "status": "failed",
+            "code": "await tests()",
+            "started_at": 1765000000100,
+            "duration_ms": 9,
+            "error": "The runtime stopped."
+          },
+          "run": {
+            "head": 1,
+            "kind": "steps"
+          }
+        },
+        {
+          "schema": 1,
+          "seq": 5,
+          "ts": 1765000000005,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "step.updated",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "step": {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 4,
+            "status": "done",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "failed",
+                "code": "await tests()",
+                "started_at": 1765000000100,
+                "duration_ms": 9,
+                "error": "The runtime stopped."
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+                "index": 1,
+                "status": "cancelled",
+                "code": "ls()",
+                "tool_call_id": "call-1"
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+                "index": 2,
+                "status": "cancelled",
+                "code": "cat('a.txt')",
+                "tool_call_id": "call-2"
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            },
+            "duration_ms": 40
+          }
+        },
+        {
+          "schema": 1,
+          "seq": 6,
+          "ts": 1765000000006,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "turn.failed",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "status": "failed",
+          "position": 1,
+          "error": "The runtime stopped.",
+          "steps": [
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+              "position": 1,
+              "revision": 4,
+              "status": "done"
+            }
+          ]
+        }
+      ],
+      "states": [
+        [],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 1,
+            "status": "running",
+            "blocks": [],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        ],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 2,
+            "status": "running",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "running",
+                "code": "await tests()",
+                "started_at": 1765000000100
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        ],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 3,
+            "status": "running",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "failed",
+                "code": "await tests()",
+                "started_at": 1765000000100,
+                "duration_ms": 9,
+                "error": "The runtime stopped."
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        ],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 4,
+            "status": "done",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "failed",
+                "code": "await tests()",
+                "started_at": 1765000000100,
+                "duration_ms": 9,
+                "error": "The runtime stopped."
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+                "index": 1,
+                "status": "cancelled",
+                "code": "ls()",
+                "tool_call_id": "call-1"
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+                "index": 2,
+                "status": "cancelled",
+                "code": "cat('a.txt')",
+                "tool_call_id": "call-2"
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            },
+            "duration_ms": 40
+          }
+        ],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 4,
+            "status": "done",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "failed",
+                "code": "await tests()",
+                "started_at": 1765000000100,
+                "duration_ms": 9,
+                "error": "The runtime stopped."
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+                "index": 1,
+                "status": "cancelled",
+                "code": "ls()",
+                "tool_call_id": "call-1"
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+                "index": 2,
+                "status": "cancelled",
+                "code": "cat('a.txt')",
+                "tool_call_id": "call-2"
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            },
+            "duration_ms": 40
+          }
+        ]
+      ],
+      "stored": [
+        {
+          "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+          "position": 1,
+          "revision": 4,
+          "status": "done",
+          "blocks": [
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+              "index": 0,
+              "status": "failed",
+              "code": "await tests()",
+              "started_at": 1765000000100,
+              "duration_ms": 9,
+              "error": "The runtime stopped."
+            },
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+              "index": 1,
+              "status": "cancelled",
+              "code": "ls()",
+              "tool_call_id": "call-1"
+            },
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+              "index": 2,
+              "status": "cancelled",
+              "code": "cat('a.txt')",
+              "tool_call_id": "call-2"
+            }
+          ],
+          "run": {
+            "head": 1,
+            "kind": "steps"
+          },
+          "duration_ms": 40
+        }
+      ]
+    },
+    {
+      "name": "a gateway stop ends the turn",
+      "restart": 3,
+      "log": [
+        {
+          "schema": 1,
+          "seq": 1,
+          "ts": 1765000000001,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "turn.started",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "request": "Run the tests.",
+          "position": 1,
+          "created_at": 1765000000000,
+          "started_at": 1765000000001
+        },
+        {
+          "schema": 1,
+          "seq": 2,
+          "ts": 1765000000002,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "step.updated",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "step": {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 1,
+            "status": "running",
+            "blocks": [],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        },
+        {
+          "schema": 1,
+          "seq": 3,
+          "ts": 1765000000003,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "block.updated",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "step_id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+          "base_revision": 1,
+          "revision": 2,
+          "block": {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+            "index": 0,
+            "status": "running",
+            "code": "await tests()",
+            "started_at": 1765000000100
+          },
+          "run": {
+            "head": 1,
+            "kind": "steps"
+          }
+        },
+        {
+          "schema": 1,
+          "seq": 4,
+          "ts": 1765000000004,
+          "session_id": "5adc5b34-3731-47af-8284-f8e1de11c426",
+          "type": "turn.interrupted",
+          "turn_id": "ea83d1a8-3014-4957-aad7-835a74b48170",
+          "status": "interrupted",
+          "error": "The gateway stopped before the turn ended.",
+          "steps": [
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+              "position": 1,
+              "revision": 3,
+              "status": "interrupted"
+            }
+          ]
+        }
+      ],
+      "states": [
+        [],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 1,
+            "status": "running",
+            "blocks": [],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        ],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 2,
+            "status": "running",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "running",
+                "code": "await tests()",
+                "started_at": 1765000000100
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        ],
+        [
+          {
+            "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+            "position": 1,
+            "revision": 3,
+            "status": "interrupted",
+            "blocks": [
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+                "index": 0,
+                "status": "interrupted",
+                "code": "await tests()",
+                "started_at": 1765000000100
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+                "index": 1,
+                "status": "interrupted",
+                "code": "ls()",
+                "tool_call_id": "call-1"
+              },
+              {
+                "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+                "index": 2,
+                "status": "interrupted",
+                "code": "cat('a.txt')",
+                "tool_call_id": "call-2"
+              }
+            ],
+            "run": {
+              "head": 1,
+              "kind": "steps"
+            }
+          }
+        ]
+      ],
+      "stored": [
+        {
+          "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1",
+          "position": 1,
+          "revision": 3,
+          "status": "interrupted",
+          "blocks": [
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:0",
+              "index": 0,
+              "status": "interrupted",
+              "code": "await tests()",
+              "started_at": 1765000000100
+            },
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:1",
+              "index": 1,
+              "status": "interrupted",
+              "code": "ls()",
+              "tool_call_id": "call-1"
+            },
+            {
+              "id": "ea83d1a8-3014-4957-aad7-835a74b48170:1:2",
+              "index": 2,
+              "status": "interrupted",
+              "code": "cat('a.txt')",
+              "tool_call_id": "call-2"
+            }
+          ],
+          "run": {
+            "head": 1,
+            "kind": "steps"
+          }
         }
       ]
     }

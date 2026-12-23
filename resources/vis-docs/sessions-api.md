@@ -74,7 +74,7 @@ The shared `voice.json` defines binary frames, controls, epochs, and playback po
 | `visual` | Markdown for the screen only, including diagrams and code. |
 | `silence` | Silence with reason `user_requested`. |
 
-Complete records arrive in `content.block.started` then `content.block.completed`. Durable iterations carry `presentation_content`, an empty array without valid records. Stable block IDs prevent duplicate display and speech when the final reply repeats a record.
+Complete records arrive in the `presentation_content` of a step, in `step.updated` and in stored steps. Stable block IDs prevent duplicate display and speech when the final reply repeats a record.
 
 | Event or state | Meaning |
 |---|---|
@@ -288,7 +288,7 @@ Send a prompt or slash command such as `/rename Release notes`. Pass `provider` 
 | `turn.wait()` | Polls until `completed`, `failed`, `cancelled`, `suspended`, or `error`. Check `status` before reading `content`. Turn failure is reported in `status` only. |
 | `wait()` timeout | Raises `VisTimeout`. The turn keeps running. Wait again or call `turn.cancel()`. |
 
-Over HTTP, read `GET /v1/sessions/:sid/turns/:tid?wait_ms=30000&include=trace` to wait for the turn and get its trace. `wait_ms` accepts `0` through `30000`. At the limit, the gateway returns the current turn even if it is still running. Omit `include=trace` if you only need the turn. Use the `seq` from `POST /v1/sessions/:sid/turns` as the starting cursor when you replay its session events.
+Over HTTP, read `GET /v1/sessions/:sid/turns/:tid?wait_ms=30000` to wait for the turn. `wait_ms` accepts `0` through `30000`. At the limit, the gateway returns the current turn even if it is still running. [Read its steps](#follow-the-steps-of-a-turn) to see the work. Use the `seq` from `POST /v1/sessions/:sid/turns` as the starting cursor when you replay its session events.
 
 ### Run a task and read a typed answer
 
@@ -356,7 +356,7 @@ from contextlib import closing
 
 
 def watch_turn(session, turn):
-    terminal = {"turn.completed", "turn.failed", "turn.cancelled", "turn.suspended"}
+    terminal = {"turn.completed", "turn.failed", "turn.cancelled", "turn.interrupted"}
     with closing(session.events(cursor=turn.cursor, idle_timeout=30)) as events:
         for event in events:
             print(event.type)
@@ -385,7 +385,7 @@ On a gap, read the stored state you need. For one turn, use `seq` from `POST /v1
 # follow_async.py
 from contextlib import aclosing
 
-TERMINAL = {"turn.completed", "turn.failed", "turn.cancelled", "turn.suspended"}
+TERMINAL = {"turn.completed", "turn.failed", "turn.cancelled", "turn.interrupted"}
 
 
 async def follow(session, turn, seconds=60):
@@ -471,9 +471,43 @@ A stop adds `cancel_reason` in `task.updated` while `running`. Read final state 
 
 To poll, use `GET /v1/sessions/:sid/events-since?tasks=true&cursor=-1` for `tasks` and `tasks_seq`. Use the response `cursor` for Task ends. Omit `tasks=true` to read all stored event types with a nonnegative cursor.
 
+## Follow the steps of a turn
+
+A turn is a list of steps. A step has the model's text and its tool calls, the blocks. Live events, attach and reads use the same shape, `types.Step`. `TurnTranscript` holds the steps of one turn and tells you what to read:
+
+```python
+from blockether.vis.transcript import TurnTranscript
+
+held = TurnTranscript(turn.id)
+for event in session.events(cursor=turn.cursor):
+    if stale := held.apply(event):
+        positions = ",".join(map(str, stale))
+        held.read(client.routes.get_session_turn_steps(
+            session.id, turn.id, query={"positions": positions}))
+    if event.turn_id == turn.id and event.type.startswith("turn."):
+        if event.type != "turn.progress" and event.type != "turn.started":
+            break
+print(held.steps)
+```
+
+A step ID is `<turn id>:<position>` and a block ID is `<step id>:<index>`. The `status` is `running`, `done`, `failed`, `cancelled` or `interrupted`. Only `running` is open. `interrupted` means that the gateway stopped before the work ended. The gateway sets the status. Do not infer it. `revision` rises with each change of the step.
+
+A `cancelled` or `interrupted` block with neither `started_at` nor `duration_ms` never ran. Show it as not run, without a timer. `turn.cancelled` means that a person stopped the turn, or a leader stopped its subagent. `turn.interrupted` means that the gateway stopped before the turn ended.
+
+| Event | Content | Client |
+|---|---|---|
+| `step.updated` | The whole step, and `previous`: the revision of the step before it | Replace the held step when the new revision is higher |
+| `block.updated` | One whole block | Apply when `base_revision` is the held revision |
+| `step.text` | Text of `thinking` or `assistant_prose` from `offset`, in UTF-16 units, to its end | Apply when `base_revision` is the held revision |
+| `turn.completed`, `turn.failed`, `turn.cancelled`, `turn.interrupted` | `steps`: the revision of every step | Read each step that differs |
+
+Skip a `block.updated` or `step.text` whose `revision` is not higher than the held one. In every other case of a different revision or status, read the step. In a live `block.updated`, `block.activity.rows` can have only the changed rows. Then `row_ids` lists every row ID in order. Take the other rows from the held block. `turn.progress` says what the turn does now, such as a provider retry. It never changes a step.
+
+`GET /v1/sessions/:sid/turns/:tid/steps` returns the steps of a live or stored turn. `positions`, such as `1,2`, selects steps. `revisions` always lists every step. An unknown turn returns 404. A read replaces the held step unless a newer event arrived first.
+
 ## Attach to live sessions
 
-Companion uses one SSE stream per client. Open `GET /v1/attach` and wait for `stream.ready` with `stream_id`, `epoch`, `server_time_ms`, and `max_sessions`. A stream allows 32 sessions and requires gateway protocol 25. Incompatible clients get `426`.
+Companion uses one SSE stream per client. Open `GET /v1/attach` and wait for `stream.ready` with `stream_id`, `epoch`, `server_time_ms`, and `max_sessions`. A stream allows 32 sessions and requires gateway protocol 26. Incompatible clients get `426`.
 
 | Query field | Value |
 |---|---|
@@ -502,14 +536,13 @@ Use an `attach_id` above every ID used on the stream. Reusing the current ID for
 
 ### Apply the snapshot and live events
 
-Apply `session.attached` at `seq` before later events. `turn` is `null` when idle. Apply `turn.frames` for the open iteration without sounds, notifications, or navigation. Keep saved iterations and fetch missing past ones after first render with `GET /v1/sessions/:sid/turns/:tid?include=trace`. Read `trace` in the reply. Pass `before` with `trace_revision` to get an earlier part. An unknown turn returns 404.
+Apply `session.attached` at `seq` before later events. `turn` is `null` when no turn runs. Otherwise it has `start`, the start of the turn, `steps`, the revision of every step, and `open_step`. Apply it without sounds, notifications, or navigation. Drop held steps that are not in `steps`, even when the held revision is higher, and [read each step](#follow-the-steps-of-a-turn) that differs. Read `open_step` too when it is absent and a step runs. With `is_start_truncated: true` the gateway cut text from `start`: keep the full request that you hold, or read the turn. If you held a running turn and `turn` is `null` or another turn, read your own turn once. `TurnTranscript.attach` returns `None` then.
 
 | Signal | Action |
 |---|---|
-| `turn.is_truncated` true | The snapshot omits data. A large turn start can omit request text. Read the stored turn for the full request. Long text keeps its newest part until `iteration.completed` gives the full text. |
-| `reset:false` | Matching `epoch`, `after` in range, readable missed events within 512 events and 2 MiB, and an encoded snapshot within 1 MiB. Apply ordered `missed` events as live events before the open iteration. `missed` skips turn stream frames such as content deltas. |
+| `reset:false` | Matching `epoch`, `after` in range, readable missed events within 512 events and 2 MiB, and an encoded snapshot within 1 MiB. Apply ordered `missed` events as live events before `turn`. `missed` skips the step, block, text and progress events of turns. `turn` covers them. |
 | `reset:true` | No `missed`. Clear live state and apply the snapshot. Read session metadata, queue, transcript tail, views and forms with `GET /v1/sessions/:sid?include=queued,transcript,live_views,input_views`. Read the open app separately. Merge by revision. |
-| `event.elided` with `frame_size` | Fetch the affected record, such as a stored turn or view. |
+| `event.elided` with `frame_size` | Fetch the affected record. With `turn_id` and `step_id`, read that step. |
 | `session.detail` | Goal, Tasks, and team. It arrives separately, possibly after live events. Preserve newer updates with `tasks_seq` and team clocks. |
 
 The session read also accepts `model`, `slashes` and `keybindings`. The model section is `model_settings` in the reply. The gateway returns 404 if the session does not exist. A reply with included sections gives `attach.epoch` and `attach.cursor`. The read captures the cursor before fetching sections. A creation reply starts replay at cursor `0`. Replay after that cursor only in the same epoch. Events after the cursor can overlap the sections you just read.

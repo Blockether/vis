@@ -106,6 +106,33 @@ fn restore_turn<E: From<Invalid>>(
             );
             emit("session_turn_iteration", row, None)?;
         }
+        let steps = value(&turn, "steps");
+        for source in if steps.is_null() { &[] } else { vector(steps)? } {
+            let source = fields(source)?;
+            let mut step = value(&source, "step").clone();
+            let position = step["position"].as_i64().ok_or(INVALID)?;
+            if !step.is_object() {
+                return Err(INVALID.into());
+            }
+            if step["status"] == "running" {
+                crate::steps::closed(&mut step, "interrupted");
+            }
+            crate::steps::rename(&mut step, &turn_id);
+            let call = text(&source, "iteration_id")
+                .map(|old| iteration_ids.get(old).map(|new| s(new)).ok_or(INVALID))
+                .transpose()?
+                .unwrap_or(S::Null);
+            let row = Fields::from([
+                ("session_turn_state_id".to_owned(), s(&state_id)),
+                ("position".to_owned(), json!(position)),
+                ("revision".to_owned(), step["revision"].clone()),
+                ("status".to_owned(), step["status"].clone()),
+                ("view".to_owned(), s(&step.to_string())),
+                ("iteration_id".to_owned(), call),
+                ("updated_at".to_owned(), json!(0)),
+            ]);
+            emit("session_turn_step", row, None)?;
+        }
     }
     for old in vector(value(&turn, "attachments"))? {
         let mut row = fields(old)?;

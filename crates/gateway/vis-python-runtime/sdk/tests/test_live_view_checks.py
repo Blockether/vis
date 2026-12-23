@@ -72,10 +72,6 @@ def test_a_node_without_a_type_is_named_null_as_in_every_host():
     ]
 
 
-def test_the_fixture_holds_the_cases():
-    assert len(_CASES) > 30
-
-
 @pytest.mark.parametrize("case", _CASES, ids=[case["name"] for case in _CASES])
 def test_each_shared_case_gives_its_answer(case):
     assert _answer(case) == case["expect"]

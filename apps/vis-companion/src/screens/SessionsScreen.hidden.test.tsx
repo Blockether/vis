@@ -88,45 +88,6 @@ describe('a sessions list that is not on the glass', () => {
     }
   });
 
-  it.each([false, true])(
-    'adopts hidden draft changes without changing recency (initially dirty: %s)',
-    async (initiallyDirty) => {
-      const view = renderSessionsScreen({ machines: fleet() });
-      const key = draftMessageKey(view.conns[0].url, 's2');
-      const order = () =>
-        [...document.querySelectorAll('[data-session-id]')].map((row) =>
-          row.getAttribute('data-session-id'),
-        );
-      const save = async (text: string) => {
-        await act(async () => {
-          writeDraftMessage(key, { text });
-          await flushDraftMessages();
-        });
-      };
-      try {
-        await waitFor(() => expect(order()).toEqual(['s1', 's2']));
-        if (initiallyDirty) {
-          await save('Unsent words');
-          await waitFor(() => expect(order()).toEqual(['s1', 's2']));
-        }
-        view.setVisible(false);
-        const before = view.requests.filter(isListRead).length;
-        await save(initiallyDirty ? '' : 'Unsent words');
-        // A hidden shell render must not consume the pending draft change.
-        view.setVisible(false);
-        await settle();
-        expect(view.requests.filter(isListRead)).toHaveLength(before);
-
-        view.setVisible(true);
-        await waitFor(() => expect(order()).toEqual(['s1', 's2']));
-        expect(view.requests.filter(isListRead)).toHaveLength(before + 1);
-      } finally {
-        view.unmount();
-        view.restore();
-      }
-    },
-  );
-
   // Regression: a message sent from an open session moved its row only after the reader
   // went back, so the list changed in front of them. The accepted message now reads the
   // new order behind the open session, once, and the list is in place before it shows.

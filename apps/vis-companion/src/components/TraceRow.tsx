@@ -27,7 +27,7 @@ export function TraceRow({ trailingChevron = false, agentId, open, toggle, previ
         {preview && <ChevronIcon open={open} className={`size-3 text-dialog-hint group-hover:text-accent-ink ${trailingChevron ? '' : 'absolute left-0'}`} />}
       </Button>
       {onJump && (
-        <span className="col-start-3 row-start-1 inline-flex items-center gap-(--layout-sm) self-center">
+        <span className="col-start-3 row-start-1 inline-flex items-center gap-(--layout-sm) self-center justify-self-end">
           <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
           <Button variant="ghost" size="icon" aria-label={action} title={action}
             className="text-dialog-hint" onClick={onJump}>

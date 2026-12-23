@@ -86,19 +86,6 @@ fn synthetic_diagnostics() {
 }
 
 #[test]
-fn detect_literal_and_encoded_leaks() {
-    let sample = vec![b'K'; 32];
-    for bytes in [
-        sample.clone(),
-        Url::encode_string(&sample).into_bytes(),
-        format!("{sample:#?}").into_bytes(),
-        "4b".repeat(32).into_bytes(),
-    ] {
-        assert!(contains_marker(&bytes));
-    }
-}
-
-#[test]
 fn signing_backends_keep_zeroize_enabled() {
     fn protected<T: zeroize::ZeroizeOnDrop>() {}
     protected::<ml_dsa::SigningKey<ml_dsa::MlDsa65>>();

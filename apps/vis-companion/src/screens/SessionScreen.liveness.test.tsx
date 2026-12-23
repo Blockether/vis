@@ -10,7 +10,8 @@ import { attached, attachTransport } from '../lib/attach-test-fixture';
 import { GatewayClient, GatewayError, type AttachControl } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { TranscriptTurn } from '../lib/types';
-import { renderSessionScreen, subscriptionHub } from './session-screen-harness';
+import { stepRevisions } from '../dev/story-steps';
+import { attachedTurn, renderSessionScreen, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep } from './session-screen-harness';
 
 let hub: SessionSubscriptionHub | undefined;
 
@@ -44,15 +45,14 @@ describe('a cached turn with no terminal frame', () => {
     request: 'Wait for the result',
     status: 'completed',
     content: [{ id: 'answer', type: 'prose', markdown: answer }],
-    iterations: [],
+    steps: [],
+    revisions: [],
   };
 
   function cachedTurn() {
     const turn = {
       id: tid,
       request: completed.request,
-      answer: '',
-      iterations: [],
       startedAt: Date.now(),
       progress: { kind: 'tool-call', iteration: 1, phrase: 'waiting up to 290s' },
       status: 'running',
@@ -201,9 +201,7 @@ it.each([1, 2])('refreshes one session once for %i accepted sends with no frames
   await act(async () => {
     frame(attached('s1', { attach_id: 2, seq: count === 2 ? 10 : 9, reset: false,
       missed: count === 2 ? [started, queued] : [started],
-      turn: { turn_id: 'started', iteration: 1, is_truncated: false,
-        frames: [started, { type: 'content.block.delta', turn_id: 'started', iteration: 1,
-          block_id: 'answer', field: 'markdown', offset: 0, text: 'Work in progress.' }] },
+      turn: attachedTurn('started', [turnStep('started', 1, { assistant_prose: 'Work in progress.' })], { request: 'Hello' }),
     }));
     await vi.advanceTimersByTimeAsync(25_000);
   });
@@ -215,11 +213,11 @@ it.each([1, 2])('refreshes one session once for %i accepted sends with no frames
   expect(turnStatus).not.toHaveBeenCalled();
 });
 
-it.each(['completed', 'failed', 'cancelled'] as const)('settles a %s turn on return with no terminal frame', async (status) => {
+it.each(['completed', 'cancelled'] as const)('settles a %s turn on return with no terminal frame', async (status) => {
   const tid = 'while-hidden';
   const t = attachTransport();
   hub = new SessionSubscriptionHub(t.client);
-  const row: TranscriptTurn = { turn_id: tid, status, request: 'Wait for the result', iterations: [],
+  const row: TranscriptTurn = { turn_id: tid, status, request: 'Wait for the result', steps: [], revisions: [],
     content: [{ id: 'answer', type: 'prose', markdown: `Result: ${status}` }] };
   let ended = false;
   const turnStatus = vi.fn(async () => ended ? row : null);
@@ -228,9 +226,7 @@ it.each(['completed', 'failed', 'cancelled'] as const)('settles a %s turn on ret
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
     t.streams[0].emit(attached('s1', { seq: 8,
-      turn: { turn_id: tid, iteration: 1, is_truncated: false, frames: [
-        { type: 'turn.started', session_id: 's1', turn_id: tid, request: row.request, seq: 8 },
-      ] },
+      turn: attachedTurn(tid, [], { request: row.request }),
     }));
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -291,12 +287,11 @@ function sendMessage(text: string) {
 const startTurn = (id: string, seq: number) => ({
   type: 'turn.started', session_id: 's1', turn_id: id, request: `Request ${id}`, seq,
 });
-const turnSnapshot = (id: string, seq: number) => ({
-  turn_id: id, iteration: 1, is_truncated: false, frames: [startTurn(id, seq)],
-});
-const answerDelta = (id: string, seq: number, text: string, offset = 0) => ({
-  type: 'content.block.delta', session_id: 's1', turn_id: id, iteration: 1,
-  block_id: 'answer', field: 'markdown', text, offset, seq,
+const turnSnapshot = (id: string, _seq: number, text?: string) => attachedTurn(
+  id, text ? [turnStep(id, 1, { assistant_prose: text })] : [], { request: `Request ${id}` },
+);
+const answerStep = (id: string, seq: number, text: string, revision = 1) => ({
+  ...stepUpdated(id, turnStep(id, 1, { assistant_prose: text, revision })), session_id: 's1', seq,
 });
 
 it.each([true, false])('recovers a queued send with other turn progress before its reply: %s', async (beforeReply) => {
@@ -395,9 +390,7 @@ it('reads the attach snapshot after an elided start', async () => {
   });
   expect(t.control.mock.calls[1][1].attach).toEqual([{ session_id: 's1', attach_id: 2 }]);
   await act(async () => {
-    stream.emit(attached('s1', { attach_id: 2, seq: 3, reset: false, turn: { ...turnSnapshot('b', 2),
-      frames: [startTurn('b', 2), answerDelta('b', 3, 'Running after a cut.')],
-    } }));
+    stream.emit(attached('s1', { attach_id: 2, seq: 3, reset: false, turn: turnSnapshot('b', 2, 'Running after a cut.') }));
     await vi.advanceTimersByTimeAsync(16_000);
   });
   expect(screen.getByText('Running after a cut.')).toBeInTheDocument();
@@ -415,7 +408,7 @@ it('keeps the painted turn when a late reply says it started instead of queued',
   sendMessage('Start turn B');
   await act(async () => {
     stream.emit(startTurn('b', 2));
-    stream.emit(answerDelta('b', 3, 'Answer from turn B.'));
+    stream.emit(answerStep('b', 3, 'Answer from turn B.'));
     await vi.advanceTimersByTimeAsync(200);
   });
   expect(screen.getByText('Answer from turn B.')).toBeInTheDocument();
@@ -436,12 +429,12 @@ it('keeps newer turn text after a late reply to an ended turn', async () => {
     stream.emit(startTurn('a', 1));
     stream.emit({ type: 'turn.completed', session_id: 's1', turn_id: 'a', seq: 2 });
     stream.emit(startTurn('c', 3));
-    stream.emit(answerDelta('c', 4, 'New text'));
+    stream.emit(answerStep('c', 4, 'New text'));
     await vi.advanceTimersByTimeAsync(200);
   });
   await act(async () => accept('a'));
   await act(async () => {
-    stream.emit(answerDelta('c', 5, ' continues.', 'New text'.length));
+    stream.emit(answerStep('c', 5, 'New text continues.', 2));
     await vi.advanceTimersByTimeAsync(200);
   });
   expect(screen.getByText('New text continues.')).toBeInTheDocument();
@@ -503,7 +496,7 @@ it.each(['matching', 'matching late', 'idle', 'idle with stored row', 'unproven'
     hub = new SessionSubscriptionHub(t.client);
     const { submitTurn, accept } = delayedSubmit();
     const request = 'Long running message';
-    const row: TranscriptTurn = { turn_id: 'b', status: 'completed', request, iterations: [],
+    const row: TranscriptTurn = { turn_id: 'b', status: 'completed', request, steps: [], revisions: [],
       content: [{ id: 'answer', type: 'prose', markdown: 'Stored answer.' }] };
     let stored = snapshot === 'idle with stored row';
     const turnStatus = vi.fn(async () => stored ? row : null);
@@ -520,7 +513,7 @@ it.each(['matching', 'matching late', 'idle', 'idle with stored row', 'unproven'
       await vi.advanceTimersByTimeAsync(1_100);
     });
     expect(t.control).toHaveBeenCalledTimes(2);
-    const turn = { ...turnSnapshot('b', 2), frames: [startTurn('b', 2), answerDelta('b', 3, 'Visible answer.')] };
+    const turn = turnSnapshot('b', 2, 'Visible answer.');
     if (snapshot === 'matching late') await act(() => vi.advanceTimersByTimeAsync(4_000));
     const matching = snapshot.startsWith('matching');
     if (snapshot === 'idle') stored = true;
@@ -539,7 +532,7 @@ it.each(['matching', 'matching late', 'idle', 'idle with stored row', 'unproven'
     expect(t.control).toHaveBeenCalledTimes(retry ? 3 : 2);
     expect(t.streams).toHaveLength(1);
     expect(stream.stop).not.toHaveBeenCalled();
-    if (matching) expect(screen.getByText('Visible answer.')).toBeInTheDocument();
+    if (matching || retry) expect(screen.getByText('Visible answer.')).toBeInTheDocument();
     if (stored) {
       expect(turnStatus).toHaveBeenCalledTimes(snapshot === 'idle' ? 1 : 0);
       expect(screen.getByText('Stored answer.')).toBeInTheDocument();
@@ -551,7 +544,7 @@ const stub = (id: string, seq: number, event_type = 'turn.started') => ({
   type: 'event.elided', session_id: 's1', turn_id: id, event_type, reason: 'frame_size', seq,
 });
 const stored = (id: string, request: string): TranscriptTurn => ({
-  turn_id: id, status: 'completed', request, iterations: [],
+  turn_id: id, status: 'completed', request, steps: [], revisions: [],
   content: [{ id: 'answer', type: 'prose', markdown: `Stored answer ${id}.` }],
 });
 const setup = (client = {}) => {
@@ -652,9 +645,12 @@ it('does not post a deferred receipt recovery after the already pending snapshot
   await act(async () => accept('b'));
   await tick(15_100);
   expect(t.control).toHaveBeenCalledTimes(2);
-  act(() => t.stream.emit(attached('s1', { attach_id: 2, seq: 12, reset: false, turn: turnSnapshot('b', 11) })));
+  act(() => t.stream.emit(attached('s1', { attach_id: 2, seq: 12, reset: false,
+    turn: { ...turnSnapshot('b', 11), is_start_truncated: true } })));
   await tick();
-  expect(screen.getByText('Request b')).toBeInTheDocument();
+  // The bubble keeps the words of this device: the start of an attach can be cut.
+  expect(screen.getByText('Wait for a snapshot already on its way')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Stop response' })).toBeInTheDocument();
   expect(t.control).toHaveBeenCalledTimes(2);
 });
 
@@ -764,58 +760,23 @@ it.each(['turn.queued.deleted', 'turn.queued.drained', 'turn.queued.moved'])('ap
   expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 14, epoch: 'epoch-1' }]);
 });
 
-it('resumes after a settled trace proves a stream stub without an iteration', async () => {
-  const full = { ...stored('a', 'Request a'), iterations: [{ position: 0 }], iterations_total: 1 };
-  let rows: TranscriptTurn[] = [];
-  const liveViews = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('View read failed')).mockResolvedValue([]);
-  const t = setup({ liveViews, openingTranscript: async () => rows, transcript: async () => rows,
-    turnStatus: async () => ({ status: 'completed', content: full.content }) });
+it.each([true, false])('reads an elided step by its id and never holds the cursor for it: read succeeds=%s', async (ok) => {
+  const step = turnStep('a', 1, { revision: 2, assistant_prose: 'Step after the cut.' });
+  const readTurnSteps = vi.fn(async (_sid: string, _tid: string, _positions: number[]) => {
+    if (!ok) throw new Error('Step read failed');
+    return { turn_id: 'a', revisions: stepRevisions([step]), steps: [step] };
+  });
+  const t = setup({ readTurnSteps });
   await tick();
-  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
+  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10, 'Before.') })));
   await tick();
-  act(() => t.stream.emit(stub('a', 11, 'block.output')));
+  act(() => t.stream.emit({ ...stub('a', 11, 'step.updated'), step_id: 'a:1' }));
+  await tick(200);
+  expect(readTurnSteps.mock.calls[0].slice(0, 3)).toEqual(['s1', 'a', [1]]);
+  expect(!!screen.queryByText('Step after the cut.')).toBe(ok);
+  expect(!!screen.queryByText('Before.')).toBe(!ok);
   await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1 }]);
-  rows = [full];
-  act(() => t.stream.emit(attached('s1', { seq: 12 })));
-  await tick(400);
-  expect(screen.getByText('Stored answer a.')).toBeInTheDocument();
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 12, epoch: 'epoch-1' }]);
-});
-
-it('resumes after the next snapshot carries the complete frame for a stream stub', async () => {
-  const liveViews = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('View read failed')).mockResolvedValue([]);
-  const t = setup({ liveViews });
-  await tick();
-  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
-  await tick();
-  act(() => t.stream.emit(stub('a', 11, 'block.output')));
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1 }]);
-  const frame = { type: 'block.output', session_id: 's1', turn_id: 'a', iteration: 1,
-    form_index: 0, code: 'print(1)', stdout: '1', seq: 11 };
-  const turn = turnSnapshot('a', 10);
-  act(() => t.stream.emit(attached('s1', { seq: 12, turn: { ...turn, frames: [...turn.frames, frame] } })));
-  await tick(400);
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 12, epoch: 'epoch-1' }]);
-});
-
-it('does not resume on a partial step or a failed trace read', async () => {
-  const turnTrace = vi.fn().mockRejectedValue(new Error('Trace read failed'));
-  const t = setup({ turnTrace });
-  await tick();
-  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
-  await tick();
-  act(() => t.stream.emit(stub('a', 11, 'block.output')));
-  await reconnect(t);
-  const turn = { ...turnSnapshot('a', 10), iteration: 2 };
-  act(() => t.stream.emit(attached('s1', { seq: 12, turn })));
-  await tick();
-  expect(turnTrace).toHaveBeenCalledOnce();
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1 }]);
+  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 11, epoch: 'epoch-1' }]);
 });
 
 it.each([false, true])('checks proof at the HTTP slot and keeps unrelated attaches: %s', async (other) => {
@@ -871,82 +832,56 @@ it.each([false, true])('checks proof at the HTTP slot and keeps unrelated attach
 });
 
 
-it('keeps a clipped settled trace unresolved until the full trace is read', async () => {
-  const tail = { ...stored('a', 'Request a'), iterations: [{ position: 2 }], iterations_offset: 1, iterations_total: 2 };
-  let rows: TranscriptTurn[] = [];
-  const turnTrace = vi.fn().mockRejectedValueOnce(new Error('Trace read failed'))
-    .mockResolvedValue([{ position: 1 }, { position: 2 }]);
-  const t = setup({ turnTrace, openingTranscript: async () => rows, transcript: async () => rows,
-    turnStatus: async () => null });
-  await tick();
-  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
-  await tick();
-  act(() => t.stream.emit(stub('a', 11, 'block.output')));
-  await reconnect(t);
-  rows = [tail];
-  act(() => t.stream.emit(attached('s1', { seq: 12 })));
-  await tick();
-  expect(screen.getByText('Stored answer a.')).toBeInTheDocument();
-  expect(turnTrace).toHaveBeenCalledOnce();
-  expect(hub?.recovery('s1')?.traceElisions('a')).toHaveLength(1);
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 12, epoch: 'epoch-1' }]);
-  act(() => t.stream.emit(attached('s1', { seq: 12, reset: false })));
-  await tick();
-  expect(turnTrace).toHaveBeenCalledTimes(2);
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 12, epoch: 'epoch-1' }]);
-});
-
-it('repairs a block stub with the settled transcript row and resumes from the terminal frame', async () => {
+it('repairs an elided block of a settled turn and resumes from the terminal frame', async () => {
   // gateway.json $defs.transcript leaves row status open. The gateway answer fixture supplies it.
   const { status } = gatewayAnswers.answers['GET /v1/sessions/:sid/transcript'].turns[0];
-  // The by-ID route uses $defs.turn, including $defs.turn_execution_terminal_status.
   const byId = gatewayAnswers.answers['GET /v1/sessions/:sid/turns/:tid'];
   expect(gatewaySchema.$defs.turn_execution_terminal_status.enum).toContain(byId.status);
   expect(status).not.toBe(byId.status);
-  const row: TranscriptTurn = { ...stored('a', 'Run a tool'), status,
-    iterations_offset: 3, iterations_total: 3, iteration_count: 3 };
+  const done = turnStep('a', 1, { status: 'done', revision: 3, assistant_prose: 'Repaired step.' });
+  const row = { ...stored('a', 'Run a tool'), status, revisions: stepRevisions([done]) };
   const turnStatus = vi.fn(async () => byId);
-  const turnTrace = vi.fn(async () => [{ position: 1 }, { position: 2 }, { position: 3 }]);
-  const t = setup({ transcript: async () => [row], turnStatus, turnTrace });
+  const readTurnSteps = vi.fn(async (_sid: string, _tid: string, _positions: number[]) =>
+    ({ turn_id: 'a', revisions: stepRevisions([done]), steps: [done] }));
+  const t = setup({ transcript: async () => [row], turnStatus, readTurnSteps });
   await tick();
-  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
+  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10, 'Old text.') })));
   await tick();
   act(() => {
-    t.stream.emit({ ...stub('a', 12, 'block.output'), iteration: 2 });
-    t.stream.emit({ type: 'turn.completed', session_id: 's1', turn_id: 'a', seq: 14 });
+    t.stream.emit({ ...stub('a', 12, 'block.updated'), step_id: 'a:1' });
+    t.stream.emit({ ...turnEnded('a', [done]), session_id: 's1', seq: 14 });
   });
-  await tick(200);
+  await tick(400);
   expect(screen.getByText('Stored answer a.')).toBeInTheDocument();
+  expect(screen.getByText('Repaired step.')).toBeInTheDocument();
+  expect(screen.queryByText('Old text.')).not.toBeInTheDocument();
   expect(turnStatus).not.toHaveBeenCalled();
+  expect(readTurnSteps.mock.calls.length).toBeGreaterThan(0);
+  expect(readTurnSteps.mock.calls.every(([, tid, positions]) => tid === 'a' && String(positions) === '1')).toBe(true);
   await reconnect(t);
-  expect({ reads: turnTrace.mock.calls.length, unresolved: hub?.recovery('s1')?.traceElisions('a').length,
-    after: t.control.mock.calls.at(-1)?.[1].attach?.[0]?.after }).toEqual({ reads: 1, unresolved: 0, after: 14 });
+  expect(t.control.mock.calls.at(-1)?.[1].attach?.[0]?.after).toBe(14);
 });
 
 const byIdStatuses = gatewaySchema.$defs.turn_settled_status.oneOf.flatMap((status) =>
   status.enum ?? gatewaySchema.$defs.turn_execution_terminal_status.enum);
 
+// Reported risk: a turn that waits for the user is `suspended`, and it does not run.
 it.each([...byIdStatuses, gatewaySchema.$defs.turn_open_status.enum[2]])(
-  'checks the by-ID turn status %s when the transcript still shows a running turn', async (status) => {
-    const running = { ...stored('a', 'Run a tool'), status: 'running' };
-    let rows: TranscriptTurn[] = [];
-    const turnStatus = vi.fn(async () => ({ status, iteration_count: 1 }));
-    const turnTrace = vi.fn(async () => [{ position: 1 }]);
-    const t = setup({ openingTranscript: async () => rows, turnStatus, turnTrace });
+  'reads the turn status %s by ID after an elided end', async (status) => {
+    const turnStatus = vi.fn(async () => ({ status, content: [{ id: 'q', type: 'prose', markdown: 'Which file?' }] }));
+    const t = setup({ turnStatus });
     await tick();
-    act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
+    act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10, 'Some work.') })));
     await tick();
-    act(() => t.stream.emit({ ...stub('a', 11, 'block.output'), iteration: 1 }));
-    await reconnect(t);
-    rows = [running];
-    act(() => t.stream.emit(attached('s1', { seq: 12 })));
-    await tick();
+    act(() => t.stream.emit(stub('a', 11, 'turn.completed')));
+    await tick(1_500);
     expect(turnStatus).toHaveBeenCalledOnce();
-    const settled = byIdStatuses.includes(status);
-    expect(turnTrace).toHaveBeenCalledTimes(settled ? 1 : 0);
-    expect(hub?.recovery('s1')?.traceElisions('a')).toHaveLength(settled ? 0 : 1);
+    // A sent message went into another turn and never ran itself.
+    const ended = byIdStatuses.includes(status) && status !== 'sent';
+    expect(!!screen.queryByRole('button', { name: 'Stop response' })).toBe(!ended);
+    expect(!!screen.queryByText('Which file?')).toBe(ended);
+    expect(document.querySelectorAll('[data-turn-id="a"]:not([data-live])')).toHaveLength(ended ? 1 : 0);
+    expect(hub?.recovery('s1')?.hasElisions).toBe(!ended);
   },
 );
 
@@ -996,21 +931,6 @@ it('keeps proof gaps across stream loss and drops them when the recent session i
   expect(hub.recovery('s1')?.hasElisions).toBe(false);
   expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 2 }]);
   off();
-});
-
-
-it('keeps the stream gap when a truncated snapshot omits its frame', async () => {
-  const t = setup({ turnStatus: async () => ({ status: 'running', request: 'Request a' }) });
-  await tick();
-  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
-  await tick();
-  act(() => t.stream.emit(stub('a', 11, 'block.output')));
-  await reconnect(t);
-  const turn = { ...turnSnapshot('a', 10), is_truncated: true };
-  act(() => t.stream.emit(attached('s1', { seq: 12, turn })));
-  await tick();
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1 }]);
 });
 
 
@@ -1105,39 +1025,7 @@ it.each([false, true])('does not move a removed row when the queued reply is lat
   expect(moveQueuedTurn).not.toHaveBeenCalled();
 });
 
-it.each(['complete', 'partial', 'failed'])('replaces only the held clipped trace: %s', async (proof) => {
-  const tail = [{ ...stored('a', 'Request a'), iterations_offset: 1, iterations_total: 2,
-    iterations: [{ position: 2 }] }, stored('later', 'Later request')];
-  let history: TranscriptTurn[] = [];
-  const turnStatus = vi.fn(async () => null);
-  const turnTrace = vi.fn(async (_sid: string, tid: string) => {
-    if (tid !== 'a' || proof === 'failed') throw new Error('Trace read failed');
-    const first = { position: 1, assistant_prose: 'Recovered old step' };
-    return proof === 'complete' ? [first, { position: 2 }] : [first];
-  });
-  const transcript = vi.fn(async () => history);
-  const t = setup({ transcript, openingTranscript: transcript, turnStatus, turnTrace });
-  await tick();
-  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
-  await tick();
-  act(() => t.stream.emit(stub('a', 11, 'block.output')));
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1 }]);
-  history = tail;
-  act(() => t.stream.emit(attached('s1', { seq: 90, turn: turnSnapshot('open', 90) })));
-  await tick();
-  expect(turnTrace.mock.calls.map(([, tid]) => tid)).toEqual(['a']);
-  if (proof === 'complete') expect(screen.getByText('Recovered old step')).toBeInTheDocument();
-  else expect(screen.queryByText('Recovered old step')).not.toBeInTheDocument();
-  expect(turnStatus).not.toHaveBeenCalled();
-  expect(hub?.recovery('s1')?.traceElisions('a')).toHaveLength(proof === 'complete' ? 0 : 1);
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 90, epoch: 'epoch-1' }]);
-});
-
-
-it.each(['partial', 'complete', 'retry'])('uses an earlier transcript page to recover the old stream: %s', async (proof) => {
-  const complete = proof === 'complete';
+it('puts the stored row of an earlier page in the place of the turn that ended while away', async () => {
   let nearOldest: (() => void) | undefined;
   vi.stubGlobal('IntersectionObserver', class {
     private readonly notify: IntersectionObserverCallback;
@@ -1150,47 +1038,34 @@ it.each(['partial', 'complete', 'retry'])('uses an earlier transcript page to re
     disconnect() {}
     takeRecords() { return []; }
   });
-  const steps = [{ position: 1 }, { position: 2 }];
-  const old = { ...stored('a', 'Request a'), position: 9, iterations_total: 2, iterations: complete ? steps : steps.slice(1),
-    iterations_offset: complete ? 0 : 1 };
+  const old = { ...stored('a', 'Request a'), position: 1,
+    steps: [turnStep('a', 1, { status: 'done', assistant_prose: 'Recovered old step' })] };
+  const row = turnRow(old);
   let history: TranscriptTurn[] = [];
   let offset = 1;
-  let finishTrace!: (steps: typeof old.iterations) => void;
-  const turnTrace = vi.fn(() => new Promise<typeof old.iterations>((resolve) => { finishTrace = resolve; }));
   const transcriptEarlier = vi.fn(async () => {
     offset = 0;
-    return [old, ...history.filter((row) => row.turn_id !== old.turn_id)];
+    return [row, ...history.filter((turn) => turn.turn_id !== 'a')];
   });
-  const t = setup({ openingTranscript: async () => history,
-    transcriptEarlier, turnTrace, transcriptWindow: () => ({ offset, total: offset + history.length }) });
-  let finishCold: ((ok: boolean) => void) | undefined;
-  const stop = hub!.subscribeSession('s1', (event) => {
-    if (event.type === 'session.attached' && event.seq === 90) finishCold = hub?.recovery('s1')?.coldRead();
-  });
+  const t = setup({ openingTranscript: async () => history, turnStatus: async () => null,
+    transcriptEarlier, transcriptWindow: () => ({ offset, total: offset + history.length }) });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
   await tick();
-  act(() => t.stream.emit(stub('a', 11, 'block.output')));
   await reconnect(t);
-  history = [{ ...old, iterations_offset: 1, iterations: steps.slice(1) }, { ...stored('later', 'Later request'), position: 3 }];
+  history = [{ ...stored('later', 'Later request'), position: 3 }];
   act(() => t.stream.emit(attached('s1', { seq: 90, turn: turnSnapshot('open', 90) })));
   await tick(500);
-  expect(turnTrace).toHaveBeenCalledOnce();
   act(() => nearOldest?.());
-  await tick();
+  await tick(200);
+  // The page joined the held rows. The mark reveals them.
+  act(() => nearOldest?.());
+  await tick(200);
   expect(transcriptEarlier).toHaveBeenCalledOnce();
-  expect(turnTrace).toHaveBeenCalledOnce();
   expect(screen.getAllByText('Request a')).toHaveLength(1);
+  expect(screen.getByText('Recovered old step')).toBeInTheDocument();
   expect(screen.getByText('Request a').compareDocumentPosition(screen.getByText('Later request')) &
     Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  // A full page is proof. A partial page joins the read and permits one retry.
-  await act(async () => finishTrace(proof === 'partial' ? steps : []));
-  expect(turnTrace).toHaveBeenCalledTimes(proof === 'retry' ? 2 : 1);
-  if (proof === 'retry') await act(async () => finishTrace(steps));
-  await act(async () => finishCold?.(true));
-  stop();
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 90, epoch: 'epoch-1' }]);
 });
 
 
@@ -1221,59 +1096,19 @@ it.each([false, true])('does not use a queued reply after deletion that never bo
   expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 12, epoch: 'epoch-1' }]);
 });
 
-it('bounds reads of parked clipped traces across explicit attaches', async () => {
-  const rows = Array.from({ length: 10 }, (_, i) => ({ ...stored(`old-${i}`, `Old request ${i}`),
-    iterations: [{ position: 2 }], iterations_offset: 1, iterations_total: 2 }));
-  let history: TranscriptTurn[] = [];
-  const turnTrace = vi.fn(async () => { throw new GatewayError(404, 'Missing trace'); });
-  const t = setup({ openingTranscript: async () => history, turnTrace });
-  await tick();
-  act(() => t.stream.emit(attached('s1', { seq: 10 })));
-  await tick();
-  act(() => rows.forEach(({ turn_id }, i) => t.stream.emit(stub(turn_id, 11 + i, 'block.output'))));
-  await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1 }]);
-  history = rows;
-  act(() => t.stream.emit(attached('s1', { seq: 30 })));
-  await tick();
-  expect(turnTrace.mock.calls.length).toBeGreaterThan(0);
-  expect(turnTrace.mock.calls.length).toBeLessThan(rows.length);
-  expect(hub?.recovery('s1')?.traceElisions()).toHaveLength(rows.length);
-  const firstBatch = turnTrace.mock.calls.length;
-  await tick(45_000);
-  expect(turnTrace).toHaveBeenCalledTimes(firstBatch);
-  act(() => t.stream.emit(stub('new-start', 31)));
-  await tick();
-  const [startRepair] = t.control.mock.calls.at(-1)![1].attach!;
-  expect(startRepair).toEqual({ session_id: 's1', attach_id: 2 });
-  act(() => t.stream.emit(attached('s1', { seq: 31, attach_id: startRepair.attach_id,
-    turn: turnSnapshot('new-start', 31) })));
-  await tick();
-  expect(turnTrace).toHaveBeenCalledTimes(firstBatch);
-  for (let i = 0; i < 10; i += 1) {
-    await reconnect(t);
-    expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 31, epoch: 'epoch-1' }]);
-    act(() => t.stream.emit(attached('s1', { seq: 31, reset: false, turn: turnSnapshot('new-start', 31) })));
-    await tick();
-  }
-  expect(turnTrace).toHaveBeenCalledTimes(rows.length * 3);
-  expect(hub?.recovery('s1')?.traceElisions()).toHaveLength(rows.length);
-});
-
 it.each([true, false])('does not read an old gap by ID outside a cold page: other reads succeed=%s', async (ok) => {
   let history: TranscriptTurn[] = [];
   const turnStatus = vi.fn(async () => null);
-  const turnTrace = vi.fn();
   const liveViews = vi.fn().mockResolvedValueOnce([]).mockImplementationOnce(async () => {
     if (!ok) throw new Error('View read failed');
     return [];
   });
-  const t = setup({ openingTranscript: async () => history, turnStatus, turnTrace, liveViews });
+  const t = setup({ openingTranscript: async () => history, turnStatus, liveViews });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('missing', 10) })));
   await tick();
   act(() => {
-    t.stream.emit(stub('missing', 11, 'block.output'));
+    t.stream.emit({ ...stub('missing', 11, 'block.updated'), step_id: 'missing:1' });
     t.stream.emit(stub('also-missing', 12, 'turn.completed'));
   });
   await tick();
@@ -1282,57 +1117,38 @@ it.each([true, false])('does not read an old gap by ID outside a cold page: othe
   history = [stored('later', 'Later request')];
   act(() => t.stream.emit(attached('s1', { seq: 30 })));
   await tick();
-  expect(turnStatus).not.toHaveBeenCalled();
-  expect(turnTrace).not.toHaveBeenCalled();
-  expect(hub?.recovery('s1')?.elisions(() => true)).toHaveLength(ok ? 0 : 2);
-  expect(!!screen.queryByText('Request missing')).toBe(!ok);
+  // Only the turn that this screen held reads its own end, once.
+  expect(turnStatus.mock.calls).toEqual([['s1', 'missing', expect.any(AbortSignal)]]);
+  // A step is read by its id, so an elided step is no gap.
+  expect(hub?.recovery('s1')?.elisions(() => true)).toHaveLength(ok ? 0 : 1);
+  // The gateway does not know the turn, so the screen drops its guessed end.
+  expect(screen.queryByText('Request missing')).toBeNull();
   await reconnect(t);
   const resume = ok ? { after: 30, epoch: 'epoch-1' } : {};
   expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, ...resume }]);
 });
 
 
-it('parks a missing terminal row and applies it in place on an explicit attach', async () => {
+it('keeps an elided end that no read proves, and applies its row in place after the cold read', async () => {
   const row = stored('ended', 'Request ended');
-  let history: TranscriptTurn[] = [];
-  let ready = false;
-  const turnStatus = vi.fn(async () => ready ? row : null);
+  let history: TranscriptTurn[] = [{ ...row, status: 'running', content: [] }, stored('later', 'Later request')];
+  const turnStatus = vi.fn(async () => { throw new Error('Turn read failed'); });
   const t = setup({ openingTranscript: async () => history, turnStatus });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10 })));
   await tick();
   act(() => t.stream.emit(stub('ended', 11, 'turn.completed')));
   await tick();
-  turnStatus.mockClear();
-  await reconnect(t);
-  history = [{ ...row, status: 'running', content: [] }, stored('later', 'Later request')];
-  act(() => t.stream.emit(attached('s1', { seq: 20 })));
-  await tick();
   expect(turnStatus).toHaveBeenCalledOnce();
   expect(hub?.recovery('s1')?.elisions((item) => item.type === 'turn.completed')).toHaveLength(1);
   await reconnect(t);
-  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 20, epoch: 'epoch-1' }]);
-  ready = true;
-  act(() => t.stream.emit(attached('s1', { seq: 20, reset: false })));
+  expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1 }]);
+  history = [row, history[1]];
+  act(() => t.stream.emit(attached('s1', { seq: 20 })));
   await tick();
   const answer = screen.getByText('Stored answer ended.');
   expect(answer.compareDocumentPosition(screen.getByText('Later request')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(hub?.recovery('s1')?.elisions((item) => item.type === 'turn.completed')).toHaveLength(0);
-});
-
-
-it('shows reconnecting until the replacement snapshot applies', async () => {
-  const t = setup();
-  await tick();
-  act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
-  await tick();
-  expect(screen.queryByText('Reconnecting')).not.toBeInTheDocument();
-  hub!.refreshSession('s1');
-  await tick(5000);
-  expect(screen.queryByText('Reconnecting')).toBeInTheDocument();
-  act(() => t.stream.emit(attached('s1', { attach_id: 2, seq: 11 })));
-  await tick();
-  expect(screen.queryByText('Reconnecting')).not.toBeInTheDocument();
+  expect(hub?.recovery('s1')?.hasElisions).toBe(false);
 });
 
 

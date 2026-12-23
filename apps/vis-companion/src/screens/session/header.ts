@@ -14,7 +14,7 @@ import type { SessionParts } from './model';
 export function buildHeaderModel({
   route: { sid },
   conversation: { session },
-  turnState: { sessionGoal, connected },
+  turnState: { sessionGoal },
   historyOffset: { earlierRemaining },
   artifacts: { artifactsOpen, artifacts },
   responseControls: { modelLabel },
@@ -32,7 +32,6 @@ export function buildHeaderModel({
   const headerModel: SessionHeaderModel = {
     title,
     sessionId: sid,
-    connected,
     artifacts: {
       count: artifacts.length,
       hasHistory: earlierRemaining > 0 || (session?.turn_count ?? 0) > 0,

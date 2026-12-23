@@ -3,8 +3,7 @@ import { storedLeaderLane } from '../../components/agent-team';
 import { AssistantMessage, UserMessage, transcriptEnterClass } from '../../components/ChatContent';
 import { StoredTurnRow, TurnChunks } from '../../components/TranscriptRows';
 import type { SessionParts, SessionViewModel } from './model';
-import { overlayRecordingMetadata, recordingRows } from './recording-data';
-import { rowId, runningTurnAsTranscriptTurn } from './turn-data';
+import { rowId } from './turn-data';
 
 function useStoredRows({
   route: { client, sid, onOpenSession },
@@ -14,7 +13,7 @@ function useStoredRows({
   historyOffset: { earlierRemaining },
   artifacts: { openLinkedArtifact },
   readingPlace: { revealTarget },
-  visibleTurns: { runningTurnId, hasRunningTurn, paintableTurns, settlingShown, renderStart, visibleTurns },
+  visibleTurns: { runningTurnId, hasRunningTurn, paintableTurns, renderStart, visibleTurns },
   sessionTeam: { turnsSettled, teamFor },
 }: Pick<
   SessionParts,
@@ -54,7 +53,7 @@ function useStoredRows({
           key={turn.turn_id}
           turn={turn}
           feedPosition={earlierRemaining + renderStart + index + 1}
-          feedSize={earlierRemaining + paintableTurns.length + Number(!!runningTurnId || settlingShown)}
+          feedSize={earlierRemaining + paintableTurns.length + Number(!!runningTurnId)}
           agentName={sessionAgentName}
           onFork={turn.turn_id ? () => void forkThrough(turn.turn_id) : undefined}
           isForking={forkingTurnId === turn.turn_id}
@@ -78,7 +77,6 @@ function useStoredRows({
       earlierRemaining,
       renderStart,
       runningTurnId,
-      settlingShown,
       turnsSettled,
       hasRunningTurn,
       handedOverRowId,
@@ -96,12 +94,11 @@ function useStoredRows({
 
 function useLiveRows({
   route: { client, sid },
-  turnState: { sessionAgentName, openedAt, runningTurn, settlingTurn, attachmentRows, recordingMetadata },
+  turnState: { sessionAgentName, openedAt, runningTurn },
   historyOffset: { earlierRemaining },
   artifacts: { openLinkedArtifact },
   submissionState: { hidePendingPrompt },
-  openingPrefix: { openingPrefix },
-  visibleTurns: { runningTurnId, paintableTurns, paintedRunningTurn, settlingShown },
+  visibleTurns: { runningTurnId, paintableTurns, paintedRunningTurn, openingSteps },
   sessionTeam: { teamFor },
   appViews: { traceViews },
   recordingUpdates: { runningTurnAttachments },
@@ -112,7 +109,6 @@ function useLiveRows({
   | 'historyOffset'
   | 'artifacts'
   | 'submissionState'
-  | 'openingPrefix'
   | 'visibleTurns'
   | 'sessionTeam'
   | 'appViews'
@@ -121,12 +117,8 @@ function useLiveRows({
   // Every live view is now a view. Protocol 7 gave Activity to the form that
   // produced it, so no picture below the transcript is a Python slot's twin and
   // nothing has to be held back from the rail to avoid painting it twice.
-  // A terminal frame already carries the complete answer. Waiting for its persisted
-  // replacement row is internal bookkeeping and must not look like another response
-  // phase; keep the settled bubble still while the handover runs in the background.
-
   const liveRow = useMemo(() => {
-    if (!runningTurn) return null;
+    if (!runningTurn || !paintedRunningTurn) return null;
     // A screenshot just sent lives only in this device's memory until the turn
     // is persisted: the live rail and the queue tray ship no attachment bytes.
     // Before the gateway names the turn, the rail's own copy draws the chips, so the
@@ -165,14 +157,11 @@ function useLiveRows({
               {runningTurn.request}
             </UserMessage>
           )}
-        {openingPrefix?.sid === sid && openingPrefix.tid === runningTurn.id && (
-          <div aria-hidden="true" data-anchor="skip" data-earlier-steps="" />
-        )}
+        {openingSteps && <div aria-hidden="true" data-anchor="skip" data-earlier-steps="" />}
         <AssistantMessage
           agentName={sessionAgentName}
-          turn={runningTurnAsTranscriptTurn(paintedRunningTurn ?? runningTurn)}
-          streaming={runningTurn.status === 'running'}
-          awaitingFooter={runningTurn.status === 'completed'}
+          turn={paintedRunningTurn}
+          streaming
           phaseInFooter
           client={client}
           sid={sid}
@@ -188,8 +177,8 @@ function useLiveRows({
     paintableTurns.length,
     runningTurn,
     runningTurnId,
-    openingPrefix,
     paintedRunningTurn,
+    openingSteps,
     hidePendingPrompt,
     openedAt,
     client,
@@ -199,71 +188,16 @@ function useLiveRows({
     openLinkedArtifact,
     sessionAgentName,
   ]);
-  const settlingRow = useMemo(() => {
-    if (!settlingShown || !settlingTurn?.id) return null;
-    const available =
-      overlayRecordingMetadata(
-        recordingRows(attachmentRows.get(settlingTurn.id), settlingTurn.attachments),
-        recordingMetadata.get(settlingTurn.id),
-      ) ?? client.cachedSentAttachments(sid, settlingTurn.id);
-    const attachments = available?.length ? available : settlingTurn.imagePreviews;
-    return (
-      <article
-        data-settling="true"
-        tabIndex={-1}
-        aria-posinset={earlierRemaining + paintableTurns.length + 1}
-        aria-setsize={earlierRemaining + paintableTurns.length + 1}
-        data-turn-id={settlingTurn.id}
-      >
-        {settlingTurn.requestKind !== 'council' && (settlingTurn.request || (attachments?.length ?? 0) > 0) && (
-          <UserMessage
-            position={settlingTurn.position}
-            createdAt={settlingTurn.createdAt ?? settlingTurn.startedAt}
-            attachments={attachments}
-            client={client}
-            sid={sid}
-            turnId={settlingTurn.id}
-          >
-            {settlingTurn.request}
-          </UserMessage>
-        )}
-        <AssistantMessage
-          agentName={sessionAgentName}
-          turn={runningTurnAsTranscriptTurn(settlingTurn)}
-          startedAt={settlingTurn.startedAt}
-          client={client}
-          sid={sid}
-          onOpenAttachment={openLinkedArtifact}
-          liveViews={traceViews}
-          team={teamFor(settlingTurn.id)}
-        />
-      </article>
-    );
-  }, [
-    teamFor,
-    earlierRemaining,
-    paintableTurns.length,
-    settlingShown,
-    settlingTurn,
-    attachmentRows,
-    recordingMetadata,
-    client,
-    sid,
-    traceViews,
-    openLinkedArtifact,
-    sessionAgentName,
-  ]);
-  return { liveRow, settlingRow };
+  return { liveRow };
 }
 
 export function TurnRows({ model }: { model: SessionViewModel }) {
   const { visibleTurns, pinnedTurnId } = model.visibleTurns;
   const { turnRows } = useStoredRows(model);
-  const { liveRow, settlingRow } = useLiveRows(model);
+  const { liveRow } = useLiveRows(model);
   return (
     <>
       <TurnChunks turns={visibleTurns} rows={turnRows} pinnedTurnId={pinnedTurnId} />
-      {settlingRow}
       {liveRow}
     </>
   );

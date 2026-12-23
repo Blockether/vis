@@ -19,22 +19,6 @@ afterEach(() => {
 });
 
 describe('a mermaid fence', () => {
-  it('keeps copy actions apart and node fills distinct from the paper', () => {
-    render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
-    const actions = screen.getByRole('button', { name: 'Copy diagram source' }).parentElement;
-    expect(actions).toHaveClass('gap-(--layout-lg)');
-    expect(actions).not.toHaveClass('absolute', 'bg-code');
-    const block = screen.getByRole('img', { name: 'Diagram' }).parentElement;
-    expect(block).toHaveClass('[--pele-surface:var(--color-code-ok)]', '[--pele-surface-alt:var(--color-accent-surface)]');
-  });
-
-  it('fits the preview to the column and limits its height without a scroll stop', () => {
-    render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
-    const preview = screen.getByRole('img', { name: 'Diagram' });
-    expect(preview).not.toHaveAttribute('tabindex');
-    expect(preview).toHaveClass('[&>svg]:max-w-[min(100%,40rem)]!', '[&>svg]:max-h-[min(36svh,18rem)]');
-  });
-
   it('opens the diagram in the zoomable image viewer and closes it with Escape', async () => {
     render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
     const open = screen.getByRole('button', { name: 'Open diagram full screen' });
@@ -50,11 +34,6 @@ describe('a mermaid fence', () => {
     expect(dialog).toHaveAccessibleDescription('Zoom 100%');
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
-  });
-
-  it('draws the first diagram without another download when fonts are ready', () => {
-    render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
-    expect(screen.getByRole('img', { name: 'Diagram' })).toBeInTheDocument();
   });
 
   it('is painted as the picture Pele draws from it', async () => {

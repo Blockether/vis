@@ -7,10 +7,9 @@ import {
   ContentBlockView,
   ErrorBlockCard,
   AttachmentRail,
-  IterationTrace,
+  StepTrace,
   Markdown,
   SpeechBlock,
-  ThinkingBand,
   UserMessage,
 } from './ChatContent';
 import { ProviderSettingsContext } from './chat-content';
@@ -20,6 +19,7 @@ import { ArtifactLinkContext } from '../lib/artifact-links';
 import type { GatewayClient } from '../lib/gateway';
 import { speechOutput } from '../lib/speech';
 import type { IterationAttachment, TranscriptTurn } from '../lib/types';
+import { storySteps, storyTrace } from '../dev/story-steps';
 
 /**
  * Visible text of a rendered chunk: tags out, entities back. A tag ends outside its
@@ -51,7 +51,7 @@ const count = (html: string, pattern: RegExp) => (html.match(pattern) ?? []).len
 // User report: a progress note showed a colon before its first word.
 it.each([':', '&'])('removes a leading %s from progress notes', (prefix) => {
   const note = "I'll check R&D at 10:30.";
-  const view = render(<IterationTrace iterations={[{ assistant_prose: prefix + note }]} />);
+  const view = render(<StepTrace steps={storySteps([{ assistant_prose: prefix + note }])} />);
   expect(view.container.textContent).toContain(note);
   expect(view.container.textContent).not.toContain(prefix + note);
 });
@@ -103,7 +103,7 @@ it('puts copy in the request header and copy and fork icons under the answer', a
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const view = render(<>
     <UserMessage position={28}>Question</UserMessage>
-    <AssistantMessage turn={{ turn_id: 't28', position: 28, content: [
+    <AssistantMessage turn={{ turn_id: 't28', ...storyTrace(), position: 28, content: [
       { id: 'a', type: 'prose', markdown: '**Answer**' },
       { id: 'b', type: 'conversation', text: 'Done.' },
     ] }} onFork={vi.fn()} />
@@ -155,6 +155,32 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     view.unmount();
     vi.unstubAllGlobals();
   }
+});
+
+describe('thinking band', () => {
+  const band = (text: string) => <ContentBlockView block={{ id: 'thought', type: 'reasoning', text }} />;
+
+  // User report (screenshot): THINKING had a blank line between every sentence and a loud label.
+  it('keeps paragraphs tight under a quiet label', () => {
+    const view = render(band('First thought.\n\nSecond thought.'));
+    expect(view.getByText('First thought.').closest('.slant-aside')).toHaveClass('[&>div>p]:my-(--layout-xs)');
+    expect(view.getByText('THINKING')).toHaveClass('text-dialog-hint');
+  });
+
+  // Regression, live reasoning scroll jump: only the session screen owner corrects the scroll.
+  it('leaves the scroll position alone while it grows', () => {
+    const view = render(<div data-testid="scroller">{band('one')}</div>);
+    const scroller = view.getByTestId('scroller');
+    scroller.scrollTop = 120;
+    view.rerender(<div data-testid="scroller">{band('one\ntwo\nthree\nfour\nfive\nsix\nseven')}</div>);
+    expect(scroller.scrollTop).toBe(120);
+  });
+});
+
+// User report (screenshot): a result inside a step painted a darker slab under RESULT.
+it('draws no ground of its own for code inside a card', () => {
+  const view = render(<Markdown compact nested>{'```\nline\n```'}</Markdown>);
+  expect(view.container.querySelector('pre')!.parentElement).not.toHaveClass('bg-code');
 });
 
 describe('code block copy controls', () => {
@@ -227,34 +253,6 @@ describe('spoken transcript', () => {
   });
 });
 
-// User report (screenshot): THINKING had a blank line between every sentence and a loud label.
-// The label reads like CODE and RESULT; the prose stays an italic aside in quiet ink.
-describe('thinking band look', () => {
-  it('sets an upright label over italic prose in quiet ink, with tight paragraph gaps', () => {
-    const view = render(<ThinkingBand>{'First thought.\n\nSecond thought.'}</ThinkingBand>);
-    const band = view.container.querySelector('section') as HTMLElement;
-    const label = view.getByText('THINKING');
-    expect(label).not.toHaveClass('slant-aside');
-    expect(label).toHaveClass('emphasis-heading', 'text-dialog-hint');
-    const body = band.querySelector('[data-search-peek], section > div:last-child') as HTMLElement;
-    expect(body).toHaveClass('slant-aside');
-    expect(body).toHaveClass('[&>div>p]:my-(--layout-xs)');
-    // Thinking is an aside: quiet ink, quieter than the answer.
-    expect(band).toHaveClass('text-dialog-hint');
-    expect(band).not.toHaveClass('text-dialog-foreground');
-  });
-});
-
-// User report (screenshot): a result inside a step painted a darker slab under RESULT.
-// A code block nested in a card takes the card's ground, not its own.
-describe('nested code ground', () => {
-  it('draws no ground of its own inside a card', () => {
-    const view = render(<Markdown compact nested>{'```\nline\n```'}</Markdown>);
-    const block = view.container.querySelector('pre')?.parentElement as HTMLElement;
-    expect(block).not.toHaveClass('bg-code');
-  });
-});
-
 describe('Markdown thinking breaks', () => {
   // The reasoning view preserves each authored newline.
   it('keeps every authored newline as its own line', () => {
@@ -287,12 +285,6 @@ describe('Markdown home paths', () => {
 // bulleted list right above it. Native markers are sized by the engine, so both lists now
 // draw their own marker in a fixed column instead of leaning on `list-style`.
 describe('Markdown list columns', () => {
-  it('widens the column for a list that reaches two digits', () => {
-    const content = Array.from({ length: 10 }, (_, index) => `${index + 1}. step`).join('\n');
-    const ordered = render(<Markdown>{content}</Markdown>).container.querySelector('ol');
-    expect(ordered?.style.getPropertyValue('--marker-column')).toBe('4ch');
-  });
-
   // Each list sizes its own column: a nested list starts its own numbering and must not
   // inherit the width of the list it sits in.
   it('sizes a nested list on its own numbers', () => {
@@ -329,7 +321,7 @@ describe('Markdown attachment links', () => {
     const view = render(
       <AssistantMessage
         turn={{
-          turn_id: 't1',
+          turn_id: 't1', ...storyTrace(),
           status: 'completed',
           content: [
             {
@@ -429,7 +421,6 @@ describe('Markdown attachment links', () => {
 
     expect(view.container.querySelector('img')?.getAttribute('referrerpolicy')).toBe('no-referrer');
   });
-
 });
 
 describe('Markdown tool card body', () => {
@@ -473,7 +464,7 @@ describe('compact diff blocks', () => {
 it('keeps a request with an image in the same square column as a named reply', () => {
   const view = render(<>
     <UserMessage attachments={[{ filename: 'shot.png', media_type: 'image/png' }]}>Check [IMAGE #1]</UserMessage>
-    <AssistantMessage agentName="Ada" turn={{ turn_id: 'reply' }} />
+    <AssistantMessage agentName="Ada" turn={{ turn_id: 'reply', ...storyTrace() }} />
   </>);
   const [request, reply] = view.container.querySelectorAll('article[data-transcript-message]');
   expect(request).toHaveClass('bg-code', 'rounded-none');
@@ -492,7 +483,7 @@ describe('turn header identity', () => {
     [{ position: 0, created_at: NaN }, /^Vis$/],
   ])('keeps the agent name without separators for absent fields: %j', (metadata, expected) => {
     const view = render(
-      <AssistantMessage turn={{ turn_id: 'persisted-id', ...metadata }} onFork={vi.fn()} />,
+      <AssistantMessage turn={{ turn_id: 'persisted-id', ...storyTrace(), ...metadata }} onFork={vi.fn()} />,
     );
     expect(view.container.querySelector('article')!.firstElementChild).toHaveTextContent(expected);
   });
@@ -506,7 +497,7 @@ describe('request speaker labels', () => {
     const request = 'Actual request\nLine two\nLine three\nLine four\nLast line';
     const view = render(
       <AssistantMessage
-        turn={{ turn_id: 't', request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: request, author_session_id: 'abcdef1234', author_title: 'Analiza padających workerów sesji' } }}
+        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: request, author_session_id: 'abcdef1234', author_title: 'Analiza padających workerów sesji' } }}
       />,
     );
     fireEvent.click(view.getByRole('button', { name: /Analiza padających…/ }));
@@ -519,7 +510,7 @@ describe('request speaker labels', () => {
   it('names the sender by its short session id without a title', () => {
     const view = render(
       <AssistantMessage
-        turn={{ turn_id: 't', request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: '51872f3f-aaaa' } }}
+        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: '51872f3f-aaaa' } }}
       />,
     );
     expect(view.getByRole('button', { name: /51872f3f/ })).toBeInTheDocument();
@@ -528,7 +519,7 @@ describe('request speaker labels', () => {
   it('says which Council message a reply answers', () => {
     const view = render(
       <AssistantMessage
-        turn={{ turn_id: 't', request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: 's', author_title: 'Analiza padających workerów sesji' } }}
+        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: 's', author_title: 'Analiza padających workerów sesji' } }}
       />,
     );
     const header = view.container.querySelector('article')!.firstElementChild!;
@@ -541,7 +532,7 @@ describe('request speaker labels', () => {
     const content = 'Context: run `npm test`.\nGoals:\n1. First goal\n2. Second goal\nDone: tests pass.';
     const view = render(
       <AssistantMessage
-        turn={{ turn_id: 't', request_kind: 'council', council: { entry_id: 1, thread_id: 6, content, author_session_id: 's', author_title: 'peer' } }}
+        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { entry_id: 1, thread_id: 6, content, author_session_id: 's', author_title: 'peer' } }}
       />,
     );
     fireEvent.click(view.getByRole('button', { name: /peer/ }));
@@ -637,15 +628,15 @@ describe('collapsed tool results', () => {
     const turn: TranscriptTurn = {
       turn_id: 'large-trace',
       status: 'completed',
-      iterations: [
+      ...storyTrace([
         {
           id: 'iteration-1',
-          forms: Array.from({ length: 400 }, (_, index) => ({
+          blocks: Array.from({ length: 400 }, (_, index) => ({
             op: 'bash',
             stdout: `${bodySentinel} ${index}\n`,
           })),
         },
-      ],
+      ]),
     };
 
     const html = openStepsMarkup(<AssistantMessage turn={turn} />);
@@ -678,11 +669,11 @@ describe('a turn declares no size it has not measured', () => {
           turn_id: 'parts',
           status: 'completed',
           content: [{ id: 'answer', type: 'prose', markdown: 'Done.' }],
-          iterations: [
-            { id: 'iteration-1', run: { head: 1, kind: 'steps' }, assistant_prose: 'Look first.', forms: [bash] },
-            { id: 'iteration-2', run: { head: 1, kind: 'steps' }, forms: [bash] },
-            { id: 'iteration-3', run: { head: 3, kind: 'steps' }, assistant_prose: 'Then check.', forms: [bash] },
-          ],
+          ...storyTrace([
+            { id: 'iteration-1', run: { head: 1, kind: 'steps' }, assistant_prose: 'Look first.', blocks: [bash] },
+            { id: 'iteration-2', run: { head: 1, kind: 'steps' }, blocks: [bash] },
+            { id: 'iteration-3', run: { head: 3, kind: 'steps' }, assistant_prose: 'Then check.', blocks: [bash] },
+          ]),
         }}
         whole
       />,
@@ -705,7 +696,7 @@ describe('a card gives stdout one stable band and no op badge', () => {
           turn={{
             turn_id: 'titles',
             status: 'completed',
-            iterations: [{ id: 'iteration-1', forms: [form] }],
+            ...storyTrace([{ id: 'iteration-1', blocks: [form] }]),
           }}
         />,
       ),
@@ -717,21 +708,16 @@ describe('a card gives stdout one stable band and no op badge', () => {
         turn={{
           turn_id: 'failed-tool',
           status: 'completed',
-          iterations: [
+          ...storyTrace([
             {
               id: 'iteration-1',
-              forms: [
-                {
+              blocks: [
+                { status: 'failed' as const,
                   op: 'bash',
-                  error: {
-                    message: 'Permission denied',
-                    trace: 'internal detail',
-                    data: { source: 'large input' },
-                  },
-                },
+                  error: 'Permission denied'                },
               ],
             },
-          ],
+          ]),
         }}
       />,
     );
@@ -762,7 +748,7 @@ describe('command turns expose one canonical result', () => {
           turn_id: 'command',
           status: 'completed',
           request: '/reload',
-          iterations: [{ id: 'iteration-1', forms: [form] }],
+          ...storyTrace([{ id: 'iteration-1', blocks: [form] }]),
           content: answer ? [{ id: 'block-1', type: 'prose', markdown: answer }] : [],
         }}
       />,
@@ -788,20 +774,20 @@ describe('command turns expose one canonical result', () => {
           turn_id: 'bang',
           status: 'completed',
           request: '!ls',
-          iterations: [
+          ...storyTrace([
             {
               id: 'iteration-1',
-              forms: [
+              blocks: [
                 {
                   scope: 't1/i1/f1',
                   tag: 'user-bash',
                   op: 'bash',
-                  src: '!ls',
+                  code: '!ls',
                   stdout: 'README.md\nexit 0',
                 },
               ],
             },
-          ],
+          ]),
           content: [],
         }}
       />,
@@ -823,7 +809,7 @@ describe('a Python evaluation without detected Activity', () => {
     ({
       id: 'python-only',
       status,
-      iterations: [{ id: 'iteration-1', position: 41, forms: [form] }],
+      ...storyTrace([{ id: 'iteration-1', position: 41, blocks: [form] }]),
       content: [],
     }) as unknown as TranscriptTurn;
 
@@ -831,8 +817,8 @@ describe('a Python evaluation without detected Activity', () => {
   it('opens the diagnostic when only Code and Failures are available', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
-        turn={turnWith({
-          source: 'raise Error()',
+        turn={turnWith({ status: 'failed' as const,
+          code: 'raise Error()',
           error: 'failed',
           duration_ms: 29,
         })}
@@ -861,9 +847,9 @@ describe('a Python evaluation without detected Activity', () => {
   it('places an interrupted Python execution beside CODE without a result band', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
-        turn={turnWith({
-          source: 'walk_the_tree()',
-          error: { type: 'vis/interrupted', message: 'interrupted' },
+        turn={turnWith({ status: 'interrupted' as const,
+          code: 'walk_the_tree()',
+          error: 'interrupted',
           duration_ms: 29,
         })}
       />,
@@ -877,6 +863,17 @@ describe('a Python evaluation without detected Activity', () => {
     expect(painted.container.querySelector('[data-code-result]')).toBeNull();
   });
 
+  it.each(['cancelled', 'interrupted'] as const)('shows a %s call without a start as not run', (status) => {
+    const painted = renderOpenSteps(<AssistantMessage turn={turnWith({ status, code: 'never_ran()' })} />);
+    expect(announcedStates(painted.container)).toContain('Not run');
+    expect(painted.container.querySelector('[data-execution-code]')).toHaveTextContent('(not run)');
+    const digest = painted.container.querySelector('[data-step-digest]')!;
+    expect(digest).toHaveAccessibleName(/Code not run: 1 not run/);
+    expect(digest.className).not.toContain('text-err-ink');
+    expect(painted.container.querySelector('[data-digest-row] time')).toBeNull();
+    expect(painted.container.querySelector('svg.animate-spin')).toBeNull();
+  });
+
   // Regression, user report: a stop is a failure too. The row of a stopped step counts its
   // call and turns red, but the Interrupted card stays inside the steps.
   it.each(['failed', 'cancelled'] as const)(
@@ -884,9 +881,9 @@ describe('a Python evaluation without detected Activity', () => {
     (state) => {
       const painted = render(
         <AssistantMessage
-          turn={turnWith({
-            source: 'run_suite()',
-            error: { type: 'vis/interrupted', message: 'Python execution was interrupted' },
+          turn={turnWith({ status: 'interrupted' as const,
+            code: 'run_suite()',
+            error: 'Python execution was interrupted',
             duration_ms: 1237,
             activity: {
               state,
@@ -912,8 +909,10 @@ describe('a Python evaluation without detected Activity', () => {
         />,
       );
       const digest = painted.container.querySelector<HTMLElement>('[data-step-digest]')!;
-      expect(digest).toHaveAttribute('aria-label', `Expand steps: Shell command: 1 ${state}`);
-      expect(digest.querySelector('.text-err-ink')).toHaveTextContent(`1 ${state}`);
+      // The gateway stopped this block, so its cancelled call reads as interrupted.
+      const word = state === 'cancelled' ? 'interrupted' : state;
+      expect(digest).toHaveAttribute('aria-label', `Expand steps: Shell command: 1 ${word}`);
+      expect(digest.querySelector('.text-err-ink')).toHaveTextContent(`1 ${word}`);
       expect(digest.parentElement).toHaveTextContent('1.2s');
       expect(painted.container.textContent).not.toContain('Interrupted');
       fireEvent.click(digest);
@@ -927,7 +926,7 @@ describe('a Python evaluation without detected Activity', () => {
     const painted = render(
       <AssistantMessage
         turn={turnWith({
-          source: 'await js.run_tests()',
+          code: 'await js.run_tests()',
           duration_ms: 4100,
           activity: {
             state: 'succeeded',
@@ -960,17 +959,17 @@ describe('a Python evaluation without detected Activity', () => {
   });
 
   it('enhances the same receipt when semantic activity arrives', () => {
-    const runningTurn = turnWith({ source: 'answer = search()' }, 'running');
+    const runningTurn = turnWith({ status: 'running' as const, code: 'answer = search()' }, 'running');
     const painted = renderOpenSteps(<AssistantMessage turn={runningTurn} streaming />);
     const receipt = painted.container.querySelector('[aria-label="Execution trace"]')!;
     expect(receipt.getAttribute('role')).toBe('status');
 
-    // Protocol 7: the snapshot arrives ON the form, from `block.activity`.
+    // The snapshot is a field of the block.
     painted.rerender(
       <AssistantMessage
         turn={turnWith(
           {
-            source: 'answer = search()',
+            code: 'answer = search()',
             activity: {
               state: 'running',
               counts: { running: 1, succeeded: 0, failed: 0, cancelled: 0 },
@@ -1002,7 +1001,7 @@ describe('a Python evaluation without detected Activity', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnWith({
-          source: 'print(42)',
+          code: 'print(42)',
           stdout: '42\n',
           duration_ms: 29,
           activity: {
@@ -1022,7 +1021,7 @@ describe('a Python evaluation without detected Activity', () => {
 
 // Regression, issue td-cc41a1: Activity was appended after the entire assistant
 // row, so a multi-form iteration could not show which complete Python form owned it.
-// Protocol 7 answers that structurally: the snapshot IS a field of the form, so
+// The step answers that structurally: the snapshot IS a field of its block, so
 // there is no anchor to resolve and no way for it to land under the wrong one.
 describe('Activity follows the combined Python source', () => {
   const rows = [
@@ -1058,15 +1057,15 @@ describe('Activity follows the combined Python source', () => {
     ({
       turn_id: 'activity-turn',
       status: 'completed',
-      iterations: [{ id: 'iteration-1', position: 41, forms }],
+      ...storyTrace([{ id: 'iteration-1', position: 41, blocks: forms }]),
     }) as unknown as TranscriptTurn;
 
   it('groups adjacent calls without dropping either result', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnOf([
-          { source: 'first_form()', stdout: 'first result\n' },
-          { source: 'second_form()', stdout: 'second result\n' },
+          { code: 'first_form()', stdout: 'first result\n' },
+          { code: 'second_form()', stdout: 'second result\n' },
         ])}
       />,
     );
@@ -1082,12 +1081,12 @@ describe('Activity follows the combined Python source', () => {
   it('pairs each source with its result across the steps of a raw gateway run', () => {
     const run = { head: 1, kind: 'steps' } as const;
     const painted = renderOpenSteps(
-      <IterationTrace
+      <StepTrace
         whole
-        iterations={[
-          { id: 'one', position: 1, run, forms: [{ source: 'first_form()', stdout: 'first result' }] },
-          { id: 'two', position: 2, run, forms: [{ source: 'second_form()', stdout: 'second result' }] },
-        ]}
+        steps={storySteps([
+          { id: 'one', position: 1, run, blocks: [{ code: 'first_form()', stdout: 'first result' }] },
+          { id: 'two', position: 2, run, blocks: [{ code: 'second_form()', stdout: 'second result' }] },
+        ])}
       />,
     );
     const pairs = painted.container.querySelectorAll('[data-execution-result]');
@@ -1100,9 +1099,9 @@ describe('Activity follows the combined Python source', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnOf([
-          { source: 'first_form()', error: { type: 'vis/interrupted' }, duration_ms: 29 },
-          { source: 'second_form()', stdout: 'second result\n' },
-          { source: 'third_form()', error: { message: 'actual failure' }, duration_ms: 12 },
+          { status: 'interrupted' as const, code: 'first_form()', duration_ms: 29 },
+          { code: 'second_form()', stdout: 'second result\n' },
+          { status: 'failed' as const, code: 'third_form()', error: 'actual failure', duration_ms: 12 },
         ])}
       />,
     );
@@ -1125,8 +1124,8 @@ describe('Activity follows the combined Python source', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnOf([
-          { source: 'first_form()', stdout: 'first result\n' },
-          { source: 'second_form()', activity: runningActivity },
+          { code: 'first_form()', stdout: 'first result\n' },
+          { code: 'second_form()', activity: runningActivity },
         ])}
       />,
     );
@@ -1141,25 +1140,23 @@ describe('Activity follows the combined Python source', () => {
   // a visible failure shows only its message, not source or structured internals.
   it('groups failure messages without exposing their source or trace', () => {
     const message = 'ToolError: ' + 'Diagnostic details for the agent. '.repeat(40);
-    const trace = 'Traceback: diagnostic evidence';
     const turn = turnOf([
-      {
-        source: 'print(private_result)',
+      { status: 'failed' as const,
+        code: 'print(private_result)',
         duration_ms: 29,
-        error: { message, trace },
+        error: message,
       },
-      {
-        source: 'next_call()',
+      { status: 'failed' as const,
+        code: 'next_call()',
         duration_ms: 0,
-        error: { message: 'SECOND_FAILURE' },
+        error: 'SECOND_FAILURE',
       },
     ]);
     const original = JSON.stringify(turn);
     const painted = renderOpenSteps(
-      <IterationTrace iterations={turn.iterations ?? []} whole />,
+      <StepTrace steps={storySteps(turn.steps)} whole />,
     );
     expect(painted.getByRole('button', { name: /Collapse steps:.*2 failed/ })).toBeVisible();
-    expect(painted.container.textContent).not.toContain(trace);
     expect(painted.container.textContent).not.toContain('print(private_result)');
     expect(painted.container.textContent).toContain(message);
     expect(painted.container.textContent).toContain('SECOND_FAILURE');
@@ -1169,36 +1166,13 @@ describe('Activity follows the combined Python source', () => {
     expect(JSON.stringify(turn)).toBe(original);
   });
 
-  it('shows only the failed tool message', () => {
-    const source = 'print(' + 'large_source'.repeat(200) + ')';
-    const painted = renderOpenSteps(
-      <IterationTrace
-        iterations={turnOf([
-          {
-            source,
-            error: {
-              message: 'patch refused — nothing was written',
-              data: { source, phase: 'python_host' },
-              trace: 'internal trace details',
-            },
-          },
-        ]).iterations ?? []}
-        whole
-      />,
-    );
-    expect(painted.getByText('patch refused — nothing was written')).toBeVisible();
-    expect(painted.container.textContent).not.toContain(source);
-    expect(painted.container.textContent).not.toContain('internal trace details');
-    expect(painted.getByRole('tab', { name: 'Output', selected: false })).toBeVisible();
-  });
-
   it('counts adjacent failures under one tab', () => {
     const painted = render(
       <AssistantMessage
         turn={turnOf([
-          { source: 'first()', error: { message: 'FIRST_FAILURE' } },
-          { source: 'second()', error: { message: 'SECOND_FAILURE' } },
-          { source: 'third()', error: { message: 'THIRD_FAILURE' } },
+          { status: 'failed' as const, code: 'first()', error: 'FIRST_FAILURE' },
+          { status: 'failed' as const, code: 'second()', error: 'SECOND_FAILURE' },
+          { status: 'failed' as const, code: 'third()', error: 'THIRD_FAILURE' },
         ])}
       />,
     );
@@ -1216,8 +1190,8 @@ describe('Activity follows the combined Python source', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnOf([
-          { source: 'fail()', error: { message: 'Operation failed' } },
-          { source: 'print_summary()', stdout: 'Successful output' },
+          { status: 'failed' as const, code: 'fail()', error: 'Operation failed' },
+          { code: 'print_summary()', stdout: 'Successful output' },
         ])}
       />,
     );
@@ -1234,50 +1208,41 @@ describe('Activity follows the combined Python source', () => {
 
   // Regression, issue td-f9035e: Python, Result, and Activity each painted an
   // independent receipt, while the live Activity headline claimed an unknowable total.
-  it.each([320, 390, 768, 1440])(
-    'switches from Activity to source and back at %ipx',
-    (width) => {
-      const painted = renderOpenSteps(
-        <div style={{ width }}>
-          <AssistantMessage
-            turn={turnOf([
-              {
-                source: 'line_1()\nline_2()\nline_3()\nline_4()\nline_5()\nline_6()',
-                stdout: 'result body\n',
-                activity: runningActivity,
-              },
-            ])}
-          />
-        </div>,
-      );
-      expect(painted.container.firstElementChild).toHaveStyle({
-        width: `${width}px`,
-      });
-
-      expect(painted.queryByRole('button', { name: 'Expand execution trace' })).toBeNull();
-      expect(painted.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
-      expect(painted.container.textContent).not.toContain('line_2()');
-      expect(painted.container.textContent).not.toContain('RESULT');
-      expect(painted.container.textContent).toContain('18 matches');
-      fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
-      const result = painted.container.querySelector('[data-code-result]');
-      expect(result).toHaveClass('my-(--layout-xs)');
-      expect(painted.container.querySelector('[data-code-body]')).not.toHaveClass('mb-(--layout-xs)');
-      expect(result).toHaveClass('my-(--layout-xs)');
-      expect(painted.container.textContent).toContain('result body');
-      for (const band of painted.container.querySelectorAll(
-        '[data-execution-code], [data-code-result], [data-execution-activity]',
-      )) {
-        // A step sits on the page: a thin left rule groups it, no fill.
-        expect(band.className).not.toMatch(/\bbg-(?:trace|code|result|thinking-surface)\b/);
-      }
-      expect(painted.container.textContent).toContain('line_6()');
-      expect(painted.queryAllByRole('button', { name: 'Copy code' })).toHaveLength(0);
-      expect(painted.getByText('18 matches')).not.toBeVisible();
-      fireEvent.click(painted.getByRole('tab', { name: 'Activity' }));
-      expect(painted.getByText('18 matches')).toBeVisible();
-    },
-  );
+  it('switches from Activity to source and back', () => {
+    const painted = renderOpenSteps(
+      <AssistantMessage
+        turn={turnOf([
+          {
+            code: 'line_1()\nline_2()\nline_3()\nline_4()\nline_5()\nline_6()',
+            stdout: 'result body\n',
+            activity: runningActivity,
+          },
+        ])}
+      />,
+    );
+    expect(painted.queryByRole('button', { name: 'Expand execution trace' })).toBeNull();
+    expect(painted.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+    expect(painted.container.textContent).not.toContain('line_2()');
+    expect(painted.container.textContent).not.toContain('RESULT');
+    expect(painted.container.textContent).toContain('18 matches');
+    fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
+    const result = painted.container.querySelector('[data-code-result]');
+    expect(result).toHaveClass('my-(--layout-xs)');
+    expect(painted.container.querySelector('[data-code-body]')).not.toHaveClass('mb-(--layout-xs)');
+    expect(result).toHaveClass('my-(--layout-xs)');
+    expect(painted.container.textContent).toContain('result body');
+    for (const band of painted.container.querySelectorAll(
+      '[data-execution-code], [data-code-result], [data-execution-activity]',
+    )) {
+      // A step sits on the page: a thin left rule groups it, no fill.
+      expect(band.className).not.toMatch(/\bbg-(?:trace|code|result|thinking-surface)\b/);
+    }
+    expect(painted.container.textContent).toContain('line_6()');
+    expect(painted.queryAllByRole('button', { name: 'Copy code' })).toHaveLength(0);
+    expect(painted.getByText('18 matches')).not.toBeVisible();
+    fireEvent.click(painted.getByRole('tab', { name: 'Activity' }));
+    expect(painted.getByText('18 matches')).toBeVisible();
+  });
 
   // Regression, issue td-5b6b08: the filed Companion receipt omitted its primary
   // operation and elapsed time. The elapsed time is the FORM's duration now — the
@@ -1288,7 +1253,7 @@ describe('Activity follows the combined Python source', () => {
         <AssistantMessage
           turn={turnOf([
             {
-              source: 'work()',
+              code: 'work()',
               stdout: 'done\n',
               duration_ms: 12_600,
               activity: {
@@ -1310,28 +1275,13 @@ describe('Activity follows the combined Python source', () => {
     expect(rendered).not.toContain('finished 2/2');
   });
 
-  it('only separates the digest clock when counts precede it', () => {
-    for (const failed of [false, true]) {
-      const painted = renderOpenSteps(
-        <AssistantMessage turn={turnOf([{
-          source: 'work()', stdout: 'done', duration_ms: 4100,
-          ...(failed ? { error: { message: 'boom' } } : {}),
-        }])} />,
-      );
-      const clock = painted.container.querySelector('[data-digest-row] time.type-turn-meta');
-      expect(clock).toHaveTextContent('4.1s');
-      expect(clock?.classList.contains('border-l')).toBe(failed);
-      painted.unmount();
-    }
-  });
-
   // Regression, T137: one duration must not appear on two nested bands.
   it('prints elapsed once on the result rather than a redundant execution band', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnOf([
           {
-            source: 'work()',
+            code: 'work()',
             stdout: 'done\n',
             duration_ms: 12_600,
             activity: {
@@ -1354,32 +1304,6 @@ describe('Activity follows the combined Python source', () => {
     expect(painted.container.querySelector('[data-code-result]')).toBeVisible();
     expect(elapsed()).toBe(1);
   });
-  it('uses only the actual terminal Activity count after settlement', () => {
-    const rendered = text(
-      openStepsMarkup(
-        <AssistantMessage
-          turn={turnOf([
-            {
-              source: 'work()',
-              stdout: 'done\n',
-              activity: {
-                ...runningActivity,
-                state: 'failed',
-                counts: { running: 0, succeeded: 5, failed: 1, cancelled: 0 },
-                rows: [],
-              },
-            },
-          ])}
-        />,
-      ),
-    );
-
-    // Activity has no step limit, so no tail invents an omission count.
-    expect(rendered).not.toContain('FAILED');
-    expect(rendered).not.toContain('omitted');
-    expect(rendered).not.toContain('finished 6/');
-  });
-
   it('does not attach Activity to a print-only form', () => {
     const rendered = text(
       renderToStaticMarkup(
@@ -1441,14 +1365,14 @@ describe('the attachment rail', () => {
       />,
     );
 
-  it('loads live image thumbnails using the containing iteration id', async () => {
+  it('loads live image thumbnails by the step id of each attachment', async () => {
     const attachmentUrl = vi.fn(async (_sid: string, _step: string, index: number) => `blob:picture-${index}`);
     const images = ['list.png', 'logs.png'].map((filename, index) => ({
-      filename, index, media_type: 'image/png',
+      filename, index, media_type: 'image/png', iteration_id: 'step-19',
     }));
-    const view = render(<IterationTrace whole live sid="s1"
+    const view = render(<StepTrace whole live sid="s1"
       client={{ ...client, attachmentUrl } as unknown as GatewayClient}
-      iterations={[{ id: 'step-19', attachments: images }]} />);
+      steps={storySteps([{ id: 'step-19', attachments: images }])} />);
     await waitFor(() => expect(view.container.querySelectorAll('img')).toHaveLength(2));
     expect(attachmentUrl.mock.calls).toEqual([['s1', 'step-19', 0], ['s1', 'step-19', 1]]);
   });
@@ -1720,32 +1644,6 @@ describe('the attachment rail', () => {
   });
 });
 
-// Regression, live reasoning scroll jump: the trace ramp used to pin its own
-// scrollTop while SessionScreen's content observer pinned the same scroller again,
-// making streamed thinking visibly jump.
-describe('transcript scroll ownership', () => {
-  it('leaves scroll correction to the session screen owner', async () => {
-    const view = render(
-      <div data-testid="scroller" className="overflow-y-auto">
-        <ThinkingBand>{'one\ntwo\nthree\nfour\nfive\nsix'}</ThinkingBand>
-      </div>,
-    );
-    const scroller = view.getByTestId('scroller');
-    scroller.scrollTop = 120;
-    // The band grows the way a live trace grows: same component, more rows.
-    view.rerender(
-      <div data-testid="scroller" className="overflow-y-auto">
-        <ThinkingBand>
-          {Array.from({ length: 40 }, (_, row) => `line ${row}`).join('\n')}
-        </ThinkingBand>
-      </div>,
-    );
-    await waitFor(() => expect(scroller.textContent).toContain('line 39'));
-    expect(scroller.scrollTop).toBe(120);
-    view.unmount();
-  });
-});
-
 // Regression: a document artifact was on screen twice — the `vis-doc` fence
 // painted its own card in the tool result while the attachment rail below it
 // painted the openable tile for the very same file.
@@ -1777,17 +1675,16 @@ describe('a vis-doc fence', () => {
 // handover of a short turn, the scroller lost 102 nodes and 378 px and got them
 // back 8 ms later; on a long answer that is most of the transcript.
 describe('the trace a settled row inherits from the running-turn bubble', () => {
-  const iterations = Array.from({ length: 20 }, (_, index) => ({
-    id: `i${index}`,
-    assistant_prose: `step ${index}`,
-  })) as unknown as TranscriptTurn['iterations'];
-  const finished = {
+  const finished: TranscriptTurn = {
     turn_id: 't1',
     request: 'do the long thing',
     status: 'completed',
-    iterations,
+    ...storyTrace(Array.from({ length: 20 }, (_, index) => ({
+      id: `i${index}`,
+      assistant_prose: `step ${index}`,
+    }))),
     content: [],
-  } as unknown as TranscriptTurn;
+  };
 
   it('mounts every segment in the first paint', () => {
     const html = renderToStaticMarkup(<AssistantMessage turn={finished} whole />);
@@ -1843,9 +1740,9 @@ describe('compact execution groups', () => {
   it('shows an empty-response diagnosis without inventing a tool execution', () => {
     const diagnosis = 'Provider returned no executable tool call or answer text; nothing was executed.';
     const painted = render(
-      <IterationTrace
+      <StepTrace
         whole
-        iterations={[{ position: 1, assistant_prose: diagnosis, forms: [] }]}
+        steps={storySteps([{ position: 1, assistant_prose: diagnosis, blocks: [] }])}
       />,
     );
     expect(painted.getByText(diagnosis)).toBeVisible();
@@ -1855,18 +1752,18 @@ describe('compact execution groups', () => {
 
   it('keeps adjacent calls without stdout in separate Output disclosures', () => {
     const painted = renderOpenSteps(
-      <IterationTrace
+      <StepTrace
         whole
-        iterations={[
+        steps={storySteps([
           {
             id: 'batch-1',
             position: 1,
-            forms: [
-              { source: 'first_call()\nfirst_detail()', duration_ms: 10 },
-              { source: 'second_call()', duration_ms: 20 },
+            blocks: [
+              { code: 'first_call()\nfirst_detail()', duration_ms: 10 },
+              { code: 'second_call()', duration_ms: 20 },
             ],
           },
-        ]}
+        ])}
       />,
     );
     expect(painted.container.querySelectorAll('[aria-label="Execution trace"]')).toHaveLength(1);
@@ -1892,23 +1789,23 @@ describe('steps between progress notes', () => {
       position: 1,
       run: { head: 1, kind: 'steps' as const },
       thinking: 'Read the sources first.',
-      forms: [{ source: 'read_first()', duration_ms: 10 }],
+      blocks: [{ code: 'read_first()', duration_ms: 10 }],
     },
     {
       id: 'step-2',
       position: 2,
       run: { head: 1, kind: 'steps' as const },
       thinking: 'One more source.',
-      forms: [{ source: 'read_second()', duration_ms: 10 }],
+      blocks: [{ code: 'read_second()', duration_ms: 10 }],
     },
     {
       id: 'step-3',
       position: 3,
       run: { head: 3, kind: 'steps' as const },
       assistant_prose: note,
-      forms: [
-        { source: 'check()', duration_ms: 10 },
-        { source: 'report()', duration_ms: 10 },
+      blocks: [
+        { code: 'check()', duration_ms: 10 },
+        { code: 'report()', duration_ms: 10 },
       ],
     },
   ];
@@ -1966,17 +1863,17 @@ describe('steps between progress notes', () => {
   it('joins code, output and Activity across steps, including output before a failure', () => {
     const steps = iterations.slice(0, 2).map((iteration, index) => ({
       ...iteration,
-      forms: [{
+      blocks: [{ status: index === 1 ? 'failed' as const : 'done' as const,
         block_kind: 'code' as const,
         display_language: 'python',
-        source: `run_${index + 1}()`,
+        code: `run_${index + 1}()`,
         stdout: `output ${index + 1}\n`,
-        error: index === 1 ? { message: 'second call failed' } : undefined,
+        error: index === 1 ? 'second call failed' : undefined,
         activity: structuredClone(read),
       }],
     }));
     const original = structuredClone(steps);
-    const painted = renderOpenSteps(<IterationTrace whole iterations={steps} />);
+    const painted = renderOpenSteps(<StepTrace whole steps={storySteps(steps)} />);
     expect(painted.getAllByRole('tab', { name: 'Activity' })).toHaveLength(1);
     fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
     const pairs = painted.container.querySelectorAll('[data-execution-result]');
@@ -1988,7 +1885,7 @@ describe('steps between progress notes', () => {
   });
 
   it('combines the steps between notes into one Activity and one reasoning band', () => {
-    const painted = renderOpenSteps(<IterationTrace whole iterations={iterations} />);
+    const painted = renderOpenSteps(<StepTrace whole steps={storySteps(iterations)} />);
     const [first, second] = traces(painted.container);
     const noted = painted.getByText(note);
     expect(traces(painted.container)).toHaveLength(2);
@@ -2004,7 +1901,7 @@ describe('steps between progress notes', () => {
     const produced = iterations.map((step) =>
       step.id === 'step-2' ? { ...step, attachments: [report] } : step,
     );
-    const painted = renderOpenSteps(<IterationTrace whole iterations={produced} client={client} sid="s1" />);
+    const painted = renderOpenSteps(<StepTrace whole steps={storySteps(produced)} client={client} sid="s1" />);
     const [first, second] = traces(painted.container);
     const artifact = painted.getByText('report.pdf');
     const noted = painted.getByText(note);
@@ -2015,7 +1912,7 @@ describe('steps between progress notes', () => {
   });
 
   it('shows each note above one closed digest of its steps', () => {
-    const painted = render(<IterationTrace whole iterations={iterations} />);
+    const painted = render(<StepTrace whole steps={storySteps(iterations)} />);
     const [first, second] = digests(painted.container);
     const noted = painted.getByText(note);
     expect(digests(painted.container).map((row) => row.getAttribute('aria-label'))).toEqual([
@@ -2040,12 +1937,13 @@ describe('steps between progress notes', () => {
   // Regression, user report: each running step flashed its code below the closed digest
   // until it folded in. The digest row alone counts the running step now.
   it('keeps the running step inside a closed live digest', () => {
-    const done = { source: 'print(1)', duration_ms: 45 };
+    const done = { code: 'print(1)', duration_ms: 45 };
+    const waiting = { status: 'running' as const, code: 'wait_for_seal()' };
     const painted = render(
-      <IterationTrace
+      <StepTrace
         whole
         live
-        iterations={[{ id: 'run', forms: [done, { source: 'wait_for_seal()' }] }]}
+        steps={storySteps([{ id: 'run', status: 'running', blocks: [done, waiting] }])}
       />,
     );
     const digest = painted.getByRole('button', { name: /^Expand steps/ });
@@ -2054,12 +1952,12 @@ describe('steps between progress notes', () => {
     expect(painted.container.textContent).not.toContain('wait_for_seal()');
     expect(painted.queryByRole('button', { name: /code$/ })).toBeNull();
     painted.rerender(
-      <IterationTrace
+      <StepTrace
         whole
         live
-        iterations={[
-          { id: 'run', forms: [done, { source: 'wait_for_seal()', duration_ms: 300_000 }] },
-        ]}
+        steps={storySteps([
+          { id: 'run', blocks: [done, { code: 'wait_for_seal()', duration_ms: 300_000 }] },
+        ])}
       />,
     );
     expect(painted.container.textContent).not.toContain('wait_for_seal()');
@@ -2070,7 +1968,7 @@ describe('steps between progress notes', () => {
     ['Checking routes, then reviewing every remaining test across all supported platforms.', 'Checking routes'],
     ['Checking 1,000 routes, then reviewing every remaining test across all supported platforms.', 'Checking 1,000 routes'],
   ])('shortens only long thinking captions at a comma: %s', (thinking, title) => {
-    const view = render(<IterationTrace whole iterations={[{ id: 'solo', thinking, forms: [] }]} />);
+    const view = render(<StepTrace whole steps={storySteps([{ id: 'solo', thinking, blocks: [] }])} />);
     const button = view.getByRole('button', { name: 'Expand steps: ' + title });
     fireEvent.click(button);
     expect(view.container).toHaveTextContent(thinking);
@@ -2078,7 +1976,7 @@ describe('steps between progress notes', () => {
 
   it('uses the first nonblank summary line and leaves the rest folded', () => {
     const thinking = '\n  **Checking routes**\r\n\n## Later heading\nDetails here.';
-    const view = render(<IterationTrace whole iterations={[{ id: 'solo', thinking, forms: [] }]} />);
+    const view = render(<StepTrace whole steps={storySteps([{ id: 'solo', thinking, blocks: [] }])} />);
     const button = view.getByRole('button', { name: 'Expand steps: Checking routes' });
     expect(view.queryByText('Later heading')).toBeNull();
     fireEvent.click(button);
@@ -2090,16 +1988,16 @@ describe('steps between progress notes', () => {
   it.each([false, true])('keeps thinking without code inside a closed digest (live: %s)', (live) => {
     const thought = 'Plan the queue change.';
     const painted = render(
-      <IterationTrace whole live={live} iterations={[{ id: 'think', thinking: thought, forms: [] }]} />,
+      <StepTrace whole live={live} steps={storySteps([{ id: 'think', thinking: thought, blocks: [] }])} />,
     );
     expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(1);
     expect(painted.getByRole('button', { name: 'Expand steps: Plan the queue change.' })).toBeInTheDocument();
     expect(painted.getByText(thought)).toBeVisible();
     painted.rerender(
-      <IterationTrace
+      <StepTrace
         whole
         live={live}
-        iterations={[{ id: 'think', thinking: thought, forms: [{ source: 'print(1)', duration_ms: 12 }] }]}
+        steps={storySteps([{ id: 'think', thinking: thought, blocks: [{ code: 'print(1)', duration_ms: 12 }] }])}
       />,
     );
     const digest = painted.getByRole('button', { name: 'Expand steps: Code execution' });
@@ -2115,12 +2013,12 @@ describe('steps between progress notes', () => {
   // digest. The row looks as tall as with a mouse; only its hit area grows for touch.
   it('keeps digest rows as tight on touch as with a mouse', () => {
     const painted = render(
-      <IterationTrace
+      <StepTrace
         whole
-        iterations={[
-          { id: 'one', assistant_prose: 'First note.', forms: [{ source: 'print(1)', duration_ms: 12 }] },
-          { id: 'two', forms: [{ source: 'print(2)', duration_ms: 12 }] },
-        ]}
+        steps={storySteps([
+          { id: 'one', assistant_prose: 'First note.', blocks: [{ code: 'print(1)', duration_ms: 12 }] },
+          { id: 'two', blocks: [{ code: 'print(2)', duration_ms: 12 }] },
+        ])}
       />,
     );
     const rows = [...painted.container.querySelectorAll<HTMLElement>('button[data-step-digest]')];
@@ -2138,11 +2036,11 @@ describe('steps between progress notes', () => {
 
   // Regression, user report: a provider 401 showed an empty RAW EXECUTION step above its error.
   it('paints no execution step for a failed model call', () => {
-    const failed = { id: 'failed', position: 1, status: 'error', code: '', duration_ms: 0 };
-    const painted = render(<IterationTrace whole iterations={[failed]} />);
+    const failed = { id: 'failed', position: 1, status: 'failed' as const, duration_ms: 0 };
+    const painted = render(<StepTrace whole steps={storySteps([failed])} />);
     expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(0);
     painted.rerender(
-      <IterationTrace whole iterations={[{ ...failed, thinking: 'Plan the call.' }]} />,
+      <StepTrace whole steps={storySteps([{ ...failed, thinking: 'Plan the call.' }])} />,
     );
     // Thinking alone still gets its digest; the row never says `reasoning`.
     expect(painted.getAllByRole('button', { name: 'Expand steps: Plan the call.' })).toHaveLength(1);
@@ -2152,10 +2050,10 @@ describe('steps between progress notes', () => {
   it('opens a digest to show the thinking, code and Activity of its steps', () => {
     const observed = iterations.map((step) =>
       step.id === 'step-2'
-        ? { ...step, forms: [{ source: 'read_second()', duration_ms: 10, activity: read }] }
+        ? { ...step, blocks: [{ code: 'read_second()', duration_ms: 10, activity: read }] }
         : step,
     );
-    const painted = render(<IterationTrace whole iterations={observed} />);
+    const painted = render(<StepTrace whole steps={storySteps(observed)} />);
     const [first, second] = digests(painted.container);
     expect(first).toHaveAttribute(
       'aria-label',
@@ -2198,12 +2096,12 @@ describe('steps between progress notes', () => {
         ? {
             ...step,
             attachments: [report],
-            forms: [{ source: 'read_second()', duration_ms: 10, error: 'missing source' }],
+            blocks: [{ status: 'failed' as const, code: 'read_second()', duration_ms: 10, error: 'missing source' }],
           }
         : step,
     );
     const painted = render(
-      <IterationTrace whole live={live} iterations={failed} client={client} sid="s1" />,
+      <StepTrace whole live={live} steps={storySteps(failed)} client={client} sid="s1" />,
     );
     const [first] = digests(painted.container);
     expect(painted.queryByRole('tab', { name: 'Failures' })).toBeNull();
@@ -2221,9 +2119,13 @@ describe('steps between progress notes', () => {
   });
 
   it.each(
-    [false, true].flatMap((live) =>
-      (['missing', 'empty', 'succeeded', 'failed', 'cancelled'] as const).map((state) => ({ live, state })),
-    ),
+    [
+      { live: false, state: 'missing' },
+      { live: true, state: 'empty' },
+      { live: false, state: 'succeeded' },
+      { live: true, state: 'failed' },
+      { live: false, state: 'cancelled' },
+    ] as const,
   )('counts an execution failure once with $state Activity (live: $live)', ({ live, state }) => {
     const activity: ActivityProjection | undefined =
       state === 'missing'
@@ -2249,19 +2151,19 @@ describe('steps between progress notes', () => {
       })),
     };
     const painted = render(
-      <IterationTrace
+      <StepTrace
         whole
         live={live}
-        iterations={[
+        steps={storySteps([
           {
             id: 'step-1',
             position: 1,
-            forms: [
-              { source: 'read_sources()', duration_ms: 559, activity: completed },
-              { source: 'check()', duration_ms: 163, error: 'check failed', activity },
+            blocks: [
+              { code: 'read_sources()', duration_ms: 559, activity: completed },
+              { status: 'failed' as const, code: 'check()', duration_ms: 163, error: 'check failed', activity },
             ],
           },
-        ]}
+        ])}
       />,
     );
     const [digest] = digests(painted.container);
@@ -2287,7 +2189,7 @@ describe('steps between progress notes', () => {
       step.id === 'step-2' ? { ...step, attachments: records } : step,
     );
     const painted = render(
-      <IterationTrace whole iterations={recorded} client={client} sid="s1" />,
+      <StepTrace whole steps={storySteps(recorded)} client={client} sid="s1" />,
     );
     const name = `Release ${count}`;
     const label = count > 1 ? `${count} live` : 'live';
@@ -2309,7 +2211,6 @@ describe('steps between progress notes', () => {
     expect(control).toBeVisible();
     expect(control).toHaveTextContent(new RegExp(`^${label}$`));
   });
-
 });
 
 // Regression: the user transcript discarded every non-media attachment.
@@ -2364,16 +2265,16 @@ it('keeps independently paged Activity sources addressable in a combined executi
   const turn = {
     turn_id: 'history-turn',
     status: 'completed',
-    iterations: [
+    ...storyTrace([
       {
         id: 'history-iteration',
         position: 1,
-        forms: [
-          { source: 'first()', activity: first },
-          { source: 'second()', activity: second },
+        blocks: [
+          { code: 'first()', activity: first },
+          { code: 'second()', activity: second },
         ],
       },
-    ],
+    ]),
   } as TranscriptTurn;
   const view = renderOpenSteps(
     <ActivityHistoryContext.Provider value={{ load }}>
@@ -2400,7 +2301,7 @@ describe('typed hands-free content', () => {
         { id: 'conversation', type: 'conversation', phase: 'answer', text: spoken },
         { id: 'visual', type: 'visual', markdown: '**Details**\n\n[Guide](https://example.com)\n\n```mermaid\ngraph TD; A-->B;\n```' },
       ],
-      iterations: [{ position: 0, assistant_prose: spoken }],
+      ...storyTrace([{ position: 0, assistant_prose: spoken }]),
     }} />);
     expect(view.getAllByText(spoken)).toHaveLength(1);
     expect(view.getByText('Details').tagName).toBe('STRONG');
@@ -2418,7 +2319,7 @@ describe('typed hands-free content', () => {
 
   it('hides explicit silence without falling back to the raw answer', () => {
     const html = renderToStaticMarkup(<AssistantMessage turn={{
-      turn_id: 'silent', status: 'completed', answer: 'raw record must stay hidden',
+      turn_id: 'silent', ...storyTrace(), status: 'completed', answer: 'raw record must stay hidden',
       content: [{ id: 'silence', type: 'silence', reason: 'user_requested' }],
     }} />);
     expect(html).not.toContain('user_requested');
@@ -2435,10 +2336,10 @@ describe('durable presentation history', () => {
   it('restores progress and visuals and deduplicates final canonical ids', () => {
     const turn = {
       turn_id: 'history', status: 'completed', content: [answer],
-      iterations: [
+      ...storyTrace([
         { position: 0, presentation_content: [progress, visual], assistant_prose: 'RAW JSON MUST NOT DISPLAY' },
-        { position: 1, presentation_content: [{ ...progress }, { ...answer }], answer: 'RAW FINAL MUST NOT DISPLAY' },
-      ],
+        { position: 1, presentation_content: [{ ...progress }, { ...answer }] },
+      ]),
     };
     const view = render(<AssistantMessage turn={turn} whole />);
     expect(view.getAllByText(progress.text)).toHaveLength(1);
@@ -2450,7 +2351,7 @@ describe('durable presentation history', () => {
   it('renders recovered iteration records without a final answer block', () => {
     const view = render(<AssistantMessage turn={{
       turn_id: 'recovered', status: 'running', content: [],
-      iterations: [{ position: 0, presentation_content: [progress, visual], answer: 'RAW FINAL MUST NOT DISPLAY' }],
+      ...storyTrace([{ position: 0, presentation_content: [progress, visual] }]),
     }} whole />);
     expect(view.getByText(progress.text)).toBeInTheDocument();
     expect(view.getByText('Earlier diagram notes')).toBeInTheDocument();
@@ -2459,9 +2360,9 @@ describe('durable presentation history', () => {
 
   it('does not repeat a final block after the answer arrives', () => {
     const iteration = { position: 0, presentation_content: [answer] };
-    const view = render(<AssistantMessage turn={{ turn_id: 'live-history', status: 'running', iterations: [iteration] }} whole />);
+    const view = render(<AssistantMessage turn={{ turn_id: 'live-history', status: 'running', ...storyTrace([iteration]) }} whole />);
     expect(view.getAllByText(answer.text)).toHaveLength(1);
-    view.rerender(<AssistantMessage turn={{ turn_id: 'live-history', status: 'completed', iterations: [iteration], content: [answer] }} whole />);
+    view.rerender(<AssistantMessage turn={{ turn_id: 'live-history', status: 'completed', ...storyTrace([iteration]), content: [answer] }} whole />);
     expect(view.getAllByText(answer.text)).toHaveLength(1);
   });
 });

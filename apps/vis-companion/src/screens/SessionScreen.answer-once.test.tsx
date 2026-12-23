@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 
-import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
-import type { SseEvent } from '../lib/types';
+import {
+  renderSessionScreen, sessionFixture, stepText, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep,
+} from './session-screen-harness';
+import type { SseEvent, TranscriptTurn } from '../lib/types';
 
 const linger = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -16,23 +18,22 @@ function painted(text: string): number {
 // can carry the same answer. The transcript must show it once.
 describe('an answer that arrives more than once', () => {
   const ANSWER = 'The final answer, in prose, with no code form.';
+  const first = turnStep('gw-1', 1, { status: 'done', thinking: 'weighing it up' });
+  const last = turnStep('gw-1', 2, { status: 'done', revision: 3, assistant_prose: ANSWER });
   const bubble = {
     id: 'gw-1',
     request: 'explain the failure',
-    answer: '',
-    iterations: [{ position: 0, thinking: 'weighing it up' }],
     startedAt: Date.now(),
     status: 'running' as const,
   };
   // The row the engine persists for that same turn, carrying the answer again.
-  const settledRow = {
+  const settledRow = turnRow({
     turn_id: 'gw-1',
     request: 'explain the failure',
-    status: 'completed',
     created_at: Date.now(),
     content: [{ id: 'b1', type: 'prose', markdown: ANSWER }],
-    iterations: [{ position: 0, thinking: 'weighing it up' }],
-  };
+    steps: [first, last],
+  });
 
   function mount() {
     const events = subscriptionHub();
@@ -44,6 +45,7 @@ describe('an answer that arrives more than once', () => {
         current_turn_id: 'gw-1',
         running_request: 'explain the failure',
       }),
+      attachSteps: [first],
       client: {
         cachedRunningTurn: () => ({ turn: bubble, seq: 5 }),
         cachedTranscript: () => [],
@@ -52,8 +54,15 @@ describe('an answer that arrives more than once', () => {
       subscriptions: { subscribeSession: events.subscribeSession },
     });
     return {
-      emit: (event: Record<string, unknown>) => {
-        act(() => events.emit(event as unknown as SseEvent));
+      emit: (event: SseEvent) => {
+        act(() => events.emit(event));
+      },
+      /** The last step streams the answer as its prose, then closes. */
+      stream: () => {
+        act(() => {
+          events.emit(stepUpdated('gw-1', turnStep('gw-1', 2), { seq: 10 }));
+          events.emit(stepText('gw-1', 1, ANSWER, { position: 2, seq: 11 }));
+        });
       },
       land: () => {
         persisted = [settledRow];
@@ -61,59 +70,19 @@ describe('an answer that arrives more than once', () => {
     };
   }
 
-  it('paints it once when the terminal frame repeats the streamed prose', async () => {
-    const { emit } = mount();
+  it('paints it once while it streams, at the terminal frame and as the stored row', async () => {
+    const { emit, stream, land } = mount();
     expect(await screen.findByText('explain the failure')).toBeInTheDocument();
-
-    // The last iteration writes no code, so its prose streams on the TURN's own
-    // content block — the gateway's `<turn-id>:content:<n>`, never a
-    // `:assistant-prose:` one.
-    emit({
-      type: 'content.block.delta',
-      turn_id: 'gw-1',
-      seq: 10,
-      iteration: 2,
-      block_id: 'gw-1:content:6',
-      field: 'markdown',
-      text: ANSWER,
-      offset: 0,
-    });
+    stream();
     expect(await screen.findByText(ANSWER)).toBeInTheDocument();
     expect(painted(ANSWER)).toBe(1);
-
-    // The terminal frame ships the SAME Markdown under a fresh block id.
-    emit({
-      type: 'turn.completed',
-      turn_id: 'gw-1',
-      seq: 11,
-      status: 'completed',
-      content: [{ id: 'block_b879da55', type: 'prose', markdown: ANSWER }],
-    });
-    await linger(50);
-    expect(painted(ANSWER)).toBe(1);
-  });
-
-  it("still paints it once after the persisted row takes the bubble's place", async () => {
-    const { emit, land } = mount();
-    expect(await screen.findByText('explain the failure')).toBeInTheDocument();
-    emit({
-      type: 'content.block.delta',
-      turn_id: 'gw-1',
-      seq: 10,
-      iteration: 2,
-      block_id: 'gw-1:content:6',
-      field: 'markdown',
-      text: ANSWER,
-      offset: 0,
-    });
     land();
-    emit({
-      type: 'turn.completed',
-      turn_id: 'gw-1',
-      seq: 11,
-      status: 'completed',
-      content: [{ id: 'block_b879da55', type: 'prose', markdown: ANSWER }],
-    });
+    // The terminal frame ships the SAME Markdown under a fresh block id.
+    emit(stepUpdated('gw-1', last, { seq: 12 }));
+    emit(turnEnded('gw-1', [first, last], {
+      seq: 13, content: [{ id: 'block_b879da55', type: 'prose', markdown: ANSWER }],
+    }));
+    expect(painted(ANSWER)).toBe(1);
 
     // Long enough for the settle poll to have read the transcript and swapped the
     // running-turn bubble for the persisted row.
@@ -124,26 +93,20 @@ describe('an answer that arrives more than once', () => {
 
 // Regression, issue #145 in its other carrier: the model narrates its answer and
 // then passes the SAME text to `done(...)`, so the persisted row holds it twice —
-// once as the iteration's `assistant_prose` (`prose-beyond-code` only strips prose
+// once as the step's `assistant_prose` (`prose-beyond-code` only strips prose
 // that restates the CODE) and once as the turn's answer block. The trace and the
 // answer band would then paint one answer twice, at two different widths.
 describe('an answer its own trace repeats', () => {
   const ANSWER = 'The change is in state.rs and the suite is green.';
-  const narratedRow = {
+  const narratedRow = turnRow({
     turn_id: 'engine-row-2',
     request: 'summarize the fix',
-    status: 'completed',
     created_at: Date.now(),
     content: [{ id: 'b2', type: 'prose', markdown: ANSWER }],
-    iterations: [
-      {
-        position: 0,
-        thinking: 'weighing it up',
-        assistant_prose: ANSWER,
-        forms: [{ block_id: 'f1', code: 'done("...")' }],
-      },
-    ],
-  };
+    steps: [turnStep('engine-row-2', 1, {
+      status: 'done', thinking: 'weighing it up', assistant_prose: ANSWER, blocks: [{ code: 'done("...")' }],
+    })],
+  });
 
   it('paints it once', async () => {
     renderSessionScreen({
@@ -158,12 +121,12 @@ describe('an answer its own trace repeats', () => {
   });
 });
 
-// Regression, issue #145: a stored row with no content blocks can repeat the
-// answer in its last iteration's answer and assistant_prose fields.
-describe('an answer promoted out of a content-less row', () => {
+// Regression, issue #145: a stored row with no content blocks has the answer only as the
+// prose of its last step.
+describe('the answer of a stored row and the prose of its steps', () => {
   const ANSWER = 'The suite is green and the pin is unchanged.';
 
-  function mountRow(row: Record<string, unknown>) {
+  function mountRow(row: TranscriptTurn) {
     renderSessionScreen({
       client: {
         cachedTranscript: () => [row],
@@ -172,23 +135,16 @@ describe('an answer promoted out of a content-less row', () => {
     });
   }
 
-  const promotedRow = {
-    turn_id: 'engine-row-3',
+  const stored = (tid: string, prose: string, content: TranscriptTurn['content']) => turnRow({
+    turn_id: tid,
     request: 'did anything else move',
-    status: 'completed',
     created_at: Date.now(),
-    iterations: [
-      {
-        position: 0,
-        thinking: 'weighing it up',
-        assistant_prose: ANSWER,
-        answer: ANSWER,
-      },
-    ],
-  };
+    content,
+    steps: [turnStep(tid, 1, { status: 'done', thinking: 'weighing it up', assistant_prose: prose })],
+  });
 
-  it('paints it once', async () => {
-    mountRow(promotedRow);
+  it('paints it once when the row has no content', async () => {
+    mountRow(stored('engine-row-3', ANSWER, []));
     expect(await screen.findByText('did anything else move')).toBeInTheDocument();
     await linger(50);
     expect(painted(ANSWER)).toBe(1);
@@ -196,11 +152,7 @@ describe('an answer promoted out of a content-less row', () => {
 
   it('keeps commentary that only resembles the answer', async () => {
     const commentary = 'The suite is green, and the pin is unchanged.';
-    mountRow({
-      ...promotedRow,
-      turn_id: 'engine-row-4',
-      iterations: [{ position: 0, assistant_prose: commentary, answer: ANSWER }],
-    });
+    mountRow(stored('engine-row-4', commentary, [{ id: 'b4', type: 'prose', markdown: ANSWER }]));
     expect(await screen.findByText('did anything else move')).toBeInTheDocument();
     await linger(50);
     expect(painted(commentary)).toBe(1);
@@ -216,14 +168,15 @@ describe('typed hands-free answer delivery', () => {
       { id: 'presentation-c', type: 'conversation' as const, phase: 'answer' as const, text: 'The typed result is ready.' },
       { id: 'presentation-v', type: 'visual' as const, markdown: '**Visual verification**' },
     ];
-    const row = { turn_id: 'typed-turn', request: 'show a typed result', status: 'completed', content };
-    let persisted: (typeof row)[] = [];
+    const step = turnStep('typed-turn', 1, { status: 'done', revision: 2, presentation_content: content });
+    const row = turnRow({ turn_id: 'typed-turn', request: 'show a typed result', content, steps: [step] });
+    let persisted: TranscriptTurn[] = [];
     let persistedRead = false;
     renderSessionScreen({
-      session: sessionFixture({ live: true, status: 'running', current_turn_id: 'typed-turn', running_request: row.request }),
+      session: sessionFixture({ live: true, status: 'running', current_turn_id: 'typed-turn', running_request: row.request! }),
       client: {
         cachedRunningTurn: () => ({ turn: {
-          id: row.turn_id, request: row.request, answer: '', iterations: [],
+          id: row.turn_id, request: row.request,
           startedAt: Date.now(), status: 'running' as const,
         }, seq: 5 }),
         cachedTranscript: () => [],
@@ -234,26 +187,22 @@ describe('typed hands-free answer delivery', () => {
       },
       subscriptions: { subscribeSession: events.subscribeSession },
     });
-    await screen.findByText(row.request);
+    await screen.findByText(row.request!);
     let seq = 6;
-    const emit = (frame: Record<string, unknown>) => act(() => events.emit({
-      turn_id: row.turn_id, seq: seq++, ...frame,
-    } as unknown as SseEvent));
-    for (const block of content) {
-      emit({ type: 'content.block.started', iteration: 0, block });
-      emit({ type: 'content.block.completed', block_id: block.id });
-    }
+    const emit = (frame: SseEvent) => act(() => events.emit({ ...frame, seq: seq++ }));
+    emit(stepUpdated(row.turn_id, turnStep(row.turn_id, 1, { presentation_content: content })));
     expect(await screen.findByText(content[0].text!)).toBeInTheDocument();
     expect(await screen.findByText('Visual verification')).toBeInTheDocument();
-    for (const block of content) emit({ type: 'content.block.started', iteration: 0, block });
+    emit(stepUpdated(row.turn_id, turnStep(row.turn_id, 1, { presentation_content: content })));
+    emit(stepUpdated(row.turn_id, step));
     await linger(200);
     expect(painted(content[0].text!)).toBe(1);
     expect(painted('Visual verification')).toBe(1);
-    emit({ type: 'turn.completed', status: 'completed', content });
+    emit(turnEnded(row.turn_id, [step], { content }));
     await linger(50);
     expect(painted(content[0].text!)).toBe(1);
     persisted = [row];
-    emit({ type: 'transcript.updated' });
+    emit({ type: 'transcript.updated', turn_id: row.turn_id });
     await waitFor(() => expect(persistedRead).toBe(true));
     expect(painted(content[0].text!)).toBe(1);
     expect(painted('Visual verification')).toBe(1);

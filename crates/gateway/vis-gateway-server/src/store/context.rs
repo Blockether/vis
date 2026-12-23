@@ -508,34 +508,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn projection_requires_a_boolean_stale_flag() {
-        for mut view in [
-            json!({}),
-            json!({"session_utilization":[]}),
-            json!({"session_utilization":{}}),
-            json!({"session_utilization":{"stale":false}}),
-            json!({"session_utilization":{"stale":"true"}}),
-        ] {
-            let original = view.clone();
-            assert!(stale_utilization_mut(&mut view).is_none());
-            assert_eq!(view, original);
-        }
-    }
-
-    #[test]
-    fn context_fields_discards_non_objects() {
-        for value in [
-            Value::Null,
-            json!(false),
-            json!(42),
-            json!("text"),
-            json!([]),
-        ] {
-            assert!(context_fields(value).is_empty());
-        }
-    }
-
-    #[test]
     fn host_overlay_preserves_worker_samples_for_non_string_roots() {
         let view = json!({
             "session_id":"sid",

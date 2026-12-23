@@ -12,9 +12,6 @@ pub struct Recovery {
     pub served: Option<Route>,
     pub fallback: Option<ModelFallback>,
     pub usage: Option<Usage>,
-    pub sent_output_budget: Option<u64>,
-    pub next_output_budget: Option<u64>,
-    pub output_resends: u64,
     pub reported_input: Option<u64>,
     pub reported_limit: Option<u64>,
 }
@@ -54,52 +51,6 @@ impl Failure {
             }
         }
         v
-    }
-
-    pub(crate) fn reauthentication_event(&self, message: &str) -> Option<Value> {
-        if self.stream.code.as_deref() != Some("reauthentication_required") {
-            return None;
-        }
-        Some(json!({"error":message,"thinking":null,
-            "error_data":{"type":"provider/reauthentication-required","message":message},
-            "provider_error_data":{
-                "kind":"auth","title":"Sign-in required",
-                "explanation":"WHAT HAPPENED: the provider rejected your credentials.",
-                "next_step":"NEXT STEP: open Providers, select Connect for this provider, then retry after signing in.",
-                "facts":[["Wrapper",message]],"status":null,"request_id":null,"log_id":null,
-                "provider_message":null,"wrapper_message":message,"provider_id":null,
-                "is_retryable":false,"attempts":null,"body":null,
-            }
-        }))
-    }
-
-    pub fn output_feedback(&self, next_iteration: u64, original: &str) -> String {
-        let r = &self.recovery;
-        let token = |pick: fn(&Usage) -> u64| {
-            r.usage
-                .as_ref()
-                .map(pick)
-                .map_or_else(|| "?".into(), |n| n.to_string())
-        };
-        let mut message = format!(
-            "Provider stopped the response at its output budget ({} output tokens, {} of them hidden reasoning).",
-            token(|u| u.output),
-            token(|u| u.reasoning)
-        );
-        if r.output_resends > 0 {
-            message.push_str(" Vis already re-sent the request once with a larger budget.");
-        }
-        let mut data = json!({"phase":"llm-provider/generate","type":"llm-provider/output-budget-exhausted","iteration":next_iteration,"output-tokens":r.usage.as_ref().map(|u|u.output),"reasoning-tokens":r.usage.as_ref().map(|u|u.reasoning),"hint":"Do not continue the broad strategy. Use a compact path now: one small probe if essential, otherwise stop, report the exact impediment, and ask for confirmation before more changes. Avoid dumping large maps, file contents, diffs, or repeated diagnostics."});
-        if let Some(budget) = r.next_output_budget {
-            message.push_str(&format!(
-                " The next request asks for {budget} output tokens."
-            ));
-            data["next-output-budget"] = json!(budget);
-        }
-        data["message"] = json!(message);
-        format!(
-            "[Iteration {next_iteration}]\n;; llm-provider-error =\n{data}\nOriginal request: {original}"
-        )
     }
 
     pub fn card(&self, id: &str, route: Option<&Route>, message: &str) -> Value {
@@ -173,11 +124,6 @@ impl Failure {
                 "Context window exceeded",
                 "Fold older settled history, choose a larger-context model, or start a fresh session.",
             ),
-            OutputBudgetExhausted => (
-                "output-budget-too-small",
-                "Output token budget too small",
-                "Raise the output token budget or drop the override, then retry.",
-            ),
             ContentFiltered if filter.is_some_and(|f| f.reason == "refusal") => (
                 "refusal",
                 "Model declined this request",
@@ -214,11 +160,6 @@ impl Failure {
                 "invalid-request",
                 "Claude could not match the requested schema",
                 "Retry the same request. If it fails again, simplify the schema.",
-            ),
-            InvalidRequest if code == Some("model_metadata_unavailable") => (
-                "model-metadata",
-                "Model limits unavailable",
-                "Refresh the provider's model list and retry, configure verified model limits, or choose another model.",
             ),
             InvalidRequest => (
                 "invalid-request",

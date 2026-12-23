@@ -119,8 +119,8 @@ async fn exercise() {
             Some("ACCOUNT_CANARY"),
         )
         .unwrap();
-    use vis_events::Kind::{ProviderLimitsChanged, ProviderRetry, SessionModelUpdated};
-    for kind in [ProviderLimitsChanged, ProviderRetry, SessionModelUpdated] {
+    use vis_events::Kind::{ProviderLimitsChanged, SessionModelUpdated, StepUpdated};
+    for kind in [ProviderLimitsChanged, StepUpdated, SessionModelUpdated] {
         assert!(feed.publish(&owner, kind).is_err());
     }
     feed.publish(&owner, SessionTitleUpdated).unwrap();

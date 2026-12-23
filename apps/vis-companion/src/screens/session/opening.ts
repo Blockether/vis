@@ -13,16 +13,15 @@ import {
 
 export function useOpeningWindow({
   conversation: { turns },
-  turnState: { loading, setLoading, runningTurn },
+  turnState: { loading, setLoading, runningTurn, openingTurn },
   transcriptWindow: { visibleTurnCount, hydratedTurnCount, setHydratedTurnCount },
   followState: { jumpPagingRef, scrollRef, submitScrollActiveRef, followingRef },
   readingPlace: { restoring, initialScrollPendingRef },
   sessionVisit: { changingVisit },
   transcriptFollow: { scrollToEnd, pinToEnd },
-  openingPrefix: { openingPrefix },
 }: Pick<SessionParts,
   'conversation' | 'turnState' | 'transcriptWindow' | 'followState' | 'readingPlace' | 'sessionVisit'
-  | 'transcriptFollow' | 'openingPrefix'
+  | 'transcriptFollow'
 >) {
   // Drop the veil once the transcript underneath it HOLDS STILL. Whoever asks
   // gets the same single watcher: the first caller owns the frame loop, and the
@@ -83,7 +82,7 @@ export function useOpeningWindow({
       scrollToEnd('auto');
   }, [
     turns, restoring, openingReady, visibleTurnCount, hydratedTurnCount, runningTurn?.id,
-    openingPrefix, scrollToEnd, pinToEnd, revealWhenSettled, initialScrollPendingRef, followingRef,
+    openingTurn, scrollToEnd, pinToEnd, revealWhenSettled, initialScrollPendingRef, followingRef,
     jumpPagingRef, scrollRef, setLoading, submitScrollActiveRef,
   ]);
 

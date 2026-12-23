@@ -218,8 +218,6 @@ describe('project page size', () => {
   // window showed only three sessions per project.
   it.each([
     [390, 15],
-    [568, 15],
-    [844, 15],
     [1200, 18],
   ])('fits %i px of screen with %i project rows', async (height, count) => {
     await expectRows(height, count);

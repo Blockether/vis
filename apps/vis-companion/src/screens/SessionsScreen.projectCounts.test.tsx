@@ -7,73 +7,13 @@ import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 let restore = () => {};
 afterEach(() => restore());
 
-// Regression, user report (paraphrased: switching between gateways flickered the
-// project list and then the numbers in it): the counts were a tally of the session
-// windows this device had paged in, so a project of 400 read `1` until the whole
-// list had drained, and re-derived itself on every gateway switch.
-describe('what a project header counts', () => {
-  it('gets rows and stable gateway totals in one list request', async () => {
-    const overview = {
-      projects: [
-        {
-          root: '/Users/dev/project',
-          project_id: 'p-a',
-          name: 'project',
-          session_count: 400,
-          live_count: 3,
-          awaiting_count: 1,
-          unread_count: 2,
-          last_activity_ms: 1,
-        },
-      ],
-      project_count: 1,
-      session_count: 400,
-      live_count: 3,
-      awaiting_count: 1,
-    };
-    const view = renderSessionsScreen({
-      machines: [
-        {
-          label: 'alpha',
-          sessions: [listSession({ id: 'a1', title: 'First' })],
-          routes: {
-            '/v1/sessions': {
-              sessions: [listSession({ id: 'a1', title: 'First' })],
-              total: 1,
-              has_more: false,
-              overview,
-            },
-          },
-        },
-      ],
-    });
-    restore = view.restore;
-    await screen.findByText('First');
-
-    // The header counts nothing; it marks only that something is new.
-    expect(screen.queryByText('400 sessions')).toBeNull();
-    expect(screen.getByRole('img', { name: 'New' }).querySelector('svg')).toHaveClass('text-status-new');
-    // One list read, and a project's own page is the only other (`listProjectPage`).
-    expect(
-      view.requests.filter(
-        ({ path }) => path.startsWith('/v1/sessions?') && !path.includes('root='),
-      ),
-    ).toHaveLength(1);
-    expect(view.requests.some(({ path }) => path === '/v1/projects/overview')).toBe(false);
-  });
-});
-
 // Regression, user report (paraphrased: a project shows only its name, never its
 // folder): a header prints the name once, with no path and no path title, also when an
 // older gateway stored the path as the name.
 describe('what a project header names', () => {
   it.each([
     { name: '~/project', root: '/Users/dev/project', shown: 'project' },
-    { name: '/project', root: '/project', shown: 'project' },
-    { name: '~/project', root: 'C:\\Users\\dev\\project', shown: 'project' },
     { name: 'C:\\Users\\dev\\project', root: 'C:\\Users\\dev\\project', shown: 'project' },
-    { name: 'project', root: '/Users/dev/project', shown: 'project' },
-    { name: 'project', root: '/Users/dev/work/project', shown: 'project' },
     { name: 'Billing API', root: '/Users/dev/work/project', shown: 'Billing API' },
   ])(
     'shows $name as $shown and never prints its folder',

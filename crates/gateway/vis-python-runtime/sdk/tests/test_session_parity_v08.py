@@ -311,14 +311,6 @@ def test_session_requests_deliver_agent_callbacks(operation, is_async, tmp_path)
     assert calls == [caller]
 
 
-def test_final_answer_without_answer():
-    assert types.final_answer({"content": _TURN["content"][:1]}) is None
-    assert (
-        types.final_answer({"content": [{"type": "prose", "markdown": "Old format"}]})
-        == "Old format"
-    )
-
-
 @pytest.mark.parametrize(
     ("turn", "expected"),
     [

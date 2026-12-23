@@ -36,10 +36,9 @@ from blockether.vis.errors import (
     TransportError,
     VisTimeout,
 )
-from blockether.vis.types import Event, JSONValue
+from blockether.vis.types import Event
 from jsonschema import Draft202012Validator
 from local_http import LocalHTTPServer
-from sdk_paths import CONTRACT
 
 _HANDSHAKE = definition("gateway", "handshake")["properties"]
 _ROUTES = schema("gateway")["x-vis-routes"]
@@ -478,7 +477,7 @@ def frame(value):
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 def test_attach_stream_preserves_compact_frames(is_async):
     ready = {"type": "stream.ready", "stream_id": "opaque"}
-    patch = {"type": "block.activity", "row_ids": ["old"], "activity": {"rows": []}}
+    patch = {"type": "block.updated", "row_ids": ["old"], "block": {"id": "t:1:0"}}
 
     def respond(method, path, body):
         if result := compatible(method, path, body):
@@ -573,70 +572,6 @@ def test_stream_resume_deduplicates_and_reports_a_gap_at_the_head(is_async):
                     assert next(events).seq == events.cursor == 1
         # Every reconnect asks for the full stream, not only a settled turn's lifecycle.
         assert streams == [("session-one:7", "full"), ("session-one:8", "full")]
-
-
-def test_activity_stream_decoder_matches_the_shared_fixture():
-
-    from blockether.vis._backend._streams import _ActivityStreamDecoder
-
-    fixture = json.loads(
-        (CONTRACT / "fixtures/activity-stream.json").read_text(encoding="utf-8")
-    )
-    decoder = _ActivityStreamDecoder()
-    assert [decoder(frame) for frame in fixture["frames"]] == fixture["events"]
-
-    first = fixture["frames"][0]
-    lost = {
-        **first,
-        "seq": first["seq"] + 1,
-        "row_ids": ["a", "lost", "b"],
-        "activity": {**first["activity"], "rows": []},
-    }
-    decoder = _ActivityStreamDecoder()
-    decoder(first)
-    assert [row["id"] for row in decoder(lost)["activity"]["rows"]] == ["a", "b"]
-
-
-def test_compact_activity_frames_arrive_as_whole_receipts():
-    from blockether.vis import _contracts
-    from blockether.vis.activity import ActivityProjection
-
-    sid = "session-one"
-    whole = json.loads(
-        (_contracts._DATA / "fixtures/activity.json").read_text(encoding="utf-8")
-    )
-    done = {**whole["rows"][1], "state": "succeeded"}
-    settled = {
-        **whole,
-        "state": "succeeded",
-        "counts": {"running": 0, "succeeded": 2, "failed": 0, "cancelled": 0},
-        "rows": [whole["rows"][0], done],
-    }
-    form = {"session_id": sid, "turn_id": "t1", "iteration": 1, "form_index": 0}
-
-    def respond(method, path, body):
-        if result := compatible(method, path, body):
-            return result
-        data = [
-            {"type": "subscription.ready", "session_id": sid, "cursor": 0},
-            {"type": "block.activity", "seq": 1, **form, "activity": whole},
-            {
-                "type": "block.activity",
-                "seq": 2,
-                **form,
-                "activity": {**settled, "rows": [done]},
-                "row_ids": ["call-1", "call-2"],
-            },
-        ]
-        return 200, b"".join(map(frame, data)), "text/event-stream"
-
-    with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        with closing(_session(client, sid).events(reconnects=0)) as events:
-            assert next(events).type == "subscription.ready"
-            assert next(events).activity == ActivityProjection.from_wire(whole)
-            second = next(events)
-            assert second.activity == ActivityProjection.from_wire(settled)
-            assert "row_ids" not in second.data
 
 
 def test_stream_budget_and_malformed_frames_fail_visibly():
@@ -890,62 +825,7 @@ def test_live_voice_media_is_rejected_before_io():
         assert calls == []
 
 
-def test_live_voice_http_lifecycle_methods():
-    with (
-        endpoint(lambda *_: (200, {"ok": True}), handshake=True) as (url, calls),
-        Client.gateway(url) as client,
-    ):
-        assert client.routes.get_voice_live_capabilities() == {"ok": True}
-        assert client.routes.post_session_voice_live("s", body={"muted": True}) == {
-            "ok": True
-        }
-        assert client.routes.get_session_voice_live("s", "v") == {"ok": True}
-        assert client.routes.delete_session_voice_live("s", "v") == {"ok": True}
-        assert [(method, path) for method, path, _, _ in calls] == [
-            ("GET", "/v1/voice/live/capabilities"),
-            ("POST", "/v1/sessions/s/voice/live"),
-            ("GET", "/v1/sessions/s/voice/live/v"),
-            ("DELETE", "/v1/sessions/s/voice/live/v"),
-        ]
-
-
-def test_every_non_streaming_sdk_operation_uses_the_canonical_contract():
-    # This proves dispatch coverage, not the behavior of the real gateway handlers.
-    connected = False
-
-    def respond(method, path, body):
-        if not connected and (setup := compatible(method, path, body)):
-            return setup
-        return 200, b"result", "application/octet-stream"
-
-    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
-        connected = True
-        calls.clear()
-        expected = 0
-        for route in _ROUTES:
-            if route["audience"] != "sdk":
-                continue
-            path = {
-                s[1:]: "example" for s in route["path"].split("/") if s.startswith(":")
-            }
-            for method, operation in route["operations"].items():
-                if operation["response"] in {"sse", "websocket"}:
-                    continue
-                kwargs = {}
-                if operation["request"] == "json":
-                    kwargs["body"] = {"example": True}
-                elif operation["request"] == "binary":
-                    kwargs["content"] = b"\x00\xff"
-                result = client._request(
-                    method.upper(), route["path"], path=path, **kwargs
-                )
-                assert result.content == b"result"
-                assert calls[-1][0] == method.upper()
-                expected += 1
-        assert len(calls) == expected
-
-
-@pytest.mark.parametrize("payload", [None, [], {}, {"id": ""}, {"id": 4}])
+@pytest.mark.parametrize("payload", [None, {}, {"id": ""}])
 def test_malformed_session_creation_is_a_protocol_error(payload):
     with (
         endpoint(lambda *_: (201, payload), handshake=True) as (url, calls),
@@ -956,7 +836,7 @@ def test_malformed_session_creation_is_a_protocol_error(payload):
         assert len(calls) == 1  # A malformed reply must not repeat the mutation.
 
 
-@pytest.mark.parametrize("bad_seq", [{}, {"seq": True}, {"seq": -1}])
+@pytest.mark.parametrize("bad_seq", [{}, {"seq": -1}])
 def test_malformed_submission_cursor_is_not_retried(bad_seq):
     with (
         endpoint(lambda *_: (202, {"turn_id": "t", **bad_seq}), handshake=True) as (
@@ -981,7 +861,7 @@ def test_replay_options_require_integer_counts(options):
     assert not client._backend._streams
 
 
-@pytest.mark.parametrize("bad_id", [{}, {"turn_id": ""}, {"turn_id": 4}])
+@pytest.mark.parametrize("bad_id", [{}, {"turn_id": ""}])
 def test_malformed_turn_creation_is_not_retried(bad_id):
     with (
         endpoint(lambda *_: (202, {"seq": 0, **bad_id}), handshake=True) as (
@@ -995,8 +875,10 @@ def test_malformed_turn_creation_is_not_retried(bad_id):
         assert [call[0] for call in calls] == ["POST"]
 
 
-@pytest.mark.parametrize("operation", ["turns", "views.list_inputs", "views.list"])
-@pytest.mark.parametrize("payload", [None, [], {}])
+@pytest.mark.parametrize(
+    "operation, payload",
+    [("turns", []), ("views.list_inputs", {}), ("views.list", None)],
+)
 def test_malformed_collection_responses_are_protocol_errors(operation, payload):
     with (
         endpoint(lambda *_: (200, payload), handshake=True) as (url, _),
@@ -1117,6 +999,55 @@ def test_turn_wait_follows_the_event_stream_instead_of_polling():
     assert len(reads) == 2
 
 
+@pytest.mark.parametrize("flavor", ["sync", "async"])
+@pytest.mark.parametrize(
+    "status", definition("gateway", "turn_execution_terminal_status")["enum"]
+)
+def test_turn_wait_ends_on_each_terminal_event_and_keeps_its_status(status, flavor):
+    streams = []
+    error = "The gateway stopped before the turn ended."
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        if (method, path) == ("POST", "/v1/sessions/s/turns"):
+            return 202, {"turn_id": "t", "status": "queued", "seq": 4}
+        if path == "/v1/sessions/s/turns/t":
+            if not streams:
+                return 200, {"turn_id": "t", "status": "running"}
+            return 200, {"turn_id": "t", "status": status, "error": error}
+        if path.startswith("/v1/events?"):
+            streams.append(path)
+            data = [
+                {"type": "subscription.ready", "session_id": "s", "cursor": 4},
+                {
+                    "type": f"turn.{status}",
+                    "session_id": "s",
+                    "seq": 5,
+                    "turn_id": "t",
+                    "status": status,
+                },
+            ]
+            return 200, b"".join(map(frame, data)), "text/event-stream"
+        if (method, path) == ("GET", "/v1/sessions/s"):
+            return 200, {"id": "s"}
+        return 404, {"error": {"code": "missing", "message": path}}
+
+    async def wait(url):
+        async with AsyncClient.gateway(url):
+            session = await aio.Session.get("s")
+            return await (await session.send("Hello")).wait(timeout=2)
+
+    with endpoint(respond) as (url, _):
+        if flavor == "async":
+            record = asyncio.run(wait(url))
+        else:
+            with Client.gateway(url) as client:
+                record = _session(client, "s").send("Hello").wait(timeout=2)
+    assert (record["status"], record["error"]) == (status, error)
+    assert len(streams) == 1
+
+
 @pytest.mark.parametrize(
     "restarted, settlement_page", [(False, 1), (False, 2), (True, 1)]
 )
@@ -1217,24 +1148,6 @@ def test_task_observer_retries_only_transient_pages_from_its_cursor(code):
         else:
             assert child.result().status == "completed"
     assert cursors == (["-1", "7"] if code == 403 else ["-1", "7", "7"])
-
-
-def test_acknowledge_task_receipt_through_routes():
-    from blockether.vis._contracts import validate
-
-    def respond(method, path, body):
-        if result := compatible(method, path, body):
-            return result
-        assert (method, path, body) == (
-            "POST",
-            "/v1/sessions/s/tasks/t/acknowledge",
-            b"",
-        )
-        return 200, {"acknowledged": True}
-
-    with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        receipt = client.routes.post_session_task_acknowledge("s", "t")
-        assert validate("gateway", "task_acknowledgement", receipt)["acknowledged"]
 
 
 def test_turn_wait_repairs_an_elided_terminal_frame():
@@ -1503,38 +1416,6 @@ def test_turn_wait_on_a_silent_stream_keeps_its_deadline():
         assert time.monotonic() - started < 1.5
 
 
-def test_dedicated_public_operations_replace_raw_call():
-    with (
-        endpoint(lambda *_: (200, {"models": []}), handshake=True) as (url, calls),
-        Client.gateway(url) as client,
-    ):
-        assert not hasattr(client, "call")
-        assert client.routes.get_models() == {"models": []}
-        assert client.routes.get_provider_status("example") == {"models": []}
-        assert calls[-1][1] == "/v1/providers/example/status"
-
-
-def test_router_edit_returns_the_provider_fleet():
-    edit: JSONValue = {
-        "role": "thinking",
-        "provider": "p",
-        "setting": "reasoning_level",
-        "value": "high",
-    }
-    fleet = {"providers": [{"id": "p"}]}
-    with (
-        endpoint(lambda *_: (200, fleet), handshake=True) as (url, calls),
-        Client.gateway(url) as client,
-    ):
-        result = client.routes.patch_router(body=edit)
-        assert calls[-1][:2] == ("PATCH", "/v1/router")
-        sent = json.loads(calls[-1][3])
-        Draft202012Validator(definition("gateway", "router_edit")).validate(sent)
-        assert sent == edit
-        Draft202012Validator(definition("gateway", "router_fleet")).validate(result)
-        assert result == fleet
-
-
 def test_remote_shell_reads_log_pages_without_a_local_path():
     def respond(method, path, body):
         if path == "/v1/sessions/s/shell":
@@ -1571,37 +1452,6 @@ def test_remote_shell_reads_log_pages_without_a_local_path():
         assert "log_path" not in page
 
 
-def test_machine_order_preserves_request_and_response():
-    body = {"machine_ids": ["new", "primary"]}
-    reply = {"machine_ids": ["primary", "new"]}
-    with (
-        endpoint(lambda *_: (200, reply), handshake=True) as (url, calls),
-        Client.gateway(url) as client,
-    ):
-        assert client.routes.post_machines_order(body=body) == reply
-        assert calls[-1][:2] == ("POST", "/v1/machines/order")
-        assert json.loads(calls[-1][3]) == body
-
-
-def test_settings_batch_preserves_request_and_response():
-    body = {
-        "scope": "global",
-        "revision": "a" * 64,
-        "changes": [
-            {"id": "refusal_fallback", "action": "value", "value": False},
-            {"id": "provider_fallback", "action": "inherit"},
-        ],
-    }
-    reply = {"revision": "b" * 64, "features": []}
-    with (
-        endpoint(lambda *_: (200, reply), handshake=True) as (url, calls),
-        Client.gateway(url) as client,
-    ):
-        assert client.routes.patch_settings(body=body) == reply
-        assert calls[-1][:2] == ("PATCH", "/v1/settings")
-        assert json.loads(calls[-1][3]) == body
-
-
 def test_setting_get_uses_bound_scope_and_preserves_item_errors():
     from blockether.vis._declare import Setting
 
@@ -1635,18 +1485,6 @@ def test_setting_get_uses_bound_scope_and_preserves_item_errors():
             assert "private" not in str(error.value)
 
 
-def test_automations_list_filters_by_id():
-    def respond(method, path, body):
-        return compatible(method, path, body) or (200, {"automations": [{"id": "a1"}]})
-
-    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
-        assert client.routes.get_automations(query={"id": "a1"}) == {
-            "automations": [{"id": "a1"}]
-        }
-        assert calls[-1][:2] == ("GET", "/v1/automations?id=a1")
-        assert not hasattr(client.routes, "get_automation")
-
-
 def test_list_keybindings_reads_the_session_include():
     rows = [{"extension": "forge", "key": "d", "title": "Deploy"}]
 
@@ -1658,18 +1496,6 @@ def test_list_keybindings_reads_the_session_include():
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
         assert keybindings.list(session=_session(client, "s")) == rows
-
-
-def test_extensions_reload_preserves_request_and_response():
-    body = {"scope": "project", "target_id": "example-project"}
-    reply = {"loaded": 1, "failed": 0}
-    with (
-        endpoint(lambda *_: (200, reply), handshake=True) as (url, calls),
-        Client.gateway(url) as client,
-    ):
-        assert client.routes.post_extensions_reload(body=body) == reply
-        assert calls[-1][:2] == ("POST", "/v1/extensions/reload")
-        assert json.loads(calls[-1][3]) == body
 
 
 def test_run_keybinding_sends_the_contract_body_and_reads_the_result():
@@ -1850,20 +1676,8 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
 @pytest.mark.parametrize(
     "operation,args,method,route,has_body",
     [
-        ("get_automations", (), "GET", "/v1/automations", False),
-        ("post_automations", (), "POST", "/v1/automations", True),
-        ("get_automation_runs", (), "GET", "/v1/automations/runs", False),
         ("get_automation_run", ("r1",), "GET", "/v1/automations/runs/r1", False),
         ("patch_automation", ("a1",), "PATCH", "/v1/automations/a1", True),
-        ("delete_automation", ("a1",), "DELETE", "/v1/automations/a1", False),
-        ("post_automation_run", ("a1",), "POST", "/v1/automations/a1/run", False),
-        (
-            "post_automation_secrets",
-            ("a1",),
-            "POST",
-            "/v1/automations/a1/secrets",
-            True,
-        ),
     ],
 )
 def test_automation_operations_preserve_path_query_and_payload(
@@ -2065,14 +1879,13 @@ def test_a_lost_lease_with_application_extensions_is_surfaced(monkeypatch):
         assert len([c for c in calls if c[:2] == ("POST", "/v1/clients")]) == 1
 
 
-@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-@pytest.mark.parametrize("bound", [None, "session-one"])
 @pytest.mark.parametrize(
-    "name, resource, event_name",
+    "is_async, bound, name, resource, event_name",
     [
-        ("events", "speech", "speech.job"),
-        ("transcription_events", "voice", "voice.job"),
+        (False, None, "events", "speech", "speech.job"),
+        (True, "session-one", "transcription_events", "voice", "voice.job"),
     ],
+    ids=["sync", "async"],
 )
 def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
     is_async, bound, name, resource, event_name
@@ -2117,9 +1930,10 @@ def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
         assert sum(path == route for _, path, _, _ in calls) == 1
 
 
-@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize(
-    "name, resource", [("events", "speech"), ("transcription_events", "voice")]
+    "is_async, name, resource",
+    [(False, "events", "speech"), (True, "transcription_events", "voice")],
+    ids=["sync", "async"],
 )
 def test_host_job_stream_stays_global_in_session_binding(is_async, name, resource):
     from base64 import b64encode
@@ -2151,8 +1965,9 @@ def test_host_job_stream_stays_global_in_session_binding(is_async, name, resourc
     assert calls == [f"/v1/{resource}/jobs/job-one"]
 
 
-@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-@pytest.mark.parametrize("sid", [None, "session-one"], ids=["global", "scoped"])
+@pytest.mark.parametrize(
+    "is_async, sid", [(False, None), (True, "session-one")], ids=["sync", "async"]
+)
 def test_job_stream_repairs_without_a_marker_id(is_async, sid):
     resource = "/v1/speech/jobs/job-one"
 

@@ -588,7 +588,7 @@ async fn callback_link_commits_once_and_recovery_only_settles_terminal_turns() {
     assert_eq!(run.turn_id.as_ref(), Some(&links[0].1));
     let (sid, tid) = links[1].clone();
     let turn = store.session_turn(sid, tid).await.unwrap().unwrap();
-    assert_eq!(turn["status"], "cancelled");
+    assert_eq!(turn["status"], "interrupted");
     drop(g);
     drop(store);
     worker.join().unwrap();

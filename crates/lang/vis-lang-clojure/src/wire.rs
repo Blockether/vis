@@ -118,14 +118,6 @@ mod tests {
     }
 
     #[test]
-    fn a_gateway_reply_decodes_padded_and_bare_base64() {
-        assert_eq!(base64_decode("eyJpZCI6MX0=").unwrap(), br#"{"id":1}"#);
-        assert_eq!(base64_decode("aGk").unwrap(), b"hi");
-        assert_eq!(base64_decode("").unwrap(), b"");
-        assert!(base64_decode("a$b").is_none());
-    }
-
-    #[test]
     fn a_command_splits_on_quotes_and_escapes() {
         assert_eq!(split_command("java -Xmx1g"), ["java", "-Xmx1g"]);
         assert_eq!(

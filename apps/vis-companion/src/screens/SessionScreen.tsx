@@ -14,7 +14,7 @@ import { useSessionEvents } from './session/events';
 import { useSessionFiles } from './session/files';
 import { buildTranscriptGestures } from './session/gestures';
 import { buildHeaderModel, useHeaderActions, useSessionShortcuts } from './session/header';
-import { useOpeningPrefix, useTranscriptHistory } from './session/history';
+import { useTranscriptHistory } from './session/history';
 import { useTranscriptJump } from './session/jump';
 import type { SessionScreenProps } from './session/model';
 import { buildModelOptions, useModelPreferences, useResponseSettings } from './session/models';
@@ -56,7 +56,7 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
     runningTurnState, submissionState, readingPlace, transcriptFollow,
   });
   const sessionSurfaces = useSessionSurfaces({
-    route, conversation, turnState, runningTurnState, transcriptHistory,
+    route, conversation, turnState, transcriptHistory,
   });
   const draft = useDraft({ route, conversation, sessionSurfaces });
   const modelPreferences = useModelPreferences({ route, draft });
@@ -74,7 +74,6 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
   });
   const modelOptions = buildModelOptions({ modelPreferences, responseSettings });
   useViewportPin({ followState, transcriptFollow });
-  const openingPrefix = useOpeningPrefix({ route, runningTurnState });
   const voiceCapabilities = useVoiceCapabilities({
     route, turnState, readStatus, draftAttachments, voiceState,
   });
@@ -82,13 +81,12 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
     route, draft, completionState, draftAttachments, voiceState, voiceCapabilities,
   });
   const sessionEvents = useSessionEvents({
-    route, conversation, draft, sessionNotices, modelPreferences, turnState, turnQueue, transcriptWindow,
-    followState, runningTurnState, queuedDrafts, submissionState, responseSettings, transcriptFollow,
-    transcriptHistory, openingPrefix,
+    route, conversation, draft, sessionNotices, modelPreferences, turnState, turnQueue,
+    historyRequest, followState, runningTurnState, queuedDrafts, submissionState, responseSettings,
+    transcriptFollow, transcriptHistory,
   });
   const openingWindow = useOpeningWindow({
     conversation, turnState, transcriptWindow, followState, readingPlace, sessionVisit, transcriptFollow,
-    openingPrefix,
   });
   useViewportChanges({ route, draft, followState, readingPlace, transcriptFollow });
   const draftStorage = useDraftStorage({ route, conversation, draft, sessionNotices, draftAttachments });
@@ -121,8 +119,7 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
   const pickerKnobs = buildPickerKnobs({ responseSettings, modelOptions, responseControls });
   const sessionTitle = buildSessionTitle({ conversation, draft, turnState });
   const visibleTurns = useVisibleTurns({
-    route, conversation, turnState, transcriptWindow, historyOffset, readingPlace, scrollAnchors,
-    openingPrefix,
+    conversation, turnState, transcriptWindow, historyOffset, readingPlace, scrollAnchors,
   });
   const sessionTeam = useSessionTeam({ route, conversation, turnState, visibleTurns });
   const appViews = useAppViews({ route, conversation, readStatus, sessionSurfaces });
@@ -141,7 +138,7 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
   const transcriptJump = useTranscriptJump({
     route, conversation, sessionNotices, turnState, transcriptWindow, historyOffset, historyRequest,
     followState, readingPlace, sessionVisit, transcriptFollow, scrollAnchors, transcriptHistory,
-    openingPrefix, sessionEvents, openingWindow, visibleTurns, earlierTurns,
+    sessionEvents, openingWindow, visibleTurns, earlierTurns,
   });
   const handsFreeVoice = useHandsFreeVoice({
     route, draft, draftAttachments, voiceState, voiceCapabilities, speechTranscription, recorderOptions,
@@ -162,7 +159,7 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
     route, conversation, draft, sessionNotices, modelPreferences, turnState, turnQueue, transcriptWindow,
     readStatus, artifacts, historyRequest, completionState, draftAttachments, voiceState, followState,
     queuedDrafts, readingPlace, responseSettings, modelOptions, transcriptFollow, sessionSurfaces,
-    openingPrefix, voiceCapabilities, speechTranscription, draftStorage, recorderOptions, fileIntake,
+    voiceCapabilities, speechTranscription, draftStorage, recorderOptions, fileIntake,
     composerPayload, sessionSubmission, transcriptGestures, completions, composerMarks, responseControls,
     pickerKnobs, sessionTitle, visibleTurns, sessionTeam, appViews, appPicker, reviewPanel,
     recordingUpdates, sessionFiles, earlierTurns, transcriptJump,

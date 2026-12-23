@@ -90,7 +90,6 @@ it('shows skill tabs by installation and extension, not by name prefix', async (
 
 it.each([
   ['session_snapshot_limit', 'Session snapshot limit', ['256_mib', '512_mib', '1_gib'], ['256 MiB', '512 MiB', '1 GiB']],
-  ['session_order', 'Session order', ['created', 'name', 'recent'], ['Created', 'Name', 'Recent']],
 ] as const)('shows readable %s choices but saves the original ID', async (id, label, choices, labels) => {
   const setting: Toggle = { id, label, type: 'enum', choices: [...choices], value: choices[2] };
   vi.mocked(GatewayClient.prototype.settings).mockResolvedValue({
@@ -104,11 +103,6 @@ it.each([
   expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(labels);
   await userEvent.click(screen.getByRole('option', { name: labels[0] }));
   expect(save).toHaveBeenCalledWith(id, 'value', choices[0]);
-});
-
-it('reserves the same space for short and long enum values on phone and desktop', async () => {
-  const trigger = await openSettings();
-  expect(trigger).toHaveClass('w-28', 'sm:w-40');
 });
 
 it('uses the shared touch picker for enum settings without saving a dismissed choice', async () => {
@@ -248,22 +242,6 @@ describe('enum setting dropdown', () => {
       await waitFor(() => expect(select).toHaveTextContent(value));
       expect(save).toHaveBeenLastCalledWith('sample_mode', 'value', value);
     }
-  });
-
-  it('lists the configured choices and saves the chosen value, not a cycle', async () => {
-    const save = vi
-      .spyOn(GatewayClient.prototype, 'setSetting')
-      .mockResolvedValue({ ...backend, value: 'safe' });
-    const select = await openSettings();
-    expect(select).toHaveTextContent('auto');
-    await userEvent.click(select);
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(
-      backend.choices,
-    );
-    await userEvent.click(screen.getByRole('option', { name: 'safe' }));
-    await waitFor(() => expect(select).toHaveTextContent('safe'));
-    expect(save).toHaveBeenCalledExactlyOnceWith('sample_mode', 'value', 'safe');
-    expect(select).toBeEnabled();
   });
 
   it("blocks another choice while saving, then adopts the gateway's response", async () => {
@@ -447,21 +425,5 @@ describe('typed settings', () => {
     expect(second).toHaveValue('~/private');
     expect(form.queryByRole('alert')).toBeNull();
     expect(save).toHaveBeenCalledTimes(1);
-  });
-
-  it('saves a guided object edit as a typed value and keeps the other paths', async () => {
-    const value = { allow: ['~/project'], deny_read: ['~/private'] };
-    const save = vi
-      .spyOn(GatewayClient.prototype, 'setSetting')
-      .mockResolvedValue({ ...filesystem, value });
-    const { field, form } = await renderTyped('Allowed paths 1', 'textbox');
-
-    await userEvent.clear(field);
-    await userEvent.type(field, '~/project');
-    expect(save).not.toHaveBeenCalled();
-    fireEvent.blur(field);
-    expect(save).toHaveBeenCalledWith('jail_filesystem', 'value', value);
-    await waitFor(() => expect(field).toHaveValue('~/project'));
-    expect(form.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

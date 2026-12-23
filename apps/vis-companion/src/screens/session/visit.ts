@@ -8,7 +8,7 @@ import { dropOverlayHandovers } from '../../lib/sticky-overlay';
 import { readPlace } from '../../lib/transcript-place';
 import type { SessionParts } from './model';
 import { INITIAL_VISIBLE_TURNS } from './reading';
-import { cancelledTurnSeed, seedRunningTurn } from './turn-data';
+import { seedRunningTurn } from './turn-data';
 
 export function useSessionVisit({
   route: { client, sid, fresh },
@@ -20,8 +20,7 @@ export function useSessionVisit({
   sessionNotices: { setError },
   modelPreferences: { setModelPref, modelPrefRevisionRef, setRouterOpen },
   turnState: {
-    setLoading, setRunning, runningTurn, setRunningTurn, setCancelledTurnSnapshots, setSettlingTurn,
-    settlingTurnRef, setAttachmentCache, turnsRef,
+    setLoading, setRunning, runningTurn, setRunningTurn, setTranscript, setAttachmentCache, turnsRef,
   },
   turnQueue: {
     setQueued, queueDeltasRef, queueOrderRef, setQueueMove, setSendingQueued, setDrained, setQueuePaused,
@@ -30,7 +29,7 @@ export function useSessionVisit({
     setShowJump, setRemainingMessages, setHandedOverRowId, setVisibleTurnCount, setHydratedTurnCount,
   },
   historyOffset: { setEarlierRemaining },
-  historyRequest: { setLoadingEarlier, setEarlierFailed, earlierSidRef },
+  historyRequest: { setLoadingEarlier, setEarlierFailed, setEarlierRetry, resetHistoryRequest },
   draftAttachments: { setPastes, setEditingPaste, setComposerNotice, pasteCounterRef },
   voiceState: {
     setVoicePhase, setVoicePreview, readingRef, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef,
@@ -39,7 +38,7 @@ export function useSessionVisit({
   followState: {
     outlineLandingRef, scrollAnchorRef, followingRef, showJumpRef, remainingMessagesRef, ballastRef,
   },
-  runningTurnState: { runningTurnRef, runningTurnSidRef, endedTurnIdsRef },
+  runningTurnState: { runningTurnRef, runningTurnSidRef },
   readingPlace: {
     placeKey, setReadingPlace, setJumpTarget, setSearchHit, initialScrollPendingRef, placedVisitRef,
   },
@@ -76,6 +75,7 @@ export function useSessionVisit({
     setVoicePhase('idle');
     setVoiceRequested(false);
     setVoiceFailures(0);
+    setEarlierRetry(null);
     setQueueMove(null);
     setComposerNotice(null);
     const savedPlace = fresh ? null : readPlace(placeKey);
@@ -92,8 +92,7 @@ export function useSessionVisit({
     setEarlierFailed(false);
     setRunningTurn(seed);
     setRunning(seed?.status === 'running');
-    setCancelledTurnSnapshots(cancelledTurnSeed(client, sid));
-    setSettlingTurn(null);
+    setTranscript(client.sessionTranscript(sid).state);
     setQueued(client.cachedQueuedTurns(sid) ?? []);
     setSession(client.cachedSession(sid));
     setAttachmentsSnapshot([...draft.attachments]);
@@ -132,16 +131,14 @@ export function useSessionVisit({
     voiceHandoffRef.current = null;
     shelveRecording(false);
     pendingVoiceRef.current = null;
-    earlierSidRef.current = sid;
+    resetHistoryRequest(sid);
     // Re-entering a session that is STILL streaming keeps its bubble: dropping it
     // here is what made the reader land on the previous turn's ending and wait for
     // a snapshot before the in-flight answer came back.
     const seed = seedRunningTurn(client, sid);
-    settlingTurnRef.current = null;
     queueDeltasRef.current.clear();
     queueOrderRef.current = null;
     runningTurnRef.current = seed ?? null;
-    endedTurnIdsRef.current = new Set(seed?.terminalConfirmed && seed.id ? [seed.id] : []);
     runningTurnSidRef.current = sid;
     const draft = peekDraftMessage(draftMessageId);
     attachmentsRef.current = [...draft.attachments];
@@ -162,11 +159,11 @@ export function useSessionVisit({
     }
   }, [
     sid, fresh, draftMessageId, client, shelveRecording, placedVisitRef, voiceVisitRef,
-    voiceAcquisitionRef, voiceHandoffRef, pendingVoiceRef, earlierSidRef, settlingTurnRef,
-    queueDeltasRef, queueOrderRef, runningTurnRef, endedTurnIdsRef, runningTurnSidRef,
-    attachmentsRef, pasteCounterRef, imageCounterRef, readingRef, modelPrefRevisionRef,
-    outlineLandingRef, scrollAnchorRef, ballastRef, followingRef, initialScrollPendingRef,
-    showJumpRef, remainingMessagesRef,
+    voiceAcquisitionRef, voiceHandoffRef, pendingVoiceRef, resetHistoryRequest,
+    queueDeltasRef, queueOrderRef, runningTurnRef,
+    runningTurnSidRef, attachmentsRef, pasteCounterRef, imageCounterRef, readingRef,
+    modelPrefRevisionRef, outlineLandingRef, scrollAnchorRef, ballastRef, followingRef,
+    initialScrollPendingRef, showJumpRef, remainingMessagesRef,
   ]);
 
   // A session the person just made opens ready to type in. Only where a keyboard

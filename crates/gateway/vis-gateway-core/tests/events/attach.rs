@@ -38,6 +38,7 @@ impl Store for Sessions {
                 is_claimed: false,
                 was_failed: false,
                 was_interrupted: false,
+                team: vis_contract::agents::TeamCounts::default(),
             }))
         })
     }
@@ -83,7 +84,7 @@ fn control_bytes(gw: &Gateway, hello: &Value, bytes: Vec<u8>, client: Option<&st
         &format!("/v1/attach/{}", hello["stream_id"].as_str().unwrap()),
     )
     .with_body(bytes);
-    request.headers.insert("x-vis-protocol", "25");
+    request.headers.insert("x-vis-protocol", "26");
     if let Some(client) = client {
         request.headers.insert("x-vis-client-id", client);
     }
@@ -124,10 +125,18 @@ fn sends_open_step_before_detail_and_changes_watches() {
         &gw,
         A,
         Kind::TurnStarted,
-        json!({"turn_id":TURN,"request":"Check."}),
+        json!({"turn_id":TURN,"request":"Check.","created_at":0,"started_at":0}),
         true,
     );
-    let early = publish(
+    let step = json!({"id":format!("{TURN}:420"),"position":420,"revision":1,"status":"running","blocks":[]});
+    publish(
+        &gw,
+        A,
+        Kind::StepUpdated,
+        json!({"turn_id":TURN,"step":step}),
+        true,
+    );
+    publish(
         &gw,
         A,
         Kind::TurnProgress,
@@ -151,11 +160,11 @@ fn sends_open_step_before_detail_and_changes_watches() {
     let snap = wire(&mut stream);
     vis_testkit::assert_schema("gateway", "session_attached", &snap);
     assert_eq!(snap["seq"], seq);
-    assert_eq!(snap["turn"]["iteration"], 420);
-    assert_eq!(snap["turn"]["frames"][0]["turn_id"], TURN);
-    let rows = snap["turn"]["frames"].as_array().unwrap();
-    assert_eq!(rows.last().unwrap()["seq"], seq);
-    assert!(!rows.iter().any(|row| row["seq"] == early));
+    assert_eq!(snap["turn"]["start"]["turn_id"], TURN);
+    assert_eq!(snap["turn"]["open_step"], step);
+    // Only the last progress is in the snapshot.
+    assert_eq!(snap["turn"]["progress"]["iteration"], 420);
+    assert_eq!(snap["turn"]["progress"]["progress"], "running-block");
     let detail = wire(&mut stream);
     vis_testkit::assert_schema("gateway", "session_detail", &detail);
     assert_eq!(detail["attach_id"], 1);
@@ -254,7 +263,7 @@ fn fleet_and_session_share_the_owner_connection() {
     gw.events().ensure_session(A, 0);
     let lease = || {
         let mut req = Request::new("POST", "/v1/clients");
-        req.headers.insert("x-vis-protocol", "25");
+        req.headers.insert("x-vis-protocol", "26");
         json_body(ready(gw.handle(req)))["client_id"]
             .as_str()
             .unwrap()
@@ -315,14 +324,14 @@ fn a_late_terminal_event_does_not_replace_the_current_turn() {
     );
     let attached = wire(&mut stream);
     assert_eq!(attached["turn"]["turn_id"], TURN);
-    assert_eq!(attached["turn"]["iteration"], 2);
+    assert_eq!(attached["turn"]["progress"]["iteration"], 2);
 }
 
 #[test]
 fn body_cap_stream_secret_and_disconnect() {
     let (gw, _) = setup();
     let mut lease = Request::new("POST", "/v1/clients");
-    lease.headers.insert("x-vis-protocol", "25");
+    lease.headers.insert("x-vis-protocol", "26");
     let lease = json_body(ready(gw.handle(lease)));
     let client = lease["client_id"].as_str().unwrap();
     let (stream, hello) = start(&gw, false, Some(client));
@@ -344,28 +353,6 @@ fn body_cap_stream_secret_and_disconnect() {
         control_bytes(&gw, &hello, b"{}".to_vec(), Some(client)).status,
         404
     );
-}
-
-#[test]
-fn fenced_scope_reports_missing_without_closing_other_watches() {
-    let (gw, _) = setup();
-    for sid in [A, B, TURN] {
-        gw.events().ensure_session(sid, 0);
-    }
-    let (mut stream, hello) = start(&gw, false, None);
-    let fence = gw.events().attach_delete_fence(&[A.into(), B.into()]);
-    let outcome = json_body(control(
-        &gw,
-        &hello,
-        json!({"attach":[selector(A,1),selector(B,2),selector(TURN,3)]}),
-    ));
-    assert_eq!(outcome["missing"], json!([A, B]));
-    assert_eq!(wire(&mut stream)["session_id"], TURN);
-    assert_eq!(wire(&mut stream)["attach_id"], 3);
-    drop(fence);
-    let outcome = json_body(control(&gw, &hello, json!({"attach":[selector(B,4)]})));
-    assert!(outcome["missing"].as_array().unwrap().is_empty());
-    assert_eq!(wire(&mut stream)["session_id"], B);
 }
 
 #[test]
@@ -544,7 +531,7 @@ fn delete_tree_fences_descendants_and_failed_delete_releases_fence() {
     }
     let (mut stream, hello) = start(&gw, false, None);
     let mut delete = Request::new("DELETE", &format!("/v1/sessions/{A}"));
-    delete.headers.insert("x-vis-protocol", "25");
+    delete.headers.insert("x-vis-protocol", "26");
     let mut delete = std::pin::pin!(gw.handle(delete));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(delete.as_mut().poll(&mut cx).is_pending());
@@ -569,68 +556,50 @@ fn delete_tree_fences_descendants_and_failed_delete_releases_fence() {
 }
 
 #[test]
-fn raw_log_reports_gap_at_head_then_the_next_event() {
-    let hub = vis_events::Hub::default();
-    hub.ensure_session(A, 100);
-    for (cursor, boundary) in [(0, 100), (999, 100)] {
-        let page = hub.raw_since(A, cursor, 0).unwrap().into_wire();
-        assert_eq!(page["cursor"], boundary);
-        assert!(page["events"][0].get("cursor").is_none());
-    }
-    for cursor in [0, 999] {
-        let mut raw = hub.subscribe_raw((A.into(), cursor), 0, None);
-        let mut cx = Context::from_waker(Waker::noop());
-        let Poll::Ready(Some(ready)) = raw.poll_event(&mut cx, 0) else {
-            panic!("expected raw ready")
-        };
-        assert_eq!(ready["type"], "subscription.ready");
-        assert_eq!(ready["cursor"], hub.head(A).unwrap());
-        assert!(ready.get("tasks").is_none());
-        let Poll::Ready(Some(gap)) = raw.poll_event(&mut cx, 0) else {
-            panic!("expected gap")
-        };
-        assert_eq!(gap["reason"], "replay_unavailable");
-        assert_eq!(gap["seq"], ready["cursor"]);
-        let next = hub
-            .publish(Kind::Notification, A, 0, Fields::new(), false)
-            .unwrap();
-        let Poll::Ready(Some(first)) = raw.poll_event(&mut cx, 0) else {
-            panic!("expected live event")
-        };
-        assert_eq!(first, next.as_wire().clone());
-    }
-}
-
-#[test]
 fn starts_live_activity_diffs_from_the_snapshot_receipt() {
     let (gw, _) = setup();
     let (mut stream, hello) = start(&gw, false, None);
     publish(&gw, A, Kind::TurnStarted, json!({"turn_id":TURN}), true);
     let mut receipt = load_fixture("activity");
-    let send = |activity: &Value| {
+    let step_id = format!("{TURN}:1");
+    publish(
+        &gw,
+        A,
+        Kind::StepUpdated,
+        json!({"turn_id":TURN,"step":{"id":step_id,"position":1,"revision":1,"status":"running","blocks":[]}}),
+        true,
+    );
+    let send = |revision: u64, activity: &Value| {
         publish(
             &gw,
             A,
-            Kind::BlockActivity,
-            json!({"turn_id":TURN,"iteration":1,"form_index":0,"activity":activity}),
+            Kind::BlockUpdated,
+            json!({"turn_id":TURN,"step_id":step_id,"base_revision":revision,"revision":revision + 1,
+                "block":{"id":format!("{step_id}:0"),"index":0,"status":"running","activity":activity}}),
             false,
         )
     };
-    let baseline = send(&receipt);
+    let baseline = send(1, &receipt);
     assert_eq!(
         control(&gw, &hello, json!({"attach":[selector(A,1)]})).status,
         200
     );
     let snap = wire(&mut stream);
-    let row = snap["turn"]["frames"].as_array().unwrap().last().unwrap();
-    assert_eq!(row["seq"], baseline);
-    assert_eq!(row["activity"], receipt);
+    vis_testkit::assert_schema("gateway", "session_attached", &snap);
+    assert_eq!(snap["seq"], baseline);
+    let step = &snap["turn"]["open_step"];
+    assert_eq!(step["revision"], 2);
+    assert_eq!(step["blocks"][0]["activity"], receipt);
     wire(&mut stream);
     receipt["rows"][1]["summary"] = json!("Working");
-    send(&receipt);
+    send(2, &receipt);
     let live = wire(&mut stream);
     assert_eq!(live["row_ids"], json!(["call-1", "call-2"]));
-    assert_eq!(live["activity"]["rows"], json!([receipt["rows"][1]]));
+    assert_eq!(live["base_revision"], step["revision"]);
+    assert_eq!(
+        live["block"]["activity"]["rows"],
+        json!([receipt["rows"][1]])
+    );
 }
 
 #[test]
@@ -668,7 +637,7 @@ fn delete_or_close_wins_while_capture_is_loading() {
             &format!("/v1/attach/{}", hello["stream_id"].as_str().unwrap()),
         )
         .with_body(serde_json::to_vec(&json!({"attach":[selector(A,1)]})).unwrap());
-        request.headers.insert("x-vis-protocol", "25");
+        request.headers.insert("x-vis-protocol", "26");
         let mut future = std::pin::pin!(gw.handle(request));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(future.as_mut().poll(&mut cx).is_pending());
@@ -788,7 +757,7 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
     let post = |body: Value| {
         let mut r = Request::new("POST", &format!("/v1/sessions/{A}/turns"))
             .with_body(serde_json::to_vec(&body).unwrap());
-        r.headers.insert("x-vis-protocol", "25");
+        r.headers.insert("x-vis-protocol", "26");
         ready(gw.handle(r))
     };
     let bad_key = "漢".repeat(1025);
@@ -832,12 +801,12 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
         );
         let snap = wire(&mut stream);
         vis_testkit::assert_schema("gateway", "session_attached", &snap);
-        assert_eq!(snap["turn"]["is_truncated"], true);
-        let seed = &snap["turn"]["frames"][0];
+        let seed = &snap["turn"]["start"];
         assert_eq!(seed["turn_id"], json_body(response)["turn_id"]);
         assert_eq!(seed["idempotency_key"], key);
         assert!(vis_codec::wire::canonical_json_len(seed) <= 65_536);
-        vis_testkit::assert_schema("gateway", "turn_started_payload", &payload(seed.clone()));
+        assert!(seed["request"].as_str().unwrap().len() < count);
+        vis_testkit::assert_schema("gateway", "turn_started_payload", seed);
         wire(&mut stream);
     }
     assert_eq!(turns.calls.get(), 2);
@@ -891,7 +860,7 @@ fn a_direct_block_holds_its_activation_while_it_runs() {
     });
     let mut request = Request::new("POST", &format!("/v1/sessions/{A}/run"))
         .with_body(serde_json::to_vec(&json!({"code":"print(1)"})).unwrap());
-    request.headers.insert("x-vis-protocol", "25");
+    request.headers.insert("x-vis-protocol", "26");
     let response = ready(gw.handle(request));
     assert_eq!(response.status, 200);
     assert_eq!(json_body(response)["result"], "true");
@@ -1156,8 +1125,8 @@ fn a_full_ring_resumes_after_a_diagnostic_and_terminal() {
         publish(
             &gw,
             A,
-            Kind::ContentBlockDelta,
-            json!({"turn_id":TURN,"iteration":1,"text":"x"}),
+            Kind::StepText,
+            json!({"turn_id":TURN,"step_id":format!("{TURN}:1"),"text":"x"}),
             true,
         );
     }
@@ -1173,8 +1142,8 @@ fn a_full_ring_resumes_after_a_diagnostic_and_terminal() {
     publish(
         &gw,
         A,
-        Kind::IterationCompleted,
-        json!({"turn_id":TURN,"iteration":1}),
+        Kind::StepUpdated,
+        json!({"turn_id":TURN,"step":{"id":format!("{TURN}:1"),"position":1,"revision":2001,"status":"done","blocks":[]}}),
         true,
     );
     let terminal = publish(
@@ -1284,7 +1253,7 @@ fn live_close_with_artifact_keeps_explicit_null_on_all_sockets() {
     gw.events().ensure_session(A, 0);
     let post = |path: &str, body: Value, client: Option<&str>, status| {
         let mut req = Request::new("POST", path).with_body(serde_json::to_vec(&body).unwrap());
-        req.headers.insert("x-vis-protocol", "25");
+        req.headers.insert("x-vis-protocol", "26");
         req.headers.insert("authorization", "Bearer test-token");
         if let Some(client) = client {
             req.headers.insert("x-vis-client-id", client);
@@ -1384,4 +1353,73 @@ fn attach_accepts_integer_values_spelled_with_a_decimal() {
         assert_eq!(wire(&mut stream)["reset"], false);
         assert_eq!(wire(&mut stream)["type"], "session.detail");
     }
+}
+
+#[test]
+fn a_steps_read_joins_the_stored_steps_with_the_newer_live_step() {
+    #[derive(Debug)]
+    struct Steps(Vec<Value>);
+    impl Store for Steps {
+        fn turn_steps(&self, _: String, turn: String) -> StoreFuture<'_, Option<Vec<Value>>> {
+            Box::pin(async move { Ok((turn == TURN).then(|| self.0.clone())) })
+        }
+    }
+    let step = |position: u64, revision: u64, status: &str| {
+        json!({"id":format!("{TURN}:{position}"),"position":position,"revision":revision,
+            "status":status,"blocks":[]})
+    };
+    let (gw, _) = setup_with(vis_gateway_core::services::Services {
+        store: Rc::new(Steps(vec![step(1, 4, "done"), step(2, 1, "running")])),
+        ..Default::default()
+    });
+    let read = |turn: &str, query: &str| {
+        let path = format!("/v1/sessions/{A}/turns/{turn}/steps{query}");
+        let response = ready(gw.handle(get(&path, &[])));
+        (response.status, json_body(response))
+    };
+    let (status, saved) = read(TURN, "");
+    assert_eq!(status, 200);
+    vis_testkit::assert_schema("gateway", "turn_steps", &saved);
+    assert_eq!(
+        saved["steps"],
+        json!([step(1, 4, "done"), step(2, 1, "running")])
+    );
+
+    publish(&gw, A, Kind::TurnStarted, json!({"turn_id":TURN}), true);
+    publish(
+        &gw,
+        A,
+        Kind::StepUpdated,
+        json!({"turn_id":TURN,"step":step(2, 1, "running")}),
+        true,
+    );
+    publish(
+        &gw,
+        A,
+        Kind::StepText,
+        json!({"turn_id":TURN,"step_id":format!("{TURN}:2"),"base_revision":1,"revision":2,
+            "field":"thinking","offset":0,"text":"Look."}),
+        true,
+    );
+    let mut live = step(2, 2, "running");
+    live["thinking"] = json!("Look.");
+    let (_, whole) = read(TURN, "");
+    vis_testkit::assert_schema("gateway", "turn_steps", &whole);
+    assert_eq!(whole["steps"], json!([step(1, 4, "done"), live]));
+    let (_, one) = read(TURN, "?positions=2");
+    assert_eq!(one["steps"], json!([live]));
+    assert_eq!(one["revisions"], whole["revisions"]);
+    assert_eq!(one["revisions"][1]["revision"], 2);
+    // A next step that is not stored yet is there too.
+    publish(
+        &gw,
+        A,
+        Kind::StepUpdated,
+        json!({"turn_id":TURN,"step":step(3, 1, "running")}),
+        true,
+    );
+    let (_, next) = read(TURN, "?positions=3");
+    assert_eq!(next["steps"], json!([step(3, 1, "running")]));
+    assert_eq!(read(TURN, "?positions=0").0, 400);
+    assert_eq!(read(B, "").0, 404);
 }

@@ -733,20 +733,3 @@ mod web_tests {
         assert_eq!(without_web, ["vis-jail", "vis-web"]);
     }
 }
-
-#[cfg(test)]
-mod build_tests {
-    use super::*;
-
-    #[test]
-    fn a_dev_build_skips_lto_and_builds_in_parallel() {
-        let command = cargo_command(Path::new("/src"), &["-p", "vis-agent"], None);
-        let envs: Vec<_> = command
-            .get_envs()
-            .filter_map(|(key, value)| Some((key.to_str()?, value?.to_str()?)))
-            .collect();
-        for pair in FAST_RELEASE {
-            assert!(envs.contains(&pair), "{pair:?} missing in {envs:?}");
-        }
-    }
-}

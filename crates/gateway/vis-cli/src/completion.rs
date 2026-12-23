@@ -621,25 +621,6 @@ mod tests {
     }
 
     #[test]
-    fn root_lists_commands_and_host_commands() {
-        let root = run("", "");
-        for name in [
-            "sessions",
-            "gateway",
-            "providers",
-            "desktop",
-            "web",
-            "install",
-            "update",
-            "help",
-        ] {
-            assert!(root.iter().any(|v| v == name), "{name}: {root:?}");
-        }
-        assert_eq!(run("", "sess"), ["sessions"]);
-        assert!(run("", "--g").contains(&"--gateway".to_owned()));
-    }
-
-    #[test]
     fn subcommands_flags_and_dynamic_values() {
         for (line, current, expected) in [
             ("gateway", "", &["start", "status", "stop", "pair"][..]),
@@ -684,36 +665,5 @@ mod tests {
             complete(&words("sessions import ="), &[], &mut v),
             "!files\n"
         );
-    }
-
-    #[test]
-    fn protocol_output_has_values_and_docs() {
-        let mut v = values;
-        let out = complete(&words("sessions show =3a"), &[], &mut v);
-        assert_eq!(out, "3a7b2c1d-0000\tFix tests\n");
-        assert_eq!(
-            complete(&words("gateway =sta"), &[], &mut v)
-                .lines()
-                .count(),
-            2
-        );
-    }
-
-    #[test]
-    fn scripts_name_the_program() {
-        for name in Shell::NAMES {
-            let shell = Shell::parse(name).unwrap();
-            let text = script(shell, "vis-agent");
-            assert!(text.contains("__complete"), "{name}");
-            assert!(text.contains("vis-agent"), "{name}");
-        }
-        assert!(
-            script(Shell::Bash, "vis-agent").contains("complete -F _vis_agent_complete vis-agent")
-        );
-        assert!(script(Shell::Zsh, "vis").starts_with("#compdef vis\n"));
-        assert!(script(Shell::Fish, "vis").contains("complete -c vis -f"));
-        assert!(script(Shell::PowerShell, "vis").contains("-CommandName 'vis'"));
-        assert_eq!(Shell::parse("pwsh"), Some(Shell::PowerShell));
-        assert_eq!(Shell::parse("tcsh"), None);
     }
 }

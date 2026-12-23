@@ -2,16 +2,12 @@
 
 use crate::{
     queue::{Event, Status, blank},
-    transcript::{Form, Step, answer_text, trim_nonblank},
+    transcript::{Step, answer_text, trim_nonblank},
 };
 use serde_json::{Value, json};
-use vis_llm_providers::{
-    canonical::{FinishReason, Message, StreamEvent, StreamFailure},
-    error::Category,
-};
+use vis_llm_providers::canonical::{FinishReason, Message, StreamEvent};
 
 pub const EMPTY_LIMIT: u8 = 3;
-pub const REPLAY_DELAYS: [u64; 3] = [2000, 4000, 8000];
 const EMPTY_ANSWER: &str = "The model returned empty replies repeatedly, so the turn was stopped.";
 const REPEAT_ANSWER: &str = "The turn stopped: the model got the same request 3 times after steps that ran tools, so it could not see their results. The steps ran; the conversation view is not correct. Start a new turn.";
 
@@ -56,19 +52,20 @@ pub struct Reducer {
     phase: Phase,
     empty: u8,
     repeat: u8,
-    retries: usize,
-    replay_evidence: bool,
     preview_sent: bool,
     sticky: Vec<Value>,
     answer_id: Option<String>,
-    streams: [TextStream; 3],
+    /// Answer text of the running request: a cancel keeps it.
+    answer: String,
 }
 
-#[derive(Clone, Debug, Default)]
-struct TextStream {
-    text: String,
-    // Reset retains the started state: the retry event tells the client to clear it.
-    started: bool,
+/// What one provider event adds to the open step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Streamed {
+    /// Text of `thinking` or `assistant_prose`.
+    Text(&'static str, String),
+    /// The model started to write its first tool call.
+    Preview,
 }
 
 impl Reducer {
@@ -79,12 +76,10 @@ impl Reducer {
             phase: Phase::Boundary,
             empty: 0,
             repeat: 0,
-            retries: 0,
-            replay_evidence: false,
             preview_sent: false,
             sticky: Vec::new(),
             answer_id: None,
-            streams: Default::default(),
+            answer: String::new(),
         }
     }
 
@@ -108,10 +103,8 @@ impl Reducer {
         }
         self.phase = Phase::Provider;
         self.iteration += 1;
-        self.retries = 0;
-        self.replay_evidence = false;
         self.preview_sent = false;
-        self.streams = Default::default();
+        self.answer.clear();
         let reason = if self.iteration == 1 {
             "user-submit"
         } else {
@@ -127,111 +120,25 @@ impl Reducer {
         Ok(event)
     }
 
-    pub fn stream(&mut self, event: StreamEvent, expose_reply_prose: bool) -> Vec<Event> {
+    /// Give the step the new text of a provider event.
+    pub fn stream(&mut self, event: StreamEvent, expose_reply_prose: bool) -> Option<Streamed> {
         if self.phase != Phase::Provider {
-            return Vec::new();
+            return None;
         }
         match event {
-            StreamEvent::TextDelta { text, .. } => {
-                self.replay_evidence |= !text.is_empty();
-                if expose_reply_prose {
-                    self.add_text(0, text)
-                } else {
-                    Vec::new()
-                }
-            }
-            StreamEvent::ThinkingDelta { text, .. } => self.add_text(1, text),
+            StreamEvent::TextDelta { text, .. } => expose_reply_prose.then(|| {
+                self.answer.push_str(&text);
+                Streamed::Text("assistant_prose", text)
+            }),
+            StreamEvent::ThinkingDelta { text, .. } => Some(Streamed::Text("thinking", text)),
             // Provider indices include prose and thinking. Preview only the first
             // form, without exposing partial arguments or claiming execution.
             StreamEvent::ToolCallStart { .. } if !self.preview_sent && expose_reply_prose => {
-                self.replay_evidence = true;
                 self.preview_sent = true;
-                vec![self.event("block.preview", json!({"form_index": 0}))]
+                Some(Streamed::Preview)
             }
-            StreamEvent::ToolCallStart { .. } | StreamEvent::ToolCallEnd { .. } => {
-                self.replay_evidence = true;
-                Vec::new()
-            }
-            StreamEvent::ToolCallDelta { arguments, .. } => {
-                self.replay_evidence |= !arguments.is_empty();
-                Vec::new()
-            }
-            _ => Vec::new(),
+            _ => None,
         }
-    }
-
-    fn add_text(&mut self, index: usize, delta: String) -> Vec<Event> {
-        const NAMES: [&str; 3] = ["content", "reasoning", "assistant-prose"];
-        if delta.is_empty() {
-            return Vec::new();
-        }
-        let (Some(stream), Some(name)) = (self.streams.get_mut(index), NAMES.get(index)) else {
-            return Vec::new();
-        };
-        let was_started = stream.started;
-        let offset = if was_started {
-            stream.text.encode_utf16().count()
-        } else {
-            0
-        };
-        stream.text.push_str(&delta);
-        if !was_started && blank(&stream.text) {
-            return Vec::new();
-        }
-        stream.started = true;
-        let text = if was_started {
-            delta
-        } else {
-            stream.text.clone()
-        };
-        let id = format!("{}:{}:{}", self.turn_id, name, self.iteration);
-        let mut events = Vec::new();
-        if !was_started {
-            let block = if index == 1 {
-                json!({"type":"reasoning","id":id,"text":"","visibility":"private"})
-            } else {
-                json!({"type":"prose","id":id,"markdown":""})
-            };
-            events.push(self.event("content.block.started", json!({"block":block})));
-        }
-        events.push(self.event("content.block.delta", json!({"block_id":id,"text":text,"offset":offset,"field":if index == 1 { "text" } else { "markdown" }})));
-        events
-    }
-
-    pub fn progress_prose(&mut self, prose: &str) -> Vec<Event> {
-        self.add_text(2, prose.into())
-    }
-
-    pub fn retry(&mut self, failure: &StreamFailure, category: Category) -> Option<(u64, Event)> {
-        if self.phase != Phase::Provider || !(self.replay_evidence || failure.reached_output) {
-            return None;
-        }
-        let reason = match category {
-            Category::StreamInterrupted => {
-                vis_llm_providers::error::watchdog_reason(failure.code.as_deref())
-                    .unwrap_or("stream-truncated")
-            }
-            Category::TransportDrop => "stream-dropped",
-            // The wall-clock limit cut a reply that was still streaming.
-            Category::UpstreamTimeout => "request-timeout",
-            _ => return None,
-        };
-        let delay = *REPLAY_DELAYS.get(self.retries)?;
-        self.retries += 1;
-        self.clear_partial();
-        let payload = json!({"attempt":self.retries,"max_retries":REPLAY_DELAYS.len(),"delay_ms":delay,
-            "error":{"type":"llm.routing/provider-retry","message":bounded(&failure.message)},
-            "event":{"type":"llm.routing/provider-retry","reason":reason,"attempt":self.retries,
-                "delay_ms":delay,"error":bounded(&failure.message)}});
-        Some((delay, self.event("provider.retry", payload)))
-    }
-
-    pub fn has_partial(&self) -> bool {
-        self.replay_evidence
-    }
-
-    pub fn has_provider_output(&self) -> bool {
-        self.has_partial() || !self.streams[1].text.is_empty()
     }
 
     pub fn recover_iteration(&mut self) {
@@ -240,33 +147,13 @@ impl Reducer {
         self.phase = Phase::Boundary;
     }
 
-    pub fn retry_count(&self) -> usize {
-        self.retries
-    }
-
     pub fn clear_partial(&mut self) {
-        self.replay_evidence = false;
         self.preview_sent = false;
-        for stream in &mut self.streams {
-            stream.text.clear();
-        }
+        self.answer.clear();
     }
 
     pub(crate) fn set_answer_id(&mut self, id: Option<String>) {
         self.answer_id = id;
-    }
-
-    pub(crate) fn flush_text(&self) -> Option<Event> {
-        let stream = &self.streams[0];
-        stream.started.then(|| {
-            self.event(
-                "content.block.delta",
-                json!({
-                    "block_id":format!("{}:content:{}",self.turn_id,self.iteration),
-                    "offset":stream.text.encode_utf16().count(),"text":"","field":"markdown"
-                }),
-            )
-        })
     }
 
     pub fn received(&mut self) -> Event {
@@ -340,22 +227,13 @@ impl Reducer {
             self.empty += 1;
         }
         if self.empty >= EMPTY_LIMIT {
-            if active_goal {
-                let content = self.prose_content(EMPTY_ANSWER.into());
-                step.answer = Some(content.clone());
-                return Settled::Stop(self.stop(
-                    Status::Failed,
-                    content,
-                    Some(EMPTY_ANSWER.into()),
-                ));
-            }
-            let content = if self.sticky.is_empty() {
+            let content = if active_goal || self.sticky.is_empty() {
                 self.prose_content(EMPTY_ANSWER.into())
             } else {
                 self.sticky.clone()
             };
             step.answer = Some(content.clone());
-            return Settled::Stop(self.stop(Status::Completed, content, None));
+            return Settled::Stop(self.stop(Status::Failed, content, Some(EMPTY_ANSWER.into())));
         }
         self.phase = Phase::Boundary;
         Settled::Continue
@@ -402,7 +280,7 @@ impl Reducer {
 
     pub fn cancel(&mut self) -> Outcome {
         let content = if self.phase == Phase::Provider {
-            trim_nonblank(&self.streams[0].text)
+            trim_nonblank(&self.answer)
                 .map(|s| self.prose_content(s.into()))
                 .unwrap_or_else(|| self.sticky.clone())
         } else {
@@ -438,45 +316,10 @@ impl Reducer {
         payload["iteration"] = json!(self.iteration);
         Event::new(kind, payload)
     }
-
-    pub fn close_blocks(&mut self) -> Vec<Event> {
-        let mut closed = Vec::new();
-        for (stream, phase) in
-            self.streams
-                .iter_mut()
-                .zip(["content", "reasoning", "assistant-prose"])
-        {
-            if std::mem::take(&mut stream.started) {
-                let block_id = format!("{}:{phase}:{}", self.turn_id, self.iteration);
-                closed.push(Event::new(
-                    "content.block.completed",
-                    json!({"turn_id":self.turn_id,"block_id":block_id,"iteration":self.iteration}),
-                ));
-            }
-        }
-        closed
-    }
-
-    pub fn block_output(&self, index: usize, form: &Form, language: Option<&str>) -> Event {
-        let mut payload = form_payload(index, &form.call.id, &form.code, language);
-        form.result.display_fields(&mut payload);
-        let stdout = form.result.display_stdout();
-        payload["silent"] = json!(stdout.is_none());
-        if let Some(stdout) = stdout {
-            payload["stdout"] = json!(stdout);
-        }
-        if let Some(error) = &form.result.error {
-            payload["error"] = json!(bounded(error));
-        }
-        if let Some(started) = form.started_at {
-            payload["duration_ms"] = json!(form.finished_at.saturating_sub(started));
-        }
-        self.event("block.output", payload)
-    }
 }
 
-pub(crate) fn form_payload(index: usize, id: &str, source: &str, language: Option<&str>) -> Value {
-    let mut payload = json!({"form_index":index,"code":source});
+pub(crate) fn form_payload(id: &str, source: &str, language: Option<&str>) -> Value {
+    let mut payload = json!({"code":source});
     if !id.is_empty() {
         payload["tool_call_id"] = json!(id);
     }
@@ -501,15 +344,9 @@ mod preview_tests {
             id: format!("call-{index}"),
             name: "py3".into(),
         };
-        let events = state.stream(start(3), true);
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].kind, "block.preview");
-        assert_eq!(
-            events[0].payload,
-            json!({"turn_id":"turn","iteration":1,"form_index":0})
-        );
-        assert!(state.stream(start(4), true).is_empty());
+        assert_eq!(state.stream(start(3), true), Some(Streamed::Preview));
+        assert_eq!(state.stream(start(4), true), None);
         state.clear_partial();
-        assert_eq!(state.stream(start(3), true).len(), 1);
+        assert_eq!(state.stream(start(3), true), Some(Streamed::Preview));
     }
 }

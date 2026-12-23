@@ -71,26 +71,7 @@ import {
   type SplitPiece,
 } from '../lib/markdown-trees';
 import { digestCaption } from '../lib/digest-caption';
-import {
-  AlertIcon,
-  CircleCheckIcon,
-  CircleXIcon,
-  LoadingIcon,
-  AppIcon,
-  NewGroupIcon,
-  OutputIcon,
-  ThinkingLevelIcon,
-  PencilIcon,
-  ArrowOutIcon,
-  CheckIcon,
-  ChevronIcon,
-  ImageIcon,
-  MoreIcon,
-  PasteIcon,
-  PauseIcon,
-  PlayIcon,
-  ReplyIcon,
-} from './icons';
+import { AlertIcon, CircleCheckIcon, CircleXIcon, AppIcon, NewGroupIcon, OutputIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, LoadingIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -158,8 +139,8 @@ import type {
   IterationAttachment,
   JsonValue,
   TranscriptAttachment,
-  TranscriptForm,
-  TranscriptIteration,
+  TranscriptBlock,
+  TranscriptStep,
   TranscriptTurn,
   TranscriptionSegment,
   CouncilRequest,
@@ -172,7 +153,7 @@ import {
   waitClock,
   type ProviderWait,
   type BlockBusy,
-} from '../lib/running-turn';
+} from '../lib/turn-progress';
 import { speechOutput } from '../lib/speech';
 import { wavePeaks } from '../lib/waveform';
 import type { SpokenTrack } from '../lib/speech';
@@ -1247,6 +1228,8 @@ const META_SEPARATOR = ' · ';
 // engine persists the row at submit; the gateway overlay renames `running` to
 // `streaming`). Mirrors `IN_FLIGHT_ROW_STATUSES` in `SessionScreen`.
 const IN_FLIGHT_STATUSES = new Set(['running', 'streaming', 'queued', 'pending']);
+/** The client-only status of a turn that does not run and whose end is not read yet. */
+const UNKNOWN_END = 'unknown';
 
 function modelPair(value?: { provider?: string; model?: string }): string | null {
   const provider = value?.provider?.replace(/^:/, '').trim();
@@ -1256,12 +1239,11 @@ function modelPair(value?: { provider?: string; model?: string }): string | null
 }
 
 function turnRouting(turn: TranscriptTurn) {
-  const last = turn.iterations?.at(-1);
   return {
-    selected: turn.llm_selected ?? last?.llm_selected,
-    actual: turn.llm_actual ?? last?.llm_actual,
-    fallback: turn.is_llm_fallback ?? last?.is_llm_fallback ?? false,
-    trace: turn.llm_routing_trace ?? last?.llm_routing_trace ?? [],
+    selected: turn.llm_selected,
+    actual: turn.llm_actual,
+    fallback: turn.is_llm_fallback ?? false,
+    trace: turn.llm_routing_trace ?? [],
   };
 }
 
@@ -1506,26 +1488,27 @@ function fenced(body: string, lang = ''): string {
   return `${delimiter}${lang}\n${body}\n${delimiter}`;
 }
 
-function interruptedPython(form: TranscriptForm): boolean {
-  const error = form.error;
-  if (error == null || typeof error !== 'object') return false;
-  const record = error as Record<string, unknown>;
-  return record.type === 'vis/interrupted' || record.type === ':vis/interrupted';
+/**
+ * A closed block without a start never ran: its step ended first. A duration or an operation
+ * proves work, because older stored blocks have no start.
+ */
+function neverRan(block: TranscriptBlock): boolean {
+  return isStopped(block) && block.started_at === undefined && block.duration_ms === undefined &&
+    !hasOperations(block.activity);
 }
 
-function resultBody(form: TranscriptForm): string {
-  if (interruptedPython(form)) return '';
-  if (form.error != null) {
-    if (
-      typeof form.error === 'object' &&
-      'message' in form.error &&
-      typeof form.error.message === 'string'
-    )
-      return form.error.message;
-    return jsonText(form.error);
-  }
+/** Cancelled, or interrupted by a gateway stop. */
+function isStopped({ status }: TranscriptBlock): boolean {
+  return status === 'cancelled' || status === 'interrupted';
+}
 
-  const stdout = form.stdout?.trimEnd();
+const statusWord = (status: string) => status.charAt(0).toUpperCase() + status.slice(1);
+
+function resultBody(block: TranscriptBlock): string {
+  if (isStopped(block)) return '';
+  if (block.error != null) return block.error;
+
+  const stdout = block.stdout?.trimEnd();
   if (!stdout) return '';
   const rendered = ['````vis-image', '````vis-doc', '````vis-table'].some((marker) =>
     stdout.includes(marker),
@@ -1535,19 +1518,19 @@ function resultBody(form: TranscriptForm): string {
   return markAnsiHighlights(rendered);
 }
 
-// Slash forms are persisted so history and resume retain the command, but their
+// Slash blocks are persisted so history and resume retain the command, but their
 // answer band owns the visible output. A `!cmd` turn is different: its visible
-// form owns the one canonical stdout body.
-const HIDDEN_FORM_TAGS = new Set(['user-slash']);
+// block owns the one canonical stdout body.
+const HIDDEN_BLOCK_TAGS = new Set(['user-slash']);
 
-/** A form the trace paints nothing for: explicit engine chrome or a slash command. */
-function hiddenForm(form: TranscriptForm): boolean {
-  return Boolean(form.silent) || HIDDEN_FORM_TAGS.has(String(form.tag ?? ''));
+/** A block the trace paints nothing for: explicit engine chrome or a slash command. */
+function hiddenBlock(block: TranscriptBlock): boolean {
+  return Boolean(block.silent) || HIDDEN_BLOCK_TAGS.has(String(block.tag ?? ''));
 }
 
-// Every visible form is its own card; stdout belongs to that form and is never fanned out.
-function toolCards(form: TranscriptForm): TranscriptForm[] {
-  return hiddenForm(form) ? [] : [form];
+// Every visible block is its own card; stdout belongs to that block and is never fanned out.
+function toolCards(block: TranscriptBlock): TranscriptBlock[] {
+  return hiddenBlock(block) ? [] : [block];
 }
 
 const INLINE_MARK = /[*_`~[]/;
@@ -1620,16 +1603,15 @@ function ToolSummary({ children, className }: { children: string; className: str
  */
 const CARD_BAND = 'flex min-h-8 items-center gap-(--layout-compact)';
 
-function toolResult(form: TranscriptForm) {
-  const interrupted = interruptedPython(form);
-  const resultText = resultBody(form);
-  const failed = form.error != null && !interrupted;
-  const hasOutcome = interrupted || resultText !== '' || form.duration_ms != null;
-  const stateLabel = interrupted ? 'Interrupted' : '';
-  const running = !interrupted && !failed && !hasOutcome;
-  const body = resultText;
-  const duration = formatDuration(form.duration_ms);
-  const stateClass = interrupted
+function toolResult(block: TranscriptBlock) {
+  const stopped = isStopped(block);
+  const failed = block.status === 'failed';
+  // Work without an end has no outcome to show.
+  const running = block.status === 'running' || block.status === 'unknown';
+  const stateLabel = stopped ? statusWord(neverRan(block) ? 'not run' : block.status) : '';
+  const body = resultBody(block);
+  const duration = formatDuration(block.duration_ms);
+  const stateClass = stopped
     ? 'text-dialog-hint'
     : running
       ? 'text-code-result'
@@ -1638,15 +1620,15 @@ function toolResult(form: TranscriptForm) {
 }
 
 const ToolCard = memo(function ToolCard({
-  form,
+  block,
   isCopyable = true,
   searchPart,
 }: {
   searchPart?: string;
-  form: TranscriptForm;
+  block: TranscriptBlock;
   isCopyable?: boolean;
 }) {
-  const { failed, running, body, duration, stateLabel, stateClass } = toolResult(form);
+  const { failed, running, body, duration, stateLabel, stateClass } = toolResult(block);
   // A COLLAPSED result body is not in the DOM at all. Measured on device on a
   // real transcript: those bodies were 52k of the screen's 72k elements, and
   // WebKit computes style for them even though a closed <details> paints
@@ -1743,33 +1725,32 @@ const ToolCard = memo(function ToolCard({
   );
 });
 
-function isFailure(form: TranscriptForm) {
-  return form.error != null && !interruptedPython(form);
+function isFailure(block: TranscriptBlock) {
+  return block.status === 'failed';
 }
 
-function FailureMessages({ failures }: { failures: TranscriptForm[] }) {
+function FailureMessages({ failures }: { failures: TranscriptBlock[] }) {
   return (
     <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-(--layout-sm) type-trace-caption text-code-error-result">
-      {failures.map((form, index) => (
-        <pre key={index} className="m-0 grid min-h-6 items-center py-(--layout-hairline) face-app whitespace-pre-wrap mouse:min-h-5 [overflow-wrap:anywhere]">
-          {resultBody(form) || 'Execution failed'}
+      {failures.map((block) => (
+        <pre key={block.id} className="m-0 grid min-h-6 items-center py-(--layout-hairline) face-app whitespace-pre-wrap mouse:min-h-5 [overflow-wrap:anywhere]">
+          {resultBody(block) || 'Execution failed'}
         </pre>
       ))}
     </div>
   );
 }
 
-function formCode(form: TranscriptForm): string {
-  // The canonical formatted surface, falling back to whatever source the event
-  // carried. A block is the program the model wrote; there is no second dialect.
-  const source = form.display_code ?? form.code ?? form.source ?? form.src;
-  return typeof source === 'string' ? source.trim() : '';
+function blockCode(block: TranscriptBlock): string {
+  // The canonical formatted surface, falling back to the source. A block is the
+  // program the model wrote; there is no second dialect.
+  return (block.display_code ?? block.code ?? '').trim();
 }
 
-// Source is eligible for display unless the form belongs to hidden engine chrome
+// Source is eligible for display unless the block belongs to hidden engine chrome
 // or a slash command. The device preference controls the runtime code details.
-function showFormCode(form: TranscriptForm, code: string): boolean {
-  return Boolean(code) && !hiddenForm(form);
+function showBlockCode(block: TranscriptBlock, code: string): boolean {
+  return Boolean(code) && !hiddenBlock(block);
 }
 
 const OUTPUT_PREVIEW_CHARS = 2048;
@@ -1791,24 +1772,25 @@ function outputPreview(text: string) {
 // Rotating each SVG path invalidates layout on every frame when a run opens.
 const traceChevron = '[&>.lucide-chevron-right>path]:transition-none';
 
-function FormCode({ value, language, interrupted }: {
+function BlockCode({ value, language, stop }: {
   value: string;
   language: string;
-  interrupted: boolean;
+  /** How the block stopped, when it did. */
+  stop?: string;
 }) {
   return (
     <section className="relative isolate min-w-0 px-(--layout-sm) [&_pre]:rhythm-trace" data-execution-code>
       <div data-code-body>
         <SyntaxCodeBlock value={value} language={language} compact bare frameless />
       </div>
-      {interrupted && <Text variant="tally">(interrupted)</Text>}
+      {stop && <Text variant="tally">({stop})</Text>}
     </section>
   );
 }
 
-const ExecutionResult = memo(function ExecutionResult({ form }: { form: TranscriptForm }) {
-  const code = formCode(form);
-  const stdout = form.stdout?.trimEnd() ?? '';
+const ExecutionResult = memo(function ExecutionResult({ block }: { block: TranscriptBlock }) {
+  const code = blockCode(block);
+  const stdout = block.stdout?.trimEnd() ?? '';
   const preview = outputPreview(stdout);
   const bodyRef = useRef<HTMLSpanElement>(null);
   const clipped = preview.length < stdout.length;
@@ -1846,7 +1828,8 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
   );
   return (
     <section className="min-w-0 border-l border-edge-strong" data-execution-result>
-      {code && <FormCode value={code} language={formCodeLanguage(form)} interrupted={interruptedPython(form)} />}
+      {code && <BlockCode value={code} language={formCodeLanguage(block)} 
+        stop={neverRan(block) ? 'not run' : isStopped(block) ? block.status : undefined} />}
       {stdout && (
         <pre
           data-code-result
@@ -1866,28 +1849,28 @@ const CardGrid = memo(function CardGrid({
   bare = false,
   isCopyable = true,
 }: {
-  cards: TranscriptForm[];
+  cards: TranscriptBlock[];
   rises?: boolean;
   bare?: boolean;
   isCopyable?: boolean;
 }) {
-  // A step with no outcome yet has nothing to show: its card would be an empty frame.
+  // A running block has no outcome to show yet: its card would be an empty frame.
   const shown = cards.filter((card) => !toolResult(card).running);
   if (!shown.length) return null;
 
   // ONE framed stack per RUN of op-cards, whatever produced them: a Python block
   // that printed several operation receipts, or a run of consecutive execution-only
-  // iterations (see `IterationTrace`). A frame per call is what read as "some cards are
+  // steps (see `StepTrace`). A frame per call is what read as "some cards are
   // joined, some are not" - one run of work, one frame.
   return (
     <div
       className={`grid grid-cols-[minmax(0,1fr)] gap-(--layout-pixel)${bare ? '' : ' overflow-hidden border border-edge-strong bg-edge'}${rises ? ` ${transcriptRiseClass}` : ''}`}
       aria-label={`${shown.length} ${shown.length === 1 ? 'result' : 'results'}`}
     >
-      {shown.map((card, cardIndex) => (
+      {shown.map((card) => (
         <ToolCard
-          key={`${card.scope ?? card.op ?? 'result'}-${cardIndex}`}
-          form={card}
+          key={card.id}
+          block={card}
           isCopyable={isCopyable}
         />
       ))}
@@ -1896,63 +1879,12 @@ const CardGrid = memo(function CardGrid({
 });
 
 /**
- * HOW A FORM'S OWN PROGRAM STANDS when no Activity named its calls.
- *
- * Read ONCE, because two things ask it: the receipt row, in words, and the marker
- * beside it, as a ring.
+ * A closed block runs nothing. Activity rows that its stored snapshot left open take the
+ * outcome of the block: failed after a failure, else cancelled.
  */
-function formExecutionState(
-  form: TranscriptForm,
-  live: boolean,
-  activityState?: ActivityProjection['state'],
-): 'INTERRUPTED' | 'FAILED' | 'CANCELLED' | 'DONE' | 'RUNNING' {
-  const interrupted = interruptedPython(form);
-  const failed = (form.error != null && !interrupted) || activityState === 'failed';
-  const settled =
-    interrupted ||
-    activityState === 'succeeded' ||
-    activityState === 'cancelled' ||
-    failed ||
-    form.duration_ms != null ||
-    Boolean(form.stdout?.trimEnd());
-  if (interrupted) return 'INTERRUPTED';
-  if (failed) return 'FAILED';
-  if (activityState === 'cancelled') return 'CANCELLED';
-  if (activityState === 'succeeded') return 'DONE';
-  // A step that MEASURED itself is over, whether or not the turn is. The duration
-  // is the terminal frame's own number, and asking the turn instead made every
-  // finished step of a live turn say RUNNING — invisible while only the last step
-  // was on screen, and a whole column of open rings once the thread drew one marker
-  // per step. Streamed output is NOT that marker: a command can print for minutes while
-  // it runs, so a live turn wants the duration and a settled one takes any result.
-  return (live ? form.duration_ms != null : settled) ? 'DONE' : 'RUNNING';
-}
-
-/**
- * THE FOUR STATES A STEP CAN BE IN, and the ring is the one that says them.
- *
- * `halted` is cancelled or interrupted: stopped on purpose, so neither the tick
- * of a step that finished nor the cross of one that broke.
- */
-type StepMark = 'running' | 'failed' | 'halted' | 'done';
-
-/**
- * THE FORM'S ACTIVITY, CLOSED ONCE THE FORM IS OVER.
- *
- * The engine settles every invocation still running when its block ends, but the
- * snapshot on a form can predate that receipt: a frame that lands after the turn
- * stopped listening never replaces it. A form that measured itself, failed, or
- * belongs to a turn that is no longer live cannot still be running anything, so its
- * leftover running rows take the engine's own outcome — failed after an error,
- * cancelled otherwise — instead of counting as work in progress.
- */
-function formActivity(form: TranscriptForm, live: boolean): ActivityProjection | undefined {
-  const activity = form.activity;
-  if (!activity || (live && form.duration_ms == null && form.error == null)) return activity;
-  return settleActivity(
-    activity,
-    form.error != null && !interruptedPython(form) ? 'failed' : 'cancelled',
-  );
+function blockActivity({ activity, status }: TranscriptBlock): ActivityProjection | undefined {
+  if (!activity || status === 'running') return activity;
+  return settleActivity(activity, status === 'failed' ? 'failed' : 'cancelled');
 }
 
 function hasOperations(activity?: ActivityProjection) {
@@ -1960,90 +1892,28 @@ function hasOperations(activity?: ActivityProjection) {
     Object.values(activity.counts).some((count) => count > 0)));
 }
 
-/**
- * WHAT A FORM'S ROW SAYS, AND WHETHER IT IS STILL MOVING.
- *
- * Read ONCE, because two things paint it: the receipt row, in words, and the
- * marker on the thread line beside it, as a ring. A step whose marker had gone
- * quiet while its own row still said RUNNING would be the transcript lying to
- * itself, and that is exactly what two copies of this reading drift into.
- */
-function formStep(
-  form: TranscriptForm,
-  live: boolean,
-): {
-  activity?: ActivityProjection;
-  detected: boolean;
-  settled: boolean;
-  running: boolean;
-  /** Which ring the thread wears here — the ONE reading of how this step ended. */
-  mark: StepMark;
-  /**
-   * The word for that ring, for a reader who cannot see it. Empty for the two
-   * ordinary states: a screen reader that announced "Done" under every settled
-   * step of a forty-step turn is the audible version of the noise this row just
-   * stopped printing.
-   */
-  status: string;
-} {
-  // The form carries its initial Activity window. Its durable history, when present,
-  // is loaded by ActivityPanel without replacing the form's source identity.
-  // The form's own `duration_ms` is the elapsed time; Activity does not keep
-  // separate window timestamps. The settled duration is what the terminal measured.
-  const activity = formActivity(form, live);
-  const detected = hasOperations(activity);
-  const settled = activity != null && activity.state !== 'running' && activity.state !== 'idle';
-  const state = formExecutionState(form, live, activity?.state);
-  const running = detected ? !settled : state === 'RUNNING';
-  const mark: StepMark = running
-    ? 'running'
-    : state === 'FAILED'
-      ? 'failed'
-      : state === 'CANCELLED' || state === 'INTERRUPTED'
-        ? 'halted'
-        : 'done';
-  return {
-    activity,
-    detected,
-    settled,
-    running,
-    mark,
-    status:
-      mark === 'running' || mark === 'done' ? '' : state.charAt(0) + state.slice(1).toLowerCase(),
-  };
+/** A running block that has named no operation. */
+function isUnnamedRun(block: TranscriptBlock): boolean {
+  return block.status === 'running' && !hasOperations(block.activity);
 }
 
-/** A display-only group. Source forms and their wire projections stay untouched. */
-function executionGroup(forms: TranscriptForm[], live: boolean): TranscriptForm {
-  if (forms.length === 1) return forms[0];
-  const activities = forms.map((form) => formActivity(form, live));
-  const states = forms.map((form, index) => formExecutionState(form, live, activities[index]?.state));
-  const state = states.includes('RUNNING')
-    ? 'running'
-    : states.includes('FAILED')
-      ? 'failed'
-      : states.some((state) => state === 'CANCELLED' || state === 'INTERRUPTED')
-        ? 'cancelled'
-        : 'succeeded';
-  return {
-    block_kind: 'code',
-    display_language: formCodeLanguage(forms[0]),
-    // Total measured execution time, not wall time across concurrent calls.
-    duration_ms: forms.every((form) => formatDuration(form.duration_ms) != null)
-      ? forms.reduce((total, form) => total + form.duration_ms!, 0)
-      : undefined,
-    activity: { ...mergeActivity(activities.flatMap((activity) => activity ?? [])), state },
-  };
+/** The status of the blocks of one execution group: running, then failed, then stopped. `not run` when none ran. */
+function groupStatus(blocks: TranscriptBlock[]): TranscriptBlock['status'] | 'not run' {
+  const first = blocks.find((block) => block.status === 'running')
+    ?? blocks.find((block) => block.status === 'failed')
+    ?? blocks.find((block) => isStopped(block) && !neverRan(block));
+  if (first) return first.status;
+  return blocks.length > 0 && blocks.every(neverRan) ? 'not run' : 'done';
 }
 
-/** The live views and recorded runs that these forms started. */
-function formRuns(
-  forms: TranscriptForm[],
+/** The live views and recorded runs that these blocks started. */
+function blockRuns(
+  blocks: TranscriptBlock[],
   liveViews: LiveViewModel[],
   attachments: IterationAttachment[],
 ): { views: LiveViewModel[]; runs: IterationAttachment[] } {
   const owns = (owner?: LiveViewOwner) =>
-    forms.some((source) => liveOwnerMatches(owner, source.activity));
+    blocks.some((source) => liveOwnerMatches(owner, source.activity));
   return {
     views: liveViews.filter((view) => owns(view.owner)),
     runs: collapseAttachmentVersions(
@@ -2082,9 +1952,8 @@ function OwnedRuns({
   );
 }
 
-const FormTrace = memo(function FormTrace({
-  forms,
-  formKeys,
+const BlockTrace = memo(function BlockTrace({
+  blocks,
   live = false,
   rises = false,
   liveViews,
@@ -2093,8 +1962,7 @@ const FormTrace = memo(function FormTrace({
   sid,
   panel,
 }: {
-  forms: TranscriptForm[];
-  formKeys: string[];
+  blocks: TranscriptBlock[];
   live?: boolean;
   panel: DigestPanel;
   /** Rise into place. Only a call streamed while the reader watches rises. */
@@ -2104,15 +1972,18 @@ const FormTrace = memo(function FormTrace({
   client?: GatewayClient;
   sid?: string;
 }) {
-  const form = executionGroup(forms, live);
-  const { detected: detectedActivity, running, status } = formStep(form, live);
-  const { views: ownedViews, runs: ownedAttachments } = formRuns(forms, liveViews, attachments);
-  const hasActivity = detectedActivity || ownedViews.length > 0 || ownedAttachments.length > 0;
+  const state = groupStatus(blocks);
+  const running = state === 'running';
+  const detectedActivity = blocks.some((block) => hasOperations(block.activity));
+  const { views: ownedViews, runs: ownedAttachments } = blockRuns(blocks, liveViews, attachments);
+  // The digest already names the block. Only real operations get labels here.
+  const pending = live && blocks.some(isUnnamedRun);
+  const hasActivity = [detectedActivity, pending, ownedViews.length, ownedAttachments.length].some(Boolean);
   return (
     <div className={rises ? `min-w-0 ${transcriptRiseClass}` : 'min-w-0'}>
       {panel === 'results' && (
         <div className="grid min-w-0 gap-(--layout-compact)">
-          {forms.map((member, index) => <ExecutionResult key={formKeys[index]} form={member} />)}
+          {blocks.map((block) => <ExecutionResult key={block.id} block={block} />)}
         </div>
       )}
       <div
@@ -2126,13 +1997,18 @@ const FormTrace = memo(function FormTrace({
           aria-live={running ? 'polite' : undefined}
           aria-label="Execution trace"
         >
-          {status && <span className="sr-only">{status}</span>}
+          {!running && state !== 'done' && <span className="sr-only">{statusWord(state)}</span>}
           {detectedActivity && (
             <ActivityPanel
-              activity={forms.flatMap((source) => formActivity(source, live) ?? [])}
+              activity={blocks.flatMap((block) => blockActivity(block) ?? [])}
               counted
               inline
             />
+          )}
+          {pending && (
+            <span aria-label="Running" className="flex min-h-6 items-center justify-end">
+              <LoadingIcon className="size-3.5" />
+            </span>
           )}
         </div>
         {client && sid && (
@@ -2215,7 +2091,7 @@ function isPaintSkipped(box: Element): boolean {
   );
 }
 
-export const ThinkingBand = memo(function ThinkingBand({
+const ThinkingBand = memo(function ThinkingBand({
   children,
   railed = false,
   searchPart,
@@ -2994,56 +2870,45 @@ function releaseRamp(id: symbol): void {
 const NOTHING_ANSWERED: ReadonlySet<string> = new Set<string>();
 
 /**
- * The commentary this iteration paints INSIDE the trace, minus any copy of the
+ * The commentary this step paints INSIDE the trace, minus any copy of the
  * settled answer.
  *
  * Regression, issue #145: the model narrates its answer and then hands the SAME
- * text to `done(...)`, so the row carries it both as the iteration's
+ * text to `done(...)`, so the row carries it both as the step's
  * `assistant_prose` (`prose-beyond-code` only strips prose restating the CODE)
  * and as the turn's answer block — and the reader saw one answer twice, at the
  * trace's width and again at the answer band's. The match is exact on the
  * trimmed text, so commentary that merely resembles the answer survives.
  */
-function traceProse(iteration: TranscriptIteration, answered: ReadonlySet<string>): string {
-  if (iteration.presentation_content) return '';
-  const raw = iteration.assistant_prose?.trim() ?? '';
+function traceProse(step: TranscriptStep, answered: ReadonlySet<string>): string {
+  if (step.presentation_content) return '';
+  const raw = step.assistant_prose?.trim() ?? '';
   if (answered.has(raw)) return '';
   // Older Astra traces lost message boundaries. Only split joined sentences in plain prose.
-  const model = iteration.llm_actual?.model ?? iteration.model;
-  const prose = typeof model === 'string' && model.includes('astra') && !/[`/\\]/.test(raw)
+  const prose = step.llm_model?.includes('astra') && !/[`/\\]/.test(raw)
     ? raw.replace(/(\p{Ll}{3,}[.!?])(?=\p{Lu}\p{Ll}{2,}\b)/gu, '$1\n\n')
     : raw;
   return answered.has(prose) ? '' : prose.replace(/^(?::|&(?![A-Za-z][A-Za-z0-9]*;))[ \t]*(?=\p{L})/u, '');
 }
 
-function iterationAttachments(iteration: TranscriptIteration): IterationAttachment[] {
-  return (iteration.attachments ?? []).map((attachment) =>
-    attachment.iteration_id || !iteration.id
-      ? attachment
-      : { ...attachment, iteration_id: iteration.id },
-  );
-}
-
 function traceEntry(
-  iteration: TranscriptIteration,
-  index: number,
+  step: TranscriptStep,
   answered: ReadonlySet<string>,
   seenPresentation: Set<string>,
 ) {
-  const presentation = (iteration.presentation_content ?? []).filter((block) => {
+  const presentation = (step.presentation_content ?? []).filter((block) => {
     if (seenPresentation.has(block.id)) return false;
     seenPresentation.add(block.id);
     return block.type !== 'silence';
   });
   return {
-    iteration,
-    index,
-    thinking: shownReasoning(iteration.thinking),
-    prose: traceProse(iteration, answered),
+    step,
+    thinking: shownReasoning(step.thinking),
+    prose: traceProse(step, answered),
     presentation,
-    forms: iteration.forms ?? [],
-    attachments: iterationAttachments(iteration),
-    userInput: iteration.user_input ?? [],
+    blocks: step.blocks,
+    attachments: step.attachments ?? [],
+    userInput: step.user_input ?? [],
   };
 }
 
@@ -3058,26 +2923,19 @@ type Chunk =
       kind: 'code';
       key: string;
       step: number;
-      forms: TranscriptForm[];
-      formKeys: string[];
+      blocks: TranscriptBlock[];
       isRuntimeCode: boolean;
     }
-  | { kind: 'cards'; key: string; step: number; cards: TranscriptForm[] };
-
-/** A step's number in its turn: its recorded position, else its place in the trace. */
-function stepOf(iteration: TranscriptIteration, index: number): number {
-  return iteration.position ?? index + 1;
-}
+  | { kind: 'cards'; key: string; step: number; cards: TranscriptBlock[] };
 
 /** The run of a step: the gateway's `run.head`, else the step alone (it heads its own run). */
-function runHead(entry: TraceEntry): string {
-  const head = entry.iteration.run?.head ?? entry.iteration.position;
-  return typeof head === 'number' ? `run:${head}` : `step:${entry.index}`;
+function runHead({ step }: TraceEntry): number {
+  return step.run?.head ?? step.position;
 }
 
 // Reasoning folds into the digest like code does, so it never paints loose first.
 function digested(entry: TraceEntry): boolean {
-  return entry.iteration.run?.kind === 'steps' && (entry.forms.length > 0 || !!entry.thinking);
+  return entry.step.run?.kind === 'steps' && (entry.blocks.length > 0 || !!entry.thinking);
 }
 
 // A page of the transcript can hold a run without its head step. Two digests with
@@ -3085,48 +2943,42 @@ function digested(entry: TraceEntry): boolean {
 // the segment before it. Error runs and steps without a gateway run never join.
 function joinsDigest(open: TraceSegmentData, entry: TraceEntry): boolean {
   return (
-    open.items.every((item) => item.iteration.run?.kind === 'steps') &&
+    open.items.every((item) => item.step.run?.kind === 'steps') &&
     open.items.some(digested) &&
     digested(entry) &&
-    !entry.iteration.partial &&
     !entry.prose &&
     !entry.presentation.length &&
     !entry.userInput.length
   );
 }
 
-function traceEntryKey(entry: TraceEntry): string {
-  return String(entry.iteration.id ?? entry.iteration.position ?? entry.index);
-}
-
 function buildSegments(
-  iterations: TranscriptIteration[],
+  steps: TranscriptStep[],
   answered: ReadonlySet<string> = NOTHING_ANSWERED,
   answeredIds: ReadonlySet<string> = NOTHING_ANSWERED,
 ): TraceSegmentData[] {
   const seenPresentation = new Set(answeredIds);
-  const visible = iterations
-    .map((iteration, index) => traceEntry(iteration, index, answered, seenPresentation))
+  const visible = steps
+    .map((step) => traceEntry(step, answered, seenPresentation))
     .filter(
-      ({ iteration, thinking, prose, presentation, forms, attachments, userInput }) =>
-        iteration.partial ||
+      ({ thinking, prose, presentation, blocks, attachments, userInput }) =>
         thinking ||
         prose ||
         presentation.length ||
         attachments.length ||
         userInput.length ||
-        forms.some((form) => showFormCode(form, formCode(form)) || toolCards(form).length),
+        blocks.some((block) => showBlockCode(block, blockCode(block)) || toolCards(block).length),
     );
 
   const segments: TraceSegmentData[] = [];
-  let lastHead = '';
+  let lastHead: number | undefined;
   visible.forEach((entry) => {
     const head = runHead(entry);
     const open = segments.at(-1);
     if (open && (head === lastHead || joinsDigest(open, entry))) open.items.push(entry);
     else {
       segments.push({
-        key: traceEntryKey(entry),
+        key: entry.step.id,
         head: entry,
         items: [entry],
       });
@@ -3136,7 +2988,7 @@ function buildSegments(
   return segments;
 }
 
-// Memoize segments by their stable iteration entries, not rebuilt segment wrappers, so
+// Memoize segments by their stable step entries, not rebuilt segment wrappers, so
 // streaming and ramp counters do not re-render settled cards.
 type TraceSegmentProps = {
   segment: TraceSegmentData;
@@ -3146,7 +2998,7 @@ type TraceSegmentProps = {
   client?: GatewayClient;
   sid?: string;
   liveViews: LiveViewModel[];
-  /** Views that no renderable form of the trace owns. Only the last segment gets them. */
+  /** Views that no renderable block of the trace owns. Only the last segment gets them. */
   strayViews: LiveViewModel[];
   /** Open apps of the session. A step lists each app that it owns. */
   appViews: LiveViewModel[];
@@ -3158,14 +3010,13 @@ type TraceSegmentProps = {
 };
 
 /**
- * Same iteration, same trace: `thinking`/`prose` carry the `answered` set's
- * effect, and `forms`/`attachments` come straight off the iteration this entry
+ * Same step, same trace: `thinking`/`prose` carry the `answered` set's
+ * effect, and `blocks`/`attachments` come straight off the step this entry
  * was built from.
  */
 function sameTraceEntry(a: TraceEntry, b: TraceEntry): boolean {
   return (
-    a.iteration === b.iteration &&
-    a.index === b.index &&
+    a.step === b.step &&
     a.thinking === b.thinking &&
     a.prose === b.prose &&
     a.presentation.length === b.presentation.length &&
@@ -3197,20 +3048,22 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
 
 type DigestPanel = 'activity' | 'thinking' | 'results' | 'failures' | 'single';
 
-function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
+function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean, live: boolean) {
   let activity = hasRun;
+  let pending = false;
   let code = false;
   let results = false;
-  const failures: TranscriptForm[] = [];
+  const failures: TranscriptBlock[] = [];
   for (const chunk of chunks) {
     if (chunk.kind === 'cards') continue;
-    for (const form of chunk.forms) {
-      if (isFailure(form)) failures.push(form);
-      const history = form.activity?.history;
-      activity ||= Boolean(form.activity?.rows.length ||
+    for (const block of chunk.blocks) {
+      if (isFailure(block)) failures.push(block);
+      const history = block.activity?.history;
+      activity ||= Boolean(block.activity?.rows.length ||
         (history && history.total > 0 && (history.after > 0 || history.next_after !== null)));
-      code ||= Boolean(formCode(form));
-      results ||= Boolean(form.stdout?.trimEnd()) && !hiddenForm(form);
+      pending ||= live && isUnnamedRun(block);
+      code ||= Boolean(blockCode(block));
+      results ||= Boolean(block.stdout?.trimEnd()) && !hiddenBlock(block);
     }
   }
   const choices = [
@@ -3221,10 +3074,11 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
   const tabbed = tabs.length > 1 || code || results || failures.length > 0;
-  return { tabs, tabbed, results, failures };
+  return { tabs, tabbed, results, failures, preferOutput: pending && !activity && results };
 }
 
-function DigestPanels({ chunks, hasRun, thinking, children }: {
+function DigestPanels({ chunks, hasRun, thinking, live, children }: {
+  live: boolean;
   chunks: Chunk[];
   hasRun: boolean;
   thinking: string;
@@ -3232,12 +3086,13 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
 }) {
   const [selected, setSelected] = useState<string>();
   const hasThinking = Boolean(thinking);
-  const { tabs, tabbed, results, failures } = useMemo(
-    () => digestContent(chunks, hasRun, hasThinking),
-    [chunks, hasRun, hasThinking],
+  const { tabs, tabbed, results, failures, preferOutput } = useMemo(
+    () => digestContent(chunks, hasRun, hasThinking, live),
+    [chunks, hasRun, hasThinking, live],
   );
   // Keep diagnostics first for a failed step that printed nothing.
   const current = tabs.find((choice) => choice.id === selected)
+    ?? tabs.find((choice) => preferOutput && choice.id === 'results')
     ?? tabs.find((choice) => results || choice.id !== 'results')
     ?? tabs[0];
   const panel = tabbed && current ? current.id : 'single';
@@ -3265,15 +3120,15 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
 }
 
 /** The measured time of the steps, plus the time since the start of each step that still runs. */
-function DigestTime({ forms, live, divided }: { forms: TranscriptForm[]; live: boolean; divided: boolean }) {
-  // Total measured time of the steps, not wall time across concurrent calls.
-  const measured = forms.reduce(
-    (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
+function DigestTime({ blocks, live, divided }: { blocks: TranscriptBlock[]; live: boolean; divided: boolean }) {
+  // Total measured time of the blocks, not wall time across concurrent calls.
+  const measured = blocks.reduce(
+    (total, block) => total + (formatDuration(block.duration_ms) == null ? 0 : block.duration_ms!),
     0,
   );
   const starts = live
-    ? forms.flatMap((form) =>
-        form.started_at !== undefined && form.duration_ms == null && form.error == null ? [form.started_at] : [])
+    ? blocks.flatMap((block) =>
+        block.status === 'running' && block.started_at !== undefined ? [block.started_at] : [])
     : [];
   const now = useClock(starts.length > 0);
   const total = starts.reduce((sum, start) => sum + Math.max(0, now - start), measured);
@@ -3311,36 +3166,38 @@ function StepDigest({
   /** The live control follows the counts in both disclosure states. */
   children?: ReactNode;
 }) {
-  const forms = chunks.flatMap((chunk) => (chunk.kind === 'code' ? chunk.forms : chunk.cards));
-  const activities = forms.map((form) => formActivity(form, live));
+  const blocks = chunks.flatMap((chunk) => (chunk.kind === 'code' ? chunk.blocks : chunk.cards));
+  const activities = blocks.map(blockActivity);
   const activity = mergeActivity(activities.flatMap((item) => item ?? []));
-  // Count a running or failed execution only when its Activity does not count it already.
+  // Count a block only when its Activity does not count it already.
+  const uncounted = (index: number) =>
+    !activities[index]?.counts.failed && !activities[index]?.counts.cancelled;
   const counts = {
     ...activity.counts,
     running:
       activity.counts.running +
-      forms.filter(
-        (form, index) => formStep(form, live).running && !activities[index]?.counts.running,
-      ).length,
+      blocks.filter((block, index) => block.status === 'running' && !activities[index]?.counts.running).length,
     failed:
       activity.counts.failed +
       failedVerdicts(activity) +
-      forms.filter(
-        (form, index) =>
-          form.error != null &&
-          !activities[index]?.counts.failed &&
-          !activities[index]?.counts.cancelled,
-      ).length,
+      blocks.filter((block, index) => isFailure(block) && uncounted(index)).length,
+    cancelled:
+      activity.counts.cancelled +
+      blocks.filter((block, index) => isStopped(block) && !neverRan(block) && uncounted(index)).length,
+    notRun: blocks.filter(neverRan).length,
   };
+  // A gateway stop is no cancel.
+  const stopWord = blocks.some((block) => block.status === 'interrupted') ? 'interrupted' : 'cancelled';
   const parts = [
     ...activityCostParts(activity),
     ...(['running', 'failed', 'cancelled'] as const).flatMap((state) =>
       counts[state]
-        ? [activityStatePart(counts[state], state, state === 'running' ? '' : 'text-err-ink')]
+        ? [activityStatePart(counts[state], state === 'cancelled' ? stopWord : state, state === 'running' ? '' : 'text-err-ink')]
         : [],
     ),
+    ...(counts.notRun ? [activityStatePart(counts.notRun, 'not run')] : []),
   ];
-  const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments, counts);
+  const { icon, title } = digestCaption(thinking, activity.rows, blocks, attachments, counts);
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
     <div className="isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)" data-digest-row>
@@ -3373,7 +3230,7 @@ function StepDigest({
       </CollapsibleTrigger>
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
-      <DigestTime forms={forms} live={live} divided={parts.length > 0} />
+      <DigestTime blocks={blocks} live={live} divided={parts.length > 0} />
     </div>
   );
 }
@@ -3631,25 +3488,23 @@ function useTraceDigest(
   const chunks = useMemo(() => {
     const built: Chunk[] = [];
     segment.items.forEach((entry) => {
-      const step = stepOf(entry.iteration, entry.index);
-      entry.forms.forEach((form, formIndex) => {
-        if (hiddenForm(form)) return;
-        const key = `${traceEntryKey(entry)}-${formIndex}-${form.scope ?? 'form'}`;
-        const isRuntimeCode = isRuntimeCodeBlock(form);
+      const step = entry.step.position;
+      entry.blocks.forEach((block) => {
+        if (hiddenBlock(block)) return;
+        const key = block.id;
+        const isRuntimeCode = isRuntimeCodeBlock(block);
         // A failed call can have stdout and a diagnostic even without source.
-        if (showFormCode(form, formCode(form)) || isFailure(form)) {
+        if (showBlockCode(block, blockCode(block)) || isFailure(block)) {
           const pool = built.at(-1);
           if (
             isRuntimeCode &&
             pool?.kind === 'code' &&
             pool.isRuntimeCode
-          ) {
-            pool.forms.push(form);
-            pool.formKeys.push(key);
-          } else built.push({ kind: 'code', key, step, forms: [form], formKeys: [key], isRuntimeCode });
+          ) pool.blocks.push(block);
+          else built.push({ kind: 'code', key, step, blocks: [block], isRuntimeCode });
           return;
         }
-        const cards = toolCards(form);
+        const cards = toolCards(block);
         if (!cards.length) return;
         const pool = built.at(-1);
         if (pool?.kind === 'cards') pool.cards.push(...cards);
@@ -3663,12 +3518,12 @@ function useTraceDigest(
   // only when the block ends. Until then the owning step lists the open app itself.
   const appRows = useMemo(() => {
     if (!appViews.length) return NO_ATTACHMENTS;
-    const forms = segment.items.flatMap((entry) => entry.forms);
+    const blocks = segment.items.flatMap((entry) => entry.blocks);
     const rows = appViews
       .filter(
         (view) =>
           !attachments.some((entry) => entry.view_id === view.id) &&
-          forms.some((form) => liveOwnerMatches(view.owner, form.activity)),
+          blocks.some((block) => liveOwnerMatches(view.owner, block.activity)),
       )
       .map((view) => appAttachment(view));
     return rows.length ? rows : NO_ATTACHMENTS;
@@ -3686,7 +3541,7 @@ function useTraceDigest(
   const hasRun = chunks.some(
     (chunk) =>
       chunk.kind === 'code' &&
-      chunk.forms.some((form) => runOwners.some((owner) => liveOwnerMatches(owner, form.activity))),
+      chunk.blocks.some((block) => runOwners.some((owner) => liveOwnerMatches(owner, block.activity))),
   );
   // A summarized run reads the reasoning of all its steps as one band.
   const thinking = useMemo(
@@ -3702,13 +3557,13 @@ function useTraceDigest(
   // The digest keeps one control for its live views and recordings in both disclosure states.
   // Mirrors the TUI (`render/step-digest-lives`).
   const lives = useMemo(() => {
-    const forms = chunks.flatMap((chunk) => (chunk.kind === 'code' ? chunk.forms : []));
+    const blocks = chunks.flatMap((chunk) => (chunk.kind === 'code' ? chunk.blocks : []));
     // The stray views stay in session order, so the control still opens the newest view.
     const stray = new Set(strayViews);
     const views = liveViews.filter(
       (view) =>
         (chunks.length > 0 && stray.has(view)) ||
-        forms.some((form) => liveOwnerMatches(view.owner, form.activity)),
+        blocks.some((block) => liveOwnerMatches(view.owner, block.activity)),
     );
     const records = collapseAttachmentVersions(
       attachments.filter(
@@ -3736,13 +3591,10 @@ function TraceIntroduction({ segment, client, sid }: Pick<TraceSegmentProps, 'se
       {segment.head.userInput.length > 0 && (
         <DeliveredUserInputBand
           messages={segment.head.userInput}
-          step={segment.head.iteration.position ?? segment.head.index + 1}
+          step={segment.head.step.position}
           client={client}
           sid={sid}
         />
-      )}
-      {segment.head.iteration.partial && (
-        <p className="type-trace-detail text-vis-muted">Step data is incomplete.</p>
       )}
       {segment.head.presentation.map((block) => (
         <div key={block.id} data-search-parts={block.id} className="py-(--layout-xs) type-progress text-vis-message first:pt-0 last:pb-0">
@@ -3814,7 +3666,7 @@ const TraceSegment = memo(function TraceSegment({
     useTraceDigest(segment, liveViews, strayViews, appViews, open);
   // A session switch, the ramp and a late history page mount restored steps. Only a step
   // streamed while the reader watches enters.
-  const enters = live && stepOf(segment.head.iteration, segment.head.index) > restoredThrough;
+  const enters = live && segment.head.step.position > restoredThrough;
 
   return (
     <section
@@ -3824,7 +3676,7 @@ const TraceSegment = memo(function TraceSegment({
       aria-busy={waiting || undefined}
       data-search-wait={waiting || undefined}
       data-transcript-part
-      data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
+      data-search-parts={segment.items.map((entry) => entry.step.id).join(' ')}
     >
       <TraceIntroduction segment={segment} client={client} sid={sid} />
       {digest && (
@@ -3848,14 +3700,13 @@ const TraceSegment = memo(function TraceSegment({
       {digest && (
         <CollapsibleContent ref={fold} id={body} open={ready} onOpened={opened} className="flow-root pb-(--layout-md)">
           {() => (
-            <DigestPanels chunks={chunks} hasRun={Boolean(client && sid && hasRun)} thinking={thinking}>
+            <DigestPanels live={live} chunks={chunks} hasRun={Boolean(client && sid && hasRun)} thinking={thinking}>
               {(panel) => chunks.map((chunk) => {
                 return (
                   <div key={chunk.key} hidden={panel === 'failures'} className="relative min-w-0">
                     {chunk.kind === 'code' ? (
-                      <FormTrace
-                        forms={chunk.forms}
-                        formKeys={chunk.formKeys}
+                      <BlockTrace
+                        blocks={chunk.blocks}
                         live={live}
                         rises={live && chunk.step > restoredThrough}
                         liveViews={liveViews}
@@ -3875,7 +3726,7 @@ const TraceSegment = memo(function TraceSegment({
         </CollapsibleContent>
       )}
       {segment.items.slice(1).map(entry => entry.prose && (
-        <div key={traceEntryKey(entry)} className="py-(--layout-xs) type-progress text-vis-message">
+        <div key={entry.step.id} className="py-(--layout-xs) type-progress text-vis-message">
           <Markdown searchText>{entry.prose}</Markdown>
         </div>
       ))}
@@ -3908,15 +3759,15 @@ function splitAppViews(views: LiveViewModel[]): [LiveViewModel[], LiveViewModel[
   return [placed.length ? placed : NO_LIVE_VIEWS, apps];
 }
 
-/** Activity attachment IDs resolve only against this turn's own iterations. */
-function iterationAttachment(
-  iterations: TranscriptIteration[],
+/** Activity attachment IDs resolve only against this turn's own steps. */
+function stepAttachment(
+  steps: TranscriptStep[],
   client?: GatewayClient,
   sid?: string,
 ): (id: string) => ReactNode {
   return (id) => {
-    const attachment = iterations
-      .flatMap(iterationAttachments)
+    const attachment = steps
+      .flatMap((step) => step.attachments ?? [])
       .find((item) => item.attachment_id === id);
     return attachment && client && sid ? (
       <AttachmentRail client={client} sid={sid} attachments={[attachment]} />
@@ -3924,8 +3775,8 @@ function iterationAttachment(
   };
 }
 
-export const IterationTrace = memo(function IterationTrace({
-  iterations,
+export const StepTrace = memo(function StepTrace({
+  steps,
   answered = NOTHING_ANSWERED,
   answeredIds = NOTHING_ANSWERED,
   live = false,
@@ -3935,7 +3786,7 @@ export const IterationTrace = memo(function IterationTrace({
   liveViews: sessionViews = NO_LIVE_VIEWS,
   beforeCard = false,
 }: {
-  iterations: TranscriptIteration[];
+  steps: TranscriptStep[];
   /** Prose the ANSWER band already paints — see `answeredProse`. */
   answered?: ReadonlySet<string>;
   /** Canonical blocks already displayed in the answer. */
@@ -3958,15 +3809,15 @@ export const IterationTrace = memo(function IterationTrace({
   const stepRef = useRef({ size: SEGMENT_RAMP_START, startedAt: 0 });
 
   const segments = useMemo(
-    () => buildSegments(iterations, answered, answeredIds),
-    [iterations, answered, answeredIds],
+    () => buildSegments(steps, answered, answeredIds),
+    [steps, answered, answeredIds],
   );
 
   // The newest step when the trace mounts. A session switch mounts a running turn again,
   // and its restored steps must not replay their entrance. Steps streamed later enter.
   const [restoredThrough] = useState(() =>
-    iterations.reduce(
-      (newest, iteration, index) => Math.max(newest, stepOf(iteration, index)),
+    steps.reduce(
+      (newest, step) => Math.max(newest, step.position),
       Number.NEGATIVE_INFINITY,
     ),
   );
@@ -3995,7 +3846,7 @@ export const IterationTrace = memo(function IterationTrace({
     // A page can prepend history and append live steps in the same commit. Locate the
     // previous start (possibly inside a joined digest), not the change in length.
     const prefix = segments.findIndex((segment) =>
-      segment.items.some((entry) => traceEntryKey(entry) === ramp.first),
+      segment.items.some((entry) => entry.step.id === ramp.first),
     );
     hidden = prefix < 0 ? initialHeld : Math.min(initialHeld, ramp.held + prefix);
   }
@@ -4069,19 +3920,18 @@ export const IterationTrace = memo(function IterationTrace({
   }, [hidden, rampDone, rampId]);
 
   const shown = hidden > 0 ? segments.slice(hidden) : segments;
-  // A live view belongs to the form that owns it, also while the ramp still holds that form
-  // back. The last segment takes the views that no renderable form owns. Every view is one
+  // A live view belongs to the block that owns it, also while the ramp still holds that block
+  // back. The last segment takes the views that no renderable block owns. Every view is one
   // click away, and no view paints its picture inline.
   const strayViews = useMemo(() => {
     const strays = liveViews.filter(
       (view) =>
         !segments.some((segment) =>
           segment.items.some((entry) =>
-            entry.forms.some(
-              (form) =>
-                !hiddenForm(form) &&
-                showFormCode(form, formCode(form)) &&
-                liveOwnerMatches(view.owner, form.activity),
+            entry.blocks.some(
+              (block) =>
+                showBlockCode(block, blockCode(block)) &&
+                liveOwnerMatches(view.owner, block.activity),
             ),
           ),
         ),
@@ -4108,8 +3958,8 @@ export const IterationTrace = memo(function IterationTrace({
       </div>
   );
   // Most turns carry no attachment, and a missing lookup resolves nothing either.
-  return iterations.some((iteration) => iterationAttachments(iteration).length > 0) ? (
-    <ActivityAttachmentContext.Provider value={iterationAttachment(iterations, client, sid)}>
+  return steps.some((step) => step.attachments?.length) ? (
+    <ActivityAttachmentContext.Provider value={stepAttachment(steps, client, sid)}>
       {list}
     </ActivityAttachmentContext.Provider>
   ) : list;
@@ -4458,12 +4308,16 @@ function BlockResult({ block }: { block: ContentBlock }) {
       const output = block.output == null ? '' : jsonText(block.output);
       const status = typeof block.status === 'string' ? block.status.trim() : '';
       const stdout = [status, output].filter(Boolean).join('\n');
-      const form: TranscriptForm = {
+      const error = block.error == null ? undefined : errorText(block.error) ?? jsonText(block.error);
+      const call: TranscriptBlock = {
+        id: block.id,
+        index: 0,
+        status: error === undefined ? 'done' : 'failed',
         op: block.tool ?? undefined,
         stdout: stdout || undefined,
-        error: block.error,
+        error,
       };
-      return <ToolCard form={form} searchPart={block.id} />;
+      return <ToolCard block={call} searchPart={block.id} />;
     }
     case 'error':
       return <ErrorBlockCard block={block} />;
@@ -4522,31 +4376,19 @@ export const ContentBlockView = memo(function ContentBlockView({
   }
 });
 
-function fallbackAnswer(turn: TranscriptTurn): string {
-  const iterations = turn.iterations ?? [];
-  for (let index = iterations.length - 1; index >= 0; index -= 1) {
-    if (iterations[index].presentation_content) continue;
-    const answer = iterations[index].answer?.trim();
-    if (answer) return answer;
-  }
-  return '';
-}
-
 function runningTurnPhase(turn: TranscriptTurn, agentName: string): string {
-  const iterations = turn.iterations ?? [];
-  const iteration = iterations.length;
+  const count = turn.revisions.length;
   const request = (turn.request ?? '').trim();
-  if (iteration === 0) {
+  if (count === 0) {
     if (turn.request_kind === 'council') return `${agentName} received a Council message`;
     if (request.startsWith('!&')) return `${agentName} is starting a command`;
     if (request.startsWith('!')) return `${agentName} is running a command`;
     if (request.startsWith('/')) return `${agentName} is running: ${request.split(/\s+/, 1)[0]}`;
     return `${agentName} is waiting for an update`;
   }
-  const last = iterations.at(-1);
-  const suffix = `(iter ${iteration})`;
-  if (last?.error != null) return `${agentName} is retrying ${suffix}`;
-  // Persisted reasoning and forms cannot identify what the live turn is doing now.
+  const suffix = `(iter ${count})`;
+  if (turn.steps.at(-1)?.error != null) return `${agentName} is retrying ${suffix}`;
+  // Persisted reasoning and blocks cannot identify what the live turn is doing now.
   return `${agentName} is working ${suffix}`;
 }
 
@@ -5520,19 +5362,14 @@ function TurnStamp({ position, createdAt, compact }: { position?: number; create
   );
 }
 
-function mergeTraceHistory(turn: TranscriptTurn, history: TranscriptIteration[] | null): TranscriptIteration[] {
-  const recent = turn.iterations ?? [];
-  if (!history) return recent;
-  if (turn.trace_revision) return history;
-  // Streamed steps win over an older history response for the same iteration.
-  const key = (step: TranscriptIteration, index: number) => step.position ?? step.id ?? index;
-  const merged = new Map(history.map((step, index) => [key(step, index), step]));
-  recent.forEach((step, index) => merged.set(key(step, index), step));
-  return [...merged.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-}
-
-function cachedHistory(turn: TranscriptTurn, client?: GatewayClient, sid?: string) {
-  return turn.iterations_offset && client && sid ? client.cachedTurnTrace(sid, turn) : null;
+/** The read history of a window. A newer step of the turn replaces its older copy. */
+function withHistory(turn: TranscriptTurn, history: TranscriptStep[] | null): TranscriptStep[] {
+  if (!history) return turn.steps;
+  const steps = new Map(history.map((step) => [step.id, step]));
+  for (const step of turn.steps) {
+    if (step.revision >= (steps.get(step.id)?.revision ?? 0)) steps.set(step.id, step);
+  }
+  return [...steps.values()].sort((a, b) => a.position - b.position);
 }
 
 function EarlierStepsButton({ failed, onClick }: { failed: boolean; onClick: () => void }) {
@@ -5544,12 +5381,11 @@ function EarlierStepsButton({ failed, onClick }: { failed: boolean; onClick: () 
   );
 }
 
-type TurnTraceProps = Omit<ComponentProps<typeof IterationTrace>, 'iterations'> & {
+type TurnTraceProps = Omit<ComponentProps<typeof StepTrace>, 'steps'> & {
   turn: TranscriptTurn;
   searching?: boolean;
 };
 
-const NO_ITERATIONS: TranscriptIteration[] = [];
 // Read a turn's earlier steps while its mark is still two screens above the view,
 // so the last two screens are whole before the reader scrolls to them.
 const EARLIER_STEPS_REACH = '200% 0px 0px 0px';
@@ -5557,18 +5393,22 @@ const EARLIER_STEPS_REACH = '200% 0px 0px 0px';
 function TurnTrace(props: TurnTraceProps) {
   // A turn whose whole trace is here has no earlier steps to read: it skips the window's
   // state, refs and effects, ten hooks for each turn of a long session.
-  if (!props.turn.iterations_offset) {
+  const isWhole = props.turn.steps.length >= props.turn.revisions.length;
+  // A trace that mounted as a window stays one, so later steps never remount what is painted.
+  const [asWhole, setAsWhole] = useState(isWhole);
+  if (asWhole && !isWhole) setAsWhole(false);
+  if (asWhole && isWhole) {
     const { turn, searching: _searching, ...rest } = props;
-    return <IterationTrace key={turn.trace_revision} {...rest} iterations={turn.iterations ?? NO_ITERATIONS} />;
+    return <StepTrace {...rest} steps={turn.steps} />;
   }
-  return <WindowedTurnTrace key={props.turn.trace_revision} {...props} />;
+  return <WindowedTurnTrace {...props} />;
 }
 
 function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
 
   // A trace that an earlier visit read paints the whole turn at once, so the turn never grows in view.
   const [history, setHistory] = useState(() =>
-    cachedHistory(turn, props.client, props.sid));
+    props.client && props.sid ? props.client.heldTurnSteps(props.sid, turn) : null);
   const [cachedAtMount] = useState(history !== null);
   const onGrowth = useContext(TraceGrowthContext);
   useLayoutEffect(() => {
@@ -5583,8 +5423,8 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
     historyRead.current?.abort();
     historyRead.current = null;
   }, []);
-  const iterations = useMemo(() => mergeTraceHistory(turn, history), [history, turn]);
-  const canRead = !history && !!turn.iterations_offset && !!props.client && !!props.sid;
+  const steps = useMemo(() => withHistory(turn, history), [history, turn]);
+  const canRead = !history && turn.steps.length < turn.revisions.length && !!props.client && !!props.sid;
   const readHistory = async () => {
     if (reading.current || !props.client || !props.sid) return;
     const controller = historyRead.current ?? new AbortController();
@@ -5593,7 +5433,7 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
     reading.current = true;
     setHistoryError('');
     try {
-      const rows = await props.client.turnTrace(props.sid, turn.turn_id, signal, turn);
+      const rows = await props.client.turnSteps(props.sid, turn.turn_id, signal);
       // The steps land above the reader, so wait until the transcript stops moving.
       if (!searching) await untilScrollRests(signal);
       if (!signal.aborted) setHistory(rows);
@@ -5636,7 +5476,7 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
       )}
       {canRead && !isArmed && <EarlierStepsButton failed={!!historyError} onClick={() => void readHistory()} />}
       {historyError && <p role="alert" className="type-trace-detail text-err-ink">{historyError}</p>}
-      <IterationTrace {...props} iterations={iterations} whole={props.whole || cachedAtMount} />
+      <StepTrace {...props} steps={steps} whole={props.whole || cachedAtMount} />
     </>
   );
 }
@@ -5656,7 +5496,7 @@ type AssistantMessageProps = {
   /** A settled running-turn bubble is waiting for its authoritative transcript row. */
   pending?: string;
   startedAt?: number;
-  /** This row's trace is already on screen — see `IterationTrace`'s `whole`. */
+  /** This row's trace is already on screen — see `StepTrace`'s `whole`. */
   whole?: boolean;
   searching?: boolean;
   /**
@@ -5683,8 +5523,8 @@ type AssistantMessageProps = {
 
 function answerContent(turn: TranscriptTurn, streaming: boolean) {
   const blocks = turn.content ?? [];
-  const fallback = blocks.length ? '' : fallbackAnswer(turn);
   const cancelled = turn.status === 'cancelled' || turn.prior_outcome === 'cancelled';
+  const interrupted = turn.status === 'interrupted' && !cancelled;
   // A fork settles the copy of a turn that still ran in the source with a notice, and a
   // leader stop settles a subagent turn with one (`content/fork-notice` and
   // `content/leader-cancel-notice` in the engine). The phase line says it; no person
@@ -5693,7 +5533,7 @@ function answerContent(turn: TranscriptTurn, streaming: boolean) {
     ? blocks.find((block) => isForkNotice(block) || isLeaderCancelNotice(block))
     : undefined;
   const shownBlocks = settleNotice ? blocks.filter((block) => block !== settleNotice) : blocks;
-  const copyText = fallback || shownBlocks.map((block) => {
+  const copyText = shownBlocks.map((block) => {
     switch (block.type) {
       case 'prose':
       case 'visual':
@@ -5710,13 +5550,14 @@ function answerContent(turn: TranscriptTurn, streaming: boolean) {
   const emptyStatus =
     !streaming &&
     !blocks.length &&
-    !fallback &&
     !cancelled &&
+    !interrupted &&
     turn.status !== 'completed' &&
-    turn.status !== 'running'
+    turn.status !== 'running' &&
+    turn.status !== UNKNOWN_END
       ? (turn.status ?? 'No response')
       : null;
-  return { fallback, cancelled, settleNotice, shownBlocks, copyText, emptyStatus };
+  return { cancelled, interrupted, settleNotice, shownBlocks, copyText, emptyStatus };
 }
 
 function answerMetadata(turn: TranscriptTurn, streaming: boolean, cancelled: boolean) {
@@ -5724,7 +5565,8 @@ function answerMetadata(turn: TranscriptTurn, streaming: boolean, cancelled: boo
   // exist once the turn ends, so mid-turn the summary degrades to a bare
   // `provider/model` (the gateway stamps it from the last completed iteration's
   // routing) — a finished-looking meta line under a turn that is still working.
-  const inFlight = streaming || IN_FLIGHT_STATUSES.has(String(turn.status ?? ''));
+  // A turn without a known end has none either.
+  const inFlight = streaming || turn.status === UNKNOWN_END || IN_FLIGHT_STATUSES.has(String(turn.status ?? ''));
   // /goal starts a model turn. Keep its recorded usage despite the command prefix.
   const meta =
     !inFlight && (assistantUsage(turn) || (!commandTurn(turn) && !cancelled))
@@ -5762,8 +5604,8 @@ function AnswerBlocks({ answer, inFlight, onOpenAttachment }: {
   inFlight: boolean;
   onOpenAttachment?: OpenAttachment;
 }) {
-  const { shownBlocks, fallback, emptyStatus, cancelled } = answer;
-  if (!shownBlocks.length && !fallback && !emptyStatus) return null;
+  const { shownBlocks, emptyStatus, cancelled } = answer;
+  if (!shownBlocks.length && !emptyStatus) return null;
   return (
     <div
       className={`space-y-(--layout-control) bg-answer type-answer ${cancelled ? 'slant-aside text-cancelled-foreground' : 'text-answer-foreground'}`}
@@ -5772,7 +5614,6 @@ function AnswerBlocks({ answer, inFlight, onOpenAttachment }: {
       {shownBlocks.map((block) => (
         <ContentBlockView key={block.id} block={block} streaming={inFlight} onOpenAttachment={onOpenAttachment} searchText />
       ))}
-      {fallback && <Markdown streaming={inFlight} onOpenAttachment={onOpenAttachment}>{fallback}</Markdown>}
       {emptyStatus && <span>{emptyStatus}</span>}
     </div>
   );
@@ -5786,7 +5627,7 @@ function AssistantPhase({ message, answer }: {
     turn, streaming, phaseInFooter, progressLabel, agentName = 'Vis', startedAt,
     providerWait, blockBusy, pending, settled = false,
   } = message;
-  const { cancelled, settleNotice } = answer;
+  const { cancelled, interrupted, settleNotice } = answer;
   if (streaming) return phaseInFooter ? null : (
     <TurnPhaseLine
       phase={progressLabel ?? `${agentName} is working`}
@@ -5797,6 +5638,9 @@ function AssistantPhase({ message, answer }: {
   );
   if (cancelled) return (
     <TurnPhaseLine phase={settleNotice?.message ?? 'Cancelled by user.'} terminal />
+  );
+  if (interrupted) return (
+    <TurnPhaseLine phase="Vis stopped before this turn ended." terminal />
   );
   if (pending) return (
     <TurnPhaseLine phase={pending} />
@@ -5837,25 +5681,25 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
     onOpenAttachment, onFork, isForking, team, agentName, startedAt, phaseInFooter,
   } = props;
   const answer = answerContent(turn, streaming);
-  const { fallback, cancelled, copyText } = answer;
+  const { cancelled, copyText } = answer;
   const metadata = answerMetadata(turn, streaming, cancelled);
   // One answer, one copy: the trace never repeats prose the answer band under it
-  // already paints — including the answer PROMOTED out of the last iteration when
-  // the row carries no content blocks (issue #145).
-  const answered = useMemo(() => answeredProse(turn.content, fallback), [turn.content, fallback]);
+  // already paints (issue #145).
+  const answered = useMemo(() => answeredProse(turn.content), [turn.content]);
   const answeredIds = useMemo(() => new Set(turn.content?.map((block) => block.id)), [turn.content]);
   // The footer already names the phase, so a heading over an empty reply says nothing.
   const waiting = useMemo(
     () => streaming && !!phaseInFooter && turn.request_kind !== 'council' && !team &&
-      !turn.iterations_offset && !answer.shownBlocks.length && !fallback &&
-      !buildSegments(turn.iterations ?? NO_ITERATIONS, answered, answeredIds).length,
-    [streaming, phaseInFooter, turn, team, answer.shownBlocks.length, fallback, answered, answeredIds],
+      turn.steps.length >= turn.revisions.length && !answer.shownBlocks.length &&
+      !buildSegments(turn.steps, answered, answeredIds).length,
+    [streaming, phaseInFooter, turn, team, answer.shownBlocks.length, answered, answeredIds],
   );
   // A finished turn is one skippable paint box, sized by `useMeasuredPaintSkip`
   // from its own measured height. The running turn is never skipped: it is the row
   // being read, and its height is still moving. The box is a `flow-root` so that
   // arming it cannot change the height it was armed with.
-  const paintSkip = useMeasuredPaintSkip(streaming || searching, turn && `${turn.turn_id}\n${turn.trace_revision ?? ''}`);
+  const revision = turn.revisions.reduce((total, step) => total + step.revision, 0);
+  const paintSkip = useMeasuredPaintSkip(streaming || searching, `${turn.turn_id}\n${revision}`);
 
   return (
     <article
@@ -6779,10 +6623,10 @@ function UserAttachments({
   );
   const files = attachments.filter((att) => !/^(image|video|audio)\//.test(att.media_type));
   return (
-    <>
+    <div className="min-w-0">
       <UserFileAttachments files={files} stored={stored} />
       <UserMediaAttachments attachments={media} stored={stored} />
-    </>
+    </div>
   );
 }
 

@@ -69,7 +69,7 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
       discardDraftUpload: client.discardDraftUpload.bind(client),
       cachedRunningTurn: () => queued ? {
         seq: 1,
-        turn: { id: 'running', status: 'running', request: 'Already running', answer: '', iterations: [], startedAt: Date.now() },
+        turn: { id: 'running', status: 'running', request: 'Already running', startedAt: Date.now() },
       } : null,
     },
     subscriptions: {

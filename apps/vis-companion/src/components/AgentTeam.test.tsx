@@ -29,10 +29,11 @@ import {
   teamClockTime,
   useAgentTeam,
 } from './agent-team';
+import { storySteps, storyTrace } from '../dev/story-steps';
 
 const T0 = new Date(2026, 4, 3, 14, 3, 7).getTime();
 
-function waitActivity(operation: string, duration_ms?: number): NonNullable<import('../lib/types').TranscriptForm['activity']> {
+function waitActivity(operation: string, duration_ms?: number): NonNullable<import('../lib/types').TranscriptBlock['activity']> {
   return {
     state: duration_ms === undefined ? 'running' : 'succeeded',
     counts: { running: duration_ms === undefined ? 1 : 0, succeeded: duration_ms === undefined ? 0 : 1, failed: 0, cancelled: 0 },
@@ -70,6 +71,20 @@ it('folds a running agent note like a finished reply', () => {
   fireEvent.click(toggle);
   expect(screen.queryByText('Checking routes')).toBeNull();
   expect(screen.getByRole('list').parentElement).toHaveClass('py-(--layout-sm)');
+});
+
+// User report: the open team was narrower than its own header and smaller than the queue.
+it('gives docked rows the edges and text size of the team header', () => {
+  const { container } = renderOpen(<TeamViewContext.Provider value="mix">
+    <AgentDock {...props} agents={[{ ...child, id: 'a1', title: 'Review' }]} sid="leader" runningTurnId="turn-1" />
+  </TeamViewContext.Provider>);
+  expect(container.querySelector('[data-agent-dock]')!.className).not.toMatch(/(^| )px-/);
+  expect(container.querySelector('[data-team-line]')).toHaveClass('px-(--layout-gutter)');
+  const row = screen.getByRole('button', { name: /Review/ }).closest('li')!;
+  expect(row).toHaveClass('px-(--layout-gutter)');
+  expect(row).not.toHaveClass('px-(--layout-md)');
+  expect(row.parentElement).toHaveClass('type-trace-copy');
+  expect(row.querySelector('.type-trace-detail')).toBeNull();
 });
 
 it('previews a finished reply without opening its session and skips empty results', () => {
@@ -375,12 +390,12 @@ describe('agent rows', () => {
   });
 
   it('counts recorded waits, not launches or Python source', () => {
-    const steps = [{ forms: [
+    const steps = storySteps([{ status: 'running', blocks: [
       { code: '[child] = await council.run([task])', started_at: T0 + 1_000, duration_ms: 500 },
       { code: 'await other', started_at: T0 + 2_000, activity: waitActivity('council.wait', 3_000) },
-      { code: 'await council.wait()', started_at: T0 + 9_000, activity: waitActivity('council.wait') },
+      { status: 'running', code: 'await council.wait()', started_at: T0 + 9_000, activity: waitActivity('council.wait') },
       { code: 'await council.wait()', started_at: T0 + 10_000, duration_ms: 250 },
-    ] }];
+    ] }]);
     expect(leaderLane(T0, undefined, steps)).toEqual({
       start: T0, end: undefined, waits: [{ start: T0 + 2_000, end: T0 + 5_000 }, { start: T0 + 9_000 }], note: undefined,
     });
@@ -392,21 +407,20 @@ describe('agent rows', () => {
   });
 
   // User request: the leader row says what the leader does now, like the note of an agent.
-  it('notes the newest prose of a working leader, and its answer once its turn ended', () => {
-    const steps = [
+  it('notes the newest prose of the leader', () => {
+    const steps = storySteps([
       { assistant_prose: 'I start **two** reviewers.' },
-      { assistant_prose: 'Both run; I read the dock code meanwhile.', answer: 'Both reviews pass.' },
+      { assistant_prose: 'Both run; I read the dock code meanwhile.' },
       { assistant_prose: '  ' },
-    ];
+    ]);
     expect(leaderLane(T0, undefined, steps)?.note).toBe('Both run; I read the dock code meanwhile.');
-    expect(leaderLane(T0, T0 + 9_000, steps)?.note).toBe('Both reviews pass.');
     expect(leaderLane(T0, undefined, [steps[0]])?.note).toBe('I start **two** reviewers.');
   });
 
   it('uses the displayed prose when a step replaces the raw stream', () => {
-    const steps = [{ assistant_prose: 'raw', presentation_content: [
+    const steps = storySteps([{ assistant_prose: 'raw', presentation_content: [
       { type: 'prose' as const, id: 'p', markdown: 'Reading the tests.' },
-    ] }];
+    ] }]);
     expect(leaderLane(T0, undefined, steps)?.note).toBe('Reading the tests.');
   });
 
@@ -726,7 +740,8 @@ describe('leader row', () => {
   }));
   const turn = (status: string) => ({
     turn_id: 'turn-1', status, created_at: T0 - 10_000, duration_ms: 30_000,
-    iterations: [{ forms: [{ code: 'council.wait([child])', started_at: T0, duration_ms: 12_000, activity: waitActivity('council.wait', 12_000) }], answer: '**Both** reviews pass.' }],
+    ...storyTrace([{ blocks: [{ code: 'council.wait([child])', started_at: T0, duration_ms: 12_000, activity: waitActivity('council.wait', 12_000) }] }]),
+    content: [{ id: 'answer', type: 'prose', markdown: '**Both** reviews pass.' }],
   }) as unknown as TranscriptTurn;
   const team = [
     { ...child, title: 'Companion review', role: 'verify', status: 'completed' as const, finished_at: T0 + 9_000 },
@@ -749,19 +764,18 @@ describe('leader row', () => {
   });
 
   // Verifier report 2026-11-09: on a real stored turn the leader row said `waited 0s` and showed no
-  // answer. A stored form has `src`, no `code` and no start; a stored step has no `answer`, and the
-  // answer is the prose of the turn. Fields from `GET /v1/sessions/<id>/transcript`.
+  // answer. A stored block has no start, and the answer is the prose of the turn. Fields from `GET /v1/sessions/<id>/transcript`.
   it('reads the waits and the answer of a stored turn in the shape that the gateway sends', () => {
     wide(true);
     const stored = {
       turn_id: '4cc04bcd', status: 'done', created_at: 1794213400187, duration_ms: 12414,
       content: [{ id: 'p1', type: 'prose', markdown: 'Both subagents finished, and each replied with the text it was given:\n\n- **Echo one** (research, `a1`): **one**' }],
-      iterations: [
-        { created_at: 1794213407814, duration_ms: 3239, forms: [{ duration_ms: 3239, src: 'w = await memo.wake()\nr = await council.run([\n    {"task": "Reply"},\n])' }] },
-        { created_at: 1794213410289, duration_ms: 36, assistant_prose: "Both are still running. I'll wait for them to finish.",
-          forms: [{ duration_ms: 36, src: 'res = await council.wait(session_ids=ids)', activity: waitActivity('council.wait', 36) }] },
-        { created_at: 1794213412601, duration_ms: 0, code: '' },
-      ],
+      ...storyTrace([
+        { started_at: 1794213404575, duration_ms: 3239, blocks: [{ duration_ms: 3239, code: 'w = await memo.wake()\nr = await council.run([\n    {"task": "Reply"},\n])' }] },
+        { started_at: 1794213410253, duration_ms: 36, assistant_prose: "Both are still running. I'll wait for them to finish.",
+          blocks: [{ duration_ms: 36, code: 'res = await council.wait(session_ids=ids)', activity: waitActivity('council.wait', 36) }] },
+        { duration_ms: 0 },
+      ]),
     } as unknown as TranscriptTurn;
     const leader = storedLeaderLane(stored);
     expect(leader?.waits).toEqual([
@@ -783,9 +797,10 @@ describe('leader row', () => {
   });
 
   // User report 2026-12: a turn that the user cancelled showed its leader as FAILED. A stop is
-  // cancelled; only an error is failed.
+  // cancelled; only an error is failed. A stop of the gateway is neither.
   it.each([
-    ['interrupted', undefined, 'cancelled'],
+    ['interrupted', undefined, 'stopped'],
+    ['interrupted', 'cancelled', 'cancelled'],
     ['cancelled', undefined, 'cancelled'],
     ['done', 'cancelled', 'cancelled'],
     ['error', undefined, 'failed'],
@@ -802,7 +817,7 @@ describe('leader row', () => {
   it('draws every docked child on one chart, keyed by its task id, under one leader lane', () => {
     wide(true);
     vi.useFakeTimers({ now: T0 + 5_000 });
-    const leader = leaderLane(T0 - 10_000, undefined, [{ assistant_prose: 'I wait for both implementers.' }]);
+    const leader = leaderLane(T0 - 10_000, undefined, storySteps([{ assistant_prose: 'I wait for both implementers.' }]));
     const early = [1, 2, 3, 4].map((n) => ({ ...child, session_id: `r${n}`, id: `a${n}`, team_id: 'turn-0', role: 'research', title: `Read ${n}`, created_at: T0 - 7_000_000 + n }));
     const late = [5, 6].map((n) => ({ ...child, session_id: `i${n}`, id: `a${n}`, role: 'implement', title: `Write ${n}`, created_at: T0 - 9_000 + n }));
     render(<AgentDock sid="leader" runningTurnId="turn-1" onOpen={vi.fn()} leader={leader} agents={[...early, ...late]} />);
@@ -824,7 +839,7 @@ describe('leader row', () => {
   it('puts the running leader first in the dock, once for all docked teams', () => {
     wide(true);
     vi.useFakeTimers({ now: T0 + 5_000 });
-    const leader = leaderLane(T0 - 10_000, undefined, [{ assistant_prose: 'I wait for the reviews.' }]);
+    const leader = leaderLane(T0 - 10_000, undefined, storySteps([{ assistant_prose: 'I wait for the reviews.' }]));
     render(<AgentDock sid="leader" runningTurnId="turn-1" onOpen={vi.fn()} leader={leader}
       agents={[child, { ...child, session_id: 'old', team_id: 'turn-0' }]} />);
     fireEvent.click(screen.getByRole('button', { expanded: false }));

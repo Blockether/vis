@@ -86,9 +86,9 @@
       },
       "managed": false,
       "protocol": {
-        "protocol": 25,
-        "min_client": 25,
-        "min_gateway": 25,
+        "protocol": 26,
+        "min_client": 26,
+        "min_gateway": 26,
         "version": "dev",
         "build": "736f0a723362"
       },
@@ -119,9 +119,9 @@
     "GET /v1/capabilities": {
       "version": 1,
       "protocol": {
-        "protocol": 25,
-        "min_client": 25,
-        "min_gateway": 25,
+        "protocol": 26,
+        "min_client": 26,
+        "min_gateway": 26,
         "version": "dev",
         "build": "736f0a723362"
       },
@@ -131,13 +131,13 @@
         "http://127.0.0.1:7890"
       ],
       "compatibility": {
-        "gateway_min_client": 25,
+        "gateway_min_client": 26,
         "client_name": "client",
         "is_compatible": false,
         "upgrade": "client",
         "client_version": null,
         "gateway_version": "dev",
-        "gateway_protocol": 25,
+        "gateway_protocol": 26,
         "client_protocol": null,
         "reason": "unknown",
         "behind": null,
@@ -2142,9 +2142,9 @@
         "client_replacements_total": 0,
         "managed": false,
         "protocol": {
-          "protocol": 25,
-          "min_client": 25,
-          "min_gateway": 25,
+          "protocol": 26,
+          "min_client": 26,
+          "min_gateway": 26,
           "version": "dev",
           "build": "736f0a723362"
         },

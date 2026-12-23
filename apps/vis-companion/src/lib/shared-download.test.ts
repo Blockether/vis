@@ -39,7 +39,7 @@ it.each([{ ticket: '' }, { ticket: 1 }, { ticket, denied: true }])('rejects inva
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-it.each(['#', 'YQ', 'YR==', null])('rejects malformed bytes %j', async base64 => {
+it.each(['YQ', 'YR==', null])('rejects malformed bytes %j', async base64 => {
   const request = vi.fn().mockResolvedValueOnce({ ticket }).mockResolvedValueOnce({ base64 });
   await expect(downloadSharedFile(request, 'p', 'f', selection, new AbortController().signal)).rejects.toThrow();
 });

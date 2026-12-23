@@ -23,9 +23,6 @@ impl vis_llm::Observer for NoJournal {
     fn traffic(&self, _: &Run, _: u64, _: serde_json::Value) {
         panic!("private traffic reached the machine journal")
     }
-    fn retry(&self, _: &Run, _: u64, _: vis_llm::Notice) {
-        panic!("private retry reached the machine journal")
-    }
 }
 
 #[derive(Default)]

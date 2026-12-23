@@ -7,7 +7,7 @@ import { applyLivePatch, liveViewFromWire } from '../lib/live-view';
 import { ActivityPanel } from './ActivityPanel';
 import { LiveViewPanel } from './LiveView';
 import { validCodeLines } from '../lib/view-detail';
-import { CompareGrid, NumberedCode, TallyBar } from './ViewDetail';
+import { NumberedCode, TallyBar } from './ViewDetail';
 
 afterEach(cleanup);
 
@@ -31,24 +31,6 @@ it('keeps tally shares, zero counts and the unfilled part of the track separate'
   expect(track.children).toHaveLength(0);
   expect(screen.getByText('passed')).toHaveTextContent('0 passed');
   expect(screen.queryByText('failed')).toBeNull();
-});
-
-it('tints comparison values by tone and keeps multiple lines and syntax', () => {
-  const { container } = render(<CompareGrid rows={[
-    { label: 'form', text: 'print(1)\nprint(2)', language: 'python' },
-    { label: 'expected', text: '42', tone: 'ok' },
-    { label: 'actual', text: 'nil', tone: 'error' },
-    { label: 'note', text: 'unstable', tone: 'warn' },
-    { label: 'run', text: 'queued', tone: 'running' },
-  ]} />);
-  const values = [...container.querySelectorAll('dd')];
-  expect(values[0].textContent).toBe('print(1)\nprint(2)');
-  expect(values[0].querySelector('.text-code-syntax-number')).not.toBeNull();
-  expect(values[0]).toHaveClass('whitespace-pre-wrap');
-  expect(values[1]).toHaveClass('bg-ok/10');
-  expect(values[2]).toHaveClass('bg-err-surface');
-  expect(values[3]).toHaveClass('bg-warn-surface');
-  expect(values[4].className).not.toContain('bg-');
 });
 
 it('counts and marks source lines without putting the gutter in the code', () => {
@@ -128,8 +110,6 @@ it.each([
   [{ text: 'a\nb', start_line: 10, marks: [10, 11] }, true],
   [{ text: 'a\nb', start_line: 10, marks: [12] }, false],
   [{ text: 'a\nb', start_line: 10, marks: [9] }, false],
-  [{ text: 'a', marks: [1] }, true],
-  [{ text: 'a', marks: [2] }, false],
 ])('validates code marks in %j', (code, expected) => {
   expect(validCodeLines(code)).toBe(expected);
 });

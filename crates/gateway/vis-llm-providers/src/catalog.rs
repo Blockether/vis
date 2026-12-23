@@ -13,6 +13,10 @@ use std::{
 pub const LIVE_FRESH_MS: u64 = 60_000;
 pub const OPENROUTER_FRESH_MS: u64 = 3_600_000;
 
+const COMPACTION_RESERVE: u64 = 16_384;
+/// The window of a model without known limits, as in Pi.
+const DEFAULT_WINDOW: u64 = 128_000;
+
 /// Codex chat models, best first. The Codex catalog also lists support and
 /// internal traffic; only these three reach the picker and the router.
 pub const CODEX_MODELS: &[&str] = &["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"];
@@ -107,13 +111,42 @@ impl Model {
         }
     }
 
-    /// Default reserve for a routed call. Models without a catalog row use 8 Ki tokens.
-    pub fn output_budget(&self) -> u64 {
-        let window = self.context.or(self.input_limit).unwrap_or(8192);
-        let input = self.input_limit.map_or(window, |limit| limit.min(window));
-        let quarter = (input / 4).max(1);
+    /// The output limit of a request with `input` estimated tokens, as in Pi: the maximum of
+    /// the model, less only when the window has less room. An unknown maximum gives `None`:
+    /// the request then sends no limit. Messages requires one, so it gets a default.
+    pub fn output_tokens(&self, style: ApiStyle, input: u64) -> Option<u64> {
+        /// Input that the provider counts higher than the estimate still fits.
+        const MARGIN: u64 = 4096;
+        /// The 15% margin applies only while it leaves this much output.
+        const MIN_WITH_RATIO: u64 = 32_768;
+
+        let limit = self.output_limit.or_else(|| {
+            (style == ApiStyle::Messages).then_some(crate::codec::messages::DEFAULT_MAX_TOKENS)
+        })?;
+        let Some(window) = self.context else {
+            return Some(limit);
+        };
+        let free = window.saturating_sub(input);
+        let ratio = input.saturating_mul(15).div_ceil(100);
+        let mut room = free.saturating_sub(ratio.max(MARGIN));
+        if room < MIN_WITH_RATIO {
+            room = free.saturating_sub(MARGIN).min(MIN_WITH_RATIO);
+        }
+        Some(limit.min(room.max(1)))
+    }
+
+    /// The part of the window that compaction keeps free for the reply. Pi uses 16 Ki tokens for
+    /// every window. A small window keeps a quarter, or compaction would run at every step.
+    pub fn compaction_reserve(&self) -> u64 {
+        let quarter = self.window() / 4;
         self.output_limit
-            .map_or(quarter, |limit| limit.min(quarter))
+            .unwrap_or(COMPACTION_RESERVE)
+            .min(COMPACTION_RESERVE)
+            .min(quarter)
+    }
+
+    fn window(&self) -> u64 {
+        self.context.or(self.input_limit).unwrap_or(DEFAULT_WINDOW)
     }
 
     /// Subtract the output reserve from a total window, not an input-only cap.
@@ -121,7 +154,7 @@ impl Model {
         match (self.context, self.input_limit) {
             (Some(window), Some(input)) => input.min(window.saturating_sub(reserve)),
             (None, Some(input)) => input,
-            (window, None) => window.unwrap_or(8192).saturating_sub(reserve),
+            (_, None) => self.window().saturating_sub(reserve),
         }
     }
 
@@ -503,15 +536,6 @@ impl Default for Catalog {
     fn default() -> Self {
         Self(&MODELS)
     }
-}
-
-#[cfg(test)]
-#[test]
-fn embedded_models_have_the_original_bytes() {
-    assert_eq!(
-        vis_codec::compression::decompress(MODEL_FRAME, MODEL_BYTES).unwrap(),
-        include_bytes!("models.dev.json"),
-    );
 }
 
 impl Catalog {

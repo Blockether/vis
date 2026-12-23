@@ -409,12 +409,6 @@
       "type": "object",
       "description": "Limits of one turn. The value 0 turns a limit off.",
       "properties": {
-        "max_tokens": {
-          "type": "integer",
-          "minimum": 0,
-          "deprecated": true,
-          "description": "Ignored. Older releases capped total provider tokens in a turn."
-        },
         "max_repeated_failures": {
           "anyOf": [
             {

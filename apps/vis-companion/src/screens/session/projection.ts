@@ -9,23 +9,25 @@ import {
   storedClocks,
   useAgentTeam,
 } from '../../components/agent-team';
-import { withStoredSteps } from '../../lib/running-turn';
+import { staleSteps, transcriptSteps } from '../../lib/transcript-store';
+import { liveTranscriptTurn } from './live-turn';
 import type { SessionParts } from './model';
 import { overlayRecordingMetadata, recordingRows } from './recording-data';
-import { cancelledTurnWithStreamedOutput, isRunningRow, settledTurnRow } from './turn-data';
+import { OPENING_RAMP_MAX_MS } from './reading';
+import { isRunningRow } from './turn-data';
 
 export function useVisibleTurns({
-  route: { sid },
-  conversation: { turns, turnsFresh },
-  turnState: { runningTurn, cancelledTurnSnapshots, settlingTurn, settlingTurnRef, setSettlingTurn, attachmentRows, recordingMetadata },
+  conversation: { turns, turnsFresh, applyFiled },
+  turnState: {
+    runningTurn, transcript, attachmentRows, recordingMetadata, openingTurn, setOpeningTurn,
+  },
   transcriptWindow: { visibleTurnCount, hydratedTurnCount },
   historyOffset: { earlierRemaining },
   readingPlace: { jumpTarget, searchHit },
   scrollAnchors: { earlierTurnsRef, mountedTurnsRef },
-  openingPrefix: { prefixRead, openingPrefix },
 }: Pick<SessionParts,
-  'route' | 'conversation' | 'turnState' | 'transcriptWindow' | 'historyOffset' | 'readingPlace' |
-  'scrollAnchors' | 'openingPrefix'
+  'conversation' | 'turnState' | 'transcriptWindow' | 'historyOffset' | 'readingPlace' |
+  'scrollAnchors'
 >) {
   const runningTurnId = runningTurn?.id;
   // Which turns can be PAINTED at all, measured BEFORE the render window.
@@ -39,15 +41,13 @@ export function useVisibleTurns({
   const preservedTurns = useMemo(
     () =>
       turns.map((turn) => {
-        const streamed = cancelledTurnSnapshots.get(turn.turn_id);
-        const projected = streamed ? cancelledTurnWithStreamedOutput(turn, streamed) : turn;
         const rows = overlayRecordingMetadata(
-          recordingRows(attachmentRows.get(turn.turn_id), projected.attachments),
+          recordingRows(attachmentRows.get(turn.turn_id), turn.attachments),
           recordingMetadata.get(turn.turn_id),
         );
-        return rows !== projected.attachments ? { ...projected, attachments: rows } : projected;
+        return rows !== turn.attachments ? { ...turn, attachments: rows } : turn;
       }),
-    [turns, cancelledTurnSnapshots, attachmentRows, recordingMetadata],
+    [turns, attachmentRows, recordingMetadata],
   );
   // A boolean, not `runningTurn`: that object changes with each streamed delta, and a new
   // list of every turn each time also rebuilt the outline and walked every row.
@@ -69,24 +69,29 @@ export function useVisibleTurns({
       }),
     [preservedTurns, hasRunningTurn, runningTurnId, turnsFresh],
   );
-  // The attach owns the open step. The stored row can fill earlier steps.
-  const paintedRunningTurn = useMemo(() => {
-    if (!runningTurn) return null;
-    const row = turns.find((turn) => turn.turn_id === runningTurn.id);
-    if (row?.iterations_offset && openingPrefix === prefixRead && openingPrefix?.sid === sid &&
-        openingPrefix.tid === runningTurn.id) return runningTurn;
-    return withStoredSteps(runningTurn, row);
-  }, [runningTurn, turns, openingPrefix, prefixRead, sid]);
-  // A retained finished turn holds the window slot its row takes when it lands, so
-  // neither its retention nor that landing moves the oldest row on screen.
-  const settlingShown = !!settlingTurn?.id && !settledTurnRow(turns, settlingTurn.id);
-  // A row that lands by another read (the reconcile tick, a reopen) retires the copy too.
-  if (settlingTurn && !settlingShown) setSettlingTurn(null);
+  // The first paint of a running turn has its open step. The opening page can cut through a
+  // digest, so its other steps wait until each one is read, and then show together.
+  const openingSteps = !!openingTurn && openingTurn.id === runningTurnId &&
+    staleSteps(transcript, openingTurn.id).some((step) => step.position < openingTurn.from);
+  if (openingTurn && !openingSteps) setOpeningTurn(null);
   useEffect(() => {
-    if (!settlingTurn) settlingTurnRef.current = null;
-  }, [settlingTurn, settlingTurnRef]);
+    if (!openingTurn) return;
+    const timer = window.setTimeout(() => setOpeningTurn(null), OPENING_RAMP_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [openingTurn, setOpeningTurn]);
+  const paintFrom = openingSteps ? openingTurn.from : 0;
+  const paintedRunningTurn = useMemo(
+    () => {
+      if (!runningTurn) return null;
+      const steps = runningTurn.id ? transcriptSteps(transcript, runningTurn.id) : [];
+      return applyFiled([liveTranscriptTurn(
+        runningTurn, paintFrom ? steps.filter((step) => step.position >= paintFrom) : steps,
+      )])[0];
+    },
+    [runningTurn, transcript, applyFiled, paintFrom],
+  );
 
-  const windowedTurns = paintableTurns.length + (settlingShown ? 1 : 0);
+  const windowedTurns = paintableTurns.length;
   // A highlighted row must survive both the history window and the hydration
   // ramp, including a delayed update from before the search loaded its page.
   const pinnedTurnId = jumpTarget ?? searchHit?.id;
@@ -106,7 +111,7 @@ export function useVisibleTurns({
   });
 
   return {
-    runningTurnId, hasRunningTurn, paintableTurns, paintedRunningTurn, settlingShown, windowedTurns,
+    runningTurnId, hasRunningTurn, paintableTurns, paintedRunningTurn, openingSteps, windowedTurns,
     pinnedTurnId, pinnedIndex, visibleStart, renderStart, earlierTotal, visibleTurns,
   };
 }
@@ -115,7 +120,7 @@ export function useSessionTeam({
   route: { client, sid, onOpenSession },
   conversation: { turns },
   turnState: { running, runningTurn },
-  visibleTurns: { runningTurnId },
+  visibleTurns: { runningTurnId, paintedRunningTurn },
 }: Pick<SessionParts, 'route' | 'conversation' | 'turnState' | 'visibleTurns'>) {
   // Memoized rows keep their element IDENTITY across composer keystrokes
   // (prompt/caret state), so React bails out of the whole transcript subtree
@@ -153,8 +158,10 @@ export function useSessionTeam({
   );
   // The leader lane of the running turn heads the chart of the dock.
   const runningLeader = useMemo(
-    () => (runningTurn ? leaderLane(runningTurn.createdAt ?? runningTurn.startedAt, undefined, runningTurn.iterations) : undefined),
-    [runningTurn],
+    () => (paintedRunningTurn
+      ? leaderLane(paintedRunningTurn.created_at, undefined, paintedRunningTurn.steps)
+      : undefined),
+    [paintedRunningTurn],
   );
   const teamFor = useCallback(
     (turnId: string | undefined, leader?: LeaderLane) => {

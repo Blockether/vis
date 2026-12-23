@@ -19,7 +19,8 @@ const turns = [{
   request: 'A new question',
   content: [{ id: 'answer-1', type: 'prose', markdown: 'A ready answer' }],
   status: 'completed',
-  iterations: [],
+  revisions: [],
+  steps: [],
 }];
 const page = () => new Response(JSON.stringify({ turns, total: 1, offset: 0, has_more: false }));
 

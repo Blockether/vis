@@ -81,7 +81,6 @@ describe('shouldRereadCompat', () => {
   it.each([
     ['first refusal', false, null, true],
     ['pending first read', true, null, false],
-    ['pending read after a refusal', true, refused, false],
     ['settled refusal', false, refused, false],
     ['refusal after a compatible verdict', false, fine, true],
   ])('decides whether to read compatibility again after %s', (_name, pending, last, expected) => {

@@ -78,33 +78,6 @@ def test_live_view_record_keeps_the_initial_state():
         view.state["ready"] = True
 
 
-def test_live_app_header_ids_roundtrip_as_immutable_metadata():
-    sample = {
-        **fixtures()["live"],
-        "placement": "attachment",
-        "nodes": [
-            {
-                "id": "menu",
-                "type": "menu",
-                "label": "Menu",
-                "children": [
-                    {
-                        "id": "run",
-                        "type": "button",
-                        "label": "Run",
-                        "action": "activate",
-                        "is_disabled": False,
-                    },
-                ],
-            }
-        ],
-        "header": ["menu"],
-    }
-    view = record("live", sample)
-    assert view.header == ("menu",)
-    assert view.to_wire() == sample
-
-
 def test_live_view_owner_roundtrips_as_immutable_metadata():
     # SDK dogfooding: host-stamped ownership must survive view.open admission.
     owner = {"invocation_id": "00000000-0000-0000-0000-000000000001"}

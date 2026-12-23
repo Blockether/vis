@@ -9,9 +9,7 @@ pub mod pricing;
 mod transport;
 
 pub use driver::thread::ThreadCursors;
-pub use driver::{
-    ModelDriver, ModelDriverBuilder, Notice, Observer, RetryPolicy, Timeouts, WatchdogNotice,
-};
+pub use driver::{ModelDriver, ModelDriverBuilder, Observer, RetryPolicy, Timeouts};
 pub use fleet::{
     Account, Configured, CredentialError, Credentials, Definition, Resolved, TagsOwned,
 };

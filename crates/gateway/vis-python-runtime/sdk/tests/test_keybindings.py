@@ -78,13 +78,6 @@ def test_binding_refuses_a_broken_field(args, kwargs, message):
         ext._compile()._spec()
 
 
-def test_extension_carries_its_bindings_in_order():
-    ext = Extension("keys", description="Key bindings.")
-    ext.keybinding("t", command="/test", label="Test")
-    ext.keybinding("n", action="new-session")
-    assert [b["key"] for b in ext._compile()._spec()["keybindings"]] == ["t", "n"]
-
-
 def test_extension_refuses_a_value_that_is_no_binding():
     with pytest.raises(TypeError, match="Keybinding declarations"):
         Extension(

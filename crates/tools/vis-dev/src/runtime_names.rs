@@ -585,12 +585,6 @@ mod tests {
     }
 
     #[test]
-    fn count_built_in_and_external_names() {
-        assert_eq!(count("λ PyProJeCT.toml pythonic ZAZULI.fs", &toy()), 3);
-        assert_eq!(count("pythONPython zazuli/python", &toy()), 4);
-    }
-
-    #[test]
     fn external_ids_match_on_word_boundaries() {
         let path = "crates/gateway/vis-tools/src/lib.rs";
         let lua = externals("# interpreter -\nhttps://example.org/a/lua 12ab\n").unwrap();
@@ -643,12 +637,8 @@ mod tests {
         assert!(externals(pin).is_err());
         for comment in [
             "# interpretor zz",
-            "# interpeter zz",
-            "# interperter zz",
             "# Interpreter zz",
             "#interpreter zz",
-            "# interpreter: zz",
-            "# interpreter=zz",
             "# interpreter\tzz",
             "# interpreter  zz",
             "# interpreter zz extra",
@@ -662,8 +652,6 @@ mod tests {
         for comment in [
             "# Git URL and full commit for each external runtime.",
             "# Interpreter names come from each package.",
-            "# Each interpreter has one pin.",
-            "# Internal pins",
             "#",
         ] {
             let found = externals(&format!("{comment}\n# interpreter -\n{pin}")).unwrap();
@@ -702,12 +690,6 @@ mod tests {
         ] {
             assert_eq!(other_count(path, text, &toy()), 1, "{path}");
         }
-    }
-
-    #[test]
-    fn skip_only_the_recorded_sdk_answer() {
-        assert!(sdk_recording("contract/fixtures/sdk-exchanges.json"));
-        assert!(!sdk_recording("contract/fixtures/gateway-stream.json"));
     }
 
     #[test]

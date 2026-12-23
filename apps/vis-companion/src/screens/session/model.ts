@@ -17,7 +17,7 @@ import type { useSessionEvents } from './events';
 import type { useSessionFiles } from './files';
 import type { buildTranscriptGestures } from './gestures';
 import type { buildHeaderModel, useHeaderActions, useSessionShortcuts } from './header';
-import type { useOpeningPrefix, useTranscriptHistory } from './history';
+import type { useTranscriptHistory } from './history';
 import type { useTranscriptJump } from './jump';
 import type { buildModelOptions, useModelPreferences, useResponseSettings } from './models';
 import type { useOpeningWindow } from './opening';
@@ -85,7 +85,6 @@ export interface SessionParts {
   scrollAnchors: ReturnType<typeof useScrollAnchors>;
   transcriptHistory: ReturnType<typeof useTranscriptHistory>;
   sessionSurfaces: ReturnType<typeof useSessionSurfaces>;
-  openingPrefix: ReturnType<typeof useOpeningPrefix>;
   voiceCapabilities: ReturnType<typeof useVoiceCapabilities>;
   speechTranscription: ReturnType<typeof useSpeechTranscription>;
   sessionEvents: ReturnType<typeof useSessionEvents>;
@@ -121,7 +120,7 @@ export type SessionViewModel = Pick<SessionParts,
   'route' | 'conversation' | 'draft' | 'sessionNotices' | 'modelPreferences' | 'turnState' |
   'turnQueue' | 'transcriptWindow' | 'readStatus' | 'artifacts' | 'historyRequest' | 'completionState'
   | 'draftAttachments' | 'voiceState' | 'followState' | 'queuedDrafts' | 'readingPlace' |
-  'responseSettings' | 'modelOptions' | 'transcriptFollow' | 'sessionSurfaces' | 'openingPrefix' |
+  'responseSettings' | 'modelOptions' | 'transcriptFollow' | 'sessionSurfaces' |
   'voiceCapabilities' | 'speechTranscription' | 'draftStorage' | 'recorderOptions' | 'fileIntake' |
   'composerPayload' | 'sessionSubmission' | 'transcriptGestures' | 'completions' | 'composerMarks' |
   'responseControls' | 'pickerKnobs' | 'sessionTitle' | 'visibleTurns' | 'sessionTeam' | 'appViews' |

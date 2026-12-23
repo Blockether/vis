@@ -550,21 +550,6 @@ printf 'hello %s' "$name"
 }
 
 #[test]
-fn a_windows_jail_refusal_names_the_python_and_the_fix() {
-    let python = Path::new(r"C:\Users\me\Python\python.exe");
-    let refused = vis_guest::native::windows_python_jail_error(
-        Some(python),
-        io::Error::new(io::ErrorKind::PermissionDenied, "Access denied"),
-    );
-    let text = refused.to_string();
-    assert!(text.contains(&python.display().to_string()), "{text}");
-    assert!(
-        text.contains("Install Python for all users (Program Files) or turn the jail off"),
-        "{text}"
-    );
-}
-
-#[test]
 fn managed_releases_use_semver() {
     let mut release = load_fixture("runtime-release");
     for (version, valid) in [

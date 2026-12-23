@@ -1,6 +1,8 @@
 //! HTTP tests of the native turn owner with a scripted model.
 mod accounts;
 mod compaction;
+mod history;
+mod steps;
 
 use super::*;
 use std::{
@@ -67,6 +69,9 @@ pub(super) struct Script {
     pub(super) calls: RefCell<Vec<CallRequest>>,
     pub(super) release: Notify,
 }
+
+/// The one tool of the scripted runtime.
+pub(super) const TOOL: &str = "shell";
 
 impl Script {
     pub(super) fn reply(&self, text: &str) {
@@ -286,7 +291,7 @@ impl Factories for Scripted {
                         .tool_output
                         .iter()
                         .map(|_| canonical::ToolDefinition {
-                            name: "shell".into(),
+                            name: TOOL.into(),
                             description: None,
                             schema: json!({"type":"object","properties":{"code":{"type":"string"}},
                                 "required":["code"],"additionalProperties":false}),
@@ -300,6 +305,7 @@ impl Factories for Scripted {
                 language: None,
                 runtime_prompt: self.script.measured.get().map(|_| RuntimePrompt {
                     runtime: Runtime {
+                        tool_name: TOOL.into(),
                         presentation: prompt::Presentation {
                             fold_call: Some("session.fold({scope})".into()),
                             ..Default::default()
@@ -476,7 +482,9 @@ impl Harness {
 
     pub(super) async fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
         let mut request = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-        request.headers.insert("x-vis-protocol", "25");
+        request
+            .headers
+            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
         let response = self.gateway.handle(request).await;
         let data = match response.body {
             Body::Bytes(bytes) if bytes.is_empty() => Value::Null,
@@ -961,10 +969,12 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
             .unwrap();
         let receipt = h.submit(&sid, json!({"request":"check CI"})).await;
         let tid = receipt["turn_id"].as_str().unwrap();
-        let path = format!("/v1/sessions/{sid}/turns/{tid}?include=trace");
+        let path = format!("/v1/sessions/{sid}/turns/{tid}");
+        let steps = format!("{path}/steps");
         h.until(async || script.calls.borrow().len() == 2).await;
-        let (_, pending) = h.call("GET", &path, Value::Null).await;
-        assert_eq!(pending["status"], "streaming");
+        let (_, row) = h.call("GET", &path, Value::Null).await;
+        assert_eq!(row["status"], "streaming");
+        let (_, pending) = h.call("GET", &steps, Value::Null).await;
         h.store
             .agent_patch(child, json!({"status":"completed"}))
             .await
@@ -973,12 +983,10 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
         h.until(async || status(&h, &sid, tid).await == "completed")
             .await;
         let (_, done) = h.call("GET", &path, Value::Null).await;
+        let (_, settled) = h.call("GET", &steps, Value::Null).await;
         h.stop().await;
-        for row in [&pending, &done] {
-            assert_eq!(
-                row["trace"]["iterations"][0]["assistant_prose"],
-                "CI is pending."
-            );
+        for read in [&pending, &settled] {
+            assert_eq!(read["steps"][0]["assistant_prose"], "CI is pending.");
         }
         assert_eq!(done["content"][0]["markdown"], "CI passed.");
     });
@@ -1653,11 +1661,11 @@ fn livevoice_steers_a_running_text_turn() {
         let (_, row) = h
             .call(
                 "GET",
-                &format!("/v1/sessions/{sid}/turns/{first}?include=trace"),
+                &format!("/v1/sessions/{sid}/turns/{first}/steps"),
                 Value::Null,
             )
             .await;
-        let messages = &row["trace"]["iterations"][1]["user_input"];
+        let messages = &row["steps"][1]["user_input"];
         assert_eq!(messages[0]["queued_turn_id"], id);
         assert_eq!(messages[0]["request"], "check the logs");
         h.stop().await;
@@ -1821,11 +1829,11 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
         let (_, row) = h
             .call(
                 "GET",
-                &format!("/v1/sessions/{sid}/turns/{first}?include=trace"),
+                &format!("/v1/sessions/{sid}/turns/{first}/steps"),
                 Value::Null,
             )
             .await;
-        let messages = &row["trace"]["iterations"][1]["user_input"];
+        let messages = &row["steps"][1]["user_input"];
         assert_eq!(messages[0]["queued_turn_id"], id);
         assert_eq!(messages[0]["request"], "check [IMAGE #1]");
         assert_eq!(
@@ -2193,8 +2201,66 @@ fn a_provider_failure_keeps_the_request_for_the_next_turn() {
     });
 }
 
+/// The store has the end of a turn before its event goes out. A reader of that end can
+/// answer at once, and the failure must not hold the answer.
 #[test]
-fn a_turn_read_waits_for_settlement_and_includes_trace() {
+fn a_message_after_a_stored_failure_is_not_held() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.hold_then_fail();
+        script.reply("Answer");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "",
+        )
+        .await;
+        let sid = h.session(Some("Stored end")).await;
+        let first = h.submit(&sid, json!({"request":"original question"})).await;
+        let tid = first["turn_id"].as_str().unwrap();
+        h.until(async || script.calls.borrow().len() == 1).await;
+        let run = {
+            let active = h.turns.0.active.borrow();
+            Run {
+                session_id: sid.clone(),
+                turn_id: tid.into(),
+                run_id: active[&sid].run_id.clone(),
+            }
+        };
+        let end = Record::End {
+            outcome: vis_engine::reducer::Outcome {
+                status: Status::Failed,
+                content: vec![],
+                error: Some("No reply.".into()),
+                iteration_count: 0,
+            },
+            completed_at: 1_000,
+        };
+        driver::Journal::write(&h.turns, &run, end).await.unwrap();
+        assert_eq!(status(&h, &sid, tid).await, "failed");
+        let next = {
+            let mut submit = std::pin::pin!(h.submit(&sid, json!({"request":"continue"})));
+            let early = tokio::time::timeout(Duration::from_millis(50), &mut submit).await;
+            script.release.notify_one();
+            match early {
+                Ok(next) => next,
+                Err(_) => submit.await,
+            }
+        };
+        assert_eq!(next["status"], "streaming", "{next}");
+        h.until(async || status(&h, &sid, next["turn_id"].as_str().unwrap()).await == "completed")
+            .await;
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_turn_read_waits_for_settlement() {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script::default());
@@ -2220,7 +2286,7 @@ fn a_turn_read_waits_for_settlement_and_includes_trace() {
         assert_eq!(code, 200);
         assert_eq!(pending["status"], "streaming");
         assert!(pending["event_start_seq"].as_u64().unwrap() > floor);
-        let wait_path = format!("{path}?wait_ms=1000&include=trace");
+        let wait_path = format!("{path}?wait_ms=1000");
         let (code, row) = {
             let mut read = std::pin::pin!(h.call("GET", &wait_path, Value::Null));
             assert!(
@@ -2233,10 +2299,9 @@ fn a_turn_read_waits_for_settlement_and_includes_trace() {
         };
         assert_eq!(code, 200);
         assert_eq!(row["status"], "failed");
-        let (_, trace) = h
-            .call("GET", &format!("{path}?include=trace"), Value::Null)
-            .await;
-        assert_eq!(row["trace"], trace["trace"]);
+        // The turn is settled, so its steps are too.
+        let (_, read) = h.call("GET", &format!("{path}/steps"), Value::Null).await;
+        assert_eq!(read["steps"][0]["status"], "failed", "{read}");
         let (code, _) = h
             .call("GET", &format!("{path}?wait_ms=30001"), Value::Null)
             .await;
@@ -2606,7 +2671,7 @@ fn image_rescue(compact: Option<&'static str>) {
                 }),
                 forms: vec![json!({
                     "src":"read()", "stdout":"x".repeat(8000),
-                    "tool_name": Runtime::default().tool_name, "tool_call_id":"pictures"
+                    "tool_name": TOOL, "tool_call_id":"pictures"
                 })],
                 attachments: vec![vis_store::NewAttachment {
                     tool_call_id: Some("pictures".into()),
@@ -3012,7 +3077,9 @@ fn a_secret_stored_later_is_masked_in_the_history_sent_to_the_model() {
 async fn upload(h: &Harness, sid: &str, name: &str, media: &str, bytes: Vec<u8>) -> String {
     let path = format!("/v1/sessions/{sid}/attachments?filename={name}&media_type={media}");
     let mut request = Request::new("POST", &path).with_body(bytes);
-    request.headers.insert("x-vis-protocol", "25");
+    request
+        .headers
+        .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
     let response = h.gateway.handle(request).await;
     let body = match response.body {
         Body::Bytes(bytes) => serde_json::from_slice::<Value>(&bytes).unwrap(),
@@ -3352,7 +3419,7 @@ fn seed_settled_tool_pair(home: &Home, db: &str, sid: &str) {
             turn_id: turn.clone(),
             forms: vec![json!({
                 "src":"read()", "stdout":"all tests pass",
-                "tool_name": Runtime::default().tool_name, "tool_call_id":"one"
+                "tool_name": TOOL, "tool_call_id":"one"
             })],
             ..Default::default()
         })

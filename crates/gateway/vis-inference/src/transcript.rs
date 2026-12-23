@@ -168,19 +168,6 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn verbatim_keeps_a_whole_reply_and_its_timing() {
-        let row = AsrResult::from_windows(
-            [line(1., "Hmm.")],
-            TranscriptMode::default(),
-            Some("pl"),
-            &Lexicon::default(),
-        );
-        assert_eq!(row.text, "Hmm.");
-        assert_eq!(row.words, line(1., "Hmm."));
-        assert_eq!(row.segments()[0].text, "Hmm.");
-    }
-
     fn cleaned(windows: impl IntoIterator<Item = Vec<TimedWord>>) -> AsrResult {
         AsrResult::from_windows(windows, TranscriptMode::Clean, None, &Lexicon::default())
     }
@@ -211,13 +198,6 @@ mod tests {
         let text = "Słuchaj! To to to to jest mój dom. Bardzo bardzo lubię to.";
         let row = cleaned([line(0., text)]);
         assert_eq!(row.text, text);
-    }
-
-    #[test]
-    fn separate_windows_keep_words_and_repeated_speech_after_a_pause() {
-        let row = cleaned([line(1., "Tak"), line(8., "Tak")]);
-        assert_eq!(row.text, "Tak Tak");
-        assert!(row.segments()[1].start_seconds >= 8.0);
     }
 
     #[test]

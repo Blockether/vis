@@ -229,15 +229,21 @@ pub trait IterationStore {
     fn iterations_meta(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<IterationMeta>>>;
     /// Latest-attempt block counts per turn. Reads no code or output.
     fn turns_block_counts(&self, ids: &[String]) -> Result<BTreeMap<String, BlockCounts>>;
-    /// Latest-attempt steps with their forms, for `read_session`.
-    /// Reads no thinking, answer prose, user input or request health.
-    fn turns_history_steps(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<HistoryStep>>>;
-    fn turn_trace(
-        &self,
-        id: &str,
-        before: Option<usize>,
-        revision: Option<&str>,
-    ) -> Result<TurnTrace>;
+}
+
+/// The stored transcript steps of a turn.
+pub trait StepStore {
+    /// Upsert the step of the latest attempt by its position. A lower or equal
+    /// revision changes nothing. With `state`, write only while that run is active.
+    fn step_put(&self, turn_id: &str, state: Option<&str>, step: &Value) -> Result<bool>;
+    fn turns_steps(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<StoredStep>>>;
+    /// The steps of each turn that the turn left before their model call was saved.
+    fn unfinished_steps(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<ReplayIteration>>>;
+    /// The steps of each turn that received messages of the user, with nothing else.
+    fn delivered_input(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<ReplayIteration>>>;
+    /// Close as interrupted each open step and block that a stopped gateway left.
+    /// `keep` names the turn states that a live gateway still runs.
+    fn interrupt_open_steps(&self, keep: &[String]) -> Result<usize>;
 }
 
 /// Attachments of turns and iterations.
@@ -522,6 +528,7 @@ pub trait Store:
     + NavigationStore
     + TurnStore
     + IterationStore
+    + StepStore
     + AttachmentStore
     + UsageStore
     + AgentStore

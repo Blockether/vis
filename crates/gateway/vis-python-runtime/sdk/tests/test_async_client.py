@@ -27,19 +27,23 @@ from test_client import endpoint
 from test_client_v08 import _respond
 
 
-@pytest.mark.parametrize("name", sorted(_MODULES))
-def test_aio_submodule_imports_in_a_fresh_process(name: str) -> None:
+def test_each_aio_submodule_can_be_the_first_import() -> None:
+    # One process: each round forgets every SDK module before it imports the next.
+    script = """
+import importlib
+import sys
+for name in sys.argv[1:]:
+    for loaded in [key for key in sys.modules if key.startswith("blockether")]:
+        del sys.modules[loaded]
+    module = importlib.import_module(f"blockether.vis.aio.{name}")
+    from blockether.vis import aio
+    assert module is getattr(aio, name), name
+"""
     result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            f"import blockether.vis.aio.{name} as module\n"
-            "from blockether.vis import aio\n"
-            f"assert module is aio.{name}\n",
-        ],
+        [sys.executable, "-c", script, *sorted(_MODULES)],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
 

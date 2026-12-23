@@ -107,6 +107,7 @@ impl SharedExtension {
             host,
             namespace,
             role: Role::Extension,
+            logs: None,
         });
         packages.active.insert(name.clone(), Arc::clone(&live));
         Ok(SharedPackage {

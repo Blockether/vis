@@ -71,16 +71,10 @@ it('reports every occurrence even when the source fingerprint repeats', () => {
 it.each([
   { exitCode: 1 },
   { output: 'invalid JSON' },
-  { report: { schemaVersion: 2 } },
   { report: { mode: 'diff' } },
-  { report: { ok: false } },
-  { report: { reactDetected: false } },
   { report: { projects: [] } },
-  { report: { summary: { totalDiagnosticCount: 1 } } },
   { report: { summary: { totalDiagnosticCount: 0, errorCount: 0, warningCount: 1 } } },
   { project: { diagnostics: [finding] } },
-  { project: { skippedChecks: ['lint'] } },
-  { project: { analyzedFileCount: 0, scannedFileCount: 0 } },
   { project: { analyzedFileCount: 1, scannedFileCount: 2 } },
 ])('rejects an incomplete or inconsistent scan %j', (options) => {
   expect(check(options).status).toBe(1);

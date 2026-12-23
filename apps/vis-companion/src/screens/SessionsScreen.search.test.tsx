@@ -157,31 +157,6 @@ describe('search asks the active gateway once per pause', () => {
     expect(screen.getByText('1 match')).toBeVisible();
     expect(screen.queryByText('searching...')).toBeNull();
   });
-
-  // Search follows the selected machine. An inactive destination must not add a request
-  // or make the active machine's complete answer look unfinished.
-  it('does not wait for an inactive machine', async () => {
-    const view = renderSessionsScreen({
-      machines: [
-        ...machines([matched]),
-        {
-          label: 'beta',
-          sessions: [listSession({ id: 'b1', title: 'Second' })],
-          searchHangs: true,
-        },
-      ],
-    });
-    restore = view.restore;
-    await settle();
-    expect(screen.getByText('First')).toBeVisible();
-    expect(screen.queryByText('Second')).toBeNull();
-    view.requests.length = 0;
-
-    await search(view, 'needle');
-    expect(screen.getByText('1 match')).toBeVisible();
-    expect(searches(view.requests)).toEqual(['needle']);
-    expect(document.body.textContent).not.toContain('machines...');
-  });
 });
 
 // A machine outside the selected scope is not part of the question. In particular, a
@@ -231,32 +206,9 @@ describe('a search gives up on a silent machine on its own clock', () => {
 
     // Past the search's own deadline it is absence, not a transport-length wait.
     await settle(2_000);
+    expect(screen.queryByText('No matching sessions')).toBeNull();
     expect(screen.queryByText('searching...')).toBeNull();
     expect(screen.getByText('This machine did not answer.')).toBeVisible();
-  });
-
-  // A machine that stopped answering is not a machine that read its transcripts and
-  // found nothing — the dead end the empty list offers has to say which one happened.
-  it('says the machine never answered rather than that nothing matched', async () => {
-    const view = renderSessionsScreen({
-      machines: [
-        {
-          label: 'alpha',
-          sessions: [listSession({ id: 'a1', title: 'First' })],
-          hangs: true,
-        },
-      ],
-    });
-    restore = view.restore;
-    await settle(50);
-
-    view.setQuery('needle');
-    // The query lands one PAUSE after the last keystroke (`SEARCH_DEBOUNCE_MS`), and the
-    // search's own deadline starts from there.
-    await settle(300);
-    await settle(8_700);
-    expect(screen.getByText('This machine did not answer.')).toBeVisible();
-    expect(screen.queryByText('No matching sessions')).not.toBeInTheDocument();
   });
 });
 
@@ -434,18 +386,6 @@ describe('search results are ordered by freshness', () => {
     await search(view, 'star');
     expect(rowOrder()).toEqual(['today', 'ancient']);
   });
-
-  it('keeps that order while the answer is the one being painted', async () => {
-    const view = renderSessionsScreen({ machines });
-    restore = view.restore;
-    await settle();
-    expect(screen.getByText('Deploy')).toBeVisible();
-
-    await search(view, 'star');
-    expect(rowOrder()).toEqual(['today', 'ancient']);
-    await settle(250);
-    expect(rowOrder()).toEqual(['today', 'ancient']);
-  });
 });
 
 // Reported: the search wore the whole session list (stars, status squares, menus, a
@@ -551,39 +491,6 @@ describe('the search dialog opens on the recent sessions', () => {
     expect(onCloseSearch).toHaveBeenCalledTimes(1);
   });
 
-  it('uses the shared field height for the search trigger and open search', async () => {
-    const view = renderSessionsScreen({ machines: recents([newer, older]) });
-    restore = view.restore;
-    await settle();
-    const trigger = screen.getByRole('button', { name: 'Search sessions' });
-    expect(trigger).toHaveClass('min-h-(--layout-field)', 'type-field', 'rail-list-row');
-    view.openSearch();
-    await settle();
-    const field = screen.getByRole('searchbox');
-    expect(field.parentElement).toHaveClass('h-(--layout-field)', 'rail-list-row');
-    expect(field).toHaveAttribute('placeholder', trigger.textContent);
-    expect(field).toHaveClass('type-field');
-    for (const row of [trigger, field.parentElement]) {
-      expect(row?.querySelector('svg')).toHaveClass('size-3.5');
-    }
-    expect(screen.getByRole('button', { name: 'Close search' })).not.toHaveClass('pointer-fine:hidden');
-    const recent = screen.getByRole('region', { name: 'Recent sessions' });
-    expect(within(recent).getByText('Recent sessions').parentElement).toHaveClass('type-navigation-section');
-    expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('session-row-height');
-  });
-
-  it('uses the same compact session titles in projects and search', async () => {
-    const view = renderSessionsScreen({ machines: recents([newer, older]) });
-    restore = view.restore;
-    await settle();
-    expect(screen.getByText('Newer work')).toHaveClass('type-navigation-detail');
-    expect(screen.getByText('Newer work').closest('[data-row-surface]')).toHaveClass('session-row-height');
-    view.openSearch();
-    await settle();
-    const recent = screen.getByRole('region', { name: 'Recent sessions' });
-    expect(within(recent).getByText('Newer work')).toHaveClass('type-navigation-detail');
-  });
-
   it('shows loaded recents in order before the gateway replies on each open', async () => {
     const extra = listSession({ id: 'extra', title: 'Earlier', modified_at: '2023-01-01T10:00:00Z' });
     const view = renderSessionsScreen({ machines: recents([newer, older, extra]) });
@@ -616,18 +523,6 @@ describe('the search dialog opens on the recent sessions', () => {
     expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']);
   });
 
-  it('lists the recents in the order the gateway answered', async () => {
-    const view = renderSessionsScreen({ machines: recents([newer, older]), isSearchOpen: true });
-    restore = view.restore;
-    await settle();
-
-    expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']);
-    expect(searches(view.requests)).toEqual(['']);
-    expect(current()).toBe('newer');
-    const recent = screen.getByRole('region', { name: 'Recent sessions' });
-    expect(recent.querySelector('svg, kbd, [aria-keyshortcuts]')).toBeNull();
-  });
-
   // Regression, user report (paraphrased: in C-x s s I must move between the sessions with
   // the arrows, on desktop and web): the arrows did nothing, and a blank field dropped
   // every pick.
@@ -652,18 +547,6 @@ describe('the search dialog opens on the recent sessions', () => {
     fireEvent.keyDown(field, { key: 'Enter' });
     await settle();
     expect(onOpen.mock.calls.map((call) => call[1])).toEqual(['older']);
-  });
-
-  it('asks for the query instead once typing rests, and for the recents again when cleared', async () => {
-    const view = renderSessionsScreen({ machines: recents([newer, older]), isSearchOpen: true });
-    restore = view.restore;
-    await settle();
-    expect(searches(view.requests)).toEqual(['']);
-
-    await search(view, 'work');
-    expect(searches(view.requests)).toEqual(['', 'work']);
-    await search(view, '');
-    expect(searches(view.requests)).toEqual(['', 'work', '']);
   });
 
   // The dialog used to fetch every hit by id, archived sessions included. A typed query

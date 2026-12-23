@@ -13,6 +13,30 @@ impl vis_gateway_core::turns::Turns for Active {
     }
 }
 
+fn child(id: &str, parent: &str, status: &str) -> NewAgent {
+    NewAgent {
+        id: id.into(),
+        state_id: format!("{id}-state"),
+        parent: parent.into(),
+        turn: "turn".into(),
+        task: "Read.".into(),
+        session_title: "Child".into(),
+        title: None,
+        role: "research".into(),
+        status: status.into(),
+        model: "local-test".into(),
+        provider: "offline".into(),
+        budget: 2,
+        inherited_turns: 0,
+        files: None,
+        key: id.into(),
+        fingerprint: "fixture".into(),
+        checkpoint: Value::Null,
+        created_at: 1,
+        after: None,
+    }
+}
+
 fn gateway(store: &Rc<NativeStore>, host: &Rc<Active>) -> Gateway {
     Gateway::with_services(
         Config::default(),
@@ -189,6 +213,58 @@ async fn ping_all_reaches_top_level_sessions_and_the_own_team() {
     assert_eq!(refused["error"]["type"], "invalid-request", "{refused}");
     let message = refused["error"]["message"].as_str().unwrap();
     assert!(message.contains("ping=[session_id, ...]"), "{refused}");
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_session_counts_its_subagents() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let store = Rc::new(store);
+    let g = gateway(&store, &Rc::new(Active::default()));
+    let mut roots = Vec::new();
+    for title in ["Lead", "Alone"] {
+        let body = json!({"title":title,"root":home.0,"channel":"tui","runtime_id":"guest"});
+        let session = call(&g, "POST", "/v1/sessions", body, 201, None).await;
+        roots.push(session["id"].as_str().unwrap().to_owned());
+    }
+    let statuses = [
+        "running",
+        "queued",
+        "waiting",
+        "completed",
+        "failed",
+        "cancelled",
+    ];
+    let mut children = Vec::new();
+    for (index, status) in statuses.into_iter().enumerate() {
+        let id = format!("00000000-0000-4000-8000-00000000000{index}");
+        store
+            .agent_create(child(&id, &roots[0], status))
+            .await
+            .unwrap();
+        children.push(id);
+    }
+    let list = call(&g, "GET", "/v1/sessions", Value::Null, 200, None).await;
+    for (id, team) in [
+        (&roots[0], json!({"active":2,"total":6})),
+        (&roots[1], json!({"active":0,"total":0})),
+        (&children[0], json!({"active":0,"total":0})),
+    ] {
+        let path = format!("/v1/sessions/{id}");
+        let one = call(&g, "GET", &path, Value::Null, 200, None).await;
+        assert_eq!(one["team"], team, "{one}");
+        let rows = list["sessions"].as_array().unwrap();
+        // The list leaves subagents out.
+        if let Some(row) = rows.iter().find(|row| row["id"] == **id) {
+            assert_eq!(row["team"], team, "{row}");
+        } else {
+            assert!(children.contains(id), "{list}");
+        }
+    }
     drop(g);
     drop(store);
     worker.join().unwrap();

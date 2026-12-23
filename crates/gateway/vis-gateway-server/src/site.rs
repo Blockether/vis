@@ -270,32 +270,20 @@ mod web_tests {
     use super::*;
 
     #[test]
-    fn serves_the_service_worker_script() {
-        // The web build registers `/sw.js`, so the gateway must serve it.
-        assert_eq!(
-            web_file("/sw.js"),
-            Some(("sw.js", "text/javascript; charset=utf-8"))
-        );
-        assert!(web_file("/assets/sw.js").is_some());
-        assert!(web_file("/sw.js/../config.json").is_none());
-    }
-
-    #[test]
-    fn serves_the_companion_logo_as_png() {
-        assert_eq!(
-            web_file("/vis-logo.png"),
-            Some(("vis-logo.png", "image/png"))
-        );
-    }
-
-    #[test]
     fn web_files_do_not_include_config_or_traversal() {
         assert_eq!(web_file("/").unwrap().0, "index.html");
         assert_eq!(
             web_file("/assets/index-z1.js").unwrap().1,
             "text/javascript; charset=utf-8"
         );
+        assert_eq!(web_file("/vis-logo.png").unwrap().1, "image/png");
+        // The web build registers `/sw.js`, so the gateway must serve it.
+        assert_eq!(
+            web_file("/sw.js").unwrap().1,
+            "text/javascript; charset=utf-8"
+        );
         for path in [
+            "/sw.js/../config.json",
             "/config.json",
             "/v1/sessions",
             "/assets/.env",

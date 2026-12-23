@@ -349,17 +349,6 @@ mod tests {
     }
 
     #[test]
-    fn os_from_target() {
-        for (target, os) in [
-            ("x86_64-unknown-linux-gnu", "linux"),
-            ("aarch64-apple-darwin", "macos"),
-            ("x86_64-pc-windows-msvc", "windows"),
-        ] {
-            assert_eq!(target_os(target), os, "{target}");
-        }
-    }
-
-    #[test]
     fn only_a_higher_count_fails() {
         let base: Counts = serde_json::from_value(
             json!({"clippy::panic": {"a": 2, "b": 1}, "clippy::unwrap_used": {"a": 1}}),

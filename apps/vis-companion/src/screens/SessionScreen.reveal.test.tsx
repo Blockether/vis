@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { stepRevisions } from '../dev/story-steps';
+import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
 
 // Regression, session 617d3b77-8522-4866-b4b4-01cc8253bf1a: an image-heavy traced
 // answer stayed hidden behind "Loading session…" while the off-screen history
@@ -25,7 +26,7 @@ describe('returning to a cached session', () => {
             turn_id: 'cached-turn',
             request: 'Already in memory',
             status: 'completed',
-            iterations: [],
+            steps: [], revisions: [],
           },
         ],
       },
@@ -52,7 +53,7 @@ describe('opening a session', () => {
               turn_id: 't1',
               request: 'Rename the machine tag',
               status: 'completed',
-              iterations: [],
+              steps: [], revisions: [],
             },
           ]),
       },
@@ -74,7 +75,8 @@ describe('opening a session', () => {
         turn_id: string;
         request: string;
         status: string;
-        iterations: never[];
+        steps: never[];
+        revisions: never[];
       }>,
     ) => void;
     const transcript = new Promise<Parameters<typeof resolveTranscript>[0]>((resolve) => {
@@ -94,7 +96,7 @@ describe('opening a session', () => {
         turn_id: `t${index + 1}`,
         request: `Turn ${index + 1}`,
         status: 'completed',
-        iterations: [],
+        steps: [], revisions: [],
       })),
     );
 
@@ -110,7 +112,8 @@ describe('opening a session', () => {
       turn_id: string;
       request: string;
       status: string;
-      iterations: never[];
+      steps: never[];
+        revisions: never[];
     };
     const resolvers = new Map<string, (turns: Turn[]) => void>();
     const signals = new Map<string, AbortSignal | undefined>();
@@ -162,7 +165,7 @@ describe('opening a session', () => {
           turn_id: 'second-turn',
           request: 'The current session',
           status: 'completed',
-          iterations: [],
+          steps: [], revisions: [],
         },
       ]);
     });
@@ -174,7 +177,7 @@ describe('opening a session', () => {
           turn_id: 'first-turn',
           request: 'The session already left',
           status: 'completed',
-          iterations: [],
+          steps: [], revisions: [],
         },
       ]);
     });
@@ -211,15 +214,16 @@ function placeEarlierSteps(markTop: number) {
   });
 }
 
-const latest = { id: 'i9', position: 9, assistant_prose: 'Latest progress' };
-const longTurn = {
+const allSteps = Array.from({ length: 9 }, (_, at) => turnStep('t-long', at + 1, {
+  status: 'done', assistant_prose: at === 8 ? 'Latest progress' : at === 0 ? 'Earlier progress' : undefined,
+}));
+const longTurn = turnRow({
   turn_id: 't-long',
   request: 'Make it work end to end',
   status: 'completed',
-  iterations: [latest],
-  iterations_offset: 8,
-  iterations_total: 9,
-};
+  steps: allSteps.slice(-1),
+  revisions: stepRevisions(allSteps),
+});
 
 // Regression, user report: a session opened, and a moment later a long turn in view
 // grew when its earlier steps landed, so the view jumped. The sheet now covers that read.
@@ -231,32 +235,45 @@ describe('opening on a long turn in view', () => {
 
   it('keeps visible live history covered while the attach fills its missing steps', async () => {
     placeEarlierSteps(300);
-    let finish!: (steps: object[]) => void;
-    const turnTrace = vi.fn(() => new Promise<object[]>((resolve) => { finish = resolve; }));
+    const steps = [1, 2, 3].map((position) => turnStep('live', position, {
+      status: position === 3 ? 'running' : 'done', assistant_prose: `Live step ${position}`,
+    }));
+    let finish!: () => void;
+    const readTurnSteps = vi.fn((_sid: string, tid: string, positions: number[]) => new Promise((resolve) => {
+      finish = () => resolve({ turn_id: tid, revisions: stepRevisions(steps),
+        steps: steps.filter((step) => positions.includes(step.position)) });
+    }));
     renderSessionScreen({
       session: sessionFixture({ live: true, status: 'running', current_turn_id: 'live', running_request: 'Continue' }),
-      attachIteration: 3,
-      client: { transcript: async () => [{ ...longTurn, iterations_offset: 0 }], turnTrace },
+      attachSteps: steps,
+      client: { transcript: async () => [turnRow({ ...longTurn, steps: allSteps })], readTurnSteps },
     });
-    await waitFor(() => expect(turnTrace).toHaveBeenCalled());
+    await waitFor(() => expect(readTurnSteps).toHaveBeenCalled());
+    expect(readTurnSteps.mock.calls[0].slice(0, 3)).toEqual(['s1', 'live', [1, 2]]);
     await act(() => new Promise((done) => setTimeout(done, 150)));
     expect(screen.getByLabelText('Loading recent turns')).toBeInTheDocument();
-    await act(async () => finish([{ position: 1, assistant_prose: 'First step' }]));
+    await act(async () => finish());
     await waitFor(() => expect(screen.queryByLabelText('Loading recent turns')).not.toBeInTheDocument());
+    expect(screen.getByText('Live step 1')).toBeInTheDocument();
+    expect(readTurnSteps).toHaveBeenCalledOnce();
   });
 
   it('holds the sheet until the earlier steps land', async () => {
-    let land!: (rows: object[]) => void;
-    const turnTrace = vi.fn(() => new Promise<object[]>((done) => { land = done; }));
+    let land!: () => void;
+    const readTurnSteps = vi.fn((_sid: string, tid: string, positions: number[]) => new Promise((done) => {
+      land = () => done({ turn_id: tid, revisions: longTurn.revisions,
+        steps: allSteps.filter((step) => positions.includes(step.position)) });
+    }));
     placeEarlierSteps(300);
-    renderSessionScreen({ client: { cachedTranscript: () => [longTurn], turnTrace } });
+    renderSessionScreen({ client: { cachedTranscript: () => [longTurn], readTurnSteps } });
 
     expect(screen.getByLabelText('Loading recent turns')).toBeInTheDocument();
-    expect(turnTrace).toHaveBeenCalledOnce();
+    await waitFor(() => expect(readTurnSteps).toHaveBeenCalledOnce());
+    expect(readTurnSteps.mock.calls[0][2]).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     // Longer than the quiet frames that reveal a settled transcript.
     await act(() => new Promise((done) => setTimeout(done, 120)));
     expect(screen.getByLabelText('Loading recent turns')).toBeInTheDocument();
-    await act(async () => land([{ id: 'i1', position: 1, assistant_prose: 'Earlier progress' }, latest]));
+    await act(async () => land());
     await waitFor(() =>
       expect(screen.queryByLabelText('Loading recent turns')).not.toBeInTheDocument(),
     );
@@ -266,7 +283,7 @@ describe('opening on a long turn in view', () => {
   it('paints at once when the long turn starts above the view', () => {
     placeEarlierSteps(-40);
     renderSessionScreen({
-      client: { cachedTranscript: () => [longTurn], turnTrace: () => new Promise(() => {}) },
+      client: { cachedTranscript: () => [longTurn], readTurnSteps: () => new Promise(() => {}) },
     });
 
     expect(screen.getByText('Make it work end to end')).toBeInTheDocument();
@@ -276,7 +293,7 @@ describe('opening on a long turn in view', () => {
   it('reveals the session when the earlier steps never land', async () => {
     placeEarlierSteps(300);
     renderSessionScreen({
-      client: { cachedTranscript: () => [longTurn], turnTrace: () => new Promise(() => {}) },
+      client: { cachedTranscript: () => [longTurn], readTurnSteps: () => new Promise(() => {}) },
     });
 
     expect(screen.getByLabelText('Loading recent turns')).toBeInTheDocument();

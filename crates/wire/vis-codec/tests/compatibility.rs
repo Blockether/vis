@@ -189,7 +189,7 @@ fn sse_frame_limit_matches_contract_and_multibyte_property() {
     assert_eq!(schema["x-vis-sse-frame-max-bytes"], sse::MAX_FRAME_BYTES);
     for text in ["a", "é", "界", "😀", "\n\t\""] {
         for offset in [-1, 0, 1] {
-            let mut event = json!({"schema":1,"seq":42,"ts":1,"type":"block.output","session_id":"s1","turn_id":"t1","form_index":0,"stdout":""});
+            let mut event = json!({"schema":1,"seq":42,"ts":1,"type":"block.updated","session_id":"s1","turn_id":"t1","step_id":"t1:1","stdout":""});
             let base = sse::encode_frame(&event).unwrap().bytes.len();
             let available = (sse::MAX_FRAME_BYTES as isize + offset) as usize - base;
             event["stdout"] = json!(text);
@@ -210,7 +210,7 @@ fn sse_frame_limit_matches_contract_and_multibyte_property() {
             } else {
                 assert_eq!(
                     body,
-                    json!({"schema":1,"seq":42,"ts":1,"type":"event.elided","session_id":"s1","turn_id":"t1","event_type":"block.output","reason":"frame_size"})
+                    json!({"schema":1,"seq":42,"ts":1,"type":"event.elided","session_id":"s1","turn_id":"t1","step_id":"t1:1","event_type":"block.updated","reason":"frame_size"})
                 );
             }
         }

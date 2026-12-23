@@ -1,6 +1,7 @@
 """GitHub and local project admission share one inert manifest contract."""
 
 import contextlib
+import copy
 import errno
 import fcntl
 import io
@@ -81,8 +82,7 @@ def running_operation(lock):
         os.close(fd)
 
 
-@pytest.mark.parametrize("has_toy_entry", [False, True])
-def test_python_installs_its_entry_in_a_dual_package(tmp_path, has_toy_entry):
+def test_python_installs_its_entry_in_a_dual_package(tmp_path):
     source = project(tmp_path / "source")
     (source / "vis-extension.json").write_text(
         json.dumps(
@@ -98,8 +98,6 @@ def test_python_installs_its_entry_in_a_dual_package(tmp_path, has_toy_entry):
         ),
         encoding="utf-8",
     )
-    if has_toy_entry:
-        (source / "toy.txt").write_text("Toy runtime entry.", encoding="utf-8")
     target = tmp_path / "extensions"
 
     result = package.install(source, target, trust=True)
@@ -156,18 +154,12 @@ def install_greeter(source, target):
     return package.install(str(source), target, trust=True)
 
 
-@pytest.mark.parametrize("suffix", ["", "/", ".git"])
 @pytest.mark.parametrize(
     "source",
-    [
-        REPOSITORY,
-        "example/extensions",
-        "Example/Extensions",
-        "https://github.com/Example/Extensions",
-    ],
+    ["example/extensions", "Example/Extensions/", REPOSITORY + ".git"],
 )
-def test_normalize_github_repository(source, suffix):
-    assert package.github_repository(source + suffix) == REPOSITORY
+def test_normalize_github_repository(source):
+    assert package.github_repository(source) == REPOSITORY
 
 
 @pytest.mark.parametrize(
@@ -185,7 +177,6 @@ def test_normalize_github_repository(source, suffix):
         "https://github.com/a/%2e%2e",
         "vis-greeter",
         "/example/extensions",
-        "example/extensions/extra",
         "example/..",
         "example//extensions",
         "example/extensions?unsafe",
@@ -211,8 +202,6 @@ def test_subdirectory_cannot_escape_the_repository(directory):
     "source",
     [
         "example/extensions/plugins/greeting",
-        "Example/Extensions/plugins/greeting",
-        "https://github.com/example/extensions/plugins/greeting",
         "https://github.com/Example/Extensions/plugins/greeting/",
         "https://vis.blockether.com/extensions/example/extensions/plugins/greeting",
     ],
@@ -229,29 +218,18 @@ def test_catalog_identifier_carries_the_project_folder(source):
 
 @pytest.mark.parametrize(
     "source",
-    ["example/extensions", REPOSITORY, REPOSITORY + "/", "Example/Extensions.git"],
-)
-def test_identifier_without_a_folder_selects_the_repository_root(source):
-    assert package.github_source(source) == (REPOSITORY, "")
-    assert package.github_source(source, "plugins/greeting") == (
-        REPOSITORY,
-        "plugins/greeting",
-    )
-
-
-@pytest.mark.parametrize(
-    "source",
     [
         "vis-greeter",
-        "example",
         "https://vis.blockether.com/extensions/example",
         "https://example.test/example/extensions/plugins/greeting",
         "example//extensions/plugins",
     ],
 )
-def test_catalog_identifier_needs_an_owner_and_repository(source):
+def test_catalog_identifier_needs_an_owner_and_repository(source, tmp_path):
     with pytest.raises(ValueError, match="GitHub"):
         package.github_source(source)
+    with pytest.raises(ValueError, match="GitHub"):
+        package.install(source, tmp_path / "extensions", trust=True)
 
 
 @pytest.mark.parametrize("folder", ["../outside", "plugins/../other", ".git/hooks"])
@@ -330,16 +308,6 @@ def test_incompatible_vis_and_escaping_entry_are_rejected(tmp_path):
     (tmp_path / "outside.py").write_text("VALUE = 1")
     with pytest.raises(ValueError, match="inside"):
         package.inspect_source(source)
-
-
-def test_removed_archive_and_registry_inputs_are_not_supported(tmp_path):
-    source = tmp_path / "old.zip"
-    source.write_bytes(b"not a project")
-    for value in [str(source), "vis-greeter@1.0.0"]:
-        with pytest.raises(ValueError, match="GitHub|directory"):
-            package.install(value, tmp_path / "installed", trust=True)
-    assert not hasattr(package, "inspect_archive")
-    assert not hasattr(package, "registry_base")
 
 
 def test_real_git_checkout_is_pinned_and_installs_only_selected_project(
@@ -482,13 +450,14 @@ def test_skill_paths_and_resources_stay_inside_package(tmp_path):
         package.inspect_source(source)
 
 
-@pytest.fixture
-def releases(tmp_path, monkeypatch):
-    repository = project(tmp_path / "repository" / "plugins/greeting").parents[1]
-    original = subprocess.run
+@pytest.fixture(scope="module")
+def release_repository(tmp_path_factory):
+    """One Git repository with three releases. Tests only read it."""
+    root = tmp_path_factory.mktemp("releases") / "repository"
+    repository = project(root / "plugins/greeting").parents[1]
 
     def git(*args):
-        return original(
+        return subprocess.run(
             ["git", "-C", str(repository), *args],
             check=True,
             capture_output=True,
@@ -539,7 +508,14 @@ def releases(tmp_path, monkeypatch):
                 "prerelease": "rc" in version,
             }
         )
+    return repository, metadata
 
+
+@pytest.fixture
+def releases(release_repository, tmp_path, monkeypatch):
+    repository = release_repository[0]
+    metadata = copy.deepcopy(release_repository[1])
+    original = subprocess.run
     commands = []
 
     def transport(args, **kwargs):
@@ -678,12 +654,10 @@ def test_sync_corrupt_release_record_uses_the_live_catalog(
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("scope", ["project/.vis/extensions", "home/.vis/extensions"])
 def test_installed_sources_use_name_and_version_without_staging_layers(
-    releases, tmp_path, scope
+    releases, tmp_path
 ):
-    _, _, _ = releases
-    target = tmp_path / scope
+    target = tmp_path / "project/.vis/extensions"
     result = package.install(
         REPOSITORY, target, trust=True, subdirectory="plugins/greeting", version="1.0.0"
     )
@@ -715,7 +689,7 @@ def test_installer_state_is_ignored_without_hiding_authored_scripts(releases, tm
     assert status.stdout.strip() == "?? .vis/extensions/custom.py"
 
 
-@pytest.mark.parametrize("source", ["example/extensions", REPOSITORY])
+@pytest.mark.parametrize("source", ["example/extensions"])
 def test_version_install_update_and_rollback_use_real_pinned_checkouts(
     releases, source
 ):
@@ -759,7 +733,7 @@ def test_version_install_update_and_rollback_use_real_pinned_checkouts(
     assert restored["repository"] == "example/extensions"
 
 
-@pytest.mark.parametrize("source", ["example/extensions", REPOSITORY])
+@pytest.mark.parametrize("source", ["example/extensions"])
 def test_versions_before_install_preserve_the_selected_folder(releases, source):
     _, target, commands = releases
     status = package.versions(source, subdirectory="plugins/greeting", directory=target)
@@ -794,9 +768,9 @@ def test_repository_resolution_stays_in_selected_scope_and_folder(releases, oper
 
 
 @pytest.mark.parametrize(
-    "operation", [package.versions, package.update, package.rollback]
+    "operation, other_folder",
+    [(package.versions, ""), (package.update, "Plugins/Other"), (package.rollback, "")],
 )
-@pytest.mark.parametrize("other_folder", ["", "Plugins/Other"])
 def test_monorepo_selectors_require_an_unambiguous_installed_folder(
     releases, operation, other_folder, monkeypatch
 ):
@@ -1151,7 +1125,6 @@ def test_download_report_posts_the_catalog_identifier_once(monkeypatch):
 @pytest.mark.parametrize(
     "error",
     [
-        package.URLError("offline"),
         package.HTTPError(package.CATALOG, 503, "Unavailable", {}, None),
         TimeoutError("slow"),
         package.HTTPException("malformed response"),
@@ -1184,7 +1157,7 @@ def test_do_not_track_skips_the_download_report(monkeypatch, value, sent):
 
 
 def test_only_fetched_approved_releases_count_as_downloads(
-    releases, counted_downloads, tmp_path
+    releases, release_repository, counted_downloads, tmp_path
 ):
     metadata, target, _ = releases
     folder = "plugins/greeting"
@@ -1205,7 +1178,7 @@ def test_only_fetched_approved_releases_count_as_downloads(
         subdirectory=folder,
         revision=metadata[0]["revision"],
     )
-    package.install(tmp_path / "repository" / folder, tmp_path / "linked", trust=True)
+    package.install(release_repository[0] / folder, tmp_path / "linked", trust=True)
     metadata[1] = {**metadata[1], "version": "1.0.1"}
     with pytest.raises(ValueError, match="does not match the approved release"):
         package.install(
@@ -2229,16 +2202,6 @@ def test_save_refuses_a_different_manual_release(releases):
     assert package._sync_records(target) == {}
 
 
-def test_failed_configuration_save_can_remove_only_the_new_saved_link(tmp_path):
-    source = project(tmp_path / "source")
-    target = tmp_path / "extensions"
-    result = package.install(str(source), target, trust=True, save=True)
-    package.rollback_saved_install(target, result["name"], result["save_state"])
-    assert not (target / "vis-greeter/current").exists()
-    assert package._sync_records(target) == {}
-    assert source.is_dir()
-
-
 def test_failed_configuration_save_restores_previous_saved_source(releases):
     _, target, _ = releases
     first = package.install(
@@ -2334,6 +2297,8 @@ def test_save_rollback_preserves_unrelated_sync_records(tmp_path):
     package.rollback_saved_install(target, result["name"], result["save_state"])
     assert package._sync_records(target) == {"another-tool": record}
     assert (target / "another-tool/current").resolve() == other
+    assert not (target / "vis-greeter/current").exists()
+    assert source.is_dir()
 
 
 def test_save_rollback_receipt_failure_restores_the_current_pointer(

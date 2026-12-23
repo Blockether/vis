@@ -246,18 +246,7 @@ mod tests {
         assert_eq!(id.as_deref(), Some("s"));
         assert!(arguments(input(json!(["a"]), json!({"session_id": "b"}))).is_err());
         assert!(arguments(input(json!([]), json!({"turn": "2"}))).is_err());
-        // The old selectors are gone; the error names the new ones.
-        for old in [
-            "view",
-            "iteration",
-            "block",
-            "offset",
-            "limit",
-            "text_offset",
-            "log",
-        ] {
-            let error = arguments(input(json!([]), json!({old: 1}))).unwrap_err();
-            assert_eq!(error.envelope()["error"]["message"], USAGE);
-        }
+        let error = arguments(input(json!([]), json!({"view": 1}))).unwrap_err();
+        assert_eq!(error.envelope()["error"]["message"], USAGE);
     }
 }

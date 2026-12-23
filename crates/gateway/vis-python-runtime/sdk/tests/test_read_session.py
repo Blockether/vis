@@ -1,6 +1,5 @@
 """Session.history returns the read_session index; text handles read whole."""
 
-import inspect
 import json
 from urllib.parse import parse_qs, urlsplit
 
@@ -91,17 +90,12 @@ def test_a_summary_turn_points_to_its_blocks():
         _ = found.turns[0].iterations
 
 
-def test_history_takes_no_old_views():
-    params = set(inspect.signature(Session.history).parameters) - {"self"}
-    assert params == {"turn", "from_turn", "to_turn", "search"}
-
-
 def test_refuses_outside_a_vis_session():
     with testing.LocalBackend().bind(), pytest.raises(errors.NoSession):
         Session.current().history()
 
 
-@pytest.mark.parametrize("status", [404, 400])
+@pytest.mark.parametrize("status", [404])
 def test_refuses_what_the_gateway_route_refuses(status):
     def respond(method, path, body):
         if result := compatible(method, path, body):

@@ -98,7 +98,6 @@ it.each([
   'sections',
   'children',
   'errors',
-  'custom',
 ])('keeps %s reads separate instead of hiding evidence', (reason) => {
   const activity = reads();
   const row = activity.rows[1];

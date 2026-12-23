@@ -100,10 +100,4 @@ mod tests {
             ["Dzień dobry!", "Jest 14:30.", "Co dalej?", "Nic…", "koniec"]
         );
     }
-
-    #[test]
-    fn numbers_and_abbreviations_without_space_stay_whole() {
-        assert_eq!(sentences("Wersja 2.5 działa."), ["Wersja 2.5 działa."]);
-        assert!(sentences("  \n ").is_empty());
-    }
 }

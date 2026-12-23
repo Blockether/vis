@@ -1817,6 +1817,29 @@ impl Extensions {
         self.activity.as_ref()?.cancel(run, iteration, index)
     }
 
+    pub(in crate::host) fn for_session(
+        gateway: std::rc::Weak<vis_gateway_core::Gateway>,
+        active: Active,
+        session: String,
+    ) -> Self {
+        Self {
+            session: (!session.is_empty()).then(|| session.clone()),
+            activity: Some(services::activity::Activity::new(
+                gateway,
+                active.clone(),
+                session,
+            )),
+            active,
+            ..Self::default()
+        }
+    }
+
+    pub(in crate::host) async fn native_activity(&self, view: Value) {
+        if let Some(activity) = &self.activity {
+            activity.native(view).await;
+        }
+    }
+
     pub(in crate::host) fn finish_activity(&self, receipt: &mut Option<Value>) {
         if let Some(activity) = &self.activity {
             activity.finish(receipt);
@@ -1902,16 +1925,11 @@ impl Extensions {
             failed.extend(failure);
             let worker_settings =
                 hello_settings(&home, root.as_deref(), realm, &runtime.descriptor().id).await;
-            let mut result = Self {
-                session: (!host.session.is_empty()).then(|| host.session.clone()),
-                active: host.attachments.clone(),
-                activity: Some(services::activity::Activity::new(
-                    host.gateway.clone(),
-                    host.attachments.clone(),
-                    host.session.clone(),
-                )),
-                ..Self::default()
-            };
+            let mut result = Self::for_session(
+                host.gateway.clone(),
+                host.attachments.clone(),
+                host.session.clone(),
+            );
             let mut admitted = Vec::new();
             // The loader owns the tool map. The map is shared only after the last worker.
             let mut tools = BTreeMap::new();

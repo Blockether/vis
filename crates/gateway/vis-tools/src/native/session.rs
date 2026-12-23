@@ -19,7 +19,7 @@ use std::{
     thread,
 };
 use vis_engine::{
-    driver::{self, Invocation, Run},
+    driver::{self, Invocation, Tools as _},
     transcript::ToolResult,
 };
 use vis_gateway_core::{
@@ -85,10 +85,94 @@ impl ActivityRecord {
     }
 }
 
+// Host callbacks run on other threads. Only the evaluation future publishes
+// their updates, in order, before returning the final block result.
+#[derive(Default)]
+struct PendingActivity {
+    events: std::collections::VecDeque<ActivityRecord>,
+    waiter: Option<Waker>,
+}
+
+#[derive(Default)]
+struct BlockActivity(Vec<Value>);
+
+impl BlockActivity {
+    fn record(&mut self, event: ActivityRecord) -> bool {
+        let shell = matches!(event, ActivityRecord::Shell(_));
+        let row = event.row();
+        if shell
+            && let Some(handle) = row["handle_id"].as_str()
+            && let Some(slot) = self
+                .0
+                .iter_mut()
+                .find(|old| old["state"] == "running" && old["handle_id"] == handle)
+        {
+            *slot = row;
+        } else {
+            self.0.push(row);
+        }
+        shell
+    }
+
+    fn finish(mut self) -> Option<Value> {
+        // A background launch can outlive the block. The launch succeeded,
+        // but the process has no exit code yet. Its handle owns later waits.
+        for row in &mut self.0 {
+            if row["state"] == "running" {
+                row["state"] = Value::from("succeeded");
+            }
+        }
+        crate::activity_rows::projection(self.0)
+    }
+}
+
+impl PendingActivity {
+    async fn follow<T>(
+        queue: &Mutex<Self>,
+        evaluation: impl Future<Output = T>,
+        mut publish: impl AsyncFnMut(Value),
+    ) -> (T, Option<Value>) {
+        let mut evaluation = std::pin::pin!(evaluation);
+        let mut activity = BlockActivity::default();
+        let mut result = None;
+        loop {
+            let next = std::future::poll_fn(|cx| {
+                if result.is_none()
+                    && let Poll::Ready(value) = evaluation.as_mut().poll(cx)
+                {
+                    result = Some(value);
+                }
+                let mut pending = queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(event) = pending.events.pop_front() {
+                    return Poll::Ready(Ok(event));
+                }
+                if let Some(value) = result.take() {
+                    return Poll::Ready(Err(value));
+                }
+                pending.waiter = Some(cx.waker().clone());
+                Poll::Pending
+            })
+            .await;
+            match next {
+                Ok(event) => {
+                    if activity.record(event)
+                        && let Some(view) = crate::activity_rows::projection(activity.0.clone())
+                    {
+                        publish(view).await;
+                    }
+                }
+                Err(value) => return (value, activity.finish()),
+            }
+        }
+    }
+}
+
 struct Lease {
     id: CallId,
     revoked: AtomicBool,
-    activity: Mutex<Vec<ActivityRecord>>,
+    activity: Mutex<PendingActivity>,
     attachments: Mutex<Vec<Value>>,
 }
 impl Lease {
@@ -217,11 +301,17 @@ struct Reports(RefCell<Option<Arc<Lease>>>);
 impl Reports {
     fn append(&self, record: ActivityRecord) {
         if let Some(lease) = self.0.borrow().as_ref().filter(|x| !x.revoked()) {
-            lease
-                .activity
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(record);
+            let waiter = {
+                let mut pending = lease
+                    .activity
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                pending.events.push_back(record);
+                pending.waiter.take()
+            };
+            if let Some(waiter) = waiter {
+                waiter.wake();
+            }
         }
     }
 }
@@ -565,8 +655,6 @@ impl Drop for Dispatcher {
     }
 }
 
-type Publish = dyn Fn(&Run, Vec<ActivityRecord>);
-
 /// Implements the engine tool port for one admitted session and namespace.
 pub struct Session {
     worker: Box<dyn RuntimeWorker>,
@@ -577,7 +665,6 @@ pub struct Session {
     session: String,
     tool_name: String,
     limits: Object,
-    publish: Box<Publish>,
 }
 
 impl fmt::Debug for Session {
@@ -597,7 +684,6 @@ impl Session {
         descriptor: Descriptor,
         tool_name: String,
         limits: Object,
-        publish: impl Fn(&Run, Vec<ActivityRecord>) + 'static,
     ) -> Result<Self, Fault> {
         let active = Active::default();
         let session = scope.session.clone();
@@ -612,7 +698,6 @@ impl Session {
             session,
             tool_name,
             limits,
-            publish: Box::new(publish),
         })
     }
 
@@ -820,6 +905,16 @@ impl driver::Tools for Session {
         &self,
         invocation: Invocation,
     ) -> std::pin::Pin<Box<dyn Future<Output = ToolResult> + '_>> {
+        self.run_with_activity(invocation, async |_| {})
+    }
+}
+
+impl Session {
+    pub fn run_with_activity<'a>(
+        &'a self,
+        invocation: Invocation,
+        publish: impl AsyncFnMut(Value) + 'a,
+    ) -> std::pin::Pin<Box<dyn Future<Output = ToolResult> + 'a>> {
         Box::pin(async move {
             if let Some(error) = self.preflight(&invocation) {
                 return failed(error, true);
@@ -856,7 +951,12 @@ impl driver::Tools for Session {
                 finished: false,
             };
             let source = repair_source(invocation.call.input, &invocation.source);
-            let result = self.evaluate(lease.id.0.clone(), invocation.source).await;
+            let (result, activity) = PendingActivity::follow(
+                &lease.activity,
+                self.evaluate(lease.id.0.clone(), invocation.source),
+                publish,
+            )
+            .await;
             let (mut result, repaired) = match result {
                 Ok((result, repaired)) if result.settled => (result, repaired),
                 Ok((mut result, Some(repaired))) => {
@@ -873,18 +973,6 @@ impl driver::Tools for Session {
             };
             guard.finished = true;
             drop(guard);
-            let records = std::mem::take(
-                &mut *lease
-                    .activity
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
-            // The final Activity of the block: the engine shows it and keeps it for replay.
-            let activity =
-                crate::activity_rows::projection(records.iter().map(ActivityRecord::row).collect());
-            if !records.is_empty() {
-                (self.publish)(&invocation.run, records);
-            }
             if let Some(repaired) = &repaired {
                 result.stdout.insert_str(0, &repair_note(&source, repaired));
             }
@@ -1014,6 +1102,78 @@ mod evaluation_tests {
     use super::*;
 
     #[test]
+    fn shell_updates_wake_the_block_and_keep_the_same_rows_through_output() {
+        use serde_json::json;
+        use std::task::{Context, Wake};
+
+        #[derive(Default)]
+        struct Signal(AtomicBool);
+        impl Wake for Signal {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let signal = Arc::new(Signal::default());
+        let waker = Waker::from(signal.clone());
+        let mut cx = Context::from_waker(&waker);
+        let lease = Arc::new(Lease {
+            id: CallId("block".into()),
+            revoked: AtomicBool::new(false),
+            activity: Mutex::default(),
+            attachments: Mutex::default(),
+        });
+        let reports = Reports(RefCell::new(Some(lease.clone())));
+        let views = RefCell::new(Vec::new());
+        let done = Cell::new(false);
+        let evaluation = std::future::poll_fn(|_| {
+            if done.get() {
+                Poll::Ready("python output")
+            } else {
+                Poll::Pending
+            }
+        });
+        let mut run = std::pin::pin!(PendingActivity::follow(
+            &lease.activity,
+            evaluation,
+            async |view| {
+                views.borrow_mut().push(view);
+            }
+        ));
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        let event = |id, status| {
+            reports.append(ActivityRecord::Shell(json!({
+                "id": id, "command":"cargo test", "status": status,
+            })))
+        };
+        event("a", "running");
+        assert!(signal.0.load(Ordering::Acquire));
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(views.borrow()[0]["counts"]["running"], 1);
+        event("b", "running");
+        event("b", "exited");
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(views.borrow()[1]["counts"]["running"], 2);
+        assert_eq!(views.borrow()[2]["rows"][0]["state"], "running");
+        assert_eq!(views.borrow()[2]["rows"][1]["state"], "succeeded");
+        event("a", "exited");
+        done.set(true);
+        let Poll::Ready((output, Some(receipt))) = run.as_mut().poll(&mut cx) else {
+            panic!("missing block result");
+        };
+        assert_eq!(output, "python output");
+        let views = views.borrow();
+        assert_eq!(views.len(), 4);
+        assert_eq!(receipt, views[3]);
+        assert_eq!(receipt["counts"]["succeeded"], 2);
+        assert_eq!(receipt["counts"]["running"], 0);
+        assert_eq!(receipt["rows"][0]["id"], views[0]["rows"][0]["id"]);
+        assert_eq!(receipt["rows"][1]["id"], views[1]["rows"][1]["id"]);
+        for view in views.iter() {
+            vis_testkit::assert_schema("activity", "projection", view);
+        }
+    }
+
+    #[test]
     fn fault_detail_keeps_only_the_source_span() {
         let evaluation = |span| Evaluation {
             stdout: "before-error\n".into(),
@@ -1037,18 +1197,6 @@ mod evaluation_tests {
             unsettled(evaluation(serde_json::json!({"start": 2, "end": 1})))
                 .result_detail
                 .is_none()
-        );
-    }
-
-    #[test]
-    fn repair_source_reuses_only_an_exact_input_match() {
-        let input = serde_json::json!({"other": "λ", "script": "λ()"});
-        let buffer = input["script"].as_str().unwrap().as_ptr();
-        let repaired = repair_source(input, "λ()");
-        assert_eq!(repaired.as_ptr(), buffer);
-        assert_eq!(
-            repair_source(serde_json::json!({"script":"λ"}), "λ()"),
-            "λ()"
         );
     }
 

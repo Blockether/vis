@@ -51,25 +51,143 @@ describe('queued turns tray', () => {
     expect(screen.getAllByRole('button', { name: /Edit queued message/ }).map(row => row.textContent)).toEqual([queued[0].preview, second.preview]);
   });
 
-  it.each(['mouse', 'touch'])('commits a %s drag only on release', pointerType => {
+  // User decision: the whole row drags, so it needs no grip. The arrow keys stay.
+  it('shows no grip and reorders with the arrow keys', () => {
+    const onMove = vi.fn();
+    render(<QueuedTurnsTray client={gateway()} sid="s" queued={[queued[0], second]}
+      running paused={null} onMove={onMove} onEdit={noEdit} onError={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /Reorder/ })).toBeNull();
+    const text = screen.getByRole('button', { name: 'Edit queued message 1' });
+    fireEvent.keyDown(text, { key: 'ArrowUp' });
+    expect(onMove).not.toHaveBeenCalled();
+    fireEvent.keyDown(text, { key: 'ArrowDown' });
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(queued[0], 2);
+  });
+
+  it('keeps the focus on the message that an arrow key moved', () => {
+    const tray = (rows: QueuedTurn[], moving: boolean) => (
+      <QueuedTurnsTray client={gateway()} sid="s" queued={rows} moving={moving}
+        running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />
+    );
+    const { rerender } = render(tray([queued[0], second], false));
+    const text = screen.getByRole('button', { name: 'Edit queued message 1' });
+    text.focus();
+    fireEvent.keyDown(text, { key: 'ArrowDown' });
+    rerender(tray([second, queued[0]], true));
+    // A browser drops the focus of a disabled control. jsdom keeps it.
+    text.blur();
+    rerender(tray([second, queued[0]], false));
+    expect(screen.getByRole('button', { name: 'Edit queued message 2' })).toHaveFocus();
+  });
+
+  it.each(['pointerCancel', 'pointerUp'] as const)('commits a drag only on release: %s', end => {
     const onMove = vi.fn();
     render(<QueuedTurnsTray client={gateway()} sid="s" queued={[queued[0], second]}
       running paused={null} onMove={onMove} onEdit={noEdit} onError={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Queued' }).querySelector('svg')).toHaveClass('lucide-hourglass');
-    screen.getAllByRole('listitem').forEach((row, i) => {
+    const rows = screen.getAllByRole('listitem');
+    rows.forEach((row, i) => {
       vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 36, 320, 36));
     });
-    const grip = screen.getByRole('button', { name: 'Reorder queued message 1' });
-    const pointer = { pointerType, pointerId: 7, button: 0, clientY: 16 };
-    fireEvent.pointerDown(grip, pointer);
-    fireEvent.pointerMove(grip, { ...pointer, clientY: 56 });
-    fireEvent.pointerCancel(grip, pointer);
+    const pointer = { pointerType: 'mouse', pointerId: 7, button: 0, clientY: 16 };
+    fireEvent.pointerDown(rows[0], pointer);
+    fireEvent.pointerMove(rows[0], { ...pointer, clientY: 56 });
     expect(onMove).not.toHaveBeenCalled();
-    fireEvent.pointerDown(grip, pointer);
-    fireEvent.pointerMove(grip, { ...pointer, clientY: 56 });
-    expect(onMove).not.toHaveBeenCalled();
-    fireEvent.pointerUp(grip, { ...pointer, clientY: 56 });
-    expect(onMove).toHaveBeenCalledExactlyOnceWith(queued[0], 2);
+    fireEvent[end](rows[0], { ...pointer, clientY: 56 });
+    expect(onMove).toHaveBeenCalledTimes(end === 'pointerUp' ? 1 : 0);
+  });
+
+  describe('dragging a row by its text', () => {
+    const setup = () => {
+      const onMove = vi.fn();
+      const onEdit = vi.fn(noEdit);
+      render(<QueuedTurnsTray client={gateway()} sid="s" queued={[queued[0], second]}
+        running paused={null} onMove={onMove} onEdit={onEdit} onError={vi.fn()} />);
+      const rows = screen.getAllByRole('listitem');
+      rows.forEach((row, i) => {
+        vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 36, 320, 36));
+      });
+      return { onMove, onEdit, rows, text: screen.getByRole('button', { name: 'Edit queued message 1' }) };
+    };
+    const press = { pointerId: 7, button: 0, clientX: 80, clientY: 16 };
+    afterEach(() => { vi.useRealTimers(); });
+
+    // User report: only the grip could move a message.
+    it('moves the message with a mouse and does not open the editor', () => {
+      const { onMove, onEdit, rows, text } = setup();
+      const pointer = { ...press, pointerType: 'mouse' };
+      fireEvent.pointerDown(text, pointer);
+      fireEvent.pointerMove(text, { ...pointer, clientY: 56 });
+      fireEvent.pointerUp(rows[0], { ...pointer, clientY: 56 });
+      fireEvent.click(text, { detail: 1 });
+      expect(onMove).toHaveBeenCalledExactlyOnceWith(queued[0], 2);
+      expect(onEdit).not.toHaveBeenCalled();
+    });
+
+    // User report: a dragged row left the list, and nothing showed where it would land.
+    it('keeps the rows in place and marks the gap that takes the message', async () => {
+      const { onMove, rows, text } = setup();
+      const pointer = { ...press, pointerType: 'mouse' };
+      const dragTo = async (clientY: number) => {
+        fireEvent.pointerMove(text, { ...pointer, clientY });
+        // The line follows the pointer once per frame.
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      };
+      fireEvent.pointerDown(text, pointer);
+      await dragTo(4000);
+      expect(rows[1]).toHaveAttribute('data-drop', 'after');
+      rows.forEach(row => expect(row.style.translate).toBe(''));
+      // The gaps beside the row keep its place, so they show no line.
+      await dragTo(30);
+      rows.forEach(row => expect(row).not.toHaveAttribute('data-drop'));
+      await dragTo(4000);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      rows.forEach(row => expect(row).not.toHaveAttribute('data-drop'));
+      fireEvent.pointerUp(rows[0], { ...pointer, clientY: 4000 });
+      expect(onMove).not.toHaveBeenCalled();
+    });
+
+    it('keeps a plain click for the editor', () => {
+      const { onMove, onEdit, text } = setup();
+      const pointer = { ...press, pointerType: 'mouse' };
+      fireEvent.pointerDown(text, pointer);
+      fireEvent.pointerUp(text, pointer);
+      fireEvent.click(text, { detail: 1 });
+      expect(onEdit).toHaveBeenCalledOnce();
+      expect(onMove).not.toHaveBeenCalled();
+    });
+
+    it('lifts the message after a held touch and leaves a quick swipe to the scroller', () => {
+      vi.useFakeTimers();
+      const { onMove, rows, text } = setup();
+      const pointer = { ...press, pointerType: 'touch' };
+      fireEvent.pointerDown(text, pointer);
+      fireEvent.pointerMove(text, { ...pointer, clientY: 56 });
+      vi.advanceTimersByTime(1000);
+      expect(rows[0]).not.toHaveAttribute('data-dragging');
+      expect(fireEvent.touchMove(text)).toBe(true);
+      fireEvent.pointerUp(text, { ...pointer, clientY: 56 });
+      expect(onMove).not.toHaveBeenCalled();
+
+      fireEvent.pointerDown(text, pointer);
+      vi.advanceTimersByTime(400);
+      expect(rows[0]).toHaveAttribute('data-dragging');
+      // The page must not scroll under a lifted row.
+      expect(fireEvent.touchMove(text)).toBe(false);
+      fireEvent.pointerMove(text, { ...pointer, clientY: 56 });
+      fireEvent.pointerUp(rows[0], { ...pointer, clientY: 56 });
+      expect(onMove).toHaveBeenCalledExactlyOnceWith(queued[0], 2);
+    });
+
+    it('does not drag from the row actions', () => {
+      const { onMove } = setup();
+      const pointer = { ...press, pointerType: 'mouse' };
+      const action = screen.getByRole('button', { name: 'Delete queued message 1' });
+      fireEvent.pointerDown(action, pointer);
+      fireEvent.pointerMove(action, { ...pointer, clientY: 56 });
+      fireEvent.pointerUp(action, { ...pointer, clientY: 56 });
+      expect(onMove).not.toHaveBeenCalled();
+    });
   });
 
   // User report: a paste opened from the queue was as narrow as its chip, a word per line.
@@ -166,26 +284,13 @@ describe('queued turns tray', () => {
     expect(screen.getByText('Inspect the release manifest')).toBeVisible();
   });
 
-  // The text and actions share one resting ink.
-  it('gives the row actions one rest ink', () => {
-    render(
-      <QueuedTurnsTray
-        client={gateway()}
-        sid="session-1"
-        queued={queued}
-        paused={null}
-        running
-        onMove={() => {}}
-        onEdit={noEdit}
-        onError={() => {}}
-      />,
-    );
-
-    for (const name of ['Remove queued message 1', 'Edit queued message 1']) {
-      const action = screen.getByRole('button', { name });
-      expect(action).toHaveClass('text-white');
-      expect(action).not.toHaveClass('text-dialog-hint');
-    }
+  // User report: the X read as close, not delete.
+  it('shows a bin on the delete action', () => {
+    render(<QueuedTurnsTray client={gateway()} sid="s" queued={queued}
+      running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
+    const action = screen.getByRole('button', { name: 'Delete queued message 1' });
+    expect(action).toHaveAttribute('title', 'Delete queued message');
+    expect(action.querySelector('svg')).toHaveClass('lucide-trash-2');
   });
 
   it('renders nothing for a paused queue without messages', () => {
@@ -219,7 +324,7 @@ describe('queued turns tray', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue queue' }));
     expect(client.resumeQueue).toHaveBeenCalledWith('session-1');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove queued message 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete queued message 1' }));
     expect(client.deleteQueuedTurn).toHaveBeenCalledWith('session-1', 'turn-2');
     expect(screen.getByText('Inspect the release manifest')).toBeVisible();
     await waitFor(() => expect(onError).toHaveBeenCalledWith('queue changed first'));
@@ -242,22 +347,31 @@ describe('steer now', () => {
       />,
     );
 
-    const send = screen.getByRole('button', { name: 'Steer now, queued message 2' });
+    const send = screen.getByRole('button', { name: 'Steer, queued message 2' });
     // The label names the press, so the button is no aria-pressed toggle.
     expect(send).not.toHaveAttribute('aria-pressed');
-    expect(send).toHaveTextContent('Steer now');
-    expect(send).toHaveClass('bg-accent', 'type-control-caption');
-    expect(screen.getByRole('button', { name: 'Reorder queued message 2' })).toBeEnabled();
+    expect(send).toHaveTextContent(/^Steer$/);
+    // User decision: quiet words, so the messages read first.
+    expect(send).toHaveClass('text-accent-ink');
+    expect(send.className).not.toMatch(/(^| )(bg-|border)/);
+    expect(send.querySelector('svg')).toHaveClass('lucide-corner-down-right');
     fireEvent.click(send);
     expect(client.markQueuedTurn).toHaveBeenCalledTimes(1);
     expect(client.markQueuedTurn).toHaveBeenCalledWith('session-1', 'turn-3', 'next_iteration');
     // Busy, not rewritten: the gateway's `turn.queued.updated` paints the mark.
     expect(screen.getByText('Summarize the failed checks')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Steer now, queued message 1' })).toBeEnabled();
-    expect(screen.queryByText('next iter')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Steer, queued message 1' })).toBeEnabled();
+    expect(screen.queryByText('Next step')).not.toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Steer now, queued message 2' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Steer, queued message 2' })).toBeEnabled(),
     );
+  });
+
+  // User report: the messages were smaller than the Team and Queued labels.
+  it('sets the message at the size of the footer labels', () => {
+    render(<QueuedTurnsTray client={gateway()} sid="s" queued={queued}
+      running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Edit queued message 1' }).parentElement).toHaveClass('type-trace-copy');
   });
 
   it('shows a marked row and unmarks it on the second press', () => {
@@ -275,7 +389,8 @@ describe('steer now', () => {
       />,
     );
 
-    expect(screen.getByText('next iter')).toBeVisible();
+    expect(screen.getByText('Next step')).toHaveClass('text-ok-ink');
+    expect(screen.getByText('Next step').querySelector('svg')).toHaveClass('lucide-check');
     // The number takes the message's size and line height, so both share one baseline.
     // User report: a marked row still said Send it now. Its button now names the undo.
     const unsend = screen.getByRole('button', { name: 'Undo steering, queued message 2' });
@@ -299,8 +414,8 @@ describe('steer now', () => {
       />,
     );
 
-    const all = screen.getByRole('button', { name: 'Steer all now' });
-    expect(all).toHaveTextContent(/^Steer all now$/);
+    const all = screen.getByRole('button', { name: 'Steer all' });
+    expect(all).toHaveTextContent(/^Steer all$/);
     fireEvent.click(all);
     expect(client.sendQueueNow).toHaveBeenCalledWith('session-1');
     await waitFor(() => expect(onError).toHaveBeenCalledWith('gateway away'));
@@ -320,7 +435,7 @@ describe('steer now', () => {
         onError={onError}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Steer all now' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Steer all' })).toBeDisabled();
   });
 
   it('offers no controls without a running turn and none on command rows', () => {
@@ -338,7 +453,8 @@ describe('steer now', () => {
       />,
     );
 
-    expect(screen.queryByRole('button', { name: /now$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Steer/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('separator')).toBeNull();
 
     rerender(
       <QueuedTurnsTray
@@ -356,7 +472,7 @@ describe('steer now', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: /^Send/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Remove queued message/ })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /Delete queued message/ })).toHaveLength(2);
 
     rerender(
       <QueuedTurnsTray
@@ -371,17 +487,17 @@ describe('steer now', () => {
       />,
     );
     expect(
-      screen.queryByRole('button', { name: 'Steer now, queued message 1' }),
+      screen.queryByRole('button', { name: 'Steer, queued message 1' }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Steer now, queued message 2' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Steer, queued message 2' })).toBeEnabled();
     // One markable row: its own button is enough, the header offers no Send all.
     expect(
-      screen.queryByRole('button', { name: 'Steer all now' }),
+      screen.queryByRole('button', { name: 'Steer all' }),
     ).not.toBeInTheDocument();
   });
 
-  // Regression, user report: one queued message showed "Steer all now" next to its own
-  // "Send it now". The header button starts at two markable rows.
+  // Regression, user report: one queued message showed "Steer all" next to its own
+  // row button. The header button starts at two markable rows.
   it('offers no header button for a single queued message', () => {
     render(
       <QueuedTurnsTray
@@ -396,9 +512,9 @@ describe('steer now', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: 'Steer now, queued message 1' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Steer, queued message 1' })).toBeEnabled();
     expect(
-      screen.queryByRole('button', { name: 'Steer all now' }),
+      screen.queryByRole('button', { name: 'Steer all' }),
     ).not.toBeInTheDocument();
   });
 });

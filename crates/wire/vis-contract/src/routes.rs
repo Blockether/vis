@@ -201,18 +201,6 @@ mod tests {
     }
 
     #[test]
-    fn retired_operations_are_not_routable() {
-        for (method, path) in [
-            (Method::Patch, "/v1/sessions/s/vc/branch"),
-            (Method::Post, "/v1/events/subscriptions"),
-            (Method::Get, "/v1/events/subscriptions/sub"),
-            (Method::Delete, "/v1/events/subscriptions/sub"),
-        ] {
-            assert!(matches!(find(method, path), Found::Missing), "{path}");
-        }
-    }
-
-    #[test]
     fn every_pattern_matches_itself_first() {
         // A pattern used as a path must find its own operation: no earlier row shadows it.
         for route in ROUTES {

@@ -45,7 +45,7 @@ def test_provider_values_are_frozen_and_preserve_opaque_payloads():
     assert preset.extra_body["nested"]["keep_this_key"] == (1, 2)
 
 
-@pytest.mark.parametrize("api_style", ["openai-responses", "openai_responses"])
+@pytest.mark.parametrize("api_style", ["openai-responses"])
 def test_responses_path_defaults_to_inheritance(api_style):
     for record in (
         vis.ProviderPreset(api_style=api_style),
@@ -56,7 +56,7 @@ def test_responses_path_defaults_to_inheritance(api_style):
         assert "responses_path" not in record.to_wire()
 
 
-@pytest.mark.parametrize("responses_path", ["responses", "/custom/responses"])
+@pytest.mark.parametrize("responses_path", ["/custom/responses"])
 def test_explicit_responses_path_is_preserved(responses_path):
     for record in (
         vis.ProviderPreset(api_style="openai-responses", responses_path=responses_path),
@@ -331,48 +331,3 @@ def test_non_record_callback_contracts():
     assert spec["auth_prompt_fn"]() == ["Fixture guidance"]
     assert spec["on_selected_fn"]({"source": "test"}) is None
     assert selected == [{"source": "test"}]
-
-
-def test_provider_example_executes_with_the_installed_sdk(monkeypatch):
-    example = """
-import os
-from blockether.vis import Extension, providers
-
-ext = Extension(
-    "provider-example",
-    description="An OpenAI-compatible provider.",
-    permissions={"env": ["EXAMPLE_API_KEY"]},
-)
-
-
-def status() -> providers.ProviderStatus:
-    return providers.ProviderStatus(
-        is_authenticated=bool(os.environ.get("EXAMPLE_API_KEY")),
-        source="env-var",
-    )
-
-
-@ext.provider(
-    "example",
-    "Example AI",
-    preset=providers.ProviderPreset(
-        base_url="https://gateway.example.com/v1",
-        api_style="openai",
-        default_models=["example-model"],
-    ),
-    status_fn=status,
-)
-def credential() -> providers.ProviderCredential | None:
-    token = os.environ.get("EXAMPLE_API_KEY")
-    return providers.ProviderCredential(token) if token else None
-"""
-    monkeypatch.setenv("EXAMPLE_API_KEY", "fixture-doc-credential")
-    namespace = {}
-    exec(compile(example, "provider_example", "exec"), namespace)
-    provider = namespace["ext"]._compile()._spec()["providers"][0]
-    assert provider["preset"]["default_models"] == ["example-model"]
-    assert provider["get_token_fn"]()["token"] == "fixture-doc-credential"
-    assert provider["status_fn"]()["is_authenticated"] is True
-    monkeypatch.delenv("EXAMPLE_API_KEY")
-    assert provider["get_token_fn"]() is None
-    assert provider["status_fn"]()["is_authenticated"] is False

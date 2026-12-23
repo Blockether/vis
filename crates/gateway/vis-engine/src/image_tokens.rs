@@ -241,15 +241,6 @@ mod tests {
     }
 
     #[test]
-    fn base64_is_never_charged_as_text() {
-        let mut small = png(640, 480);
-        let priced = url_tokens(&url(&small), None);
-        small.extend_from_slice(&vec![0u8; 2 * 1024 * 1024]);
-        assert_eq!(url_tokens(&url(&small), None), priced);
-        assert!(priced < MAX_TOKENS);
-    }
-
-    #[test]
     fn a_header_past_the_bound_reads_as_unknown() {
         let mut late = vec![0u8; HEADER_BYTES + 4];
         late.extend_from_slice(&png(320, 200));

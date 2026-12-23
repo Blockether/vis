@@ -256,6 +256,58 @@ fn stopped() -> bool {
 
 const TICK: Duration = Duration::from_millis(250);
 
+/// The answer text of a plain run, as its steps grow.
+#[derive(Default)]
+struct Prose {
+    step: String,
+    held: String,
+    /// Text went to stdout, so the final answer is not printed again.
+    is_shown: bool,
+}
+
+impl Prose {
+    /// The text that a step event adds to stdout.
+    fn next(&mut self, kind: &str, event: &Value) -> Option<String> {
+        if kind == "step.updated" {
+            let step = at(event, "step");
+            // A provider retry clears the text of the open step. A closed step adds none.
+            if at(step, "status") == "running"
+                && at(step, "id") == self.step.as_str()
+                && at(step, "assistant_prose").is_null()
+            {
+                self.step.clear();
+            }
+            return None;
+        }
+        if kind != "step.text" || at(event, "field") != "assistant_prose" {
+            return None;
+        }
+        let (step, text) = (at(event, "step_id").as_str()?, at(event, "text").as_str()?);
+        let mut added = String::new();
+        if self.step != step {
+            self.step = step.to_owned();
+            self.held.clear();
+            if self.is_shown {
+                added.push_str("\n\n");
+            }
+        }
+        let offset = usize::try_from(at(event, "offset").as_u64()?).ok()?;
+        let units: Vec<u16> = self.held.encode_utf16().take(offset).collect();
+        let now = String::from_utf16_lossy(&units) + text;
+        // Printed text cannot change: print only what follows it.
+        let common = self
+            .held
+            .char_indices()
+            .zip(now.chars())
+            .find(|((_, old), new)| old != new)
+            .map_or(self.held.len().min(now.len()), |((index, _), _)| index);
+        added.push_str(now.get(common..)?);
+        self.held = now;
+        self.is_shown |= !added.is_empty();
+        Some(added).filter(|text| !text.is_empty())
+    }
+}
+
 /// Read the event stream of the turn until its final event. `Ok(None)` when
 /// the stream ends, fails or stays quiet first: the caller then reads the
 /// turn record until it is final.
@@ -263,8 +315,7 @@ fn stream(
     endpoint: &Endpoint,
     events: &str,
     tid: &str,
-    plain: bool,
-    streamed: &mut bool,
+    prose: &mut Option<Prose>,
 ) -> io::Result<Option<Value>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -312,7 +363,7 @@ fn stream(
                 let Ok(items) = parser.push(&bytes) else {
                     return Ok(None);
                 };
-                if let Some(end) = turn_events(items, tid, plain, streamed)? {
+                if let Some(end) = turn_events(items, tid, prose)? {
                     return Ok(Some(end));
                 }
             }
@@ -327,8 +378,7 @@ fn stream(
 fn turn_events(
     items: Vec<Item>,
     tid: &str,
-    plain: bool,
-    streamed: &mut bool,
+    prose: &mut Option<Prose>,
 ) -> io::Result<Option<Value>> {
     for item in items {
         let Item::Event(frame) = item else {
@@ -339,16 +389,16 @@ fn turn_events(
             continue;
         }
         match frame.event.as_str() {
-            "turn.completed" | "turn.failed" | "turn.cancelled" => return Ok(Some(value)),
-            "content.block.delta" if plain && at(&value, "field") == "markdown" => {
-                if let Some(text) = at(&value, "text").as_str() {
+            "turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted" => {
+                return Ok(Some(value));
+            }
+            kind => {
+                if let Some(text) = prose.as_mut().and_then(|prose| prose.next(kind, &value)) {
                     let mut out = io::stdout().lock();
                     out.write_all(text.as_bytes())?;
                     out.flush()?;
-                    *streamed = true;
                 }
             }
-            _ => {}
         }
     }
     Ok(None)
@@ -397,14 +447,13 @@ fn turn(
         .ok_or_else(|| argument("The gateway did not return a turn ID."))?;
     let events = format!("/v1/events?sids={sid}:{cursor}&app_patches=elided&app_opens=summary");
     let record = format!("{route}/turns/{tid}");
-    let mut streamed = false;
-    let result =
-        stream(endpoint, &events, tid, plain, &mut streamed).and_then(|terminal| match terminal {
-            Some(terminal) if plain => Ok(terminal),
-            _ => settle(endpoint, &record),
-        });
+    let mut prose = plain.then(Prose::default);
+    let result = stream(endpoint, &events, tid, &mut prose).and_then(|terminal| match terminal {
+        Some(terminal) if plain => Ok(terminal),
+        _ => settle(endpoint, &record),
+    });
     match result {
-        Ok(value) => Ok((value, streamed)),
+        Ok(value) => Ok((value, prose.is_some_and(|prose| prose.is_shown))),
         Err(error) if error.kind() == io::ErrorKind::Interrupted => {
             let _ = endpoint.request(Method::POST, &format!("{record}/cancel"), None);
             Err(argument("Stopped. The turn is cancelled."))
@@ -750,6 +799,32 @@ fn code_output(value: &Value, code: u8) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_output_streams_the_answer_text_of_each_step_once() {
+        let mut prose = Prose::default();
+        let text = |step: &str, field: &str, offset: usize, text: &str| json!({"step_id":step,"field":field,"offset":offset,"text":text});
+        let mut out = String::new();
+        for (kind, event) in [
+            ("step.text", text("t:1", "thinking", 0, "Hidden.")),
+            ("step.text", text("t:1", "assistant_prose", 0, "I 🙂")),
+            ("step.text", text("t:1", "assistant_prose", 4, " read. ")),
+            // The settled text has no blank end.
+            ("step.text", text("t:1", "assistant_prose", 9, ".")),
+            ("step.updated", json!({"step":{"id":"t:1","status":"done"}})),
+            ("step.text", text("t:2", "assistant_prose", 0, "Lost")),
+            // The provider sends the request again.
+            (
+                "step.updated",
+                json!({"step":{"id":"t:2","status":"running"}}),
+            ),
+            ("step.text", text("t:2", "assistant_prose", 0, "Done.")),
+        ] {
+            out.extend(prose.next(kind, &event));
+        }
+        assert_eq!(out, "I 🙂 read. \n\nLost\n\nDone.");
+        assert!(prose.is_shown);
+    }
 
     #[test]
     fn code_output_uses_answer_blocks_and_keeps_prose_off_stdout() {

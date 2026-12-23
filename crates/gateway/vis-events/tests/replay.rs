@@ -160,8 +160,8 @@ fn a_cursor_below_the_floor_reports_a_gap_at_head_even_during_a_turn() {
     );
     publish(
         &hub,
-        Kind::IterationCompleted,
-        json!({"turn_id":"t", "iteration":1}),
+        Kind::StepText,
+        json!({"turn_id":"t", "step_id":"t:1"}),
         true,
     );
     assert_eq!(hub.floor(A), Some(2));
@@ -193,8 +193,8 @@ fn raw_replay_keeps_completed_turn_frames_and_live_delivery_is_not_filtered() {
     let mut sub = hub.subscribe_raw((A.into(), 1), 100, None);
     publish(
         &hub,
-        Kind::IterationCompleted,
-        json!({"turn_id":"t", "iteration":1}),
+        Kind::StepText,
+        json!({"turn_id":"t", "step_id":"t:1"}),
         true,
     );
     publish(
@@ -204,13 +204,13 @@ fn raw_replay_keeps_completed_turn_frames_and_live_delivery_is_not_filtered() {
         true,
     );
     assert_eq!(item(&mut sub)["type"], "subscription.ready");
-    assert_eq!(item(&mut sub)["type"], "iteration.completed");
+    assert_eq!(item(&mut sub)["type"], "step.text");
     assert_eq!(item(&mut sub)["type"], "turn.completed");
     assert_eq!(seq(&hub.raw_since(A, 0, 100).unwrap().events), [1, 2, 3]);
 }
 
 #[test]
-fn ring_keeps_only_the_latest_transient_progress_and_activity_per_form() {
+fn ring_keeps_only_the_latest_progress_and_running_block() {
     let hub = Hub::default();
     publish(
         &hub,
@@ -230,11 +230,10 @@ fn ring_keeps_only_the_latest_transient_progress_and_activity_per_form() {
         json!({"turn_id":"t","progress":"last"}),
         false,
     );
-    let receipt =
-        |form_index| json!({"turn_id":"t", "iteration":1, "form_index":form_index, "activity":{}});
-    publish(&hub, Kind::BlockActivity, receipt(0), false);
-    let second = publish(&hub, Kind::BlockActivity, receipt(1), false);
-    let replace = publish(&hub, Kind::BlockActivity, receipt(0), false);
+    let receipt = |index| json!({"turn_id":"t", "block":{"id":format!("t:1:{index}"),"status":"running","activity":{}}});
+    publish(&hub, Kind::BlockUpdated, receipt(0), false);
+    let second = publish(&hub, Kind::BlockUpdated, receipt(1), false);
+    let replace = publish(&hub, Kind::BlockUpdated, receipt(0), false);
     let queued = publish(
         &hub,
         Kind::TurnQueued,
@@ -276,39 +275,6 @@ fn paging_is_bounded_and_a_retired_descriptor_causes_one_gap() {
     assert_eq!(gap["event_type"], "replay");
     assert_eq!(item(&mut sub)["seq"], 3);
     assert!(next(&mut sub).is_pending());
-}
-
-#[test]
-fn raw_ring_evicts_the_oldest_rows_even_during_an_open_step() {
-    let hub = Hub::new(Limits {
-        ring_count: 3,
-        ..Limits::default()
-    });
-    publish(&hub, Kind::TurnStarted, json!({"turn_id":"t"}), true);
-    publish(
-        &hub,
-        Kind::IterationCompleted,
-        json!({"turn_id":"t","iteration":1}),
-        true,
-    );
-    let newest = publish(
-        &hub,
-        Kind::IterationCompleted,
-        json!({"turn_id":"t","iteration":2}),
-        true,
-    );
-    publish(&hub, Kind::SessionTitleUpdated, json!({"title":"a"}), true);
-    publish(&hub, Kind::SessionTitleUpdated, json!({"title":"b"}), true);
-    publish(&hub, Kind::SessionTitleUpdated, json!({"title":"c"}), true);
-    let floor = hub.floor(A).unwrap();
-    assert_eq!(floor, newest);
-    assert_eq!(
-        seq(&hub.raw_since(A, floor as i64, 100).unwrap().events),
-        [4, 5, 6]
-    );
-    let mut sub = hub.subscribe_raw((A.into(), (newest - 1) as i64), 100, None);
-    assert_eq!(item(&mut sub)["current_turn_id"], "t");
-    assert_eq!(item(&mut sub)["seq"], hub.head(A).unwrap());
 }
 
 #[test]

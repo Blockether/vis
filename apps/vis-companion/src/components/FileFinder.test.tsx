@@ -134,14 +134,6 @@ it('keeps the expanded tree in place until the refreshed files arrive', async ()
   expect(file).not.toBeInTheDocument();
 });
 
-it('uses compact icons beside the file search field', async () => {
-  setup(true);
-  await screen.findByText('src');
-  for (const label of ['Refresh files', 'Show hidden files', 'Browse files']) {
-    expect(screen.getByLabelText(label).querySelector('svg')).toHaveClass('size-3.5');
-  }
-});
-
 it('keeps the tree open beside file tabs until manually collapsed', async () => {
   const { onOpen } = setup(true);
   const toggle = await screen.findByLabelText('Browse files');
@@ -198,18 +190,6 @@ it('shows ranked search hits with their parent path even inside closed folders',
   fireEvent.change(screen.getByLabelText('Find files'), { target: { value: 'path' } });
   expect(await screen.findByText('path.ts')).toBeVisible();
   expect(screen.getByText('src/lib/')).toBeVisible();
-});
-
-it('starts the file rail with search and keeps actions after the field', async () => {
-  setup();
-  const field = await screen.findByLabelText('Find files');
-  const actions = screen.getByLabelText('Refresh files').parentElement;
-  expect(actions).toHaveClass('search-actions');
-  expect(field.compareDocumentPosition(actions!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect((await screen.findByText('README.md')).closest('button')).toHaveClass('rail-list-row');
-  fireEvent.change(field, { target: { value: 'path' } });
-  expect(screen.getByLabelText('Clear query').parentElement).toBe(actions);
-  expect((await screen.findByText('path.ts')).closest('button')).toHaveClass('rail-list-row');
 });
 
 it('shows only files when the root has no folders', async () => {

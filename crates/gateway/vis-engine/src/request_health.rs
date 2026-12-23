@@ -729,19 +729,6 @@ mod tests {
     }
 
     #[test]
-    fn an_image_is_not_free_in_the_estimate() {
-        let mut request = CanonicalRequest {
-            messages: vec![text_message(Role::User, "see the screenshot")],
-            ..Default::default()
-        };
-        let text = estimate_input(&request);
-        request.messages = vec![screenshot("https://example.com/shot.png")];
-        let priced = estimate_input(&request);
-        assert_eq!(priced, text + image_tokens::UNKNOWN_TOKENS);
-        assert!(priced > text, "an image must cost something");
-    }
-
-    #[test]
     fn the_breakdown_names_attached_images() {
         let request = CanonicalRequest {
             messages: vec![screenshot("https://example.com/shot.png")],

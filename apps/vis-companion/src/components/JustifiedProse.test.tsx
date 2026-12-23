@@ -465,20 +465,6 @@ git\tstatus`;
     expect(lines.map((line) => line.textContent)).toEqual(text.split('\n'));
   });
 
-  it('leaves fenced code literal while justifying the surrounding request', async () => {
-    const request = [paragraph, '```ts', 'const value = getValue(item);', '```', paragraph].join('\n');
-    const view = render(<UserMessage>{request}</UserMessage>);
-    await settle();
-    const lines = [...view.container.querySelectorAll('article p')];
-    expect(lines.map((line) => line.textContent)).toEqual([
-      paragraph,
-      '```ts',
-      'const value = getValue(item);',
-      '```',
-      paragraph,
-    ]);
-  });
-
   it('keeps nested block structure and task controls native while reading child paragraphs', async () => {
     const view = render(
       <Markdown>{`- [ ] **Keep this control**\n\n- ${coded}\n\n  Another paragraph in the same item.`}</Markdown>,

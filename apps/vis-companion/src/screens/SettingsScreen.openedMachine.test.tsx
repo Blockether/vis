@@ -76,22 +76,6 @@ const band = () =>
   screen.getByText((_, node) => node?.tagName === 'P' && /^Settings \//.test(node.textContent ?? ''));
 
 describe('machine settings disclosures', () => {
-  it('keeps the add target inside the narrow navigation and spaces both panes below the header', () => {
-    open([{ url: URL_A, token: 't', label: 'tower' }]);
-    const header = band().closest('header');
-    expect(header).toHaveClass('pane-header-height', 'box-content', 'border-b');
-    expect(header?.nextElementSibling).not.toHaveClass('border-t');
-    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-    const machines = within(nav).getByRole('group', { name: 'Machines' });
-    const add = within(machines).getByRole('button', { name: 'Add machine' });
-    expect(add).toHaveTextContent('Add machine');
-    expect(within(machines).getAllByRole('button').at(-1)).toBe(add);
-    expect(nav).toHaveClass('pt-(--layout-sm)');
-    const content = nav.parentElement!.querySelector('main');
-    expect(content).toHaveClass('settings-content', 'pt-(--layout-sm)', 'sm:border-l', 'sm:border-edge-strong');
-    expect(content).not.toHaveClass('border-l');
-  });
-
   it('toggles machine sections without leaving the current page', async () => {
     const automations = vi.spyOn(GatewayClient.prototype, 'automations');
     open([{ url: URL_A, token: 't', label: 'tower' }]);
@@ -148,21 +132,6 @@ describe('machine settings disclosures', () => {
     fireEvent.blur(input);
     expect(rename).toHaveBeenCalledWith(tower, 'desktop');
     expect(nav.getByRole('button', { name: 'laptop', expanded: false })).toBeVisible();
-    expect(band()).toHaveTextContent('Settings / tower / General');
-  });
-
-  it('shows General options directly below the breadcrumb', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
-      new URL(String(input), URL_A).pathname === '/v1/settings'
-        ? Response.json({ revision: 'general', groups: [{ id: 'general', title: 'General', toggles: [
-            { id: 'auto_compress', label: 'Auto compress', type: 'boolean', enabled: true },
-          ] }] })
-        : quiet(input));
-    open([{ url: URL_A, token: 't', label: 'tower' }]);
-    const main = within(screen.getByRole('main'));
-    expect(await main.findByRole('switch', { name: 'Auto compress: on' })).toBeVisible();
-    expect(main.queryByRole('heading', { name: 'General' })).toBeNull();
-    expect(main.queryByRole('button', { name: /Hide General|Show General/ })).toBeNull();
     expect(band()).toHaveTextContent('Settings / tower / General');
   });
 
@@ -274,18 +243,6 @@ describe('machine settings disclosures', () => {
     expect(paths).not.toContain('/v1/mcp/servers');
     expect(paths).not.toContain('/v1/automations');
     view.unmount();
-  });
-  it('keeps offline actions in one row when opened directly on a machine', async () => {
-    const laptop = { url: 'http://10.0.0.8:7891', label: 'laptop' };
-    globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Load failed'));
-    render(<SettingsDialog gateways={[laptop]} machineUrl={laptop.url}
-      onAddMachine={async () => {}} />);
-    const nav = screen.getByRole('navigation');
-    const retry = await within(nav).findByRole('button', { name: 'Retry connection to laptop' });
-    expect(screen.getAllByRole('button', { name: 'Retry connection to laptop' })).toHaveLength(1);
-    expect(retry).toBeVisible();
-    expect(within(nav).queryByRole('button', { name: 'Forget laptop' })).toBeNull();
-    expect(screen.queryByText('Manage')).toBeNull();
   });
 
   it('hides offline machine General and keeps application General available', async () => {

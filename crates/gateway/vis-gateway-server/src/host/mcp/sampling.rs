@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use std::{future::poll_fn, rc::Rc, sync::Arc};
 use vis_engine::driver::{CallRequest, Provider, ProviderFrame, Run};
-use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Role, Route};
+use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Message, Role, Route};
 
 /// How much of one message the person sees.
 const SHOWN_CHARS: usize = 2000;
@@ -147,8 +147,7 @@ impl Model {
             match poll_fn(|cx| stream.as_mut().poll_frame(cx)).await? {
                 ProviderFrame::Reply(reply) => break reply,
                 ProviderFrame::Failure(_) | ProviderFrame::Classified(_) => return None,
-                ProviderFrame::Event(_) | ProviderFrame::Cache(_) | ProviderFrame::Retry { .. } => {
-                }
+                ProviderFrame::Event(_) | ProviderFrame::Cache(_) | ProviderFrame::Retry(_) => {}
             }
         };
         let text: String = reply
@@ -162,13 +161,18 @@ impl Model {
                 }
             })
             .collect();
+        let stop = if reply.finish == Some(FinishReason::MaxTokens) {
+            "maxTokens"
+        } else {
+            "endTurn"
+        };
         let model = reply
             .route
             .or_else(|| self.route.clone())
             .map_or_else(|| "vis".to_owned(), |route| route.model);
         Some(json!({"role":"assistant",
             "content":{"type":"text","text":text},
-            "model":model,"stopReason":"endTurn"}))
+            "model":model,"stopReason":stop}))
     }
 }
 
@@ -198,7 +202,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Fake(RefCell<Vec<CallRequest>>);
+    struct Fake(RefCell<Vec<CallRequest>>, Option<FinishReason>);
     impl Provider for Fake {
         fn request(
             &self,
@@ -215,6 +219,7 @@ mod tests {
                     }
                     .into(),
                 ],
+                finish: self.1.clone(),
                 ..FinalResponse::default()
             };
             Box::pin(async move {
@@ -243,7 +248,7 @@ mod tests {
             "Assistant: Yes?\n[image content left out]"
         );
         let provider = Rc::new(Fake::default());
-        let model = Model {
+        let model = |provider: &Rc<Fake>| Model {
             provider: provider.clone(),
             route: Some(Route {
                 provider: "local".into(),
@@ -255,11 +260,14 @@ mod tests {
                 run_id: "r".into(),
             },
         };
-        let answer = vis_gateway_core::testing::ready(model.answer(&request)).unwrap();
+        let answer = vis_gateway_core::testing::ready(model(&provider).answer(&request)).unwrap();
         assert_eq!(
             answer,
             json!({"role":"assistant","content":{"type":"text","text":"Hello"},"model":"small","stopReason":"endTurn"})
         );
+        let cut = Rc::new(Fake(RefCell::default(), Some(FinishReason::MaxTokens)));
+        let answer = vis_gateway_core::testing::ready(model(&cut).answer(&request)).unwrap();
+        assert_eq!(answer["stopReason"], "maxTokens");
         let sent = provider.0.borrow();
         let messages = &sent[0].request.messages;
         assert_eq!(messages[0].role, Role::System);

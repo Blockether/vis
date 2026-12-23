@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 
 import type { Subagent } from '../lib/types';
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture, turnRow } from './session-screen-harness';
 
 const NOW = Date.now();
 
@@ -16,14 +16,13 @@ function child(session: string, change: Partial<Subagent> = {}): Subagent {
 }
 
 function turn(agents: Subagent[]) {
-  return {
+  return turnRow({
     turn_id: 'turn-with-team',
     request: 'review the contract',
-    status: 'completed',
     created_at: NOW - 60_000,
-    iterations: [{ position: 0, answer: 'Both reviews pass.' }],
+    content: [{ id: 'answer', type: 'prose', markdown: 'Both reviews pass.' }],
     agents,
-  };
+  });
 }
 
 // User report 2026-11-05: on open, the team block of a turn came after the rest of the

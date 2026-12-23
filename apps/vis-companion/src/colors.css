@@ -168,6 +168,8 @@
   --color-result: var(--result-bg);
   --color-result-path: var(--result-path-bg);
   --color-result-path-foreground: var(--result-path-fg);
+  /* The line between two rows that shows where a dragged row lands. */
+  --color-drop-line: var(--code-syntax-number);
   --color-link: var(--link-fg);
   --color-link-hover: var(--link-hover-fg);
   --color-footer: var(--footer-fg);

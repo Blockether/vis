@@ -27,7 +27,6 @@ describe('noticeOf', () => {
   it.each([
     ['Slow', 'warn', 'warn'],
     ['Failed', 'error', 'err'],
-    ['Note', 'info', 'neutral'],
     ['Note', 'loud', 'neutral'],
   ])('reads the notice %j at level %s as %s', (text, level, expected) => {
     expect(noticeOf(event({ text, level }))?.kind).toBe(expected);

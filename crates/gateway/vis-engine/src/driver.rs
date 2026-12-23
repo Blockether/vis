@@ -6,15 +6,17 @@ use crate::{
     prompt::mark_cache,
     provider_failure::Failure,
     queue::{Event, Status, Turn},
-    reducer::{AnswerGate, Outcome, Reducer, Settled, bounded, form_payload},
+    reducer::{AnswerGate, Outcome, Reducer, Settled, Streamed, bounded, form_payload},
+    step_view::{Change, StepViews, Steps, form_block},
     transcript::{
-        Form, Step, ToolResult, answer_text, finish_replay, normalize_calls, progress_prose,
-        text_message,
+        Form, Step, ToolResult, Unfinished, answer_text, finish_replay, normalize_calls,
+        progress_prose, text_message,
     },
 };
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     future::{Future, poll_fn},
     pin::{Pin, pin},
     sync::Arc,
@@ -32,7 +34,6 @@ use vis_llm_providers::{
 
 pub trait Clock {
     fn wall_ms(&self) -> u64;
-    fn sleep(&self, ms: u64) -> LocalFuture<'_, ()>;
 }
 
 pub trait Provider {
@@ -61,11 +62,9 @@ pub enum ProviderFrame {
     Cache(Box<crate::cache::Checkpoint>),
     Failure(StreamFailure),
     Classified(Box<Failure>),
-    /// A routing adapter can pass an approved pre-output retry to this clock.
-    Retry {
-        failure: Box<Failure>,
-        policy: Retry,
-    },
+    /// The provider drops this attempt, waits and sends the request again in this stream.
+    /// The text that the attempt has shown is void.
+    Retry(Box<Retry>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,7 +139,8 @@ pub trait Tools {
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult>;
 
     /// Stop this form before returning `None`. Tools that can unwind in place
-    /// may wait for bounded cleanup. Return `Some` if the form had already settled.
+    /// may wait for bounded cleanup. Return `Some` if the form had already settled, or
+    /// with `unfinished` and the output so far if the stop interrupted it.
     fn run_cancellable<'a>(
         &'a self,
         call: Invocation,
@@ -173,8 +173,16 @@ pub struct Run {
 pub enum Record {
     Start(Box<Turn>),
     Step(Box<Step>),
-    End { outcome: Outcome, completed_at: u64 },
-    Park { iterations: u64, clean: bool },
+    /// The whole step as clients see it. The host replaces the row at its position.
+    View(Box<Value>),
+    End {
+        outcome: Outcome,
+        completed_at: u64,
+    },
+    Park {
+        iterations: u64,
+        clean: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -396,10 +404,6 @@ pub trait Policy {
     ) -> Result<(), RunError> {
         Ok(())
     }
-    /// Provider-specific recovery after the base stream retry ladder (for example overflow).
-    fn recover(&self, _request: &mut CallRequest, _failure: &StreamFailure) -> Option<Retry> {
-        None
-    }
     /// Typed presentations must not publish the provider text as prose.
     fn expose_reply_prose(&self) -> bool {
         true
@@ -414,6 +418,13 @@ pub trait Policy {
     }
     /// Tell the host that the start event was published and the run claim checked.
     fn started(&self) {}
+    /// The builder of the run's steps. A host keeps it for Activity that arrives while a
+    /// tool runs.
+    fn steps(&self, _steps: Steps) {}
+    /// The queued input that `input` delivered to this iteration, for its step.
+    fn delivered_input(&self, _run: &Run, _iteration: u64) -> Vec<Value> {
+        Vec::new()
+    }
     /// Native hosts supply a unique stable ID for the saved answer block.
     fn answer_block_id(&self) -> Option<String> {
         None
@@ -431,10 +442,17 @@ pub struct Halt {
     pub error: Option<String>,
 }
 
+/// Why and when the provider layer sends a request again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Retry {
-    pub delay_ms: u64,
+    pub reason: String,
+    /// The error of the dropped attempt.
+    pub message: String,
+    pub model: String,
+    /// Counts from 1.
+    pub attempt: usize,
     pub max_retries: usize,
+    pub delay_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -462,6 +480,8 @@ pub struct TurnPlan {
     pub resumed: bool,
     pub was_queued: bool,
     pub steps: Vec<Step>,
+    /// The stored step views of this turn from earlier runs, by position.
+    pub prior_steps: Vec<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -556,20 +576,34 @@ pub async fn run_turn<P: Policy>(
     };
     let saved_steps = plan.steps.len() as u64;
     let repeat = crate::limits::RepeatGuard::new(plan.limits.repeated_failures, &plan.steps);
+    let prior = plan
+        .prior_steps
+        .last()
+        .and_then(|step| step["position"].as_u64());
+    let steps: Steps = std::rc::Rc::new(std::cell::RefCell::new(StepViews::new(
+        plan.turn.turn_id.clone(),
+        &plan.prior_steps,
+    )));
+    ports.policy.steps(steps.clone());
     let mut driver = Driver {
         run,
+        steps,
         ports,
         cancel,
         state: Reducer::new(
             plan.turn.turn_id.clone(),
-            plan.steps.last().map_or(0, |step| step.position),
+            plan.steps
+                .last()
+                .map_or(0, |step| step.position)
+                .max(prior.unwrap_or(0)),
         ),
         plan,
         repeat,
         repeat_stop: None,
         last_tool_request: None,
         prepared_cache: None,
-        output_recovery: None,
+        cut_replies: 0,
+        broken_calls: BTreeMap::new(),
         saved_steps,
     };
     driver.start().await?;
@@ -596,15 +630,22 @@ pub async fn run_turn<P: Policy>(
     Ok(result)
 }
 
+const CUT_CALL: &str = "This call was not run: the reply hit the output token limit, so its arguments can be cut. Send the call again in full. Split long code into smaller calls.";
+const CUT_ANSWER: &str = "Your last reply hit the output token limit and was cut. The user did not get it as an answer. Send the whole answer again, shorter. If work remains, continue it in small steps.";
+
 struct Driver<'a, P> {
     ports: Ports<'a, P>,
     run: Run,
     plan: TurnPlan,
     cancel: &'a Cancel,
     state: Reducer,
+    steps: Steps,
     last_tool_request: Option<CallRequest>,
     prepared_cache: Option<Box<crate::cache::Checkpoint>>,
-    output_recovery: Option<Option<u64>>,
+    /// Replies in a row that the output limit cut.
+    cut_replies: u8,
+    /// Calls of the reply whose arguments are not JSON, with the result for the model.
+    broken_calls: BTreeMap<String, String>,
     saved_steps: u64,
     repeat: crate::limits::RepeatGuard,
     /// Set when a tool call failed too often with the same error.
@@ -613,37 +654,98 @@ struct Driver<'a, P> {
 
 impl<P: Policy> Driver<'_, P> {
     async fn emit(&self, mut event: Event) -> Result<(), RunError> {
-        if matches!(
-            event.kind,
-            "turn.progress"
-                | "content.block.started"
-                | "content.block.delta"
-                | "content.block.completed"
-                | "chunk.response-parse"
-                | "iteration.completed"
-                | "iteration.error"
-                | "block.started"
-                | "block.output"
-        ) {
+        if matches!(event.kind, "turn.progress" | "chunk.response-parse") {
             event.payload["created_at"] = json!(self.plan.turn.created_at);
             if let Some(position) = self.plan.turn.position {
                 event.payload["position"] = json!(position);
             }
         }
-        if matches!(event.kind, "block.started" | "block.output")
-            && let Some(index) = event.payload["form_index"].as_u64()
-        {
-            let turn = self.plan.turn.position.unwrap_or(1);
-            let iteration = self.state.iteration();
-            event.payload["scope"] = json!(format!("t{turn}/i{iteration}/f{}", index + 1));
-        }
         self.ports.events.emit(&self.run, event).await
     }
-    async fn emit_all(&self, events: Vec<Event>) -> Result<(), RunError> {
-        for event in events {
-            self.emit(event).await?;
+    /// Keep the step, then send its change.
+    async fn step(&self, change: Option<Change>) -> Result<(), RunError> {
+        let Some(change) = change else {
+            return Ok(());
+        };
+        self.store_view(change.store).await?;
+        self.ports.events.emit(&self.run, change.event).await
+    }
+    async fn store_view(&self, view: Option<Value>) -> Result<(), RunError> {
+        match view {
+            Some(view) => {
+                self.ports
+                    .journal
+                    .write(&self.run, Record::View(Box::new(view)))
+                    .await
+            }
+            None => Ok(()),
         }
-        Ok(())
+    }
+    /// Drop the partial reply of the open step before the request goes out again.
+    async fn clear_step(&self) -> Result<(), RunError> {
+        let change = self.steps.borrow_mut().clear();
+        self.step(change).await
+    }
+    /// Drop the partial reply, then say that the provider layer asks again.
+    async fn provider_retry(&mut self, retry: Retry) -> Result<(), RunError> {
+        self.state.clear_partial();
+        self.clear_step().await?;
+        self.state_event(
+            "turn.progress",
+            json!({"progress":"provider-retry","reason":retry.reason,"model":retry.model,
+                "attempt":retry.attempt,"max_retries":retry.max_retries,
+                "delay_ms":retry.delay_ms,"error":{"type":"llm.routing/provider-retry",
+                "message":bounded(&retry.message)}}),
+        )
+        .await
+    }
+    /// Close the open step as done, or as failed when it has an error.
+    async fn close_step(&self, status: &str) -> Result<(), RunError> {
+        let status = if status == "done" && self.has_step_error() {
+            "failed"
+        } else {
+            status
+        };
+        let change = self
+            .steps
+            .borrow_mut()
+            .close(status, self.ports.clock.wall_ms());
+        self.step(change).await
+    }
+    fn has_step_error(&self) -> bool {
+        self.steps
+            .borrow()
+            .current()
+            .is_some_and(|step| step.get("error").is_some())
+    }
+    /// Give the open step the facts of the settled reply.
+    fn describe(&self, step: &Step) {
+        let mut steps = self.steps.borrow_mut();
+        steps.set("thinking", step.thinking().map(Value::String));
+        steps.set(
+            "assistant_prose",
+            step.assistant_prose.clone().map(Value::String),
+        );
+        steps.set(
+            "presentation_content",
+            step.presentation.clone().map(Value::Array),
+        );
+        let attachments: Vec<_> = step
+            .forms
+            .iter()
+            .flat_map(|form| form.result.attachments.iter())
+            .collect();
+        steps.set(
+            "attachments",
+            (!attachments.is_empty()).then(|| json!(attachments)),
+        );
+        steps.set(
+            "llm_model",
+            step.assistant
+                .origin
+                .as_ref()
+                .map(|route| json!(route.model)),
+        );
     }
     async fn state_event(&self, kind: &'static str, payload: Value) -> Result<(), RunError> {
         self.emit(self.state.event(kind, payload)).await
@@ -765,31 +867,36 @@ impl<P: Policy> Driver<'_, P> {
             self.state
                 .set_answer_id(self.ports.policy.answer_block_id());
             self.emit(event).await?;
+            let user_input = self
+                .ports
+                .policy
+                .delivered_input(&self.run, self.state.iteration());
+            let change = self.steps.borrow_mut().open(
+                self.state.iteration(),
+                self.ports.clock.wall_ms(),
+                user_input,
+            );
+            self.step(Some(change)).await?;
             let mut initial = None;
             let result = self.ask(&mut request, &mut initial).await?;
             let (reply, elapsed_ms, sent) = match result {
                 Asked::Cancelled => return Ok(RunResult::Terminal(self.state.cancel())),
                 Asked::Failed(failure) => {
-                    if let Some(outcome) = self.provider_failure(request, input, *failure).await? {
-                        return Ok(RunResult::Terminal(outcome));
-                    }
-                    continue;
+                    return self
+                        .provider_failure(request, input, *failure)
+                        .await
+                        .map(RunResult::Terminal);
                 }
                 Asked::Reply(reply, elapsed_ms, sent) => (reply, elapsed_ms, sent),
             };
-            self.output_recovery = None;
-            if let Some(flush) = self.state.flush_text() {
-                self.emit(flush).await?;
-            }
             let event = self.state.received();
             self.emit(event).await?;
-            let Some(()) = self
+            self.wait_calls(&reply);
+            // After a stop, `apply` still keeps the reply, its calls and its usage.
+            let _: Option<()> = self
                 .cancel
                 .race(self.ports.policy.accepted_reply(&sent, &reply))
-                .await
-            else {
-                return Ok(RunResult::Terminal(self.state.cancel()));
-            };
+                .await;
             // Signed blocks bind the exact prefix, including a pressure reminder.
             let mut input = input;
             if reply
@@ -890,12 +997,6 @@ impl<P: Policy> Driver<'_, P> {
         if !self.plan.attachment_descriptors.is_empty() {
             call.history = None;
         }
-        if let Some(Some(budget)) = self.output_recovery {
-            call.request_mut().max_tokens = Some(budget);
-            call.extra_body
-                .get_or_insert_with(Default::default)
-                .insert("max_tokens".into(), json!(budget));
-        }
         if let Some((cap, (size, units))) = self
             .ports
             .policy
@@ -934,9 +1035,6 @@ impl<P: Policy> Driver<'_, P> {
         failure: &Failure,
         attempt: usize,
     ) -> Option<Overflow> {
-        if self.state.has_provider_output() || failure.stream.reached_output {
-            return None;
-        }
         let (size, units) = self.ports.policy.overflow_size(request)?;
         let measured = failure
             .recovery
@@ -986,8 +1084,6 @@ impl<P: Policy> Driver<'_, P> {
             return Ok(Asked::Cancelled);
         };
         compacted?;
-        let mut recovery_attempt = 0;
-        let mut routing_attempt = 0;
         let mut overflow_attempt = 0;
         let mut transient_overflow = false;
         loop {
@@ -1011,7 +1107,6 @@ impl<P: Policy> Driver<'_, P> {
             {
                 stream.as_mut().observe_input(observer);
             }
-            let mut routing_retry = None;
             let failure =
                 match response {
                     Err(error) => Failure::from_stream(error, self.ports.clock.wall_ms()),
@@ -1041,15 +1136,23 @@ impl<P: Policy> Driver<'_, P> {
                                 | ProviderFrame::Event(StreamEvent::Error { failure: error }),
                             ) => break Failure::from_stream(error, self.ports.clock.wall_ms()),
                             Some(ProviderFrame::Classified(error)) => break *error,
-                            Some(ProviderFrame::Retry { failure, policy }) => {
-                                routing_retry = Some(policy);
-                                break *failure;
+                            Some(ProviderFrame::Retry(retry)) => {
+                                self.provider_retry(*retry).await?;
                             }
                             Some(ProviderFrame::Event(event)) => {
-                                let events = self
+                                let streamed = self
                                     .state
                                     .stream(event, self.ports.policy.expose_reply_prose());
-                                self.emit_all(events).await?;
+                                let change = match streamed {
+                                    Some(Streamed::Text(field, text)) => {
+                                        self.steps.borrow_mut().append(field, &text)
+                                    }
+                                    Some(Streamed::Preview) => {
+                                        self.steps.borrow_mut().block(0, json!({}), false)
+                                    }
+                                    None => None,
+                                };
+                                self.step(change).await?;
                             }
                             None => {
                                 break Failure::from_stream(StreamFailure {
@@ -1063,87 +1166,43 @@ impl<P: Policy> Driver<'_, P> {
                         }
                     },
                 };
-            if failure.classification.category == Category::ContextLengthExceeded {
-                if transient_overflow {
-                    return Ok(Asked::Failed(Box::new(failure)));
-                }
-                let repaired = self.overflow(request, &failure, overflow_attempt);
-                let Some(mut retry) = repaired else {
-                    return Ok(Asked::Failed(Box::new(failure)));
-                };
-                let Some(compacted) = self
-                    .cancel
-                    .race(self.ports.policy.compact_overflow(
-                        self.ports.provider,
-                        request,
-                        &mut retry,
-                    ))
-                    .await
-                else {
-                    return Ok(Asked::Cancelled);
-                };
-                compacted?;
-                transient_overflow = !retry.committed;
-                initial.get_or_insert_with(|| request.clone());
-                request.request_mut().messages = retry.messages;
-                request.cache = None;
-                request.history = None;
-                if let Some(ttl) = self.plan.cache_ttl {
-                    mark_cache(
-                        &mut request.request_mut().messages,
-                        ttl,
-                        self.plan.standing_context.as_deref(),
-                    );
-                }
-                overflow_attempt += 1;
-                request.attempt += 1;
-                self.state.clear_partial();
-                continue;
-            }
-            let delay = if let Some((delay, event)) = self
-                .state
-                .retry(&failure.stream, failure.classification.category)
+            if transient_overflow
+                || failure.classification.category != Category::ContextLengthExceeded
             {
-                self.emit(event).await?;
-                delay
-            } else if let Some(retry) = routing_retry.filter(|retry| {
-                !self.state.has_partial()
-                    && !failure.stream.reached_output
-                    && failure.classification.retryable
-                    && routing_attempt < retry.max_retries.min(8)
-            }) {
-                routing_attempt += 1;
-                self.state.clear_partial();
-                let delay = retry
-                    .delay_ms
-                    .max(failure.classification.retry_after_ms.unwrap_or(0));
-                self.state_event("provider.retry",json!({"attempt":routing_attempt,"max_retries":retry.max_retries.min(8),"delay_ms":delay,"error":failure.details()})).await?;
-                delay
-            } else {
-                initial.get_or_insert_with(|| request.clone());
-                request.history = None;
-                let Some(retry) = self
-                    .ports
-                    .policy
-                    .recover(request, &failure.stream)
-                    .filter(|r| recovery_attempt < r.max_retries.min(8))
-                else {
-                    return Ok(Asked::Failed(Box::new(failure)));
-                };
-                recovery_attempt += 1;
-                self.state.clear_partial();
-                self.state_event("provider.retry", json!({"attempt":recovery_attempt,"max_retries":retry.max_retries,"delay_ms":retry.delay_ms})).await?;
-                retry.delay_ms
+                return Ok(Asked::Failed(Box::new(failure)));
+            }
+            let repaired = self.overflow(request, &failure, overflow_attempt);
+            let Some(mut retry) = repaired else {
+                return Ok(Asked::Failed(Box::new(failure)));
             };
-            request.attempt += 1;
-            if self
+            let Some(compacted) = self
                 .cancel
-                .race(self.ports.clock.sleep(delay))
+                .race(
+                    self.ports
+                        .policy
+                        .compact_overflow(self.ports.provider, request, &mut retry),
+                )
                 .await
-                .is_none()
-            {
+            else {
                 return Ok(Asked::Cancelled);
+            };
+            compacted?;
+            transient_overflow = !retry.committed;
+            initial.get_or_insert_with(|| request.clone());
+            request.request_mut().messages = retry.messages;
+            request.cache = None;
+            request.history = None;
+            if let Some(ttl) = self.plan.cache_ttl {
+                mark_cache(
+                    &mut request.request_mut().messages,
+                    ttl,
+                    self.plan.standing_context.as_deref(),
+                );
             }
+            overflow_attempt += 1;
+            request.attempt += 1;
+            self.state.clear_partial();
+            self.clear_step().await?;
         }
     }
 
@@ -1152,30 +1211,8 @@ impl<P: Policy> Driver<'_, P> {
         request: CallRequest,
         input: Vec<Message>,
         failure: Failure,
-    ) -> Result<Option<Outcome>, RunError> {
-        let error = if self.state.retry_count() == crate::reducer::REPLAY_DELAYS.len() {
-            format!(
-                "{} Automatic recovery stopped after {} retries.",
-                failure.stream.message,
-                self.state.retry_count()
-            )
-        } else {
-            failure.stream.message.clone()
-        };
-        let exhausted = failure.classification.category == Category::OutputBudgetExhausted;
-        let recover = exhausted && self.output_recovery.is_none();
-        let follow_up = if recover {
-            vec![
-                text_message(
-                    Role::User,
-                    failure
-                        .output_feedback(request.iteration, &self.plan.turn.presentation.request),
-                )
-                .with_kind(MessageKind::RuntimeNotice),
-            ]
-        } else {
-            Vec::new()
-        };
+    ) -> Result<Outcome, RunError> {
+        let error = failure.stream.message.clone();
         let mut step = Step {
             position: request.iteration,
             turn_position: self.plan.turn.position,
@@ -1193,60 +1230,27 @@ impl<P: Policy> Driver<'_, P> {
             routing_trace: Vec::new(),
             account: None,
             input,
-            follow_up,
+            follow_up: Vec::new(),
             answer: None,
             presentation: None,
             error: Some(error.clone()),
         };
         // Failed input is not a receipt. Rebuild the boundary on the next attempt.
         step.clear_context_input();
-        self.persist_step(&step).await?;
-        if recover {
-            self.output_recovery = Some(failure.recovery.next_output_budget);
-            self.state.recover_iteration();
-            self.plan.steps.push(step);
-            self.state_event(
-                "iteration.error",
-                json!({"error":bounded(&error),"thinking":null,
-            "provider_error_data":failure.details()}),
-            )
-            .await?;
-            return Ok(None);
-        }
-        if let Some(payload) = failure.reauthentication_event(&error) {
-            self.state_event("iteration.error", payload).await?;
-        }
-        let id = format!("{}:error", self.run.turn_id);
-        let block = if exhausted {
-            let evidence = failure
-                .recovery
-                .usage
-                .as_ref()
-                .filter(|u| u.output > 0)
-                .map(|u| {
-                    let budget = failure
-                        .recovery
-                        .sent_output_budget
-                        .filter(|n| *n > 0)
-                        .map_or_else(
-                            || "sent no budget, so a provider or gateway default applied".into(),
-                            |n| format!("budget was {n}"),
-                        );
-                    format!(
-                        " The reply stopped at {} output tokens; the request {budget}.",
-                        u.output
-                    )
-                })
-                .unwrap_or_default();
-            json!({"id":id,"type":"error","code":"output_budget_exhausted","retryable":false,"message":format!("The provider exhausted its output budget again after a compact recovery request.{evidence} Try a smaller task or another model. No partial tool call was executed.")})
+        let kind = if failure.stream.code.as_deref() == Some("reauthentication_required") {
+            "provider/reauthentication-required"
         } else {
-            failure.card(&id, step.selected_route.as_ref(), &error)
+            "provider/failure"
         };
-        Ok(Some(self.state.stop(
-            Status::Failed,
-            vec![block],
-            Some(error),
-        )))
+        self.steps.borrow_mut().set(
+            "error",
+            Some(json!({"type":kind,"message":bounded(&error),
+                "data":failure.details()})),
+        );
+        self.persist_step(&step).await?;
+        let id = format!("{}:error", self.run.turn_id);
+        let block = failure.card(&id, step.selected_route.as_ref(), &error);
+        Ok(self.state.stop(Status::Failed, vec![block], Some(error)))
     }
 
     async fn apply(
@@ -1313,13 +1317,18 @@ impl<P: Policy> Driver<'_, P> {
             presentation: None,
             error: None,
         };
+        if reply.finish == Some(FinishReason::MaxTokens) {
+            return self.cut_reply(step, calls).await;
+        }
+        self.cut_replies = 0;
+        self.broken_calls = core::mem::take(&mut reply.continuation.broken_calls);
         let presentation = if calls.is_empty() && reply.finish == Some(FinishReason::Stop) {
             let Some(content) = self
                 .cancel
                 .race(self.ports.policy.presentation(&reply))
                 .await
             else {
-                return Ok(Settled::Stop(self.state.cancel()));
+                return self.stopped_step(step).await;
             };
             content.or_else(|| {
                 (!step.generated_images.is_empty() && answer_text(&step.assistant).is_none())
@@ -1338,7 +1347,7 @@ impl<P: Policy> Driver<'_, P> {
                 .race(self.ports.policy.answer_gate(answer))
                 .await
             else {
-                return Ok(Settled::Stop(self.state.cancel()));
+                return self.stopped_step(step).await;
             };
             gate
         } else {
@@ -1372,8 +1381,8 @@ impl<P: Policy> Driver<'_, P> {
             );
         }
         if let Some(text) = &step.assistant_prose {
-            let events = self.state.progress_prose(text);
-            self.emit_all(events).await?;
+            let change = self.steps.borrow_mut().replace("assistant_prose", text);
+            self.step(change).await?;
         }
         let start = self.ports.clock.wall_ms();
         let executed = self
@@ -1381,10 +1390,7 @@ impl<P: Policy> Driver<'_, P> {
             .await?;
         step.duration_ms = Some(self.ports.clock.wall_ms().saturating_sub(start));
         if !executed {
-            if !step.forms.is_empty() {
-                self.persist_step(&step).await?;
-            }
-            return Ok(Settled::Stop(self.state.cancel()));
+            return self.stopped_step(step).await;
         }
         let result = if let Some(reason) = self.repeat_stop.take() {
             Settled::Stop(self.state.fail(reason))
@@ -1404,29 +1410,103 @@ impl<P: Policy> Driver<'_, P> {
             self.state
                 .settle(&mut step, candidate, gate, self.ports.policy.active_goal())
         };
+        self.describe(&step);
         self.persist_step(&step).await?;
-        let mut payload =
-            json!({"done":matches!(result, Settled::Stop(_)),"thinking":step.thinking()});
-        if let Some(prose) = &step.assistant_prose {
-            payload["assistant_prose"] = json!(prose);
+        // A step that ends the turn stays open: `finish` closes it with the outcome.
+        if matches!(result, Settled::Continue) {
+            self.close_step("done").await?;
         }
-        if let Some(presentation) = presentation {
-            payload["presentation_content"] = json!(presentation);
-        }
-        let attachments: Vec<_> = step
-            .forms
-            .iter()
-            .flat_map(|f| f.result.attachments.iter())
-            .collect();
-        if !attachments.is_empty() {
-            payload["attachments"] = json!(attachments);
-        }
-        self.state_event("iteration.completed", payload).await?;
-        let events = self.state.close_blocks();
-        self.emit_all(events).await?;
         step.generated_images.clear();
         self.plan.steps.push(step);
         Ok(result)
+    }
+
+    /// The output limit cut this reply. Its calls can have cut arguments, so none of them runs,
+    /// and its text is not an answer. The model gets the reason and the turn goes on. It ends
+    /// when the model cannot get out of the limit: a second cut answer or a third cut reply in
+    /// a row.
+    async fn cut_reply(
+        &mut self,
+        mut step: Step,
+        calls: Vec<Invocation>,
+    ) -> Result<Settled, RunError> {
+        self.cut_replies += 1;
+        let is_last = self.cut_replies >= if calls.is_empty() { 2 } else { 3 };
+        let error = "The reply hit the output token limit and was cut.";
+        if self.ports.policy.expose_reply_prose() {
+            step.assistant_prose = progress_prose(
+                &step.assistant,
+                calls.iter().map(|call| call.source.clone()),
+            );
+        }
+        step.error = Some(error.into());
+        self.describe(&step);
+        self.steps.borrow_mut().set(
+            "error",
+            Some(json!({"type":"provider/failure","message":error})),
+        );
+        if calls.is_empty() {
+            // Cut thinking has no signature: a replay would send all of it as text.
+            step.assistant
+                .parts
+                .retain(|part| !matches!(part.content, Content::Thinking { .. }));
+            step.follow_up
+                .push(text_message(Role::User, CUT_ANSWER).with_kind(MessageKind::RuntimeNotice));
+        }
+        let finished_at = self.ports.clock.wall_ms();
+        step.forms.extend(calls.into_iter().map(|call| Form {
+            call: call.call,
+            code: call.source,
+            display_language: self.plan.display_language.clone(),
+            started_at: None,
+            finished_at,
+            result: ToolResult {
+                error: Some(CUT_CALL.into()),
+                ..ToolResult::default()
+            },
+        }));
+        self.persist_step(&step).await?;
+        step.generated_images.clear();
+        self.plan.steps.push(step);
+        if is_last {
+            let message = format!(
+                "{error} It happened {} times in a row, so the turn stopped. No cut tool call ran. \
+                 Ask for a smaller task, or use a model with a larger output limit.",
+                self.cut_replies
+            );
+            let block = json!({"id":format!("{}:error", self.run.turn_id),"type":"error",
+                "code":"output_budget_exhausted","retryable":false,"message":message});
+            return Ok(Settled::Stop(self.state.stop(
+                Status::Failed,
+                vec![block],
+                Some(message),
+            )));
+        }
+        self.state.recover_iteration();
+        self.close_step("failed").await?;
+        Ok(Settled::Continue)
+    }
+
+    /// Show every call of a complete reply when the step closes, also one that never ran.
+    fn wait_calls(&self, reply: &FinalResponse) {
+        let calls = reply.parts.iter().filter_map(|part| match &part.content {
+            Content::ToolCall(call) => Some(call),
+            _ => None,
+        });
+        let language = self.plan.display_language.as_deref();
+        self.steps
+            .borrow_mut()
+            .wait(calls.enumerate().map(|(index, call)| {
+                let mut input = call.input.clone();
+                if input.is_object() {
+                    crate::transcript::normalize_value(&mut input);
+                }
+                let source = input.get(&self.plan.source_key).and_then(Value::as_str);
+                (
+                    index,
+                    form_payload(&call.id, source.unwrap_or_default(), language),
+                )
+            }));
     }
 
     fn invocations(&self, assistant: &Message) -> Vec<Invocation> {
@@ -1457,13 +1537,96 @@ impl<P: Policy> Driver<'_, P> {
             .collect()
     }
 
+    /// Keep a complete reply that a stop cut, with its usage.
+    async fn stopped_step(&mut self, mut step: Step) -> Result<Settled, RunError> {
+        if step.forms.is_empty() {
+            step.presentation = None;
+            if self.cancel.parking() {
+                // The resumed turn asks for this answer again.
+                step.assistant.parts.clear();
+            } else if self.ports.policy.expose_reply_prose() {
+                step.assistant_prose = progress_prose(&step.assistant, std::iter::empty());
+            }
+        }
+        self.describe(&step);
+        self.persist_step(&step).await?;
+        step.generated_images.clear();
+        self.plan.steps.push(step);
+        Ok(Settled::Stop(self.state.cancel()))
+    }
+
+    /// Run the calls. Each call gets a form: the model must know which call the stop cut
+    /// and which calls never started. Return false when the user or the host stopped the turn.
     async fn execute(
         &mut self,
         calls: Vec<Invocation>,
         tools: &[vis_llm_providers::canonical::ToolDefinition],
         step: &mut Step,
     ) -> Result<bool, RunError> {
+        let all: Vec<_> = calls
+            .iter()
+            .map(|call| (call.call.clone(), call.source.clone()))
+            .collect();
+        let mut cut = None;
+        let executed = self.run_calls(calls, tools, step, &mut cut).await?;
+        let finished_at = self.ports.clock.wall_ms();
+        for (call, code) in all.into_iter().skip(step.forms.len()) {
+            let (started_at, stdout, unfinished) = match cut.take() {
+                Some((at, stdout)) => (Some(at), stdout, Unfinished::Interrupted),
+                None => (None, None, Unfinished::NotRun),
+            };
+            let mut result = ToolResult {
+                stdout,
+                unfinished: Some(unfinished),
+                ..ToolResult::default()
+            };
+            self.settle_text(&mut result).await;
+            step.forms.push(Form {
+                call,
+                code,
+                display_language: self.plan.display_language.clone(),
+                started_at,
+                finished_at,
+                result,
+            });
+        }
+        Ok(executed)
+    }
+
+    /// Mask the texts of a result and keep the excerpt of a long output.
+    async fn settle_text(&self, result: &mut ToolResult) {
+        // A value the tool printed reaches neither the transcript nor the model.
+        let session = &self.run.session_id;
+        result.stdout = self.masked(session, result.stdout.take()).await;
+        result.error = self.masked(session, result.error.take()).await;
+        result.model_text = self.masked(session, result.model_text.take()).await;
+        if result.model_text.is_none()
+            && result
+                .stdout
+                .as_ref()
+                .is_some_and(|raw| raw.len() > crate::stdout::TOKENS)
+        {
+            // Keep the token-priced excerpt; plain replay prices stdout in bytes.
+            let text =
+                result.replay_stdout(|text| Some(crate::request_health::estimate_text(text)));
+            if text != result.replay_text() {
+                result.model_text = Some(text);
+            }
+        }
+    }
+
+    /// `cut` gets the start and the output so far of the call that a stop interrupted.
+    async fn run_calls(
+        &mut self,
+        calls: Vec<Invocation>,
+        tools: &[vis_llm_providers::canonical::ToolDefinition],
+        step: &mut Step,
+        cut: &mut Option<(u64, Option<String>)>,
+    ) -> Result<bool, RunError> {
         let admitted = |call: &Invocation| {
+            if let Some(error) = self.broken_calls.get(&call.call.id) {
+                return Some(error.clone());
+            }
             if tools.iter().any(|d| d.name == call.call.name) {
                 return if crate::queue::blank(&call.source) {
                     Some(format!("{} requires non-blank code.", call.call.name))
@@ -1511,33 +1674,43 @@ impl<P: Policy> Driver<'_, P> {
                     };
                     display.filter(|code| !crate::queue::blank(code) && *code != source)
                 };
-                started_at = Some(self.ports.clock.wall_ms());
-                if !failed_preflight {
-                    let mut payload = form_payload(index, "", &source, language);
-                    payload["started_at"] = json!(started_at);
-                    if let Some(code) = &formatted {
-                        payload["display_code"] = json!(code);
-                    }
-                    self.state_event("block.started", payload).await?;
-                    let mut progress = json!({"progress":"running-block"});
-                    if let Some(language) = language.filter(|value| !crate::queue::blank(value)) {
-                        progress["display_language"] = json!(language);
-                    }
-                    self.state_event("turn.progress", progress).await?;
+                let started = self.ports.clock.wall_ms();
+                started_at = Some(started);
+                // After a gateway crash only this block tells that the call ran.
+                let mut block = form_payload(&identity.id, &source, language);
+                block["started_at"] = json!(started_at);
+                if let Some(code) = &formatted {
+                    block["display_code"] = json!(code);
                 }
+                block["scope"] = json!(self.scope(index));
+                if let Some(route) = &step.assistant.origin {
+                    block["llm_model"] = json!(route.model);
+                }
+                let change = self.steps.borrow_mut().block(index, block, true);
+                self.step(change).await?;
+                let mut progress = json!({"progress":"running-block"});
+                if let Some(language) = language.filter(|value| !crate::queue::blank(value)) {
+                    progress["display_language"] = json!(language);
+                }
+                self.state_event("turn.progress", progress).await?;
                 let iteration = call.iteration;
-                let Some(result) = self.ports.tools.run_cancellable(call, self.cancel).await else {
+                let result = self.ports.tools.run_cancellable(call, self.cancel).await;
+                let Some(result) = result.filter(|result| {
+                    let is_cut = result.unfinished.is_some();
+                    if is_cut {
+                        *cut = Some((started, result.stdout.clone()));
+                    }
+                    !is_cut
+                }) else {
+                    cut.get_or_insert((started, None));
                     if !self.cancel.draining.get()
                         && let Some(activity) = self
                             .ports
                             .tools
                             .cancelled_activity(&self.run, iteration, index)
                     {
-                        self.state_event(
-                            "block.activity",
-                            json!({"form_index":index,"activity":activity}),
-                        )
-                        .await?;
+                        let change = self.steps.borrow_mut().activity(iteration, index, activity);
+                        self.step(change).await?;
                     }
                     return Ok(false);
                 };
@@ -1547,24 +1720,7 @@ impl<P: Policy> Driver<'_, P> {
                 }
                 result
             };
-            // A value the tool printed reaches neither the transcript nor the model.
-            let session = self.run.session_id.clone();
-            result.stdout = self.masked(&session, result.stdout).await;
-            result.error = self.masked(&session, result.error).await;
-            result.model_text = self.masked(&session, result.model_text).await;
-            if result.model_text.is_none()
-                && result
-                    .stdout
-                    .as_ref()
-                    .is_some_and(|raw| raw.len() > crate::stdout::TOKENS)
-            {
-                // Keep the token-priced excerpt; plain replay prices stdout in bytes.
-                let text =
-                    result.replay_stdout(|text| Some(crate::request_health::estimate_text(text)));
-                if text != result.replay_text() {
-                    result.model_text = Some(text);
-                }
-            }
+            self.settle_text(&mut result).await;
             let fatal = result.fatal;
             let mut form = Form {
                 call: identity,
@@ -1586,18 +1742,16 @@ impl<P: Policy> Driver<'_, P> {
                     true
                 }
             };
-            if let Some(activity) = &form.result.activity {
-                self.state_event(
-                    "block.activity",
-                    json!({"form_index":index,"activity":activity}),
-                )
-                .await?;
-            }
-            let mut output = self.state.block_output(index, &form, language);
-            if let Some(route) = &step.assistant.origin {
-                output.payload["llm_model"] = json!(route.model);
-            }
-            self.emit(output).await?;
+            let block = form_block(
+                &form,
+                Some(self.scope(index)),
+                step.assistant
+                    .origin
+                    .as_ref()
+                    .map(|route| route.model.as_str()),
+            );
+            let change = self.steps.borrow_mut().block(index, block, true);
+            self.step(change).await?;
             step.forms.push(form);
             if fatal || stop {
                 break;
@@ -1607,8 +1761,14 @@ impl<P: Policy> Driver<'_, P> {
         Ok(!self.cancel.stopped())
     }
 
+    fn scope(&self, index: usize) -> String {
+        let turn = self.plan.turn.position.unwrap_or(1);
+        format!("t{turn}/i{}/f{}", self.state.iteration(), index + 1)
+    }
+
     async fn park(&self, clean: bool) -> Result<RunResult, RunError> {
         let iterations = self.plan.steps.last().map_or(0, |step| step.position);
+        self.close_step("interrupted").await?;
         self.ports
             .journal
             .write(&self.run, Record::Park { iterations, clean })
@@ -1628,6 +1788,19 @@ impl<P: Policy> Driver<'_, P> {
 
     async fn finish(&mut self, outcome: &mut Outcome) -> Result<(), RunError> {
         outcome.iteration_count = self.saved_steps;
+        // The closed step is stored before the end of the turn, and sent after it.
+        let status = match outcome.status {
+            Status::Cancelled => "cancelled",
+            Status::Interrupted => "interrupted",
+            _ if self.has_step_error() => "failed",
+            _ => "done",
+        };
+        let change = self
+            .steps
+            .borrow_mut()
+            .close(status, self.ports.clock.wall_ms());
+        self.store_view(change.as_ref().and_then(|change| change.store.clone()))
+            .await?;
         self.ports
             .journal
             .write(
@@ -1654,11 +1827,13 @@ impl<P: Policy> Driver<'_, P> {
             .policy
             .finished_goal(&self.run, outcome.status)
             .await;
-        let events = self.state.close_blocks();
-        self.emit_all(events).await?;
+        if let Some(change) = change {
+            self.ports.events.emit(&self.run, change.event).await?;
+        }
         let kind = match outcome.status {
             Status::Failed => "turn.failed",
             Status::Cancelled => "turn.cancelled",
+            Status::Interrupted => "turn.interrupted",
             _ => "turn.completed",
         };
         let turn = &self.plan.turn;
@@ -1669,6 +1844,7 @@ impl<P: Policy> Driver<'_, P> {
         if let Some(position) = turn.position {
             payload["position"] = json!(position);
         }
+        payload["steps"] = json!(self.steps.borrow().revisions());
         if let Some(key) = &turn.presentation.idempotency_key {
             payload["idempotency_key"] = json!(key);
         }

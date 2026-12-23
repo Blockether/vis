@@ -477,48 +477,6 @@ def test_register_extensions_at_construction_and_update_the_live_manifest(
         agent.close()
 
 
-def test_busy_session_refuses_a_manifest_update(gateway):
-    client, state, calls = gateway
-
-    def remember(value: str) -> str:
-        """Return a supplied value."""
-        return value
-
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
-        sid = agent.session.id
-        original = state["manifests"][sid]
-        state["busy"] = 1
-        candidate = [{**original[0], "prompt": "Use the new prompt."}]
-        with pytest.raises(errors.GatewayError) as busy:
-            client.routes.put_session_client_extensions(
-                sid, body={"extensions": candidate}
-            )
-        assert (busy.value.status, busy.value.code) == (409, "client_extension_busy")
-        assert state["manifests"][sid] == original
-        assert len([call for call in calls if call[0] == "PUT"]) == 1
-
-
-def test_update_extension_prompt_keeps_symbols_and_callbacks(gateway):
-    client, state, _ = gateway
-
-    def remember(value: str) -> str:
-        """Return a supplied value."""
-        return value
-
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
-        sid = agent.session.id
-        before = state["manifests"][sid][0]
-        agent.send("Start")
-        for manifest in ({**before, "prompt": "Use fresh data."}, before):
-            client.routes.put_session_client_extensions(
-                sid, body={"extensions": [manifest]}
-            )
-            assert state["manifests"][sid] == [manifest]
-        queue(state, sid)
-        agent.session.read()
-        assert state["results"][sid] == [{"status": "success", "result": "Ada"}]
-
-
 def test_agent_model_pins_the_conversation(gateway):
     client, _, calls = gateway
     with Agent("/work", client=client, provider="local", model="m1") as agent:

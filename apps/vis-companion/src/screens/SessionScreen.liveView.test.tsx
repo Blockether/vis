@@ -4,7 +4,7 @@ import { attached } from '../lib/attach-test-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { attachedTurn, blockUpdated, renderSessionScreen, sessionFixture, turnStep } from './session-screen-harness';
 import activityFixture from '../../../../contract/fixtures/activity.json';
 import { STORY_LIVE_VIEW } from '../dev/story-data';
 
@@ -37,13 +37,12 @@ describe('live views on session open', () => {
         running_request: 'Watch the fleet scan.',
       }),
       // The block that opened the view has not reached the trace yet.
-      client: { liveViews, turnTrace: () => Promise.resolve([]) },
+      client: { liveViews },
       subscriptions: {
         subscribeConnection: connected,
         subscribeSession: (sid: string, on: (event: Record<string, unknown>) => void) => {
           listeners.add(on);
-          on(attached(sid, { turn: { turn_id: 't-live', iteration: 0, is_truncated: false,
-            frames: [{ type: 'turn.started', turn_id: 't-live', request: 'Watch the fleet scan.' }] } }));
+          on(attached(sid, { turn: attachedTurn('t-live', [turnStep('t-live')], { request: 'Watch the fleet scan.' }) }));
           return () => listeners.delete(on);
         },
       },
@@ -57,23 +56,8 @@ describe('live views on session open', () => {
 
     act(() => {
       for (const on of listeners) {
-        on({
-          type: 'block.started',
-          session_id: 's1',
-          turn_id: 't-live',
-          block_id: 'code-1',
-          iteration: 1,
-          form_index: 0,
-          code: 'monitor()',
-        });
-        on({
-          type: 'block.activity',
-          session_id: 's1',
-          turn_id: 't-live',
-          iteration: 1,
-          form_index: 0,
-          activity: activityFixture,
-        });
+        on(blockUpdated('t-live', 1, { code: 'monitor()' }));
+        on(blockUpdated('t-live', 2, { code: 'monitor()', activity: activityFixture as never }));
       }
     });
 

@@ -14,24 +14,38 @@ const MAX_IMAGE_BYTES: i64 = 5 * 1024 * 1024;
 #[derive(Default)]
 pub(crate) struct ImageReplay {
     images: Vec<(Scope, String, [Part; 2])>,
+    /// The places of the pictures that the user sent into a running turn, by picture.
+    delivered: BTreeMap<String, delivered::Place>,
     pub(super) omitted: Vec<(Scope, Value)>,
-    paired: BTreeSet<Scope>,
+    paired: BTreeSet<Anchor>,
     reopened: BTreeSet<Scope>,
     upload_notes: BTreeMap<String, Part>,
     descriptions: BTreeMap<String, String>,
     caption: Option<(String, String)>,
 }
 
-fn image_scopes(messages: &[Message]) -> BTreeSet<Scope> {
-    messages.iter().filter_map(image_scope).collect()
+/// The message that a picture belongs to.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Anchor {
+    /// The result of a step, or the request of a turn as step zero.
+    Step(Scope),
+    /// A message that the user sent into a running turn.
+    Delivered(delivered::Place),
 }
 
-fn image_scope(m: &Message) -> Option<Scope> {
+fn anchors(messages: &[Message]) -> BTreeSet<Anchor> {
+    messages.iter().filter_map(anchor).collect()
+}
+
+fn anchor(m: &Message) -> Option<Anchor> {
+    if let Some(place) = m.parts.delivered() {
+        return Some(Anchor::Delivered(place));
+    }
     let (turn, iteration) = m
         .parts
         .result_scope()
         .or_else(|| m.parts.upload_turn().map(|turn| (turn, 0)))?;
-    Some(Scope { turn, iteration })
+    Some(Anchor::Step(Scope { turn, iteration }))
 }
 
 impl ImageReplay {
@@ -54,9 +68,16 @@ impl ImageReplay {
     /// A removed request or result must take its pictures with it.
     pub(crate) fn freeze(mut self, messages: &[Message]) -> Self {
         if !self.images.is_empty() || !self.omitted.is_empty() {
-            self.paired = image_scopes(messages);
+            self.paired = anchors(messages);
         }
         self
+    }
+
+    fn anchor(&self, scope: Scope, id: &str) -> Anchor {
+        self.delivered
+            .get(id)
+            .filter(|_| scope.iteration == 0)
+            .map_or(Anchor::Step(scope), |place| Anchor::Delivered(*place))
     }
 
     pub(crate) fn references(&self, scopes: &BTreeSet<Scope>) -> Vec<&str> {
@@ -124,7 +145,7 @@ impl ImageReplay {
                     .find_map(|part| part.cache.take());
             }
             if let Some(anchor) = at.checked_sub(1).and_then(|i| messages.get_mut(i))
-                && anchor.parts.upload_turn().is_some()
+                && (anchor.parts.upload_turn().is_some() || anchor.parts.delivered().is_some())
             {
                 anchor.parts.extend(parts);
                 continue;
@@ -175,9 +196,15 @@ impl ImageReplay {
         let positions: BTreeMap<_, _> = messages
             .iter()
             .enumerate()
-            .filter_map(|(i, m)| Some((image_scope(m)?, i + 1)))
+            .filter_map(|(i, m)| Some((anchor(m)?, i + 1)))
             .collect();
-        let visible = |s: &Scope| !self.paired.contains(s) || positions.contains_key(s);
+        let visible = |s: &Anchor| !self.paired.contains(s) || positions.contains_key(s);
+        let omitted = || {
+            self.omitted.iter().filter_map(|(scope, row)| {
+                let place = self.anchor(*scope, row["id"].as_str().unwrap_or_default());
+                visible(&place).then_some((scope, place, row))
+            })
+        };
         let upload = messages
             .iter()
             .rposition(|m| m.parts.kind() == Some(MessageKind::UserRequest))
@@ -187,7 +214,7 @@ impl ImageReplay {
         let reopening = self
             .reopened
             .iter()
-            .filter_map(|s| Some((*positions.get(s)?, s)))
+            .filter_map(|s| Some((*positions.get(&Anchor::Step(*s))?, s)))
             .max_by_key(|(at, _)| *at);
         let mut header = String::from("Images omitted: ");
         if let Some((_, scope)) = reopening {
@@ -196,11 +223,8 @@ impl ImageReplay {
             ));
         }
         let mut length = header.len();
-        let rows = self
-            .omitted
-            .iter()
-            .filter(|(s, _)| visible(s))
-            .map(|(_, row)| {
+        let rows = omitted()
+            .map(|(_, _, row)| {
                 let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
                 let source = if reopening.is_some() {
                     format!("attached at {}, omitted now", field("scope"))
@@ -235,13 +259,10 @@ impl ImageReplay {
             );
             // Keep the note beside the latest affected tool result. Appending it
             // to every new user turn would also move the following pixels.
-            note_at = self
-                .omitted
-                .iter()
-                .filter(|(scope, _)| visible(scope))
-                .map(|(scope, _)| {
+            note_at = omitted()
+                .map(|(scope, place, _)| {
                     positions
-                        .get(scope)
+                        .get(&place)
                         .copied()
                         // A caption needs a standalone text slot for its byte offset.
                         .filter(|_| scope.iteration != 0 || (bound && offset.is_none()))
@@ -254,16 +275,17 @@ impl ImageReplay {
             add(note_at, &Content::Text { text }.into());
         }
         for (scope, id, pair) in &self.images {
-            if visible(scope) {
+            let place = self.anchor(*scope, id);
+            if visible(&place) {
                 // Keep each image after its own result as more tool steps arrive.
                 let fallback = if scope.iteration == 0 {
                     upload
                 } else {
                     messages.len()
                 };
-                let at = positions.get(scope).copied().unwrap_or(fallback);
+                let at = positions.get(&place).copied().unwrap_or(fallback);
                 // Match the original upload instead of adding a tool result label.
-                if scope.iteration == 0 && positions.contains_key(scope) {
+                if scope.iteration == 0 && positions.contains_key(&place) {
                     if let Some(note) = self.upload_notes.get(id) {
                         add(at, note);
                     }
@@ -351,6 +373,20 @@ fn replay(
             .then_some(id)
         })
         .collect();
+    let turns: BTreeMap<_, _> = rows
+        .iter()
+        .filter(|row| row.attachment.info.queued_turn_id.is_some())
+        .filter_map(|row| Some((row.turn_id.clone(), row.scope?.0)))
+        .collect();
+    let mut delivered = BTreeMap::new();
+    if !turns.is_empty() {
+        let places = delivered::places(db, &run.session_id, &turns)?;
+        for info in rows.iter().map(|row| &row.attachment.info) {
+            if let Some(place) = info.queued_turn_id.as_ref().and_then(|id| places.get(id)) {
+                delivered.insert(info.id.clone(), *place);
+            }
+        }
+    }
     let mut originals = Vec::new();
     let mut result = Vec::new();
     for row in rows {
@@ -383,6 +419,7 @@ fn replay(
     // Keep the original tie order at the replay budget boundary.
     result.extend(shown.keys().filter_map(|id| restored.remove(id)));
     let mut current = select(db, result.iter().collect(), descriptions)?;
+    current.delivered = delivered;
     if latest.is_empty()
         || descriptions.is_none()
         || !current

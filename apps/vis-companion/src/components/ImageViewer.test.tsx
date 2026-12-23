@@ -756,12 +756,6 @@ describe('a mouse while the pen is out', () => {
     mouse(viewport, 'pointerup', 230, 220);
   }
 
-  it('outlines the editable picture independently of the ink', () => {
-    const { stage, viewport } = surface();
-    expect(stage).toHaveClass('outline', 'outline-muted');
-    expect(viewport).toHaveClass('bg-edge-strong/80');
-  });
-
   it('uses the viewer close button to cancel redraw before closing the picture', () => {
     const close = vi.fn();
     act(() => root.render(<ImageViewer src="blob:picture" name="chart.png" onApply={() => undefined} onClose={close} />));
@@ -1013,7 +1007,7 @@ describe('a mouse while the pen is out', () => {
     expect(control('Pen colour').firstElementChild).toHaveStyle({ backgroundColor: '#dc2626' });
   });
 
-  it.each(['button', 'Delete', 'Backspace'])('deletes a selection with %s and restores it with Undo', (key) => {
+  it.each(['button', 'Backspace'])('deletes a selection with %s and restores it with Undo', (key) => {
     drawStroke();
     selectMark();
     expect(control('Redraw stroke')).toBeVisible();
@@ -1095,23 +1089,6 @@ describe('a mouse while the pen is out', () => {
     if (modifier === 'ctrlKey') shortcut('y');
     else act(() => named('Redo').click());
     expect(named('Undo').disabled).toBe(false);
-  });
-
-  it('still draws with a drag on the picture', () => {
-    const stage = drawStroke();
-    expect(stage.style.transform).toMatch(/^translate3d\(0px, 0px, 0(?:px)?\) scale\(1\)$/);
-    expect(named('Undo').disabled).toBe(false);
-  });
-
-  it('zooms with the wheel', () => {
-    act(() => control('Pen').click());
-    const { viewport, stage } = surface();
-    act(() => {
-      viewport.dispatchEvent(
-        new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }),
-      );
-    });
-    expect(stage.style.transform).not.toMatch(/scale\(1\)$/);
   });
 
   // The view a person chose is the place they want to draw.

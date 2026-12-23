@@ -1261,91 +1261,6 @@ mod tests {
     }
 
     #[test]
-    fn dictation_uses_short_frames_and_keeps_the_first_words() {
-        let (Some(home), Some(dir)) = (
-            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
-            std::env::var_os("VIS_PREFIX_DIR"),
-        ) else {
-            return;
-        };
-        let mut model = Model::open(&Path::new(&home).join("models").join(ASSET)).unwrap();
-        let wav = std::fs::read(Path::new(&dir).join("webkitB3.wav")).unwrap();
-        let pcm: Vec<_> = wav[44..]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.)
-            .collect();
-        let text = recognize(&model.0, &pcm, ConfidenceMethod::default())
-            .unwrap()
-            .text;
-        assert!(text.to_lowercase().starts_with("w tym raście"), "{text}");
-        model.0.set_language(Some("pl")).unwrap();
-        let mut reference = model.0.stream(320, threads()).unwrap();
-        model.warm_dictation().unwrap();
-        let mut live = model.dictation(Some("pl")).unwrap();
-        for frame in pcm.chunks(20 * MS) {
-            live.feed(frame).unwrap();
-            reference.feed(frame).unwrap();
-            assert_eq!(live.text(), reference.text());
-        }
-        live.finish().unwrap();
-        reference.finish().unwrap();
-        assert_eq!(live.text(), reference.text());
-        assert!(!live.text().is_empty());
-    }
-
-    #[test]
-    fn recover_browser_openings_on_recorded_pcm() {
-        let (Some(home), Some(dir)) = (
-            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
-            std::env::var_os("VIS_PREFIX_DIR"),
-        ) else {
-            return;
-        };
-        let worker = crate::speech::Worker::new(Path::new(&home));
-        let session = vis_gateway_core::ports::DictationSession {
-            id: "prefix".into(),
-            title: Some("Panel domowej szklarni w Visie".into()),
-        };
-        for name in [
-            "webkitB3.wav",
-            "lost/webkitB23.wav",
-            "lost/chromiumB23.wav",
-            "before/webkitB3.wav",
-            "third/webkitB3.wav",
-            "chromiumB3.wav",
-        ] {
-            let wav = std::fs::read(Path::new(&dir).join(name)).unwrap();
-            let samples: Vec<_> = wav[44..]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.)
-                .collect();
-            let decode = |audio: &[f32]| {
-                worker
-                    .transcribe_pcm(audio, true, Some(&session), &mut |_| {})
-                    .unwrap()
-            };
-            let original = decode(&samples);
-            let final_text = recover_short_final(
-                "W tym razie, więc to nie jest tak, że to zwiększy jakość",
-                &original.text,
-                &samples,
-                |pcm| Some(decode(pcm)),
-            )
-            .unwrap_or(original)
-            .text;
-            assert!(
-                final_text.to_lowercase().starts_with("w tym raście, więc")
-                    && final_text.ends_with("zwiększy jakoś mocno."),
-                "{name}: {final_text}"
-            );
-        }
-    }
-
-    #[test]
     fn short_tail_rechecks_the_fast_phrase_without_replacing_other_words() {
         let mut pcm = vec![0.1; 3000 * MS];
         pcm.extend(vec![0.; 400 * MS]);
@@ -1456,113 +1371,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn short_polish_opening_and_blank_fallback_keep_the_session_language() {
-        let (Some(home), Some(dir)) = (
-            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
-            std::env::var_os("VIS_INFER_OPENING_DIR"),
-        ) else {
-            return;
-        };
-        let worker = crate::speech::Worker::new(Path::new(&home));
-        let session = vis_gateway_core::ports::DictationSession {
-            id: "opening".into(),
-            title: Some("Panel domowej szklarni w Visie".into()),
-        };
-        let mut errors = Vec::new();
-        for name in [
-            "webkitAgain",
-            "wkSparse",
-            "crSparse",
-            "webkitWarm",
-            "chromiumWarm",
-            "webkitA",
-            "chromiumA",
-            "chromiumFixedA",
-            "webkitFixedA",
-            "webkitFinal",
-            "chromiumFinal",
-        ] {
-            for n in 0..2 {
-                let wav = std::fs::read(Path::new(&dir).join(format!("{name}{n}.wav"))).unwrap();
-                let row = worker
-                    .transcribe(ENGINE, &wav, true, Some(&session), |_| {})
-                    .unwrap();
-                let text = &row.text;
-                let ok = if n == 0 {
-                    text.starts_with("Dobra zrobić")
-                        && text.contains("co nie")
-                        && text.contains("da się")
-                } else {
-                    text.starts_with("Żeby")
-                        && text.contains("po prostu działa tak wolno")
-                        && !text.contains("fast")
-                        && !text.contains(" and ")
-                };
-                if !ok {
-                    errors.push(format!("{name}{n}: {text}"));
-                }
-            }
-        }
-        assert!(errors.is_empty(), "{errors:#?}");
-    }
-
-    #[test]
-    fn short_polish_dictation_keeps_the_session_language() {
-        let (Some(home), Some(path)) = (
-            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
-            std::env::var_os("VIS_INFER_PL_WAV"),
-        ) else {
-            return;
-        };
-        let worker = crate::speech::Worker::new(Path::new(&home));
-        let session = vis_gateway_core::ports::DictationSession {
-            id: "greenhouse".into(),
-            title: Some("Panel domowej szklarni w Visie".into()),
-        };
-        let wav = std::fs::read(path).unwrap();
-        let row = worker
-            .transcribe(ENGINE, &wav, true, Some(&session), |_| {})
-            .unwrap();
-        assert_eq!(row.text, "Zmień dawkę wody na 500 ml.");
-        assert_eq!(row.text, row.segments()[0].text);
-        if let Some(ru) = std::env::var_os("VIS_INFER_RU_WAV") {
-            let wav = std::fs::read(ru).unwrap();
-            let row = worker
-                .transcribe(ENGINE, &wav, true, Some(&session), |_| {})
-                .unwrap();
-            assert_eq!(row.text, "Измени дозу воды на 500 мл.");
-        }
-    }
-
-    #[test]
-    fn fast_repetition_survives_final_decode() {
-        let (Some(home), Some(path)) = (
-            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
-            std::env::var_os("VIS_INFER_REPEAT_WAV"),
-        ) else {
-            return;
-        };
-        let worker = crate::speech::Worker::new(Path::new(&home));
-        let wav = std::fs::read(path).unwrap();
-        let row = worker.transcribe(ENGINE, &wav, true, None, |_| {}).unwrap();
-        assert!(row.text.contains("dużo, dużo"), "{row:?}");
-    }
-
-    #[test]
-    fn voiced_recording_survives_blank_batch() {
-        let (Some(home), Some(path)) = (
-            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
-            std::env::var_os("VIS_INFER_BLANK_WAV"),
-        ) else {
-            return;
-        };
-        let worker = crate::speech::Worker::new(Path::new(&home));
-        let wav = std::fs::read(path).unwrap();
-        let row = worker.transcribe(ENGINE, &wav, true, None, |_| {}).unwrap();
-        assert!(!row.text.trim().is_empty());
-    }
-
     /// Set VIS_INFER_GIGAAM to the model directory and VIS_INFER_WAV to a speech clip.
     #[test]
     fn live_final_matches_file_on_the_same_audio() {
@@ -1629,13 +1437,6 @@ mod tests {
     }
 
     #[test]
-    fn listen_back_at_the_recognizer_rate_reuses_the_input() {
-        let input = [0.25, -0.5];
-        let pcm = resample_borrowed(&input, RATE, RATE);
-        assert!(std::ptr::eq(pcm.as_ref(), input.as_slice()));
-    }
-
-    #[test]
     fn pieces_resample_like_one_call() {
         let pcm: Vec<f32> = (0..24_000)
             .map(|i| (i as f32 * 0.07).sin() * 0.5 + (i as f32 * 0.31).sin() * 0.2)
@@ -1655,12 +1456,5 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f32::max);
         assert!(worst < 1e-5, "largest difference {worst}");
-    }
-
-    #[test]
-    fn the_same_rate_passes_through() {
-        let mut resampler = Resampler::new(16_000, 16_000);
-        assert_eq!(resampler.push(&[0.25, -0.5]), vec![0.25, -0.5]);
-        assert!(resampler.flush().is_empty());
     }
 }

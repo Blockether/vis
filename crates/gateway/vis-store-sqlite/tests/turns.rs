@@ -618,7 +618,7 @@ fn a_running_turn_sums_its_iterations_and_finish_does_not_double_them() {
 }
 
 #[test]
-fn trace_prefix_and_retry_exclude_old_payloads_but_keep_exact_read() {
+fn retry_starts_a_new_attempt_but_keeps_exact_read() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);
     let id = turn(&db, &sid, "history");
@@ -630,23 +630,14 @@ fn trace_prefix_and_retry_exclude_old_payloads_but_keep_exact_read() {
         })
         .unwrap()
     };
-    let first = add("prefix step 1");
+    add("prefix step 1");
     let second = add("prefix step 2");
-    let full = db.turn_trace(&id, None, Some("stale")).unwrap();
-    let revision = full.trace_revision.unwrap();
-    let prefix = db.turn_trace(&id, Some(1), Some(&revision)).unwrap();
-    assert_eq!(prefix.prefix_revision, Some(revision.clone()));
-    assert_eq!(prefix.iterations[0].id, first);
-    assert_eq!(prefix.iterations.len(), 1);
     db.turn_retry(&id, None, None, None).unwrap();
     let new = add("  /help");
-    let repair = db.turn_trace(&id, Some(1), Some(&revision)).unwrap();
-    assert_ne!(repair.trace_revision, Some(revision));
-    assert_eq!(repair.iterations[0].id, new);
-    assert_eq!(repair.iterations[0].position, 1);
     let meta = db.iterations_meta(&[id.clone(), "missing".into()]).unwrap();
     assert!(meta["missing"].is_empty());
     assert_eq!(meta[&id][0].id, new);
+    assert_eq!(meta[&id][0].position, 1);
     assert!(meta[&id][0].is_local_command_candidate);
     assert_eq!(
         db.iterations_exact(
@@ -657,6 +648,121 @@ fn trace_prefix_and_retry_exclude_old_payloads_but_keep_exact_read() {
             .code,
         "prefix step 2"
     );
+}
+
+fn running_step(turn: &str, position: i64, revision: i64) -> serde_json::Value {
+    let id = format!("{turn}:{position}");
+    serde_json::json!({"id":id,"position":position,"revision":revision,"status":"running",
+        "blocks":[
+            {"id":format!("{id}:0"),"index":0,"status":"done","stdout":"a"},
+            {"id":format!("{id}:1"),"index":1,"status":"running","started_at":5}],
+        "waiting":[{"id":format!("{id}:2"),"index":2,"code":"ls()","tool_call_id":"b"}]})
+}
+
+fn never_ran(step: &serde_json::Value, status: &str) {
+    let id = format!("{}:2", step["id"].as_str().unwrap());
+    assert_eq!(
+        step["blocks"][2],
+        serde_json::json!({"id":id,"index":2,"code":"ls()","tool_call_id":"b","status":status})
+    );
+    assert_eq!(step.get("waiting"), None);
+}
+
+fn stored_steps(db: &SqliteStore, turn: &str) -> Vec<serde_json::Value> {
+    db.turns_steps(&[turn.to_owned()]).unwrap()[turn]
+        .iter()
+        .map(|row| row.step.clone())
+        .collect()
+}
+
+#[test]
+fn a_step_is_replaced_only_by_a_higher_revision() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let id = turn(&db, &sid, "steps");
+    let new = running_step(&id, 1, 3);
+    assert!(db.step_put(&id, None, &new).unwrap());
+    for revision in [2, 3] {
+        let mut old = running_step(&id, 1, revision);
+        old["assistant_prose"] = "late".into();
+        db.step_put(&id, None, &old).unwrap();
+    }
+    // A read gives the calls that wait only when the step is closed.
+    let mut read = new;
+    read.as_object_mut().unwrap().shift_remove("waiting");
+    assert_eq!(stored_steps(&db, &id), [read]);
+}
+
+#[test]
+fn a_stopped_gateway_leaves_no_open_step_and_a_cancel_closes_it() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let lost = turn(&db, &sid, "lost");
+    db.step_put(&lost, None, &running_step(&lost, 1, 2))
+        .unwrap();
+    assert_eq!(db.interrupt_open_steps(&[]).unwrap(), 1);
+    let step = &stored_steps(&db, &lost)[0];
+    assert_eq!(
+        (&step["status"], &step["revision"]),
+        (&"interrupted".into(), &3.into())
+    );
+    assert_eq!(step["blocks"][0]["status"], "done");
+    assert_eq!(step["blocks"][1]["status"], "interrupted");
+    never_ran(step, "interrupted");
+    assert_eq!(db.interrupt_open_steps(&[]).unwrap(), 0);
+
+    let cancelled = turn(&db, &sid, "cancelled");
+    db.step_put(&cancelled, None, &running_step(&cancelled, 1, 1))
+        .unwrap();
+    db.turn_finish(
+        &cancelled,
+        &FinishTurn {
+            status: Some(TurnStatus::Interrupted),
+            prior_outcome: Some("cancelled".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let step = &stored_steps(&db, &cancelled)[0];
+    assert_eq!(step["status"], "cancelled");
+    assert_eq!(step["blocks"][1]["status"], "cancelled");
+    never_ran(step, "cancelled");
+}
+
+#[test]
+fn a_partial_call_goes_away_when_the_gateway_stops() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let id = turn(&db, &sid, "partial");
+    let step = serde_json::json!({"id":format!("{id}:1"),"position":1,"revision":2,
+        "status":"running","blocks":[{"id":format!("{id}:1:0"),"index":0,"status":"running"}]});
+    db.step_put(&id, None, &step).unwrap();
+    db.interrupt_open_steps(&[]).unwrap();
+    assert_eq!(stored_steps(&db, &id)[0]["blocks"], json!([]));
+}
+
+/// Vis before the Rust gateway saved a turn of a stopped gateway as a cancel. Its error
+/// block still tells them apart.
+#[test]
+fn an_old_row_of_a_stopped_gateway_is_not_a_cancel() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    for (code, stopped) in [("turn_interrupted", true), ("stopped", false)] {
+        let id = turn(&db, &sid, code);
+        db.turn_finish(
+            &id,
+            &FinishTurn {
+                status: Some(TurnStatus::Interrupted),
+                prior_outcome: Some("cancelled".into()),
+                content: Some(json!([{"id":"e","type":"error","code":code,"message":"Stopped."}])),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let row = db.session_turn(&sid, &id).unwrap().unwrap();
+        assert_eq!(row.meta.status, TurnStatus::Interrupted);
+        assert_eq!(row.is_cancelled(), !stopped);
+    }
 }
 
 #[test]

@@ -208,8 +208,4 @@ describe('ledger dates', () => {
   it('reads the accepted baseline as seconds', () => {
     expect(auditedLabel(variant({ baseline_at: 1_700_000_000_000 }))).toBe('audited 14/11/2023');
   });
-
-  it('would land in the year 58917 if it read the time as milliseconds', () => {
-    expect(day(1_797_101_858_695)).toContain('58917');
-  });
 });

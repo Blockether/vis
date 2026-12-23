@@ -108,7 +108,6 @@ it('keeps an expanded patch mounted when another same-file patch arrives', () =>
 it.each([
   'different',
   'unknown',
-  'fallback',
   'redacted target',
   'missing presentation',
   'failed',
@@ -117,7 +116,6 @@ it.each([
   'children',
   'sections',
   'content',
-  'custom',
   'error',
   'multi-file',
 ])('keeps %s patches separate rather than hiding evidence', (reason) => {

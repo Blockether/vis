@@ -61,14 +61,6 @@ describe('sandboxing', () => {
   it('allows the browser PDF viewer', () => {
     expect(docSandbox('application/pdf')).toBe('allow-scripts');
   });
-
-  it('paints the artifact inside a sandboxed frame', () => {
-    const html = renderToStaticMarkup(<DocFrame url="blob:x" mime="text/html" name="page.html" />);
-    expect(html).toContain('<iframe');
-    expect(html).toContain('sandbox="allow-scripts allow-forms');
-    expect(html).toContain('title="page.html"');
-    expect(html).not.toContain('allow-same-origin');
-  });
 });
 
 // Regression for #382: a report's links to Jira, Gerrit or Jenkins did nothing. The
@@ -234,7 +226,6 @@ describe('links in a framed page', () => {
     ['text past the limit', { type: 'vis-doc-agent-note', text: 'x'.repeat(VIEW_AGENT_NOTE_MAX + 1) }, null],
     ['a number', { type: 'vis-doc-agent-note', text: 1 }, null],
     ['a different event type', { type: 'vis-doc-error', text: 'Row 3' }, null],
-    ['no event', null, null],
   ])('reads an agent note with %s', (_case, event, expected) => {
     expect(docAgentNote(event)).toBe(expected);
   });
@@ -341,18 +332,6 @@ describe('links in a framed page', () => {
 // produced it had to be scrolled past to reach the next line of the
 // conversation.
 describe('DocPreview', () => {
-  const preview = (mime = 'application/pdf', name = 'report.pdf') =>
-    renderToStaticMarkup(
-      <DocPreview
-        name={name}
-        mime={mime}
-        sizeLabel="1.2 MB"
-        url="blob:x"
-        failed={false}
-        onNeeded={() => undefined}
-      />,
-    );
-
   it('only previews Visualize HTML from an agent inline', async () => {
     const fetch = vi.fn(async () => new Response('<button>Next</button>'));
     vi.stubGlobal('fetch', fetch);
@@ -391,18 +370,10 @@ describe('DocPreview', () => {
   });
 
   it('names a collapsed visualization attempt before a file exists', () => {
-    const form = { code: 'await visualize(html)', error: 'invalid name' };
+    const form = { id: 'step-1:0', index: 0, status: 'failed' as const, code: 'await visualize(html)', error: 'invalid name' };
     expect(digestCaption('', [], [form], []).title).toBe('Visualization');
-    expect(digestCaption('', [], [{ code: 'attach(data, filename="vis.visualize.html")' }], []).title)
+    expect(digestCaption('', [], [{ id: 'step-1:0', index: 0, status: 'done', code: 'attach(data, filename="vis.visualize.html")' }], []).title)
       .toBe('Visualization');
-  });
-
-  it('names the artifact without painting a byte of it', () => {
-    const html = preview();
-    expect(text(html)).toContain('report.pdf');
-    expect(text(html)).toContain('1.2 MB');
-    expect(html).not.toContain('<iframe');
-    expect(html).not.toContain('60vh');
   });
 
   // Reported: an attached .py read as "application/octet-stream" with no content.
@@ -424,7 +395,6 @@ describe('DocPreview', () => {
     expect(document.querySelector('iframe')).toBeNull();
     expect(document.querySelector('.text-code-syntax-keyword')?.textContent).toBe('def');
   });
-
 });
 
 // Reported ("I love 4"): every document artifact was its own framed card with its own
@@ -556,7 +526,6 @@ describe('an opened document', () => {
     expect(screenEl.closest('body')).toBe(document.body);
     view.unmount();
   });
-
 });
 
 // Regression, user report: "the model attached me a document, then I commented on

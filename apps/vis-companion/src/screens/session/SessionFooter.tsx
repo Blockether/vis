@@ -24,7 +24,8 @@ export function PhaseStatus({ model, joined }: { model: SessionViewModel; joined
   const progress = connected && !runningTurn.cancelling ? runningTurn.progress : undefined;
   const props = {
     phase: runningTurnPhase(
-      model.visibleTurns.paintedRunningTurn ?? runningTurn,
+      runningTurn,
+      model.visibleTurns.paintedRunningTurn?.steps ?? [],
       connected,
       model.sessionFiles.sessionRoots,
       model.recordingUpdates.watching,

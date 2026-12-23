@@ -3,21 +3,32 @@ import { ReadableStream } from 'node:stream/web';
 import { TextEncoder } from 'node:util';
 import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GatewayClient } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import { attached } from '../lib/attach-test-fixture';
-import type { AttachedTurn } from '../lib/types';
+import type { AttachedTurn, TurnSteps } from '../lib/types';
 import fixture from '../../../../contract/fixtures/attach-stream.json';
 import { SessionScreen } from './SessionScreen';
-import { renderSessionScreen, subscriptionHub } from './session-screen-harness';
+import { stepRevisions } from '../dev/story-steps';
+import {
+  attachedTurn, renderSessionScreen, stepUpdated, subscriptionHub, turnRow, turnStep,
+} from './session-screen-harness';
 
 let hub: SessionSubscriptionHub | undefined;
 afterEach(() => { cleanup(); hub?.dispose(); vi.unstubAllGlobals(); });
 
 // Regression, session 78b0c0b5-f5ba-453f-97ee-af0a85f72d25: show the open step first.
-it('paints step 3 on the first attach commit while the other reads wait', async () => {
-  const snapshot = fixture.attaches.find((entry) => entry.name === 'cold running')!.attached;
+it('paints the open step 3 on the first attach commit while the other reads wait', async () => {
+  const cold = fixture.attaches.find((entry) => entry.name === 'cold running')!.attached;
+  const tid = cold.turn!.turn_id;
+  const steps = [1, 2, 3].map((position) => turnStep(tid, position, {
+    status: position === 3 ? 'running' : 'done', assistant_prose: `Prose of step ${position}`,
+    blocks: [{ status: position === 3 ? 'running' : 'done', code: 'work()' }],
+  }));
+  const snapshot = { ...cold, turn: { ...cold.turn, ...attachedTurn(tid, steps, cold.turn!.start as AttachedTurn['start'], {
+    progress: { progress: 'running-block', iteration: 3 },
+  }) } };
   const sid = snapshot.session_id;
   const streamId = 'test-stream';
   let body!: ReadableStreamDefaultController<Uint8Array>;
@@ -59,6 +70,7 @@ it('paints step 3 on the first attach commit while the other reads wait', async 
     sent({ ...snapshot, attach_id: 1, server_time_ms: Date.now() });
   });
   expect(commits[0]).toMatch(/is running .*code \(iter 3\)/i);
+  expect(commits[0]).toContain('Prose of step 3');
   expect(commits[0]).not.toMatch(/Vis sent your message/);
   expect(getStreams.map((url) => url.search)).toEqual(['?fleet=true&app_patches=elided&app_opens=summary']);
   expect(controls).toHaveLength(1);
@@ -68,30 +80,35 @@ it('paints step 3 on the first attach commit while the other reads wait', async 
 });
 
 
-it('paints a bounded start and reads the full request from the turn row', async () => {
+// The gateway cuts a long start at attach. The turn itself has the whole request.
+it('paints a cut start, reads the full request once and keeps it', async () => {
   const sample = fixture.compactions.find((entry) => entry.name === 'long request keeps a bounded start')!;
   const state = sample.state as AttachedTurn;
   const start = sample.log[0];
   if (!('request' in start) || typeof start.request !== 'string') throw new Error('Expected the original request');
   const request = start.request;
-  let deliver!: (row: { status: string; request: string }) => void;
-  const turnStatus = vi.fn(() => new Promise<{ status: string; request: string }>((resolve) => { deliver = resolve; }));
+  expect(state.start.request).not.toBe(request);
+  let deliver!: () => void;
+  const turnStatus = vi.fn(() => new Promise((resolve) => {
+    deliver = () => resolve({ status: 'running', request });
+  }));
   const subscriptions = subscriptionHub();
   renderSessionScreen({ client: { turnStatus }, subscriptions: { ...subscriptions,
     subscribeConnection: (set: (connected: boolean) => void) => { set(true); return () => {}; },
   } });
-  const iteration = 3;
-  act(() => subscriptions.emit(attached('s1', { turn: { ...state, iteration, frames: [
-    ...state.frames,
-    { type: 'turn.progress', turn_id: state.turn_id, iteration, progress: 'running-block' },
-  ] } })));
+  const turn = { ...state, is_start_truncated: true as const, progress: { turn_id: state.turn_id, iteration: 3, progress: 'running-block' } };
+  await act(async () => subscriptions.emit(attached('s1', { turn })));
   expect(screen.getAllByText(/Vis is running code \(iter 3\)/).length).toBeGreaterThan(0);
   expect(screen.queryByText(/Vis sent your message/)).toBeNull();
+  expect(screen.getByText(state.start.request!)).toBeVisible();
   expect(screen.queryByText(request)).toBeNull();
-  expect(turnStatus).toHaveBeenCalledExactlyOnceWith('s1', state.turn_id, expect.any(AbortSignal));
-  await act(async () => deliver({ status: 'streaming', request }));
+  await act(async () => deliver());
+  expect(screen.getByText(request)).toBeVisible();
+  // A resume sends the cut start again. It must not cut the request that is on screen.
+  await act(async () => subscriptions.emit(attached('s1', { reset: false, turn })));
   expect(screen.getByText(request)).toBeVisible();
   expect(screen.getAllByText(/Vis is running code \(iter 3\)/).length).toBeGreaterThan(0);
+  expect(turnStatus).toHaveBeenCalledOnce();
 });
 
 it('paints image chips from the attached start before the attachment read finishes', async () => {
@@ -102,11 +119,9 @@ it('paints image chips from the attached start before the attachment read finish
     finish = () => resolve([{ ...image, base64: 'iVBORw0KGgo=' }]);
   }));
   const view = renderSessionScreen({ subscriptions, client: { fetchTurnAttachments } });
-  const start = { type: 'turn.started', session_id: 's1', turn_id: 'picture',
-    request: 'Literal [IMAGE #1] then [IMAGE #2]', attachments: [image] };
-  act(() => subscriptions.emit(attached('s1', { turn: {
-    turn_id: start.turn_id, iteration: 0, is_truncated: false, frames: [start],
-  } })));
+  act(() => subscriptions.emit(attached('s1', { turn: attachedTurn('picture', [], {
+    request: 'Literal [IMAGE #1] then [IMAGE #2]', attachments: [image],
+  }) })));
   expect(fetchTurnAttachments).toHaveBeenCalled();
   const message = () => view.container.querySelector('[data-transcript-message]')?.textContent;
   expect(message()).toContain('Literal [IMAGE #1] then Image #2');
@@ -114,20 +129,17 @@ it('paints image chips from the attached start before the attachment read finish
   expect(screen.getByRole('button', { name: /Image #2/ })).toBeVisible();
 });
 
-it('reads every attachment after a cut start replaces the same running turn', async () => {
+it('reads every attachment that a cut start leaves out', async () => {
   const tid = 'bounded-files';
   const path = `/v1/sessions/s1/turns/${tid}`;
   const first = { id: 'notes', filename: 'notes.txt', media_type: 'text/plain' };
   const second = { id: 'summary', filename: 'summary.txt', media_type: 'text/plain' };
   const image = { filename: 'diagram.png', media_type: 'image/png' };
-  const clip = { filename: 'clip.mp4', media_type: 'video/mp4' };
+  const clip = { id: 'clip', filename: 'clip.mp4', media_type: 'video/mp4' };
   const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=';
-  let cut = false;
   const fetch = vi.fn(async (input: string) => {
     const url = new URL(input);
-    if (url.pathname === path) return Response.json({ status: 'streaming', request: 'Internal text', display_request: 'Full visible request' });
     if (url.pathname !== `${path}/attachments`) throw new Error(`Unexpected read: ${input}`);
-    if (!cut) return Response.json({ attachments: [first] });
     return Response.json({ attachments: [first, { ...image, base64 }, second,
       url.search ? clip : { ...clip, base64: 'AAAA' }] });
   });
@@ -135,17 +147,12 @@ it('reads every attachment after a cut start replaces the same running turn', as
   const client = new GatewayClient({ url: 'https://bounded-files.example.com' });
   const subscriptions = subscriptionHub();
   renderSessionScreen({ subscriptions, client: {
-    turnStatus: client.turnStatus.bind(client), fetchTurnAttachments: client.fetchTurnAttachments.bind(client),
+    turnStatus: async () => ({ status: 'running', request: 'Full visible request' }),
+    fetchTurnAttachments: client.fetchTurnAttachments.bind(client),
   } });
-  const start = { type: 'turn.started', session_id: 's1', turn_id: tid, request: 'Short request' };
-  act(() => subscriptions.emit(attached('s1', { turn: { turn_id: tid, iteration: 0, is_truncated: false, frames: [start] } })));
-  expect(await screen.findByText(first.filename)).toBeVisible();
-  expect(screen.queryByText(second.filename)).toBeNull();
-
-  cut = true;
-  act(() => subscriptions.emit(attached('s1', { attach_id: 2, turn: { turn_id: tid, iteration: 0, is_truncated: true, frames: [
-    { ...start, attachments: [first, image] },
-  ] } })));
+  act(() => subscriptions.emit(attached('s1', { turn: attachedTurn(tid, [], {
+    request: 'Short request', attachments: [first, image],
+  }, { is_start_truncated: true }) })));
   expect(await screen.findByText('Full visible request')).toBeVisible();
   expect(await screen.findByText(second.filename)).toBeVisible();
   expect(screen.getByText(first.filename)).toBeVisible();
@@ -162,20 +169,19 @@ it.each(['cuts the entries', 'cuts all optional keys'])('reads the Council batch
     { entry_id: 2, thread_id: 13, content: 'Second full Council message', note: 'Second note' },
   ];
   const batch = { ...entries[0], note: 'Council batch note', entries };
-  const path = `/v1/sessions/s1/turns/${tid}`;
-  const fetch = vi.fn(async (input: string) => {
-    if (new URL(input).pathname !== path) throw new Error(`Unexpected read: ${input}`);
-    return Response.json({ status: 'streaming', request: 'Full request', request_kind: 'council', council: batch });
-  });
-  vi.stubGlobal('fetch', fetch);
-  const client = new GatewayClient({ url: 'https://bounded-council.example.com' });
   const subscriptions = subscriptionHub();
-  renderSessionScreen({ subscriptions, client: { turnStatus: client.turnStatus.bind(client) } });
+  let deliver!: () => void;
+  const turnStatus = () => new Promise((resolve) => {
+    deliver = () => resolve({ status: 'running', request: 'Full request', request_kind: 'council', council: batch });
+  });
+  renderSessionScreen({ subscriptions, client: { turnStatus } });
   const fallback = fixture.compactions.find((entry) => entry.name === 'seed fallback keeps the full identity and times')!.state as AttachedTurn;
-  const seed = { ...fallback.frames[0], session_id: 's1', turn_id: tid };
+  const seed = { ...fallback.start, turn_id: tid };
   const start = cut === 'cuts the entries' ? { ...seed, request: 'Short request', request_kind: 'council' as const,
-    council: { ...entries[0], note: 'Cut batch note', content: 'Cut message' } } : seed;
-  act(() => subscriptions.emit(attached('s1', { turn: { ...fallback, turn_id: tid, frames: [start] } })));
+    council: { ...entries[0], note: 'Cut batch note', content: 'Cut message' } as never } : seed;
+  act(() => subscriptions.emit(attached('s1', { turn: attachedTurn(tid, [], start, { is_start_truncated: true }) })));
+  if (cut === 'cuts the entries') expect(screen.getAllByRole('button', { name: /Council/ }).length).toBeGreaterThan(0);
+  await act(async () => deliver());
   fireEvent.click(await screen.findByRole('button', { name: /Council/ }));
   await waitFor(() => expect(screen.queryByText('Cut message')).toBeNull());
   for (const entry of entries) {
@@ -183,88 +189,96 @@ it.each(['cuts the entries', 'cuts all optional keys'])('reads the Council batch
   }
 });
 
-it('keeps a slow history read alive as the attached turn advances', async () => {
-  const subscriptions = subscriptionHub();
-  let finish!: () => void;
-  const turnTrace = vi.fn((_sid: string, _tid: string, _signal: AbortSignal) => new Promise((resolve) => {
-    finish = () => resolve([{ position: 1, assistant_prose: 'Earlier progress' }]);
-  }));
-  renderSessionScreen({ subscriptions, client: { turnTrace } });
+describe('the earlier steps of an attached turn', () => {
   const tid = 'long-turn';
-  await act(async () => subscriptions.emit(attached('s1', { seq: 4, turn: {
-    turn_id: tid, iteration: 2, is_truncated: false, frames: [
-      { type: 'turn.started', turn_id: tid, request: 'Keep working' },
-    ],
-  } })));
-  expect(turnTrace).toHaveBeenCalledTimes(1);
-  await act(async () => subscriptions.emit({ type: 'iteration.completed', turn_id: tid, iteration: 2, seq: 5 }));
-  expect(turnTrace.mock.calls[0][2].aborted).toBe(false);
-  expect(turnTrace).toHaveBeenCalledTimes(1);
-  await act(async () => finish());
-  expect(await screen.findByText('Earlier progress')).toBeVisible();
-});
+  const first = turnStep(tid, 1, { status: 'done', assistant_prose: 'Earlier progress' });
+  const second = turnStep(tid, 2, { assistant_prose: 'Current progress' });
+  const answer: TurnSteps = { turn_id: tid, revisions: stepRevisions([first, second]), steps: [first] };
 
-it('retries a failed history read on the next completion', async () => {
-  const subscriptions = subscriptionHub();
-  const turnTrace = vi.fn(async () => [{ position: 1, assistant_prose: 'Recovered progress' }])
-    .mockRejectedValueOnce(new Error('Offline'));
-  renderSessionScreen({ subscriptions, client: { turnTrace } });
-  const tid = 'retry-turn';
-  await act(async () => subscriptions.emit(attached('s1', { seq: 4, turn: {
-    turn_id: tid, iteration: 2, is_truncated: false, frames: [
-      { type: 'turn.started', turn_id: tid, request: 'Keep working' },
-    ],
-  } })));
-  expect(turnTrace).toHaveBeenCalledTimes(1);
-  await act(async () => subscriptions.emit({ type: 'iteration.completed', turn_id: tid, iteration: 2, seq: 5 }));
-  expect(await screen.findByText('Recovered progress')).toBeVisible();
-  expect(turnTrace).toHaveBeenCalledTimes(2);
+  it('keeps a slow read alive as the attached turn advances', async () => {
+    const subscriptions = subscriptionHub();
+    let finish!: () => void;
+    const readTurnSteps = vi.fn((_sid: string, _tid: string, _positions: number[]) =>
+      new Promise<TurnSteps>((resolve) => { finish = () => resolve(answer); }));
+    renderSessionScreen({ subscriptions, client: { readTurnSteps } });
+    await act(async () => subscriptions.emit(attached('s1', { seq: 4, turn: attachedTurn(tid, [first, second]) })));
+    expect(readTurnSteps.mock.calls.map(([, turn, positions]) => [turn, positions])).toEqual([[tid, [1]]]);
+    await act(async () => {
+      subscriptions.emit(stepUpdated(tid, { ...second, revision: 2, status: 'done' }, { seq: 5 }));
+      subscriptions.emit(stepUpdated(tid, turnStep(tid, 3, { assistant_prose: 'Next progress' }), { seq: 6 }));
+    });
+    expect(readTurnSteps).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(await screen.findByText('Earlier progress')).toBeVisible();
+    expect(await screen.findByText('Next progress')).toBeVisible();
+    expect(readTurnSteps).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a failed read without another event', async () => {
+    vi.useFakeTimers();
+    try {
+      const subscriptions = subscriptionHub();
+      const readTurnSteps = vi.fn(async () => answer).mockRejectedValueOnce(new Error('Offline'));
+      renderSessionScreen({ subscriptions, client: { readTurnSteps } });
+      await act(async () => subscriptions.emit(attached('s1', { seq: 4, turn: attachedTurn(tid, [first, second]) })));
+      expect(readTurnSteps).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTimeAsync(1_000));
+      expect(screen.getByText('Earlier progress')).toBeVisible();
+      expect(readTurnSteps).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads an open step that the attach leaves out', async () => {
+    const subscriptions = subscriptionHub();
+    const large = turnStep(tid, 1, { revision: 7, assistant_prose: 'The full large step' });
+    const readTurnSteps = vi.fn(async (_sid: string, _tid: string, _positions: number[]) => ({ turn_id: tid, revisions: stepRevisions([large]), steps: [large] }));
+    renderSessionScreen({ subscriptions, client: { readTurnSteps } });
+    await act(async () => subscriptions.emit(attached('s1', { seq: 4,
+      turn: attachedTurn(tid, [large], {}, { open_step: undefined }) })));
+    expect(await screen.findByText('The full large step')).toBeVisible();
+    expect(readTurnSteps.mock.calls.map(([, turn, positions]) => [turn, positions])).toEqual([[tid, [1]]]);
+  });
+
+  it('reads a step whose event was elided', async () => {
+    const subscriptions = subscriptionHub();
+    const large = turnStep(tid, 1, { revision: 7, assistant_prose: 'The full large step' });
+    const readTurnSteps = vi.fn(async (_sid: string, _tid: string, _positions: number[]) => ({ turn_id: tid, revisions: stepRevisions([large]), steps: [large] }));
+    renderSessionScreen({ subscriptions, client: { readTurnSteps } });
+    await act(async () => subscriptions.emit(attached('s1', { seq: 4, turn: attachedTurn(tid, [turnStep(tid, 1)]) })));
+    expect(readTurnSteps).not.toHaveBeenCalled();
+    await act(async () => subscriptions.emit({ type: 'event.elided', session_id: 's1', turn_id: tid, step_id: `${tid}:1`,
+      event_type: 'step.updated', reason: 'frame_size', seq: 5 }));
+    expect(await screen.findByText('The full large step')).toBeVisible();
+    expect(readTurnSteps).toHaveBeenCalledOnce();
+  });
 });
 
 it('reveals a split digest with its head, without delaying the live step', async () => {
   const subscriptions = subscriptionHub();
   const tid = 'split-digest';
-  const steps = Array.from({ length: 40 }, (_, i) => ({
-    position: i + 1, id: `step-${i}`, run: { head: 1, kind: 'steps' },
-    assistant_prose: i === 0 ? 'Full note' : undefined, forms: [{ op: 'bash', stdout: 'ok' }],
+  const steps = Array.from({ length: 40 }, (_, i) => turnStep(tid, i + 1, {
+    status: 'done', run: { head: 1, kind: 'steps' },
+    assistant_prose: i === 0 ? 'Full note' : undefined, blocks: [{ op: 'bash', stdout: 'ok' }],
   }));
+  const live = turnStep(tid, 41, { assistant_prose: 'Current note' });
   let finish!: () => void;
-  const turnTrace = vi.fn(() => new Promise((resolve) => { finish = () => resolve(steps); }));
+  const readTurnSteps = vi.fn((_sid: string, _tid: string, positions: number[]) => new Promise((resolve) => {
+    finish = () => resolve({ turn_id: tid, revisions: stepRevisions([...steps, live]),
+      steps: steps.filter((step) => positions.includes(step.position)) });
+  }));
   const { container } = renderSessionScreen({ subscriptions, client: {
-    turnTrace,
-    transcript: async () => [{ turn_id: tid, status: 'running', iterations: steps.slice(-8),
-      iterations_offset: 32, iterations_total: 40 }],
+    readTurnSteps,
+    transcript: async () => [turnRow({ turn_id: tid, status: 'running', steps: steps.slice(-8), revisions: stepRevisions(steps) })],
   } });
-  await act(async () => subscriptions.emit(attached('s1', { turn: {
-    turn_id: tid, iteration: 41, is_truncated: false, frames: [
-      { type: 'turn.started', turn_id: tid, request: 'Keep working' },
-      { type: 'iteration.completed', turn_id: tid, iteration: 41, assistant_prose: 'Current note' },
-    ],
-  } })));
+  await act(async () => subscriptions.emit(attached('s1', { turn: attachedTurn(tid, [...steps, live]) })));
   expect(screen.getByText('Current note')).toBeVisible();
   expect(container.querySelector('[data-step-digest]')).toBeNull();
   await act(async () => finish());
-  expect(screen.getByText('Full note')).toBeVisible();
+  expect(await screen.findByText('Full note')).toBeVisible();
   expect(container.querySelectorAll('[data-step-digest]')).toHaveLength(1);
   expect(screen.getByText('Current note')).toBeVisible();
-  expect(turnTrace).toHaveBeenCalledTimes(1);
-});
-
-it('shows a partial step and reads it from the trace after it ends', async () => {
-  const subscriptions = subscriptionHub();
-  const turnTrace = vi.fn(async () => [{ position: 1, assistant_prose: 'The full stored step' }]);
-  renderSessionScreen({ subscriptions, client: { turnTrace } });
-  const tid = 'partial-turn';
-  act(() => subscriptions.emit(attached('s1', { seq: 4, turn: {
-    turn_id: tid, iteration: 1, is_truncated: true, frames: [
-      { type: 'turn.started', turn_id: tid, request: 'Open the step' },
-      { type: 'event.elided', turn_id: tid, event_type: 'content.block.delta', reason: 'frame_size' },
-    ],
-  } })));
-  expect(await screen.findByText('Step data is incomplete.')).toBeVisible();
-  expect(turnTrace).not.toHaveBeenCalled();
-  await act(async () => subscriptions.emit({ type: 'iteration.completed', turn_id: tid, iteration: 1, seq: 5 }));
-  expect(await screen.findByText('The full stored step')).toBeVisible();
-  expect(screen.queryByText('Step data is incomplete.')).toBeNull();
-  expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', tid, expect.any(AbortSignal), undefined, true);
+  expect(readTurnSteps).toHaveBeenCalledTimes(1);
 });

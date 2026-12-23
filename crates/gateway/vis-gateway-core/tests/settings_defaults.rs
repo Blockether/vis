@@ -21,8 +21,8 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
     );
     let get = |path: &str| {
         let mut req = Request::new("GET", path);
-        req.headers.insert("x-vis-protocol", "25");
-        req.headers.insert("x-vis-min-gateway-protocol", "25");
+        req.headers.insert("x-vis-protocol", "26");
+        req.headers.insert("x-vis-min-gateway-protocol", "26");
         req.headers.insert("x-vis-client", "vis-tui");
         let answer = ready(gateway.handle(req));
         assert_eq!(answer.status, 200);

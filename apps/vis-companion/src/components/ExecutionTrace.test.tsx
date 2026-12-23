@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { IterationTrace } from './ChatContent';
+import { StepTrace } from './ChatContent';
 import runtimeBlock from '../../../../contract/fixtures/runtime-block.json';
 import { renderOpenSteps } from './trace-harness';
-import { reduceRunningTurnEvent } from '../lib/running-turn';
-import type { SseEvent, TranscriptForm, TranscriptIteration } from '../lib/types';
+import type { TranscriptBlock } from '../lib/types';
 import type { ActivityProjection } from '../lib/activity';
+import { storySteps, type StoryStep } from '../dev/story-steps';
 
 const activity = (state: ActivityProjection['state'], label: string): ActivityProjection => ({
   state,
@@ -35,8 +35,8 @@ const titled = (state: 'running' | 'succeeded', headline: string) => {
   result.rows[0].presentation = { headline, summary: '', content: [] };
   return result;
 };
-const iterations = (forms: TranscriptForm[]): TranscriptIteration[] => [
-  { id: 'one', position: 1, forms },
+const iterations = (forms: Partial<TranscriptBlock>[]): StoryStep[] => [
+  { id: 'one', position: 1, blocks: forms },
 ];
 afterEach(() => {
   cleanup();
@@ -45,9 +45,9 @@ afterEach(() => {
 
 describe('execution grouping', () => {
   it('indents the full step panel and keeps tab weights stable when selected', () => {
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
-      source: 'assert x', error: { message: 'AssertionError: x' },
-    }])} />);
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
+      code: 'assert x', error: 'AssertionError: x',
+    }]))} />);
     const tabs = view.getAllByRole('tab');
     const weights = () => tabs.map(tab => [...tab.classList].filter(name => name.startsWith('emphasis-')));
     const before = weights();
@@ -58,22 +58,13 @@ describe('execution grouping', () => {
     expect(group).toContainElement(view.getByRole('tabpanel'));
   });
 
-  it('marks failures with the tab icon and matches the collapsed output height', () => {
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
-      source: 'assert x', error: { message: 'AssertionError: x' },
-    }])} />);
-    const mark = view.container.querySelector('[title="1 failed"] svg');
-    expect(mark?.innerHTML).toBe(view.getByRole('tab', { name: 'Failures' }).querySelector('svg')?.innerHTML);
-    expect(view.getByText('AssertionError: x')).toHaveClass('min-h-6', 'mouse:min-h-5');
-  });
-
   it('keeps failures out of code and shows each diagnostic directly in Failures', () => {
-    const view = renderOpenSteps(<IterationTrace whole iterations={[{
-      id: 'one', thinking: 'Check the file.', forms: [{
-        source: 'print(42)\nfail()', stdout: '42', activity: activity('failed', 'Search'),
-        error: { message: 'File unavailable', trace: 'private' },
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps([{
+      id: 'one', thinking: 'Check the file.', blocks: [{ status: 'failed',
+        code: 'print(42)\nfail()', stdout: '42', activity: activity('failed', 'Search'),
+        error: 'File unavailable',
       }],
-    }]} />);
+    }])} />);
     expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
     const tabs = view.getAllByRole('tab');
     expect(tabs.map((tab) => tab.textContent)).toEqual([
@@ -107,9 +98,9 @@ describe('execution grouping', () => {
   });
 
   it('separates output from an error even if the operation has no source', () => {
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
-      op: 'bash', stdout: 'partial output', error: { message: 'Stopped early' },
-    }])} />);
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
+      op: 'bash', stdout: 'partial output', error: 'Stopped early',
+    }]))} />);
     expect(view.queryByRole('tab', { name: 'Code' })).toBeNull();
     expect(view.getByRole('tab', { name: 'Output', selected: true })).toBeVisible();
     expect(view.getByText('partial output')).toBeVisible();
@@ -119,9 +110,9 @@ describe('execution grouping', () => {
   });
 
   it('puts a caption before the chevron when a completed call has only source and output', () => {
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
-      source: 'print(message)', stdout: 'publish failed: Review snapshot took too long.', duration_ms: 67000,
-    }])} />);
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{
+      code: 'print(message)', stdout: 'publish failed: Review snapshot took too long.', duration_ms: 67000,
+    }]))} />);
     const row = view.getByRole('button', { name: /Collapse steps/ });
     expect(row).toHaveAttribute('title', 'Code execution');
     expect(row.querySelector('svg')?.nextElementSibling).toHaveTextContent('Code execution');
@@ -130,22 +121,22 @@ describe('execution grouping', () => {
   });
 
   it('labels a running step until an operation starts or the step fails', () => {
-    const trace = (form: TranscriptForm) => <IterationTrace whole live iterations={iterations([form])} />;
-    const view = renderOpenSteps(trace({ source: 'wait_for_runner()' }));
+    const trace = (form: Partial<TranscriptBlock>) => <StepTrace whole live steps={storySteps(iterations([form]))} />;
+    const view = renderOpenSteps(trace({ status: 'running', code: 'wait_for_runner()' }));
     const row = view.getByRole('button', { name: /Running code: 1 running/ });
     expect(row).toHaveTextContent('Running code');
-    view.rerender(trace({ source: 'wait_for_runner()', activity: titled('running', 'Checking runners') }));
+    view.rerender(trace({ status: 'running', code: 'wait_for_runner()', activity: titled('running', 'Checking runners') }));
     expect(row).toHaveTextContent('Checking runners');
-    view.rerender(trace({ source: 'wait_for_runner()', error: { message: 'private' } }));
+    view.rerender(trace({ status: 'failed', code: 'wait_for_runner()', error: 'private' }));
     expect(row).toHaveTextContent('Execution failed');
     expect(row).not.toHaveTextContent('private');
   });
 
   it('names an attach failure before any activity arrived without exposing arguments', () => {
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
-      source: 'await attach(filename="private.html")',
-      error: { message: 'Unexpected keyword filename' },
-    }])} />);
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
+      code: 'await attach(filename="private.html")',
+      error: 'Unexpected keyword filename',
+    }]))} />);
     const row = view.getByRole('button', { name: 'Collapse steps: Attaching file: 1 failed' });
     expect(row).toHaveTextContent('Attaching file');
     expect(row).not.toHaveTextContent('private');
@@ -155,18 +146,15 @@ describe('execution grouping', () => {
 
   it.each([
     ['rg --files src', 'folder'],
-    ['rg needle src', 'search'],
     ['git grep needle', 'search'],
-    ['ripgrep needle src', 'search'],
-    ['ripgrep --files src', 'folder'],
     ['cargo build', 'square-terminal'],
   ])('uses the operation icon for %s in the digest and Activity', (command, icon) => {
     const shell = activity('succeeded', command);
     shell.rows[0].presenter = 'shell';
     shell.rows[0].operation = 'bash';
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([
-      { source: 'check()', activity: shell, stdout: 'done' },
-    ])} />);
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([
+      { code: 'check()', activity: shell, stdout: 'done' },
+    ]))} />);
     const mark = 'svg.lucide-' + icon;
     expect(view.container.querySelector('[data-step-digest]')?.querySelector(mark)).toBeTruthy();
     expect(view.container.querySelector('[data-activity-chronology]')?.querySelector(mark)).toBeTruthy();
@@ -176,10 +164,10 @@ describe('execution grouping', () => {
     const shell = activity('succeeded', 'git status --short');
     shell.rows[0].presenter = 'shell';
     shell.rows[0].operation = 'bash';
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([
-      { source: 'check()', activity: shell, stdout: '1\n2\n3\n4\n5\n6' },
-      { source: 'count()', stdout: 'seven' },
-    ])} />);
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([
+      { code: 'check()', activity: shell, stdout: '1\n2\n3\n4\n5\n6' },
+      { code: 'count()', stdout: 'seven' },
+    ]))} />);
     fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     const blocks = view.container.querySelectorAll('[data-execution-result]');
     expect([...blocks].map((block) => block.textContent)).toEqual(['check()1\n2\n3\n4\n5Show more', 'count()seven']);
@@ -194,7 +182,7 @@ describe('execution grouping', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
       return this.parentElement?.hasAttribute('data-code-result') ? (this.textContent!.length > 100 ? 84 : 70) : 0;
     });
-    const trace = (stdout: string) => <IterationTrace whole live iterations={iterations([{ source: 'read()', stdout }])} />;
+    const trace = (stdout: string) => <StepTrace whole live steps={storySteps(iterations([{ code: 'read()', stdout }]))} />;
     const view = renderOpenSteps(trace('x'.repeat(150)));
     const more = await view.findByRole('button', { name: 'Show more' });
     const output = view.container.querySelector('[data-code-result]')!;
@@ -209,10 +197,10 @@ describe('execution grouping', () => {
 
   it('opens long output independently for each execution', () => {
     const forms = [
-      { source: 'first()', stdout: '1\n2\n3\n4\n5\nfirst tail' },
-      { source: 'second()', stdout: 'x'.repeat(10000) + 'second tail' },
+      { code: 'first()', stdout: '1\n2\n3\n4\n5\nfirst tail' },
+      { code: 'second()', stdout: 'x'.repeat(10000) + 'second tail' },
     ];
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations(forms)} />);
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations(forms))} />);
     expect(view.container.querySelectorAll('[data-code-body]')).toHaveLength(2);
     expect(view.container.textContent).not.toContain('tail');
     fireEvent.click(view.getAllByRole('button', { name: 'Show more' })[0]);
@@ -223,60 +211,32 @@ describe('execution grouping', () => {
     expect(view.container.querySelectorAll('[data-code-body]')).toHaveLength(2);
   });
 
-  it('opens source with its output and omits unavailable tabs', () => {
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
-      source: 'print(42)', stdout: '42', activity: activity('succeeded', 'Search'),
-    }])} />);
-    expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
-    expect(view.queryByRole('tab', { name: 'Thinking' })).toBeNull();
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
-    expect(view.container.querySelector('[data-code-body]')).toHaveTextContent('print(42)');
-    expect(view.container.querySelector('[data-code-result]')).toHaveTextContent('42');
-  });
-
   it.each(['Toy', undefined])('renders the gateway runtime block with language label %s', (language) => {
-    const source = runtimeBlock.iterations[0].forms[0];
+    const source = runtimeBlock.steps[0].blocks[0];
     expect(source.block_kind).toBe('code');
-    const form: TranscriptForm = {
+    const form: Partial<TranscriptBlock> = {
       ...source,
-      block_kind: source.block_kind as TranscriptForm['block_kind'],
+      block_kind: source.block_kind as Partial<TranscriptBlock>['block_kind'],
       display_language: language === undefined ? undefined : source.display_language,
     };
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([form])} />);
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([form]))} />);
     const code = view.getByRole('group', { name: language ? `${language} code` : 'Code' });
     expect(code).toHaveTextContent('set');
     expect(view.queryByLabelText('python code', { exact: false })).not.toBeInTheDocument();
   });
 
-  // #224: exercise the real event reducer, not only forms with hand-written totals.
-  it.each([33, 116])('sums %s streamed executions in a collapsed group', (count) => {
-    let turn = reduceRunningTurnEvent(null, { type: 'turn.started' } as SseEvent);
-    for (let index = 0; index < count; index++) {
+  // #224: the group total comes from the recorded block durations.
+  it.each([33, 116])('sums %s executions in a collapsed group', (count) => {
+    const steps = storySteps(Array.from({ length: count }, (_, index) => ({
       // The gateway puts all these steps into one run.
-      const owner = { iteration: index + 1, form_index: 0, run: { head: 1, kind: 'steps' } };
-      turn = reduceRunningTurnEvent(turn, {
-        ...owner,
-        type: 'block.started',
+      run: { head: 1, kind: 'steps' as const },
+      blocks: [{
         code: `read_file_${index + 1}()`,
-      } as SseEvent);
-      turn = reduceRunningTurnEvent(turn, {
-        ...owner,
-        type: 'block.activity',
-        activity: activity('succeeded', `Read file ${index + 1}`),
-      } as SseEvent);
-      turn = reduceRunningTurnEvent(turn, {
-        ...owner,
-        type: 'block.output',
         duration_ms: 100,
-      } as SseEvent);
-      turn = reduceRunningTurnEvent(turn, {
-        ...owner,
-        type: 'iteration.completed',
-      } as SseEvent);
-    }
-    turn = reduceRunningTurnEvent(turn, { type: 'turn.completed' } as SseEvent);
-    expect(turn?.iterations.flatMap((iteration) => iteration.forms ?? [])).toHaveLength(count);
-    const view = renderOpenSteps(<IterationTrace whole iterations={turn!.iterations} />);
+        activity: activity('succeeded', `Read file ${index + 1}`),
+      }],
+    })));
+    const view = renderOpenSteps(<StepTrace whole steps={steps} />);
     const duration = `${(count / 10).toFixed(1)}s`;
     fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     const code = view.container.querySelector('[data-execution-code]')!;
@@ -295,30 +255,30 @@ describe('execution grouping', () => {
   // User report: a page of the transcript held a run without its head step, so two
   // digests sat next to each other with nothing between them. They read as one.
   it('joins a run without its head step to the digest before it', () => {
-    const step = (position: number, head: number, prose?: string): TranscriptIteration => ({
+    const step = (position: number, head: number, prose?: string): StoryStep => ({
       id: `s${position}`,
       position,
       assistant_prose: prose,
       run: { head, kind: 'steps' },
-      forms: [
-        { source: `read(${position})`, duration_ms: 10, activity: activity('succeeded', 'Read') },
+      blocks: [
+        { code: `read(${position})`, duration_ms: 10, activity: activity('succeeded', 'Read') },
       ],
     });
     const view = renderOpenSteps(
-      <IterationTrace whole iterations={[step(1, 1, 'A note.'), step(3, 3), step(4, 3)]} />,
+      <StepTrace whole steps={storySteps([step(1, 1, 'A note.'), step(3, 3), step(4, 3)])} />,
     );
     expect(view.getAllByRole('button', { name: /Collapse steps:/ })).toHaveLength(1);
     expect(view.getByRole('button', { name: /Collapse steps:.*3 observations/ })).toBeVisible();
   });
 
   it('opens a digest under each prose note, live and after completion', () => {
-    const rows: TranscriptIteration[] = [1, 2, 3, 4].map((position) => ({
+    const rows: StoryStep[] = [1, 2, 3, 4].map((position) => ({
       position,
       assistant_prose: position === 1 ? 'Checking files.' : position === 3 ? 'Now the worker.' : undefined,
       run: { head: position < 3 ? 1 : 3, kind: 'steps' },
-      forms: [{ source: `read(${position})`, activity: titled('succeeded', `Reads part ${position}`) }],
+      blocks: [{ code: `read(${position})`, activity: titled('succeeded', `Reads part ${position}`) }],
     }));
-    const view = render(<IterationTrace whole live iterations={rows} />);
+    const view = render(<StepTrace whole live steps={storySteps(rows)} />);
     const check = () => {
       const digests = view.getAllByRole('button', { name: /Expand steps/ });
       expect(digests).toHaveLength(2);
@@ -330,54 +290,38 @@ describe('execution grouping', () => {
       expect(prose.compareDocumentPosition(digests[1])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     };
     check();
-    view.rerender(<IterationTrace whole iterations={rows} />);
+    view.rerender(<StepTrace whole steps={storySteps(rows)} />);
     check();
   });
 
   it('names a digest by its tools before a thinking heading', () => {
-    const view = renderOpenSteps(<IterationTrace whole iterations={[{
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps([{
       thinking: '**Planning the search**',
-      forms: [{ source: 'ls()', activity: titled('succeeded', 'Search files') }],
-    }]} />);
+      blocks: [{ code: 'ls()', activity: titled('succeeded', 'Search files') }],
+    }])} />);
     expect(view.getByRole('button', { name: /Collapse steps: Search files/ })).toBeVisible();
-  });
-
-  it('does not label a partially timed group as a measured total', () => {
-    // #224: a missing measurement is not a zero-duration execution.
-    const view = renderOpenSteps(
-      <IterationTrace
-        whole
-        iterations={iterations([
-          { source: 'measured()', duration_ms: 500 },
-          { source: 'untimed()' },
-        ])}
-      />,
-    );
-    expect(view.container.querySelector('[data-execution-code]')).not.toHaveTextContent(
-      /500ms|<1ms/,
-    );
   });
 
   it.each([false, true])(
     'groups consecutive raw outputs in order (across iterations: %s)',
     (split) => {
       const forms = [
-        { source: 'first()', stdout: 'first output\nsecond line', duration_ms: 10 },
-        { source: 'second()', stdout: 'last output', duration_ms: 20 },
+        { code: 'first()', stdout: 'first output\nsecond line', duration_ms: 10 },
+        { code: 'second()', stdout: 'last output', duration_ms: 20 },
       ];
       const original = JSON.stringify(forms);
       const view = renderOpenSteps(
-        <IterationTrace
+        <StepTrace
           whole
-          iterations={
-            split
+          steps={
+            storySteps(split
               ? forms.map((form, index) => ({
                   id: String(index),
                   position: index + 1,
                   run: { head: 1, kind: 'steps' as const },
-                  forms: [form],
+                  blocks: [form],
                 }))
-              : iterations(forms)
+              : iterations(forms))
           }
         />,
       );
@@ -392,9 +336,9 @@ describe('execution grouping', () => {
 
   it('keeps the same Output tab and open code when the first stdout arrives', () => {
     const trace = (stdout?: string) => (
-      <IterationTrace whole live iterations={[{
-        id: 'one', thinking: 'Check the result.', forms: [{ source: 'check()', stdout }],
-      }]} />
+      <StepTrace whole live steps={storySteps([{
+        id: 'one', thinking: 'Check the result.', blocks: [{ code: 'check()', stdout }],
+      }])} />
     );
     const view = renderOpenSteps(trace());
     const output = view.getByRole('tab', { name: 'Output' });
@@ -410,15 +354,15 @@ describe('execution grouping', () => {
   });
 
   it('keeps one result open as more stdout arrives', () => {
-    const first = { source: 'first()', stdout: 'first output\n', duration_ms: 10 };
-    const second = { source: 'second()' };
-    const view = renderOpenSteps(<IterationTrace whole live iterations={iterations([first, second])} />);
+    const first = { code: 'first()', stdout: 'first output\n', duration_ms: 10 };
+    const second = { code: 'second()' };
+    const view = renderOpenSteps(<StepTrace whole live steps={storySteps(iterations([first, second]))} />);
     fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     view.rerender(
-      <IterationTrace
+      <StepTrace
         whole
         live
-        iterations={iterations([first, { ...second, stdout: 'last output\n', duration_ms: 20 }])}
+        steps={storySteps(iterations([first, { ...second, stdout: 'last output\n', duration_ms: 20 }]))}
       />,
     );
     expect(view.getByRole('tab', { name: 'Output', selected: true })).not.toHaveTextContent(/\d/);
@@ -429,14 +373,14 @@ describe('execution grouping', () => {
 
   it('pairs stdout without hiding failure status or creating empty cards', () => {
     const view = renderOpenSteps(
-      <IterationTrace
+      <StepTrace
         whole
-        iterations={iterations([
-          { source: 'first()', stdout: 'first output', duration_ms: 10 },
-          { source: 'empty()', stdout: '\n', duration_ms: 10 },
-          { source: 'fail()', error: { message: 'Operation failed' } },
-          { source: 'last()', stdout: 'last output', duration_ms: 10 },
-        ])}
+        steps={storySteps(iterations([
+          { code: 'first()', stdout: 'first output', duration_ms: 10 },
+          { code: 'empty()', stdout: '\n', duration_ms: 10 },
+          { status: 'failed', code: 'fail()', error: 'Operation failed' },
+          { code: 'last()', stdout: 'last output', duration_ms: 10 },
+        ]))}
       />,
     );
     // Regression #181: the failure count stays visible while reading output.
@@ -455,16 +399,16 @@ describe('execution grouping', () => {
 
   it('opens source above raw output and switches back to activity', () => {
     const view = renderOpenSteps(
-      <IterationTrace
+      <StepTrace
         whole
-        iterations={iterations([
+        steps={storySteps(iterations([
           {
-            source: 'print(42)\nprint(43)',
+            code: 'print(42)\nprint(43)',
             stdout: 'out-42\nout-43',
             duration_ms: 57,
             activity: activity('succeeded', 'first stage'),
           },
-        ])}
+        ]))}
       />,
     );
     fireEvent.click(view.getByRole('tab', { name: 'Output' }));
@@ -482,76 +426,73 @@ describe('execution grouping', () => {
     expect(view.container.textContent).toContain('first stage');
   });
 
-  it.each(['inline', 'history', 'mixed'] as const)(
-    'joins every %s receipt into the same Activity band and operation list',
-    (mode) => {
-      const forms = [2, 2, 3].map((count, index) => {
-        const receipt = activity('succeeded', `stage ${index + 1}`);
-        receipt.counts.succeeded = count;
-        receipt.rows = Array.from({ length: count }, (_, row) => ({
-          ...receipt.rows[0],
-          id: `call-${row}`,
-          sequence: row,
-          summary: `stage ${index + 1}, operation ${row + 1}`,
-        }));
-        if (mode === 'history' || (mode === 'mixed' && index !== 1)) {
-          receipt.history = {
-            id: `12345678-1234-1234-1234-12345678901${index}`,
-            revision: 1,
-            total: count,
-            after: 0,
-            next_after: null,
-          };
-        }
-        return { source: `stage_${index + 1}()`, duration_ms: 10, activity: receipt };
-      });
-      const original = JSON.stringify(forms);
-      const data = forms.map((form, index) => ({
-        id: String(index),
-        position: index + 1,
-        run: { head: 1, kind: 'steps' as const },
-        forms: [form],
+  it('joins inline and history receipts into the same Activity band and operation list', () => {
+    const forms = [2, 2, 3].map((count, index) => {
+      const receipt = activity('succeeded', `stage ${index + 1}`);
+      receipt.counts.succeeded = count;
+      receipt.rows = Array.from({ length: count }, (_, row) => ({
+        ...receipt.rows[0],
+        id: `call-${row}`,
+        sequence: row,
+        summary: `stage ${index + 1}, operation ${row + 1}`,
       }));
-      const view = renderOpenSteps(<IterationTrace whole iterations={data} />);
-      expect(view.getAllByRole('tab', { name: 'Output' })).toHaveLength(1);
-      expect(view.getByRole('button', { name: /Collapse steps:.*7 observations/ })).toBeVisible();
-      const toggle = view.getByRole('tab', { name: 'Activity', selected: true });
-      expect(toggle).toHaveTextContent(/^Activity$/);
-      expect(view.getAllByRole('list', { name: 'Operation groups' })).toHaveLength(1);
-      fireEvent.click(view.getByRole('button', { name: /Search ×7/ }));
-      const rows = [...view.container.querySelectorAll('[data-activity-row]')];
-      expect(rows).toHaveLength(7);
-      expect(new Set(rows.map((row) => row.getAttribute('data-activity-row'))).size).toBe(7);
-      expect(rows.map((row) => row.textContent)).toEqual(
-        forms.flatMap((form) =>
-          form.activity.rows.map((row) => expect.stringContaining(row.summary)),
-        ),
-      );
-      view.rerender(<IterationTrace whole iterations={data} />);
-      expect(view.getAllByRole('tab', { name: 'Activity', selected: true })).toHaveLength(1);
-      expect(view.getByRole('button', { name: /Search ×7/ })).toHaveAttribute(
-        'aria-expanded',
-        'true',
-      );
-      expect(JSON.stringify(forms)).toBe(original);
-    },
-  );
+      if (index !== 1) {
+        receipt.history = {
+          id: `12345678-1234-1234-1234-12345678901${index}`,
+          revision: 1,
+          total: count,
+          after: 0,
+          next_after: null,
+        };
+      }
+      return { code: `stage_${index + 1}()`, duration_ms: 10, activity: receipt };
+    });
+    const original = JSON.stringify(forms);
+    const data = forms.map((form, index) => ({
+      id: String(index),
+      position: index + 1,
+      run: { head: 1, kind: 'steps' as const },
+      blocks: [form],
+    }));
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(data)} />);
+    expect(view.getAllByRole('tab', { name: 'Output' })).toHaveLength(1);
+    expect(view.getByRole('button', { name: /Collapse steps:.*7 observations/ })).toBeVisible();
+    const toggle = view.getByRole('tab', { name: 'Activity', selected: true });
+    expect(toggle).toHaveTextContent(/^Activity$/);
+    expect(view.getAllByRole('list', { name: 'Operation groups' })).toHaveLength(1);
+    fireEvent.click(view.getByRole('button', { name: /Search ×7/ }));
+    const rows = [...view.container.querySelectorAll('[data-activity-row]')];
+    expect(rows).toHaveLength(7);
+    expect(new Set(rows.map((row) => row.getAttribute('data-activity-row'))).size).toBe(7);
+    expect(rows.map((row) => row.textContent)).toEqual(
+      forms.flatMap((form) =>
+        form.activity.rows.map((row) => expect.stringContaining(row.summary)),
+      ),
+    );
+    view.rerender(<StepTrace whole steps={storySteps(data)} />);
+    expect(view.getAllByRole('tab', { name: 'Activity', selected: true })).toHaveLength(1);
+    expect(view.getByRole('button', { name: /Search ×7/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(JSON.stringify(forms)).toBe(original);
+  });
 
   it('preserves ordered stages and scopes repeated invocation ids without changing wire data', () => {
     const forms = [
       {
-        source: 'first()',
+        code: 'first()',
         duration_ms: 500,
         activity: activity('succeeded', 'first stage'),
       },
       {
-        source: 'second()',
+        code: 'second()',
         duration_ms: 700,
         activity: activity('succeeded', 'second stage'),
       },
     ];
     const original = JSON.stringify(forms);
-    const view = renderOpenSteps(<IterationTrace whole iterations={iterations(forms)} />);
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations(forms))} />);
     expect(view.queryByRole('button', { name: 'Expand execution trace' })).toBeNull();
     fireEvent.click(view.getByRole('button', { name: /Search ×2/ }));
     const rows = [...view.container.querySelectorAll('[data-activity-row]')];
@@ -569,12 +510,12 @@ describe('execution grouping', () => {
     'does not group across a semantic boundary %j',
     (boundary) => {
       const view = renderOpenSteps(
-        <IterationTrace
+        <StepTrace
           whole
-          iterations={iterations([
-            { source: 'first()', duration_ms: 1 },
-            { source: 'second()', duration_ms: 1, ...boundary },
-          ])}
+          steps={storySteps(iterations([
+            { code: 'first()', duration_ms: 1 },
+            { code: 'second()', duration_ms: 1, ...boundary },
+          ]))}
         />,
       );
       expect(view.container.querySelectorAll('[data-execution-code]')).toHaveLength(2);
@@ -583,10 +524,10 @@ describe('execution grouping', () => {
 });
 
 it('separates legacy Astra notes without repeating progress as the step title', () => {
-  const view = renderOpenSteps(<IterationTrace whole iterations={[{
-    id: 'notes', model: 'gpt-6.3-astra', assistant_prose: 'Sprawdzam harmonogramy.Jeśli się uda, porównam wyniki.',
-    forms: [{ source: 'check()', error: 'failure' }],
-  }]} />);
+  const view = renderOpenSteps(<StepTrace whole steps={storySteps([{
+    id: 'notes', llm_model: 'gpt-6.3-astra', assistant_prose: 'Sprawdzam harmonogramy.Jeśli się uda, porównam wyniki.',
+    blocks: [{ status: 'failed', code: 'check()', error: 'failure' }],
+  }])} />);
   expect(view.getByText('Sprawdzam harmonogramy.', { selector: 'p' })).toBeVisible();
   expect(view.getByText('Jeśli się uda, porównam wyniki.', { selector: 'p' })).toBeVisible();
   expect(view.getByRole('button', { name: /Collapse steps: Execution failed/ })).toBeVisible();

@@ -23,9 +23,9 @@ fn slice(
                 .as_ref()
                 .is_some_and(|request| !request.trim().is_empty() && !request.starts_with('/'))
     });
+    // A stopped turn can have a step without a saved model call.
     let ids = rows
         .iter()
-        .filter(|row| row.iteration_count > 0)
         .map(|row| row.session_turn_id.clone())
         .collect::<Vec<_>>();
     let iterations = replay_iterations_on(db, &ids)?;
@@ -79,7 +79,11 @@ fn install_guards(db: &Connection) -> Result<()> {
         ),
         (
             "session_turn_iteration",
-            "id,session_turn_state_id,position,code,tool_calls,llm_assistant_prose",
+            "id,session_turn_state_id,position,code,tool_calls,llm_assistant_prose,user_input",
+        ),
+        (
+            "session_turn_step",
+            "session_turn_state_id,position,view,iteration_id",
         ),
     ] {
         for (event, name, changed) in [

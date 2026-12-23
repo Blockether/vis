@@ -27,37 +27,6 @@ from blockether.vis import (
 from test_client import compatible, endpoint
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 14), reason="Python 3.14 deferred annotations"
-)
-def test_deferred_annotations_do_not_run_when_compiling_tools():
-    ext = Extension("worker", description="Run a task.")
-    evaluated = []
-
-    def annotate():
-        evaluated.append(True)
-        return str
-
-    namespace = {"annotate": annotate}
-    exec(
-        compile(
-            "def work(value: annotate()) -> annotate():\n"
-            '    """Return a value."""\n'
-            "    return value\n",
-            "<deferred>",
-            "exec",
-            dont_inherit=True,
-        ),
-        namespace,
-    )
-    work = namespace["work"]
-    assert work.__annotate__ is not None
-    ext.tool(work)
-    symbol = ext._compile()._spec()["symbols"][0]
-    assert symbol["fn"]("done") == "done"
-    assert evaluated == []
-
-
 def test_aio_route_stub_preserves_openers_and_empty_json_response_types():
     from inspect import signature
 
@@ -249,42 +218,6 @@ def test_council_pages_and_messages_keep_the_handle_binding(is_async):
 
 def render(phase, **_):
     return activity.ActivityPresentation(headline=phase, summary="Tool activity")
-
-
-def test_tool_activity_uses_the_bound_backend():
-    ext = Extension("worker", description="Run a task.")
-
-    @ext.tool(activity=activity.Activity(render=render))
-    def work() -> str:
-        """Run a task."""
-        assert activity.publish(render("working"))
-        return "done"
-
-    callback = ext._compile()._spec()["symbols"][0]["fn"]
-    with testing.LocalBackend() as backend, backend.bind(call={"id": "call"}):
-        assert callback() == "done"
-        assert [row["headline"] for row in backend.activities] == [
-            "start",
-            "working",
-            "success",
-        ]
-
-
-def test_end_only_method_activity_keeps_the_tool_error():
-    ext = Extension("worker", description="Run a task.")
-
-    class Worker:
-        @ext.method(activity=activity.Activity(render=render, show_start=False))
-        def work(self) -> None:
-            """Run a task."""
-            raise ValueError("task failed")
-
-    ext.expose(Worker())
-    callback = ext._compile()._spec()["symbols"][0]["methods"][0]["fn"]
-    with testing.LocalBackend() as backend, backend.bind(call={"id": "call"}):
-        with pytest.raises(ValueError, match="task failed"):
-            callback()
-        assert [row["headline"] for row in backend.activities] == ["failure"]
 
 
 @pytest.mark.parametrize("is_async", [False, True])

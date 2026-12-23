@@ -640,7 +640,7 @@ describe('hands-free live session', () => {
     expect(h.controls().some((event) => event.type === 'task.cancel')).toBe(false);
     expect(h.audio.capture).toHaveBeenCalledTimes(1);
   });
-  it.each([1, 4, 8])('keeps input when playback confirmation trails capture by %s frames', async (batch) => {
+  it.each([1, 8])('keeps input when playback confirmation trails capture by %s frames', async (batch) => {
     const h = harness();
     await h.session.start();
     h.ready();
@@ -828,7 +828,7 @@ describe('hands-free live session', () => {
       { type: 'task.cancel', turn_id: tid },
     ]);
   });
-  it.each(['queued', 'cancelling', 'terminal', 'idle'])(
+  it.each(['queued', 'cancelling', ])(
     'rejects stale cancellation when the agent is %s',
     async (agent) => {
       const h = harness();

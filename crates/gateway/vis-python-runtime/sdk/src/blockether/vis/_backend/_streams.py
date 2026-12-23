@@ -7,12 +7,11 @@ import math
 import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Generator, Mapping
-from typing import Any, Self, cast
+from typing import Any, Self
 
 from blockether.vis import errors
 from blockether.vis._backend._transport import Event, JobEvent, _duration, _field
 from blockether.vis._contracts import definition
-from blockether.vis._wire import JSONValue
 
 _EVENTS = definition("gateway", "session_event_type")["oneOf"]
 _TURN_TERMINAL_EVENTS = frozenset(
@@ -379,67 +378,3 @@ class _AsyncStream:
 
     async def __aexit__(self, *_exc: object) -> None:
         await self.aclose()
-
-
-class _ActivityStreamDecoder:
-    """Rebuild compact Activity receipts of ONE SSE connection.
-
-    The gateway sends a form's receipt whole once on a connection. Each later
-    `block.activity` event of that form carries `row_ids`, every row id in order,
-    and only the rows that changed. This decoder returns the whole receipt without
-    `row_ids` and passes every other event unchanged. It mirrors
-    `com.blockether.vis.contract.activity/decode-stream-event`.
-    """
-
-    _FORM_LIMIT = 256
-
-    def __init__(self) -> None:
-        self._forms: dict[tuple[Any, ...], dict[str, dict[str, JSONValue]]] = {}
-
-    @staticmethod
-    def _rows(
-        activity: Mapping[str, JSONValue],
-    ) -> dict[str, dict[str, JSONValue]] | None:
-        rows = activity.get("rows")
-        if not isinstance(rows, list):
-            return None
-        by_id = {}
-        for row in rows:
-            row_id = row.get("id") if isinstance(row, dict) else None
-            if not isinstance(row_id, str) or not row_id or row_id in by_id:
-                return None
-            by_id[row_id] = row
-        return by_id
-
-    def __call__(self, event: Any) -> Any:
-        if not isinstance(event, dict):
-            return event
-        if event.get("type") == "event.elided":
-            self._forms.clear()
-            return event
-        turn = (event.get("session_id"), event.get("turn_id"))
-        activity = event.get("activity")
-        if event.get("type") != "block.activity" or not isinstance(activity, dict):
-            if event.get("type") in _TURN_TERMINAL_EVENTS:
-                self._forms = {k: v for k, v in self._forms.items() if k[:2] != turn}
-            return event
-        key = (*turn, event.get("iteration"), event.get("form_index"))
-        changed = self._rows(activity)
-        row_ids = event.get("row_ids")
-        if isinstance(row_ids, list) and changed is not None:
-            known = {**self._forms.get(key, {}), **changed}
-            event = {k: v for k, v in event.items() if k != "row_ids"}
-            event["activity"] = {
-                **activity,
-                "rows": [
-                    known[i] for i in row_ids if isinstance(i, str) and i in known
-                ],
-            }
-        rows = self._rows(cast("dict[str, JSONValue]", event["activity"]))
-        if rows is None:
-            self._forms.pop(key, None)
-        else:
-            if len(self._forms) >= self._FORM_LIMIT:
-                self._forms.clear()
-            self._forms[key] = rows
-        return event

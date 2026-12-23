@@ -241,6 +241,14 @@ impl Launcher for TestLauncher<'_> {
 
 #[test]
 fn package_shell_wait_and_snapshot_require_the_owned_handle() {
+    #[derive(Default)]
+    struct Events(std::cell::RefCell<Vec<Value>>);
+    impl Activity for Events {
+        fn shell(&self, _: &Caller, snapshot: &Value) {
+            self.0.borrow_mut().push(snapshot.clone());
+        }
+    }
+    let events = Events::default();
     let root = Scratch::new();
     let ids = Ids::default();
     let clock = Time(Instant::now());
@@ -248,6 +256,7 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     let processes = NativeProcesses::new(&launcher, root.0.clone());
     let files = NativeFiles::new(&root, &ids);
     let mut tools = Tools::new(&files, &root, &ids)
+        .with_activity(&events)
         .with_processes(&processes, &clock)
         .with_display_home(&root.0);
     let owner = caller("owner");
@@ -259,6 +268,8 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
         json!({"options":{"command":r#"printf '%s' "$HOME""#}}),
     );
     assert_eq!(started["snapshot"]["shell"], "bash");
+    assert_eq!(events.0.borrow().len(), 1);
+    assert_eq!(events.0.borrow()[0]["status"], "running");
     let handle = json!({"id":started["id"],"token":started["token"]});
     let snapshot = json!({"handle":handle,"operation":"snapshot","options":{}});
     let unowned = tools.call(
@@ -304,6 +315,11 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
         snapshot,
     );
     assert_eq!(same, *finished);
+    let updates = events.0.borrow();
+    assert_eq!(updates.len(), 2);
+    assert_eq!(updates[0]["id"], updates[1]["id"]);
+    assert_eq!(updates[1]["status"], "exited");
+    assert_eq!(updates[1]["out"], home);
 }
 
 #[test]

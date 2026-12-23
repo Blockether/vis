@@ -276,7 +276,7 @@ async fn summarize(
     loop {
         match poll_fn(|cx| stream.as_mut().poll_frame(cx)).await? {
             ProviderFrame::Event(canonical::StreamEvent::Error { .. }) => return None,
-            ProviderFrame::Cache(_) | ProviderFrame::Event(_) => (),
+            ProviderFrame::Cache(_) | ProviderFrame::Event(_) | ProviderFrame::Retry(_) => (),
             terminal => return terminal_summary(terminal, route),
         }
     }
@@ -734,20 +734,6 @@ mod tests {
     }
 
     #[test]
-    fn failed_summary_matches_only_the_same_evidence_and_revision() {
-        let mut data = Evidence {
-            scopes: Default::default(),
-            records: "first".into(),
-            references: String::new(),
-        };
-        let failed = data.key(1);
-        assert_eq!(data.key(1), failed);
-        assert_ne!(data.key(2), failed);
-        data.records = "second".into();
-        assert_ne!(data.key(1), failed);
-    }
-
-    #[test]
     fn summary_cannot_adopt_a_later_checkpoint() {
         let ledger = Ledger::default();
         let empty = ledger.snapshot();
@@ -762,16 +748,6 @@ mod tests {
             check_snapshot(&ledger, &before),
             Err(RunError::StaleRun)
         ));
-    }
-
-    #[test]
-    fn rejected_checkpoint_aborts_dispatch() {
-        let error = vis_engine::fold::FoldError {
-            code: "vis/fold-checkpoint-rejected",
-            message: String::new(),
-            suggested_key: None,
-        };
-        assert!(matches!(save_error(error), RunError::StaleRun));
     }
 
     #[test]

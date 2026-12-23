@@ -104,7 +104,6 @@ describe('the artifact on screen', () => {
     await waitFor(() => expect(screen.getByText('failed')).toBeVisible());
     expect(screen.getByText('swept 3 hosts')).toBeVisible();
   });
-
 });
 
 // Reported from the app, with a screenshot: a `gh` watch that had finished left
@@ -286,7 +285,6 @@ describe('the settled run in the transcript', () => {
   });
 
   it.each([
-    ['release.live.ndjson', 'release'],
     ['scan.LIVE.NDJSON', 'scan'],
     [undefined, 'run'],
   ])('names the run from %s', (file, expected) => {

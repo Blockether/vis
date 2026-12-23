@@ -332,7 +332,7 @@ fn turn(
             continue;
         }
         let kind = event.kind();
-        if first.is_none() && kind == "content.block.delta" {
+        if first.is_none() && kind == "step.text" && at(&event.data, "field") == "assistant_prose" {
             first = Some(began.elapsed());
         }
         if kind == "turn.completed" {
@@ -345,7 +345,10 @@ fn turn(
             }
             return Ok((first.unwrap_or(total), total));
         }
-        if matches!(kind, "turn.failed" | "turn.cancelled" | "turn.suspended") {
+        if matches!(
+            kind,
+            "turn.failed" | "turn.cancelled" | "turn.interrupted" | "turn.suspended"
+        ) {
             return Err(io::Error::other(format!("{kind}: {}", event.data)));
         }
     }
@@ -500,7 +503,7 @@ fn queue(
         let event = events.next()?;
         if matches!(
             event.kind(),
-            "turn.completed" | "turn.failed" | "turn.cancelled"
+            "turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted"
         ) {
             done = done.saturating_add(1);
         }

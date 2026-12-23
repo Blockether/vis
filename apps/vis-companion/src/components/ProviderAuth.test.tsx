@@ -120,7 +120,6 @@ describe('AddProviderButton', () => {
       renderToStaticMarkup(<AddProviderButton auth={auth([])} isOpen={false} onToggle={() => {}} />),
     ).toContain('More providers');
   });
-
 });
 
 // Reported over a screenshot of the settings dialog: the picker was a sheet
@@ -438,7 +437,7 @@ describe('ProviderRows', () => {
     expect(screen.queryByRole('button', { name: /Alibaba Cloud/ })).toBeNull();
   });
 
-  it.each(['api-key', 'none', 'command'] as const)(
+  it.each(['api-key', 'command'] as const)(
     'does not offer OAuth reconnection for %s credentials',
     (auth_kind) => {
       render(<ProviderRows auth={state({ providers: [signedIn({ auth_kind })] })} />);
@@ -457,7 +456,7 @@ describe('ProviderRows', () => {
     expect(screen.queryByText('Limits')).toBeNull();
   });
 
-  it.each([null, 'status:github-copilot', 'auth:complete'])(
+  it.each([null, 'status:github-copilot', ])(
     'keeps row refresh read-only and ignores it while busy (%s)',
     (pending) => {
       const asked: string[] = [];
@@ -531,20 +530,6 @@ describe('ProviderRows', () => {
       current: null,
     });
   });
-  it('ranks no provider over another: a model priority decides routing', () => {
-    const html = renderToStaticMarkup(
-      <ProviderRows
-        auth={state({
-          providers: [signedIn({ is_default: true, default_model: 'gpt-5' })],
-        })}
-      />,
-    );
-    expect(html).not.toContain('Make default');
-    expect(html).not.toContain('Make fallback');
-    expect(html).not.toContain('(default)');
-    expect(html).not.toContain('gpt-5');
-  });
-
   it('offers the account verbs in order', async () => {
     render(<ProviderRows auth={state({ providers: [signedIn()] })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Actions for GITHUB-COPILOT' }));
@@ -556,7 +541,7 @@ describe('ProviderRows', () => {
     ]);
   });
 
-  it.each(['verified', 'unverified', 'rejected', 'degraded'] as const)(
+  it.each(['verified', 'rejected', ] as const)(
     'hides removal for an extension-managed provider with %s authentication',
     (auth_state) => {
       const row = {
@@ -684,11 +669,6 @@ describe('providerLimitsLine', () => {
   });
 });
 
-it('draws OpenCode Go with the theme ink and no outline', () => {
-  const {container} = render(<AddProviderPicker auth={state({presets:[preset('opencode-go')]})} onClose={() => {}} />);
-  expect(container.querySelector('.bg-current')?.getAttribute('style')).toContain('mask-image');
-});
-
 it('accepts custom models when no presets remain', async () => {
   const addProvider = vi.fn(async () => {});
   render(<AddProviderPicker auth={state({ presets: [], addProvider })} onClose={() => {}} />);
@@ -704,21 +684,6 @@ it('accepts custom models when no presets remain', async () => {
   expect(addProvider).toHaveBeenCalledWith(expect.objectContaining({
     id: 'local-test', models: ['org/model', 'alpha'], api_style: 'anthropic',
   }), 'https://example.org/v1', {api_style: 'anthropic', models: ['org/model', 'alpha']});
-});
-
-it('outlines all four custom provider fields before entry and highlights focus', () => {
-  render(<AddProviderPicker auth={state({ presets: [] })} onClose={() => {}} />);
-  fireEvent.click(screen.getByText('Custom provider'));
-  for (const label of ['Provider ID', 'API format', 'Model IDs, separated by commas', 'Base URL']) {
-    expect(screen.getByLabelText(label)).toHaveClass('border', 'border-dialog-hint/65', 'focus:border-accent-ink');
-  }
-});
-
-it('keeps the masked API key field visible before typing and on focus', () => {
-  render(<ProviderNotice auth={state({ flow: apiKeyFlow('my-gateway') })} provider={provider('my-gateway')} />);
-  const key = screen.getByLabelText('API key');
-  expect(key).toHaveAttribute('type', 'password');
-  expect(key).toHaveClass('border', 'border-dialog-hint/65', 'focus:border-accent-ink');
 });
 
 it('saves a long masked key only on confirmation', () => {

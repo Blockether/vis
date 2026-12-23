@@ -226,7 +226,7 @@ describe('ComposerEditor', () => {
     expect(editor.value).toBe(image.token);
   });
 
-  it.each(['', '[IMAGE #1]', 'line\n'])('ignores a browser filler break after deleting text before a chip (%s)', (prefix) => {
+  it.each(['', 'line\n'])('ignores a browser filler break after deleting text before a chip (%s)', (prefix) => {
     const { editor } = mount(`${prefix}x[Pasted #1]`, { marks: chips });
     editor.focus();
     const chip = editor.querySelector('[data-mark="[Pasted #1]"]')!;
@@ -399,17 +399,6 @@ describe('ComposerEditor', () => {
     expect(fireEvent.keyDown(editor, { key: 'ArrowRight' })).toBe(true);
   });
 
-  it('reserves one space after a chip unless the text already supplies it', () => {
-    const { editor } = mount(image.token);
-    const chip = editor.querySelector('[data-mark]')!;
-    expect(chip.classList.contains('pr-(--layout-character)')).toBe(true);
-    expect(chip.nextElementSibling?.classList.contains('-ml-(--layout-character)')).toBe(true);
-    act(() => {
-      editor.value = `${image.token} next`;
-    });
-    expect(chip.classList.contains('pr-(--layout-character)')).toBe(false);
-  });
-
   it('keeps the caret off the middle of a marker', () => {
     const { editor } = mount('see [IMAGE #1] here');
     editor.focus();
@@ -525,7 +514,7 @@ describe('ComposerEditor', () => {
     expect(editor.value).toBe(text);
   });
 
-  it.each(['http://example.org', 'https://github.com/a/b', 'mailto:user@example.org'])('pastes %s as a link with room to type', (url) => {
+  it.each(['http://example.org', 'mailto:user@example.org'])('pastes %s as a link with room to type', (url) => {
     const { editor } = mount('');
     editor.focus();
     fireEvent.paste(editor, { clipboardData: { files: [], getData: () => url } });

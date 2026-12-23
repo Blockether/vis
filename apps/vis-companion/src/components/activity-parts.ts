@@ -45,11 +45,13 @@ export function activityCostParts(activity?: ActivityProjection): readonly Activ
 
 export function activityStatePart(
   count: number,
-  state: 'running' | 'failed' | 'cancelled',
+  state: 'running' | 'failed' | 'cancelled' | 'interrupted' | 'not run',
   tone = '',
 ): ActivityCostPart {
   const text = `${count} ${state}`;
   if (state === 'running') return { running: count, text, tone };
+  // Nothing happened, so it has no mark of an outcome.
+  if (state === 'not run') return { text, tone };
   if (state === 'failed') return { text, icon: 'failure', tone };
   return { text, icon: 'cancelled', tone };
 }

@@ -10,8 +10,8 @@ import type { GatewayClient } from '../../lib/gateway';
 import { livePlacement, type LiveView } from '../../lib/live-view';
 import { useVisitState } from '../../lib/review-memory';
 import { useSessionViews } from '../../lib/session-views';
-import type { TranscriptIteration } from '../../lib/types';
-import { addFiledView, transcriptShowsRecord } from './filed-views';
+import type { TranscriptStep } from '../../lib/types';
+import { transcriptShowsRecord } from './filed-views';
 import type { SessionParts } from './model';
 import { rowId } from './turn-data';
 
@@ -19,22 +19,22 @@ export function useSessionSurfaces({
   route: { client, subscriptions, sid },
   conversation: { setFiledViews },
   turnState: { turnsRef },
-  runningTurnState: { updateRunningTurn },
   transcriptHistory: { loadTranscript },
-}: Pick<SessionParts, 'route' | 'conversation' | 'turnState' | 'runningTurnState' | 'transcriptHistory'>) {
+}: Pick<SessionParts, 'route' | 'conversation' | 'turnState' | 'transcriptHistory'>) {
   // Activity is transcript-native, like in the TUI. Resolve its live picture before
   // building either row owner so optimistic and persisted handoff paints one slot.
   const revealFiledLiveRecord = useCallback(
     async (viewId: string, turnId: string | undefined, signal: AbortSignal, seq = -1) => {
       if (!turnId) return transcriptShowsRecord(turnsRef.current, viewId)
         || transcriptShowsRecord(await loadTranscript(undefined, signal), viewId);
-      const findRecord = (steps: TranscriptIteration[] | undefined) =>
+      const findRecord = (steps: TranscriptStep[] | undefined) =>
         steps?.find((step) => step.attachments?.some((entry) => entry.view_id === viewId));
-      const shown = findRecord(turnsRef.current.find((row) => rowId(row) === turnId)?.iterations);
-      const filed = shown ?? findRecord(await client.filedViewTrace(sid, turnId, signal).catch(() => undefined));
+      const shown = findRecord(turnsRef.current.find((row) => rowId(row) === turnId)?.steps);
+      // Read after the close commit, not the steps held before it.
+      const filed = shown ?? findRecord(await client.sessionTranscript(sid).readAll(turnId, signal).catch(() => undefined));
       if (signal.aborted) return false;
       const step = filed ?? findRecord((await loadTranscript(undefined, signal))
-        ?.find((row) => rowId(row) === turnId)?.iterations);
+        ?.find((row) => rowId(row) === turnId)?.steps);
       if (!step || signal.aborted) return false;
       const record = { viewId, turnId, seq, step };
       setFiledViews((current) => {
@@ -43,10 +43,9 @@ export function useSessionSurfaces({
         records.set(viewId, record);
         return { client, sid, records };
       });
-      updateRunningTurn((turn) => turn?.id === turnId ? addFiledView(turn, record) : turn);
       return true;
     },
-    [client, sid, loadTranscript, updateRunningTurn, turnsRef, setFiledViews],
+    [client, sid, loadTranscript, turnsRef, setFiledViews],
   );
   const { sessionLiveViews, sessionAppViews, isAppsRead } = useSessionViews(client, sid, subscriptions, revealFiledLiveRecord, true);
   // Comments that were sent or removed stay hidden until the gateway's list shows the change.

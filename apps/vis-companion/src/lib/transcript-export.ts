@@ -1,6 +1,5 @@
 import { inflateSync, strFromU8 } from 'fflate';
-import { formCodeLanguage } from './transcript-display';
-import type { Session, SessionUsage, Subagent, TranscriptAttachment, TranscriptIteration, TranscriptTurn } from './types';
+import type { Session, SessionUsage, Subagent, TranscriptAttachment, TranscriptStep, TranscriptTurn } from './types';
 
 /**
  * WHAT AN HTML EXPORT CARRIES FOR ONE SESSION.
@@ -32,12 +31,13 @@ type KnownOmit<T, K extends PropertyKey> = { [P in keyof T as P extends K ? neve
 
 /**
  * One turn of an export. The engine moves the steps of a turn to a chunk element of the page
- * and names it in `iterations_chunk`: the steps are most of an export, and the page reads them
- * only when the reader comes near the turn. A turn with `iterations` holds them inline. The bytes
+ * and names it in `steps_chunk`: the steps are most of an export, and the page reads them
+ * only when the reader comes near the turn. A turn with `steps` holds them inline. The bytes
  * of a request image are in the chunk element that its `chunk` names, else in its `base64`.
  */
-export type ExportTurn = KnownOmit<TranscriptTurn, 'attachments'> & {
-  iterations_chunk?: string;
+export type ExportTurn = KnownOmit<TranscriptTurn, 'attachments' | 'steps'> & {
+  steps?: TranscriptStep[];
+  steps_chunk?: string;
   attachments?: (TranscriptAttachment & { chunk?: string })[];
 };
 
@@ -124,14 +124,14 @@ function base64Bytes(text: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-const heldSteps = new Map<string, TranscriptIteration[]>();
+const heldSteps = new Map<string, TranscriptStep[]>();
 
 /**
  * The steps of `turn` when they are inline or already read, else `undefined`. A turn that the
  * reader saw draws whole at once when its transcript opens again, so a kept offset still holds.
  */
-export function heldTurnSteps(turn: ExportTurn): TranscriptIteration[] | undefined {
-  return turn.iterations_chunk ? heldSteps.get(turn.iterations_chunk) : (turn.iterations ?? []);
+export function heldTurnSteps(turn: ExportTurn): TranscriptStep[] | undefined {
+  return turn.steps_chunk ? heldSteps.get(turn.steps_chunk) : (turn.steps ?? []);
 }
 
 /**
@@ -139,12 +139,12 @@ export function heldTurnSteps(turn: ExportTurn): TranscriptIteration[] | undefin
  * DEFLATE in base64. The read is synchronous, so a turn that comes into view draws before the
  * next frame shows it. A chunk is read one time; each later call gets the same answer.
  */
-export function turnSteps(turn: ExportTurn): TranscriptIteration[] {
-  const id = turn.iterations_chunk;
-  if (!id) return turn.iterations ?? [];
+export function turnSteps(turn: ExportTurn): TranscriptStep[] {
+  const id = turn.steps_chunk;
+  if (!id) return turn.steps ?? [];
   let steps = heldSteps.get(id);
   if (!steps) {
-    steps = JSON.parse(strFromU8(inflateSync(base64Bytes(chunkText(id))))) as TranscriptIteration[];
+    steps = JSON.parse(strFromU8(inflateSync(base64Bytes(chunkText(id))))) as TranscriptStep[];
     heldSteps.set(id, steps);
   }
   return steps;
@@ -158,14 +158,14 @@ const readingSteps = new Map<string, Promise<void>>();
  * `turnSteps` call answers at once. A defect shows when `turnSteps` reads the chunk again.
  */
 export function readTurnSteps(turn: ExportTurn): Promise<void> {
-  const id = turn.iterations_chunk;
+  const id = turn.steps_chunk;
   if (!id || heldSteps.has(id) || typeof DecompressionStream === 'undefined') return Promise.resolve();
   let reading = readingSteps.get(id);
   if (!reading) {
     reading = (async () => {
       const inflated = new Response(base64Bytes(chunkText(id))).body!.pipeThrough(new DecompressionStream('deflate-raw'));
       const text = await new Response(inflated).text();
-      if (!heldSteps.has(id)) heldSteps.set(id, JSON.parse(text) as TranscriptIteration[]);
+      if (!heldSteps.has(id)) heldSteps.set(id, JSON.parse(text) as TranscriptStep[]);
     })().catch(() => {});
     readingSteps.set(id, reading);
   }
@@ -192,46 +192,15 @@ export interface FailedToolCall {
   message: string;
 }
 
-/**
- * The failed tool calls of `turns`, in order, each with its code: the rows that the engine `listed`, else the rows of
- * the inline steps. A call fails when it names a tool and returns an error, which is the rule of
- * `tool_failure_count`, so the list and the count agree.
- */
-export function failedToolCalls(turns: TranscriptTurn[], listed?: readonly WireFailedToolCall[]): FailedToolCall[] {
-  if (listed) {
-    return listed.map((row) => ({
-      turnId: row.turn_id,
-      scope: row.scope,
-      code: row.code,
-      language: row.language,
-      message: row.message,
-    }));
-  }
-  return turns.flatMap((turn, index) =>
-    (turn.iterations ?? []).flatMap((iteration) =>
-      (iteration.forms ?? []).flatMap((form) => {
-        const tool = typeof form.tool_name === 'string' ? form.tool_name.trim() : '';
-        if (!tool || form.error == null) return [];
-        const error = form.error;
-        const text =
-          typeof error === 'string'
-            ? error
-            : typeof error === 'object' && !Array.isArray(error) && typeof error.message === 'string'
-              ? error.message
-              : JSON.stringify(error);
-        const source = form.display_code ?? form.code ?? form.source ?? form.src;
-        return [
-          {
-            turnId: turn.turn_id,
-            scope: form.scope || `t${index + 1}`,
-            code: typeof source === 'string' ? source.trim() : '',
-            language: formCodeLanguage(form),
-            message: text.split('\n').find((line) => line.trim() !== '')?.trim() ?? '',
-          },
-        ];
-      }),
-    ),
-  );
+/** The failed tool calls that the engine `listed`, as the Failed tools list shows them. */
+export function failedToolCalls(listed: readonly WireFailedToolCall[] = []): FailedToolCall[] {
+  return listed.map((row) => ({
+    turnId: row.turn_id,
+    scope: row.scope,
+    code: row.code,
+    language: row.language,
+    message: row.message,
+  }));
 }
 
 /**

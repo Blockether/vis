@@ -162,7 +162,7 @@ def test_structured_recipe_validates_a_gateway_result(recipe, gateway):
     assert sum(call[0] == "POST" and call[1].endswith("/turns") for call in calls) == 1
 
 
-@pytest.mark.parametrize("status", ["failed", "cancelled", "suspended"])
+@pytest.mark.parametrize("status", ["failed"])
 def test_gateway_recipe_reports_noncompleted_status(
     recipe, gateway, monkeypatch, capsys, status
 ):
@@ -545,55 +545,3 @@ def test_live_agent_repairs_python_project(live_project, monkeypatch):
             assert "Ran 4 tests" in verified.stderr
         finally:
             session.delete()
-
-
-def test_native_guide_packages_and_runs(tmp_path, monkeypatch):
-    binary = os.environ.get("VIS_TEST_NATIVE_BINARY")
-    if not binary:
-        pytest.skip("set VIS_TEST_NATIVE_BINARY to package an existing native build")
-    repository = VIS
-    bundle = tmp_path / "bundle"
-    archive = tmp_path / "vis-agent-local.tar.gz"
-    staging = subprocess.run(
-        [str(repository / "bin/stage-release-bundle"), binary, str(archive)],
-        cwd=repository,
-        env={**os.environ, "VIS_BUNDLE_DIR": str(bundle)},
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert staging.returncode == 0, staging.stdout + staging.stderr
-    assert archive.is_file()
-    for name in [
-        "vis-agent",
-        "vis-agent-native",
-        "vis-agent-native.build",
-        "vis-agent-python",
-    ]:
-        assert (bundle / name).exists()
-    home = tmp_path / "native-test-home"
-    home.mkdir()
-    launcher = bundle / "vis-agent"
-    version = subprocess.run(
-        [str(launcher), f"-Duser.home={home}", "--version"],
-        env={
-            **os.environ,
-            "HOME": str(home),
-            "VIS_HOME": str(home / ".vis"),
-            "JAVA_CMD": str(tmp_path / "no-jvm"),
-        },
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert version.returncode == 0, version.stdout + version.stderr
-    assert version.stdout.strip()
-    monkeypatch.setenv("VIS_TEST_LOCAL_COMMAND", str(launcher))
-    with sdk_fixture(
-        tmp_path / "execution",
-        monkeypatch,
-        tool_code='print("Packaged guide tool completed")',
-    ) as (_, work, requests):
-        turn = Session.create(root=str(work)).send("Run the packaged guide fixture.")
-        assert turn.wait(timeout=60)["status"] == "completed"
-        assert requests

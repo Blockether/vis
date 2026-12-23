@@ -63,6 +63,9 @@ async fn event_session_checks_use_scope_without_loading_transcript_stats() {
         fn publisher_parked(&self, _: String, _: String) -> StoreFuture<'_, bool> {
             panic!("a new session has no publisher state");
         }
+        fn close_dead_turns(&self) -> StoreFuture<'_, Vec<i64>> {
+            panic!("a new session has no turns");
+        }
     }
 
     let (mut native, facts, _home) = setup().await;
@@ -148,7 +151,8 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
     );
     let req = |method, path, body| {
         let mut r = Request::new(method, path).owned_stdio().with_body(body);
-        r.headers.insert("x-vis-protocol", "25");
+        r.headers
+            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
         r
     };
     let register = g
@@ -178,7 +182,8 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
     let path = format!("/v1/events?sids={sid}&replay=full");
     let open = || {
         let mut r = Request::new("GET", &path);
-        r.headers.insert("x-vis-protocol", "25");
+        r.headers
+            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
         r.headers.insert("x-vis-client-id", lease);
         g.handle(r)
     };
@@ -453,7 +458,7 @@ async fn startup_reaps_a_dead_producer_without_replaying_the_torn_turn() {
     let disk = snapshot.after(&mut JournalCursor::default(), sid, "reader");
     assert_eq!(disk.len(), 2);
     let terminal = disk[1].event.as_wire();
-    assert_eq!(terminal["type"], "turn.failed");
+    assert_eq!(terminal["type"], "turn.interrupted");
     assert_eq!(terminal["turn_id"], "dead");
     assert_eq!(terminal["status"], "interrupted");
     assert_schema("gateway.json", "session_event", terminal);
@@ -461,6 +466,57 @@ async fn startup_reaps_a_dead_producer_without_replaying_the_torn_turn() {
     assert!(head > seq);
     let replay = native.hub.raw_since(sid, (head - 1) as i64, 900).unwrap();
     assert_eq!(replay.events, vec![terminal.clone()]);
+}
+
+#[tokio::test]
+async fn a_dead_turn_ends_with_its_closed_steps_and_its_stored_end() {
+    let home = Home::new();
+    let (store, opened, _worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let dead = i64::from(i32::MAX);
+    let mut ends = Vec::new();
+    for is_saved in [false, true] {
+        let facts = store.session_create(NewSession::default()).await.unwrap();
+        let sid = facts.facts.session.id;
+        let tid = store.running_turn(sid.clone(), dead).await.unwrap();
+        store.dead_step(tid.clone(), is_saved).await.unwrap();
+        let foreign = FileJournal::new(&home.0, "gone".into(), dead);
+        let started = Event::new(
+            Kind::TurnStarted,
+            &sid,
+            foreign.reserve(&sid, 0).await.unwrap(),
+            1,
+            fields(json!({"turn_id":tid})),
+        );
+        assert!(foreign.append(started, true).await.unwrap());
+        ends.push((sid, tid));
+    }
+    let native = NativeEvents::new(
+        &home.0,
+        "local".into(),
+        Rc::new(store.clone()),
+        Rc::new(ManualClock::new(900)),
+    );
+    native.recover().await;
+    let expected = [
+        ("turn.interrupted", "interrupted", "interrupted"),
+        ("turn.completed", "completed", "done"),
+    ];
+    for ((sid, tid), (kind, status, step)) in ends.iter().zip(expected) {
+        let snapshot = native.journal.read(sid).await.unwrap();
+        let rows = snapshot.after(&mut JournalCursor::default(), sid, "reader");
+        let end = rows.last().unwrap().event.as_wire();
+        assert_schema("gateway.json", "session_event", end);
+        assert_eq!(
+            (&end["type"], &end["status"]),
+            (&json!(kind), &json!(status))
+        );
+        assert_eq!(end["steps"][0]["status"], step, "{end}");
+        let row = store.session_turn(sid.clone(), tid.clone()).await.unwrap();
+        let row = row.unwrap();
+        assert_eq!(row["status"], status);
+        assert_eq!(row.get("error"), end.get("error"));
+    }
 }
 
 #[tokio::test]

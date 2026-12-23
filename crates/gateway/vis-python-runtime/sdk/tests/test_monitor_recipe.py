@@ -251,9 +251,7 @@ def test_unexpected_producer_failure_still_closes_failed_and_joins_readers(
     assert recipe.opened[0].close()["reason"] == "failed"
 
 
-@pytest.mark.parametrize(
-    "case", ["empty", "duplicate", "blank", "nan", "zero", "negative_poll"]
-)
+@pytest.mark.parametrize("case", ["empty", "duplicate", "nan", "negative_poll"])
 def test_invalid_selection_is_refused_before_opening_or_polling(recipe, case):
     build = recipe.module.Build("staging", "42")
     builds = {

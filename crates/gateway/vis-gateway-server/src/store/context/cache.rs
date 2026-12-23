@@ -185,34 +185,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn fold_hits_require_both_revision_and_event_id() {
-        let mut cache = Cache::<(u64, u64), vis_engine::fold::FoldSnapshot>::new(2, 8);
-        let now = Instant::now();
-        for changed in [(0, 8), (1, 7)] {
-            cache.put_sized("a", (0, 7), Default::default(), 7, now);
-            assert!(cache.get("a", (0, 7), now).is_some());
-            assert!(cache.get("a", changed, now).is_none());
-            assert_eq!(cache.bytes, 0);
-        }
-    }
-
-    #[test]
-    fn sized_entries_share_lru_idle_and_byte_limits() {
-        let mut cache = Cache::new(2, 6);
-        let now = Instant::now();
-        cache.put_sized("a", (), 1, 2, now);
-        cache.put_sized("b", (), 2, 2, now);
-        assert_eq!(cache.get("a", (), now), Some(1));
-        cache.put_sized("c", (), 3, 2, now);
-        assert!(!cache.contains("b"));
-        cache.put_sized("a", (), 4, usize::MAX, now);
-        assert!(!cache.contains("a"));
-        assert_eq!(cache.bytes, 3);
-        cache.expire(now + TTL);
-        assert_eq!(cache.bytes, 0);
-    }
-
-    #[test]
     fn only_warm_unchanged_samples_skip_encoding() {
         let mut cache = Cache::new(2, 8);
         let now = Instant::now();
@@ -245,17 +217,6 @@ mod tests {
     }
 
     #[test]
-    fn byte_limit_counts_escaped_json_and_utf8_session_ids() {
-        let mut cache = Cache::new(2, 6);
-        let now = Instant::now();
-        cache.put("é", (), json!("\n"), now);
-        assert_eq!(cache.bytes, 6);
-        cache.put("é", (), json!("\nx"), now);
-        assert_eq!(cache.bytes, 0);
-        assert!(cache.entries.is_empty());
-    }
-
-    #[test]
     fn idle_expiry_and_lru_use_last_read_even_when_times_tie() {
         let mut cache = Cache::new(2, 1024);
         let now = Instant::now();
@@ -280,6 +241,7 @@ mod tests {
         cache.put("b", (0, 0), json!({}), now);
         cache.put("b", (0, 0), json!("xy"), now);
         assert!(cache.get("a", (0, 0), now).is_none());
+        // The two quotes count too: 1 + 4 bytes.
         assert_eq!(cache.bytes, 5);
         assert!(cache.get("b", (0, 1), now).is_none());
         cache.put("b", (1, 1), json!({}), now);
@@ -288,5 +250,10 @@ mod tests {
         cache.put("b", (2, 1), json!("too big"), now);
         assert!(cache.entries.is_empty());
         assert_eq!(cache.bytes, 0);
+        // The limit counts the escaped JSON and the UTF-8 bytes of the session ID.
+        cache.put("é", (0, 0), json!("\n"), now);
+        assert_eq!(cache.bytes, 6);
+        cache.put("é", (0, 0), json!("\nxy"), now);
+        assert!(cache.entries.is_empty());
     }
 }

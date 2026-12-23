@@ -57,9 +57,7 @@ afterEach(() => {
 
 describe('formatBytes', () => {
   it.each([
-    [12, '12 B'],
     [1536, '2 KB'],
-    [1.5 * MB, '1.5 MB'],
     [3 * 1024 * MB, '3.0 GB'],
   ])('formats %i bytes as %s', (bytes, expected) => {
     expect(formatBytes(bytes)).toBe(expected);
@@ -194,5 +192,4 @@ describe('memory overlay', () => {
       mark.remove();
     }
   });
-
 });

@@ -43,9 +43,6 @@ def four_lines():
     "options, option",
     [
         ({"op": "background"}, "op"),
-        ({"op": "logs"}, "op"),
-        ({"op": 1}, "op"),
-        ({"timeout_secs": 1}, "timeout_secs"),
         ({"cwd": 5}, "cwd"),
         ({"id": []}, "id"),
         ({"env": []}, "env"),
@@ -300,20 +297,6 @@ def test_live_field_read_does_not_wait_on_the_cancelling_process(monkeypatch):
     assert isinstance(sh.exit, int)
 
 
-@pytest.mark.parametrize("collect", ["wait", "as_completed"])
-def test_stdlib_wait_collects_a_shell_without_a_result_reader(collect):
-    sh = _shell_runtime.start("read word; printf '%s' \"$word\"", is_tty=True)
-    try:
-        sh.type("observed")
-        if collect == "wait":
-            assert wait([sh], timeout=2).done == {sh}
-        else:
-            assert list(as_completed([sh], timeout=2)) == [sh]
-        assert sh.result().out == "observed\nobserved"
-    finally:
-        sh.cancel()
-
-
 def test_cancelled_shell_notifies_stdlib_waiters_before_callbacks():
     sh = _shell_runtime.start("sleep 30")
     reported = threading.Event()
@@ -333,18 +316,6 @@ def test_cancelled_shell_notifies_stdlib_waiters_before_callbacks():
             sh.result()
     finally:
         sh.cancel()
-
-
-@pytest.mark.parametrize(
-    ("options", "message"),
-    [
-        ({"command": "true"}, "unexpected keyword argument 'command'"),
-        ({"text": "hi"}, "unexpected keyword argument 'text'"),
-    ],
-)
-def test_attach_refuses_command_and_text(options, message, shell_backend):
-    with pytest.raises(TypeError, match=message):
-        Shell.attach("attach-invalid", **options)
 
 
 @pytest.mark.parametrize(

@@ -69,7 +69,7 @@ fn seed_history(db: &vis_store_sqlite::SqliteStore, sid: &str, events: &[String]
         db.iteration_append(&vis_store::NewIteration {
             turn_id: turn.clone(),
             forms: vec![json!({"src":"inspect()", "stdout":output,
-                "tool_name":Runtime::default().tool_name, "tool_call_id":format!("row{i}")})],
+                "tool_name":TOOL, "tool_call_id":format!("row{i}")})],
             ..Default::default()
         })
         .unwrap();

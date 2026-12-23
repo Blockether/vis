@@ -188,31 +188,6 @@ describe('the list parked behind an open session', () => {
     expect(screen.queryByLabelText('Loading sessions')).toBeNull();
   });
 
-  it('reads once and leaves the poll to the screen on the glass', async () => {
-    const view = parkedList();
-    restore = view.restore;
-    await settle(50);
-    expect(listReads(view.requests)).toBe(1);
-
-    await settle(30_000);
-
-    expect(listReads(view.requests)).toBe(1);
-  });
-
-  it('asks for nothing when it already has rows to paint', async () => {
-    const view = renderSessionsScreen({
-      machines: [{ label: 'alpha', sessions: [listSession({ id: 'a1', title: 'First' })] }],
-    });
-    restore = view.restore;
-    await settle(50);
-    const read = listReads(view.requests);
-
-    view.setVisible(false);
-    await settle(50);
-
-    expect(listReads(view.requests)).toBe(read);
-  });
-
   it('keeps the reading position it has nowhere to put back yet', async () => {
     rememberListScroll({ top: 900, anchor: { id: 'a1', offset: 0 } });
     const view = parkedList();

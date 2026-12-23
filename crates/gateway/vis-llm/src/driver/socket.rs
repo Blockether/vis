@@ -196,7 +196,7 @@ impl ModelDriver {
                 Err(error) => error,
             };
             if let Some(end) = self
-                .after_error(error, &mut replayed, &mut retries, session)
+                .after_error(error, slot, &mut replayed, &mut retries, session)
                 .await
             {
                 return end;
@@ -279,6 +279,7 @@ impl ModelDriver {
     async fn after_error(
         &self,
         error: Failed,
+        slot: &Slot,
         replayed: &mut bool,
         retries: &mut u32,
         session: &str,
@@ -288,7 +289,8 @@ impl ModelDriver {
             self.0.sockets.borrow_mut().disable(session);
             return Some(None);
         }
-        if error.failure.reached_output {
+        // The caller must drop what it got first, also thinking. The retry of the route does it.
+        if error.failure.reached_output || slot.shown.get() {
             return Some(Some(Err(error)));
         }
         if !*replayed && cursor_rejected(&error.failure) {

@@ -1,7 +1,6 @@
 use super::common::*;
 use crate::{
-    ApiError, Body, Gateway, Method, Params, Request, Response, services::ApiFuture,
-    turns::Operation,
+    ApiError, Gateway, Method, Params, Request, Response, services::ApiFuture, turns::Operation,
 };
 use serde_json::Value;
 
@@ -40,33 +39,11 @@ fn get<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
         if wait_ms.is_some() && r.query_raw("owner_wait_ms").is_some() {
             return Err(invalid("Give wait_ms or owner_wait_ms, not both"));
         }
-        let trace = match r.query_raw("include").as_deref() {
-            None => false,
-            Some("trace") => true,
-            _ => return Err(invalid("Unknown turn include section")),
-        };
-        let mut response = if g.services().turns.live_reads() {
-            run(g, r, p.clone(), Operation::Get).await?
+        if g.services().turns.live_reads() {
+            run(g, r, p, Operation::Get).await
         } else {
-            super::transcripts::get_turn(g, r, p.clone()).await?
-        };
-        if trace
-            && response.status == 200
-            && let Body::Bytes(bytes) = &response.body
-        {
-            let mut row: Value = serde_json::from_slice(bytes)
-                .map_err(|_| ApiError::new(500, "internal-error", "Cannot read turn reply"))?;
-            let sid = path_id(p.clone(), "sid");
-            let tid = path_id(p, "tid");
-            if let Some(object) = row.as_object_mut() {
-                object.insert(
-                    "trace".into(),
-                    super::transcripts::turn_trace(g, r, &sid, &tid).await?,
-                );
-            }
-            response = Response::json(200, &row);
+            super::transcripts::get_turn(g, r, p).await
         }
-        Ok(response)
     })
 }
 

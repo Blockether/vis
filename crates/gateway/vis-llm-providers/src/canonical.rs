@@ -122,6 +122,8 @@ pub struct ReplayMarks {
     #[serde(skip_serializing_if = "Option::is_none")]
     upload_turn: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    delivered: Option<(u64, u64, u64)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     context_iteration: Option<u64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     protected_step: bool,
@@ -174,6 +176,14 @@ impl Parts {
         self.1.upload_turn = Some(turn);
     }
 
+    /// Name a message that the user sent into a running turn: the turn, the step that
+    /// received it and its place among the messages of that step.
+    pub fn mark_delivered(&mut self, turn: u64, step: u64, index: u64) {
+        self.1.delivered = Some((turn, step, index));
+    }
+    pub fn delivered(&self) -> Option<(u64, u64, u64)> {
+        self.1.delivered
+    }
     pub fn upload_turn(&self) -> Option<u64> {
         self.1.upload_turn
     }
@@ -432,6 +442,10 @@ pub struct ContinuationFacts {
     /// Local prediction before the provider returned usage.
     #[serde(skip)]
     pub estimated_input_tokens: Option<u64>,
+    /// Call ids whose arguments are not a JSON object, with the text for the model. The call
+    /// stays in the reply with empty arguments and must not run.
+    #[serde(skip)]
+    pub broken_calls: std::collections::BTreeMap<String, String>,
     pub response_id: Option<String>,
     pub request_id: Option<String>,
     pub terminal_kind: Option<TerminalKind>,
@@ -584,20 +598,6 @@ mod tests {
             assert_eq!(message.parts.kind(), None);
             assert_eq!(message.role, Role::User);
         }
-    }
-
-    #[test]
-    fn step_protection_survives_cloning_only_in_memory() {
-        let mut parts = Parts::from(vec![]);
-        parts.mark_protected_step();
-        assert!(parts.clone().protected_step());
-        let wire = serde_json::to_value(parts).unwrap();
-        assert_eq!(wire, json!([]));
-        assert!(
-            !serde_json::from_value::<Parts>(wire)
-                .unwrap()
-                .protected_step()
-        );
     }
 
     #[test]

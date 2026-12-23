@@ -111,10 +111,19 @@ export function useHistoryRequest({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   // A failed earlier page stops the scroll mark until the reader retries.
   const [earlierFailed, setEarlierFailed] = useState(false);
+  const [earlierRetry, setEarlierRetry] = useState<'waiting' | 'ready' | null>(null);
+  const earlierDelay = useRef(1000);
   // The session that a late earlier page must still belong to.
   const earlierSidRef = useRef(sid);
+  const resetHistoryRequest = useCallback((sessionId: string) => {
+    earlierDelay.current = 1000;
+    earlierSidRef.current = sessionId;
+  }, []);
 
-  return { loadingEarlier, setLoadingEarlier, earlierFailed, setEarlierFailed, earlierSidRef };
+  return {
+    loadingEarlier, setLoadingEarlier, earlierFailed, setEarlierFailed, earlierRetry, setEarlierRetry,
+    earlierDelay, earlierSidRef, resetHistoryRequest,
+  };
 }
 
 export function useFollowState() {

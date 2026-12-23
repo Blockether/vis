@@ -194,9 +194,9 @@ Press **Enter** to start a turn or add the message to the bottom of the queue un
 
 | Where | Whole queue | One row |
 |---|---|---|
-| Desktop or phone | **Send all now** | **Send** |
+| Desktop or phone | **Steer all** | **Steer** |
 
-**next iter** marks a sent row. Choose **Unsend** to make it wait for the next turn. The running turn reads marked messages and images in queue order at its next step. Vis shows each as **You** under **Queued · sent now · iter N**, with the receiving iteration. Images survive app reloads.
+**Next step** marks a sent row. Choose it again to make the message wait for the next turn. The running turn reads marked messages and images in queue order at its next step. Vis shows each as **You** under **Queued · sent now · iter N**, with the receiving iteration. Images survive app reloads.
 
 If the running turn ends first, sent messages start their own turns before the remaining queue. Commands starting with `/` or `!` stay queued for separate turns.
 

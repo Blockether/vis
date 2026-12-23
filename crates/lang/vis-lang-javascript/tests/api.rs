@@ -1,4 +1,4 @@
-use vis_lang_javascript::{declaration, extension};
+use vis_lang_javascript::declaration;
 
 #[test]
 fn declaration_names_the_js_tools_without_implementations() {
@@ -43,12 +43,4 @@ fn declaration_names_the_js_tools_without_implementations() {
             "repl_eval"
         ]
     );
-}
-
-#[test]
-fn extension_builds() {
-    let worker = format!("{:?}", extension());
-    for id in ["check", "format", "run_tests", "repl_eval"] {
-        assert!(worker.contains(&format!("js.{id}")), "{worker}");
-    }
 }

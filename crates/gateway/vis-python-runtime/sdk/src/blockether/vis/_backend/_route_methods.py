@@ -2131,6 +2131,25 @@ class Routes:
         return response.json() if response.content else None
 
     @_sync_route
+    def get_session_turn_steps(
+        self,
+        session_id: str,
+        turn_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.TurnSteps]:
+        """GET /v1/sessions/:sid/turns/:tid/steps — json response."""
+        response = yield _request(
+            "GET",
+            "/v1/sessions/:sid/turns/:tid/steps",
+            path={"sid": session_id, "tid": turn_id},
+            query=query,
+            timeout=timeout,
+        )
+        return response.json()
+
+    @_sync_route
     def patch_session_turn(
         self,
         session_id: str,

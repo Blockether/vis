@@ -3,7 +3,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest';
 import { LiveViewPanel } from './LiveView';
 import { STORY_LIVE_VIEW } from '../dev/story-data';
-import { IterationTrace } from './ChatContent';
+import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
 import { activityHistoryPage } from '../dev/activity-history';
 import type { GatewayClient } from '../lib/gateway';
@@ -11,6 +11,7 @@ import { liveOwnerMatches, liveRecordFromText, liveViewFromWire } from '../lib/l
 import { dismissTopLayer, EDGE_SETTLE_MS } from '../lib/edge-back';
 import { drag } from '../lib/pull-to-search.fixture';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
+import { storySteps, storyTrace } from '../dev/story-steps';
 
 // The dialog belongs to the SESSION, not to the window: the list beside the transcript stays
 // uncovered and undimmed, so the layer mounts in the session screen's own positioned root.
@@ -150,8 +151,8 @@ it.each([{ source: 'monitor()' }])(
     };
     const client = {} as GatewayClient;
     const mounted = renderOpenSteps(
-      <IterationTrace
-        iterations={[]}
+      <StepTrace
+        steps={storySteps([])}
         liveViews={[liveView]}
         client={client}
         sid="session"
@@ -161,8 +162,8 @@ it.each([{ source: 'monitor()' }])(
     expect(mounted.queryByText(liveView.title)).toBeNull();
     expect(mounted.queryByRole('progressbar')).toBeNull();
     mounted.rerender(
-      <IterationTrace
-        iterations={[{ forms: [{ source, activity }] }]}
+      <StepTrace
+        steps={storySteps([{ blocks: [{ code: source, activity }] }])}
         liveViews={[liveView]}
         client={client}
         sid="session"
@@ -197,20 +198,20 @@ it('keeps concurrent owned views and unmatched views separate, including streame
     },
   ];
   const props = {
-    iterations: [
+    ...storyTrace([
       {
-        forms: [
-          { source: 'one()', activity: first },
-          { source: 'two()', activity: second },
+        blocks: [
+          { code: 'one()', activity: first },
+          { code: 'two()', activity: second },
         ],
       },
-    ],
+    ]),
     liveViews: views,
     client: {} as GatewayClient,
     sid: 'session',
     whole: true,
   };
-  const mounted = renderOpenSteps(<IterationTrace {...props} />);
+  const mounted = renderOpenSteps(<StepTrace {...props} />);
   const firstSurface = mounted.getByText('First monitor').closest('[data-execution-group]');
   const secondSurface = mounted.getByText('Second monitor').closest('[data-execution-group]');
   expect(firstSurface).toBeVisible();
@@ -220,7 +221,7 @@ it('keeps concurrent owned views and unmatched views separate, including streame
   expect(other.closest('[data-execution-group]')).toBeNull();
   expect(mounted.queryByText('Other monitor')).toBeNull();
   mounted.rerender(
-    <IterationTrace
+    <StepTrace
       {...props}
       liveViews={[{ ...views[0], title: 'First updated' }, ...views.slice(1)]}
     />,
@@ -242,11 +243,11 @@ it.each(['live', 'settled'] as const)(
       owner: recordOwner,
     });
     const mounted = renderOpenSteps(
-      <IterationTrace
-        iterations={[
+      <StepTrace
+        steps={storySteps([
           {
             id: 'iteration',
-            forms: [{ source: 'watch()', activity }],
+            blocks: [{ code: 'watch()', activity }],
             attachments: [
               record('ci-run-101', 0),
               record('ci-run-102', 1),
@@ -259,7 +260,7 @@ it.each(['live', 'settled'] as const)(
               },
             ],
           },
-        ]}
+        ])}
         liveViews={phase === 'live' ? [{ ...STORY_LIVE_VIEW, title: 'Beta Native', owner }] : []}
         client={{} as GatewayClient}
         sid="session"
@@ -277,11 +278,11 @@ it('replaces the live view with one retained run receipt beside the same Activit
   const activity = activityHistoryPage();
   const owner = { invocation_id: 'paged-out', activity_id: activity.history!.id };
   const props = { client: {} as GatewayClient, sid: 'session', whole: true };
-  const iteration = { id: 'iteration', forms: [{ source: 'monitor()', activity }] };
+  const iteration = { id: 'iteration', blocks: [{ code: 'monitor()', activity }] };
   const mounted = renderOpenSteps(
-    <IterationTrace
+    <StepTrace
       {...props}
-      iterations={[iteration]}
+      steps={storySteps([iteration])}
       liveViews={[{ ...STORY_LIVE_VIEW, owner }]}
     />,
   );
@@ -289,9 +290,9 @@ it('replaces the live view with one retained run receipt beside the same Activit
   fireEvent.click(mounted.getByRole('button', { name: `Open run ${STORY_LIVE_VIEW.title}` }));
   expect(mounted.getByRole('button', { name: `Close ${STORY_LIVE_VIEW.title}` })).toBeVisible();
   mounted.rerender(
-    <IterationTrace
+    <StepTrace
       {...props}
-      iterations={[
+      steps={storySteps([
         {
           ...iteration,
           attachments: [
@@ -304,7 +305,7 @@ it('replaces the live view with one retained run receipt beside the same Activit
             },
           ],
         },
-      ]}
+      ])}
       liveViews={[]}
     />,
   );
@@ -327,8 +328,8 @@ it('preserves interrupt actions in the sibling run', async () => {
   const activity = activityHistoryPage();
   const viewAction = vi.fn().mockResolvedValue({ is_accepted: true });
   const mounted = renderOpenSteps(
-    <IterationTrace
-      iterations={[{ forms: [{ source: 'monitor()', activity }] }]}
+    <StepTrace
+      steps={storySteps([{ blocks: [{ code: 'monitor()', activity }] }])}
       liveViews={[
         {
           ...STORY_LIVE_VIEW,
@@ -391,11 +392,11 @@ const heldOwnerTrace = (silent: boolean) => {
   const iterations = [
     {
       assistant_prose: 'Owner execution',
-      forms: [{ source: 'monitor()', activity, silent }],
+      blocks: [{ code: 'monitor()', activity, silent }],
     },
     ...Array.from({ length: 40 }, (_, index) => ({
       assistant_prose: `Later step ${index}`,
-      forms: [{ source: `step(${index})` }],
+      blocks: [{ code: `step(${index})` }],
     })),
   ];
   return { liveView, iterations };
@@ -404,8 +405,8 @@ const heldOwnerTrace = (silent: boolean) => {
 it('keeps the hidden owner view one click away in the last digest', () => {
   const { liveView, iterations } = heldOwnerTrace(true);
   const mounted = renderOpenSteps(
-    <IterationTrace
-      iterations={iterations}
+    <StepTrace
+      steps={storySteps(iterations)}
       liveViews={[liveView]}
       client={{} as GatewayClient}
       sid="session"
@@ -435,7 +436,7 @@ it('does not open the recording by itself after the opened live view ends', () =
   } as unknown as GatewayClient;
   const props = { client, sid: 'session' };
   const mounted = renderOpenSteps(
-    <IterationTrace iterations={iterations} liveViews={[liveView]} {...props} />,
+    <StepTrace steps={storySteps(iterations)} liveViews={[liveView]} {...props} />,
   );
   fireEvent.click(
     mounted.getByRole('button', { name: `Open running live view: ${liveView.title}` }),
@@ -458,7 +459,7 @@ it('does not open the recording by itself after the opened live view ends', () =
         }
       : iteration,
   );
-  mounted.rerender(<IterationTrace iterations={recorded} liveViews={[]} {...props} />);
+  mounted.rerender(<StepTrace steps={storySteps(recorded)} liveViews={[]} {...props} />);
   expect(mounted.getByRole('button', { name: 'Open live recording: monitor' })).toBeVisible();
   expect(mounted.queryByRole('dialog')).toBeNull();
   // The ended view offered its open dialog to a remount. Later tests reuse its id.
@@ -467,14 +468,14 @@ it('does not open the recording by itself after the opened live view ends', () =
 
 it('shows the ramped owner view only once its owner mounts', () => {
   const { liveView, iterations } = heldOwnerTrace(false);
-  const props = { iterations, liveViews: [liveView], client: {} as GatewayClient, sid: 'session' };
-  const mounted = renderOpenSteps(<IterationTrace {...props} />);
+  const props = { steps: storySteps(iterations), liveViews: [liveView], client: {} as GatewayClient, sid: 'session' };
+  const mounted = renderOpenSteps(<StepTrace {...props} />);
   // No other step shows the view meanwhile, so it never moves.
   expect(mounted.queryByText(liveView.title)).toBeNull();
   expect(
     mounted.queryByRole('button', { name: `Open running live view: ${liveView.title}` }),
   ).toBeNull();
-  mounted.rerender(<IterationTrace {...props} whole />);
+  mounted.rerender(<StepTrace {...props} whole />);
   expect(mounted.getAllByText(liveView.title)).toHaveLength(1);
   expect(mounted.getByText(liveView.title).closest('[data-execution-group]')).toBeVisible();
 });
@@ -483,11 +484,11 @@ it('keeps only the newest owned receipt version in the shared surface', () => {
   const activity = activityHistoryPage();
   const owner = { invocation_id: 'paged-out', activity_id: activity.history!.id };
   const mounted = renderOpenSteps(
-    <IterationTrace
-      iterations={[
+    <StepTrace
+      steps={storySteps([
         {
           id: 'iteration',
-          forms: [{ source: 'monitor()', activity }],
+          blocks: [{ code: 'monitor()', activity }],
           attachments: [0, 1].map((index) => ({
             index,
             iteration_id: 'iteration',
@@ -496,7 +497,7 @@ it('keeps only the newest owned receipt version in the shared surface', () => {
             owner,
           })),
         },
-      ]}
+      ])}
       liveViews={[]}
       client={{} as GatewayClient}
       sid="session"
@@ -517,10 +518,10 @@ it('lists an open app at its owning step until its durable row lands', () => {
     placement: 'attachment' as const,
     owner: { invocation_id: 'absent', activity_id: activity.history!.id },
   };
-  const iterations = [{ id: 'step-1', forms: [{ source: 'pick()', activity }] }];
+  const iterations = [{ id: 'step-1', blocks: [{ code: 'pick()', activity }] }];
   const props = { client: {} as GatewayClient, sid: 'session' };
   const mounted = renderOpenSteps(
-    <IterationTrace iterations={iterations} liveViews={[app]} {...props} />,
+    <StepTrace steps={storySteps(iterations)} liveViews={[app]} {...props} />,
   );
   expect(mounted.getAllByRole('button', { name: 'Open app Pick a plan' })).toHaveLength(1);
   expect(mounted.queryByRole('button', { name: /live view/ })).toBeNull();
@@ -539,11 +540,11 @@ it('lists an open app at its owning step until its durable row lands', () => {
       ],
     },
   ];
-  mounted.rerender(<IterationTrace iterations={landed} liveViews={[app]} {...props} />);
+  mounted.rerender(<StepTrace steps={storySteps(landed)} liveViews={[app]} {...props} />);
   expect(mounted.getAllByRole('button', { name: 'Open app Pick a plan' })).toHaveLength(1);
 
   mounted.rerender(
-    <IterationTrace iterations={iterations} liveViews={[{ ...app, owner: undefined }]} {...props} />,
+    <StepTrace steps={storySteps(iterations)} liveViews={[{ ...app, owner: undefined }]} {...props} />,
   );
   expect(mounted.queryByRole('button', { name: 'Open app Pick a plan' })).toBeNull();
 });

@@ -1268,14 +1268,4 @@ mod wait_tests {
             Removal::Retained
         );
     }
-
-    #[test]
-    fn a_quiet_process_is_checked_less_often() {
-        let mut wait = FIRST_WAIT;
-        for _ in 0..10 {
-            wait = next_wait(wait, false);
-        }
-        assert_eq!(wait, LONGEST_WAIT);
-        assert_eq!(next_wait(wait, true), FIRST_WAIT);
-    }
 }

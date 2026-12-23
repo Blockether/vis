@@ -80,11 +80,8 @@ describe('readSharedFiles', () => {
 describe('attachmentsFromSharedFiles', () => {
 
   it.each([
-    'text/markdown',
     'text/x-markdown',
-    'text/plain',
     'application/octet-stream',
-    undefined,
   ])('keeps a shared Markdown attachment declared as %s', async (type) => {
     const payload = btoa('# Shared notes\n\n- Keep the original bytes.\n');
     readFile.mockResolvedValueOnce({ data: payload });

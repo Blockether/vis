@@ -90,18 +90,13 @@ export function unparkBox(box: Element): void {
 }
 
 /** Settled prose strings that are actually painted as the answer. */
-export function answeredProse(
-  blocks: readonly ContentBlock[] | undefined,
-  promoted = '',
-): ReadonlySet<string> {
+export function answeredProse(blocks: readonly ContentBlock[] | undefined): ReadonlySet<string> {
   const answered = new Set<string>();
   for (const block of blocks ?? []) {
     if (!['prose', 'visual', 'conversation'].includes(block.type)) continue;
     const markdown = (block.type === 'conversation' ? block.text : block.markdown)?.trim();
     if (markdown) answered.add(markdown);
   }
-  const promotedAnswer = promoted.trim();
-  if (promotedAnswer) answered.add(promotedAnswer);
   return answered;
 }
 

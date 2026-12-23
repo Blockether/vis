@@ -43,7 +43,7 @@ fn runtime_cache_revalidates_current_availability_after_auth() {
     );
     let get = |token: Option<&str>, tag: Option<&str>| {
         let mut request = Request::new("GET", "/v1/runtimes");
-        request.headers.insert("X-Vis-Protocol", "25");
+        request.headers.insert("X-Vis-Protocol", "26");
         if let Some(token) = token {
             request.headers.insert("Authorization", token);
         }

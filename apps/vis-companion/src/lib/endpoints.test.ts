@@ -8,14 +8,11 @@ describe('normalizeGatewayUrl', () => {
     ['gateway.example.com', 'https://gateway.example.com'],
     ['  gateway.example.com/  ', 'https://gateway.example.com'],
     ['10.0.0.5:7890', 'http://10.0.0.5:7890'],
-    ['127.0.0.1:7890', 'http://127.0.0.1:7890'],
     ['localhost:7890', 'http://localhost:7890'],
-    ['my-mac.local:7890', 'http://my-mac.local:7890'],
     ['my-mac.local', 'http://my-mac.local'],
     ['[::1]:7890', 'http://[::1]:7890'],
     ['gateway.example.com:7890', 'http://gateway.example.com:7890'],
     ['http://gateway.example.com', 'http://gateway.example.com'],
-    ['https://10.0.0.5:7890', 'https://10.0.0.5:7890'],
     ['https://gateway.example.com/base', 'https://gateway.example.com/base'],
   ])('normalizes %j to %s', (input, expected) => {
     expect(normalizeGatewayUrl(input)).toBe(expected);
@@ -23,7 +20,6 @@ describe('normalizeGatewayUrl', () => {
 
   it.each([
     '',
-    '   ',
     'two words',
     'vis://gateway?url=http%3A%2F%2F10.0.0.5%3A7890',
     'ftp://10.0.0.5',

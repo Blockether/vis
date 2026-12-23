@@ -51,7 +51,7 @@ async fn document(g: &Gateway, id: &str, with_files: bool) -> Result<Option<Valu
         if !with_files {
             continue;
         }
-        for step in array(&turn["iterations"]) {
+        for step in array(&turn["steps"]) {
             for descriptor in array(&step["attachments"]) {
                 let Some(iid) = descriptor["iteration_id"].as_str() else {
                     continue;
@@ -183,14 +183,14 @@ fn page(mut data: Value, chunks: &mut Chunks) -> Value {
     data["failed_tools"] = json!(failed_tools(array(&data["turns"])));
     if let Some(turns) = data["turns"].as_array_mut() {
         for turn in turns {
-            if !array(&turn["iterations"]).is_empty()
+            if !array(&turn["steps"]).is_empty()
                 && let Some(map) = turn.as_object_mut()
-                && let Some(steps) = map.remove("iterations")
+                && let Some(steps) = map.remove("steps")
             {
                 let bytes = vis_codec::wire::canonical_json_str(&steps);
                 let encoded =
                     base64_encode(&miniz_oxide::deflate::compress_to_vec(bytes.as_bytes(), 6));
-                map.insert("iterations_chunk".into(), json!(chunks.push(encoded)));
+                map.insert("steps_chunk".into(), json!(chunks.push(encoded)));
             }
             if let Some(attachments) = turn.get_mut("attachments").and_then(Value::as_array_mut) {
                 for att in attachments {
@@ -259,9 +259,10 @@ fn error_text(error: &Value) -> String {
 fn failed_tools(turns: &[Value]) -> Vec<Value> {
     let mut failed = Vec::new();
     for (i, turn) in turns.iter().enumerate() {
-        for iteration in array(&turn["iterations"]) {
-            for form in array(&iteration["forms"]) {
-                if nonblank(&form["tool_name"]).is_none() || form["error"].is_null() {
+        for step in array(&turn["steps"]) {
+            for form in array(&step["blocks"]) {
+                // Only a tool call of the model names its call.
+                if nonblank(&form["tool_call_id"]).is_none() || form["error"].is_null() {
                     continue;
                 }
                 let error = error_text(&form["error"]);
@@ -287,10 +288,33 @@ use markdown::markdown;
 mod tests {
     use super::*;
 
+    // User report: the export counts tool failures, so it must also list them.
     #[test]
-    fn export_chunks_restore_raw_deflate_iterations_and_original_artifact_bytes() {
+    fn an_export_lists_each_tool_call_with_an_error_in_order() {
+        let turns = json!([
+            {"turn_id":"a","steps":[{"blocks":[
+                {"tool_call_id":"c1","scope":"t1/i2","code":"patch(path, edits)",
+                 "error":{"message":"\npatch refused\nedit 3/3"}},
+                {"tool_call_id":"c2","scope":"t1/i2","code":"show()","stdout":"ok"},
+                {"scope":"t1/i3","error":"not a call of the model"},
+            ]}]},
+            {"turn_id":"b","steps":[{"blocks":[
+                {"tool_call_id":"c3","code":"sleep(9)","display_language":"rust","error":"timed out"},
+            ]}]},
+        ]);
+        assert_eq!(
+            json!(failed_tools(turns.as_array().unwrap())),
+            json!([
+                {"turn_id":"a","scope":"t1/i2","message":"patch refused","code":"patch(path, edits)","language":"python"},
+                {"turn_id":"b","scope":"t2","message":"timed out","code":"sleep(9)","language":"rust"},
+            ])
+        );
+    }
+
+    #[test]
+    fn export_chunks_restore_raw_deflate_steps_and_original_artifact_bytes() {
         let steps = json!([{"id":"iteration","thinking":"One complete thought."}]);
-        let source = json!({"turns":[{"iterations":steps,"attachments":[{"base64":"AQID"}]}],
+        let source = json!({"turns":[{"steps":steps,"attachments":[{"base64":"AQID"}]}],
             "attachments":{"iteration/0":{"media_type":"image/png","base64":"AQID"}}});
         let mut chunks = Chunks::default();
         let doc = page(source, &mut chunks);
@@ -307,7 +331,7 @@ mod tests {
                 .0;
             vis_codec::base64::base64_decode(chunk).expect("a base64 chunk")
         };
-        let compressed = read(&doc["turns"][0]["iterations_chunk"]);
+        let compressed = read(&doc["turns"][0]["steps_chunk"]);
         let raw = miniz_oxide::inflate::decompress_to_vec(&compressed).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), steps);
         let artifact = &doc["attachments"]["iteration/0"]["chunk"];
@@ -318,7 +342,7 @@ mod tests {
     #[test]
     fn embedded_data_and_chunks_cannot_add_script_tags() {
         let unsafe_text = "</script><script>window.pwned=1</script>";
-        let data = json!({"turns":[{"iterations":[{"assistant_prose": unsafe_text}],"attachments":[{"base64":unsafe_text}]}], "session":{"title":unsafe_text}});
+        let data = json!({"turns":[{"steps":[{"assistant_prose": unsafe_text}],"attachments":[{"base64":unsafe_text}]}], "session":{"title":unsafe_text}});
         let mut chunks = Chunks::default();
         let rendered = fill(DATA, &page(data, &mut chunks), &chunks.markup).unwrap();
         assert_eq!(rendered.matches("<script").count(), 3);

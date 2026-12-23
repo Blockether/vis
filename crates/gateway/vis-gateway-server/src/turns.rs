@@ -1,5 +1,6 @@
 //! One local turn owner per session. The store thread owns all SQLite calls.
 
+use std::collections::BTreeMap;
 use vis_llm::pricing as cost;
 mod audio;
 #[cfg(test)]
@@ -199,7 +200,8 @@ struct Session {
 #[derive(Default)]
 struct Observation {
     user_input: Option<Value>,
-    attachments: Vec<Value>,
+    /// Files that the model calls of each step saved, by position.
+    attachments: BTreeMap<u64, Value>,
     seq: Option<u64>,
     terminal_content: Option<Value>,
     selected: Option<canonical::Route>,
@@ -210,6 +212,20 @@ struct Observation {
     side_calls: Vec<rescue::usage::SideCall>,
 }
 impl Observation {
+    /// The files of a step go into the step that is stored and the step that is sent.
+    /// Only a saved file has the call and the index that a client loads it by.
+    fn place_files(&self, step: &mut Value) {
+        let saved = step["position"]
+            .as_u64()
+            .and_then(|at| self.attachments.get(&at));
+        if let Some(fields) = step.as_object_mut() {
+            fields.shift_remove("attachments");
+            if let Some(files) = saved {
+                fields.insert("attachments".into(), files.clone());
+            }
+        }
+    }
+
     fn take_usage(
         &mut self,
         record: &Record,
@@ -297,8 +313,6 @@ struct Inner {
     factories: Rc<dyn Factories>,
     sessions: RefCell<HashMap<String, SessionSlot>>,
     warmers: RefCell<HashMap<String, CacheWarmer>>,
-    /// The run of each live step, per session. The saved trace uses the same rule.
-    runs: RefCell<HashMap<String, vis_gateway_core::trace_run::Live>>,
     injection: std::cell::OnceCell<injection::Guard>,
     contexts: RefCell<HashMap<String, CouncilRun>>,
     suspended: RefCell<HashMap<String, String>>,
@@ -341,7 +355,6 @@ impl NativeTurns {
             factories,
             sessions: Default::default(),
             warmers: Default::default(),
-            runs: Default::default(),
             injection: Default::default(),
             contexts: Default::default(),
             suspended: Default::default(),
@@ -436,7 +449,6 @@ impl NativeTurns {
     fn drop_session(&self, sid: &str) {
         self.0.sessions.borrow_mut().remove(sid);
         self.0.contexts.borrow_mut().remove(sid);
-        self.0.runs.borrow_mut().remove(sid);
         self.0.events.touch_session(sid);
         self.release_cache_warmer(sid);
     }
@@ -532,8 +544,7 @@ impl NativeTurns {
         }
     }
 
-    async fn publish(&self, sid: &str, mut event: Event) -> Result<(), RunError> {
-        self.stamp_run(sid, &mut event);
+    async fn publish(&self, sid: &str, event: Event) -> Result<(), RunError> {
         let Value::Object(payload) = event.payload else {
             return Err(RunError::Events("Expected event fields.".into()));
         };
@@ -551,24 +562,33 @@ impl NativeTurns {
         observed.map_err(|e| RunError::Events(format!("{e:?}")))?;
         Ok(())
     }
-    /// Write the run of the event's step into the event. A client groups live steps by it.
-    fn stamp_run(&self, sid: &str, event: &mut Event) {
-        if !vis_gateway_core::trace_run::STEP_EVENTS.contains(&event.kind) {
-            return;
-        }
-        let mut runs = self.0.runs.borrow_mut();
-        let live = runs.entry(sid.into()).or_default();
-        if let Some(run) = live.observe(event.kind, &event.payload)
-            && let Some(fields) = event.payload.as_object_mut()
-        {
-            fields.insert("run".into(), run);
-        }
-    }
     async fn effects(&self, sid: &str, effects: Vec<Event>) -> Result<(), ApiError> {
         for event in effects {
             self.publish(sid, event).await.map_err(run_error)?;
         }
         Ok(())
+    }
+    /// A message that the user sent into the running turn, as the model gets it.
+    async fn sent_message(
+        &self,
+        run: &Run,
+        id: &str,
+        request: &str,
+        attachments: Vec<serde_json::Map<String, Value>>,
+        accepts_audio: &dyn Fn(&str) -> bool,
+    ) -> Message {
+        let mut message = text_message(Role::User, request).with_kind(MessageKind::UserRequest);
+        let mut descriptors = Vec::new();
+        for mut attachment in attachments {
+            mark_audio(&mut attachment, accepts_audio);
+            attach_input(&mut message, &attachment);
+            attachment.remove("base64");
+            descriptors.push(Value::Object(attachment));
+        }
+        audio::prepare(self, run, Some(id), &descriptors)
+            .await
+            .attach(&mut message);
+        message
     }
     fn launch(
         &self,
@@ -577,7 +597,7 @@ impl NativeTurns {
         mut turn: Turn,
         run_id: String,
         mut execution: Execution,
-        replay: Option<Vec<vis_engine::transcript::Step>>,
+        replay: Option<crate::store::restart::Replay>,
     ) -> oneshot::Receiver<()> {
         let (ready, started) = oneshot::channel();
         let this = self.clone();
@@ -808,6 +828,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 context_sync: RefCell::new(vis_engine::context::ContextSync::new(replay.is_some())),
                 view_revision: RefCell::default(),
                 due: RefCell::default(),
+                delivered: RefCell::default(),
                 refused_requests: RefCell::default(),
                 resumed: replay.is_some(),
                 sections,
@@ -861,6 +882,35 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 driver::Policy::started(&policy);
                 slots.enter(&cancel).await
             };
+            // A resumed turn opens its step after the stored ones.
+            let prior_steps = match this.0.store.turn_steps(sid.clone(), id.clone()).await {
+                Ok(steps) => steps.unwrap_or_default(),
+                Err(error) => {
+                    glog!(session = sid; "Cannot read the steps of turn {id}: {error:?}");
+                    Vec::new()
+                }
+            };
+            let is_resumed = replay.is_some();
+            let steps = match replay {
+                Some(replay) => {
+                    let run = Run {
+                        session_id: sid.clone(),
+                        turn_id: id.clone(),
+                        run_id: run_id.clone(),
+                    };
+                    let tool = policy.runtime.as_ref().map(|runtime| runtime.tool_name.clone());
+                    this.resumed_steps(
+                        &run,
+                        policy.turn_position,
+                        replay,
+                        tool.as_deref(),
+                        &execution.source_key,
+                        &*policy.accepts_audio,
+                    )
+                    .await
+                }
+                None => Vec::new(),
+            };
             let result = driver::run_turn(
                 Ports {
                     provider: &*execution.provider,
@@ -887,9 +937,10 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     no_output_text: None,
                     attachment_descriptors,
                     limits: execution.limits,
-                    resumed: replay.is_some(),
+                    resumed: is_resumed,
                     was_queued: false,
-                    steps: replay.unwrap_or_default(),
+                    steps,
+                    prior_steps,
                 },
                 &cancel,
             )
@@ -899,7 +950,6 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             drop(execution.tools);
             drop(permit);
             this.0.events.clear_running_turn(&sid);
-            this.0.runs.borrow_mut().remove(&sid);
             this.0.contexts.borrow_mut().remove(&sid);
             let mut slot = state.lock().await;
             slot.live = None;
@@ -1266,14 +1316,18 @@ fn run_error(_: RunError) -> ApiError {
 fn is_settled(status: Status) -> bool {
     matches!(
         status,
-        Status::Completed | Status::Failed | Status::Cancelled | Status::Suspended
+        Status::Completed
+            | Status::Failed
+            | Status::Cancelled
+            | Status::Interrupted
+            | Status::Suspended
     )
 }
 
 fn is_durable_terminal(row: &Value) -> bool {
     matches!(
         row["status"].as_str(),
-        Some("completed" | "failed" | "cancelled" | "suspended")
+        Some("completed" | "failed" | "cancelled" | "interrupted" | "suspended")
     )
 }
 
@@ -1335,15 +1389,7 @@ fn edit_previews(rows: &SessionQueue, tid: &str, edit: &mut queue::QueueEdit, ro
 }
 
 pub(super) fn saved(sid: &str, turn: vis_store::Turn) -> Value {
-    use vis_store::TurnStatus as S;
-    let status = match turn.meta.status {
-        S::Running => "streaming",
-        S::Done => "completed",
-        S::Error => "failed",
-        S::Interrupted => "cancelled",
-    };
     let mut wire = crate::store::turn_wire(sid, turn);
-    wire["status"] = json!(status);
     wire["confidence"] = Value::Null;
     wire
 }
@@ -1593,17 +1639,11 @@ impl NativeTurns {
                 .cloned()
                 .and_then(|status| serde_json::from_value(status).ok())
         } else {
-            use vis_store::TurnStatus as Stored;
             self.0
                 .store
                 .saved_turn(sid.into(), tid.into())
                 .await?
-                .map(|row| match row.meta.status {
-                    Stored::Done => Status::Completed,
-                    Stored::Error => Status::Failed,
-                    Stored::Interrupted => Status::Cancelled,
-                    Stored::Running => Status::Streaming,
-                })
+                .map(|row| crate::store::turn_status(&row))
         };
         Ok(
             if status == Some(Status::Completed) && self.is_suspended(sid, tid) {
@@ -1841,13 +1881,17 @@ impl NativeTurns {
                 if val["status"] == "completed" && self.is_suspended(&sid, &tid) {
                     val["status"] = json!("suspended");
                 }
+                let route = self.0.store.turn_route(sid.clone(), tid.clone()).await?;
+                if let (Some(fields), Value::Object(route)) = (val.as_object_mut(), route) {
+                    fields.extend(route);
+                }
                 let observed = slot.observations.get(&tid);
                 if let Some(seq) = observed.and_then(|m| m.seq) {
                     val["event_start_seq"] = json!(seq);
                 }
                 if matches!(
                     val["status"].as_str(),
-                    Some("completed" | "cancelled" | "failed" | "suspended")
+                    Some("completed" | "cancelled" | "failed" | "interrupted" | "suspended")
                 ) {
                     if let Some(cost) = observed.and_then(|m| m.cost) {
                         cost.fields(&mut val["cost"]);
@@ -2088,8 +2132,26 @@ impl driver::Journal for NativeTurns {
         true
     }
 
-    fn write<'a>(&'a self, run: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
+    fn write<'a>(
+        &'a self,
+        run: &'a Run,
+        mut record: Record,
+    ) -> LocalFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
+            if let Record::View(step) = &mut record
+                && let Some(row) = self
+                    .session(&run.session_id)
+                    .lock()
+                    .await
+                    .observations
+                    .get(&run.turn_id)
+            {
+                row.place_files(step);
+            }
+            let position = match &record {
+                Record::Step(step) => Some(step.position),
+                _ => None,
+            };
             let (mut health, side, user_input) =
                 if matches!(&record, Record::Step(_) | Record::End { .. }) {
                     let session = self.session(&run.session_id);
@@ -2202,14 +2264,17 @@ impl driver::Journal for NativeTurns {
                     });
                 }
             };
-            if !attachments.is_empty() {
+            if let Some(position) = position
+                && !attachments.is_empty()
+            {
                 self.session(&run.session_id)
                     .lock()
                     .await
                     .observations
                     .entry(run.turn_id.clone())
                     .or_default()
-                    .attachments = attachments;
+                    .attachments
+                    .insert(position, Value::Array(attachments));
             }
             if suspended {
                 self.0
@@ -2242,27 +2307,6 @@ impl driver::Journal for NativeTurns {
         })
     }
 }
-impl NativeTurns {
-    async fn publish_attachments(&self, run: &Run, event: &mut Event) {
-        if let Some(payload) = event.payload.as_object_mut() {
-            payload.remove("attachments");
-            if let Some(row) = self
-                .session(&run.session_id)
-                .lock()
-                .await
-                .observations
-                .get_mut(&run.turn_id)
-                && !row.attachments.is_empty()
-            {
-                payload.insert(
-                    "attachments".into(),
-                    Value::Array(std::mem::take(&mut row.attachments)),
-                );
-            }
-        }
-    }
-}
-
 impl driver::Events for NativeTurns {
     fn emit<'a>(&'a self, run: &'a Run, mut event: Event) -> LocalFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
@@ -2277,13 +2321,21 @@ impl driver::Events for NativeTurns {
             if !current {
                 return Err(RunError::StaleRun);
             }
-            if event.kind == "iteration.completed" {
-                self.publish_attachments(run, &mut event).await;
+            if event.kind == "step.updated"
+                && let Some(row) = self
+                    .session(&run.session_id)
+                    .lock()
+                    .await
+                    .observations
+                    .get(&run.turn_id)
+                && let Some(step) = event.payload.get_mut("step")
+            {
+                row.place_files(step);
             }
             let start = event.kind == "turn.started";
             if matches!(
                 event.kind,
-                "turn.completed" | "turn.failed" | "turn.cancelled"
+                "turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted"
             ) {
                 if let Some(active) = self.0.active.borrow_mut().get_mut(&run.session_id)
                     && active.turn_id == run.turn_id
@@ -2304,7 +2356,7 @@ impl driver::Events for NativeTurns {
             }
             let ended = matches!(
                 event.kind,
-                "turn.completed" | "turn.failed" | "turn.cancelled"
+                "turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted"
             );
             self.publish(&run.session_id, event).await?;
             if ended {
@@ -2324,6 +2376,24 @@ impl driver::Events for NativeTurns {
                     .entry(run.turn_id.clone())
                     .or_default()
                     .seq = seq;
+                // A resumed turn has steps from before: attach lists them too.
+                let steps = self
+                    .0
+                    .store
+                    .turn_steps(run.session_id.clone(), run.turn_id.clone())
+                    .await;
+                if let Ok(Some(steps)) = steps
+                    && !steps.is_empty()
+                {
+                    let revisions: Vec<_> = steps
+                        .iter()
+                        .map(vis_engine::step_view::revision_of)
+                        .collect();
+                    self.0
+                        .events
+                        .hub()
+                        .seed_steps(&run.session_id, &run.turn_id, &revisions);
+                }
             }
             Ok(())
         })
@@ -2332,9 +2402,6 @@ impl driver::Events for NativeTurns {
 impl driver::Clock for NativeTurns {
     fn wall_ms(&self) -> u64 {
         self.wall_ms()
-    }
-    fn sleep(&self, ms: u64) -> LocalFuture<'_, ()> {
-        self.0.clock.sleep(ms)
     }
 }
 impl NativeTurns {
@@ -2402,12 +2469,28 @@ impl NativeTurns {
         } else {
             "turn.failed"
         };
-        let payload = match error {
-            Some(error) => {
-                json!({"turn_id":run.turn_id,"status":status,"subagent":false,"error":error})
+        let mut payload = json!({"turn_id":run.turn_id,"status":status,"subagent":false});
+        if let Some(error) = error {
+            payload["error"] = json!(error);
+        }
+        // The end names each step, so a client reads the ones that it missed.
+        match self
+            .0
+            .store
+            .turn_steps(run.session_id.clone(), run.turn_id.clone())
+            .await
+        {
+            Ok(Some(steps)) => {
+                payload["steps"] = steps
+                    .iter()
+                    .map(vis_engine::step_view::revision_of)
+                    .collect();
             }
-            None => json!({"turn_id":run.turn_id,"status":status,"subagent":false}),
-        };
+            Ok(None) => {}
+            Err(store) => {
+                glog!(session = run.session_id; "Cannot read the steps of turn {}: {store:?}", run.turn_id);
+            }
+        }
         if let Err(error) = self
             .publish(&run.session_id, Event::new(kind, payload))
             .await
@@ -2474,6 +2557,8 @@ struct TurnPolicy {
     context_sync: RefCell<vis_engine::context::ContextSync>,
     view_revision: RefCell<Option<crate::view_store::NotesRevision>>,
     due: RefCell<Vec<i64>>,
+    /// The queued input of the next step, and that step's position.
+    delivered: RefCell<(u64, Vec<Value>)>,
     /// Open requests the answer gate refused once; the same set passes.
     refused_requests: RefCell<Option<Vec<i64>>>,
     resumed: bool,
@@ -2934,6 +3019,15 @@ impl driver::Policy for TurnPolicy {
         }
     }
 
+    fn steps(&self, steps: vis_engine::step_view::Steps) {
+        self.host.0.events.set_steps(&self.sid, steps);
+    }
+
+    fn delivered_input(&self, _: &Run, iteration: u64) -> Vec<Value> {
+        let (at, rows) = self.delivered.take();
+        if at == iteration { rows } else { Vec::new() }
+    }
+
     fn started(&self) {
         if let Some(ready) = self.started.take() {
             let _ = ready.send(());
@@ -3280,31 +3374,31 @@ impl driver::Policy for TurnPolicy {
         }
         state.queue = queue;
         state.keep_committed_receipts();
-        // Save the same ordered, byte-free messages that the live transcript sees.
+        // Save the same ordered, byte-free rows that the live step shows.
+        let rows: Vec<Value> = delivery
+            .iter()
+            .map(vis_engine::queue::Delivery::user_input)
+            .collect();
         state
             .observations
             .entry(run.turn_id.clone())
             .or_default()
-            .user_input = events
-            .iter()
-            .find(|event| event.kind == "turn.input")
-            .and_then(|event| event.payload.get("messages").cloned());
+            .user_input = Some(Value::Array(rows.clone()));
+        self.delivered.replace((index, rows));
         let _ = self.host.effects(&run.session_id, events).await;
         drop(state);
         for row in delivery {
-            let mut message =
-                text_message(Role::User, row.input.request).with_kind(MessageKind::UserRequest);
-            let mut descriptors = Vec::new();
-            for mut attachment in row.input.attachments {
-                mark_audio(&mut attachment, &*self.accepts_audio);
-                attach_input(&mut message, &attachment);
-                attachment.remove("base64");
-                descriptors.push(Value::Object(attachment));
-            }
-            audio::prepare(&self.host, run, Some(&row.turn_id), &descriptors)
-                .await
-                .attach(&mut message);
-            input.push(message);
+            input.push(
+                self.host
+                    .sent_message(
+                        run,
+                        &row.turn_id,
+                        &row.input.request,
+                        row.input.attachments,
+                        &*self.accepts_audio,
+                    )
+                    .await,
+            );
         }
         input
     }
@@ -3320,12 +3414,6 @@ fn thinking_display(summaries: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_thinking_summary_setting_selects_the_display() {
-        assert_eq!(super::thinking_display(true), "summarized");
-        assert_eq!(super::thinking_display(false), "omitted");
-    }
-
     #[test]
     fn native_recordings_are_opt_in() {
         let mut user = text_message(Role::User, "listen");
@@ -3494,10 +3582,6 @@ mod tests {
         let turns = NativeTurns::with_factories(store, events, clock.clone(), Rc::new(NoExecution));
         drop(turns.session("idle"));
         drop(turns.session("released"));
-        turns.stamp_run(
-            "idle",
-            &mut Event::new("turn.progress", json!({"turn_id":"t","iteration":1})),
-        );
         turns.release_session("released").await;
         assert!(!turns.0.sessions.borrow().contains_key("released"));
         let held = turns.session("deleted");
@@ -3508,7 +3592,6 @@ mod tests {
         clock.advance(SESSION_IDLE_MS.unsigned_abs());
         turns.sweep_idle();
         assert!(turns.0.sessions.borrow().is_empty());
-        assert!(turns.0.runs.borrow().is_empty());
         let run = Run {
             session_id: sid.clone(),
             turn_id: "turn".into(),

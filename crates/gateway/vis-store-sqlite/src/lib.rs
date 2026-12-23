@@ -41,6 +41,7 @@ mod settings;
 mod snapshot;
 mod snapshot_plan;
 pub mod spaces;
+mod steps;
 mod tasks;
 mod turns;
 mod usage;

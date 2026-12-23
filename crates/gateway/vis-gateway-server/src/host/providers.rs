@@ -1,11 +1,10 @@
-use crate::{events::NativeEvents, store::NativeStore};
+use crate::store::NativeStore;
 use serde_json::{Value, json};
 use std::{io, path::PathBuf, rc::Rc};
 
 const REMOVED: &str = "removed_providers";
 use vis_config::{Config, ConfigError, ConfigSources, Tier};
 use vis_engine::driver::Run;
-use vis_events::Kind;
 use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, Configuration, Routing},
@@ -16,7 +15,7 @@ use vis_llm::native::{
     ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, NativeProviders,
     OAuthClient, ProviderConfig, native_providers_with_http,
 };
-use vis_llm::{Notice, Observer, TagsOwned};
+use vis_llm::{Observer, TagsOwned};
 use vis_llm_providers::ports::HttpPort;
 
 #[cfg(any(
@@ -31,7 +30,6 @@ pub(super) mod project;
 pub(super) async fn start(
     mut config: Configuration,
     store: Rc<NativeStore>,
-    events: Rc<NativeEvents>,
     http: Rc<dyn HttpPort>,
     owned_stdio: bool,
     #[cfg(any(
@@ -72,7 +70,7 @@ pub(super) async fn start(
         .map_err(io::Error::other)?;
     let mut options = native_options(PathBuf::from(&hooks.config.paths.home), &config);
     options.hooks = hooks;
-    options.observer = Rc::new(Journal(events));
+    options.observer = Rc::new(Journal);
     let providers = native_providers_with_http(providers, options, http);
     if !owned_stdio {
         crate::server::spawn_local(Box::pin(refresh_limits(Rc::downgrade(&providers.routing))));
@@ -596,7 +594,7 @@ fn set_provider(providers: &mut Vec<Value>, id: &str, key: &str, value: Option<S
     }
 }
 
-struct Journal(Rc<NativeEvents>);
+struct Journal;
 impl Observer for Journal {
     fn traffic_detail(&self) -> Option<bool> {
         match std::env::var("VIS_LLM_METRICS").as_deref() {
@@ -611,86 +609,11 @@ impl Observer for Journal {
         data["iteration"] = json!(iteration);
         glog!(session = run.session_id; "LLM transport {data}");
     }
-
-    fn retry(&self, run: &Run, iteration: u64, notice: Notice) {
-        let journal = self.0.clone();
-        let sid = run.session_id.clone();
-        let fields = retry_fields(run, iteration, notice);
-        tokio::task::spawn_local(async move {
-            if journal
-                .publish(&sid, Kind::ProviderRetry, fields, true, true)
-                .await
-                .is_err()
-            {
-                glog!(session = sid; "Cannot save a provider retry event.");
-            }
-        });
-    }
-}
-
-fn retry_fields(run: &Run, iteration: u64, notice: Notice) -> serde_json::Map<String, Value> {
-    let mut fields = serde_json::Map::from_iter([
-        ("turn_id".into(), json!(run.turn_id)),
-        ("iteration".into(), json!(iteration)),
-        ("attempt".into(), json!(notice.attempt)),
-        ("delay_ms".into(), json!(notice.delay_ms)),
-    ]);
-    let event = if let Some(watchdog) = notice.watchdog {
-        let kind = "llm.routing/provider-retry";
-        fields.insert("max_retries".into(), json!(watchdog.max_retries));
-        fields.insert(
-            "error".into(),
-            json!({"type":kind,"message":watchdog.message}),
-        );
-        json!({"type":kind,"reason":watchdog.reason,"provider":notice.provider,
-            "model":watchdog.model,"attempt":notice.attempt,"delay_ms":notice.delay_ms,
-            "status":null,"error":watchdog.message})
-    } else {
-        json!({"provider":notice.provider,"next_provider":notice.next_provider,"category":notice.category})
-    };
-    fields.insert("event".into(), event);
-    fields
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn watchdog_retry_has_the_public_retry_budget_and_evidence() {
-        let run = Run {
-            session_id: "session".into(),
-            turn_id: "turn".into(),
-            run_id: "run".into(),
-        };
-        let reason = "stream-stalled";
-        let message = "Stream semantic timeout (5ms without model/progress event).";
-        let kind = "llm.routing/provider-retry";
-        let payload = Value::Object(retry_fields(
-            &run,
-            2,
-            Notice {
-                provider: "anthropic".into(),
-                next_provider: "anthropic".into(),
-                category: vis_llm_providers::error::Category::StreamInterrupted,
-                watchdog: Some(vis_llm::WatchdogNotice {
-                    reason,
-                    message: message.into(),
-                    model: "model".into(),
-                    max_retries: 1,
-                }),
-                attempt: 1,
-                delay_ms: 1000,
-            },
-        ));
-        vis_testkit::assert_schema("gateway.json", "provider_retry_payload", &payload);
-        assert_eq!(
-            payload,
-            json!({"turn_id":"turn","iteration":2,"attempt":1,"max_retries":1,"delay_ms":1000,
-            "error":{"type":kind,"message":message},"event":{"type":kind,"reason":reason,
-                "provider":"anthropic","model":"model","attempt":1,"delay_ms":1000,"status":null,"error":message}})
-        );
-    }
 
     #[test]
     fn app_client_replaces_only_the_explicit_registration() {

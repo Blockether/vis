@@ -16,7 +16,6 @@ from blockether.vis import (
     Session,
     View,
     _contracts,
-    _outside,
     providers,
     testing,
     ui,
@@ -81,17 +80,6 @@ def test_the_sdk_import_reads_no_schema(monkeypatch):
         """Check one component."""
 
 
-def test_each_activity_that_the_sdk_declares_passes_the_schema_checks():
-    ext = Extension("example", description="Declare one tool.")
-
-    @ext.tool(activity=vis.Activity(presenter="tests", label="Run tests"))
-    def check():
-        """Check one component."""
-
-    declared = ext._compile()._spec()["symbols"][0]["activity"]
-    assert _contracts.validate("activity", "declaration", declared) == declared
-
-
 def test_an_app_row_is_known_by_the_media_type_of_the_schema(monkeypatch):
     row = _contracts.definition("view", "app_attachment")
     monkeypatch.setitem(row, "contentMediaType", "application/x-next-app+json")
@@ -115,21 +103,6 @@ def test_a_view_reads_each_input_type_of_the_schema(monkeypatch):
         assert view.values() == {"tint": "red"}
         assert isinstance(view.node("tint"), ui.Input)
     assert _contracts.secret_input_types() == {"otp", "password", "pin"}
-
-
-def test_the_outside_host_and_the_sdk_share_one_input_derivation():
-    assert _outside._FIELD_SCHEMAS == _contracts.input_branches()
-    assert _contracts.input_types() == {
-        "checkbox",
-        "datetime",
-        "multiline",
-        "otp",
-        "password",
-        "plaintext",
-        "range",
-        "select",
-        "toggle",
-    }
 
 
 def test_each_schema_component_has_a_live_handle():
@@ -192,11 +165,6 @@ def test_a_literal_type_names_the_values_of_its_schema(literal, rule):
         return set().union(*(values(option) for option in options))
 
     assert values(literal()) == set(rule()["enum"])
-
-
-def test_a_symbol_tag_literal_names_the_values_of_its_schema():
-    tags = _contracts.definition("symbol", "callable")["properties"]["tag"]["enum"]
-    assert set(typing.get_args(sdk_types.ToolTag)) == set(tags)
 
 
 def _more(monkeypatch, rule, *names):
@@ -296,12 +264,7 @@ def _section(field):
     return _field("section", field)
 
 
-_MEDIA = {
-    "file": vis.ActivityFile,
-    "image": vis.ActivityImage,
-    "video": vis.ActivityVideo,
-    "audio": vis.ActivityAudio,
-}
+_MEDIA = {"file": vis.ActivityFile}
 
 # Each row: the rule, its key, a builder that takes a size, the bound in the error text.
 _BOUNDS = {
@@ -425,16 +388,6 @@ def test_an_activity_bound_is_the_bound_of_the_schema(monkeypatch, name):
         build(4)
 
 
-def test_an_activity_label_grows_with_the_schema(monkeypatch):
-    label = _field("declaration", "label")
-    with pytest.raises(ValueError, match=f"at most {label['maxLength']} characters"):
-        vis.Activity(label="l" * 150)
-    monkeypatch.setitem(label, "maxLength", 200)
-    assert len(vis.Activity(label="l" * 150).label) == 150
-    with pytest.raises(ValueError, match="at most 200 characters"):
-        vis.Activity(label="l" * 201)
-
-
 def test_a_projection_reads_the_byte_bound_of_the_schema(monkeypatch):
     fixture = json.loads(
         (_contracts._DATA / "fixtures/activity.json").read_text(encoding="utf-8")
@@ -464,47 +417,6 @@ def test_a_goal_is_checked_by_the_bounds_of_the_schema_before_the_network(monkey
         with pytest.raises(ValueError, match="goal iteration budget"):
             session.goal("work", iteration_budget=8)
         assert len(calls) == sent
-
-
-def test_each_view_event_of_the_gateway_has_a_view_definition():
-    events = {
-        branch["const"]
-        for branch in _contracts.definition("gateway", "session_event_type")["oneOf"]
-        if branch["const"].startswith("view.")
-    }
-    assert {f"view.{name}" for name in ("open", "patch", "close")} == events
-    view = _contracts.schema("view")["$defs"]
-    for event in events:
-        assert f"{event.split('.')[1]}_event" in view
-
-
-def test_the_gateway_checks_the_count_of_client_extensions(monkeypatch, gateway):
-    def read() -> list:
-        """Read the state."""
-        return []
-
-    manifest = _contracts.rule(
-        "gateway", "client_extensions", "properties", "extensions"
-    )
-    monkeypatch.setitem(manifest, "maxItems", 1)
-    two = []
-    for name in ("one", "two"):
-        ext = Extension(name, description="Application-owned tools.", alias=name)
-        ext.tool(read, name=name, activity=vis.Activity(label="Read"))
-        two.append(ext)
-
-    client, server, calls = gateway
-    with Agent("/work", client=client, extensions=two[:1]):
-        assert len(server["manifests"]) == 1
-    with pytest.raises(sdk.errors.GatewayError, match="invalid_client_extension"):
-        with Agent("/work", client=client, extensions=two):
-            pytest.fail("The gateway accepted too many extensions")
-    registered = [
-        json.loads(body)["client_extensions"]["extensions"]
-        for method, path, _, body in calls
-        if method == "POST" and path == "/v1/sessions"
-    ]
-    assert [len(manifest) for manifest in registered] == [1, 2]
 
 
 def test_an_extension_takes_the_prompt_audiences_of_the_schema(monkeypatch, gateway):

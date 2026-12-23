@@ -74,7 +74,7 @@ pub(super) fn soul(g: &Gateway, facts: &SessionFacts) -> Value {
         "status":if current.is_some() { "running" } else { "idle" }, "live": current.is_some(),
         "is_awaiting_input":awaiting > 0, "awaiting_input_count":awaiting, "current_turn_id":current,
         "turn_count":facts.turn_count, "answer_count":facts.answer_count, "was_interrupted":facts.was_interrupted,
-        "was_failed":facts.was_failed, "team":{"total":0,"active":0},
+        "was_failed":facts.was_failed, "team":facts.team,
         "agent":{"role":"leader","session_id":sid,"leader_id":sid,"interactive":crate::store::context::interactive(&s.channel,false)},
         "server_time_ms":now});
     if let Some(model) = &s.model_pref {

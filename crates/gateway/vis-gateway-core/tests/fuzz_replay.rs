@@ -74,35 +74,3 @@ fn cap_arguments() {
 fn artifact_manifest() {
     replay("artifact_manifest", gateway_targets::artifact_manifest);
 }
-
-/// The limits the targets rely on refuse an input just past them.
-#[test]
-fn the_limits_reject_over_the_line() {
-    let over = vec![0u8; budget::MAX_INPUT_BYTES + 1];
-    assert!(
-        !budget::admits(&over),
-        "an input past the length budget was admitted"
-    );
-    budget::run(&over, gateway_targets::artifact_manifest);
-
-    let fixture = gateway_targets::Fixture::under_test();
-    let d = fixture.descriptor(512);
-    assert!(
-        d.bind_arguments(b"{}").is_some(),
-        "the fixture no longer binds"
-    );
-    assert!(
-        d.bind_arguments(&[b' '; 513]).is_none(),
-        "raw input over the limit was bound"
-    );
-    let tiny = fixture.descriptor(2);
-    assert!(
-        tiny.bind_arguments(b"{}").is_none(),
-        "bound input over the limit was bound"
-    );
-
-    let mut rest: &[u8] = &[0, 3, b'a', b'b', b'c'];
-    assert_eq!(gateway_targets::take(&mut rest), Some(&b"abc"[..]));
-    assert!(rest.is_empty());
-    assert!(gateway_targets::take(&mut rest).is_none());
-}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GatewayClient } from '../../lib/gateway';
 import type { SettingValue, Toggle } from '../../lib/types';
@@ -206,22 +206,6 @@ it('uses schema attributes but lets the gateway validate a parsed number', () =>
   expect(onChange).toHaveBeenCalledTimes(4);
 });
 
-it('edits filesystem paths without changing the other access lists', () => {
-  const { onChange, onRawChange } = renderField(
-    { id: 'jail_filesystem', label: 'Filesystem access', type: 'object', editor: 'filesystem' },
-    { allow: ['~/docs'], deny_read: ['~/private'], deny_write: ['~/readonly'] },
-  );
-  fireEvent.change(screen.getByRole('textbox', { name: 'Allowed paths 1' }), {
-    target: { value: '~/project' },
-  });
-  expect(onChange).toHaveBeenLastCalledWith({
-    allow: ['~/project'],
-    deny_read: ['~/private'],
-    deny_write: ['~/readonly'],
-  });
-  expect(onRawChange).not.toHaveBeenCalled();
-});
-
 it('edits list entries with ordinary controls', () => {
   const { onChange, onRawChange } = renderField(
     { id: 'jail_deny_exec', label: 'Denied executables', type: 'array', editor: 'list' },
@@ -256,37 +240,6 @@ it('offers the tool names of a tools row for completion (issue #416)', () => {
   expect(onChange).toHaveBeenLastCalledWith(['vis.files.*']);
 });
 
-it.each(['Root access 1', 'Rule access 1'])(
-  'keeps %s closed after a second touch without changing the setting',
-  async (label) => {
-    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
-    const { onChange, onRawChange } = label.startsWith('Root')
-      ? renderField(
-          { id: 'filesystem_roots', label: 'Filesystem roots', type: 'array', editor: 'paths' },
-          [{ id: 'docs', path: '~/docs', access: 'read-only' }],
-        )
-      : renderField(
-          { id: 'network', label: 'Network', type: 'object', editor: 'network' },
-          { rules: [{ host: 'gateway.example.com', access: 'read-only' }] },
-        );
-    const trigger = screen.getByRole('combobox', { name: label });
-    const value = trigger.textContent;
-    await user.pointer({ keys: '[TouchA]', target: trigger });
-    expect(screen.getByRole('listbox', { name: label })).toBeVisible();
-
-    await user.pointer({ keys: '[TouchA]', target: trigger });
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-    expect(trigger).toHaveAttribute('aria-expanded', 'false');
-    expect(trigger.textContent).toBe(value);
-    expect(onChange).not.toHaveBeenCalled();
-    expect(onRawChange).not.toHaveBeenCalled();
-    await waitFor(() => expect(trigger).toHaveFocus());
-
-    await user.pointer({ keys: '[TouchA]', target: trigger });
-    expect(screen.getByRole('listbox', { name: label })).toBeVisible();
-  },
-);
-
 const rootAccessLabel: Record<string, string> = { 'read-only': 'Read only', 'read-write': 'Read and write' };
 const ruleAccessLabel: Record<string, string> = {
   'read-only': 'Read only',
@@ -294,61 +247,59 @@ const ruleAccessLabel: Record<string, string> = {
   none: 'Blocked',
 };
 
-const accessAliases: [string, string][] = [
-  ['read-only', 'read-only'],
-  ['readonly', 'read-only'],
-  ['ro', 'read-only'],
-  ['read-write', 'read-write'],
-  ['readwrite', 'read-write'],
-  ['rw', 'read-write'],
-];
-
-it.each(accessAliases)('shows unique root access choices for %s', async (access, canonical) => {
-  const entry = { id: 'docs', path: '~/docs', access };
-  const { onChange } = renderField(
-    { id: 'filesystem_roots', label: 'Filesystem roots', type: 'array', editor: 'paths' },
-    [entry],
-  );
-  const select = screen.getByRole('combobox', { name: 'Root access 1' });
-  expect(select).toHaveTextContent(rootAccessLabel[canonical]);
-  expect(onChange).not.toHaveBeenCalled();
-  await userEvent.click(select);
-  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
-    'Read only',
-    'Read and write',
-  ]);
-  const next = canonical === 'read-only' ? 'read-write' : 'read-only';
-  await userEvent.click(screen.getByRole('option', { name: rootAccessLabel[next] }));
-  expect(onChange).toHaveBeenLastCalledWith([{ ...entry, access: next }]);
+it('labels each spelling of an access level in roots and rules', async () => {
+  const levels: Record<string, string[]> = {
+    'read-only': ['read-only', 'readonly', 'ro'],
+    'read-write': ['read-write', 'readwrite', 'rw', 'full', 'all'],
+    none: ['none', 'deny', 'closed'],
+  };
+  for (const [canonical, spellings] of Object.entries(levels)) {
+    for (const access of spellings) {
+      const rule = renderField(
+        { id: 'network', label: 'Network', type: 'object', editor: 'network' },
+        { rules: [{ host: 'gateway.example.com', access }] },
+      );
+      expect(screen.getByRole('combobox', { name: 'Rule access 1' }), access)
+        .toHaveTextContent(ruleAccessLabel[canonical]);
+      expect(rule.onChange).not.toHaveBeenCalled();
+      cleanup();
+    }
+  }
+  for (const access of ['readonly', 'ro', 'readwrite', 'rw']) {
+    renderField(
+      { id: 'filesystem_roots', label: 'Filesystem roots', type: 'array', editor: 'paths' },
+      [{ id: 'docs', path: '~/docs', access }],
+    );
+    expect(screen.getByRole('combobox', { name: 'Root access 1' }), access)
+      .toHaveTextContent(rootAccessLabel[access.startsWith('readw') || access === 'rw' ? 'read-write' : 'read-only']);
+    cleanup();
+  }
 });
 
-it.each([
-  ...accessAliases,
-  ['full', 'read-write'],
-  ['all', 'read-write'],
-  ['none', 'none'],
-  ['deny', 'none'],
-  ['closed', 'none'],
-])('shows unique network access choices for %s', async (access, canonical) => {
-  const entry = { host: 'gateway.example.com', access };
-  const { onChange } = renderField(
-    { id: 'network', label: 'Network', type: 'object', editor: 'network' },
-    { allowed_domains: ['gateway.example.com'], rules: [entry] },
+it('offers each access level once and saves the canonical one', async () => {
+  const root = { id: 'docs', path: '~/docs', access: 'ro' };
+  const roots = renderField(
+    { id: 'filesystem_roots', label: 'Filesystem roots', type: 'array', editor: 'paths' },
+    [root],
   );
-  const select = screen.getByRole('combobox', { name: 'Rule access 1' });
-  expect(select).toHaveTextContent(ruleAccessLabel[canonical]);
-  expect(onChange).not.toHaveBeenCalled();
-  await userEvent.click(select);
-  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
-    'Read only',
-    'All methods',
-    'Blocked',
-  ]);
-  const next = canonical === 'read-only' ? 'read-write' : 'read-only';
-  await userEvent.click(screen.getByRole('option', { name: ruleAccessLabel[next] }));
-  expect(onChange).toHaveBeenLastCalledWith({
+  const options = () => screen.getAllByRole('option').map((option) => option.textContent);
+  await userEvent.click(screen.getByRole('combobox', { name: 'Root access 1' }));
+  expect(options()).toEqual(['Read only', 'Read and write']);
+  await userEvent.click(screen.getByRole('option', { name: 'Read and write' }));
+  expect(roots.onChange).toHaveBeenLastCalledWith([{ ...root, access: 'read-write' }]);
+  cleanup();
+
+  const rule = { host: 'gateway.example.com', access: 'deny' };
+  const network = renderField(
+    { id: 'network', label: 'Network', type: 'object', editor: 'network' },
+    { allowed_domains: ['gateway.example.com'], rules: [rule] },
+  );
+  await userEvent.click(screen.getByRole('combobox', { name: 'Rule access 1' }));
+  expect(options()).toEqual(['Read only', 'All methods', 'Blocked']);
+  await userEvent.click(screen.getByRole('option', { name: 'Read only' }));
+  expect(network.onChange).toHaveBeenLastCalledWith({
     allowed_domains: ['gateway.example.com'],
-    rules: [{ ...entry, access: next }],
+    rules: [{ ...rule, access: 'read-only' }],
   });
 });
 

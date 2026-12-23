@@ -91,7 +91,7 @@ fn helper_call(image: Content, key: &str, eviction: bool) -> CallRequest {
             run_id: id,
         },
         iteration: 0,
-        attempt: 1,
+        attempt: 0,
         route: None,
         request: CanonicalRequest {
             messages: vec![Message::new(Role::User, vec![prompt.into(), image.into()])],
@@ -105,7 +105,8 @@ fn helper_call(image: Content, key: &str, eviction: bool) -> CallRequest {
         reasoning_default: Value::from(if eviction { "low" } else { "off" }),
         standing_context: None,
         extra_body: None,
-        turn_features: None,
+        // A caption for later is not worth a wait on a busy provider.
+        turn_features: eviction.then(|| [("retry".into(), false.into())].into_iter().collect()),
         history: None,
         cache: None,
     }

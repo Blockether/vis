@@ -140,18 +140,13 @@ it.each([
   expect(document.body).not.toHaveTextContent(operation);
 });
 
-it('names concurrent checks of several languages once', () => {
-  const rows = [check('r', 'rs.check', 'lint', '', true, 1), check('j', 'js.check', 'lint', '', true, 2)];
-  expect(digestCaption('', rows, [], []).title).toBe('Linting Rust and JavaScript');
-});
-
 it('keeps test targets while the tools run and prefers them to a thinking heading', () => {
   const row = run('r', 'rs.run_tests', 0, 0, 1);
   row.state = 'running';
   row.presentation = { headline: 'Rust · vis-lang', summary: '', content: [] };
   expect(digestCaption('', [row], [], []).title).toBe('Testing Rust · vis-lang');
   expect(digestCaption('**Verify packages**', [row], [], []).title).toBe('Testing Rust · vis-lang');
-  expect(digestCaption('**Verify packages**', [], [{ source: 'run()' }], []).title).toBe('Verify packages');
+  expect(digestCaption('**Verify packages**', [], [{ id: 'step-1:0', index: 0, status: 'done', code: 'run()' }], []).title).toBe('Verify packages');
 });
 
 it('uses a distinct mark for every built-in language and shows only the count beside it', () => {

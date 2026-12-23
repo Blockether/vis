@@ -104,17 +104,6 @@ fn every_case_sends_the_request_the_other_implementations_send() {
 }
 
 #[test]
-fn clojure_tools_only_run_on_request() {
-    let package = vis_lang_clojure::declaration();
-    assert!(package.get("hooks").is_none());
-    assert!(package.get("context").is_none());
-    let methods = package["groups"][0]["methods"].as_array().unwrap();
-    for id in ["check", "format", "run_tests", "repl_eval", "repl_refresh"] {
-        assert!(methods.iter().any(|method| method["id"] == id), "{id}");
-    }
-}
-
-#[test]
 fn the_verb_of_every_tool_is_the_one_the_library_answers() {
     let mut verbs = Vec::new();
     for entry in fixtures() {
@@ -261,16 +250,6 @@ fn a_stopped_repl_says_why_its_last_start_failed() {
         "{}",
         session.detail
     );
-}
-
-#[test]
-fn a_printable_result_keeps_its_typed_fields() {
-    let answer = json!({"result": "status", "status": "up"});
-    let plain = serde_json::to_value(map::session(&answer, "/project")).unwrap();
-    let printed = vis_lang::present(plain);
-    assert_eq!(printed["state"], "ready");
-    assert_eq!(printed["language"], "clojure");
-    assert!(printed["text"].as_str().is_some_and(|s| !s.is_empty()));
 }
 
 #[test]

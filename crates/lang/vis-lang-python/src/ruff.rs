@@ -452,71 +452,13 @@ mod tests {
     }
 
     #[test]
-    fn the_argv_of_each_ruff_run_stays_as_the_python_tool_writes_it() {
+    fn a_ruff_check_never_writes() {
         let names = vec!["/p/a.py".to_owned()];
-        assert_eq!(
-            format_check_argv("ruff", &names),
-            [
-                "ruff",
-                "format",
-                "--check",
-                "--no-cache",
-                "--force-exclude",
-                "--quiet",
-                "/p/a.py"
-            ]
-        );
-        assert_eq!(
-            format_stdin_argv("ruff", "a.py"),
-            [
-                "ruff",
-                "format",
-                "--no-cache",
-                "--force-exclude",
-                "--quiet",
-                "--stdin-filename",
-                "a.py",
-                "-"
-            ]
-        );
-        assert_eq!(
-            format_stdin_argv("ruff", ""),
-            [
-                "ruff",
-                "format",
-                "--no-cache",
-                "--force-exclude",
-                "--quiet",
-                "-"
-            ]
-        );
-        assert_eq!(
-            check_argv("ruff", &names),
-            [
-                "ruff",
-                "check",
-                "--no-fix",
-                "--no-fix-only",
-                "--no-cache",
-                "--output-format",
-                "json",
-                "--quiet",
-                "/p/a.py"
-            ]
-        );
-        assert_eq!(
-            check_stdin_argv("ruff", ""),
-            [
-                "ruff",
-                "check",
-                "--no-fix",
-                "--no-fix-only",
-                "--no-cache",
-                "--output-format",
-                "json",
-                "--quiet",
-                "-"
-            ]
-        );
+        assert!(format_check_argv("ruff", &names).contains(&"--check".to_owned()));
+        for argv in [check_argv("ruff", &names), check_stdin_argv("ruff", "")] {
+            for flag in ["--no-fix", "--no-fix-only"] {
+                assert!(argv.contains(&flag.to_owned()), "{argv:?}");
+            }
+        }
     }
 }

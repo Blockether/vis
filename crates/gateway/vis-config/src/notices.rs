@@ -287,6 +287,8 @@ fn list<'a>(value: &'a Value, pointer: &str) -> impl Iterator<Item = &'a Value> 
         .flatten()
 }
 
+const RETIRED: &str = "Retired key. Vis ignores it.";
+
 /// The notices of the file that supplies one tier.
 fn file_notices(tier: Tier, path: &str, mut value: Value, out: &mut Vec<Notice>) {
     if tier == Tier::State && value.get("environment").is_some() {
@@ -307,18 +309,21 @@ fn file_notices(tier: Tier, path: &str, mut value: Value, out: &mut Vec<Notice>)
             ));
         }
     }
+    if crate::files::drop_turn_tokens(&mut value) {
+        out.push(notice(
+            Severity::Warning,
+            path,
+            "turn_limits.max_tokens",
+            RETIRED,
+        ));
+    }
     if matches!(tier, Tier::State | Tier::Overlay) {
         for (i, _) in list(&value, "/filesystem/roots")
             .enumerate()
             .filter(|(_, entry)| entry.get("draft").is_some())
         {
             let key = format!("filesystem.roots[{i}].draft");
-            out.push(notice(
-                Severity::Warning,
-                path,
-                &key,
-                "Retired key. Vis ignores it.",
-            ));
+            out.push(notice(Severity::Warning, path, &key, RETIRED));
         }
         crate::files::drop_retired(&mut value);
     }

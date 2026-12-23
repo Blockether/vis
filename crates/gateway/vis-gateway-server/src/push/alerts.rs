@@ -11,8 +11,10 @@ pub(crate) fn on_event(gateway: Rc<Gateway>, event: &Event) {
     let Some(kind) = event.kind() else { return };
     let wire = event.as_wire();
     let input = kind == Kind::ViewOpen && wire["kind"] == "input";
-    let terminal = matches!(kind, Kind::TurnCompleted | Kind::TurnFailed)
-        && wire["request_kind"] != "council"
+    let terminal = matches!(
+        kind,
+        Kind::TurnCompleted | Kind::TurnFailed | Kind::TurnInterrupted
+    ) && wire["request_kind"] != "council"
         && wire["subagent"] != true;
     if !(input || terminal) {
         return;
@@ -39,10 +41,18 @@ pub(crate) fn on_event(gateway: Rc<Gateway>, event: &Event) {
                 return;
             }
             let title = services.store.session_get(sid.into()).await.ok().flatten().and_then(|f| f.session.title);
-            let answer = vis_codec::wire::text_projection(&wire["content"]);
-            let failed = kind == Kind::TurnFailed;
+            let answer = if kind == Kind::TurnInterrupted {
+                wire["error"].as_str().unwrap_or_default().to_owned()
+            } else {
+                vis_codec::wire::text_projection(&wire["content"])
+            };
+            let failed = kind != Kind::TurnCompleted;
             let (title, body) = answer_banner(title.as_deref(), Some(&answer), failed);
-            let status = if failed { "failed" } else { "completed" };
+            let status = match kind {
+                Kind::TurnFailed => "failed",
+                Kind::TurnInterrupted => "interrupted",
+                _ => "completed",
+            };
             let data = json!({"session_id":sid,"turn_id":wire["turn_id"],"status":status,"type":"turn.end","gateway_id":gateway_id});
             Alert { title, body, data }
         };

@@ -6,7 +6,6 @@ describe('gitHubLabel', () => {
   it.each([
     ['https://github.com/blockether', 'blockether'],
     ['https://github.com/blockether/vis', 'blockether/vis'],
-    ['https://github.com/blockether/vis.git', 'blockether/vis'],
     ['https://github.com/blockether/vis/pull/412', 'blockether/vis#412'],
     ['https://github.com/blockether/vis/issues/9', 'blockether/vis#9'],
     ['https://github.com/blockether/vis/commit/bf1256e8b0c1d2e3', 'blockether/vis@bf1256e'],

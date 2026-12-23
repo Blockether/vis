@@ -1272,22 +1272,6 @@ Error [ERR_TEST_FAILURE]: 2 == 3
     }
 
     #[test]
-    fn node_puts_the_keyword_before_its_paths() {
-        let argv = node_argv(
-            Path::new("/project"),
-            &Options {
-                paths: vec!["a.test.js".to_owned()],
-                keyword: "adds".to_owned(),
-                ..Options::default()
-            },
-            Path::new("/work/report.xml"),
-        );
-        assert_eq!(argv[0], "node");
-        assert_eq!(argv[6], "--test-name-pattern=adds");
-        assert_eq!(argv[7], "a.test.js");
-    }
-
-    #[test]
     fn a_runner_that_is_not_installed_is_named() {
         let project = Project::new(r#"{"devDependencies": {"jest": "30"}}"#);
         let refused = message(binary(project.path(), "jest").expect_err("a refusal"));

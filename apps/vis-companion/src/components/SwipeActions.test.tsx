@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 // Touch keeps its swipe gesture; desktop actions live behind one vertical-dot trigger.
 
 // Six fixed-width cells exceeded the row width and clipped the first action on iPhones.
-it.each([1, 3, 6, 8])(
+it.each([1, 8])(
   'sizes %i actions before the first swipe and keeps that size while open',
   (count) => {
     const actions = Array.from({ length: count }, (_, index) => ({

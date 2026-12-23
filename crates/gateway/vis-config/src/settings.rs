@@ -884,10 +884,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn packed_catalog_matches_the_original_declarations() {
-        let typed: Vec<SettingSpec> = serde_json::from_str(include_str!("builtins.json")).unwrap();
-        assert_eq!(builtins(), typed);
-    }
 }

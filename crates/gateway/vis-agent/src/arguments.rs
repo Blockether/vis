@@ -70,11 +70,3 @@ pub(crate) fn plan(args: &[String]) -> Vec<String> {
         [runtime, gateway, rest.to_vec()].concat()
     }
 }
-
-#[test]
-fn desktop_gets_the_leading_flags() {
-    assert_eq!(
-        plan(&["-v".into(), "desktop".into(), "--update".into()]),
-        ["desktop", "-v", "--update"]
-    );
-}

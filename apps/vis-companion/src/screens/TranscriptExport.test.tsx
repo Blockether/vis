@@ -62,8 +62,8 @@ it('uses the wire note to paint and size a deferred Council turn', () => {
   renderExport({
     ...EXPORT,
     turns: [
-      { ...turn, iterations_chunk: 'vis-chunk-1' },
-      { turn_id: 'one-line', request: 'One line', iterations_chunk: 'vis-chunk-1' },
+      { ...turn, revisions: [], steps_chunk: 'vis-chunk-1' },
+      { turn_id: 'one-line', request: 'One line', revisions: [], steps_chunk: 'vis-chunk-1' },
     ],
   });
   const note = screen.getByText(turn.council.note!);
@@ -81,8 +81,8 @@ it('reserves space for all entries of a deferred Council batch without a note', 
   renderExport({
     ...EXPORT,
     turns: [
-      { ...turn, council, iterations_chunk: 'vis-chunk-2' },
-      { ...turn, turn_id: 'one-entry', council: single, iterations_chunk: 'vis-chunk-2' },
+      { ...turn, council, revisions: [], steps_chunk: 'vis-chunk-2' },
+      { ...turn, turn_id: 'one-entry', council: single, revisions: [], steps_chunk: 'vis-chunk-2' },
     ],
   });
   const [batch, one] = screen.getAllByText('Council').map((label) => label.closest<HTMLElement>('[data-turn-id]')!);
@@ -92,7 +92,7 @@ it('reserves space for all entries of a deferred Council batch without a note', 
 
 it('shows the full contents of a Council batch from the sender chip', async () => {
   const turn = councilWake.turns.find(({ turn_id }) => turn_id === 't5')!;
-  renderExport({ ...EXPORT, turns: [turn] });
+  renderExport({ ...EXPORT, turns: [{ ...turn, revisions: [], steps: [] }] });
   fireEvent.click(screen.getByRole('button', { name: /check/ }));
   const panel = screen.getByRole('dialog');
   for (const entry of turn.council.entries!) {

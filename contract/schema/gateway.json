@@ -779,7 +779,11 @@
               "name": "stream",
               "in": "query",
               "schema": {
-                "enum": ["out", "stdout", "stderr"]
+                "enum": [
+                  "out",
+                  "stdout",
+                  "stderr"
+                ]
               },
               "description": "The output to read: out for both streams in order (the default), stdout or stderr."
             },
@@ -6517,7 +6521,11 @@
           "summary": "List session app launchers",
           "description": "List eligible extension apps, including ones that have never been opened.",
           "section": "Views",
-          "statuses": {"200": {"description": "The session app launchers."}}
+          "statuses": {
+            "200": {
+              "description": "The session app launchers."
+            }
+          }
         },
         "post": {
           "request": "json",
@@ -6528,7 +6536,11 @@
           "summary": "Open a declared session app",
           "description": "Open an eligible session app or return its existing open view ID.",
           "section": "Views",
-          "statuses": {"200": {"description": "The opened view ID."}}
+          "statuses": {
+            "200": {
+              "description": "The opened view ID."
+            }
+          }
         }
       }
     },
@@ -6662,13 +6674,17 @@
             {
               "name": "folder",
               "in": "query",
-              "schema": { "type": "string" },
+              "schema": {
+                "type": "string"
+              },
               "description": "List direct entries in this session-relative folder instead of searching. Use . for the root. Directory names end in /."
             },
             {
               "name": "is_hidden",
               "in": "query",
-              "schema": { "type": "boolean" },
+              "schema": {
+                "type": "boolean"
+              },
               "description": "Include indexed paths with dot-prefixed names. Off by default."
             },
             {
@@ -6939,7 +6955,7 @@
           "response_schema": "turn",
           "tag": "observation",
           "summary": "Read a session turn",
-          "description": "Read a live or stored turn. Optionally wait for it to settle and include its trace. An unknown turn returns 404. The lease owner can still use `owner_wait_ms` to service client extensions.",
+          "description": "Read a live or stored turn. Optionally wait for it to settle. Its steps are a separate read. An unknown turn returns 404. The lease owner can still use `owner_wait_ms` to service client extensions.",
           "section": "Turns",
           "parameters": [
             {
@@ -6949,30 +6965,6 @@
                 "$ref": "#/$defs/owner_turn_wait_ms"
               },
               "description": "Wait at most this long. The request must carry the live client lease that owns the session extensions. Omit for an ordinary read."
-            },
-            {
-              "name": "include",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "Set to `trace` to include the trace under `trace`."
-            },
-            {
-              "name": "before",
-              "in": "query",
-              "schema": {
-                "type": "integer"
-              },
-              "description": "Read trace iterations before this index."
-            },
-            {
-              "name": "trace_revision",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The trace revision to read."
             },
             {
               "name": "wait_ms",
@@ -7027,6 +7019,41 @@
         }
       },
       "path": "/v1/sessions/:sid/turns/:tid"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "response_schema": "turn_steps",
+          "tag": "observation",
+          "summary": "Read the steps of a turn",
+          "description": "Read whole steps of a live or stored turn. revisions always lists every step. An unknown turn returns 404.",
+          "section": "Turns",
+          "parameters": [
+            {
+              "name": "positions",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Step positions, comma separated. Omit to read every step."
+            }
+          ],
+          "statuses": {
+            "200": {
+              "description": "The turn steps."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The turn does not exist."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/turns/:tid/steps"
     },
     {
       "audience": "sdk",
@@ -7578,7 +7605,9 @@
           "response": "json",
           "response_schema": "dictation_start",
           "statuses": {
-            "201": {"description": "One-use voice media ticket for local dictation."}
+            "201": {
+              "description": "One-use voice media ticket for local dictation."
+            }
           },
           "tag": "mutation",
           "summary": "Start local dictation",
@@ -8589,11 +8618,21 @@
           "description": "Downloads the pinned model if missing and loads it. Liquid downloads require accept_license=true. Otherwise the body can be omitted.",
           "section": "Decisions",
           "statuses": {
-            "200": { "description": "The loaded model." },
-            "400": { "description": "Invalid load request." },
-            "409": { "description": "Accept the licence before downloading." },
-            "404": { "description": "The model is not in the catalog." },
-            "503": { "description": "The model could not be downloaded or loaded." }
+            "200": {
+              "description": "The loaded model."
+            },
+            "400": {
+              "description": "Invalid load request."
+            },
+            "409": {
+              "description": "Accept the licence before downloading."
+            },
+            "404": {
+              "description": "The model is not in the catalog."
+            },
+            "503": {
+              "description": "The model could not be downloaded or loaded."
+            }
           }
         }
       },
@@ -8931,7 +8970,9 @@
             {
               "name": "id",
               "in": "query",
-              "schema": {"type": "string"},
+              "schema": {
+                "type": "string"
+              },
               "description": "Return only this automation. An unknown ID returns an empty list."
             }
           ],
@@ -9459,7 +9500,7 @@
     },
     "step_block": {
       "type": "object",
-      "description": "One tool call of a step, whole. Live events, attach and reads use this shape.",
+      "description": "One tool call of a step, whole. Live events, attach and reads use this shape. A cancelled or interrupted block with neither started_at nor duration_ms never ran: show it as not run, without a timer.",
       "additionalProperties": false,
       "properties": {
         "id": {
@@ -9706,6 +9747,14 @@
         "block": {
           "$ref": "#/$defs/step_block"
         },
+        "row_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Only on a live event whose Activity has only changed rows: every row id of the block, in order. block.activity.rows has the rows that changed since base_revision."
+        },
         "run": {
           "$ref": "#/$defs/trace_run"
         }
@@ -9778,6 +9827,10 @@
         "start": {
           "$ref": "#/$defs/turn_started_payload"
         },
+        "is_start_truncated": {
+          "const": true,
+          "description": "The gateway cut text from start to fit max_seed_bytes. Absent means start is whole. A client keeps the full request that it holds, or reads the turn."
+        },
         "steps": {
           "type": "array",
           "items": {
@@ -9827,19 +9880,43 @@
     },
     "session_app_launchers": {
       "type": "object",
-      "required": ["apps"],
+      "required": [
+        "apps"
+      ],
       "properties": {
         "apps": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["extension", "key", "title", "icon", "view_id"],
+            "required": [
+              "extension",
+              "key",
+              "title",
+              "icon",
+              "view_id"
+            ],
             "properties": {
-              "extension": {"type": "string"},
-              "key": {"type": "string"},
-              "title": {"type": "string"},
-              "icon": {"type": ["string", "null"]},
-              "view_id": {"type": ["string", "null"]}
+              "extension": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "icon": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "view_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             }
           }
         }
@@ -9848,13 +9925,29 @@
     "session_app_launch": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["extension", "key"],
-      "properties": {"extension": {"type": "string"}, "key": {"type": "string"}}
+      "required": [
+        "extension",
+        "key"
+      ],
+      "properties": {
+        "extension": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      }
     },
     "session_app_launched": {
       "type": "object",
-      "required": ["view_id"],
-      "properties": {"view_id": {"type": "string"}}
+      "required": [
+        "view_id"
+      ],
+      "properties": {
+        "view_id": {
+          "type": "string"
+        }
+      }
     },
     "sdk_input_request": {
       "type": "object",
@@ -10277,49 +10370,110 @@
             "oneOf": [
               {
                 "type": "object",
-                "properties": {"op": {"const": "setpgid"}},
-                "required": ["op"],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
                 "properties": {
-                  "op": {"const": "umask"},
-                  "value": {"type": "integer", "minimum": 0, "maximum": 511}
+                  "op": {
+                    "const": "setpgid"
+                  }
                 },
-                "required": ["op", "value"],
+                "required": [
+                  "op"
+                ],
                 "additionalProperties": false
               },
               {
                 "type": "object",
                 "properties": {
-                  "op": {"const": "nice"},
-                  "value": {"type": "integer", "minimum": 1, "maximum": 19}
-                },
-                "required": ["op", "value"],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "op": {"const": "setrlimit"},
-                  "resource": {
-                    "enum": ["as", "core", "cpu", "data", "fsize", "memlock", "nofile", "nproc", "stack"]
+                  "op": {
+                    "const": "umask"
                   },
-                  "soft": {"type": ["integer", "null"], "minimum": 0},
-                  "hard": {"type": ["integer", "null"], "minimum": 0}
+                  "value": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 511
+                  }
                 },
-                "required": ["op", "resource", "soft", "hard"],
+                "required": [
+                  "op",
+                  "value"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "const": "nice"
+                  },
+                  "value": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 19
+                  }
+                },
+                "required": [
+                  "op",
+                  "value"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "const": "setrlimit"
+                  },
+                  "resource": {
+                    "enum": [
+                      "as",
+                      "core",
+                      "cpu",
+                      "data",
+                      "fsize",
+                      "memlock",
+                      "nofile",
+                      "nproc",
+                      "stack"
+                    ]
+                  },
+                  "soft": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "hard": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "op",
+                  "resource",
+                  "soft",
+                  "hard"
+                ],
                 "additionalProperties": false,
                 "description": "Null means unlimited. soft is at most hard."
               },
               {
                 "type": "object",
                 "properties": {
-                  "op": {"const": "reset_signal"},
-                  "signal": {"type": "integer", "minimum": 1}
+                  "op": {
+                    "const": "reset_signal"
+                  },
+                  "signal": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
                 },
-                "required": ["op", "signal"],
+                "required": [
+                  "op",
+                  "signal"
+                ],
                 "additionalProperties": false
               }
             ]
@@ -10408,7 +10562,10 @@
       "type": "object",
       "properties": {
         "shell": {
-          "enum": ["bash", "pwsh"]
+          "enum": [
+            "bash",
+            "pwsh"
+          ]
         },
         "id": {
           "type": "string",
@@ -11323,18 +11480,67 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "variant": { "type": "integer", "minimum": 0, "maximum": 63 },
-              "path": { "type": "string", "minLength": 1, "maxLength": 320 },
-              "label": { "type": "string", "minLength": 1, "maxLength": 80 },
-              "comment": { "type": "string", "maxLength": 2000 },
-              "group": { "type": "integer", "minimum": 0 },
-              "field": { "type": "integer", "minimum": 0, "maximum": 11 },
-              "value": { "type": ["boolean", "number", "string"], "maxLength": 160 }
+              "variant": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 63
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "comment": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "group": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "field": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 11
+              },
+              "value": {
+                "type": [
+                  "boolean",
+                  "number",
+                  "string"
+                ],
+                "maxLength": 160
+              }
             },
             "oneOf": [
-              { "required": ["variant"], "maxProperties": 1 },
-              { "required": ["variant", "path", "label", "comment"], "maxProperties": 4 },
-              { "required": ["group", "field", "value"], "maxProperties": 3 }
+              {
+                "required": [
+                  "variant"
+                ],
+                "maxProperties": 1
+              },
+              {
+                "required": [
+                  "variant",
+                  "path",
+                  "label",
+                  "comment"
+                ],
+                "maxProperties": 4
+              },
+              {
+                "required": [
+                  "group",
+                  "field",
+                  "value"
+                ],
+                "maxProperties": 3
+              }
             ]
           }
         }
@@ -12025,7 +12231,9 @@
           },
           "then": {
             "properties": {
-              "images": { "minItems": 1 },
+              "images": {
+                "minItems": 1
+              },
               "files": false
             }
           }
@@ -12211,11 +12419,17 @@
         },
         "api_style": {
           "type": "string",
-          "enum": ["openai-compatible-chat", "openai-compatible-responses", "anthropic"]
+          "enum": [
+            "openai-compatible-chat",
+            "openai-compatible-responses",
+            "anthropic"
+          ]
         },
         "models": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          }
         },
         "base_url": {
           "type": "string"
@@ -12833,7 +13047,8 @@
           "minimum": 0
         },
         "was_interrupted": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "The last user turn stopped early: a cancel or a gateway stop."
         },
         "was_failed": {
           "type": "boolean"
@@ -12959,7 +13174,10 @@
                     ]
                   },
                   "snippet": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "at": {
                     "type": "integer"
@@ -14252,15 +14470,15 @@
       "properties": {
         "protocol": {
           "type": "integer",
-          "const": 25
+          "const": 26
         },
         "min_client": {
           "type": "integer",
-          "const": 25
+          "const": 26
         },
         "min_gateway": {
           "type": "integer",
-          "const": 25
+          "const": 26
         },
         "version": {
           "type": [
@@ -14707,39 +14925,9 @@
     "session_event_type": {
       "oneOf": [
         {
-          "const": "block.activity",
+          "const": "block.updated",
           "x-vis-turn-stream": true,
-          "x-vis-payload": "block_activity_payload"
-        },
-        {
-          "const": "block.output",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "block_output_payload"
-        },
-        {
-          "const": "block.preview",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "block_preview_payload"
-        },
-        {
-          "const": "block.started",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "block_started_payload"
-        },
-        {
-          "const": "content.block.completed",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "content_block_completed_payload"
-        },
-        {
-          "const": "content.block.delta",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "content_block_delta_payload"
-        },
-        {
-          "const": "content.block.started",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "content_block_started_payload"
+          "x-vis-payload": "block_updated_payload"
         },
         {
           "const": "context.updated",
@@ -14754,27 +14942,12 @@
           "x-vis-payload": "extensions_reloaded_payload"
         },
         {
-          "const": "iteration.completed",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "iteration_completed_payload"
-        },
-        {
-          "const": "iteration.error",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "iteration_error_payload"
-        },
-        {
           "const": "notification",
           "x-vis-payload": "notification_payload"
         },
         {
           "const": "provider.limits_changed",
           "x-vis-payload": "provider_limits_changed_payload"
-        },
-        {
-          "const": "provider.retry",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "provider_retry_payload"
         },
         {
           "const": "queue.paused",
@@ -14855,6 +15028,16 @@
           "x-vis-payload": "speech_invalidated_payload"
         },
         {
+          "const": "step.text",
+          "x-vis-turn-stream": true,
+          "x-vis-payload": "step_text_payload"
+        },
+        {
+          "const": "step.updated",
+          "x-vis-turn-stream": true,
+          "x-vis-payload": "step_updated_payload"
+        },
+        {
           "const": "stream.ready",
           "x-vis-payload": "stream_ready_payload"
         },
@@ -14894,9 +15077,9 @@
           "x-vis-payload": "turn_terminal_payload"
         },
         {
-          "const": "turn.input",
-          "x-vis-turn-stream": true,
-          "x-vis-payload": "turn_input_payload"
+          "const": "turn.interrupted",
+          "x-vis-turn-terminal": true,
+          "x-vis-payload": "turn_terminal_payload"
         },
         {
           "const": "turn.progress",
@@ -16544,11 +16727,12 @@
       ]
     },
     "turn_execution_terminal_status": {
-      "description": "The final statuses of a turn that ran. A suspended turn can resume.",
+      "description": "The final statuses of a turn that ran. A suspended turn can resume. cancelled: a person stopped the turn, or a leader stopped its subagent. interrupted: the gateway stopped before the turn ended.",
       "enum": [
         "completed",
         "failed",
-        "cancelled"
+        "cancelled",
+        "interrupted"
       ]
     },
     "turn_settled_status": {
@@ -16829,9 +17013,6 @@
             "total_cost"
           ]
         },
-        "trace": {
-          "$ref": "#/$defs/turn_trace"
-        },
         "seq": {
           "type": "integer",
           "minimum": 0,
@@ -17028,31 +17209,6 @@
         "skipped"
       ]
     },
-    "transcript_form": {
-      "type": "object",
-      "properties": {
-        "block_kind": {
-          "$ref": "runtime.json#/$defs/block_kind"
-        },
-        "display_language": {
-          "$ref": "runtime.json#/$defs/display_language"
-        }
-      }
-    },
-    "transcript_iteration": {
-      "type": "object",
-      "properties": {
-        "forms": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/transcript_form"
-          }
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      }
-    },
     "trace_run": {
       "type": "object",
       "description": "The run of a step. The gateway puts the steps of a turn into runs (contract/fixtures/trace-runs.json). A client puts adjacent steps with the same head together. A step without run is a run of its own.",
@@ -17091,15 +17247,18 @@
               "turn_id": {
                 "type": "string"
               },
-              "iterations": {
+              "revisions": {
                 "type": "array",
+                "description": "Every step of the turn, also steps that a window omits.",
                 "items": {
-                  "$ref": "#/$defs/transcript_iteration"
+                  "$ref": "#/$defs/step_revision"
                 }
               },
-              "trace_revision": {
-                "type": "string",
-                "description": "Revision of the recorded steps. Present on a settled turn when a window omits earlier steps."
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/step"
+                }
               },
               "display_request": {
                 "type": "string",
@@ -17118,7 +17277,8 @@
             },
             "required": [
               "turn_id",
-              "iterations"
+              "revisions",
+              "steps"
             ]
           }
         },
@@ -17137,31 +17297,6 @@
         "total",
         "offset",
         "has_more"
-      ]
-    },
-    "turn_trace": {
-      "type": "object",
-      "properties": {
-        "iterations": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/transcript_iteration"
-          }
-        },
-        "prefix_revision": {
-          "type": "string",
-          "description": "Present only when iterations contains the requested prefix, for the matching trace_revision. An old gateway returns the full trace without this field."
-        },
-        "trace_revision": {
-          "type": "string",
-          "description": "Revision of the full trace returned instead of the requested prefix. Use it to keep these steps when a transcript window confirms the same revision."
-        }
-      },
-      "required": [
-        "iterations"
       ]
     },
     "turn_attachments": {
@@ -19108,7 +19243,11 @@
         },
         "keep_awake": {
           "type": "string",
-          "enum": ["active", "inactive", "unavailable"]
+          "enum": [
+            "active",
+            "inactive",
+            "unavailable"
+          ]
         },
         "running_turns": {
           "type": "integer"
@@ -19906,10 +20045,17 @@
     "dictation_start": {
       "type": "object",
       "properties": {
-        "media_path": {"type": "string"},
-        "ticket": {"type": "string"}
+        "media_path": {
+          "type": "string"
+        },
+        "ticket": {
+          "type": "string"
+        }
       },
-      "required": ["media_path", "ticket"],
+      "required": [
+        "media_path",
+        "ticket"
+      ],
       "additionalProperties": false
     },
     "voice_job": {
@@ -19921,10 +20067,19 @@
           "items": {
             "type": "object",
             "properties": {
-              "start_ms": {"type": "integer", "minimum": 0},
-              "end_ms": {"type": "integer", "minimum": 0}
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 0
+              }
             },
-            "required": ["start_ms", "end_ms"],
+            "required": [
+              "start_ms",
+              "end_ms"
+            ],
             "additionalProperties": false
           }
         },
@@ -21194,7 +21349,10 @@
     "decision_load": {
       "type": "object",
       "properties": {
-        "accept_license": { "type": "boolean", "default": false }
+        "accept_license": {
+          "type": "boolean",
+          "default": false
+        }
       },
       "additionalProperties": false
     },
@@ -21205,9 +21363,15 @@
           "type": "boolean",
           "description": "On D3 Edge, whether the optional image projector is installed."
         },
-        "license": { "type": "string" },
-        "license_url": { "type": "string" },
-        "notice": { "type": "string" },
+        "license": {
+          "type": "string"
+        },
+        "license_url": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
         "model_ref": {
           "type": "string",
           "minLength": 1
@@ -21473,405 +21637,6 @@
       "description": "Result of the app operation in `envelope`. The operation determines the response fields.",
       "type": "object"
     },
-    "block_activity_payload": {
-      "type": "object",
-      "description": "The payload of block.activity: one whole Activity snapshot of the form at form_index.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "form_index": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "activity": {
-          "$ref": "activity.json#/$defs/projection"
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id",
-        "form_index",
-        "activity"
-      ]
-    },
-    "block_preview_payload": {
-      "type": "object",
-      "description": "The payload of block.preview: the display fields of a tool call while the model writes it.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "form_index": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "code": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "display_code": {
-          "type": "string"
-        },
-        "block_kind": {
-          "$ref": "runtime.json#/$defs/block_kind"
-        },
-        "display_language": {
-          "$ref": "runtime.json#/$defs/display_language"
-        },
-        "scope": {
-          "type": "string"
-        },
-        "started_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "op": {
-          "type": "string"
-        },
-        "render_segments": {},
-        "result_kind": {
-          "type": "string"
-        },
-        "result_detail": {},
-        "tag": {},
-        "tool_call_id": {
-          "type": "string"
-        },
-        "llm_model": {
-          "type": "string"
-        },
-        "is_timeout": {
-          "type": "boolean"
-        },
-        "is_repaired": {
-          "type": "boolean"
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id",
-        "form_index"
-      ]
-    },
-    "block_started_payload": {
-      "type": "object",
-      "description": "The payload of block.started: the display fields of a form when it starts to run.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "form_index": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "code": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "display_code": {
-          "type": "string"
-        },
-        "block_kind": {
-          "$ref": "runtime.json#/$defs/block_kind"
-        },
-        "display_language": {
-          "$ref": "runtime.json#/$defs/display_language"
-        },
-        "scope": {
-          "type": "string"
-        },
-        "started_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "op": {
-          "type": "string"
-        },
-        "render_segments": {},
-        "result_kind": {
-          "type": "string"
-        },
-        "result_detail": {},
-        "tag": {},
-        "tool_call_id": {
-          "type": "string"
-        },
-        "llm_model": {
-          "type": "string"
-        },
-        "is_timeout": {
-          "type": "boolean"
-        },
-        "is_repaired": {
-          "type": "boolean"
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id",
-        "form_index"
-      ]
-    },
-    "block_output_payload": {
-      "type": "object",
-      "description": "The payload of block.output: the result of the form at form_index.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "form_index": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "code": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "display_code": {
-          "type": "string"
-        },
-        "block_kind": {
-          "$ref": "runtime.json#/$defs/block_kind"
-        },
-        "display_language": {
-          "$ref": "runtime.json#/$defs/display_language"
-        },
-        "scope": {
-          "type": "string"
-        },
-        "started_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "op": {
-          "type": "string"
-        },
-        "render_segments": {},
-        "result_kind": {
-          "type": "string"
-        },
-        "result_detail": {},
-        "tag": {},
-        "tool_call_id": {
-          "type": "string"
-        },
-        "llm_model": {
-          "type": "string"
-        },
-        "is_timeout": {
-          "type": "boolean"
-        },
-        "is_repaired": {
-          "type": "boolean"
-        },
-        "silent": {
-          "type": "boolean"
-        },
-        "stdout": {
-          "type": "string"
-        },
-        "error": {
-          "type": "string"
-        },
-        "duration_ms": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id",
-        "form_index"
-      ]
-    },
-    "content_block_completed_payload": {
-      "type": "object",
-      "description": "The payload of content.block.completed: the block with block_id has its final text.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "block_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id",
-        "block_id"
-      ]
-    },
-    "content_block_delta_payload": {
-      "type": "object",
-      "description": "The payload of content.block.delta: text adds to field of the block with block_id. offset is the UTF-16 start position of text in the block text.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "block_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "field": {
-          "enum": [
-            "text",
-            "markdown"
-          ]
-        },
-        "text": {
-          "type": "string"
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id",
-        "block_id",
-        "field",
-        "text",
-        "offset"
-      ]
-    },
-    "content_block_started_payload": {
-      "type": "object",
-      "description": "The payload of content.block.started: a new block of the turn. A presentation block arrives complete and names its iteration.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "block": {
-          "$ref": "content.json#/$defs/block"
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id",
-        "block"
-      ]
-    },
     "context_updated_payload": {
       "type": "object",
       "description": "The payload of context.updated: the new context use of the session.",
@@ -21900,103 +21665,6 @@
         "reload_id"
       ]
     },
-    "iteration_completed_payload": {
-      "type": "object",
-      "description": "The payload of iteration.completed: the settled thinking and prose of one iteration. presentation_content holds the typed records of a presentation iteration.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "done": {
-          "type": "boolean"
-        },
-        "thinking": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "assistant_prose": {
-          "type": "string"
-        },
-        "attachments": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "presentation_content": {
-          "$ref": "content.json#/$defs/content"
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id"
-      ]
-    },
-    "iteration_error_payload": {
-      "type": "object",
-      "description": "The payload of iteration.error: the error of one iteration.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "error": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "thinking": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "error_data": {
-          "type": "object"
-        },
-        "provider_error_data": {
-          "type": "object"
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id"
-      ]
-    },
     "provider_limits_changed_payload": {
       "type": "object",
       "description": "The payload of provider.limits_changed: a credential of provider_id changed, so its limits can be different. A client reads the limits again.",
@@ -22009,50 +21677,6 @@
       },
       "required": [
         "provider_id"
-      ]
-    },
-    "provider_retry_payload": {
-      "type": "object",
-      "description": "The payload of provider.retry: the engine sends the provider request again after delay_ms.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "attempt": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "max_retries": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "delay_ms": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "error": {
-          "type": "object"
-        },
-        "event": {
-          "type": "object"
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "turn_id"
       ]
     },
     "queue_paused_payload": {
@@ -22262,7 +21886,7 @@
     },
     "turn_terminal_payload": {
       "type": "object",
-      "description": "The payload of a terminal turn event. status is the end state of the turn. content has the settled blocks: a failed turn has all its blocks, other turns have only the prose, speech and leader stop blocks. error is the reason of a failed turn.",
+      "description": "The payload of a terminal turn event. status is the end state of the turn. content has the settled blocks: a failed turn has all its blocks, other turns have only the prose, speech and leader stop blocks. error is the reason of a failed or interrupted turn.",
       "additionalProperties": false,
       "properties": {
         "steps": {
@@ -22285,8 +21909,7 @@
           "minimum": 0
         },
         "status": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/turn_settled_status"
         },
         "request_kind": {
           "type": "string",
@@ -22312,65 +21935,6 @@
       "required": [
         "turn_id",
         "status"
-      ]
-    },
-    "turn_input_payload": {
-      "type": "object",
-      "description": "The payload of turn.input: queued messages that went into the running turn at iteration.",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "messages": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "queued_turn_id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "request": {
-                "type": "string"
-              },
-              "display_request": {
-                "type": "string"
-              },
-              "attachment_previews": {
-                "type": "array",
-                "items": {
-                  "type": "object"
-                }
-              }
-            },
-            "required": [
-              "queued_turn_id",
-              "request"
-            ]
-          }
-        },
-        "run": {
-          "$ref": "#/$defs/trace_run"
-        }
-      },
-      "required": [
-        "turn_id",
-        "messages"
       ]
     },
     "turn_progress_payload": {
@@ -22497,8 +22061,33 @@
             "started_at"
           ]
         },
-        "run": {
-          "$ref": "#/$defs/trace_run"
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_retries": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "delay_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": "object",
+          "description": "With progress provider-retry: why the request is sent again.",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ]
         }
       },
       "required": [
@@ -23075,6 +22664,16 @@
             "frame_size",
             "replay_unavailable"
           ]
+        },
+        "turn_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Set for an elided step, block or text event."
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The step to read. Set with turn_id."
         },
         "view_id": {
           "type": "string"
@@ -24610,37 +24209,6 @@
         "missing"
       ]
     },
-    "attach_turn": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "turn_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "is_truncated": {
-          "type": "boolean"
-        },
-        "frames": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/session_event"
-          },
-          "minItems": 1,
-          "maxItems": 512
-        }
-      },
-      "required": [
-        "turn_id",
-        "iteration",
-        "is_truncated",
-        "frames"
-      ]
-    },
     "stream_ready_payload": {
       "type": "object",
       "additionalProperties": false,
@@ -24704,7 +24272,7 @@
         "turn": {
           "anyOf": [
             {
-              "$ref": "#/$defs/attach_turn"
+              "$ref": "#/$defs/attach_transcript"
             },
             {
               "type": "null"
@@ -24872,7 +24440,7 @@
         "turn": {
           "anyOf": [
             {
-              "$ref": "#/$defs/attach_turn"
+              "$ref": "#/$defs/attach_transcript"
             },
             {
               "type": "null"
@@ -25399,9 +24967,6 @@
     "max_sessions": 32,
     "max_step_bytes": 786432,
     "max_seed_bytes": 65536,
-    "max_delta_text_bytes": 65536,
-    "max_step_keys": 512,
-    "max_frame_bytes": 262144,
     "max_missed_events": 512,
     "max_missed_bytes": 2097152,
     "control_body_bytes": 65536,

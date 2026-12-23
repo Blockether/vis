@@ -185,6 +185,24 @@ pub struct Turn {
     pub prior_outcome: Option<String>,
 }
 
+impl Turn {
+    /// True when a person, or the leader of a subagent, stopped the turn. An interrupted
+    /// turn that is not cancelled ended with its gateway.
+    pub fn is_cancelled(&self) -> bool {
+        // Vis before the Rust gateway also saved a cancel for a gateway stop, with this block.
+        let is_gateway_stop = || {
+            self.content
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|block| block["type"] == "error" && block["code"] == "turn_interrupted")
+        };
+        self.meta.status == TurnStatus::Interrupted
+            && self.prior_outcome.as_deref() == Some("cancelled")
+            && !is_gateway_stop()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TurnState {
     pub state_id: String,

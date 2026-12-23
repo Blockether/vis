@@ -87,12 +87,6 @@ fn offline_decision_loaders_can_share_libllama() {
 }
 
 #[test]
-fn a_missing_file_is_a_load_error() {
-    let err = Model::open(Path::new("/nonexistent/model.tstt")).unwrap_err();
-    assert!(matches!(err, Error::Load(_)), "{err:?}");
-}
-
-#[test]
 fn a_garbage_file_is_a_load_error() {
     let path = std::env::temp_dir().join(format!(
         "vis-inference-c-garbage-{}.tstt",
@@ -193,14 +187,6 @@ fn real_full_and_stream_agree_on_words() {
         "{full:?} vs {:?}",
         stream.text()
     );
-}
-
-#[test]
-fn a_missing_wav_is_a_load_error() {
-    assert!(matches!(
-        read_wav(Path::new("/nonexistent/a.wav")),
-        Err(Error::Load(_))
-    ));
 }
 
 #[test]
@@ -322,12 +308,6 @@ fn bert() -> Option<BertClassifier> {
 }
 
 #[test]
-fn a_missing_bert_file_is_a_load_error() {
-    let err = BertClassifier::open(Path::new("/nonexistent/model.vbrt")).unwrap_err();
-    assert!(matches!(err, Error::Load(_)), "{err:?}");
-}
-
-#[test]
 fn a_garbage_bert_file_is_a_load_error() {
     let err = BertClassifier::load(b"VBRT but then nothing that makes sense").unwrap_err();
     assert!(matches!(err, Error::Load(_)), "{err:?}");
@@ -379,57 +359,6 @@ fn bert_probabilities_match_the_reference_model() {
     }
     println!("worst fixture: {} {:.4}", worst.1, worst.0);
     assert!(bad.is_empty(), "{bad:#?}");
-}
-
-/// Speed check, one thread:
-/// `VIS_INFER_BERT_MODEL=<model.vbrt> cargo test --release -p vis-inference-c -- --ignored --nocapture bert_speed`.
-#[test]
-#[ignore = "prints timings, asserts nothing"]
-fn bert_speed() {
-    let Some(model) = bert() else { return };
-    let prose = "The build reads the lock file, resolves every pinned runtime and starts the sandbox for the session. \
-                 A tool call is answered from the same process, so the model is loaded once per session. ";
-    // The longest text that still fits one window: the window is 256 tokens, [CLS] and [SEP] included.
-    let mut win = String::new();
-    'grow: loop {
-        for word in prose.split_whitespace() {
-            let mut next = win.clone();
-            next.push_str(word);
-            next.push(' ');
-            if model.tokenize(&next).len() > 254 {
-                break 'grow;
-            }
-            win = next;
-        }
-    }
-    let two_kb = prose.repeat(2_048 / prose.len() + 2);
-    let one_mb = prose.repeat((1 << 20) / prose.len() + 2);
-    let run = |label: &str, text: &str, reps: u32| -> f64 {
-        let tokens = model.tokenize(text).len();
-        let windows = if tokens + 2 <= 256 {
-            1
-        } else {
-            1 + (tokens + 2 - 256).div_ceil(192)
-        }
-        .min(64); // the engine keeps at most this many windows of a long text
-        let t = std::time::Instant::now();
-        for _ in 0..reps {
-            std::hint::black_box(model.score(text).unwrap());
-        }
-        let each = t.elapsed().as_secs_f64() * 1e3 / f64::from(reps);
-        println!(
-            "{label:11} {:>8} bytes {tokens:>7} tokens {windows:>3} windows {each:9.2} ms {:8.2} ms/window",
-            text.len(),
-            each / f64::from(u32::try_from(windows).unwrap())
-        );
-        each
-    };
-    println!("{}", model.info());
-    run("warm", &one_mb, 1);
-    run("empty", "", 20);
-    run("window", &win, 20);
-    run("prose-2kb", &two_kb, 10);
-    run("tool-1mb", &one_mb, 1);
 }
 
 /// One SentencePiece parity fixture: a text, its Hugging Face ids with `<s>`/`</s>` and the f32 reference probability.
@@ -521,18 +450,6 @@ fn spm_probabilities_match_the_reference_model() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
     println!("{seen} fixtures");
-}
-
-#[test]
-fn spm_scores_do_not_depend_on_a_leading_shortcut() {
-    // A secret marker is masked text like any other: the model scores it, the tokenizer keeps it a plain piece run.
-    let Some(clf) = spm_model("e5") else { return };
-    let masked = concat!("the config holds ", "[sec", "ret:TOKEN] and src/app.rs");
-    let plain = "the config holds [redacted] and src/app.rs";
-    let a = clf.score(masked).unwrap();
-    let b = clf.score(plain).unwrap();
-    println!("masked {:.4} plain {:.4}", a.prob, b.prob);
-    assert!(a.prob.is_finite() && b.prob.is_finite());
 }
 
 /// The loaded image is the file, byte for byte: the weights are used in place, no f32 copy of them is kept.

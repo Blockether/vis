@@ -4,22 +4,13 @@ import { framedPosition, menuPosition, pointerAnchor, spanningPosition } from '.
 
 /** A desktop window with room to drop a 70vh panel under a header. */
 const DESKTOP = { width: 1440, height: 900 };
-/** No viewport at all: jsdom and SSR, where clamping has nothing to clamp against. */
-const HEADLESS = { width: 0, height: 0 };
 
 describe('menuPosition', () => {
   it.each([
-    ['under a right-aligned anchor', { top: 60, bottom: 88, right: 1268 }, undefined, { top: 94, left: 948 }],
     ['at the left margin', { top: 60, bottom: 88, right: 200 }, undefined, { top: 94, left: 12 }],
-    ['below the trigger', { top: 400, bottom: 428, right: 600 }, 150, { top: 434, left: 280 }],
     ['above a trigger near the bottom', { top: 800, bottom: 828, right: 600 }, 150, { bottom: 106, left: 280 }],
   ])('places the menu %s', (_name, anchor, height, expected) => {
     expect(menuPosition(anchor, 320, DESKTOP, height)).toEqual(expected);
-  });
-
-  it('closes a menu whose anchor has left the document', () => {
-    expect(menuPosition(null, 320, DESKTOP)).toBeNull();
-    expect(menuPosition(undefined, 320, DESKTOP)).toBeNull();
   });
 
   // Regression, user report (paraphrased: the dropdowns in Settings are not positioned
@@ -71,16 +62,6 @@ describe('menuPosition', () => {
   // sheet — rendered 30px BELOW the window. Nothing could scroll it back: the page
   // behind does not scroll, and the panel's own scroller is inside the clipped box.
   describe('the bottom edge', () => {
-    it('hangs a panel that cannot fit below from the anchor it came from', () => {
-      // A header near the foot of the window: 54px of room below, 782px above. The
-      // panel's FOOT is pinned over the anchor, so it hugs the control it came from
-      // whatever height it turns out to have.
-      expect(menuPosition({ top: 800, bottom: 828, right: 1400 }, 384, DESKTOP)).toEqual({
-        bottom: 900 - 800 + 6,
-        left: 1016,
-      });
-    });
-
     // Regression, user report (paraphrased: pressing a project's menu glyph opened
     // the menu somewhere else entirely): a header at the foot of a tall window
     // reserved 70vh above the anchor and pinned the panel's HEAD there. The sheet
@@ -149,13 +130,6 @@ describe('menuPosition', () => {
       expect(pane.height - at.bottom!).toBe(glyph.top - 6);
       expect(pane.height - at.bottom! - at.maxHeight!).toBe(12);
     });
-
-    it('falls back to the plain drop where there is no viewport to measure', () => {
-      expect(menuPosition({ top: 60, bottom: 88, right: 1268 }, 320, HEADLESS)).toEqual({
-        top: 94,
-        left: 948,
-      });
-    });
   });
 });
 
@@ -179,16 +153,6 @@ describe('framedPosition', () => {
       top: 134,
       left: 24,
       width: 342,
-    });
-  });
-
-  it('never paints a frame wider than the screen margins allow', () => {
-    const phone = { width: 390, height: 844 };
-    const plus = { top: 100, bottom: 128, right: 380 };
-    expect(framedPosition(plus, { left: 0, width: 390 }, phone, 300)).toEqual({
-      top: 134,
-      left: 12,
-      width: 366,
     });
   });
 

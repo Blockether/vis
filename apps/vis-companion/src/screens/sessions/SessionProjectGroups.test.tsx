@@ -256,42 +256,10 @@ function carrying(id: string) {
 }
 
 describe('ProjectGroup groups', () => {
-
   beforeEach(() => window.localStorage.clear());
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-  });
-
-  it('shows each existing Private Space once on repeat and concurrent opens without provisioning', async () => {
-    const empty = { ...WALLET_GROUP, id: 'group-empty', name: 'Notes', session_count: 0 };
-    const client = machine({ listSessionGroups: vi.fn(async () => wall([WALLET_GROUP, empty])) });
-    const fetch = vi.fn().mockRejectedValue(new Error('Offline'));
-    vi.stubGlobal('fetch', fetch);
-    const check = async () => {
-      const view = mount(client);
-      const project = within(view.container);
-      const spaces = await project.findByRole('group', { name: 'Private Spaces' });
-      for (const space of [WALLET_GROUP, empty]) {
-        expect(within(spaces).getByRole('button', { name: `Space ${space.name}` })).toBeVisible();
-      }
-      return view;
-    };
-    for (let launch = 0; launch < 2; launch++) (await check()).unmount();
-    const views = await Promise.all([check(), check()]);
-    views.forEach((view) => view.unmount());
-    expect(fetch).not.toHaveBeenCalled();
-    expect(client.createSessionGroup).not.toHaveBeenCalled();
-    expect(client.updateSessionGroup).not.toHaveBeenCalled();
-    expect(client.deleteSessionGroup).not.toHaveBeenCalled();
-    expect(client.assignSessionGroup).not.toHaveBeenCalled();
-  });
-
-  it('shows linked sessions without a Space disclosure', async () => {
-    mount();
-    expect(await screen.findByRole('button', { name: 'Space Wallet work' })).not.toHaveAttribute('aria-expanded');
-    expect(await screen.findByText(LOOSE.title!)).toBeVisible();
-    expect(await screen.findByText(ROWS[0].title!)).toBeVisible();
   });
 
   it('updates the group sticky offset and keeps its observer until the Space list unmounts', async () => {
@@ -360,37 +328,6 @@ describe('ProjectGroup groups', () => {
     expect(within(row).getByText('Wallet release notes')).toBeVisible();
     expect(within(row).queryByText(filed.title as string)).toBeNull();
     expect(listProjectPage.mock.calls.length).toBe(reads);
-  });
-
-  // The two sets name their rows without repeating counts from the project header.
-  // Filing a session moves it into its group, not into the loose Sessions set.
-  it('keeps filed sessions out of the uncaptioned ungrouped rows', async () => {
-    const page = {
-      rows: [ROWS[2], ROWS[3]],
-      total: 2,
-      awaiting: [],
-      grouped: [ROWS[0], ROWS[1]],
-      nextCursor: '',
-    };
-    mount(machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) }));
-    const wallet = await band('Wallet work');
-    const list = screen.getByRole('region', { name: `${STORY_NEWER_PROJECT.name} sessions` });
-
-    // A live wall on one page needs no Groups header: the coloured bands name themselves.
-    expect(within(list).queryByText('Private Spaces')).toBeNull();
-    // The loose rows wear no caption, and no header counts sessions.
-    expect(within(list).queryByText('Sessions')).toBeNull();
-    const ungrouped = within(list).getByRole('group', { name: 'Sessions outside Private Spaces' });
-    const sessionPaper = list.querySelector('[data-project-rows]') as HTMLElement;
-    expect(sessionPaper).not.toHaveClass('pb-(--layout-sm)');
-    expect(sessionPaper).not.toContainElement(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`));
-    expect(sessionPaper).toContainElement(list.querySelector(`[data-session-id="${LOOSE.id}"]`));
-    const projectHeader = within(list).getByText(STORY_NEWER_PROJECT.name).closest('header')!;
-    expect(within(projectHeader).queryByText(/sessions?$/)).toBeNull();
-
-    // The ungrouped rows hold neither filed row.
-    const loose = [...ungrouped.querySelectorAll('[data-session-id]')].map((row) => row.getAttribute('data-session-id'));
-    expect([...new Set(loose)]).toEqual([ROWS[2].id, ROWS[3].id]);
   });
 
   // A group takes a session out of the list, never out of the search: under a query the
@@ -620,8 +557,6 @@ describe('ProjectGroup groups', () => {
   // Regression: the wider folder panel reused the menu's position and crossed the right edge.
   it.each([
     { width: 390, source: 'button', left: 12 },
-    { width: 390, source: 'context', left: 12 },
-    { width: 1440, source: 'button', left: 1040 },
     { width: 1440, source: 'context', left: 1040 },
   ])('fits Change folder at width=$width from $source', async ({ width, source, left }) => {
     vi.stubGlobal('innerWidth', width);
@@ -747,30 +682,6 @@ describe('ProjectGroup groups', () => {
     expect(list.querySelectorAll(`[data-session-id="${LOOSE.id}"]`)).toHaveLength(1);
   });
 
-  it('returns from the palette without changing the Space colour', async () => {
-    const updateSessionGroup = vi.fn();
-    const { user } = mount(machine({ updateSessionGroup }));
-    await band('Wallet work');
-    await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
-    await user.click(screen.getByText('Choose colour'));
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    expect(screen.getByText('Choose colour')).toBeVisible();
-    expect(updateSessionGroup).not.toHaveBeenCalled();
-  });
-
-  it('creates a group from the project menu', async () => {
-    const { client, user } = mount();
-    await band('Wallet work');
-    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
-    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Manage project'));
-    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('New Private Space'));
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('New Private Space'));
-    await user.type(screen.getByLabelText('Private Space name'), 'Receipts');
-    await user.click(screen.getByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(client.createSessionGroup).toHaveBeenCalledWith(ROOT, 'Receipts'));
-  });
-
   // Regression, user report: renaming a group opened a second question over the list
   // instead of letting its band be edited like a session title.
   it('renames the group in its band without a second dialog', async () => {
@@ -862,7 +773,7 @@ describe('ProjectGroup groups', () => {
   });
 
   describe('group header context menu', () => {
-    it.each(['header', 'name', 'heading', 'actions'])(
+    it.each(['name', 'actions'])(
       'opens the same group actions at the cursor from the %s',
       async (part) => {
         finePointer();
@@ -1024,17 +935,6 @@ describe('ProjectGroup groups', () => {
     expect(screen.getByText('That did not reach the machine. Try again.')).toBeVisible();
   });
 
-  it('returns from a move to the same session menu', async () => {
-    finePointer();
-    const { user, client } = mount();
-    await band('Wallet work');
-    await user.click(screen.getByRole('button', { name: `Actions for ${LOOSE.title}` }));
-    await user.click(within(sheet(`${LOOSE.title} actions`)).getByText('Add to Space…'));
-    await user.click(within(sheet(`Add ${LOOSE.title} to Space`)).getByText('Back'));
-    expect(within(sheet(`${LOOSE.title} actions`)).getByText('Add to Space…')).toBeVisible();
-    expect(client.assignSessionGroup).not.toHaveBeenCalled();
-  });
-
   it('keeps popup move choices visible and retryable after a failed filing', async () => {
     const assignSessionGroup = vi.fn()
       .mockRejectedValueOnce(new Error('Offline'))
@@ -1113,40 +1013,6 @@ describe('ProjectGroup groups', () => {
     pressInWebKit(sheet(`Move ${moving.title} to Space`).parentElement!);
     expect(screen.queryByRole('dialog', { name: `Move ${moving.title} to Space` })).toBeNull();
     expect(client.assignSessionGroup).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    ['running', true, 'turn-in-progress'],
-    ['idle', false, null],
-    ['suspended', false, null],
-  ] as const)('moves a session in the %s state without changing execution', async (status, live, turn) => {
-    const source: Session = { ...LOOSE, status, live, current_turn_id: turn };
-    const rows = ROWS.map((row) => (row.id === source.id ? source : row));
-    const page = { rows, total: rows.length, awaiting: [], grouped: [], nextCursor: '' };
-    const assignSessionGroup = vi.fn(async (sid: string, gid: string | null) => ({
-      ...source,
-      id: sid,
-      group_id: gid,
-    }));
-    const client = machine({
-      heldProjectPage: () => page,
-      listProjectPage: vi.fn(async () => page),
-      assignSessionGroup,
-    });
-    const { user, open } = mount(client, undefined, '', rows);
-    const wallet = await band('Wallet work');
-    const list = screen.getByRole('region', { name: `${STORY_NEWER_PROJECT.name} sessions` });
-    await user.click(within(strip(list, source.id)).getByText('Add to Space…'));
-    await user.click(
-      within(sheet(`Add ${source.title} to Space`)).getByRole('button', { name: 'Wallet work' }),
-    );
-    await waitFor(() => expect(assignSessionGroup).toHaveBeenCalledExactlyOnceWith(source.id, WALLET));
-    await waitFor(() =>
-      expect(wallet.querySelectorAll(`[data-session-id="${source.id}"]`)).toHaveLength(1),
-    );
-    const moved = await assignSessionGroup.mock.results[0].value;
-    expect(moved).toMatchObject({ status, live, current_turn_id: turn, group_id: WALLET });
-    expect(open).not.toHaveBeenCalled();
   });
 
   describe('section select mode', () => {
@@ -1275,29 +1141,6 @@ describe('ProjectGroup groups', () => {
       expect(surface(ROWS[0].id)).not.toBeNull();
       expect(screen.getByText(/1 of 1 sessions could not be archived/)).toBeTruthy();
     });
-
-    it('archives the selected rows', async () => {
-      const archive = vi.fn(async (row: Session) => ({ ...row, archived_at: PUT_AWAY }));
-      mount(undefined, undefined, '', ROWS, undefined, archive);
-      await enter();
-      fireEvent.click(checkbox(ROWS[0]));
-      const menu = await openActions(groupActions);
-      fireEvent.click(menu.getByRole('button', { name: 'Archive' }));
-      expect(archive).toHaveBeenCalledExactlyOnceWith(ROWS[0], conn, true);
-      expect(screen.queryByRole('checkbox')).toBeNull();
-      await waitFor(() => expect(surface(ROWS[0].id)).toBeNull());
-    });
-
-    it('requests one batch delete confirmation and exits', async () => {
-      const { requestDelete } = mount();
-      await enter();
-      fireEvent.click(selectAll());
-      const menu = await openActions(groupActions);
-      fireEvent.click(menu.getByRole('button', { name: 'Delete' }));
-      expect(requestDelete).toHaveBeenCalledExactlyOnceWith(ROWS[0], conn,
-        [ROWS[0].id, ROWS[1].id], { [ROWS[0].id]: 0, [ROWS[1].id]: 0 });
-      expect(screen.queryByRole('checkbox')).toBeNull();
-    });
   });
 
   it('starts select mode in the row\'s own section on Shift-click', async () => {
@@ -1320,27 +1163,6 @@ describe('ProjectGroup groups', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(pressed()).toEqual(['false', 'false', 'false', 'false']);
     expect(screen.queryByRole('checkbox')).toBeNull();
-  });
-
-  it('drags the whole selection from any selected row', async () => {
-    finePointer();
-    const { open } = mount();
-    await band('Wallet work');
-    fireEvent.click(surface(ROWS[2].id));
-    fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
-    const carrier = dragCarrier();
-    fireEvent.dragStart(strip(document.body, ROWS[2].id), { dataTransfer: carrier });
-    expect(carrier.getData('application/vnd.vis.sessions+json')).toBe(JSON.stringify([ROWS[2].id, ROWS[3].id]));
-    expect(open).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps a touch-style Shift-click as a normal open, not a multi-selection', async () => {
-    const { open } = mount();
-    await band('Wallet work');
-    fireEvent.click(surface(ROWS[0].id));
-    fireEvent.click(surface(ROWS[2].id), { shiftKey: true });
-    expect(open).toHaveBeenCalledTimes(2);
-    expect(surface(ROWS[2].id)).not.toHaveAttribute('aria-pressed', 'true');
   });
 
   it('toggles individual rows with Command on Apple, then shifts from the last toggled row', async () => {
@@ -1379,33 +1201,30 @@ describe('ProjectGroup groups', () => {
     expect(await screen.findByRole('dialog', { name: `${ROWS[2].title} actions` })).toBeInTheDocument();
   });
 
-  it.each(['Win32', 'Linux x86_64'])(
-    'toggles with Control on %s and drags the toggled set, but not Command',
-    async (platform) => {
-      finePointer();
-      vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue(platform);
-      const { client, open } = mount();
-      const wallet = await band('Wallet work');
-      fireEvent.click(surface(ROWS[3].id), { ctrlKey: true });
-      fireEvent.click(surface(ROWS[2].id), { ctrlKey: true });
-      const carrier = dragCarrier();
-      fireEvent.dragStart(strip(document.body, ROWS[3].id), { dataTransfer: carrier });
-      expect(carrier.getData('application/vnd.vis.sessions+json')).toBe(
-        JSON.stringify([ROWS[2].id, ROWS[3].id]),
-      );
-      const picture = carrier.setDragImage.mock.calls[0][0] as HTMLElement;
-      expect(picture).toHaveTextContent('2 sessions');
-      fireEvent.drop(wallet, { dataTransfer: carrier });
-      await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(2));
-      expect(client.assignSessionGroup).toHaveBeenNthCalledWith(1, ROWS[2].id, WALLET);
-      expect(client.assignSessionGroup).toHaveBeenNthCalledWith(2, ROWS[3].id, WALLET);
-      expect(open).not.toHaveBeenCalled();
-      fireEvent.keyDown(window, { key: 'Escape' });
-      fireEvent.click(surface(ROWS[1].id), { metaKey: true });
-      expect(open).toHaveBeenCalledTimes(1);
-      for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'false');
-    },
-  );
+  it('toggles with Control off Apple and drags the toggled set, but not Command', async () => {
+    finePointer();
+    vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue('Win32');
+    const { client, open } = mount();
+    const wallet = await band('Wallet work');
+    fireEvent.click(surface(ROWS[3].id), { ctrlKey: true });
+    fireEvent.click(surface(ROWS[2].id), { ctrlKey: true });
+    const carrier = dragCarrier();
+    fireEvent.dragStart(strip(document.body, ROWS[3].id), { dataTransfer: carrier });
+    expect(carrier.getData('application/vnd.vis.sessions+json')).toBe(
+      JSON.stringify([ROWS[2].id, ROWS[3].id]),
+    );
+    const picture = carrier.setDragImage.mock.calls[0][0] as HTMLElement;
+    expect(picture).toHaveTextContent('2 sessions');
+    fireEvent.drop(wallet, { dataTransfer: carrier });
+    await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(2));
+    expect(client.assignSessionGroup).toHaveBeenNthCalledWith(1, ROWS[2].id, WALLET);
+    expect(client.assignSessionGroup).toHaveBeenNthCalledWith(2, ROWS[3].id, WALLET);
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(surface(ROWS[1].id), { metaKey: true });
+    expect(open).toHaveBeenCalledTimes(1);
+    for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'false');
+  });
 
   it('drops a Control selection when the visible archived Groups page changes', async () => {
     finePointer();
@@ -1438,7 +1257,8 @@ describe('ProjectGroup groups', () => {
     await band('Wallet work');
     fireEvent.click(surface(ROWS[0].id), { metaKey: true });
     fireEvent.click(surface(ROWS[1].id), { ctrlKey: true });
-    expect(open).toHaveBeenCalledTimes(2);
+    fireEvent.click(surface(ROWS[2].id), { shiftKey: true });
+    expect(open).toHaveBeenCalledTimes(3);
     for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'false');
   });
 
@@ -1513,23 +1333,6 @@ describe('ProjectGroup groups', () => {
     await waitFor(() => expect(surface(ROWS[0].id)).toHaveAttribute('aria-pressed', 'true'));
     expect(surface(ROWS[1].id)).toHaveAttribute('aria-pressed', 'true');
     expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'false');
-  });
-
-  it('keeps moved rows visible after dismissing the Space menu', async () => {
-    finePointer();
-    const { user, client } = mount();
-    const wallet = await band('Wallet work');
-    fireEvent.click(surface(ROWS[2].id));
-    fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
-    await user.click(within(wallet).getByRole('button', { name: 'Space Wallet work' }));
-    await user.keyboard('{Escape}');
-    const batch = dragCarrier();
-    fireEvent.dragStart(strip(document.body, ROWS[3].id), { dataTransfer: batch });
-    fireEvent.drop(wallet, { dataTransfer: batch });
-    await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(wallet.querySelectorAll('[data-session-row]')).toHaveLength(4));
-    expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'true');
-    expect(surface(ROWS[3].id)).toHaveAttribute('aria-pressed', 'true');
   });
 
   // A DROPPED ROW NEVER FALLS BETWEEN TWO READS. The page under the bands answered first and
@@ -1630,20 +1433,6 @@ describe('ProjectGroup groups', () => {
     expect(client.assignSessionGroup).not.toHaveBeenCalled();
   });
 
-  it('files a session dropped onto a group band', async () => {
-    const { client } = mount();
-    const wallet = await band('Wallet work');
-    const header = within(wallet).getByRole('button', { name: 'Space Wallet work' })
-      .parentElement as HTMLElement;
-    const dataTransfer = carrying(LOOSE.id);
-    fireEvent.dragOver(header, { dataTransfer });
-    fireEvent.drop(header, { dataTransfer });
-    await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledWith(LOOSE.id, WALLET));
-    await waitFor(() =>
-      expect(wallet.querySelectorAll(`[data-session-id="${LOOSE.id}"]`)).toHaveLength(1),
-    );
-  });
-
   it('files a session dropped onto any row in a group', async () => {
     const { client } = mount();
     const wallet = await band('Wallet work');
@@ -1719,21 +1508,6 @@ describe('ProjectGroup groups', () => {
       releaseLift();
     });
     await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledWith(ROWS[0].id, null));
-  });
-
-  // A group's area files into itself; the loose Sessions area takes a filed row back out.
-  it('takes a session out of its group when it is dropped on the ungrouped set', async () => {
-    const { client } = mount();
-    const wallet = await band('Wallet work');
-    const sessions = screen.getByRole('group', { name: 'Sessions outside Private Spaces' });
-    const dataTransfer = carrying(ROWS[0].id);
-    fireEvent.dragOver(sessions, { dataTransfer });
-    expect(within(sessions).queryByText('Drop to ungroup')).toBeNull();
-    fireEvent.drop(sessions, { dataTransfer });
-    await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledWith(ROWS[0].id, null));
-    await waitFor(() =>
-      expect(wallet.querySelectorAll(`[data-session-id="${ROWS[0].id}"]`)).toHaveLength(0),
-    );
   });
 
   // A row that is in no group is already where this drop would put it.

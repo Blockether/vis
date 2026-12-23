@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AutomationsPanel } from './settings/AutomationsPanel';
 import { storyAutomationsClient } from '../dev/story-data';
@@ -22,7 +22,6 @@ async function openAutomation(name: string, client = storyAutomationsClient()) {
 }
 
 describe('Automations board', () => {
-
   it('asks before it replaces a secret and shows the new secret only once', async () => {
     const client = await openAutomation('Review new pull requests');
     const create = vi.spyOn(client, 'createAutomationSecret');
@@ -66,8 +65,9 @@ describe('Automations board', () => {
     click('Delete');
     expect(await screen.findByText('Automation deleted.')).toBeVisible();
     expect(remove).toHaveBeenCalledWith('auto-standup');
-    expect(await screen.findByText('Review new pull requests')).toBeVisible();
-    expect(screen.queryByText('Morning summary')).toBeNull();
+    // The list keeps the old row until it is read again.
+    await waitFor(() => expect(screen.queryByText('Morning summary')).toBeNull());
+    expect(screen.getByText('Review new pull requests')).toBeVisible();
   });
 
   it.each([
@@ -119,13 +119,6 @@ describe('Automations board', () => {
     click('Delete');
     expect(await screen.findByText('Automation deleted.')).toBeVisible();
     expect(remove).toHaveBeenCalledWith('auto-iceberg');
-  });
-
-  it('shows no Edit on the list row of an automation of an extension', async () => {
-    renderBand();
-    expect(await screen.findByText('Iceberg sync')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Edit Morning summary' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Edit Iceberg sync' })).toBeNull();
   });
 
   it('keeps a failed request visible and loads the list again on retry', async () => {

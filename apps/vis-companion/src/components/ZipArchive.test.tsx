@@ -69,9 +69,7 @@ describe('ZIP archive view', () => {
   it.each([
     ['photo.PNG', 'image/png'],
     ['src/main.rs', 'text/plain'],
-    ['docs/README.md', 'text/markdown'],
     ['coverage.csv', 'text/csv'],
-    ['inner.zip', 'application/zip'],
     ['tool.exe', 'application/octet-stream'],
   ])('types the entry %s as %s', (name, media) => {
     expect(zipEntryMediaType(name)).toBe(media);

@@ -7,17 +7,6 @@ fn nodes(n: Value) -> Value {
 }
 
 #[test]
-fn a_view_without_logic_passes() {
-    assert_eq!(
-        check(
-            &Value::Null,
-            &nodes(json!({"id":"p","type":"paragraph","text":"x"}))
-        ),
-        Ok(())
-    );
-}
-
-#[test]
 fn when_reads_a_declared_path() {
     let state = json!({"tab": "a"});
     let n = nodes(

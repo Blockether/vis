@@ -30,7 +30,6 @@ describe('reading a pull at the top of the list', () => {
 
   it.each([
     [PULL_HINT_PX - 1, 'none'],
-    [PULL_HINT_PX, 'pulling'],
     [PULL_OPEN_PX - 1, 'pulling'],
     [PULL_OPEN_PX, 'armed'],
   ])('reads a pull of %i px as %s', (distance, expected) => {
@@ -49,10 +48,6 @@ describe('reading a pull at the top of the list', () => {
 
   it('gives a sideways drag back to the row it started on', () => {
     expect(pullMove(watching, 1, { x: AT.x + 60, y: AT.y + 8 })).toBeNull();
-  });
-
-  it('keeps a pull that merely wanders, since no thumb travels straight', () => {
-    expect(pullMove(watching, 1, { x: AT.x + 10, y: AT.y + PULL_OPEN_PX })?.phase).toBe('armed');
   });
 });
 

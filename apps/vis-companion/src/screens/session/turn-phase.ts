@@ -1,5 +1,6 @@
 import { rootRelativePath } from '../../lib/path';
-import type { RunningTurn } from '../../lib/running-turn';
+import type { TranscriptStep } from '../../lib/types';
+import type { RunningTurn } from './live-turn';
 
 function compactLabel(value: string, fallback: string): string {
   const label = value.split('\n', 1)[0].trim();
@@ -23,6 +24,7 @@ function commandPhase(request: string, agentName: string): string | null {
 
 export function runningTurnPhase(
   turn: RunningTurn,
+  steps: readonly TranscriptStep[],
   connected: boolean,
   sessionRoots: readonly (string | null | undefined)[],
   watching: string | null,
@@ -31,14 +33,9 @@ export function runningTurnPhase(
   if (!connected) return 'Reconnecting — checking turn status';
   if (turn.cancelling) return `${agentName} is cancelling`;
 
-  const last = turn.iterations.at(-1);
+  const last = steps.at(-1);
   const progress = turn.progress;
-  const iteration = Math.max(
-    turn.iterations.length,
-    last?.position ?? 0,
-    turn.latestIteration ?? 0,
-    progress?.iteration == null ? 0 : progress.iteration,
-  );
+  const iteration = Math.max(last?.position ?? 0, progress?.iteration ?? 0);
 
   const wait = progress?.extensionWait;
   if (wait?.stage === 'waiting') return 'Waiting for extensions';
@@ -96,6 +93,8 @@ export function runningTurnPhase(
       // Naming the model is what makes this line change during the longest
       // silence of the turn: "sent" -> "calling claude-opus-5" -> "thinking".
       return `${agentName} is calling ${progress.model ?? 'the provider'} ${suffix}`;
+    case 'provider-retry':
+      return `${agentName} is retrying ${suffix}`;
     case 'response-parse':
       return `${agentName} is parsing the model response ${suffix}`;
     case 'code':
@@ -110,6 +109,6 @@ export function runningTurnPhase(
       break;
   }
 
-  // Reasoning and forms are historical content, not evidence of the current phase.
+  // Steps are historical content, not evidence of the current phase.
   return `${agentName} is working ${suffix}`;
 }

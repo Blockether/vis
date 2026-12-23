@@ -57,30 +57,6 @@ fn prepared_artifact_limits_count_each_file_and_directory() {
 }
 
 #[test]
-fn a_saved_disable_marker_does_not_change_the_active_link() {
-    let id = crate::server::NativeRandom.uuid().unwrap();
-    let store = Scratch(create_dir(&env::temp_dir().canonical().unwrap().join(id)).unwrap());
-    let container = store.0.join("fixture");
-    let snapshot = create_dir(&container.join("1.0.0")).unwrap();
-    write(
-        &snapshot.join("receipt.json"),
-        &json!({"name":"fixture","version":"1.0.0"}),
-    )
-    .unwrap();
-    symlink("1.0.0", container.join("current")).unwrap();
-    assert!(!disabled(&container));
-    fs::write(container.join(".disabled"), []).unwrap();
-    assert!(disabled(&container));
-    assert_eq!(
-        pointer(&container, "current").unwrap().as_deref(),
-        Some("1.0.0")
-    );
-    assert!(snapshot.join("receipt.json").is_file());
-    fs::remove_file(container.join(".disabled")).unwrap();
-    assert!(!disabled(&container));
-}
-
-#[test]
 fn the_store_keeps_installed_packages_out_of_git_as_vis_does() {
     let root = Scratch(
         create_dir(

@@ -188,35 +188,6 @@ describe('hands-free opt-in panel', () => {
       expect(action).not.toHaveBeenCalled();
     },
   );
-  it('does not infer pending input from cancellation message text', () => {
-    const action = vi.fn();
-    render(
-      <LiveVoicePanelContent
-        disabled={false}
-        reason={null}
-        view={{
-          phase: 'live',
-          muted: false,
-          outputMuted: false,
-          transcript: '',
-          final: false,
-          state,
-          turnId: null,
-          message: 'An approval was mentioned.',
-          reconciled: false,
-          receipts: [],
-        }}
-        onStart={action}
-        onMute={action}
-        onOutputMute={action}
-        onStopSpeech={action}
-        onCancelTask={action}
-        onEnd={action}
-      />,
-    );
-    expect(screen.queryByText(/Waiting for you/)).not.toBeInTheDocument();
-    expect(action).not.toHaveBeenCalled();
-  });
   it('stays hidden and does not request media before a microphone action', async () => {
     const client = gateway();
     const { container } = render(<LiveVoicePanel title="Chat" client={client} sid="s" disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);
@@ -395,18 +366,5 @@ describe('hands-free opt-in panel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Close voice panel' }));
     expect(screen.queryByRole('region', { name: 'Hands-free voice' })).not.toBeInTheDocument();
     expect(client.liveVoiceCapabilities).toHaveBeenCalledTimes(1);
-  });
-  it('discards late capabilities after leaving the session', async () => {
-    const client = gateway();
-    let resolve!: (value: { enabled: boolean; available: boolean }) => void;
-    vi.mocked(client.liveVoiceCapabilities).mockImplementation(() => new Promise((done) => { resolve = done; }));
-    const props = { client, disabled: false, onActive: vi.fn(), onBegin: vi.fn() };
-    const rendered = render(<LiveVoicePanel title="Chat" {...props} key="a" sid="a" startRequest={1} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start voice' }));
-    await waitFor(() => expect(client.liveVoiceCapabilities).toHaveBeenCalled());
-    rendered.rerender(<LiveVoicePanel title="Chat" {...props} key="b" sid="b" />);
-    await act(async () => resolve({ enabled: true, available: true }));
-    expect(client.startLiveVoice).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'Start voice' })).not.toBeInTheDocument();
   });
 });

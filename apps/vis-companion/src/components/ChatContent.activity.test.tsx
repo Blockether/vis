@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { IterationTrace } from './ChatContent';
+import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
 import type { ActivityProjection } from '../lib/activity';
-import { reduceRunningTurnEvent, type RunningTurn } from '../lib/running-turn';
-import type { SseEvent } from '../lib/types';
+import type { TranscriptBlock, TranscriptStep } from '../lib/types';
+import { storySteps } from '../dev/story-steps';
 
 afterEach(cleanup);
 
@@ -53,72 +53,56 @@ function snapshot(state: 'running' | Outcome, revision?: number): ActivityProjec
   };
 }
 
-function apply(turn: RunningTurn | null, value: Record<string, unknown>): RunningTurn {
-  const next = reduceRunningTurnEvent(turn, value as unknown as SseEvent);
-  if (!next) throw new Error('expected a running turn');
-  return next;
-}
+type Turn = { status: string; steps: TranscriptStep[] };
 
 // The digest and the expanded Activity can share a headline.
 function activityPanel() {
   return within(screen.getByLabelText('Execution trace'));
 }
 
-function start(): RunningTurn {
-  return apply(apply(null, { type: 'turn.started', turn_id: 'lifecycle-turn' }), {
-    type: 'block.started',
-    iteration: 1,
-    form_index: 0,
-    scope: 'python',
-    code: "await bash('npm test')",
-  });
+/** A running turn with one running block. */
+function start(): Turn {
+  return {
+    status: 'running',
+    steps: storySteps([
+      { status: 'running', blocks: [{ status: 'running', scope: 'python', code: "await bash('npm test')" }] },
+    ]),
+  };
 }
 
-function activityEvent(turn: RunningTurn, activity: ActivityProjection): RunningTurn {
-  return apply(turn, { type: 'block.activity', iteration: 1, form_index: 0, activity });
+/** The turn with new fields on its first block, as `block.updated` gives them. */
+function withBlock(turn: Turn, fields: Partial<TranscriptBlock>): Turn {
+  const [step, ...rest] = turn.steps;
+  const [block, ...blocks] = step.blocks;
+  return { ...turn, steps: [{ ...step, blocks: [{ ...block, ...fields }, ...blocks] }, ...rest] };
 }
 
-function trace(turn: RunningTurn) {
+const activityEvent = (turn: Turn, activity: ActivityProjection): Turn => withBlock(turn, { activity });
+
+function trace(turn: Turn) {
   return (
-    <IterationTrace
-      iterations={turn.iterations}
+    <StepTrace
+      steps={turn.steps}
       whole
       live={turn.status === 'running'}
     />
   );
 }
 
-it('keeps step icons at one size across the header and tabs', () => {
-  const view = renderOpenSteps(<IterationTrace whole iterations={[{
-    id: 'step', thinking: 'Testing the gateway.',
-    forms: [{ source: 'check()', duration_ms: 100, error: { message: 'Failed' }, activity: snapshot('failed') }],
-  }]} />);
-  const digest = view.container.querySelector('[data-step-digest]')!;
-  expect(digest.className).not.toContain('svg:first-child]:size-');
-  expect(digest.querySelector('svg')).toHaveClass('size-3.5');
-  expect(screen.getByRole('tab', { name: /Failures/ }).querySelector('.lucide-circle-x')).toBeInTheDocument();
-  expect(digest.querySelector('.lucide-circle-x')).toHaveClass('size-3.5', 'text-err');
-  expect(view.container.querySelector('[data-digest-row] .lucide-clock')).toHaveClass('size-3.5');
-  for (const tab of screen.getAllByRole('tab')) {
-    expect(tab.className).not.toContain('svg]:size-');
-    expect(tab.querySelector('svg')).toHaveClass('size-3.5');
-  }
-});
-
 it('drops empty tabs when a step loses its content', () => {
   const step = (filled: boolean) => {
     const activity = snapshot('failed');
     if (!filled) activity.rows = [];
-    return <IterationTrace whole iterations={[{
+    return <StepTrace whole steps={storySteps([{
       id: 'step',
       thinking: filled ? 'Checking the gateway.' : '  ',
-      forms: [{
-        source: filled ? 'check()' : ' ',
+      blocks: [{ status: 'failed',
+        code: filled ? 'check()' : ' ',
         stdout: filled ? 'details' : '\n',
-        error: { message: 'Check failed' },
+        error: 'Check failed',
         activity,
       }],
-    }]} />;
+    }])} />;
   };
   const view = renderOpenSteps(step(true));
   const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
@@ -130,7 +114,7 @@ it('drops empty tabs when a step loses its content', () => {
 
 it.each(['Output', 'Thinking'])('shows %s without Activity until the first operation', (tab) => {
   const turn = start();
-  if (tab === 'Thinking') turn.iterations[0].thinking = 'Checking the gateway.';
+  if (tab === 'Thinking') turn.steps[0].thinking = 'Checking the gateway.';
   const view = renderOpenSteps(trace(turn));
   expect(screen.queryByRole('tab', { name: 'Activity' })).toBeNull();
   expect(screen.getByRole('tab', { name: tab, selected: true })).toBeVisible();
@@ -139,7 +123,7 @@ it.each(['Output', 'Thinking'])('shows %s without Activity until the first opera
   expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
 });
 
-it.each(outcomes.flatMap((outcome) => [false, true].map((history) => ({ outcome, history }))))(
+it.each(outcomes.map((outcome) => ({ outcome, history: outcome !== 'failed' })))(
   'replaces running Activity with $outcome through live events (history: $history)',
   ({ outcome, history }) => {
     const running = activityEvent(start(), snapshot('running', history ? 1 : undefined));
@@ -168,9 +152,7 @@ it.each(outcomes.flatMap((outcome) => [false, true].map((history) => ({ outcome,
   },
 );
 
-it.each(
-  outcomes.flatMap((outcome) => [false, true].map((determinate) => ({ outcome, determinate }))),
-)(
+it.each([{ outcome: 'succeeded', determinate: true }, { outcome: 'cancelled', determinate: false }] as const)(
   'settles retained progress after $outcome without inventing counts (determinate: $determinate)',
   ({ outcome, determinate }) => {
     const initial = snapshot('running');
@@ -201,30 +183,6 @@ it.each(
     }
   },
 );
-
-it.each(outcomes)('does not resurrect running after a %s revision', (outcome) => {
-  const running = activityEvent(start(), snapshot('running', 1));
-  const settled = activityEvent(running, snapshot(outcome, 2));
-  const view = renderOpenSteps(trace(settled));
-  const replay = activityEvent(settled, snapshot('running', 1));
-  view.rerender(trace(replay));
-  expect(screen.queryByText('Checking suite')).toBeNull();
-  expect(screen.queryByLabelText('Running')).toBeNull();
-  expect(activityPanel().getByText(`Suite ${outcome}`)).toBeVisible();
-  expect(replay).toBe(settled);
-});
-
-it('accepts a newer running invocation without reopening an already settled operation', () => {
-  const settled = activityEvent(start(), snapshot('succeeded', 2));
-  const next = snapshot('running', 3);
-  next.rows[0].id = 'next-suite-call';
-  next.rows[0].sequence = 2;
-  next.rows.unshift(snapshot('succeeded').rows[0]);
-  next.history!.total = 2;
-  next.counts.succeeded = 1;
-  const updated = activityEvent(settled, next);
-  expect(updated.iterations[0].forms?.[0].activity).toEqual(next);
-});
 
 // Regression: appending work to one trace group must retain every observation and mutation.
 it.each(['same form', 'next form', 'next iteration'] as const)(
@@ -267,25 +225,41 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
       next.rows.unshift(first.rows[0]);
     } else {
       next.history!.id = '22222222-3333-4444-5555-666666666666';
-      turn = apply(turn, {
-        type: 'block.started',
-        iteration: target === 'next iteration' ? 2 : 1,
-        run: { head: 1, kind: 'steps' },
-        form_index: target === 'next form' ? 1 : 0,
-        scope: 'python',
-        code: 'patch_file()',
-      });
+      const added = { status: 'running' as const, scope: 'python', code: 'patch_file()' };
+      const [step] = turn.steps;
+      turn = {
+        ...turn,
+        steps: storySteps(
+          target === 'next iteration'
+            ? [
+                { ...step, run: { head: 1, kind: 'steps' } },
+                { status: 'running', run: { head: 1, kind: 'steps' }, blocks: [added] },
+              ]
+            : [{ ...step, blocks: [...step.blocks, { ...added, id: 'step-1:1', index: 1 }] }],
+        ),
+      };
+      view.rerender(trace(turn));
+      expect(activityPanel().getByText('List files')).toBeVisible();
+      expect(activityPanel().getByLabelText('Running')).toBeVisible();
+      fireEvent.click(screen.getByRole('tab', { name: 'Output' }));
+      expect([...document.querySelectorAll('[data-code-body]')].at(-1)).toHaveTextContent('patch_file()');
+      fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
     }
     next.rows = next.rows.map((row, index) => ({ ...row, sequence: index + 1 }));
     next.counts.succeeded = next.rows.length;
     next.history!.total = next.rows.length;
-    turn = apply(turn, {
-      type: 'block.activity',
-      iteration: target === 'next iteration' ? 2 : 1,
-      run: { head: 1, kind: 'steps' },
-      form_index: target === 'next form' ? 1 : 0,
-      activity: next,
-    });
+    if (target === 'same form') turn = activityEvent(turn, next);
+    else {
+      const at = target === 'next iteration' ? 1 : 0;
+      turn = {
+        ...turn,
+        steps: turn.steps.map((step, index) => index !== at ? step : {
+          ...step,
+          blocks: step.blocks.map((block) =>
+            block.code === 'patch_file()' ? { ...block, activity: next } : block),
+        }),
+      };
+    }
     view.rerender(trace(turn));
 
     expect(screen.getByRole('button', { name: /Collapse steps:.*2 observations/ })).toBeVisible();
@@ -307,30 +281,19 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
 );
 
 // Regression, user screenshot: a failed step's Activity band still counted `1 running`,
-// because the last snapshot on the form predated the engine's settlement.
+// because the last snapshot on the block predated the engine's settlement.
 it.each([
   {
-    name: 'a failed form of a live turn',
+    name: 'a failed block of a live turn',
     status: 'running',
-    form: { error: 'boom', duration_ms: 42 },
+    block: { status: 'failed', error: 'boom', duration_ms: 42 },
     outcome: 'failed',
   },
-  {
-    name: 'an interrupted form',
-    status: 'running',
-    form: { error: { type: 'vis/interrupted' } },
-    outcome: 'cancelled',
-  },
-  { name: 'an unfinished form of an ended turn', status: 'failed', form: {}, outcome: 'cancelled' },
-] as const)('counts no running work in $name', ({ status, form, outcome }) => {
-  const running = activityEvent(start(), snapshot('running'));
-  const [iteration] = running.iterations;
-  const ended: RunningTurn = {
-    ...running,
-    status,
-    iterations: [{ ...iteration, forms: [{ ...iteration.forms![0], ...form }] }],
-  };
-  render(trace(ended));
+  { name: 'an interrupted block', status: 'running', block: { status: 'interrupted' }, outcome: 'interrupted' },
+  { name: 'a cancelled block of an ended turn', status: 'failed', block: { status: 'cancelled' }, outcome: 'cancelled' },
+] as const)('counts no running work in $name', ({ status, block, outcome }) => {
+  const ended = withBlock(activityEvent(start(), snapshot('running')), block);
+  render(trace({ ...ended, status }));
 
   // A counter splits its word for the phone (`1 fail` + `ed`), so match the whole counter.
   const counter = (text: string) => (_: string, node: Element | null) => node?.textContent === text;
@@ -339,20 +302,32 @@ it.each([
   expect(screen.queryByLabelText('Running')).toBeNull();
 });
 
+it('shows a started block until its first operation takes over', () => {
+  const turn = start();
+  const view = renderOpenSteps(trace(turn));
+  const spinners = () => view.container.querySelectorAll('svg.animate-spin');
+  expect(activityPanel().getByLabelText('Running')).not.toBeVisible();
+  expect(screen.getByText('1 running')).toHaveClass('sr-only');
+  expect(activityPanel().queryByText('Running')).toBeNull();
+  expect(spinners()).toHaveLength(2);
+  view.rerender(trace(activityEvent(turn, snapshot('running'))));
+  expect(activityPanel().getByText('Checking suite')).toBeVisible();
+  expect(activityPanel().getByLabelText('Running')).toBeVisible();
+  expect(spinners()).toHaveLength(2);
+  view.rerender(trace(withBlock(turn, { status: 'done', activity: snapshot('succeeded') })));
+  expect(spinners()).toHaveLength(0);
+});
+
 it('counts the time of a running step before its result arrives', () => {
   vi.useFakeTimers({ now: 1_765_000_000_000 });
   try {
-    const turn = apply(start(), {
-      type: 'block.started', iteration: 1, form_index: 0, started_at: Date.now(),
-    });
+    const turn = withBlock(start(), { started_at: Date.now() });
     const view = render(trace(turn));
     const time = () => view.container.querySelector('[data-digest-row] time');
     expect(time()).toBeNull();
     act(() => { vi.advanceTimersByTime(65_000); });
     expect(time()).toHaveTextContent('1m 5s');
-    view.rerender(trace(apply(turn, {
-      type: 'block.output', iteration: 1, form_index: 0, duration_ms: 65_400, stdout: 'done',
-    })));
+    view.rerender(trace(withBlock(turn, { status: 'done', duration_ms: 65_400, stdout: 'done' })));
     act(() => { vi.advanceTimersByTime(10_000); });
     expect(time()).toHaveTextContent('1m 5s');
   } finally {

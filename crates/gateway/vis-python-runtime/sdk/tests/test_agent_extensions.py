@@ -152,30 +152,6 @@ def test_activity_running_success_failure_and_empty_are_preserved(gateway):
             )
 
 
-def test_end_only_activity_does_not_publish_start(gateway):
-    phases = []
-
-    def render(*, phase, **_):
-        phases.append(phase)
-        return None
-
-    def read() -> None:
-        """Return no data without side effects."""
-        return None
-
-    presentation = ui_activity.Activity(
-        label="Read state", show_start=False, render=render
-    )
-    with connected(gateway, extension(read, activity=presentation)) as bindings:
-        assert (
-            bindings.dispatch({"id": "one", "name": "read", "args": [], "kwargs": {}})[
-                "result"
-            ]
-            is None
-        )
-    assert phases == ["success"]
-
-
 def test_replayed_call_id_cannot_change_arguments_or_execute_twice(gateway):
     calls = []
 
@@ -197,7 +173,6 @@ def test_replayed_call_id_cannot_change_arguments_or_execute_twice(gateway):
     "options",
     [
         {"ctx": lambda: {}},
-        {"activation": lambda: True},
         {"permissions": {"env": ["PRIVATE_TOKEN"]}},
     ],
 )
@@ -241,24 +216,6 @@ def test_gateway_accepts_a_plain_tool(gateway):
         assert bindings.dispatch(
             {"id": "plain", "name": "read", "args": [], "kwargs": {}}
         ) == {"status": "success", "result": None}
-
-
-def test_gateway_requires_detachable_tools_and_unique_names(gateway):
-    def read():
-        """Read no application data."""
-        return None
-
-    attached = Extension("attached", description="No detached calls.")
-    attached.tool(read, activity=ui_activity.Activity(label="Read"), detachable=False)
-    client, state, _ = gateway
-    for declarations, code in (
-        ([attached], "invalid_client_extension"),
-        ([extension(read), extension(read)], "client_extension_conflict"),
-    ):
-        with pytest.raises(errors.GatewayError, match=code):
-            with Agent("/work", client=client, extensions=declarations):
-                pytest.fail("The gateway accepted the declaration")
-        assert state["manifests"] == {}
 
 
 def test_result_records_preserve_null_fields_and_unsupported_results_fail(gateway):

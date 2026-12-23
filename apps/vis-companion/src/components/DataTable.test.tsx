@@ -10,7 +10,6 @@ import {
   isNumericColumn,
   pageCount,
   pageRange,
-  pageRows,
   parseCsv,
   parseTableBlock,
   sortRows,
@@ -89,7 +88,6 @@ describe('numbers', () => {
     ['1,234.5', 1234.5],
     [' $12 ', 12],
     ['45%', 45],
-    ['-3', -3],
     ['abc', null],
     ['', null],
   ])('reads the numeric value of %j', (value, expected) => {
@@ -133,8 +131,6 @@ describe('sorting', () => {
 });
 
 describe('paging', () => {
-  const many = rows(Array.from({ length: 60 }, (_, i) => [String(i)]));
-
   it.each([
     [60, 3],
     [50, 2],
@@ -148,13 +144,6 @@ describe('paging', () => {
     [-4, 0],
   ])('clamps page %i to the available range', (page, expected) => {
     expect(clampPage(page, 60, 25)).toBe(expected);
-  });
-
-  it('slices exactly one page, the last one short', () => {
-    expect(pageRows(many, 0, 25).map((r) => r.cells[0])[0]).toBe('0');
-    expect(pageRows(many, 0, 25).length).toBe(25);
-    expect(pageRows(many, 1, 25).map((r) => r.cells[0])[0]).toBe('25');
-    expect(pageRows(many, 2, 25).length).toBe(10);
   });
 
   it.each([

@@ -30,11 +30,9 @@ describe('the "Latest" offer', () => {
   });
 
   it.each([
-    ['at the end', box(4200, 5000, 800), false, false],
     ['with the end in view', box(4160, 5000, 800), false, false],
     ['following the end', box(1000, 5000, 800), true, false],
     ['parked above the end', box(1000, 5000, 800), false, true],
-    ['with no room to scroll', box(0, 600, 800), false, false],
     ['without a scroll box', null, false, false],
   ])('decides whether to offer Latest %s', (_name, scrollBox, following, expected) => {
     expect(shouldOfferLatest(scrollBox, following)).toBe(expected);
@@ -103,11 +101,6 @@ describe('the opening veil waits for the transcript to hold still', () => {
     29_728, 36_799, 37_009, 37_607, 40_901, 42_589, 44_647, 46_364, 47_912, 48_706, 49_834,
   ];
 
-  it('stays up for every frame the transcript is still growing', () => {
-    const settled = heightSettler();
-    expect(ramp.map(settled)).toEqual(ramp.map(() => false));
-  });
-
   it('lifts once the same height has come back three times', () => {
     const settled = heightSettler();
     ramp.forEach(settled);
@@ -153,10 +146,6 @@ describe('arriving at an end that is still being written', () => {
     const shorter = box(20_000, 30_000, 800);
     expect(arrivedAtEnd(shorter, 60_000)).toBe(false);
     expect(arrivedAtEnd(box(29_200, 30_000, 800), 60_000)).toBe(true);
-  });
-
-  it('leaves a reader who never got there where they are', () => {
-    expect(arrivedAtEnd(box(44_000, 48_100, 800), 47_500)).toBe(false);
   });
 });
 

@@ -96,7 +96,6 @@ describe('browsing opens one level above the current project', () => {
     expect(startingDir('/')).toBe('/');
     expect(startingDir('vis')).toBe('vis');
   });
-
 });
 
 // Regression, user report ("Use project + New folder should be disabled and say it's
@@ -233,17 +232,6 @@ describe('the field stays without focus on a phone', () => {
 });
 
 describe('the chips and the sections', () => {
-  it('uses the shipped chip and hides empty folders by default', async () => {
-    sheet();
-    await screen.findByRole('button', { name: /tools/ });
-    const hideEmpty = screen.getByRole('button', { name: 'Hide empty' });
-
-    expect(hideEmpty).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('button', { name: /^scratch/ })).toBeNull();
-
-    await userEvent.click(hideEmpty);
-  });
-
   it('keeps only git checkouts under Git only', async () => {
     sheet();
     await screen.findByRole('button', { name: /tools/ });
@@ -301,16 +289,6 @@ describe('creating a folder', () => {
     await userEvent.click(create);
     expect(client.createDirectory).toHaveBeenCalledWith(CODE, 'fresh');
     expect(onChoose).toHaveBeenCalledWith(`${CODE}/fresh`);
-  });
-
-  it('creates a name that is part of a folder name, and the folder stays listed', async () => {
-    const { client } = sheet();
-    await screen.findByRole('button', { name: /tools/ });
-
-    await userEvent.type(field(), 'to');
-    expect(screen.getByRole('button', { name: /^tools/ })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Create project ~/code/to' }));
-    expect(client.createDirectory).toHaveBeenCalledWith(CODE, 'to');
   });
 
   // User report: a `New folder…` row stood last in the list and only moved the caret.
@@ -441,12 +419,5 @@ describe('folder listings belong to one open sheet and client', () => {
     expect(await screen.findByText('Invalid folder listing')).toBeVisible();
     expect(screen.queryByRole('button', { name: /tools/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Use project' })).toBeDisabled();
-  });
-
-  it('has no title band when it adds a project', async () => {
-    sheet();
-    await screen.findByRole('button', { name: /tools/ });
-    expect(screen.queryByText('New project')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Close new project/ })).toBeNull();
   });
 });

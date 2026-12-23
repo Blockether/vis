@@ -1141,7 +1141,7 @@ export type TranscriptAttachment = Omit<GatewayAttachment, 'base64'> & {
 /**
  * ONE artifact a tool call PRODUCED (an `attach`ed image/file), as the
  * gateway's byte-free descriptor. It ships identically on the live
- * `iteration.completed` frame and on the persisted transcript, so a
+ * `step.updated` frame and on the persisted transcript, so a
  * produced image renders the same live and in history. The bytes are lazy:
  * `GatewayClient.attachmentUrl(...)` for media, `attachmentBlob(...)` for text.
  */
@@ -1718,47 +1718,6 @@ export interface ContentBlock {
   [key: string]: unknown;
 }
 
-export interface TranscriptForm {
-  scope?: string;
-  tag?: string;
-  src?: string;
-  source?: string;
-  code?: string;
-  /** A source block of the session runtime. Old forms do not have this field. */
-  block_kind?: 'code';
-  /** Source formatted for display by the runtime. */
-  display_code?: string;
-  /** Language label for display and highlighting. */
-  display_language?: string;
-  result_kind?: string;
-  result_detail?: Record<string, JsonValue>;
-  render_segments?: JsonValue[];
-  error?: JsonValue;
-  stdout?: string;
-  /**
-   * A form's own op (`grep`, `attach`) — the only identity a card has, and
-   * data the executed form carried rather than a name looked up in a
-   * registry. A code block does not need an op.
-   */
-  op?: string;
-  silent?: boolean;
-  /** Wall clock in epoch ms when the block started; with `duration_ms` it places the block in time. */
-  started_at?: number;
-  duration_ms?: number;
-  /**
-   * WHAT THIS FORM DID, and protocol 7 is why it lives here.
-   *
-   * Activity used to be a classified Live View standing beside the transcript,
-   * addressed by an `activity_anchor` that named the form from a distance. It
-   * belongs to the form that produced it. Running bounded revisions arrive on
-   * transient `block.activity` frames and are REPLACED whole (a saturated queue may
-   * drop one, so last-one-wins is the only safe reading). The settled revision is a
-   * durable `block.activity`, which is what replay and the archive converge on.
-   */
-  activity?: ActivityProjection;
-  [key: string]: unknown;
-}
-
 /**
  * A queued message the gateway delivered into the running turn at the start of a
  * step (`→`). The engine recorded it as a user message of that step.
@@ -1784,31 +1743,79 @@ export interface TraceRun {
   error?: Record<string, JsonValue>;
 }
 
-export interface TranscriptIteration {
-  id?: string;
-  /** The gateway's run of this step. A step without it is a run of its own. */
-  run?: TraceRun;
-  position?: number;
+/**
+ * The gateway sends all but `unknown`. The store shows `unknown` for open work of a turn that the
+ * gateway does not run, until a read brings its end.
+ */
+export type StepStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted' | 'unknown';
+
+/** One tool call of a step, whole (`step_block` in `contract/schema/gateway.json`). */
+export interface TranscriptBlock {
+  id: string;
+  index: number;
+  /** The gateway sets it. `running` is the only open state. */
+  status: StepStatus;
+  code?: string | null;
+  /** Source formatted for display by the runtime. */
+  display_code?: string;
+  /** A source block of the session runtime. */
+  block_kind?: 'code';
+  /** Language label for display and highlighting. */
+  display_language?: string;
+  scope?: string;
+  /** Absent in a closed block that never ran. Wall clock in epoch ms when the block started; with `duration_ms` it places the block in time. */
+  started_at?: number;
+  /** The op of the block, such as `grep`. A code block does not need one. */
+  op?: string;
+  render_segments?: JsonValue[];
+  result_kind?: string;
+  result_detail?: Record<string, JsonValue>;
+  tag?: string;
+  tool_call_id?: string;
+  llm_model?: string;
+  silent?: boolean;
+  stdout?: string;
+  error?: string;
+  duration_ms?: number;
+  activity?: ActivityProjection;
+}
+
+/** One step of a turn, whole (`step` in `contract/schema/gateway.json`, docs/TRANSCRIPT.md). */
+export interface TranscriptStep {
+  /** `<turn id>:<position>`. */
+  id: string;
+  position: number;
+  revision: number;
+  status: StepStatus;
+  started_at?: number;
+  duration_ms?: number;
   thinking?: string;
-  /** Some live data is unavailable until the stored step is ready. */
-  partial?: boolean;
   assistant_prose?: string;
   presentation_content?: ContentBlock[];
-  answer?: string;
-  code?: string;
-  forms?: TranscriptForm[];
-  /** Artifacts this iteration's tool calls produced (bytes fetched lazily). */
-  attachments?: IterationAttachment[];
   /** Queued messages the human sent with `→`; they landed at the start of this step. */
   user_input?: DeliveredUserInput[];
-  duration_ms?: number;
-  cost_usd?: number;
+  /** Artifacts that the tool calls of this step produced (bytes fetched lazily). */
+  attachments?: IterationAttachment[];
   error?: JsonValue;
-  llm_selected?: { provider?: string; model?: string };
-  llm_actual?: { provider?: string; model?: string };
-  is_llm_fallback?: boolean;
-  llm_routing_trace?: Array<Record<string, JsonValue>>;
-  [key: string]: unknown;
+  llm_model?: string;
+  blocks: TranscriptBlock[];
+  /** The gateway's run of this step. A step without it is a run of its own. */
+  run?: TraceRun;
+}
+
+/** The revision of one step, without its data. */
+export interface StepRevision {
+  id: string;
+  position: number;
+  revision: number;
+  status: StepStatus;
+}
+
+/** `GET /v1/sessions/:sid/turns/:tid/steps`: whole steps by position, and every revision. */
+export interface TurnSteps {
+  turn_id: string;
+  revisions: StepRevision[];
+  steps: TranscriptStep[];
 }
 
 export type RequestKind = 'user' | 'council';
@@ -1862,11 +1869,10 @@ export interface TranscriptTurn {
   prior_outcome?: string;
   content?: ContentBlock[];
   attachments?: TranscriptAttachment[];
-  iterations?: TranscriptIteration[];
-  /** Number of earlier steps omitted from this window. */
-  iterations_offset?: number;
-  iterations_total?: number;
-  trace_revision?: string;
+  /** The held steps by position. A window can omit earlier steps. */
+  steps: TranscriptStep[];
+  /** Every step of the turn, also those that `steps` omits. */
+  revisions: StepRevision[];
   /** The subagents that this turn started, in the row shape of the session detail agents. Absent without subagents. */
   agents?: Subagent[];
   /** The stored clock of the team of this turn. Absent without subagents. */
@@ -2007,11 +2013,31 @@ export interface SseEvent {
   [k: string]: unknown;
 }
 
+/** The running turn at attach (`attach_transcript`). */
 export interface AttachedTurn {
   turn_id: string;
-  iteration: number;
-  is_truncated: boolean;
-  frames: SseEvent[];
+  /** The gateway cut `start` to fit the snapshot. Absent when it is whole. */
+  is_start_truncated?: true;
+  /** The payload of `turn.started`. */
+  start: {
+    turn_id: string;
+    position?: number;
+    created_at?: number;
+    request?: string | null;
+    display_request?: string | null;
+    request_kind?: RequestKind;
+    council?: CouncilRequest | null;
+    started_at?: number;
+    is_queued?: boolean;
+    resumed?: boolean;
+    idempotency_key?: string;
+    attachments?: Array<Record<string, unknown>>;
+  };
+  steps: StepRevision[];
+  /** Absent when no step is open or when it does not fit; then the client reads it. */
+  open_step?: TranscriptStep;
+  /** The payload of the last `turn.progress`. */
+  progress?: Record<string, unknown>;
 }
 
 export interface SessionAttached extends SseEvent {

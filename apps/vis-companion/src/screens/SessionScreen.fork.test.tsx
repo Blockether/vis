@@ -17,7 +17,7 @@ const turn = (turn_id: string, request: string) => ({
       markdown: `Answer to ${request}.`,
     },
   ],
-  iterations: [],
+  steps: [], revisions: [],
 });
 
 // Forking belongs to the assistant answer and includes that entire turn.

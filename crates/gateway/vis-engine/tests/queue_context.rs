@@ -115,11 +115,11 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
     );
     assert_eq!(
         events.iter().map(|e| e.kind).collect::<Vec<_>>(),
-        ["turn.queued.sent", "turn.queued.sent", "turn.input"]
+        ["turn.queued.sent", "turn.queued.sent"]
     );
     events.iter().for_each(wire_event);
     assert_eq!(
-        events[2].payload["messages"],
+        json!(delivery.iter().map(|d| d.user_input()).collect::<Vec<_>>()),
         json!([{"queued_turn_id":"b","request":"b"},{"queued_turn_id":"a","request":"a"}])
     );
     let receipt = q.submit(admission("new", "other text", "b")).unwrap();

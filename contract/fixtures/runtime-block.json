@@ -1,1 +1,1 @@
-{"iterations":[{"forms":[{"src":"set","stdout":"hello","tool_name":"toy_block","block_kind":"code","display_language":"Toy"}]}]}
+{"steps":[{"blocks":[{"code":"set","stdout":"hello","block_kind":"code","display_language":"Toy"}]}]}

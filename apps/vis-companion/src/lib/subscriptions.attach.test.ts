@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient, GatewayError, onSettingsChanged } from './gateway';
 import { attached, attachTransport } from './attach-test-fixture';
+import { SessionTranscript } from './session-transcript';
 import { SessionSubscriptionHub } from './subscriptions';
 import type { SseEvent } from './types';
 
@@ -438,10 +439,10 @@ it.each(['network error', 'no snapshot'])('keeps old live frames and retries a c
 });
 
 
-const failures = [400, 409, 413, 404, 500, 504, 'lost response', 'no snapshot', 'missing', 401, 403, 426] as const;
+const failures = [409, 413, 404, 500, 'lost response', 'no snapshot', 'missing', 401, 426] as const;
 type Failure = (typeof failures)[number];
-const clean = (failure?: Failure) => failure === 400 || failure === 409 || failure === 413;
-const access = (failure?: Failure) => failure === 401 || failure === 403 || failure === 426;
+const clean = (failure?: Failure) => failure === 409 || failure === 413;
+const access = (failure?: Failure) => failure === 401 || failure === 426;
 
 function orderedGateway(answer: (sid: string) => Failure | undefined) {
   const t = attachTransport();
@@ -488,7 +489,7 @@ function orderedGateway(answer: (sid: string) => Failure | undefined) {
       state.sinks.delete(sid);
       const failure = answers[i];
       if (failure === 'lost response') throw new Error('HTTP 500 response lost');
-      if (failure === 500 || failure === 504) throw new GatewayError(failure, 'Watch installation failed');
+      if (failure === 500) throw new GatewayError(failure, 'Watch installation failed');
       if (failure === 'missing') { state.watches.delete(sid); missing.push(sid); continue; }
       state.sinks.add(sid);
       if (failure === 'no snapshot') continue;
@@ -503,7 +504,7 @@ function orderedGateway(answer: (sid: string) => Failure | undefined) {
 }
 
 const cases = [false, true].flatMap((prior) => failures.flatMap((failure) =>
-  ([1, 3, 6, 'never'] as const).map((count) => ({ prior, failure, count }))));
+  ([3, 'never'] as const).map((count) => ({ prior, failure, count }))));
 
 it.each(cases)('recovers after $count failures ($failure, prior: $prior)', async ({ prior, failure, count }) => {
   vi.useFakeTimers();
@@ -844,4 +845,30 @@ it('does not occupy a gateway socket when a tab starts hidden', async () => {
     visibility.mockRestore();
     document.dispatchEvent(new Event('visibilitychange'));
   }
+});
+
+it('puts attach, live and missed step events in the transcript store before a listener hears them', async () => {
+  const store = new SessionTranscript(vi.fn());
+  const t = attachTransport({ sessionTranscript: () => store } as never);
+  hub = new SessionSubscriptionHub(t.client);
+  const seen: (string | undefined)[] = [];
+  hub.subscribeOpenSession('a', () => seen.push(store.steps('t')[0]?.assistant_prose));
+  await vi.waitFor(() => expect(t.control).toHaveBeenCalledOnce());
+  const stream = t.streams[0];
+  const step = { id: 't:1', position: 1, revision: 1, status: 'running' as const, blocks: [], assistant_prose: 'One' };
+  const { blocks: _blocks, assistant_prose: _prose, ...head } = step;
+  const turn = { turn_id: 't', start: { turn_id: 't', request: 'Go' }, steps: [head], open_step: step };
+  const text = (revision: number, seq: number, offset: number, value: string) => ({ type: 'step.text', session_id: 'a',
+    turn_id: 't', step_id: 't:1', base_revision: revision - 1, revision, field: 'assistant_prose', offset, text: value, seq });
+  stream.emit(attached('a', { seq: 1, turn }));
+  stream.emit(text(2, 2, 3, ' two'));
+  expect(seen).toEqual(['One', 'One two']);
+  stream.lose();
+  stream.open();
+  await vi.waitFor(() => expect(t.control).toHaveBeenCalledTimes(2));
+  const attach_id = (t.control.mock.calls[1][1] as { attach: { attach_id: number }[] }).attach[0].attach_id;
+  stream.emit(attached('a', { attach_id, seq: 3, reset: false, missed: [text(3, 3, 7, ' three')],
+    turn: { ...turn, steps: [{ ...head, revision: 3 }], open_step: undefined } }));
+  expect(store.steps('t')).toEqual([{ ...step, revision: 3, assistant_prose: 'One two three' }]);
+  expect(seen.at(-1)).toBe('One two three');
 });

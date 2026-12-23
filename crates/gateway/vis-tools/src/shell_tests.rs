@@ -1302,3 +1302,40 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
     );
     assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
 }
+
+#[test]
+fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
+    use super::tests::{TestFile, call};
+    struct Log<'a>(&'a Time, RefCell<Vec<(u64, Value)>>);
+    impl Activity for Log<'_> {
+        fn shell(&self, _: &Caller, snapshot: &Value) {
+            self.1
+                .borrow_mut()
+                .push((self.0.wall_ms(), snapshot.clone()));
+        }
+    }
+    let clock = Time(Cell::new(0));
+    let log = Log(&clock, RefCell::default());
+    let mut process = rig(&clock, b"finished".to_vec());
+    process.exits_at = 250;
+    let file = TestFile(RefCell::default(), None);
+    let id = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &id)
+        .with_processes(&process, &clock)
+        .with_activity(&log);
+    call(
+        &mut tools,
+        &caller("owner"),
+        "bash",
+        json!(["cargo test"]),
+        json!({"wait":1}),
+    );
+    let events = log.1.borrow();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].0, 0);
+    assert_eq!(events[0].1["status"], "running");
+    assert_eq!(events[0].1["command"], "cargo test");
+    assert_eq!(events[1].1["id"], events[0].1["id"]);
+    assert_eq!(events[1].1["status"], "exited");
+    assert_eq!(events[1].1["out"], "finished");
+}

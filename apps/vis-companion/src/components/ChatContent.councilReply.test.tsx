@@ -9,9 +9,10 @@ import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent, TranscriptTurn } from '../lib/types';
 import { AssistantMessage } from './ChatContent';
 import { StoredTurnRow } from './TranscriptRows';
+import { storyTrace } from '../dev/story-steps';
 
 const turn = {
-  turn_id: 't',
+  turn_id: 't', ...storyTrace(),
   request_kind: 'council',
   request: 'Keep target/injection-bench.',
   council: { entry_id: 1, thread_id: 1, content: 'Keep target/injection-bench.', author_session_id: 'anti', author_title: 'Anti injection' },

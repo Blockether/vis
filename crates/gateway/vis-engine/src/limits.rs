@@ -79,7 +79,7 @@ impl RepeatGuard {
 
     /// Record the result of `form` and say what to do with it.
     pub(crate) fn observe(&mut self, form: &Form) -> Verdict {
-        if self.limit < 2 || form.result.fatal {
+        if self.limit < 2 || form.result.fatal || form.result.unfinished.is_some() {
             return Verdict::Keep;
         }
         let key = call_key(&form.call.name, &form.call.input);
@@ -199,11 +199,7 @@ mod tests {
 
     #[test]
     fn the_config_schema_accepts_the_limits_and_refuses_one_repeat() {
-        assert!(
-            vis_config::validate(&json!({"turn_limits":{
-                "max_tokens":5,"max_repeated_failures":0}}))
-            .is_ok()
-        );
+        assert!(vis_config::validate(&json!({"turn_limits":{"max_repeated_failures":0}})).is_ok());
         assert!(vis_config::validate(&json!({"turn_limits":{"max_iterations":0}})).is_err());
         assert!(vis_config::validate(&json!({"turn_limits":{"max_repeated_failures":2}})).is_ok());
         assert!(vis_config::validate(&json!({"turn_limits":{"max_repeated_failures":1}})).is_err());

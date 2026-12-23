@@ -62,6 +62,7 @@ fn stopped(id: &str) -> SessionFacts {
         is_claimed: false,
         was_failed: false,
         was_interrupted: true,
+        team: vis_contract::agents::TeamCounts::default(),
     }
 }
 
@@ -120,7 +121,7 @@ fn overview_counts_only_unread_sessions_as_stopped() {
         },
     );
     let mut req = Request::new("GET", "/v1/projects/overview");
-    req.headers.insert("x-vis-protocol", "25");
+    req.headers.insert("x-vis-protocol", "26");
     let res = ready(g.handle(req));
     let Body::Bytes(bytes) = &res.body else {
         panic!("expected JSON bytes")

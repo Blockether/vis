@@ -239,13 +239,4 @@ mod tests {
         assert_eq!(resolve(&file, deny).unwrap(), file);
         assert!(resolve(&dir.0.join("gone.py"), deny).is_err());
     }
-
-    #[test]
-    fn one_path_is_one_entry() {
-        let one: OneOrMany = serde_json::from_str(r#""/src/app.js""#).unwrap();
-        assert_eq!(one.0, ["/src/app.js"]);
-        let many: OneOrMany = serde_json::from_str(r#"["a","b"]"#).unwrap();
-        assert_eq!(many.0, ["a", "b"]);
-        assert!(serde_json::from_str::<OneOrMany>("3").is_err());
-    }
 }

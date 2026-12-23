@@ -369,6 +369,8 @@ fn outcome(turn: &Value) -> Option<(&'static str, bool)> {
         "completed" => Some(("completed", false)),
         "failed" => Some(("failed", false)),
         "cancelled" => Some(("cancelled", false)),
+        // The gateway stopped: nobody knows how far the work got.
+        "interrupted" => Some(("unknown", false)),
         "suspended" | "needs_input" => Some(("failed", true)),
         _ if turn["is_needs_input"] == true => Some(("failed", true)),
         _ => None,
@@ -464,6 +466,8 @@ mod tests {
             ),
             (json!({"status":"needs_input"}), Some(("failed", true))),
             (json!({"status":"completed"}), Some(("completed", false))),
+            (json!({"status":"cancelled"}), Some(("cancelled", false))),
+            (json!({"status":"interrupted"}), Some(("unknown", false))),
             (json!({"status":"streaming"}), None),
         ] {
             assert_eq!(outcome(&turn), expected, "{turn}");

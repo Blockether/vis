@@ -14,7 +14,6 @@ from urllib.parse import quote
 from blockether.vis._backend._transport_types import ViewJournalEvent
 from blockether.vis._contracts import definition, schema, validate
 from blockether.vis._wire import JSONValue
-from blockether.vis.activity import ActivityProjection
 from blockether.vis.errors import GatewayError, ProtocolError
 
 _DECISION_INPUT_LIMIT_CODE = definition("gateway", "decision_input_limit_code")["const"]
@@ -202,6 +201,24 @@ def _decode_route(path: str, response: Response, operation: Mapping[str, Any]) -
     return response.content
 
 
+_STEP_EVENT_FIELDS: dict[str, tuple[tuple[str, type], ...]] = {
+    "step.updated": (("step", dict),),
+    "block.updated": (
+        ("step_id", str),
+        ("base_revision", int),
+        ("revision", int),
+        ("block", dict),
+    ),
+    "step.text": (
+        ("step_id", str),
+        ("base_revision", int),
+        ("revision", int),
+        ("field", str),
+        ("offset", int),
+    ),
+}
+
+
 @dataclass(frozen=True, slots=True)
 class Event:
     """Typed envelope that `Events` yields. Payload fields depend on `type`.
@@ -217,7 +234,6 @@ class Event:
         data: Event-specific dictionary. It is not a final turn result by
             itself. A check of `type` gives `data` the typed fields of that
             event type, from the payload schema of the gateway contract.
-        activity: Validated activity projection, when this event carries one.
         view: Validated view event, when this event carries one.
 
     Stream readers validate wire records through `from_wire`. Use `Turn.read` or
@@ -231,7 +247,6 @@ class Event:
     cursor: int | None = None
     turn_id: str | None = None
     data: Mapping[str, Any] = field(default_factory=dict)
-    activity: ActivityProjection | None = None
     view: ViewJournalEvent | None = None
 
     @classmethod
@@ -266,19 +281,17 @@ class Event:
                     raise ProtocolError("invalid Task snapshot") from None
         else:
             _field(value, "seq", int)
-        activity = None
         if event_type == "event.elided":
             try:
                 validate("gateway", "event_elided_payload", value)
             except ValueError:
                 raise ProtocolError("invalid elision event") from None
-        if event_type == "block.activity":
-            _field(value, "iteration", int)
-            _field(value, "form_index", int)
-            try:
-                activity = ActivityProjection.from_wire(value.get("activity"))
-            except ValueError:
-                raise ProtocolError("invalid Activity event") from None
+        # `TurnTranscript` reads these fields to apply the transcript events.
+        for name, kind in _STEP_EVENT_FIELDS.get(event_type, ()):
+            _field(value, name, kind)
+        # An empty text is valid: it removes the text after `offset`.
+        if event_type == "step.text" and type(value.get("text")) is not str:
+            raise ProtocolError("invalid response field: text")
         payload = _TASK_EVENT_PAYLOADS.get(event_type)
         if payload is not None:
             try:
@@ -288,8 +301,6 @@ class Event:
             except ValueError:
                 raise ProtocolError("invalid Task event") from None
         envelope = {"type", "session_id", "seq", "cursor", "turn_id"}
-        if activity is not None:
-            envelope.add("activity")
         view = None
         if event_type in EVENT_DEFINITIONS:
             view_fields = {"kind", "view_id", "view", "patch", "result", "first_seq"}
@@ -307,7 +318,6 @@ class Event:
             cursor=value.get("cursor"),
             turn_id=turn_id,
             data={k: v for k, v in value.items() if k not in envelope},
-            activity=activity,
             view=view,
         )
 

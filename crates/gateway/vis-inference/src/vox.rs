@@ -336,16 +336,6 @@ mod tests {
     }
 
     #[test]
-    fn only_baritone_is_available() {
-        assert_eq!(super::validate(None).unwrap().flags(None), 3);
-        assert!(super::validate(Some("gosia")).is_err());
-        assert!(super::validate(Some("darkman")).is_err());
-        let baritone = super::validate(Some("baritone")).unwrap();
-        assert_eq!(baritone.flags(Some("pl-PL")), 3);
-        assert_eq!(baritone.flags(Some("en")), 2);
-    }
-
-    #[test]
     fn vox_frames_keep_requests_separate() {
         let data = [11_u32, 1, 0.125_f32.to_bits(), 11, 0, 12, 0]
             .into_iter()

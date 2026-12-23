@@ -22,7 +22,7 @@ export interface OutlineEntry {
 }
 
 /** The state of a turn's answer, as the outline preview names it. */
-export type OutlineStatus = 'done' | 'running' | 'queued' | 'waiting' | 'cancelled' | 'forked' | 'failed';
+export type OutlineStatus = 'done' | 'running' | 'queued' | 'waiting' | 'cancelled' | 'interrupted' | 'forked' | 'failed';
 
 /** A narrow screen. */
 export const NARROW_SCREEN = '(width < 40rem)';
@@ -160,7 +160,7 @@ export function answerMarkdown(content: readonly ContentBlock[]): string {
  * Each status that the gateway gives a turn, as its outline state. The transcript sends the
  * durable `done`, `running`, `error` or `interrupted`. The fork points send the wire form:
  * `completed`, `streaming`, `failed` or `cancelled`. A turn that waits for a person is
- * `suspended`.
+ * `suspended`. An interrupted turn ended because the gateway stopped; nobody cancelled it.
  */
 const STATUSES = new Map<string, OutlineStatus>([
   ['done', 'done'],
@@ -171,7 +171,7 @@ const STATUSES = new Map<string, OutlineStatus>([
   ['pending', 'queued'],
   ['suspended', 'waiting'],
   ['cancelled', 'cancelled'],
-  ['interrupted', 'cancelled'],
+  ['interrupted', 'interrupted'],
   ['failed', 'failed'],
   ['error', 'failed'],
 ]);

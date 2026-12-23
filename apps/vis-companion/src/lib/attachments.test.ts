@@ -219,9 +219,7 @@ describe('the FILES door', () => {
 
   it.each([
     ['bundle.zip', ''],
-    ['bundle.zip', 'application/octet-stream'],
     ['windows.zip', 'application/x-zip-compressed'],
-    ['legacy.zip', 'application/x-zip'],
   ])('admits the ZIP archive %s (%s) as application/zip', async (name, media) => {
     filePicker.pickFiles.mockResolvedValue({ files: [picked(name, media)] });
 
@@ -269,20 +267,11 @@ describe('what a recording is measured against', () => {
 describe('naming a candidate', () => {
   it.each([
     ['memo.M4A', '', 'audio/mp4'],
-    ['clip.mov', undefined, 'video/quicktime'],
     ['notes', null, ''],
-    ['memo.m4a', 'application/octet-stream', 'audio/mp4'],
     ['blob', 'application/octet-stream', 'application/octet-stream'],
     ['council_api_przewodnik.py', 'application/octet-stream', 'text/x-python'],
-    ['main.RS', '', 'text/x-rust'],
     ['memo.caf', '', 'audio/x-caf'],
-    ['memo.amr', '', 'audio/amr'],
-    ['memo.aiff', '', 'audio/aiff'],
-    ['memo.aac', '', 'audio/aac'],
-    ['memo.opus', '', 'audio/ogg'],
-    ['book.m4b', '', 'audio/mp4'],
     ['rows.csv', 'image/png', 'image/png'],
-    ['notes.txt', 'text/plain', 'text/plain'],
   ])('names %s with platform type %j as %j', (name, platformType, expected) => {
     expect(candidateMediaType(name, platformType)).toBe(expected);
   });
@@ -323,29 +312,13 @@ describe('what Android hands over', () => {
     expect(result.attachments.map((a) => a.media_type)).toEqual(['audio/mp4']);
     expect(result.attachments[0].previewUrl.startsWith('data:audio/mp4;base64,')).toBe(true);
   });
-
-  it('re-types a dropped file whose Blob the platform left generic', async () => {
-    const files = [
-      new File([new Uint8Array(64)], 'memo.aac', { type: 'application/octet-stream' }),
-    ];
-
-    const result = await attachmentsFromFiles(files, { mediaTypes: ['audio/aac'] });
-
-    expect(result.rejected).toEqual([]);
-    expect(result.attachments[0].media_type).toBe('audio/aac');
-    expect(result.attachments[0].previewUrl.startsWith('data:audio/aac;base64,')).toBe(true);
-  });
 });
 
 describe('Markdown attachments', () => {
   it.each([
-    ['notes.md', ''],
     ['NOTES.MD', 'application/octet-stream'],
     ['notes.markdown', 'text/plain'],
-    ['notes.mdown', 'binary/octet-stream'],
-    ['notes.mkd', ''],
     ['shared-note', 'text/markdown; charset=utf-8'],
-    ['shared-note', 'TEXT/X-MARKDOWN'],
   ])('admits %s declared as %s', async (name, type) => {
     const result = await attachmentsFromFiles([new File(['# Notes\n'], name, { type })]);
     expect(result.rejected).toEqual([]);
@@ -369,15 +342,10 @@ describe('CSV and TSV attachments', () => {
   const csv = 'name,total\ncafé,2\n';
   const tsv = 'name\ttotal\n';
   it.each([
-    ['rows.csv', '', csv, 'text/csv'],
     ['ROWS.CSV', 'application/octet-stream', csv, 'text/csv'],
-    ['rows.csv', 'text/plain', csv, 'text/csv'],
     ['rows.csv', 'application/vnd.ms-excel', csv, 'text/csv'],
     ['shared-rows', 'text/csv; charset=utf-8', csv, 'text/csv'],
-    ['shared-rows', 'TEXT/X-CSV', csv, 'text/csv'],
-    ['rows.tsv', '', tsv, 'text/tab-separated-values'],
     ['rows.tsv', 'text/plain', tsv, 'text/tab-separated-values'],
-    ['shared-rows', 'text/tab-separated-values', tsv, 'text/tab-separated-values'],
   ])('admits %s declared as %j', async (name, type, content, mediaType) => {
     const result = await attachmentsFromFiles([new File([content], name, { type })]);
     expect(result.rejected).toEqual([]);

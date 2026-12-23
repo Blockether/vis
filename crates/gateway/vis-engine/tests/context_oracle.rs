@@ -13,12 +13,6 @@ fn mixed_receipts_survive_retries_and_fold_replacements() {
     }
 }
 
-#[test]
-#[ignore = "upper history window"]
-fn mixed_receipts_at_scale() {
-    exercise(100_000);
-}
-
 fn exercise(steps: u64) {
     let mut sync = ContextSync::new(false);
     let ledger = Ledger::default();

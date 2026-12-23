@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { stepRevisions, storySteps, type StoryStep } from '../dev/story-steps';
 
-import type { TranscriptIteration } from '../lib/types';
 
-const { AssistantMessage, IterationTrace } = await import('./ChatContent');
+
+const { AssistantMessage, StepTrace } = await import('./ChatContent');
 
 // Regression, user report ("scrolling up, the python blocks are still white"):
 // pressing "Load earlier" on a big session left the transcript filling in for
@@ -15,15 +16,15 @@ const { AssistantMessage, IterationTrace } = await import('./ChatContent');
 // 70 ms is paid. The old controller aimed each step at a 6 ms budget it never
 // measured and halved on any frame over 32 ms — which EVERY step overruns — so
 // it collapsed to its floor and paid the fixed cost hundreds of times.
-function iteration(position: number): TranscriptIteration {
+function iteration(position: number): StoryStep {
   return {
     position,
     id: `i${position}`,
     thinking: `thought ${position}`,
     assistant_prose: `step ${position}`,
-    forms: [],
+    blocks: [],
     attachments: [],
-  } as unknown as TranscriptIteration;
+  } as unknown as StoryStep;
 }
 
 const client = {
@@ -53,7 +54,7 @@ function rampFrames(
   vi.spyOn(performance, 'now').mockImplementation(() => clock);
   const iterations = Array.from({ length: count }, (_, index) => iteration(index));
   const view = render(
-    <IterationTrace iterations={iterations} live={false} client={client} sid="s1" />,
+    <StepTrace steps={storySteps(iterations)} live={false} client={client} sid="s1" />,
   );
   const rail = () => view.container.firstElementChild?.children.length ?? 0;
 
@@ -101,9 +102,9 @@ describe('a trace backfilling the turns a reader is scrolling into', () => {
 
   it('fills the viewport before paint but ramps a late prefix above the mounted tail', () => {
     const rows = Array.from({ length: 120 }, (_, index) => iteration(index + 1));
-    const trace = (iterations: TranscriptIteration[]) => (
+    const trace = (iterations: StoryStep[]) => (
       <div data-keeps-reading-position="">
-        <IterationTrace iterations={iterations} live client={client} sid="s1" />
+        <StepTrace steps={storySteps(iterations)} live client={client} sid="s1" />
       </div>
     );
     const view = render(trace(rows.slice(-2)));
@@ -133,10 +134,11 @@ describe('a trace backfilling the turns a reader is scrolling into', () => {
   it('ramps a newly fetched history page instead of treating it as a cached trace', async () => {
     vi.stubGlobal('IntersectionObserver', undefined);
     const rows = Array.from({ length: 120 }, (_, index) => iteration(index + 1));
-    const gateway = { cachedTurnTrace: () => null, turnTrace: async () => rows } as never;
+    const full = storySteps(rows);
+    const gateway = { heldTurnSteps: () => null, turnSteps: async () => full } as never;
     const view = render(
       <AssistantMessage
-        turn={{ turn_id: 't1', status: 'done', iterations: rows.slice(-2), iterations_offset: 118 }}
+        turn={{ turn_id: 't1', status: 'done', steps: full.slice(-2), revisions: stepRevisions(full) }}
         client={gateway}
         sid="s1"
       />,
@@ -161,7 +163,7 @@ describe('a trace backfilling the turns a reader is scrolling into', () => {
 
     const iterations = Array.from({ length: 200 }, (_, index) => iteration(index));
     const view = render(
-      <IterationTrace iterations={iterations} live={false} client={client} sid="s1" />,
+      <StepTrace steps={storySteps(iterations)} live={false} client={client} sid="s1" />,
     );
 
     expect(view.container.firstElementChild?.children.length).toBe(8);
@@ -183,7 +185,7 @@ describe('a trace backfilling the turns a reader is scrolling into', () => {
     vi.stubGlobal('cancelAnimationFrame', () => {});
 
     const iterations = Array.from({ length: 40 }, (_, index) => iteration(index));
-    const view = render(<IterationTrace iterations={iterations} live client={client} sid="s1" />);
+    const view = render(<StepTrace steps={storySteps(iterations)} live client={client} sid="s1" />);
     const shown = () =>
       [...(view.container.firstElementChild?.children ?? [])].map((node) => node.textContent ?? '');
 
@@ -192,7 +194,7 @@ describe('a trace backfilling the turns a reader is scrolling into', () => {
 
     // One flush of a turn still being written: a segment at the END.
     view.rerender(
-      <IterationTrace iterations={[...iterations, iteration(40)]} live client={client} sid="s1" />,
+      <StepTrace steps={storySteps([...iterations, iteration(40)])} live client={client} sid="s1" />,
     );
 
     const after = shown();
@@ -217,7 +219,7 @@ describe('a live trace that a session switch mounts again', () => {
     // The running turn holds its recent steps. A history page adds the earlier steps later.
     const recent = Array.from({ length: 20 }, (_, index) => iteration(index + 21));
     const history = Array.from({ length: 20 }, (_, index) => iteration(index + 1));
-    const view = render(<IterationTrace iterations={recent} live client={client} sid="s1" />);
+    const view = render(<StepTrace steps={storySteps(recent)} live client={client} sid="s1" />);
     const shown = () => view.container.firstElementChild?.children.length ?? 0;
     const entering = () =>
       [...view.container.querySelectorAll('section.animate-transcript-enter')].map(
@@ -235,14 +237,14 @@ describe('a live trace that a session switch mounts again', () => {
     expect(entering()).toEqual([]);
 
     view.rerender(
-      <IterationTrace iterations={[...history, ...recent]} live whole client={client} sid="s1" />,
+      <StepTrace steps={storySteps([...history, ...recent])} live whole client={client} sid="s1" />,
     );
     expect(shown()).toBe(40);
     expect(entering()).toEqual([]);
 
     view.rerender(
-      <IterationTrace
-        iterations={[...history, ...recent, iteration(41)]}
+      <StepTrace
+        steps={storySteps([...history, ...recent, iteration(41)])}
         live
         whole
         client={client}

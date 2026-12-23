@@ -25,8 +25,6 @@ use vis_gateway_core::{
     store::{SessionFacts, Store, StoreFuture},
 };
 
-const ORPHAN_ERROR: &str = "gateway producer exited before the turn finished";
-
 #[derive(Default)]
 struct UsageTotals {
     turns: u64,
@@ -101,11 +99,16 @@ impl TurnSlots {
 
 pub(crate) trait EventStore: Store {
     fn publisher_parked(&self, sid: String, tid: String) -> StoreFuture<'_, bool>;
+    /// Close the running turns, steps and blocks of gateways that are gone.
+    fn close_dead_turns(&self) -> StoreFuture<'_, Vec<i64>>;
 }
 
 impl EventStore for NativeStore {
     fn publisher_parked(&self, sid: String, tid: String) -> StoreFuture<'_, bool> {
         NativeStore::publisher_parked(self, sid, tid)
+    }
+    fn close_dead_turns(&self) -> StoreFuture<'_, Vec<i64>> {
+        self.recover_turns(false)
     }
 }
 
@@ -125,6 +128,8 @@ pub(crate) struct NativeEvents {
     queues: RefCell<HashMap<String, QueueSnapshot>>,
     resumed: RefCell<HashMap<String, String>>,
     running_turns: RefCell<HashMap<String, Value>>,
+    /// The step builder of each running turn, by session.
+    steps: RefCell<HashMap<String, vis_engine::step_view::Steps>>,
     metrics: RefCell<TurnMetrics>,
     idle: RefCell<HashMap<String, (Option<u64>, u64)>>,
     pub(crate) turn_slots: TurnSlots,
@@ -164,6 +169,7 @@ impl NativeEvents {
             queues: RefCell::default(),
             resumed: RefCell::default(),
             running_turns: RefCell::default(),
+            steps: RefCell::default(),
             metrics: RefCell::default(),
             idle: RefCell::default(),
             turn_slots: TurnSlots::new(
@@ -285,8 +291,13 @@ impl NativeEvents {
         self.running_turns.borrow_mut().insert(sid.to_owned(), turn);
     }
 
+    pub(crate) fn set_steps(&self, sid: &str, steps: vis_engine::step_view::Steps) {
+        self.steps.borrow_mut().insert(sid.to_owned(), steps);
+    }
+
     pub(crate) fn clear_running_turn(&self, sid: &str) {
         self.running_turns.borrow_mut().remove(sid);
+        self.steps.borrow_mut().remove(sid);
     }
 
     fn lock(&self, sid: &str) -> Rc<Mutex<()>> {
@@ -438,6 +449,55 @@ impl NativeEvents {
         Ok(())
     }
 
+    /// The terminal event of a turn whose gateway is gone. The store has the end when the
+    /// gateway saved it before it stopped. Any other turn is interrupted.
+    async fn dead_turn_end(&self, sid: &str, tid: &str) -> (Kind, Fields) {
+        let read = || self.store.session_turn(sid.to_owned(), tid.to_owned());
+        let mut row = read().await.ok().flatten();
+        if row.as_ref().is_some_and(|row| row["status"] == "streaming") {
+            if let Err(error) = self.store.close_dead_turns().await {
+                glog!(session = sid; "Cannot close turn {tid} of a stopped gateway: {error:?}");
+            }
+            row = read().await.ok().flatten();
+        }
+        let mut row = row.unwrap_or_default();
+        let kind = match row["status"].as_str() {
+            Some("completed") => Kind::TurnCompleted,
+            Some("failed") => Kind::TurnFailed,
+            Some("cancelled") => Kind::TurnCancelled,
+            _ => Kind::TurnInterrupted,
+        };
+        let mut fields = Fields::new();
+        fields.insert("turn_id".into(), json!(tid));
+        if let Some(kind) = row["request_kind"].as_str() {
+            fields.insert("request_kind".into(), json!(kind));
+        }
+        // A push alert leaves out a subagent.
+        if matches!(self.store.agent_get(sid.into()).await, Ok(Some(_))) {
+            fields.insert("subagent".into(), json!(true));
+        }
+        if kind == Kind::TurnInterrupted {
+            fields.insert("status".into(), json!("interrupted"));
+            fields.insert("error".into(), json!(crate::store::GATEWAY_STOPPED));
+        } else {
+            fields.insert("status".into(), row["status"].take());
+            fields.insert("content".into(), row["content"].take());
+            if let Some(error) = row["error"].as_str() {
+                fields.insert("error".into(), json!(error));
+            }
+        }
+        // The end names each step, so a client reads the ones that it missed.
+        match self.store.turn_steps(sid.into(), tid.into()).await {
+            Ok(Some(steps)) => {
+                let steps = steps.iter().map(vis_engine::step_view::revision_of);
+                fields.insert("steps".into(), steps.collect());
+            }
+            Ok(None) => {}
+            Err(error) => glog!(session = sid; "Cannot read the steps of turn {tid}: {error:?}"),
+        }
+        (kind, fields)
+    }
+
     /// Read the current generation under the session lock. A settled turn
     /// comes from the transcript, not the in-flight stream.
     async fn hydrate(&self, sid: &str, startup: bool) -> Result<(), JournalError> {
@@ -478,16 +538,8 @@ impl NativeEvents {
         self.seed(sid).await?;
         self.hub.set_recovered_task_ends(sid, recovered);
         if let Some(tid) = dead_turn {
-            let fields = [
-                ("turn_id".into(), json!(tid)),
-                ("status".into(), json!("interrupted")),
-                ("error".into(), json!(ORPHAN_ERROR)),
-            ]
-            .into_iter()
-            .collect();
-            let receipt = self
-                .admit(sid, Kind::TurnFailed, fields, true, true)
-                .await?;
+            let (kind, fields) = self.dead_turn_end(sid, tid).await;
+            let receipt = self.admit(sid, kind, fields, true, true).await?;
             self.tails
                 .borrow_mut()
                 .insert(sid.to_owned(), (cursor, stamp));
@@ -701,6 +753,38 @@ impl Events for NativeEvents {
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))
         .collect()
+    }
+
+    fn block_activity<'a>(&'a self, sid: &'a str, mut fields: Fields) -> ApiFuture<'a, ()> {
+        Box::pin(async move {
+            let Some(steps) = self.steps.borrow().get(sid).cloned() else {
+                return Ok(());
+            };
+            let change = fields["iteration"]
+                .as_u64()
+                .zip(
+                    fields["form_index"]
+                        .as_u64()
+                        .and_then(|i| usize::try_from(i).ok()),
+                )
+                .and_then(|(position, index)| {
+                    let activity = fields.remove("activity")?;
+                    steps.borrow_mut().activity(position, index, activity)
+                });
+            let Some(event) = change.map(|change| change.event) else {
+                return Ok(());
+            };
+            let failed =
+                || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
+            let (Some(kind), Value::Object(payload)) = (Kind::from_name(event.kind), event.payload)
+            else {
+                return Err(failed());
+            };
+            self.publish(sid, kind, payload, true, true)
+                .await
+                .map(|_| ())
+                .map_err(|_| failed())
+        })
     }
 
     fn publish_view<'a>(

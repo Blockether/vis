@@ -329,7 +329,7 @@ impl Core {
                 if stop.is_ok() && self.state().recover {
                     (self.retired)(self.generation);
                 }
-                stop.map_err(|error| error.to_string())
+                stop.map(drop).map_err(|error| error.to_string())
             },
         );
         retired.result = Some(result.clone());

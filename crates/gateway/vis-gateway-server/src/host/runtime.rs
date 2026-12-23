@@ -14,7 +14,7 @@ pub(crate) mod managed;
 mod prompt_cache;
 mod prompt_inspector;
 #[cfg(test)]
-mod proof;
+pub(super) mod proof;
 pub(super) mod provider_scope;
 mod resources;
 mod retained;
@@ -50,7 +50,7 @@ use vis_engine::{
     context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
     driver::{Cancel, Invocation, Run, Tools},
     prompt,
-    transcript::ToolResult,
+    transcript::{ToolResult, Unfinished},
 };
 use vis_gateway_core::{
     ApiError,
@@ -619,15 +619,23 @@ impl Installed {
         };
         let scope = match catalog {
             Some(catalog) => TurnScope::new(catalog),
-            None => TurnScope {
-                owner: prior
+            None => {
+                let owner = prior
                     .as_ref()
                     .map_or_else(AttachmentOwner::default, |entry| {
                         entry.worker.link.owner.clone()
-                    }),
-                missing: extends,
-                ..Default::default()
-            },
+                    });
+                TurnScope {
+                    extensions: Rc::new(super::extensions::Installed::for_session(
+                        gateway.clone(),
+                        owner.clone(),
+                        facts.session.id.clone(),
+                    )),
+                    owner,
+                    missing: extends,
+                    catalog: None,
+                }
+            }
         };
         let live = Rc::new(RefCell::new(None));
         let lazy = LazyWorker {
@@ -1169,7 +1177,16 @@ impl Tools for LazyWorker {
             }
             let settled = interrupt.settled.get();
             let result = run.await;
-            settled.then_some(result)
+            Some(if settled {
+                result
+            } else {
+                // The error is only the interrupt itself. The output tells what the block did.
+                ToolResult {
+                    stdout: result.stdout,
+                    unfinished: Some(Unfinished::Interrupted),
+                    ..ToolResult::default()
+                }
+            })
         })
     }
 }
@@ -1521,7 +1538,12 @@ impl LazyWorker {
         if let Some(interrupt) = interrupt {
             interrupt.bind(worker);
         }
-        let mut result = worker.run(call).await;
+        let extensions = self.extensions();
+        let mut result = worker
+            .run_with_activity(call, async |view| {
+                extensions.native_activity(view).await;
+            })
+            .await;
         if let Some(interrupt) = interrupt {
             interrupt.settled.set(true);
         }
@@ -1821,14 +1843,6 @@ fn bind_cause(error: &io::Error) -> String {
     error.kind().to_string()
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-#[test]
-fn lost_runtime_reports_only_the_cause() {
-    use vis_guest::native::session_peer::supervise::SessionError;
-    let error = io::Error::other(SessionError::Lost("private host details".into()));
-    assert_eq!(bind_cause(&error), "runtime connection lost");
-}
-
 #[test]
 fn bind_failure_names_the_reset_without_exposing_host_details() {
     let error = io::Error::new(io::ErrorKind::TimedOut, "private host details");
@@ -1837,6 +1851,9 @@ fn bind_failure_names_the_reset_without_exposing_host_details() {
     assert!(report.contains("did not run"));
     assert!(report.contains("checkpoint"));
     assert!(!report.contains("private host details"));
+    use vis_guest::native::session_peer::supervise::SessionError;
+    let error = io::Error::other(SessionError::Lost("private host details".into()));
+    assert_eq!(bind_cause(&error), "runtime connection lost");
 }
 
 fn failed(error: String) -> ToolResult {
@@ -2421,7 +2438,6 @@ impl LazyWorker {
             descriptor,
             self.tool_name.clone(),
             Object::from_iter([("timeout_ms".into(), 300_000.into())]),
-            |_, _| {},
         )
         .await
         .map_err(|fault| start_fault("Start worker", fault))?;
@@ -2470,7 +2486,8 @@ impl LazyWorker {
             session,
             link,
             continuity,
-            saved: false,
+            // No block ran yet, so a turn without a tool call keeps this worker for the next one.
+            saved: true,
             peer: Some(live),
         })
     }
@@ -3393,7 +3410,6 @@ mod repair_tests {
             descriptor,
             "eval".into(),
             Object::new(),
-            |_, _| {},
         )
         .await
         .unwrap();

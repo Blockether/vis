@@ -743,26 +743,6 @@ mod tests {
     }
 
     #[test]
-    fn context_detached_is_false_without_a_gateway() {
-        assert!(matches!(
-            Service::named("context-detached"),
-            Some(Service::Bus(bus::Door::ContextDetached))
-        ));
-        assert_schema(
-            "extension-host",
-            "context-detached_service",
-            &json!({"payload": null, "result": false}),
-        );
-    }
-
-    #[test]
-    fn installed_worker_accepts_media_and_speech_service_names() {
-        for name in ["ui-media", "speech"] {
-            assert!(Service::named(name).is_some(), "{name}");
-        }
-    }
-
-    #[test]
     fn staged_worker_service_coverage() {
         let audit: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),

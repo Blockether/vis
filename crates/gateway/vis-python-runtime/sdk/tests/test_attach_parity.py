@@ -94,14 +94,6 @@ def test_attachment_publication_keeps_the_shared_receipt_fields(
         assert attachment.label == supplied["label"]
 
 
-def test_attach_stores_an_image_with_alpha_as_jpeg(attachment_gateway):
-    row = _file(attachment_gateway, Picture("RGBA"), filename="shot.jpg")
-    assert row.media_type == "image/jpeg"
-    assert any(
-        body.startswith(b"\xff\xd8\xff") for _, _, _, body in attachment_gateway[-1]
-    )
-
-
 def test_attach_names_a_directory(tmp_path, attachment_gateway):
     def publish():
         with pytest.raises(IsADirectoryError) as refusal:
@@ -147,12 +139,12 @@ def test_attach_converts_only_a_mode_that_jpeg_refuses(attachment_gateway):
             super().save(target, format)
 
     for mode, name in (
+        ("RGBA", "a.jpg"),
         ("CMYK", "a.jpg"),
         ("1", "a.jpg"),
         ("L", "a.jpg"),
         ("RGB", "A.JPG"),
         ("RGBA", "a.png"),
-        ("RGB", "a.tif"),
         ("RGB", "a.tiff"),
         ("RGB", "a.xyz"),
     ):
@@ -161,10 +153,10 @@ def test_attach_converts_only_a_mode_that_jpeg_refuses(attachment_gateway):
     assert saved == [
         ("RGB", "JPEG"),
         ("RGB", "JPEG"),
+        ("RGB", "JPEG"),
         ("L", "JPEG"),
         ("RGB", "JPEG"),
         ("RGBA", "PNG"),
-        ("RGB", "TIFF"),
         ("RGB", "TIFF"),
         ("RGB", "PNG"),
     ]
@@ -250,9 +242,3 @@ def test_an_app_takes_only_a_named_function_as_its_reload_hook():
             TypeError, match="on_reload must be a function at module level"
         ):
             View.attach(ui.app("Board", key="board"), on_reload=lambda app: None)
-
-
-def test_an_app_names_the_arguments_that_it_refuses():
-    with LocalBackend() as backend, backend.bind(session_id="review"):
-        with pytest.raises(TypeError, match="filename"):
-            View.attach(ui.app("Review"), filename="review.json")

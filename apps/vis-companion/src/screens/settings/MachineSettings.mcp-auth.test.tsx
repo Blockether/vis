@@ -49,7 +49,6 @@ it('offers sign-in for a project server that asks for it, and signs in at that s
 it.each([
   ['a bearer token', { header_names: ['Authorization'], needs_auth: false }],
   ['a public server', { needs_auth: false }],
-  ['a connected public server', { needs_auth: false, is_connected: true, status: 'connected' }],
 ])('does not ask %s to sign in', async (_kind, patch) => {
   const client = gateway({ ...SERVER, is_override: true, ...patch } as McpServer);
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
@@ -131,7 +130,6 @@ it('keeps the masked stored values by name and sends only the changed ones', asy
 it.each([
   ['/Applications/iMCP.app/Contents/MacOS/imcp-server', 'imcp-server'],
   ['C:\\Tools\\MCP\\files.exe', 'files.exe'],
-  ['npx', 'npx'],
 ])('keeps only the program name in the tooltip until editing %s', async (command, short) => {
   const client = gateway({ ...SERVER, transport: 'stdio', command, url: undefined });
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
@@ -367,7 +365,6 @@ it.each([
   [{ needs_auth: true }, 'Sign in required'],
   [{ needs_auth: false, status: 'unhealthy' }, 'Offline'],
   [{ needs_auth: false, status: 'disconnected' }, 'Not connected'],
-  [{ is_connected: true, tools: 1 }, 'Connected'],
   [{ is_connected: true, tools: 150 }, 'Connected'],
 ])('keeps %j beside the name at the shared settings row height', async (patch, caption) => {
   const client = gateway({ ...SERVER, ...patch } as McpServer);

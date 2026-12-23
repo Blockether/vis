@@ -20,6 +20,7 @@ it('does not consume the next human answer watermark for a settled Council bubbl
     { turn_id: 'human', request_kind: 'user', status: 'done' },
     { turn_id: 'coordination', request_kind: 'council', status: 'done' },
     { turn_id: 'cancelled', request_kind: 'user', status: 'interrupted' },
+    { turn_id: 'end-not-read', request_kind: 'user', status: 'unknown' },
   ] as TranscriptTurn[];
   expect(visibleAnsweredTurnCount(session, turns, 'done', 'council')).toBe(1);
   expect(visibleAnsweredTurnCount(session, turns, 'done', 'user')).toBe(2);

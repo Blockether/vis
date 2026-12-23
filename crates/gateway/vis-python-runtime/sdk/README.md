@@ -13,13 +13,13 @@ the same release as the SDK. Otherwise the SDK downloads only that release's eng
 turn this off. To download the engine ahead of time, for example in a container image, run
 `python -c "from blockether.vis import machine; print(machine.install())"`.
 
-## Gateway protocol 25
+## Gateway protocol 26
 
 `Session.model()`, `keybindings.list()`, `hitl.pending()` and `View.list()` read
 included session data. Settings reads use the batched settings endpoint.
 
 For raw routes, use `get_session(..., query={"include": "model,live_views"})`,
-`get_session_turn(..., query={"include": "trace"})` or
+`get_session_turn_steps(...)` for the steps of a turn and
 `get_automations(query={"id": automation_id})` in place of the old dedicated reads.
 Live-view includes accept `summary`, `placement` and `archived` filters. Job
 follow-ups use the machine-wide job ID, even if the job was submitted in a session.

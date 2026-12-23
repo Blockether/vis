@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { attached } from '../lib/attach-test-fixture';
-import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
+import { stepRevisions } from '../dev/story-steps';
+import {
+  renderSessionScreen, sessionFixture, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep,
+} from './session-screen-harness';
 import type { SseEvent, TranscriptTurn } from '../lib/types';
 
 function deferred<T>() {
@@ -77,45 +80,41 @@ describe('the message just sent', () => {
 // handed over to its durable row. Protocol 8 makes both carriers the same canonical
 // turn, so the durable row and terminal frame carry the same final prose.
 describe('a finished turn handed to its persisted row', () => {
+  const step = turnStep('gw-1', 1, { status: 'done', thinking: 'weighing it up' });
   const bubble = {
     id: 'gw-1',
     request: 'explain the failure',
-    answer: '',
-    iterations: [{ position: 0, thinking: 'weighing it up' }],
     startedAt: Date.now(),
     status: 'running' as const,
   };
-  const settledRow = {
+  const settledRow = turnRow({
     turn_id: 'gw-1',
     request: 'explain the failure',
-    status: 'completed',
     created_at: Date.now(),
     content: [{ id: 'b1', type: 'prose', markdown: 'THE FINAL ANSWER' }],
-    iterations: [{ position: 0, thinking: 'weighing it up' }],
-  };
+    steps: [step],
+  });
 
   it('goes directly to history when the finished request has attachments', async () => {
     const events = subscriptionHub();
-    const turnForSettle = vi.fn(async () => null);
     const attachments = [{ filename: 'report.gz', media_type: 'application/gzip', base64: 'YQ==' }];
     const transcript = vi.fn(async () => [] as TranscriptTurn[]);
     renderSessionScreen({
+      attachSteps: [step],
       client: {
         cachedRunningTurn: () => ({ turn: { ...bubble, attachments }, seq: 5 }),
         cachedTranscript: () => [],
         transcript,
-        turnForSettle,
       },
       subscriptions: { subscribeSession: events.subscribeSession },
     });
     expect(await screen.findByText(bubble.request)).toBeInTheDocument();
     transcript.mockClear();
-    transcript.mockResolvedValue([{ ...settledRow, attachments } as TranscriptTurn]);
+    transcript.mockResolvedValue([{ ...settledRow, attachments }]);
     await act(async () => events.emit({
       type: 'turn.completed', turn_id: bubble.id, seq: 11, status: 'completed',
     } as unknown as SseEvent));
     await waitFor(() => expect(transcript).toHaveBeenCalled());
-    expect(turnForSettle).not.toHaveBeenCalled();
     expect(await screen.findByText('THE FINAL ANSWER')).toBeInTheDocument();
   });
 
@@ -123,6 +122,7 @@ describe('a finished turn handed to its persisted row', () => {
     const events = subscriptionHub();
     let finished = false;
     renderSessionScreen({
+      attachSteps: [step],
       client: {
         cachedRunningTurn: () => ({ turn: bubble, seq: 5 }),
         cachedTranscript: () => [],
@@ -149,6 +149,74 @@ describe('a finished turn handed to its persisted row', () => {
     expect(screen.queryByText('THE FINAL ANSWER')).toBeInTheDocument();
   });
 });
+// The end of a turn paints a provisional row from the terminal frame. The stored row then
+// takes its place. The reader must see one transcript that never blinks between the two.
+describe('the handover from the provisional row to the stored row', () => {
+  const REQUEST = 'explain the failure';
+  const WORK = 'The parser drops the last token.';
+  const ANSWER = 'THE FINAL ANSWER';
+  const painted = (text: string) => (document.body.textContent ?? '').split(text).length - 1;
+
+  it.each([
+    ['the last step closes in a frame', true],
+    ['the frame of the last close is lost', false],
+  ])('never drops or repeats the request, the work or the answer when %s', async (_name, closes) => {
+    const events = subscriptionHub();
+    const open = turnStep('gw-1', 1, { revision: 3, assistant_prose: WORK,
+      blocks: [{ status: 'running', code: 'inspect()', started_at: Date.now() }] });
+    const closed = turnStep('gw-1', 1, { revision: 4, status: 'done', assistant_prose: WORK,
+      blocks: [{ code: 'inspect()', started_at: Date.now(), duration_ms: 20 }] });
+    const content = [{ id: 'b1', type: 'prose' as const, markdown: ANSWER }];
+    const stored = turnRow({ turn_id: 'gw-1', request: REQUEST, content, steps: [closed],
+      created_at: Date.now(), input_tokens: 1200, output_tokens: 80 } as Partial<TranscriptTurn>);
+    const page = deferred<TranscriptTurn[]>();
+    const steps = deferred<object>();
+    let ended = false;
+    const transcript = vi.fn(() => ended ? page.promise : Promise.resolve([] as TranscriptTurn[]));
+    const readTurnSteps = vi.fn(() => steps.promise);
+    renderSessionScreen({
+      session: sessionFixture({ live: true, status: 'running', current_turn_id: 'gw-1', running_request: REQUEST }),
+      attachSteps: [open],
+      client: { transcript, readTurnSteps },
+      subscriptions: { subscribeSession: events.subscribeSession },
+    });
+    expect(await screen.findByText(WORK)).toBeVisible();
+    await waitFor(() => expect(screen.queryByLabelText('Loading recent turns')).toBeNull());
+
+    // Look at the transcript after every change of the document, not only at the end.
+    const frames: { request: number; work: number; answer: number }[] = [];
+    const look = () => frames.push({ request: painted(REQUEST), work: painted(WORK), answer: painted(ANSWER) });
+    const observer = new MutationObserver(look);
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+
+    ended = true;
+    await act(async () => {
+      if (closes) events.emit(stepUpdated('gw-1', closed, { seq: 10 }));
+      events.emit(turnEnded('gw-1', [closed], { seq: 11, content }));
+      await linger(50);
+    });
+    expect(screen.getByText(ANSWER)).toBeVisible();
+    expect(document.querySelector('[data-live-phase]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop response' })).toBeNull();
+    const provisional = document.querySelector('[data-turn-id="gw-1"]');
+
+    await act(async () => {
+      steps.resolve({ turn_id: 'gw-1', revisions: stored.revisions, steps: [closed] });
+      page.resolve([stored]);
+      await linger(250);
+    });
+    expect(document.querySelector('[data-turn-id="gw-1"]')).toBe(provisional);
+    look();
+    observer.disconnect();
+
+    expect(frames.length).toBeGreaterThan(1);
+    expect(frames.filter((frame) => frame.request !== 1 || frame.work !== 1)).toEqual([]);
+    // The answer comes once and stays.
+    const first = frames.findIndex((frame) => frame.answer > 0);
+    expect(new Set(frames.slice(first).map((frame) => frame.answer))).toEqual(new Set([1]));
+    expect(readTurnSteps).toHaveBeenCalledTimes(closes ? 0 : 1);
+  });
+});
 // Regression, user report: a subagent turn that its leader stopped said "Cancelled by
 // user.", although no person stopped that session. The gateway settles it with a notice.
 describe('a subagent turn that its leader stopped', () => {
@@ -158,13 +226,12 @@ describe('a subagent turn that its leader stopped', () => {
     const bubble = {
       id: 'gw-leader-stop',
       request: 'check the parser',
-      answer: 'STREAMED WORK',
-      iterations: [],
       startedAt: Date.now(),
       status: 'running' as const,
     };
 
     renderSessionScreen({
+      attachSteps: [turnStep('gw-leader-stop', 1, { assistant_prose: 'STREAMED WORK' })],
       client: {
         cachedRunningTurn: () => ({ turn: bubble, seq: 5 }),
         cachedTranscript: () => [],
@@ -174,10 +241,10 @@ describe('a subagent turn that its leader stopped', () => {
     });
 
     expect(await screen.findByText('STREAMED WORK')).toBeInTheDocument();
-    events.emit({
-      type: 'turn.cancelled',
-      turn_id: 'gw-leader-stop',
-      seq: 6,
+    const stopped = turnStep('gw-leader-stop', 1, { status: 'cancelled', revision: 2, assistant_prose: 'STREAMED WORK' });
+    events.emit(stepUpdated('gw-leader-stop', stopped, { seq: 6 }));
+    events.emit(turnEnded('gw-leader-stop', [stopped], {
+      seq: 7,
       status: 'cancelled',
       content: [
         {
@@ -187,14 +254,15 @@ describe('a subagent turn that its leader stopped', () => {
           message: 'Cancelled by the leader.',
         },
       ],
-    } as unknown as SseEvent);
+    }));
 
     expect((await screen.findAllByText('Cancelled by the leader.')).length).toBeGreaterThan(0);
     expect(screen.queryAllByText('Cancelled by user.')).toHaveLength(0);
     expect(screen.getByText('STREAMED WORK')).toBeInTheDocument();
-    // The notice is the status line, not a second answer block.
-    const row = document.querySelector('[data-live="true"]') as HTMLElement;
-    expect(row.querySelectorAll('.bg-answer')).toHaveLength(1);
+    // The notice is the status line, not an answer. The streamed work is prose of its step.
+    const row = document.querySelector('[data-turn-id="gw-leader-stop"]') as HTMLElement;
+    expect(row.querySelectorAll('.bg-answer')).toHaveLength(0);
+    expect(screen.getAllByText('STREAMED WORK')).toHaveLength(1);
   });
 });
 // Regression, Vis session 976f705e-fd80-4787-adc6-1ae8388fdaa2: cancelling
@@ -203,12 +271,10 @@ describe('a subagent turn that its leader stopped', () => {
 describe('a turn cancelled from this screen', () => {
   it('keeps one stable cancellation status while the transcript catches up', async () => {
     const events = subscriptionHub();
-    const persisted = deferred<never[]>();
+    const persisted = deferred<TranscriptTurn[]>();
     const bubble = {
       id: 'gw-cancel',
       request: 'stop this turn',
-      answer: '',
-      iterations: [],
       startedAt: Date.now(),
       status: 'running' as const,
     };
@@ -225,7 +291,6 @@ describe('a turn cancelled from this screen', () => {
     });
 
     expect(await screen.findByText('stop this turn')).toBeInTheDocument();
-    const liveRow = document.querySelector('[data-live="true"]') as HTMLElement;
     expect(document.querySelector('[data-live-phase]')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
     events.emit({
@@ -237,39 +302,46 @@ describe('a turn cancelled from this screen', () => {
 
     expect(await screen.findAllByText('Cancelled by user.')).toHaveLength(2);
     expect(screen.queryByText('Loading latest changes')).toBeNull();
-    const cancelledRow = document.querySelector('[data-live="true"]') as HTMLElement;
+    const row = () => document.querySelector('[data-turn-id="gw-cancel"]') as HTMLElement;
+    const cancelledRow = row();
     expect(cancelledRow).toBeInTheDocument();
-    expect(cancelledRow).toBe(liveRow);
     expect(document.querySelector('[data-live-phase]')).toBeNull();
     // Cancelling before output arrives must not create an empty answer bubble.
     expect(cancelledRow.querySelector('.bg-answer')).toBeNull();
+    const shown = cancelledRow.textContent;
+
+    // The stored row takes the place of the provisional one in the same element.
+    await act(async () => persisted.resolve([
+      turnRow({ turn_id: 'gw-cancel', request: 'stop this turn', status: 'cancelled', created_at: bubble.startedAt }),
+    ]));
+    expect(row()).toBe(cancelledRow);
+    expect(row().textContent).toBe(shown);
   });
   // Regression: an empty stored row replaced the streamed work after cancellation.
-  // BLO-170: a row with empty iteration records also replaced that work.
+  // BLO-170: a row that only names its steps also replaced that work.
   it.each([
-    ['gw-partial-cancel', 'cancelled', []],
-    ['gw-hollow-cancel', 'interrupted', [{ position: 0, thinking: '', assistant_prose: '', forms: [] }]],
-  ])('keeps partial agent work when %s settles as %s', async (turnId, status, iterations) => {
+    ['gw-partial-cancel', 'cancelled', false],
+    ['gw-named-cancel', 'interrupted', true],
+  ])('keeps partial agent work when %s settles as %s', async (turnId, status, named) => {
     const events = subscriptionHub();
     let finished = false;
+    const step = turnStep(turnId, 1, { status: 'cancelled', revision: 2, thinking: 'PARTIAL AGENT WORK' });
     const partial = {
       id: turnId,
       request: 'inspect the failure',
-      answer: '',
-      iterations: [{ position: 0, thinking: 'PARTIAL AGENT WORK' }],
       startedAt: Date.now(),
       status: 'running' as const,
     };
-    const cancelled = {
+    const cancelled = turnRow({
       turn_id: turnId,
       request: 'inspect the failure',
       status,
       created_at: Date.now(),
-      content: [],
-      iterations,
-    };
+      revisions: named ? stepRevisions([step]) : [],
+    });
 
     renderSessionScreen({
+      attachSteps: [turnStep(turnId, 1, { thinking: 'PARTIAL AGENT WORK' })],
       client: {
         cachedRunningTurn: () => ({ turn: partial, seq: 5 }),
         cachedTranscript: () => [],
@@ -280,12 +352,8 @@ describe('a turn cancelled from this screen', () => {
 
     expect(await shownWork()).toBeInTheDocument();
     finished = true;
-    events.emit({
-      type: 'turn.cancelled',
-      turn_id: turnId,
-      seq: 6,
-      status: 'cancelled',
-    } as unknown as SseEvent);
+    events.emit(stepUpdated(turnId, step, { seq: 6 }));
+    events.emit(turnEnded(turnId, [step], { seq: 7, status: 'cancelled' }));
 
     await waitFor(() => expect(document.querySelector('[data-live="true"]')).toBeNull());
     expect(await shownWork()).toBeInTheDocument();
@@ -301,22 +369,19 @@ describe('a turn cancelled from this screen', () => {
     const partial = {
       id: 'gw-raced-cancel',
       request: 'inspect the race',
-      answer: '',
-      iterations: [{ position: 0, thinking: 'PARTIAL AGENT WORK' }],
       startedAt: Date.now(),
       status: 'running' as const,
     };
-    const cancelled = {
+    const cancelled = turnRow({
       turn_id: 'gw-raced-cancel',
       request: 'inspect the race',
       status: 'interrupted',
       prior_outcome: 'cancelled',
       created_at: Date.now(),
-      content: [],
-      iterations: [],
-    };
+    });
 
     renderSessionScreen({
+      attachSteps: [turnStep('gw-raced-cancel', 1, { thinking: 'PARTIAL AGENT WORK' })],
       client: {
         cachedRunningTurn: () => ({ turn: partial, seq: 5 }),
         cachedTranscript: () => [],
@@ -343,31 +408,28 @@ describe('a turn cancelled from this screen', () => {
     expect(screen.getAllByText('inspect the race')).toHaveLength(1);
   });
   // Regression, same report: a message queued after the stop starts in the frame batch
-  // that ends the stopped turn. The stopped copy waits for its row as `settlingTurn`,
-  // and the hollow row that ended that wait took the streamed work with it.
+  // that ends the stopped turn. The provisional row waits for its stored row, and the hollow
+  // row that ended that wait took the streamed work with it.
   it('keeps the work when a queued turn takes the bubble of the stopped one', async () => {
     const events = subscriptionHub();
     const partial = {
       id: 'gw-stopped',
       request: 'inspect the queue',
-      answer: '',
-      iterations: [{ position: 0, thinking: 'PARTIAL AGENT WORK' }],
       startedAt: Date.now(),
       status: 'running' as const,
     };
-    const stopped = {
+    const stopped = turnRow({
       turn_id: 'gw-stopped',
       request: 'inspect the queue',
       status: 'interrupted',
       prior_outcome: 'cancelled',
       created_at: Date.now(),
-      content: [],
-      iterations: [],
-    };
-    let rows: typeof stopped[] = [];
-    let cached: typeof stopped[] = [];
+    });
+    let rows: TranscriptTurn[] = [];
+    let cached: TranscriptTurn[] = [];
 
     renderSessionScreen({
+      attachSteps: [turnStep('gw-stopped', 1, { thinking: 'PARTIAL AGENT WORK' })],
       client: {
         cachedRunningTurn: () => ({ turn: partial, seq: 5 }),
         cachedTranscript: () => cached,
@@ -394,14 +456,14 @@ describe('a turn cancelled from this screen', () => {
 it('settles an idle attach from the stored turn while the transcript page waits', async () => {
   const events = subscriptionHub();
   const bubble = {
-    id: 'gw-9', request: 'explain the failure', answer: '',
-    iterations: [{ position: 0, thinking: 'weighing it up' }],
+    id: 'gw-9', request: 'explain the failure',
     startedAt: Date.now(), status: 'running' as const,
   };
   const turnStatus = vi.fn(async () => ({ status: 'completed',
     content: [{ id: 'b9', type: 'prose', markdown: 'THE FINAL ANSWER' }] }));
   renderSessionScreen({
     session: sessionFixture({ live: true, current_turn_id: bubble.id }),
+    attachSteps: [turnStep('gw-9', 1, { thinking: 'weighing it up' })],
     client: { cachedRunningTurn: () => ({ turn: bubble }), turnStatus,
       transcript: () => new Promise<never>(() => {}) },
     subscriptions: events,
@@ -471,8 +533,6 @@ describe("the wait for a finished turn's persisted row", () => {
     const bubble = {
       id: 'gw-slow',
       request: 'explain the failure',
-      answer: '',
-      iterations: [],
       // Two hours and change of real work, exactly as the report had it.
       startedAt: Date.now() - 137 * 60_000,
       status: 'running' as const,
@@ -597,12 +657,11 @@ describe("the wait for a finished turn's persisted row", () => {
       await act(async () => {
         metadata.resolve(row('OLD METADATA'));
         persisted.resolve([
-          {
+          turnRow({
             turn_id: 'old-turn',
-            status: 'completed',
             request: 'OLD REQUEST',
             content: [{ id: 'old-answer', type: 'prose', markdown: 'OLD ANSWER' }],
-          },
+          }),
         ]);
         await vi.advanceTimersByTimeAsync(2_000);
       });

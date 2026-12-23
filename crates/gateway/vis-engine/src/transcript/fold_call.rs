@@ -5,7 +5,7 @@ impl Form {
     pub(super) fn fold_only(&self) -> bool {
         let result = &self.result;
         result.fold_count > 0
-            && result.error.is_none()
+            && !result.is_error()
             && !result.fatal
             && !result.is_timeout
             && result.attachments.is_empty()

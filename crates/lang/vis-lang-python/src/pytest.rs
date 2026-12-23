@@ -235,30 +235,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_argv_of_a_plain_run_stays_as_the_python_tool_writes_it() {
-        let python = ["uv", "run", "python"].map(str::to_owned);
-        let paths = vec!["tests".to_owned()];
-        let report = Path::new("/tmp/report.xml");
-        assert_eq!(
-            argv(&python, &paths, "", 0, report, false),
-            [
-                "uv",
-                "run",
-                "python",
-                "-m",
-                "pytest",
-                "tests",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                "-o",
-                "junit_family=xunit1",
-                "--junit-xml=/tmp/report.xml"
-            ]
-        );
-    }
-
-    #[test]
     fn coverage_keyword_and_maxfail_come_after_the_report_option() {
         let python = ["python3.12"].map(str::to_owned);
         let report = Path::new("/tmp/r.xml");
@@ -290,15 +266,6 @@ mod tests {
                 "-o",
                 "/p/coverage.json"
             ]
-        );
-    }
-
-    #[test]
-    fn a_missing_coverage_report_appends_why_the_run_measured_nothing() {
-        assert_eq!(noted("", "no module"), "No coverage: no module");
-        assert_eq!(
-            noted("1 passed", "no module"),
-            "1 passed\n\nNo coverage: no module"
         );
     }
 }

@@ -2,10 +2,11 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { IterationAttachment, TranscriptIteration } from '../lib/types';
+import type { IterationAttachment, TranscriptStep } from '../lib/types';
+import { storyStep } from '../dev/story-steps';
 
 // Regression, user report ("scrolling a big live session hangs on iOS"): one
-// streaming delta rebuilds the turn's `iterations` array to grow its tail, so
+// streaming delta rebuilds the turn's `steps` array to grow its tail, so
 // `buildSegments` returned a fresh object for every segment and the memo
 // boundary — which compared identity — re-rendered the WHOLE trace on every
 // flush, ~7 times a second. Measured on a 60-iteration turn: 63 segment renders
@@ -42,7 +43,7 @@ vi.mock('../lib/markdown-render', async (importOriginal) => {
   };
 });
 
-const { IterationTrace, Markdown } = await import('./ChatContent');
+const { StepTrace, Markdown } = await import('./ChatContent');
 
 function attachment(position: number): IterationAttachment {
   return {
@@ -54,22 +55,22 @@ function attachment(position: number): IterationAttachment {
   } as unknown as IterationAttachment;
 }
 
-function iteration(position: number, thinking: string): TranscriptIteration {
-  return {
+function iteration(position: number, thinking: string): TranscriptStep {
+  return storyStep({
     position,
     id: `i${position}`,
     thinking,
     assistant_prose: `step ${position}`,
-    forms: [],
+    blocks: [],
     attachments: [attachment(position)],
-  } as unknown as TranscriptIteration;
+  });
 }
 
 /** The settled iterations keep their identity across a flush, as the reducer leaves them. */
 const settled = [iteration(0, 'first'), iteration(1, 'second')];
 
-/** What `updateRunningIteration` hands the screen for one `content.block.delta`. */
-function streamed(tick: number): TranscriptIteration[] {
+/** What the transcript store hands the screen for one `step.text`. */
+function streamed(tick: number): TranscriptStep[] {
   return [...settled, iteration(2, `thinking${'.'.repeat(tick)}`)];
 }
 
@@ -82,24 +83,24 @@ const client = {
 describe('a trace while its turn streams', () => {
   it('re-renders only the iteration being streamed', () => {
     const view = render(
-      <IterationTrace iterations={streamed(1)} live whole client={client} sid="s1" />,
+      <StepTrace steps={streamed(1)} live whole client={client} sid="s1" />,
     );
     railPages.mockClear();
 
-    view.rerender(<IterationTrace iterations={streamed(2)} live whole client={client} sid="s1" />);
+    view.rerender(<StepTrace steps={streamed(2)} live whole client={client} sid="s1" />);
 
     expect(railPages).toHaveBeenCalledTimes(1);
   });
 
   it('re-renders a settled segment when its own iteration changes', () => {
     const view = render(
-      <IterationTrace iterations={streamed(1)} live whole client={client} sid="s1" />,
+      <StepTrace steps={streamed(1)} live whole client={client} sid="s1" />,
     );
     railPages.mockClear();
 
     view.rerender(
-      <IterationTrace
-        iterations={[iteration(0, 'first'), settled[1], iteration(2, 'x')]}
+      <StepTrace
+        steps={[iteration(0, 'first'), settled[1], iteration(2, 'x')]}
         live
         whole
         client={client}

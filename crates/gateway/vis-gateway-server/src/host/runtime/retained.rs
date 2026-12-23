@@ -441,7 +441,6 @@ mod tests {
                     },
                     "eval".into(),
                     Object::new(),
-                    |_, _| {},
                 )
                 .await
                 .unwrap();

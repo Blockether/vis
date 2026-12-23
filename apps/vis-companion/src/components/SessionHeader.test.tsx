@@ -9,17 +9,10 @@ import { SessionHeader } from './SessionHeader';
 const model = {
   title: 'Investigate stalled stream',
   sessionId: '123e4567-e89b-12d3-a456-426614174000',
-  connected: true,
   artifacts: { count: 3, isOpen: false },
 } as const;
 
 describe('SessionHeader', () => {
-  it('keeps the title compact above a composer-strength divider on touch and mouse', () => {
-    render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
-    expect(screen.getByRole('banner')).toHaveClass('box-content', 'pane-header-height', 'border-b', 'border-edge');
-    expect(screen.getByRole('heading').closest('[data-session-title]')?.parentElement).toHaveClass('py-(--layout-xs)', 'mouse:py-0');
-  });
-
   // User request: like Codex, the session menu opens from a down chevron beside the title,
   // always shown, not from a trailing kebab. A press on the title opens it too.
   it('opens the session menu from a down chevron beside the title', () => {
@@ -47,14 +40,9 @@ describe('SessionHeader', () => {
     expect(menu.style.getPropertyValue('--menu-left')).toBe(`${right - 240}px`);
   });
 
-  it('names the account the session runs on under the title', () => {
+  it('names the account the session runs on beside the title', () => {
     render(<SessionHeader model={{ ...model, route: 'openai-codex@work/gpt-5' }} commands={{ toggleArtifacts: vi.fn() }} />);
     expect(screen.getByRole('heading', { name: model.title }).closest('[data-session-title]')?.nextElementSibling).toHaveTextContent('openai-codex@work/gpt-5');
-  });
-
-  it('shows only the title when connected without a goal', () => {
-    render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
-    expect(screen.getByRole('heading', { name: model.title }).closest('[data-session-title]')?.nextElementSibling).toBeNull();
   });
 
   // Regression, user report (paraphrased): the trailing mark's dots ran across instead

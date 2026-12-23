@@ -17,7 +17,6 @@ pub enum Category {
     ResourceMismatch,
     ToolSchemaUnsupported,
     ContextLengthExceeded,
-    OutputBudgetExhausted,
     ContentFiltered,
     StreamInterrupted,
     InvalidRequest,
@@ -31,7 +30,6 @@ pub enum FailureKind {
     MetadataUnavailable,
     ContextOverflow,
     ReauthenticationRequired,
-    OutputBudgetExhausted,
     Refusal,
     ContentFilter,
     Truncated,
@@ -197,18 +195,46 @@ const SCHEMA: &[&str] = &[
     "unexpected keyword argument",
     "is not permitted",
 ];
+/// Words for an input that is too long, from the overflow list of Pi. A bare "max_tokens" is
+/// not one: it names the output limit.
 const CONTEXT: &[&str] = &[
-    "context length",
-    "context_length_exceeded",
-    "maximum context",
-    "too many tokens",
     "prompt is too long",
+    "prompt too long",
+    "prompt exceeds max length",
+    "request_too_large",
     "input is too long",
+    "exceeds the context window",
+    "context window exceeded",
+    "context window exceeds limit",
+    // Anthropic: "input length and `max_tokens` exceed context limit".
+    "exceed context limit",
     "reduce the length of the messages",
-    "exceeds the maximum",
-    "max_tokens",
-    "maximum number of tokens",
+    "maximum allowed input length of",
+    "longer than the model's context length",
+    "longer than the model context length",
+    "exceeds the available context size",
+    "greater than the context length",
+    "exceeded model token limit",
+    "but the configured context size is",
+    "model_context_window_exceeded",
+    "range of input length should be",
+    "context length exceeded",
+    "context_length_exceeded",
+    "too many tokens",
+    "token limit exceeded",
 ];
+/// The same, but only with a number after the words.
+const CONTEXT_LIMIT: &[&str] = &[
+    "maximum context length is ",
+    "maximum context length of ",
+    "maximum context length (",
+    "maximum prompt length is ",
+    "exceeds the limit of ",
+    "too large for model with ",
+    "decoded body exceeds ",
+];
+/// A rate limit can also count tokens.
+const NOT_CONTEXT: &[&str] = &["rate limit", "rate_limit", "too many requests", "throttl"];
 const MODEL: &[&str] = &[
     "model_not_supported",
     "model not supported",
@@ -285,6 +311,24 @@ const VARYING_SEPARATOR: &[(&str, &str)] = &[
     ("upstream", "connect"),
     ("resource", "exhausted"),
 ];
+
+/// The provider says that the input does not fit its context window.
+fn is_overflow(status: Option<u16>, text: &str) -> bool {
+    let limit = |words: &&str| {
+        text.match_indices(*words).any(|(at, _)| {
+            text.get(at + words.len()..)
+                .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_digit()))
+        })
+    };
+    status == Some(413)
+        || status != Some(429)
+            && !any(text, NOT_CONTEXT)
+            && (any(text, CONTEXT)
+                || CONTEXT_LIMIT.iter().any(limit)
+                || text
+                    .split_once("input token count")
+                    .is_some_and(|(_, tail)| tail.contains("exceeds the maximum")))
+}
 
 fn any(text: &str, patterns: &[&str]) -> bool {
     patterns.iter().any(|pattern| text.contains(pattern))
@@ -451,8 +495,6 @@ fn category(
         (Auth, false, no)
     } else if e.kind == Some(FailureKind::SchemaEnforcementFailed) {
         (InvalidRequest, false, yes)
-    } else if e.kind == Some(FailureKind::OutputBudgetExhausted) {
-        (OutputBudgetExhausted, false, yes)
     } else if let Some(filter) = filter {
         (
             ContentFiltered,
@@ -463,9 +505,7 @@ fn category(
         (ResourceMismatch, false, yes)
     } else if any(text, SCHEMA) && text.contains("tool") {
         (ToolSchemaUnsupported, false, yes)
-    } else if e.kind == Some(FailureKind::ContextOverflow)
-        || definitive(status) && any(text, CONTEXT)
-    {
+    } else if e.kind == Some(FailureKind::ContextOverflow) || is_overflow(status, text) {
         (ContextLengthExceeded, false, yes)
     } else if (any(text, MODEL) && !text.contains("no deployments available"))
         || (status == Some(404)
@@ -538,7 +578,8 @@ pub fn classify(e: &Evidence<'_>, now_ms: i64) -> Classification {
         .map(str::to_owned);
     Classification {
         category,
-        retryable: retryable && !e.reached_output,
+        // A filter that stopped a visible answer stops it again.
+        retryable: retryable && !(e.reached_output && category == Category::ContentFiltered),
         reached_model,
         status,
         request_id,
@@ -578,14 +619,18 @@ pub fn request_repair(e: &Evidence<'_>) -> Option<Repair> {
     }
 }
 
-/// Retry-After with delta seconds or an IMF-fixdate and the caller's wall clock.
+/// A number in a unit of `ms` milliseconds.
+fn positive(raw: &str, ms: f64) -> Option<u64> {
+    let delay = raw.trim().parse::<f64>().ok()? * ms;
+    (0.0..u64::MAX as f64)
+        .contains(&delay)
+        .then_some(delay as u64)
+}
+
+/// Retry-After with seconds, also fractions, or an IMF-fixdate and the caller's wall clock.
 pub fn parse_retry_after(raw: &str, now_ms: i64) -> Option<u64> {
-    let raw = raw.trim();
-    if let Ok(seconds) = raw.parse::<u64>() {
-        seconds.checked_mul(1000)
-    } else {
-        Some(remaining(http_date_ms(raw)?, now_ms).unwrap_or(0))
-    }
+    positive(raw, 1000.0)
+        .or_else(|| Some(remaining(http_date_ms(raw.trim())?, now_ms).unwrap_or(0)))
 }
 
 fn remaining(deadline_ms: i64, now_ms: i64) -> Option<u64> {
@@ -716,12 +761,11 @@ pub(crate) fn epoch_or_iso_ms(raw: &str) -> Option<i64> {
 }
 
 fn cooldown(e: &Evidence<'_>, json: &Value, now_ms: i64) -> Option<u64> {
-    // The pinned retry policy uses delta seconds, not HTTP-dates.
-    if let Some(delay) = header(e, "retry-after")
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .and_then(|seconds| seconds.checked_mul(1000))
-    {
-        return Some(delay);
+    let delay = header(e, "retry-after-ms")
+        .and_then(|raw| positive(raw, 1.0))
+        .or_else(|| parse_retry_after(header(e, "retry-after")?, now_ms));
+    if delay.is_some() {
+        return delay;
     }
     let details = json["error"]["details"].as_array();
     if let Some(details) = details {

@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage, AttachmentRail } from './ChatContent';
 import { earlierStepsPendingInView } from './chat-content';
 import { GatewayClient } from '../lib/gateway';
-import type { TranscriptIteration, TranscriptTurn } from '../lib/types';
+import type { TranscriptStep, TranscriptTurn } from '../lib/types';
+import { stepRevisions, storySteps } from '../dev/story-steps';
 
 /** The test decides when the trace nears the reader. Only marks above loading content hear it. */
 function stubNearness() {
@@ -29,19 +30,24 @@ function stubNearness() {
   });
 }
 
-/** A client that reads a turn trace, and holds `cached` from an earlier visit. */
-function traceClient(turnTrace: unknown, cached: TranscriptIteration[] | null = null) {
-  return { turnTrace, cachedTurnTrace: () => cached } as unknown as GatewayClient;
+/** A client that reads the steps of a turn, and holds `cached` from an earlier visit. */
+function traceClient(turnSteps: unknown, cached: TranscriptStep[] | null = null) {
+  return { turnSteps, heldTurnSteps: () => cached } as unknown as GatewayClient;
 }
 
 // Large session switches must not download hidden steps before painting an answer.
 describe('a windowed turn trace', () => {
-  const newest = { id: 'i100', position: 100, assistant_prose: 'Latest progress' };
-  const earliest = { id: 'i1', position: 1, assistant_prose: 'Earlier progress' };
+  const [earliest, newest] = storySteps([
+    { id: 'i1', position: 1, assistant_prose: 'Earlier progress' },
+    { id: 'i100', position: 100, assistant_prose: 'Latest progress' },
+  ]);
+  const revisions = stepRevisions([earliest, newest]);
   const turn: TranscriptTurn = {
-    turn_id: 't1', status: 'done', iterations: [newest], iterations_offset: 99,
+    turn_id: 't1', status: 'done', steps: [newest], revisions,
     content: [{ id: 'answer', type: 'prose', markdown: 'The answer is ready.' }],
   };
+  const stepsAnswer = (steps: TranscriptStep[]) =>
+    Response.json({ turn_id: 't1', revisions: stepRevisions(steps), steps });
 
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -52,8 +58,8 @@ describe('a windowed turn trace', () => {
   // counted 26 hidden steps opened as two notes and two digests.
   it('paints the answer without reading history, then reads earlier steps as the trace nears', async () => {
     const near = stubNearness();
-    let resolve!: (rows: typeof newest[]) => void;
-    const turnTrace = vi.fn(() => new Promise<typeof newest[]>((done) => { resolve = done; }));
+    let resolve!: (rows: TranscriptStep[]) => void;
+    const turnTrace = vi.fn(() => new Promise<TranscriptStep[]>((done) => { resolve = done; }));
     const client = traceClient(turnTrace);
     const view = render(<AssistantMessage turn={turn} client={client} sid="s1" />);
     expect(screen.getByText('The answer is ready.')).toBeVisible();
@@ -63,9 +69,9 @@ describe('a windowed turn trace', () => {
     expect(turnTrace).not.toHaveBeenCalled();
     near(true);
     near(true);
-    expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't1', expect.any(AbortSignal), turn);
-    const updated = { ...newest, assistant_prose: 'Newer streamed progress' };
-    view.rerender(<AssistantMessage turn={{ ...turn, iterations: [updated] }} client={client} sid="s1" />);
+    expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't1', expect.any(AbortSignal));
+    const updated = { ...newest, revision: 2, assistant_prose: 'Newer streamed progress' };
+    view.rerender(<AssistantMessage turn={{ ...turn, steps: [updated], revisions: stepRevisions([earliest, updated]) }} client={client} sid="s1" />);
     await act(async () => resolve([earliest, newest]));
     expect(await screen.findByText('Earlier progress')).toBeVisible();
     expect(screen.getByText('Newer streamed progress')).toBeVisible();
@@ -73,39 +79,38 @@ describe('a windowed turn trace', () => {
     expect(view.container.querySelector('[data-anchor="skip"]')).toBeNull();
   });
 
-  it('keeps visible steps and offers a retry when the gateway cannot read the trace', async () => {
+  it('keeps visible steps and offers a retry when the gateway cannot read the steps', async () => {
     const near = stubNearness();
-    const fetchTrace = vi.fn()
-      .mockImplementationOnce(async () => Response.json({ trace: { iterations: null } }))
-      .mockImplementationOnce(async () => Response.json({ trace: { iterations: [earliest, newest] } }));
-    vi.stubGlobal('fetch', fetchTrace);
+    const fetchSteps = vi.fn()
+      .mockImplementationOnce(async () => Response.json({ error: { message: 'No steps' } }, { status: 400 }))
+      .mockImplementationOnce(async () => stepsAnswer([earliest, newest]));
+    vi.stubGlobal('fetch', fetchSteps);
     const client = new GatewayClient({ url: 'http://trace-failure.example.com' });
-    render(<AssistantMessage turn={{ ...turn, trace_revision: 'a' }} client={client} sid="s1" />);
+    render(<AssistantMessage turn={turn} client={client} sid="s1" />);
     near(true);
     const retry = await screen.findByRole('button', { name: 'Try loading earlier steps again' });
     expect(screen.getByText('Latest progress')).toBeVisible();
     fireEvent.click(retry);
     expect(await screen.findByText('Earlier progress')).toBeVisible();
-    expect(fetchTrace).toHaveBeenCalledTimes(2);
+    expect(fetchSteps).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the fetched replacement on a transcript refresh of that revision', async () => {
+  it('keeps the fetched steps when a refresh brings a newer revision of a held step', async () => {
     const near = stubNearness();
-    const replacement = { ...newest, id: 'ir2', assistant_prose: 'Replacement suffix' };
-    const full = [earliest, replacement];
-    const fetchTrace = vi.fn(async () => Response.json({ trace: { iterations: full, trace_revision: 'b' } }));
-    vi.stubGlobal('fetch', fetchTrace);
+    const fetchSteps = vi.fn(async () => stepsAnswer([earliest, newest]));
+    vi.stubGlobal('fetch', fetchSteps);
     const client = new GatewayClient({ url: 'http://trace-refresh.example.com' });
-    const previous = { ...turn, trace_revision: 'a', iterations_offset: 1, iterations_total: 2 };
-    const view = render(<AssistantMessage turn={previous} client={client} sid="s1" />);
+    const view = render(<AssistantMessage turn={turn} client={client} sid="s1" />);
     near(true);
     expect(await screen.findByText('Earlier progress')).toBeVisible();
-    view.rerender(<AssistantMessage turn={{ ...previous, trace_revision: 'b', iterations: [replacement] }}
+    const replacement = { ...newest, revision: 2, assistant_prose: 'Replacement suffix' };
+    view.rerender(<AssistantMessage
+      turn={{ ...turn, steps: [replacement], revisions: stepRevisions([earliest, replacement]) }}
       client={client} sid="s1" />);
     expect(screen.getByText('Earlier progress')).toBeVisible();
     expect(screen.getByText('Replacement suffix')).toBeVisible();
     near(true);
-    expect(fetchTrace).toHaveBeenCalledOnce();
+    expect(fetchSteps).toHaveBeenCalledOnce();
   });
 
   // User report: on return to a session, the newest turn painted from its eighth-last
@@ -151,7 +156,7 @@ describe('a windowed turn trace', () => {
   it('keeps history reachable when the latest tool step alone exceeds the byte budget', async () => {
     const near = stubNearness();
     const turnTrace = vi.fn().mockResolvedValue([newest]);
-    render(<AssistantMessage turn={{ ...turn, iterations: [], iterations_offset: 100 }}
+    render(<AssistantMessage turn={{ ...turn, steps: [] }}
       client={traceClient(turnTrace)} sid="s1" />);
     expect(screen.getByText('The answer is ready.')).toBeVisible();
     expect(turnTrace).not.toHaveBeenCalled();
@@ -170,6 +175,17 @@ describe('a windowed turn trace', () => {
     expect(signal.aborted).toBe(true);
   });
 
+  it('keeps the painted steps mounted when the whole turn arrives', () => {
+    stubNearness();
+    const client = traceClient(vi.fn());
+    const view = render(<AssistantMessage turn={turn} client={client} sid="s1" />);
+    const painted = screen.getByText('Latest progress');
+    view.rerender(<AssistantMessage turn={{ ...turn, steps: [earliest, newest] }} client={client} sid="s1" />);
+    expect(screen.getByText('Earlier progress')).toBeVisible();
+    expect(screen.getByText('Latest progress')).toBe(painted);
+    expect(view.container.querySelector('[data-earlier-steps]')).toBeNull();
+  });
+
   // Regression, user report: opening a session grew a long turn in view a moment later.
   it('paints the steps that an earlier visit read without reading them again', () => {
     const near = stubNearness();
@@ -186,8 +202,8 @@ describe('a windowed turn trace', () => {
 
   it('reports a turn in view until its earlier steps land', async () => {
     const near = stubNearness();
-    let resolve!: (rows: typeof newest[]) => void;
-    const turnTrace = vi.fn(() => new Promise<typeof newest[]>((done) => { resolve = done; }));
+    let resolve!: (rows: TranscriptStep[]) => void;
+    const turnTrace = vi.fn(() => new Promise<TranscriptStep[]>((done) => { resolve = done; }));
     render(
       <div data-testid="reader">
         <AssistantMessage turn={turn} client={traceClient(turnTrace)} sid="s1" />
@@ -214,8 +230,8 @@ describe('a windowed turn trace', () => {
   // by some pixels. Earlier steps landed mid-flick, where no correction can hold the line.
   it('lands earlier steps only when the transcript stops moving', async () => {
     const near = stubNearness();
-    let resolve!: (rows: typeof newest[]) => void;
-    const turnTrace = vi.fn(() => new Promise<typeof newest[]>((done) => { resolve = done; }));
+    let resolve!: (rows: TranscriptStep[]) => void;
+    const turnTrace = vi.fn(() => new Promise<TranscriptStep[]>((done) => { resolve = done; }));
     render(<AssistantMessage turn={turn} client={traceClient(turnTrace)} sid="s1" />);
     near(true);
     // A flick starts with the reader's gesture; momentum then scrolls in each frame.

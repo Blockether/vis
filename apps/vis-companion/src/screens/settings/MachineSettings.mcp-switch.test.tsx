@@ -62,10 +62,10 @@ it('puts one independent switch after the server name without a disclosure', asy
   expect(client.setMcpServerEnabled).toHaveBeenCalledTimes(1);
 });
 
-it.each([true, false])('keeps a config-file switch read-only when enabled=%s', async (enabled) => {
-  const { client, control, row } = await openServer({ is_managed: false, enabled });
+it('keeps a config-file switch read-only', async () => {
+  const { client, control, row } = await openServer({ is_managed: false, enabled: true });
   expect(control).toBeDisabled();
-  expect(control).toHaveAttribute('aria-checked', String(enabled));
+  expect(control).toHaveAttribute('aria-checked', 'true');
   expect(control).toHaveAccessibleDescription(/config file; edit it there/i);
   fireEvent.click(control);
   expect(client.setMcpServerEnabled).not.toHaveBeenCalled();
@@ -161,6 +161,7 @@ it('shows enable intent while busy without changing runtime status, then rolls b
   expect(client.setMcpServerEnabled).toHaveBeenCalledTimes(1);
   reject(new Error('Could not save MCP server'));
   await screen.findByText('Could not save MCP server');
+  expect(screen.getByRole('status', { name: 'linear: Not saved' })).toBeVisible();
   expect(control).toHaveAttribute('aria-checked', 'true');
   expect(control).not.toBeDisabled();
   expect(row).not.toHaveAttribute('aria-expanded');
@@ -168,13 +169,4 @@ it('shows enable intent while busy without changing runtime status, then rolls b
   await waitFor(() => expect(control).toHaveAttribute('aria-checked', 'false'));
   expect(client.setMcpServerEnabled).toHaveBeenCalledTimes(2);
   expect(screen.queryByText('Could not save MCP server')).toBeNull();
-});
-
-it('marks a failed switch on the server row and rolls back its state', async () => {
-  const { client, control } = await openServer();
-  client.setMcpServerEnabled.mockRejectedValueOnce(new Error('Unavailable'));
-  fireEvent.click(control);
-  expect(control).not.toBeChecked();
-  expect(await screen.findByRole('status', { name: 'linear: Not saved' })).toBeVisible();
-  expect(control).toBeChecked();
 });

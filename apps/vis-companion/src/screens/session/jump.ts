@@ -36,8 +36,7 @@ export function useTranscriptJump({
     syncJump, correctedTopRef, seenTopRef, seenBottomRef, pinToEnd, jumpToEndRef, releasePin,
   },
   scrollAnchors: { captureScrollAnchor },
-  transcriptHistory: { proveHistory, recoverTraces },
-  openingPrefix: { openingPrefix },
+  transcriptHistory: { proveHistory },
   sessionEvents: { transcriptProofSignal },
   openingWindow: { openingReady },
   visibleTurns: { runningTurnId, paintableTurns, windowedTurns, pinnedIndex },
@@ -45,7 +44,7 @@ export function useTranscriptJump({
 }: Pick<SessionParts,
   'route' | 'conversation' | 'sessionNotices' | 'turnState' | 'transcriptWindow' | 'historyOffset' |
   'historyRequest' | 'followState' | 'readingPlace' | 'sessionVisit' | 'transcriptFollow' |
-  'scrollAnchors' | 'transcriptHistory' | 'openingPrefix' | 'sessionEvents' | 'openingWindow' |
+  'scrollAnchors' | 'transcriptHistory' | 'sessionEvents' | 'openingWindow' |
   'visibleTurns' | 'earlierTurns'
 >) {
   // THE OUTLINE'S JUMP (Blockether/vis#316). The turn can be anywhere in the session:
@@ -128,7 +127,6 @@ export function useTranscriptJump({
       anchorPrepend();
       proveHistory(older);
       setTurns(older);
-      if (signal) void recoverTraces(older, signal);
       setEarlierRemaining(client.transcriptWindow(sid).offset);
       return older.some((turn) => turn.turn_id === id);
     })()
@@ -207,7 +205,6 @@ export function useTranscriptJump({
     const index = jumpIndex;
     // The transcript can arrive before the live row and its stored steps.
     if (restoring?.id === jumpTarget) {
-      if (openingPrefix?.sid === sid && openingPrefix.tid === jumpTarget) return;
       if (!runningTurnId && (session?.current_turn_id === jumpTarget ||
           turns.some((turn) => turn.turn_id === jumpTarget && isRunningRow(turn)))) return;
     }
@@ -344,7 +341,7 @@ export function useTranscriptJump({
       }
     });
   }, [
-    jumpTarget, jumpIndex, openingReady, openingPrefix, session?.current_turn_id, sid, turns,
+    jumpTarget, jumpIndex, openingReady, session?.current_turn_id, sid, turns,
     restoring, pinToEnd, paintableTurns, windowedTurns, runningTurnId, loading, loadingEarlier,
     earlierRemaining, visibleTurnCount, hydratedTurnCount, captureScrollAnchor, syncJump, cancelSearchReveal,
     jumpPagingRef, initialScrollPendingRef, setReadingPlace, setJumpTarget, scrollRef,

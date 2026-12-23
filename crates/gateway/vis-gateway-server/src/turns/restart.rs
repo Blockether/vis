@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::discovery::pid_alive;
+use crate::store::{restart::Replay, turns::stored_step};
 use std::collections::BTreeSet;
+use vis_engine::transcript::Step;
 use vis_store::PendingKind;
 
 impl NativeTurns {
@@ -124,7 +126,7 @@ impl NativeTurns {
                     turn,
                     recovered.state_id,
                     execution,
-                    Some(recovered.steps),
+                    Some(recovered.replay),
                 );
             }
         }
@@ -156,6 +158,47 @@ impl NativeTurns {
             }
         }
         Ok(())
+    }
+
+    /// The steps of the stopped run in order. A step without a saved model call keeps the
+    /// messages that it received and the calls that the stop cut.
+    pub(super) async fn resumed_steps(
+        &self,
+        run: &Run,
+        turn: u64,
+        replay: Replay,
+        tool: Option<&str>,
+        source_key: &str,
+        accepts_audio: &dyn Fn(&str) -> bool,
+    ) -> Vec<Step> {
+        let mut steps = replay.steps;
+        for mut step in replay.unfinished {
+            let mut input = Vec::with_capacity(step.user_input.len());
+            for row in std::mem::take(&mut step.user_input) {
+                let id = row["queued_turn_id"].as_str().unwrap_or_default();
+                let files = self
+                    .0
+                    .store
+                    .sent_files(run.session_id.clone(), id.to_owned())
+                    .await
+                    .unwrap_or_else(|error| {
+                        glog!(session = run.session_id; "Cannot read the files of message {id}: {error:?}");
+                        Vec::new()
+                    });
+                let request = row["request"].as_str().unwrap_or_default();
+                input.push(
+                    self.sent_message(run, id, request, files, accepts_audio)
+                        .await,
+                );
+            }
+            if step.forms.is_empty() {
+                // The model writes this text again.
+                step.assistant_prose = None;
+            }
+            steps.push(stored_step(step, turn, tool, source_key, input));
+        }
+        steps.sort_by_key(|step| step.position);
+        steps
     }
 
     async fn resume_cutoff(&self) -> Option<u64> {

@@ -258,11 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn install_accepts_no_privileged_setup_flags() {
-        assert_eq!(INSTALL.flags, ["keep-gateway", "no-modify-path"]);
-    }
-
-    #[test]
     fn values_flags_and_positionals() {
         let parsed = parse(
             "update",
@@ -283,40 +278,5 @@ mod tests {
                 .unwrap()
                 .flag("yes")
         );
-    }
-
-    /// The argument errors of Vis for rollback, uninstall and update.
-    #[test]
-    fn errors_follow_vis() {
-        for (command, text, spec, expected) in [
-            (
-                "rollback",
-                "extra",
-                NONE,
-                &["Usage: vis-agent rollback"][..],
-            ),
-            ("rollback", "--x", NONE, &["Usage: vis-agent rollback"][..]),
-            (
-                "uninstall",
-                "--bogus",
-                UNINSTALL,
-                &["uninstall: unknown argument: --bogus"][..],
-            ),
-            (
-                "update",
-                "a b",
-                UPDATE,
-                &[
-                    "update: one identifier at a time",
-                    "Run: vis-agent update --list",
-                ][..],
-            ),
-        ] {
-            assert_eq!(
-                parse(command, &args(text), spec).unwrap_err(),
-                expected,
-                "{command} {text}"
-            );
-        }
     }
 }

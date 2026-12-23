@@ -1,30 +1,24 @@
 // Generated from gateway.json. Run npm run gen:gateway-vocabulary to update.
-export const GATEWAY_PROTOCOL = 25 as const;
-export const MIN_GATEWAY_PROTOCOL = 25 as const;
+export const GATEWAY_PROTOCOL = 26 as const;
+export const MIN_GATEWAY_PROTOCOL = 26 as const;
 export const SPEECH_JOB_EVENT = "speech.job" as const;
 export const TURN_TERMINAL_EVENTS = [
   "turn.cancelled",
   "turn.completed",
-  "turn.failed"
+  "turn.failed",
+  "turn.interrupted"
 ] as const;
 export const TURN_STREAM_EVENTS = [
-  "block.activity",
-  "block.output",
-  "block.preview",
-  "block.started",
-  "content.block.completed",
-  "content.block.delta",
-  "content.block.started",
-  "iteration.completed",
-  "iteration.error",
-  "provider.retry",
-  "turn.input",
+  "block.updated",
+  "step.text",
+  "step.updated",
   "turn.progress"
 ] as const;
 export const TURN_EXECUTION_TERMINAL = [
   "completed",
   "failed",
-  "cancelled"
+  "cancelled",
+  "interrupted"
 ] as const;
 export const TURN_SETTLED = [
   "suspended",

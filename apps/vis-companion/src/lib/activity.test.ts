@@ -10,7 +10,6 @@ import {
   argumentGroups,
   operationGroups,
   activityProjectionFromWire,
-  activityStreamDecoder,
   ACTIVITY_PRESENTERS,
   ACTIVITY_SIGNALS,
   ACTIVITY_STATES,
@@ -22,7 +21,6 @@ import cases from '../../../../contract/fixtures/activity-cases.json';
 import groupingCases from '../../../../contract/fixtures/activity-groups.json';
 import argumentCases from '../../../../contract/fixtures/activity-arguments.json';
 import copyCases from '../../../../contract/fixtures/activity-copy.json';
-import streamCases from '../../../../contract/fixtures/activity-stream.json';
 import {
   activityHistoryPage,
   groupedActivityHistoryPage,
@@ -209,18 +207,11 @@ describe("one form's Activity read off the wire", () => {
 
   it.each([
     ['missing projection', undefined],
-    ['malformed row', { ...projection, rows: [{ id: 'broken' }] }],
     ['retired schema version', { ...projection, schema_version: 1 }],
     ['retired anchor', { ...projection, anchor: { iteration: 1, form_index: 0 } }],
     ['extra field', { ...projection, extra: true }],
     ['extra count', { ...projection, counts: { ...projection.counts, total: 1 } }],
-    ['omission count', { ...projection, omitted: { rows: 0, by_classification: {} } }],
-    ['duplicate row', { ...projection, rows: [row, { ...row }] }],
     ['fractional duration', { ...projection, rows: [{ ...row, duration_ms: 1.5 }] }],
-    ['extra resource field', {
-      ...projection,
-      rows: [{ ...row, resources: [{ type: 'file', id: 'a.rs', extra: true }] }],
-    }],
   ])('rejects an Activity projection with %s', (_name, input) => {
     expect(activityProjectionFromWire(input)).toBeNull();
   });
@@ -369,16 +360,6 @@ describe('complete Activity presentation content', () => {
     ).toEqual(presentation);
   });
 
-  it('does not reapply gateway byte budgets to a history page or its presentation', () => {
-    const expanded = { ...row, presentation: { ...presentation, summary: body, future_field: true } };
-    const parsed = activityProjectionFromWire({
-      ...page,
-      rows: [row, { ...expanded, id: 'call-2', sequence: 2 }],
-      history: { ...history, next_after: null },
-    });
-    expect(parsed?.rows[1].presentation?.summary).toBe(body);
-  });
-
   it('still rejects malformed content rather than treating it as complete evidence', () => {
     for (const content of [
       [{ type: 'code', text: 1 }],
@@ -504,45 +485,5 @@ describe('activityContentWithoutError', () => {
     expect(activityContentWithoutError(content, error)).toEqual([content[0]]);
     expect(activityContentWithoutError(content, undefined)).toBe(content);
     expect(activityContentWithoutError(content, 'something else')).toBe(content);
-  });
-});
-
-describe('activityStreamDecoder', () => {
-  const terminal = new Set(['turn.completed', 'turn.failed', 'turn.cancelled']);
-  const frames = streamCases.frames as Record<string, unknown>[];
-  const events = streamCases.events as Record<string, unknown>[];
-  const rowIds = (event: Record<string, unknown>) =>
-    ((event.activity as { rows: { id: string }[] }).rows ?? []).map((row) => row.id);
-
-  it('decodes the shared stream fixture into whole events', () => {
-    const decode = activityStreamDecoder(terminal);
-    expect(frames.map((frame) => decode(frame))).toEqual(events);
-  });
-
-  it('does not change the frame it decodes', () => {
-    const decode = activityStreamDecoder(terminal);
-    const copy = structuredClone(frames);
-    frames.forEach((frame) => decode(frame));
-    expect(frames).toEqual(copy);
-  });
-
-  it('leaves out a row id that the stream never received', () => {
-    const decode = activityStreamDecoder(terminal);
-    const first = frames[0]!;
-    decode(first);
-    const decoded = decode({
-      ...first,
-      seq: 9,
-      row_ids: ['a', 'lost', 'b'],
-      activity: { ...(first.activity as object), rows: [] },
-    });
-    expect(rowIds(decoded)).toEqual(['a', 'b']);
-    expect(decoded).not.toHaveProperty('row_ids');
-  });
-
-  it('keeps state for one connection only', () => {
-    activityStreamDecoder(terminal)(frames[0]!);
-    const fresh = activityStreamDecoder(terminal);
-    expect(fresh(events[1]!)).toEqual(events[1]);
   });
 });

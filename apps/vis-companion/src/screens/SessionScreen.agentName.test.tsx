@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
-import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture, subscriptionHub, turnRow } from './session-screen-harness';
 
 describe('gateway-owned agent name', () => {
   it('updates an open transcript from another client and refreshes after reconnect', async () => {
@@ -12,12 +12,11 @@ describe('gateway-owned agent name', () => {
       client: {
         noteSessionGoal: () => null,
         transcript: async () => [
-          {
+          turnRow({
             turn_id: 'old',
             request: 'question',
-            status: 'completed',
             content: [{ id: 'a', type: 'prose', markdown: 'Existing answer' }],
-          },
+          }),
         ],
       },
     });

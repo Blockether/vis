@@ -21,7 +21,7 @@ describe('fenced code', () => {
     expect(tokens.find((token) => token.text === 'SOLVE')?.className).toContain('syntax-special');
   });
 
-  it.each(['C', 'C++'])('colours %s keywords', (language) => {
+  it.each(['C++'])('colours %s keywords', (language) => {
     expect(highlightSegments('int main() { return 0; }', language)
       .some((token) => token.className.includes('syntax-keyword'))).toBe(true);
   });

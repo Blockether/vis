@@ -17,7 +17,7 @@ describe('session read mark', () => {
       server_time_ms: 0,
     } satisfies Session;
     const persistedTurns = [
-      { turn_id: 'previous', status: 'completed' },
+      { turn_id: 'previous', status: 'completed', steps: [], revisions: [] },
     ] satisfies TranscriptTurn[];
 
     expect(visibleAnsweredTurnCount(session, persistedTurns, 'running')).toBe(1);

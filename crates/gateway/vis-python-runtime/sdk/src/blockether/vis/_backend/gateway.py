@@ -29,7 +29,6 @@ from blockether.vis import errors
 from blockether.vis._backend import Args
 from blockether.vis._backend._routes import RouteBackend, RouteRequest
 from blockether.vis._backend._streams import (
-    _ActivityStreamDecoder,
     _AsyncStream,
     _Replay,
     _SyncStream,
@@ -523,15 +522,12 @@ class GatewayBackend(RouteBackend):
                 own(interrupt)
             if replay is not None:
                 replay.own(interrupt)
-            # Attachment clients own the Activity state seeded by their snapshots.
-            decoder = _ActivityStreamDecoder() if path != "/v1/attach" else None
             try:
                 for chunk in response.iter_bytes():
                     if replay is not None and not replay.running():
                         return
                     for name, raw in frames.feed(chunk):
-                        payload = raw if replay is None else replay.frame(name, raw)
-                        yield decoder(payload) if decoder is not None else payload
+                        yield raw if replay is None else replay.frame(name, raw)
             finally:
                 if own is not None:
                     own(None)
@@ -570,7 +566,6 @@ class GatewayBackend(RouteBackend):
                         response.status_code, await response.aread(), self._token
                     )
                 _event_media(response)
-                decoder = _ActivityStreamDecoder() if path != "/v1/attach" else None
                 chunks = response.aiter_bytes()
                 while replay is None or replay.running():
                     try:
@@ -585,8 +580,7 @@ class GatewayBackend(RouteBackend):
                             return
                         raise errors.VisTimeout("gateway request timed out") from None
                     for name, raw in frames.feed(chunk):
-                        payload = raw if replay is None else replay.frame(name, raw)
-                        yield decoder(payload) if decoder is not None else payload
+                        yield raw if replay is None else replay.frame(name, raw)
 
     @property
     def is_local(self) -> bool:

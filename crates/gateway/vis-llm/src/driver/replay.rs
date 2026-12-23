@@ -48,17 +48,18 @@ pub(super) fn settled(history: &[Message], incoming: &[Message]) -> bool {
                     Content::ToolResult {
                         id: a,
                         text: x,
-                        is_error: false,
+                        is_error: failed,
                     },
                     Content::ToolResult {
                         id: b,
                         text: y,
-                        is_error: false,
+                        is_error: fails,
                     },
                 ) if a != b => {
                     if old.role != Role::User
                         || old.parts.result_scope() != new.parts.result_scope()
                         || x != y
+                        || failed != fails
                         || pending.get(results) != Some(&(a, b))
                     {
                         return false;

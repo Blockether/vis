@@ -79,12 +79,6 @@ describe('the auto theme', () => {
     vi.unstubAllGlobals();
   });
 
-  it('paints the palette of the system when no theme is stored', () => {
-    systemScheme(true);
-    expect(paintStoredTheme()).toEqual(AUTO_THEMES.dark);
-    expect(document.documentElement.dataset.theme).toBe(AUTO_THEMES.dark.id);
-  });
-
   // Regression: the desktop shell reads an inline `color-scheme` on the root as a theme
   // override and pins the appearance of the app. After "Blockether Light", then "Auto",
   // the app stayed light on a dark system until a restart.

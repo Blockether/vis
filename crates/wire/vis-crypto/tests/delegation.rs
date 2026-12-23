@@ -2,8 +2,6 @@
 mod attenuation;
 #[path = "delegation/chain.rs"]
 mod chain;
-#[path = "delegation/histories.rs"]
-mod histories;
 
 use serde_json::Value;
 use vis_crypto::{

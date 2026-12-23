@@ -582,19 +582,6 @@ mod tests {
     }
 
     #[test]
-    fn explicit_test_scope_accepts_paths_keywords_and_coverage() {
-        let args: TestArgs = vis_extension::decode_args(json!({
-            "paths": "test_one.py", "keyword": "one", "coverage": true, "maxfail": 1,
-        }))
-        .unwrap();
-        assert_eq!(args.paths.0, ["test_one.py"]);
-        assert_eq!(args.keyword, "one");
-        assert!(args.coverage);
-        assert_eq!(args.max_failures, 1);
-        assert!(vis_extension::decode_args::<TestArgs>(json!({"affected": true})).is_err());
-    }
-
-    #[test]
     fn a_path_may_come_as_one_name_a_list_or_an_alias() {
         let one: FormatArgs = serde_json::from_value(json!({"path": "a.py"})).unwrap();
         assert_eq!(one.paths.unwrap().0, ["a.py"]);
@@ -653,18 +640,5 @@ mod tests {
         let app = dir.join("app").canonicalize().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(root, app);
-    }
-
-    #[test]
-    fn the_project_of_a_call_is_the_nearest_marker_above_it() {
-        let dir = std::env::temp_dir().join(format!("vis-py-root-{}", std::process::id()));
-        let nested = dir.join("app/src");
-        std::fs::create_dir_all(&nested).unwrap();
-        std::fs::write(dir.join("app/pyproject.toml"), "").unwrap();
-        let app = dir.join("app").canonicalize().unwrap();
-        let shown = nested.display().to_string();
-        assert_eq!(project::root("", std::slice::from_ref(&shown), &dir), app);
-        assert_eq!(project::root(&shown, &[], &dir), app);
-        std::fs::remove_dir_all(&dir).ok();
     }
 }

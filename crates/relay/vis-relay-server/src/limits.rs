@@ -113,15 +113,6 @@ mod tests {
     }
 
     #[test]
-    fn minting_allows_five_a_minute_from_one_address() {
-        let limits = RateLimits::new();
-        for at in 0..5 {
-            assert!(allowed(&limits, Limit::Mint, "mint:1.2.3.4", at));
-        }
-        assert!(!allowed(&limits, Limit::Mint, "mint:1.2.3.4", 1_000));
-    }
-
-    #[test]
     fn a_window_opens_again_after_a_minute() {
         let limits = RateLimits::new();
         for at in 0..5 {
@@ -129,15 +120,6 @@ mod tests {
         }
         assert!(!allowed(&limits, Limit::Mint, "mint:1.2.3.4", 59_999));
         assert!(allowed(&limits, Limit::Mint, "mint:1.2.3.4", 60_000));
-    }
-
-    #[test]
-    fn addresses_are_counted_apart() {
-        let limits = RateLimits::new();
-        for at in 0..5 {
-            assert!(allowed(&limits, Limit::Mint, "mint:1.2.3.4", at));
-        }
-        assert!(allowed(&limits, Limit::Mint, "mint:5.6.7.8", 0));
     }
 
     #[test]

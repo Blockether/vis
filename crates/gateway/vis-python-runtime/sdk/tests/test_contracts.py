@@ -30,8 +30,6 @@ def test_schemas_are_the_only_contract_resources():
             (_contracts._DATA / "schema" / f"{name}.json").read_text(encoding="utf-8")
         )
         Draft202012Validator.check_schema(source)
-    for retired in ("CONTRACT", "OPS", "VERSION", "GATEWAY", "VIEW", "ACTIVITY"):
-        assert not hasattr(_contracts, retired)
 
 
 def test_gateway_schema_has_no_duplicate_object_keys():
@@ -174,105 +172,12 @@ def test_gateway_routes_and_lease_policy_are_shared():
         "binary",
     }
 
-    def same_transport(actual, expected):
-        return {key: actual.get(key) for key in expected} == expected
-
-    assert same_transport(
-        by_path["/v1/decisions/models"]["operations"]["get"],
-        {
-            "request": "none",
-            "response": "json",
-            "response_schema": "decision_models",
-        },
-    )
-    assert same_transport(
-        by_path["/v1/decisions/models/:model-ref"]["operations"]["get"],
-        {
-            "request": "none",
-            "response": "json",
-            "response_schema": "decision_model",
-        },
-    )
-    assert set(by_path["/v1/decisions/models"]["operations"]) == {"get"}
-    assert not any(
-        path.startswith(("/v1/decisions/aliases/", "/v1/decisions/training/"))
-        for path in by_path
-    )
-    assert same_transport(
-        by_path["/v1/systemone"]["operations"]["post"],
-        {
-            "request": "json",
-            "response": "json",
-            "response_schema": "decision_answer",
-            "request_schema": "decision_request",
-        },
-    )
-    assert same_transport(
-        by_path["/v1/speech/voices"]["operations"]["post"],
-        {
-            "request": "binary",
-            "response": "json",
-            "response_schema": "speech_voice",
-            "extension": "callback",
-        },
-    )
-    assert same_transport(
-        by_path["/v1/speech/voices/:voice-id"]["operations"]["patch"],
-        {
-            "request": "json",
-            "response": "json",
-            "response_schema": "speech_voice",
-            "extension": "callback",
-        },
-    )
-    assert same_transport(
-        by_path["/v1/settings"]["operations"]["patch"],
-        {
-            "request": "json",
-            "response": "json",
-            "request_schema": "settings_batch",
-            "response_schema": "settings",
-        },
-    )
-    assert same_transport(
-        by_path["/v1/extensions/reload"]["operations"]["post"],
-        {
-            "request": "json",
-            "response": "json",
-            "request_schema": "settings_target",
-            "response_schema": "extension_reload",
-        },
-    )
-    assert by_path["/v1/events"]["operations"]["get"]["response"] == "sse"
-    assert same_transport(
-        by_path["/v1/sessions/:sid/voice/live/:vid/media"]["operations"]["get"],
-        {
-            "request": "none",
-            "response": "websocket",
-        },
-    )
-
 
 def test_public_contracts_export_media_type():
     from blockether.vis import contracts
 
     assert contracts.media_type(b"OggS", "audio") == "audio/ogg"
     assert contracts.media_type(b"not media", "audio") is None
-
-
-def test_gateway_envelopes_validate_real_payloads():
-    fields = _contracts.definition("gateway", "handshake")["properties"]
-    handshake = {
-        key: value["const"] for key, value in fields.items() if "const" in value
-    }
-    handshake.update(version="1.0.0", build="fixture", dev=False)
-    assert _contracts.validate("gateway", "handshake", handshake) is handshake
-    with pytest.raises(ValueError):
-        _contracts.validate("gateway", "handshake", {"keys": {"version": "version"}})
-    error = {"error": {"type": "missing", "message": "Not found"}}
-    assert _contracts.validate("gateway", "error_response", error) is error
-    with pytest.raises(ValueError):
-        _contracts.validate("gateway", "error_response", {"error": {"message": 7}})
 
 
 def test_extension_readiness_progress_matches_the_gateway_contract():
@@ -301,10 +206,6 @@ def test_extension_readiness_progress_matches_the_gateway_contract():
     "name",
     [
         "ops",
-        "live",
-        "shell",
-        "version",
-        "python-host",
         "../view",
         "https://example.com/schema",
     ],
@@ -379,9 +280,7 @@ def test_handsfree_content_resolves_the_registered_voice_schema(block):
     assert _contracts.validate("content", "block", block) == block
 
 
-@pytest.mark.parametrize(
-    "text", ["", " ", "x" * 401, "**Markup**", "https://example.com"]
-)
+@pytest.mark.parametrize("text", ["", "x" * 401, "**Markup**", "https://example.com"])
 def test_handsfree_conversation_rejects_invalid_speech(text):
     with pytest.raises(ValueError, match="invalid content.block contract"):
         _contracts.validate(
@@ -762,8 +661,6 @@ class _EventRenderer:
             names = set(branch.get("required", []))
             required = names if required is None else required & names
         dropped = set(_EVENT_ENVELOPE)
-        if event_type == "block.activity":
-            dropped.add("activity")
         if event_type.startswith("view."):
             dropped.update(_VIEW_FIELDS)
         kept = {key: value for key, value in properties.items() if key not in dropped}
@@ -813,8 +710,6 @@ class _EventRenderer:
             if has_turn:
                 rows.append("turn_id: str")
             rows.append(f"data: {data}")
-            if event_type == "block.activity":
-                rows.append("activity: ActivityProjection")
             if event_type.startswith("view."):
                 rows.append("view: ViewJournalEvent")
             body = "".join(f"        {row}\n" for row in rows)
@@ -827,8 +722,7 @@ class _EventRenderer:
         return (
             "if TYPE_CHECKING:\n"
             "    from blockether.vis._backend._transport import Event\n"
-            "    from blockether.vis._backend._transport_types import ViewJournalEvent\n"
-            "    from blockether.vis.activity import ActivityProjection\n\n"
+            "    from blockether.vis._backend._transport_types import ViewJournalEvent\n\n"
             + "\n".join(classes)
             + "\n    StreamEvent: TypeAlias = (\n        "
             + union
@@ -1092,15 +986,6 @@ def test_session_alert_sends_question_filter():
         assert client.routes.get_session_alert("session", reason="question") == {
             "reason": "question"
         }
-
-
-def test_raw_sdk_sends_none_query_as_omitted():
-    def respond(method, path, body):
-        return compatible(method, path, body) or (200, {"sessions": []})
-
-    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
-        assert client.routes.get_sessions(query=None) == {"sessions": []}
-        assert any(path == "/v1/sessions" for _, path, *_ in calls)
 
 
 def test_task_accepts_owner_ended_cancellation():

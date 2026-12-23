@@ -75,35 +75,19 @@ mod tests {
         }
     }
 
-    fn usage() -> Usage {
-        Usage {
+    #[test]
+    fn a_side_call_reports_its_tokens_and_a_known_price() {
+        let usage = Usage {
             input: 400,
             output: 20,
             ..Usage::default()
-        }
-    }
-
-    #[test]
-    fn a_priced_call_keeps_its_own_tokens_and_money() {
-        let call = SideCall::new(7, route(), usage(), Some(&json!({"input":3,"output":15})));
+        };
+        let priced = SideCall::new(7, route(), usage, Some(&json!({"input":3,"output":15})));
         assert_eq!(
-            call.fields(),
+            priced.fields(),
             json!({"created-at":7,"model":"test-model","provider":"test",
                 "tokens":{"input":400,"output":20},"cost-usd":0.0015})
         );
-        assert!((call.cost().unwrap().total() - 0.0015).abs() < 1e-12);
-    }
-
-    #[test]
-    fn unknown_rates_keep_the_tokens_and_drop_the_money() {
-        let call = SideCall::new(7, route(), usage(), None);
-        assert_eq!(call.fields()["tokens"]["input"], 400);
-        assert_eq!(call.fields()["cost-usd"], Value::Null);
-        assert!(call.cost().is_none());
-    }
-
-    #[test]
-    fn cache_and_reasoning_appear_only_when_used() {
         let usage = Usage {
             input: 10,
             output: 4,
@@ -111,9 +95,12 @@ mod tests {
             reasoning: 2,
             ..Usage::default()
         };
-        let tokens = SideCall::new(0, route(), usage, None).fields()["tokens"].clone();
-        assert_eq!(tokens["cached"], 6);
-        assert_eq!(tokens["reasoning"], 2);
-        assert!(tokens.get("cache_created").is_none());
+        let unknown = SideCall::new(0, route(), usage, None);
+        assert_eq!(
+            unknown.fields()["tokens"],
+            json!({"input":10,"output":4,"cached":6,"reasoning":2})
+        );
+        assert_eq!(unknown.fields()["cost-usd"], Value::Null);
+        assert!(unknown.cost().is_none());
     }
 }

@@ -6,11 +6,11 @@ import { projectPath } from '../../lib/fleet';
 import { GatewayError, cachedTerminalTurn } from '../../lib/gateway';
 import { collapsePastePlaceholders, expandPastePlaceholders } from '../../lib/paste';
 import { isAtBottom } from '../../lib/reading-position';
-import type { RunningTurn } from '../../lib/running-turn';
 import type { GatewayAttachment, QueuedTurn, SubmittedTurn } from '../../lib/types';
 import { randomUuid } from '../../lib/uuid';
 import type { SessionParts } from './model';
 import { settledTurnRow } from './turn-data';
+import type { RunningTurn } from './live-turn';
 
 function isQueuedSubmission(turn: SubmittedTurn): boolean {
   const status = String(turn.status ?? '');
@@ -31,10 +31,12 @@ export function useSubmissionState() {
   // Do not retire an optimistic bubble while its submit request is still in flight;
   // an overlapping registry read describes the state before that submission.
   const submitsInFlightRef = useRef(0);
+  // The turns that ended while a submit waited for its reply. The reply can name one of them.
+  const endedInFlightRef = useRef(new Set<string>());
   const [hidePendingPrompt, setHidePendingPrompt] = useState(false);
   const cancelRef = useRef<() => void>(() => undefined);
 
-  return { submitsInFlightRef, hidePendingPrompt, setHidePendingPrompt, cancelRef };
+  return { submitsInFlightRef, endedInFlightRef, hidePendingPrompt, setHidePendingPrompt, cancelRef };
 }
 
 export function useSessionSubmission({
@@ -51,11 +53,11 @@ export function useSessionSubmission({
   draftAttachments: { intakeGenerationRef, setAttachments, pastes, setPastes, setComposerNotice },
   voiceState: { voicePhase },
   followState: { scrollRef, setSubmitScrollRequest },
-  runningTurnState: { runningTurnRef, updateRunningTurn, endedTurnIdsRef },
+  runningTurnState: { runningTurnRef, updateRunningTurn },
   queuedDrafts: {
     authoredQueueRef, rememberQueued, restoreComposerImages, restoreCancelledQueued, rememberSent,
   },
-  submissionState: { submitsInFlightRef, setHidePendingPrompt, cancelRef },
+  submissionState: { submitsInFlightRef, endedInFlightRef, setHidePendingPrompt, cancelRef },
   transcriptFollow: { pinToEnd },
   sessionSurfaces: { hideComments, pendingComments },
   speechTranscription: { inVoice },
@@ -146,7 +148,7 @@ export function useSessionSubmission({
     const args = argParts.join(' ');
 
     const visit = intakeGenerationRef.current;
-    const submitEnded = (id: string) => endedTurnIdsRef.current.has(id) ||
+    const submitEnded = (id: string) => endedInFlightRef.current.has(id) ||
       cachedTerminalTurn(client.base, sid, id) || settledTurnRow(turnsRef.current, id);
 
     if (command === '/sessions') {
@@ -263,8 +265,6 @@ export function useSessionSubmission({
           const started: RunningTurn = {
             id: queuedId,
             request: displayRequest,
-            answer: '',
-            iterations: [],
             startedAt: Date.now(),
             status: 'running',
             attachments: sent.length ? sent : undefined,
@@ -302,8 +302,6 @@ export function useSessionSubmission({
     setHidePendingPrompt(false);
     let optimistic: RunningTurn = {
       request: displayRequest,
-      answer: '',
-      iterations: [],
       startedAt: Date.now(),
       status: 'running',
       attachments: sent.length ? sent : undefined,
@@ -312,6 +310,7 @@ export function useSessionSubmission({
     setRunningTurn(optimistic);
 
     const checkAttach = subscriptions.recovery(sid)?.beginSubmit() ?? (() => undefined);
+    if (!submitsInFlightRef.current) endedInFlightRef.current.clear();
     submitsInFlightRef.current += 1;
     await client
       .submitTurn(sid, request, {

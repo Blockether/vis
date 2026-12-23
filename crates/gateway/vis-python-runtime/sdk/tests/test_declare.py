@@ -15,7 +15,6 @@ import pytest
 from blockether.vis import Extension, Shell, _binding, _contracts, errors, hitl, testing
 from blockether.vis._declare import discover, load_entry_point
 from blockether.vis._ops import mirror_class
-from blockether.vis.activity import Activity, ActivityPresentation
 from blockether.vis.types import Answer, Catalog, Items, ShellResult
 
 
@@ -323,25 +322,6 @@ def test_host_callback_decorators_keep_their_wire_declarations():
             "reason": "Run the host tool.",
         }
     ]
-
-
-def test_tool_activity_accepts_the_public_presentation():
-    ext = Extension("greeter", description="Greet a person.", alias="greeter")
-
-    def render(**event):
-        return ActivityPresentation(headline=event["result"], summary="Greeting sent.")
-
-    ext.tool(
-        activity=Activity(label="Greet a person", render=render, show_start=False)
-    )(greet)
-    tool = ext._compile()._spec()["symbols"][0]
-    assert (
-        _contracts.validate("activity", "declaration", tool["activity"])
-        == tool["activity"]
-    )
-    with testing.LocalBackend() as backend, backend.bind(call={}):
-        assert tool["fn"]("Ada") == "Hello, Ada!"
-        assert [row["headline"] for row in backend.activities] == ["Hello, Ada!"]
 
 
 def test_a_discovered_automation_loads_without_jsonschema(monkeypatch):

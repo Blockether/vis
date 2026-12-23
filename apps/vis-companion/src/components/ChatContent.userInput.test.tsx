@@ -2,9 +2,10 @@
 import { act, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { IterationTrace, UserMessage } from './ChatContent';
+import { StepTrace, UserMessage } from './ChatContent';
 import type { GatewayClient } from '../lib/gateway';
-import type { TranscriptIteration } from '../lib/types';
+import { storySteps, type StoryStep } from '../dev/story-steps';
+
 
 it('renders a leading command beside a paste without changing the text', () => {
   const { container, rerender } = render(<UserMessage>{'/goal check \n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
@@ -43,7 +44,7 @@ it('shows files inline beside a command and a folded paste', () => {
 // start of a step. The trace paints it like a `You` request under a `Queued` header (#330),
 // the step it reached, on both the live bubble and the replayed transcript.
 describe('a queued message delivered into the turn', () => {
-  const iterations: TranscriptIteration[] = [
+  const iterations: StoryStep[] = [
     { position: 1, thinking: 'Reading the failing test.', assistant_prose: 'I read the test.' },
     {
       position: 2,
@@ -56,7 +57,7 @@ describe('a queued message delivered into the turn', () => {
     Array.from(container.querySelectorAll('[data-transcript-user-input]'));
 
   it('paints the message above the reasoning of the step it reached', () => {
-    const { container } = render(<IterationTrace iterations={iterations} whole />);
+    const { container } = render(<StepTrace steps={storySteps(iterations)} whole />);
 
     const [band] = bands(container);
     // User report: the band said `step N`; the transcript counts iterations, so it says `iter N`.
@@ -78,8 +79,8 @@ describe('a queued message delivered into the turn', () => {
 
   it('prefers the paste-collapsed text and names the images that came along', () => {
     const { container } = render(
-      <IterationTrace
-        iterations={[
+      <StepTrace
+        steps={storySteps([
           {
             position: 2,
             user_input: [
@@ -90,7 +91,7 @@ describe('a queued message delivered into the turn', () => {
               },
             ],
           },
-        ]}
+        ])}
         whole
       />,
     );
@@ -107,8 +108,8 @@ describe('a queued message delivered into the turn', () => {
   it('folds a pasted block into a chip in the line of the request', () => {
     const paste = 'The run_tests interpreter lacks the SDK.';
     const { container } = render(
-      <IterationTrace
-        iterations={[
+      <StepTrace
+        steps={storySteps([
           {
             position: 39,
             user_input: [
@@ -118,7 +119,7 @@ describe('a queued message delivered into the turn', () => {
               },
             ],
           },
-        ]}
+        ])}
         whole
       />,
     );
@@ -138,8 +139,8 @@ describe('a queued message delivered into the turn', () => {
   it('keeps the final newline for copying without adding a blank row to the paste panel', () => {
     const paste = 'Problem: crash\nActual: blank window\n';
     const { container } = render(
-      <IterationTrace
-        iterations={[
+      <StepTrace
+        steps={storySteps([
           {
             position: 4,
             user_input: [
@@ -149,7 +150,7 @@ describe('a queued message delivered into the turn', () => {
               },
             ],
           },
-        ]}
+        ])}
         whole
       />,
     );
@@ -176,8 +177,8 @@ describe('a queued message delivered into the turn', () => {
   it('copies the pasted text in place of the chip', () => {
     const paste = 'The run_tests interpreter lacks the SDK.\nSecond line.';
     const { container } = render(
-      <IterationTrace
-        iterations={[
+      <StepTrace
+        steps={storySteps([
           {
             position: 39,
             user_input: [
@@ -187,7 +188,7 @@ describe('a queued message delivered into the turn', () => {
               },
             ],
           },
-        ]}
+        ])}
         whole
       />,
     );
@@ -208,8 +209,8 @@ describe('a queued message delivered into the turn', () => {
   it('copies the whole paste from a selection of its chip', () => {
     const paste = 'first line\nsecond line';
     const { container } = render(
-      <IterationTrace
-        iterations={[
+      <StepTrace
+        steps={storySteps([
           {
             position: 3,
             user_input: [
@@ -219,7 +220,7 @@ describe('a queued message delivered into the turn', () => {
               },
             ],
           },
-        ]}
+        ])}
         whole
       />,
     );
@@ -241,7 +242,7 @@ describe('a queued message delivered into the turn', () => {
       vi.useRealTimers();
     });
 
-    const sent: TranscriptIteration[] = [
+    const sent: StoryStep[] = [
       {
         position: 2,
         user_input: [
@@ -255,7 +256,7 @@ describe('a queued message delivered into the turn', () => {
     ];
     const shot = {
       id: 'a-1',
-      source: 'user',
+      code: 'user',
       filename: 'shot.png',
       media_type: 'image/png',
       // A 390×844 PNG header: a tall phone screenshot.
@@ -270,7 +271,7 @@ describe('a queued message delivered into the turn', () => {
     it('draws the marker as its chip before the bytes come', async () => {
       const fetchTurnAttachments = vi.fn(() => new Promise<never>(() => {}));
       const client = { fetchTurnAttachments } as unknown as GatewayClient;
-      const marked: TranscriptIteration[] = [
+      const marked: StoryStep[] = [
         {
           position: 2,
           user_input: [
@@ -282,7 +283,7 @@ describe('a queued message delivered into the turn', () => {
           ],
         },
       ];
-      const { container } = render(<IterationTrace iterations={marked} client={client} sid="s-1" whole />);
+      const { container } = render(<StepTrace steps={storySteps(marked)} client={client} sid="s-1" whole />);
       const [band] = bands(container);
       expect(band?.textContent).not.toContain('[IMAGE #1]');
       expect(band?.querySelectorAll('[data-image]')).toHaveLength(1);
@@ -293,7 +294,7 @@ describe('a queued message delivered into the turn', () => {
       vi.useFakeTimers();
       const fetchTurnAttachments = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([shot]);
       const client = { fetchTurnAttachments } as unknown as GatewayClient;
-      const { container } = render(<IterationTrace iterations={sent} client={client} sid="s-1" whole />);
+      const { container } = render(<StepTrace steps={storySteps(sent)} client={client} sid="s-1" whole />);
 
       await settle(0);
       const [band] = bands(container);
@@ -322,7 +323,7 @@ describe('a queued message delivered into the turn', () => {
       vi.useFakeTimers();
       const fetchTurnAttachments = vi.fn().mockResolvedValue([]);
       const client = { fetchTurnAttachments } as unknown as GatewayClient;
-      const { container } = render(<IterationTrace iterations={sent} client={client} sid="s-1" whole />);
+      const { container } = render(<StepTrace steps={storySteps(sent)} client={client} sid="s-1" whole />);
 
       await settle(10_000);
       expect(fetchTurnAttachments).toHaveBeenCalledTimes(4);

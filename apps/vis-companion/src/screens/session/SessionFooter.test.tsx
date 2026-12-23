@@ -5,7 +5,7 @@ import type { SessionViewModel } from './model';
 import { PhaseStatus } from './SessionFooter';
 
 const model = (queued: unknown[]) => ({
-  turnState: { connected: true, runningTurn: { status: 'running', startedAt: Date.now(), request: 'Fix it', iterations: [] } },
+  turnState: { connected: true, runningTurn: { status: 'running', startedAt: Date.now(), request: 'Fix it' } },
   turnQueue: { visibleQueue: queued },
   visibleTurns: {},
   sessionFiles: { sessionRoots: [] },

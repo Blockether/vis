@@ -123,7 +123,14 @@ fn typed_and_attempt_evidence_does_not_invent_retries() {
     let classified = classify(&truncated, 0);
     assert_eq!(classified.category, StreamInterrupted);
     assert_eq!(classified.reached_model, Some(true));
-    assert!(!classified.retryable);
+    // The provider layer clears partial output before it asks again.
+    assert!(classified.retryable);
+    let filtered = Evidence {
+        kind: Some(FailureKind::ContentFilter),
+        reached_output: true,
+        ..Evidence::default()
+    };
+    assert!(!classify(&filtered, 0).retryable);
     let refusal = Evidence {
         kind: Some(FailureKind::Refusal),
         ..Evidence::default()
@@ -182,6 +189,95 @@ fn typed_and_attempt_evidence_does_not_invent_retries() {
 }
 
 #[test]
+fn an_overflow_needs_words_about_the_input() {
+    for (status, body, overflow) in [
+        (
+            400,
+            "prompt is too long: 213462 tokens > 200000 maximum",
+            true,
+        ),
+        (
+            400,
+            "input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000",
+            true,
+        ),
+        (
+            400,
+            "This model's maximum context length is 131072 tokens. However, you requested 140000",
+            true,
+        ),
+        (
+            400,
+            "the request exceeds the available context size, try increasing it",
+            true,
+        ),
+        (
+            400,
+            "tokens to keep from the initial prompt is greater than the context length",
+            true,
+        ),
+        (400, "Range of input length should be [1, 98304]", true),
+        (
+            400,
+            "The input token count (1196265) exceeds the maximum number of tokens allowed",
+            true,
+        ),
+        (
+            400,
+            "This model's maximum prompt length is 131072 but the request contains 537812",
+            true,
+        ),
+        (
+            400,
+            "Your request exceeded model token limit: 262144 (requested: 291351)",
+            true,
+        ),
+        (400, "decoded body exceeds 50331648 bytes", true),
+        (413, "failed to parse request", true),
+        (
+            500,
+            "Your input exceeds the context window of this model",
+            true,
+        ),
+        (
+            400,
+            "max_tokens: 64000 > 32000, which is the maximum allowed number of output tokens",
+            false,
+        ),
+        (
+            400,
+            "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.",
+            false,
+        ),
+        (400, "temperature exceeds the maximum of 2", false),
+        (
+            429,
+            "Too many tokens, please wait before trying again.",
+            false,
+        ),
+        (
+            500,
+            "ThrottlingException: Too many tokens, please wait",
+            false,
+        ),
+    ] {
+        let class = classify(
+            &Evidence {
+                status: Some(status),
+                body,
+                ..Evidence::default()
+            },
+            0,
+        );
+        assert_eq!(
+            class.category == ContextLengthExceeded,
+            overflow,
+            "{body}: {class:?}"
+        );
+    }
+}
+
+#[test]
 fn cooldowns_use_the_supplied_wall_clock() {
     let now = 784111770000;
     assert_eq!(
@@ -193,17 +289,24 @@ fn cooldowns_use_the_supplied_wall_clock() {
         None
     );
     assert_eq!(parse_retry_after("-1", now), None);
-    let headers = [("retry-after".into(), "Sun, 06 Nov 1994 08:49:37 GMT".into())].into();
-    assert_eq!(
-        retry_after_ms(
-            &Evidence {
-                headers: Some(&headers),
-                ..Evidence::default()
-            },
-            now,
+    for (headers, delay) in [
+        (
+            &[("retry-after", "Sun, 06 Nov 1994 08:49:37 GMT")][..],
+            7000,
         ),
-        None
-    );
+        (&[("retry-after", "0.5")], 500),
+        (&[("retry-after", "3"), ("retry-after-ms", "120.4")], 120),
+    ] {
+        let headers: Headers = headers
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()))
+            .collect();
+        let evidence = Evidence {
+            headers: Some(&headers),
+            ..Evidence::default()
+        };
+        assert_eq!(retry_after_ms(&evidence, now), Some(delay), "{headers:?}");
+    }
     let body = r#"{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"quotaResetDelay":"2h5m30s"}}]}}"#;
     assert_eq!(
         retry_after_ms(
@@ -261,10 +364,10 @@ fn cooldowns_use_the_supplied_wall_clock() {
 }
 
 #[test]
-fn retry_delay_fits_gateway_payload_schema() {
+fn retry_delay_fits_the_progress_schema() {
     let schema: Value =
         serde_json::from_str(include_str!("../../../../contract/schema/gateway.json")).unwrap();
-    let schema = &schema["$defs"]["provider_retry_payload"];
+    let schema = &schema["$defs"]["turn_progress_payload"];
     let headers = Headers::from([
         ("Retry-After".into(), "2".into()),
         ("x-request-id".into(), "req_test".into()),
@@ -277,8 +380,8 @@ fn retry_delay_fits_gateway_payload_schema() {
         },
         1000,
     );
-    let payload =
-        json!({"turn_id":"turn-test","delay_ms":failure.retry_after_ms.unwrap(),"error":failure});
+    let payload = json!({"turn_id":"turn-test","progress":"provider-retry",
+        "delay_ms":failure.retry_after_ms.unwrap(),"error":failure});
     assert_eq!(failure.request_id.as_deref(), Some("req_test"));
     assert_eq!(failure.resets_at, Some(3000));
     let keys = payload.as_object().unwrap();

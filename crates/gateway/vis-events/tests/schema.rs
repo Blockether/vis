@@ -7,22 +7,22 @@ const SID: &str = "00000000-0000-0000-0000-000000000001";
 fn sample(kind: Kind) -> Value {
     use Kind::*;
     match kind {
-        BlockActivity => {
-            json!({"turn_id":"t", "form_index":0, "activity":{"state":"running", "counts":{"running":0,"succeeded":0,"failed":0,"cancelled":0},"rows":[]}})
+        BlockUpdated => {
+            json!({"turn_id":"t", "step_id":"t:1", "base_revision":1, "revision":2,
+                "block":{"id":"t:1:0", "index":0, "status":"running"}})
         }
-        BlockOutput | BlockPreview | BlockStarted => json!({"turn_id":"t", "form_index":0}),
-        ContentBlockCompleted => json!({"turn_id":"t", "block_id":"b"}),
-        ContentBlockDelta => {
-            json!({"turn_id":"t", "block_id":"b", "field":"text", "text":"next", "offset":0})
+        StepText => {
+            json!({"turn_id":"t", "step_id":"t:1", "base_revision":1, "revision":2,
+                "field":"thinking", "offset":0, "text":"next"})
         }
-        ContentBlockStarted => {
-            json!({"turn_id":"t", "block":{"id":"b", "type":"prose", "markdown":"next"}})
+        StepUpdated => {
+            json!({"turn_id":"t", "step":{"id":"t:1", "position":1, "revision":1,
+                "status":"running", "blocks":[]}})
         }
         ContextUpdated => json!({"utilization":{}}),
         EventElided => json!({"event_type":"replay", "reason":"replay_unavailable"}),
         ExtensionsReloaded => json!({"reload_id":"r"}),
-        IterationCompleted | IterationError | ProviderRetry | TurnQueuedDeleted
-        | TurnQueuedDrained | TurnStarted => json!({"turn_id":"t"}),
+        TurnQueuedDeleted | TurnQueuedDrained | TurnStarted => json!({"turn_id":"t"}),
         Notification => json!({"text":"Ready", "level":"info", "scope":"session"}),
         ProviderLimitsChanged => json!({"provider_id":"p"}),
         QueuePaused => json!({"reason":"wait", "held":1}),
@@ -53,7 +53,7 @@ fn sample(kind: Kind) -> Value {
         TurnCancelled => json!({"turn_id":"t", "status":"cancelled"}),
         TurnCompleted => json!({"turn_id":"t", "status":"completed"}),
         TurnFailed => json!({"turn_id":"t", "status":"failed"}),
-        TurnInput => json!({"turn_id":"t", "messages":[]}),
+        TurnInterrupted => json!({"turn_id":"t", "status":"interrupted"}),
         TurnProgress => json!({"turn_id":"t", "progress":"waiting"}),
         TurnQueued | TurnQueuedUpdated => {
             json!({"turn_id":"t", "request":"Read this", "deliver":"turn_end"})
@@ -85,28 +85,6 @@ fn sample(kind: Kind) -> Value {
             json!({"id":1, "epoch":1, "turn_id":"t", "source":"prose", "generated":1, "sent":1, "played":1, "finished":false})
         }
     }
-}
-
-#[test]
-fn a_held_queued_row_names_the_end_of_its_hold_only() {
-    // The token that owns a hold never reaches another client.
-    vis_testkit::assert_schema(
-        "gateway.json",
-        "turn_queued_updated_payload",
-        &json!({"turn_id":"t", "request":"Read this", "deliver":"turn_end",
-            "display_request":"Read", "attachment_previews":[],
-            "edit":{"expires_at":60}}),
-    );
-    vis_testkit::assert_schema(
-        "gateway.json",
-        "queued_turn_edit_hold",
-        &json!({"expires_at":60}),
-    );
-    vis_testkit::assert_schema(
-        "gateway.json",
-        "turn_queue_edit",
-        &json!({"edit_action":"hold", "edit_token":"k"}),
-    );
 }
 
 #[test]

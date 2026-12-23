@@ -7,12 +7,6 @@ import pytest
 from blockether.vis import Extension
 
 
-def test_declaration_has_no_register_step():
-    ext = Extension("greeter", description="Greeting tools.")
-    assert ext._compile()._spec()["name"] == "greeter"
-    assert not hasattr(ext, "register")
-
-
 def test_importable_extension_exposes_typed_tools(tmp_path):
     source = tmp_path / "greeter.py"
     source.write_text(
@@ -166,6 +160,7 @@ def test_object_tools_keep_method_metadata_and_raise_normally():
 @pytest.mark.parametrize(
     "kwargs, message",
     [
+        ({"name": "tools"}, "missing the required argument 'description'"),
         ({"name": "", "description": "Tools."}, "requires name"),
         ({"name": "tools", "description": ""}, "requires description"),
         (
@@ -182,12 +177,6 @@ def test_object_tools_keep_method_metadata_and_raise_normally():
 def test_invalid_declarations_fail_before_registration(kwargs, message):
     with pytest.raises((TypeError, ValueError), match=message):
         Extension(**kwargs)._compile()._spec()
-
-
-@pytest.mark.parametrize("kwargs", [{"name": "tools"}, {"description": "Tools"}])
-def test_required_declaration_fields_are_constructor_arguments(kwargs):
-    with pytest.raises(TypeError, match="required .*argument"):
-        Extension(**kwargs)
 
 
 def test_extension_activity_example_runs_with_the_installed_sdk(monkeypatch):
@@ -242,13 +231,3 @@ def greet(name: str) -> Greeting:
     assert module.greeting_activity("success", result).to_wire()["content"] == [
         {"type": "text", "text": result.text}
     ]
-
-
-def test_sdk_readme_links_to_documentation_site():
-    from pathlib import Path
-
-    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
-    # #176: extension authoring examples live in examples/greeter and test_authoring.py.
-    # The SDK quickstart may still show how to run a local agent.
-    assert "[Documentation](https://vis.blockether.com)" in readme
-    assert "pip install vis-agent" in readme

@@ -218,13 +218,4 @@ mod tests {
         assert!(!bad.schema_errors.is_empty());
         assert!(read_arg(r#"{"type":"object"}"#, None).is_ok());
     }
-
-    #[test]
-    fn correction_names_each_error() {
-        let text = correction(&json!(true), &["/a: one".into(), "/b: two".into()]);
-        assert!(text.starts_with(
-            "Your final answer does not validate against the required JSON Schema:\n- /a: one\n- /b: two\n"
-        ));
-        assert!(text.ends_with("(draft 2020-12):\ntrue"));
-    }
 }

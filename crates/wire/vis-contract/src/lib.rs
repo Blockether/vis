@@ -3,6 +3,8 @@
 //! `contract/` owns every value: its schemas and fixtures. This crate is the Rust view of them.
 //! It does no I/O.
 
+pub mod agents;
+pub mod ids;
 pub mod language;
 
 /// Companion push routes, separate from the gateway's API.
@@ -16,9 +18,12 @@ pub mod media;
 mod media_gen;
 pub use limits_gen::MAX_SSE_FRAME_BYTES;
 pub mod naming;
+pub mod nullable;
 pub mod refs;
 pub mod routes;
 mod routes_gen;
 pub mod shell;
+pub mod task;
+pub mod vocab;
 
 pub use routes::{Found, Method, Params, Route, find};

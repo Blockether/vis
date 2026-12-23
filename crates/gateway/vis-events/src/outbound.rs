@@ -3,15 +3,24 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 const APP_ELIDE_CHARS: usize = 16_384;
-const FORM_LIMIT: usize = 256;
+const STEP_LIMIT: usize = 64;
 const SUMMARY_OMITS: [&str; 4] = ["nodes", "log", "submissions", "agent_note"];
 
-type Form = (Option<String>, Option<String>, Option<u64>, Option<u64>);
+/// Session, turn and step.
+type Held = (Option<String>, Option<String>, Option<String>);
 type Rows = HashMap<String, Value>;
+
+/// What the stream already gave of one step.
+#[derive(Debug, Default)]
+struct Sent {
+    revision: u64,
+    /// The Activity rows of its blocks, by block id.
+    rows: HashMap<String, Rows>,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Outbound {
-    forms: HashMap<Form, Rows>,
+    steps: HashMap<Held, Sent>,
     seen_apps: HashSet<(Option<String>, String)>,
 }
 
@@ -37,33 +46,60 @@ fn chars_above<'a>(values: impl IntoIterator<Item = &'a Value>) -> bool {
 
 impl Outbound {
     pub(crate) fn forget_session(&mut self, sid: &str) {
-        self.forms
-            .retain(|(session, _, _, _), _| session.as_deref() != Some(sid));
+        self.steps
+            .retain(|(session, _, _), _| session.as_deref() != Some(sid));
         self.seen_apps
             .retain(|(session, _)| session.as_deref() != Some(sid));
     }
 
-    pub(crate) fn prime_session(&mut self, sid: &str, step: &Value) {
-        let frames = step["frames"].as_array().into_iter().flatten();
-        for frame in frames.filter(|frame| frame["type"] == "block.activity") {
-            let Some(rows) = stream_rows(&frame["activity"]) else {
-                continue;
-            };
-            let key = (
-                Some(sid.into()),
-                frame["turn_id"].as_str().map(str::to_owned),
-                frame["iteration"].as_u64(),
-                frame["form_index"].as_u64(),
-            );
-            if self.forms.len() >= FORM_LIMIT {
-                self.forms.clear();
-            }
-            self.forms.insert(key, rows);
+    pub(crate) fn prime_session(&mut self, sid: &str, turn: &Value) {
+        if turn["open_step"].is_object() {
+            self.whole_step(Some(sid.into()), &turn["turn_id"], &turn["open_step"]);
         }
     }
 
     pub fn reset_forms(&mut self) {
-        self.forms.clear();
+        self.steps.clear();
+    }
+
+    /// A whole step replaces what the client held of it.
+    fn whole_step(&mut self, sid: Option<String>, turn_id: &Value, step: &Value) {
+        let rows = step["blocks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|block| {
+                Some((
+                    block["id"].as_str()?.to_owned(),
+                    stream_rows(&block["activity"])?,
+                ))
+            })
+            .collect();
+        let sent = Sent {
+            revision: step["revision"].as_u64().unwrap_or(0),
+            rows,
+        };
+        let key = (sid, owned(turn_id), owned(&step["id"]));
+        self.hold(key, sent);
+    }
+
+    fn hold(&mut self, key: Held, sent: Sent) {
+        if self.steps.len() >= STEP_LIMIT {
+            self.steps.clear();
+        }
+        self.steps.insert(key, sent);
+    }
+
+    /// The state of the step that `event` changes, moved to its revision. The held rows
+    /// stay only when the event continues from what was sent.
+    fn advance(&mut self, sid: Option<String>, event: &Value) -> (Held, Sent) {
+        let key = (sid, owned(&event["turn_id"]), owned(&event["step_id"]));
+        let mut sent = self.steps.remove(&key).unwrap_or_default();
+        if Some(sent.revision) != event["base_revision"].as_u64() {
+            sent.rows.clear();
+        }
+        sent.revision = event["revision"].as_u64().unwrap_or(0);
+        (key, sent)
     }
 
     pub fn transform(
@@ -108,56 +144,60 @@ impl Outbound {
                     crate::event::hash_map_order(fields);
                 }
             }
-            Some(Kind::BlockActivity) if event["activity"].is_object() => {
-                self.activity(sid, &mut event)
+            Some(Kind::BlockUpdated) => self.block(sid, &mut event),
+            Some(Kind::StepText) => {
+                let (key, sent) = self.advance(sid, &event);
+                self.hold(key, sent);
+            }
+            Some(Kind::StepUpdated) => {
+                self.whole_step(sid, &event["turn_id"], &event["step"]);
             }
             Some(kind) if kind.is_terminal() => {
                 let tid = event["turn_id"].as_str();
-                self.forms
-                    .retain(|(session, turn, _, _), _| *session != sid || turn.as_deref() != tid);
+                self.steps
+                    .retain(|(session, turn, _), _| *session != sid || turn.as_deref() != tid);
             }
             _ => (),
         }
         event
     }
 
-    fn activity(&mut self, sid: Option<String>, event: &mut Value) {
-        let form = (
-            sid,
-            event["turn_id"].as_str().map(str::to_owned),
-            event["iteration"].as_u64(),
-            event["form_index"].as_u64(),
-        );
-        let Some(rows) = stream_rows(&event["activity"]) else {
-            self.forms.remove(&form);
+    /// Send only the changed Activity rows when the client has the others.
+    fn block(&mut self, sid: Option<String>, event: &mut Value) {
+        let (key, mut sent) = self.advance(sid, event);
+        let Some(id) = owned(&event["block"]["id"]) else {
+            self.hold(key, sent);
             return;
         };
-        if let Some(previous) = self.forms.get(&form) {
-            let Some(ordered) = event["activity"]["rows"].as_array() else {
-                self.forms.remove(&form);
-                return;
-            };
-            let ids: Vec<_> = ordered.iter().map(|row| row["id"].clone()).collect();
-            let changed: Vec<_> = ordered
-                .iter()
-                .filter(|row| {
-                    row["id"]
-                        .as_str()
-                        .is_none_or(|id| previous.get(id) != Some(*row))
-                })
-                .cloned()
-                .collect();
-            event["activity"]["rows"] = json!(changed);
-            event["row_ids"] = json!(ids);
-            if let Some(fields) = event.as_object_mut() {
-                crate::event::hash_map_order(fields);
+        let previous = sent.rows.remove(&id);
+        if let Some(rows) = stream_rows(&event["block"]["activity"]) {
+            if let Some(previous) = previous
+                && let Some(ordered) = event["block"]["activity"]["rows"].as_array()
+            {
+                let ids: Vec<_> = ordered.iter().map(|row| row["id"].clone()).collect();
+                let changed: Vec<_> = ordered
+                    .iter()
+                    .filter(|row| {
+                        row["id"]
+                            .as_str()
+                            .is_none_or(|id| previous.get(id) != Some(*row))
+                    })
+                    .cloned()
+                    .collect();
+                event["block"]["activity"]["rows"] = json!(changed);
+                event["row_ids"] = json!(ids);
+                if let Some(fields) = event.as_object_mut() {
+                    crate::event::hash_map_order(fields);
+                }
             }
+            sent.rows.insert(id, rows);
         }
-        if self.forms.len() >= FORM_LIMIT {
-            self.forms.clear();
-        }
-        self.forms.insert(form, rows);
+        self.hold(key, sent);
     }
+}
+
+fn owned(value: &Value) -> Option<String> {
+    value.as_str().map(str::to_owned)
 }
 
 fn stream_rows(activity: &Value) -> Option<Rows> {
@@ -186,27 +226,84 @@ pub(crate) fn strip_live_close_picture(event: &mut Value) {
 mod tests {
     use super::*;
 
+    fn update(sid: &str, base: u64, activity: &Value) -> Value {
+        json!({"type":"block.updated","session_id":sid,"turn_id":"turn","step_id":"turn:1",
+            "base_revision":base,"revision":base + 1,
+            "block":{"id":"turn:1:0","index":0,"status":"running","activity":activity}})
+    }
+
     #[test]
     fn forgetting_one_session_keeps_only_the_sibling_activity_baseline() {
         let mut outbound = Outbound::default();
         let activity = vis_testkit::load_fixture("activity");
-        let frame = |sid, value: &Value| {
-            json!({"type":"block.activity","session_id":sid,
-            "turn_id":"turn","iteration":1,"form_index":0,"activity":value})
-        };
         for sid in ["A", "B"] {
-            outbound.transform(frame(sid, &activity), false, false, |_, _| false);
+            outbound.transform(update(sid, 1, &activity), false, false, |_, _| false);
         }
-        assert_eq!(outbound.forms.len(), 2);
+        assert_eq!(outbound.steps.len(), 2);
         outbound.forget_session("A");
-        assert_eq!(outbound.forms.len(), 1);
+        assert_eq!(outbound.steps.len(), 1);
         assert_eq!(
-            outbound.forms.keys().next().unwrap().0.as_deref(),
+            outbound.steps.keys().next().unwrap().0.as_deref(),
             Some("B")
         );
         let mut changed = activity;
         changed["rows"][1]["summary"] = json!("Working");
-        let sibling = outbound.transform(frame("B", &changed), false, false, |_, _| false);
-        assert_eq!(sibling["activity"]["rows"], json!([changed["rows"][1]]));
+        let sibling = outbound.transform(update("B", 2, &changed), false, false, |_, _| false);
+        assert_eq!(
+            sibling["block"]["activity"]["rows"],
+            json!([changed["rows"][1]])
+        );
+        assert_eq!(
+            sibling["row_ids"].as_array().map(Vec::len),
+            changed["rows"].as_array().map(Vec::len)
+        );
+    }
+
+    #[test]
+    fn a_missed_change_sends_every_row() {
+        let mut outbound = Outbound::default();
+        let activity = vis_testkit::load_fixture("activity");
+        outbound.transform(update("A", 1, &activity), false, false, |_, _| false);
+        let after = outbound.transform(update("A", 5, &activity), false, false, |_, _| false);
+        assert_eq!(after["block"]["activity"], activity);
+        assert!(after.get("row_ids").is_none());
+    }
+
+    #[test]
+    fn a_client_that_joins_the_rows_holds_every_whole_activity() {
+        let row = |id: &str, state: &str| json!({"id":id,"state":state});
+        let mut outbound = Outbound::default();
+        let mut held: Vec<Value> = Vec::new();
+        for (base, (rows, sent)) in (1..).zip([
+            (vec![row("a", "running"), row("b", "running")], None),
+            // One row changed and one is new.
+            (
+                vec![row("a", "done"), row("b", "running"), row("c", "running")],
+                Some(2),
+            ),
+            (
+                vec![row("a", "done"), row("b", "running"), row("c", "running")],
+                Some(0),
+            ),
+            // A row went away and the order changed.
+            (vec![row("c", "done"), row("a", "done")], Some(1)),
+            // Rows without their own id go out whole, and so do the next ones.
+            (vec![row("x", "running"), row("x", "running")], None),
+            (vec![row("x", "running"), row("y", "running")], None),
+            (vec![row("x", "done"), row("y", "running")], Some(1)),
+        ]) {
+            let event = update("A", base, &json!({"rows":rows}));
+            let frame = outbound.transform(event, false, false, |_, _| false);
+            let given = frame["block"]["activity"]["rows"].as_array().unwrap();
+            if let Some(ids) = frame["row_ids"].as_array() {
+                assert_eq!(Some(given.len()), sent);
+                let find = |id: &Value| given.iter().chain(&held).find(|row| row["id"] == *id);
+                held = ids.iter().map(|id| find(id).unwrap().clone()).collect();
+            } else {
+                assert_eq!(sent, None);
+                held.clone_from(given);
+            }
+            assert_eq!(held, rows);
+        }
     }
 }

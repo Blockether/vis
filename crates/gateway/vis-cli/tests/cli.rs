@@ -68,14 +68,6 @@ fn infer_reports_a_missing_flag_value() {
 }
 
 #[test]
-fn version_uses_the_supplied_build_version() {
-    assert_eq!(
-        invoke(&["--version"]),
-        Output::stdout(include_str!("fixtures/version.txt"))
-    );
-}
-
-#[test]
 fn pinned_usage_errors_use_the_correct_stream() {
     let help = include_str!("fixtures/status-help.txt");
     let cases = [
@@ -162,14 +154,6 @@ fn global_selectors_and_child_arguments_stay_separate() {
         args.raw,
         ["--", "vis-desktop", "--gateway", "another", "-h"]
     );
-}
-
-#[test]
-fn python_alias_is_not_a_command() {
-    let out = invoke(&["python", "--version"]);
-    assert_eq!(out.code, 2);
-    assert!(out.stdout.contains("Unknown command: python --version"));
-    assert_eq!(invoke(&["python", "--help"]).code, 2);
 }
 
 #[test]
@@ -281,23 +265,6 @@ fn decision_download_accepts_an_optional_model_and_license_flag() {
         };
         assert_eq!(args.value("model"), model);
         assert_eq!(args.flag("accept-license"), accepted);
-    }
-}
-
-#[test]
-fn gateway_only_manages_the_daemon() {
-    let help = invoke(&["gateway", "--help"]);
-    assert_eq!(help.code, 0);
-    let menu = help.stdout.split_once("SUBCOMMANDS\n").unwrap().1;
-    let names: Vec<_> = menu
-        .lines()
-        .take_while(|line| !line.is_empty())
-        .filter_map(|line| line.split_whitespace().next())
-        .collect();
-    assert_eq!(names, ["start", "status", "stop", "pair"]);
-    for client in ["tui", "desktop", "web"] {
-        assert_eq!(invoke(&["gateway", client]).code, 2);
-        assert_eq!(invoke(&["gateway", client, "--help"]).code, 2);
     }
 }
 

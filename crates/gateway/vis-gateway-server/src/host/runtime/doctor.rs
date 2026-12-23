@@ -404,38 +404,15 @@ mod tests {
     }
 
     #[test]
-    fn each_extension_result_has_the_doctor_text() {
-        let failed = [
-            extensions::LoadFailure::new(
-                None,
-                Some("unreadable.ext".into()),
-                &"Cannot read source.",
-            ),
-            extensions::LoadFailure::new(
-                Some("bad".into()),
-                Some("bad.ext".into()),
-                &"Cannot bind tool.",
-            ),
-        ];
-        let text: Vec<_> = messages(&["good".into()], &failed)
-            .into_iter()
-            .map(|m| (m.level, m.ext, m.message))
-            .collect();
-        let row = |level, text: &str| (level, "extensions".to_owned(), text.to_owned());
-        assert_eq!(
-            text,
-            [
-                row(Level::Info, "Extension \"good\" loaded."),
-                row(
-                    Level::Warn,
-                    "Extension \"unreadable.ext\" did not load: Cannot read source."
-                ),
-                row(
-                    Level::Warn,
-                    "Extension \"bad\" did not load: Cannot bind tool."
-                ),
-            ]
-        );
+    fn a_failed_extension_is_a_warning_with_its_name_or_file_and_the_cause() {
+        for (name, label) in [(Some("bad".to_owned()), "bad"), (None, "bad.ext")] {
+            let failure =
+                extensions::LoadFailure::new(name, Some("bad.ext".into()), &"Cannot bind tool.");
+            let found = messages(&[], &[failure]);
+            assert_eq!(found[0].level, Level::Warn);
+            assert!(found[0].message.contains(&format!("\"{label}\"")));
+            assert!(found[0].message.contains("Cannot bind tool."));
+        }
     }
 
     #[test]

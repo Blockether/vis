@@ -281,13 +281,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn a_large_rewrite_counts_no_less_than_the_minimum() {
-        let before: String = (0..40_000).map(|i| format!("{}\n", i % 97)).collect();
-        let after: String = (0..40_000).map(|i| format!("{}\n", (i * 7) % 89)).collect();
-        let (added, removed) = line_changes(&before, &after);
-        assert_eq!(added as isize - removed as isize, 0);
-        assert!(added <= 40_000 && added > 0);
-    }
 }

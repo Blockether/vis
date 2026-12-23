@@ -128,7 +128,7 @@ describe('outlineStatus', () => {
       'queued',
       'waiting',
       'cancelled',
-      'cancelled',
+      'interrupted',
       'failed',
       'failed',
     ]);
@@ -139,13 +139,14 @@ describe('outlineStatus', () => {
       'done',
       'running',
       'failed',
-      'cancelled',
+      'interrupted',
     ]);
   });
 
   it('gives no state for a missing or unknown status', () => {
     expect(outlineStatus()).toBeNull();
     expect(outlineStatus('sent')).toBeNull();
+    expect(outlineStatus('unknown')).toBeNull();
     expect(outlineStatus('constructor')).toBeNull();
   });
 

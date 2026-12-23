@@ -1,6 +1,5 @@
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::time::Instant;
 use vis_store::{FinishTurn, NewSession, NewTurn, SessionStore, TurnStatus, TurnStore};
 use vis_store_sqlite::SqliteStore;
 
@@ -140,100 +139,4 @@ fn overlapping_folds_survive_retries_prefix_forks_and_reopen() {
     parent.check(&db, &sid);
     drop(db);
     child.check(&dir.open(), &fork);
-}
-
-#[test]
-#[ignore = "measures cold replay after replacing every rank once"]
-fn cold_fold_replay_after_single_replacements() {
-    for n in [1_000_usize, 10_000] {
-        let dir = Temp::new("replacements");
-        let db = dir.open();
-        let sid = session(&db);
-        let (id, state) = turn(&db, &sid);
-        let mut expected = Vec::with_capacity(n);
-        let mut head = (0, 0);
-        for i in 0..2 * n {
-            let prior = u64::try_from(i).unwrap();
-            let intent = json!({"summary": format!("fold {i:05}")});
-            // The stride is coprime to both sizes, so each live rank occurs once.
-            let rank = (i >= n).then_some(i * 7_919 % n);
-            assert_eq!(head.0, prior);
-            head = db
-                .append_fold(&id, &state, head, rank.as_slice(), &intent)
-                .unwrap()
-                .unwrap();
-            if let Some(index) = rank {
-                expected.remove(index);
-            }
-            expected.push(intent);
-        }
-        drop(db);
-
-        let db = dir.open();
-        let start = Instant::now();
-        let cold = db.session_folds(&sid).unwrap();
-        let elapsed = start.elapsed();
-        assert_eq!(cold.revision, u64::try_from(2 * n).unwrap());
-        assert_eq!(cold.intents, Value::Array(expected));
-        println!("BENCH appends={n} replacements={n} cold={elapsed:?}");
-    }
-}
-
-#[test]
-#[ignore = "measures fold payload bytes and replay times across 10,000 turns"]
-fn fold_storage_and_replay_by_history_length() {
-    let dir = Temp::new("scale");
-    let sid = session(&dir.open());
-    let mut count = 0;
-    let mut head = (0, 0);
-    let mut expected = Vec::new();
-    for n in [100_u64, 1_000, 10_000] {
-        let db = dir.open();
-        let mut append = std::time::Duration::ZERO;
-        for prior in count..n {
-            let (id, state) = turn(&db, &sid);
-            let intent = json!({"summary":format!("fold {prior:04}")});
-            let start = Instant::now();
-            head = db
-                .append_fold(&id, &state, head, &[], &intent)
-                .unwrap()
-                .unwrap();
-            append += start.elapsed();
-            expected.push(intent);
-            finish(&db, &id, &state);
-        }
-        let writes = n - count;
-        count = n;
-        drop(db);
-
-        let db = dir.open();
-        let start = Instant::now();
-        let cold = db.session_folds(&sid).unwrap();
-        let cold_time = start.elapsed();
-        let start = Instant::now();
-        let warm = db.session_folds(&sid).unwrap();
-        let warm_time = start.elapsed();
-        assert_eq!(cold, warm);
-        assert_eq!(cold.revision, n);
-        assert_eq!(cold.intents.as_array().unwrap(), &expected);
-
-        let conn = rusqlite::Connection::open(db.path().unwrap()).unwrap();
-        let (rows, bytes): (u64, u64) = conn
-            .query_row(
-                "SELECT count(*), sum(length(CAST(removed AS BLOB)) + length(CAST(added AS BLOB)))
-                 FROM session_fold_event",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        // Each nonempty snapshot has k fixed-width objects, k-1 commas and two brackets.
-        let width = u64::try_from(expected[0].to_string().len()).unwrap();
-        let snapshots = n + (width + 1) * n * (n + 1) / 2;
-        assert_eq!(rows, n);
-        assert_eq!(bytes, (width + 4) * n);
-        println!(
-            "BENCH folds={n} event_bytes={bytes} snapshot_bytes={snapshots} \
-             writes={writes} append={append:?} cold={cold_time:?} warm={warm_time:?}"
-        );
-    }
 }

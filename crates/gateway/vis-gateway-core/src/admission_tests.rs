@@ -228,6 +228,7 @@ impl store::Store for Source {
                 is_claimed: false,
                 was_failed: false,
                 was_interrupted: false,
+                team: vis_contract::agents::TeamCounts::default(),
             }))
         })
     }

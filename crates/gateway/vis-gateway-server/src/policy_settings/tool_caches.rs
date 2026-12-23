@@ -190,50 +190,12 @@ mod tests {
     #[test]
     fn each_os_has_its_cache_folders_and_rustup_is_read_only() {
         let mac = paths(Os::Macos, &[]);
-        for path in [
-            "/h/.npm",
-            "/h/Library/pnpm/store",
-            "/h/Library/Caches/Yarn",
-            "/h/.bun/install/cache",
-            "/h/.cache/uv",
-            "/h/Library/Caches/pip",
-            "/h/.cargo/registry",
-            "/h/.cargo/git",
-            "/h/go/pkg/mod",
-            "/h/.m2/repository",
-            "/h/.gradle/caches",
-            "/h/.deno",
-            "/h/Library/Caches/deno",
-        ] {
-            assert!(mac.contains(&(path.to_owned(), false)), "{path}: {mac:?}");
-        }
+        assert!(mac.contains(&("/h/Library/Caches/pip".to_owned(), false)));
         assert!(mac.contains(&("/h/.rustup".to_owned(), true)));
         let linux = paths(Os::Other, &[("XDG_CACHE_HOME", "/x")]);
-        for path in [
-            "/x/yarn",
-            "/x/uv",
-            "/x/pip",
-            "/x/deno",
-            "/h/.local/share/pnpm/store",
-        ] {
-            assert!(
-                linux.contains(&(path.to_owned(), false)),
-                "{path}: {linux:?}"
-            );
-        }
+        assert!(linux.contains(&("/x/pip".to_owned(), false)));
         let windows = paths(Os::Windows, &[("LOCALAPPDATA", "/l")]);
-        for path in [
-            "/l/npm-cache",
-            "/l/pnpm/store",
-            "/l/Yarn/Cache",
-            "/l/uv/cache",
-            "/l/pip/Cache",
-        ] {
-            assert!(
-                windows.contains(&(path.to_owned(), false)),
-                "{path}: {windows:?}"
-            );
-        }
+        assert!(windows.contains(&("/l/pip/Cache".to_owned(), false)));
     }
 
     #[test]

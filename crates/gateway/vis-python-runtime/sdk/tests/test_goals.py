@@ -72,12 +72,6 @@ def test_goal_validation_happens_before_network(objective, budget):
             session.goal(objective, iteration_budget=budget)
 
 
-def test_removed_token_budget_is_not_silently_forwarded_as_a_turn_option():
-    with validation_session() as session:
-        with pytest.raises(TypeError, match="token_budget"):
-            session.goal("work", token_budget=100000)
-
-
 @pytest.mark.parametrize(
     "goal",
     [

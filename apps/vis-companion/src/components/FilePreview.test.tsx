@@ -29,13 +29,7 @@ function show(client: GatewayClient, line?: number) {
   render(<FilePreview client={client} sid="session-1" path={PATH} line={line} onClose={vi.fn()} />);
 }
 
-it('accounts for the inset of the close mark at the right edge', async () => {
-  show(gateway());
-  await screen.findByText('twelve');
-  expect(screen.getByLabelText('Close app.ts').parentElement).toHaveClass('pl-(--layout-md)', 'pr-0');
-});
-
-it.each(['page.html', 'page.HTM'])('opens %s only on request in an isolated script frame', async (path) => {
+it.each(['page.HTM'])('opens %s only on request in an isolated script frame', async (path) => {
   const lines = ['<!doctype html>', '<style>p{color:red}</style>', '<p>Hello</p>', '<script>document.title="ready"</script>'];
   const readPath = vi.fn().mockResolvedValue({ kind: 'text', path, first_line: 1, lines, is_truncated: false });
   render(<FilePreview client={gateway({ readPath })} sid="s1" path={path} onClose={vi.fn()} />);

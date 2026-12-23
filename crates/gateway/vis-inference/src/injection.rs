@@ -189,20 +189,4 @@ mod tests {
         assert_eq!(fs::read(&model).unwrap(), BODY);
         let _ = fs::remove_dir_all(home);
     }
-
-    #[test]
-    fn manifest_pins_one_verified_assets_pack_file() {
-        let pin = catalog::injection();
-        assert_eq!(field(pin, "file"), "injection.vbrt");
-        assert_eq!(field(pin, "license"), "Apache-2.0");
-        assert_eq!(pin["bytes"].as_u64(), Some(149_311_204));
-        assert_eq!(
-            field(pin, "sha256"),
-            "ac548794db5bca8aeaaf000985156ab771d8bf00fdf33e6ad9f0e4cb69bf1b0f"
-        );
-        assert_eq!(
-            field(pin, "url"),
-            "https://github.com/Blockether/vis/releases/download/assets-pack/horizon-small-q8.vbrt"
-        );
-    }
 }

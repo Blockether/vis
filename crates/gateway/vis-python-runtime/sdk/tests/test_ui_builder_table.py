@@ -56,16 +56,6 @@ def _sample(field, path) -> Any:
     return "one"
 
 
-def test_builder_paths_are_unique():
-    paths = [row["name"] for row in _rows()]
-    assert len(set(paths)) == len(paths) == 63
-
-
-def test_python_note_paths_name_builders():
-    paths = {row["name"] for row in _rows()}
-    assert PYTHON_NOTES and PYTHON_NOTES.keys() <= paths
-
-
 def test_generated_builders_can_load_before_ui():
     subprocess.run(
         [

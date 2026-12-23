@@ -22,8 +22,30 @@ pub fn text_message(role: Role, text: impl Into<String>) -> Message {
     Message::new(role, vec![Content::Text { text: text.into() }.into()])
 }
 
+/// Why a call of a complete reply has no result: the turn stopped first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unfinished {
+    /// The call ran when the turn stopped.
+    Interrupted,
+    NotRun,
+}
+
+impl Unfinished {
+    /// What the model reads in place of the result.
+    fn notice(self) -> &'static str {
+        match self {
+            Self::Interrupted => {
+                "Interrupted: the turn stopped while this call was running. It may have partly run. Check its effects before you run it again."
+            }
+            Self::NotRun => "Not run: the turn stopped before this call started.",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToolResult {
+    /// All output, or the output so far of a call that was interrupted.
     pub stdout: Option<String>,
     /// A tool error is model input. A fatal error also ends the turn.
     pub error: Option<String>,
@@ -31,6 +53,8 @@ pub struct ToolResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_detail: Option<Value>,
     pub fatal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<Unfinished>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_timeout: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -62,8 +86,6 @@ fn is_zero(value: &u64) -> bool {
 
 impl ToolResult {
     pub(crate) fn display_fields(&self, row: &mut Value) {
-        row["is_timeout"] = json!(self.is_timeout);
-        row["is_repaired"] = json!(self.is_repaired);
         self.write_result_detail(row);
         if let Some(code) = &self.display_code {
             row["display_code"] = json!(code);
@@ -74,6 +96,11 @@ impl ToolResult {
         if let Some((detail, row)) = self.result_detail.as_ref().zip(row.as_object_mut()) {
             row.insert("result_detail".into(), detail.clone());
         }
+    }
+
+    /// True when the provider gets the result as an error.
+    fn is_error(&self) -> bool {
+        self.error.is_some() || self.unfinished.is_some()
     }
 
     /// One bounded stdout for the live wire and the saved transcript.
@@ -103,9 +130,13 @@ impl ToolResult {
                 )
             })
             .filter(|text| !blank(text));
-        match (stdout, &self.error) {
+        let error = self
+            .error
+            .as_deref()
+            .or_else(|| self.unfinished.map(Unfinished::notice));
+        match (stdout, error) {
             (Some(out), Some(err)) => format!("{out}\n{err}"),
-            (_, Some(err)) => err.clone(),
+            (_, Some(err)) => err.to_owned(),
             (Some(out), None) => out,
             _ => String::new(),
         }
@@ -124,26 +155,6 @@ pub struct Form {
     #[serde(alias = "finished_at_ms")]
     pub finished_at: u64,
     pub result: ToolResult,
-}
-
-impl Form {
-    pub fn to_wire(&self, form_index: usize) -> Value {
-        let mut row = json!({"position": form_index, "code": self.code, "svar_tool_call_id": self.call.id,
-                             "tool_name": self.call.name});
-        block_display(&mut row, &self.code, self.display_language.as_deref());
-        self.result.display_fields(&mut row);
-        if let Some(stdout) = self.result.display_stdout() {
-            row["stdout"] = json!(stdout);
-        }
-        if let Some(err) = &self.result.error {
-            row["error"] = json!(err);
-        }
-        if let Some(start) = self.started_at {
-            row["started_at"] = json!(start);
-            row["duration_ms"] = json!(self.finished_at.saturating_sub(start));
-        }
-        row
-    }
 }
 
 pub(crate) fn block_display(payload: &mut Value, source: &str, language: Option<&str>) {
@@ -219,7 +230,7 @@ impl Step {
         events
     }
 
-    /// Form envelopes for the transcript store. Live block events use `Form::to_wire`.
+    /// Form envelopes for the transcript store. Clients get `step_view::form_block`.
     pub fn stored_forms(&self) -> Vec<Value> {
         let scope = self.turn_position.map(|turn| {
             Scope {
@@ -264,6 +275,9 @@ impl Step {
                     }
                 }
                 result.write_result_detail(&mut row);
+                if let Some(unfinished) = result.unfinished {
+                    row["unfinished"] = json!(unfinished);
+                }
                 if result.is_timeout {
                     row["is_timeout"] = json!(true);
                 }
@@ -279,28 +293,6 @@ impl Step {
                 row
             })
             .collect()
-    }
-
-    pub fn to_wire(&self) -> Value {
-        let blocks: Vec<_> = self
-            .forms
-            .iter()
-            .enumerate()
-            .map(|(i, f)| f.to_wire(i))
-            .collect();
-        let mut row =
-            json!({"position": self.position, "blocks": blocks, "thinking": self.thinking()});
-        if let Some(route) = &self.assistant.origin {
-            row["llm_provider"] = json!(route.provider);
-            row["llm_model"] = json!(route.model);
-        }
-        if let Some(usage) = &self.usage {
-            row["api_usage"] = token_wire(usage);
-        }
-        if let Some(err) = &self.error {
-            row["error"] = json!(err);
-        }
-        row
     }
 
     pub fn thinking(&self) -> Option<String> {
@@ -336,20 +328,23 @@ impl Step {
         if old_turn.is_some() || !same_route {
             out.retain(|message| message.parts.kind() != Some(MessageKind::PressureHint));
         }
-        let failed = self.forms.iter().any(|f| f.result.error.is_some());
-        let paired = !failed
-            && assistant
-                .parts
-                .iter()
-                .filter(|p| matches!(p.content, Content::ToolCall(_)))
-                .count()
-                == self.forms.len();
+        let mut calls = 0;
+        // A provider refuses each later request that has a call name it does not allow.
+        // Such a name is a mistake of the model: only this step goes out as text.
+        let named = assistant.parts.iter().all(|p| match &p.content {
+            Content::ToolCall(call) => {
+                calls += 1;
+                sendable(&call.name)
+            }
+            _ => true,
+        });
+        let paired = named && calls == self.forms.len();
         let mut ordinal = 0;
         let mut results = Vec::new();
         let mut receipts = Vec::new();
         let mut fold_span = None;
         assistant.parts.retain_mut(|p| match &mut p.content {
-            Content::Thinking { .. } => old_turn.is_none() && same_route && !failed,
+            Content::Thinking { .. } => old_turn.is_none() && same_route && paired,
             Content::ToolCall(call) if paired => {
                 let Some(form) = self.forms.get(ordinal) else {
                     return false;
@@ -364,6 +359,7 @@ impl Step {
                 }
                 if self.forms.len() == 1
                     && form.result.fold_count == 1
+                    && !form.result.is_error()
                     && !form.result.fatal
                     && !form.result.is_timeout
                     && !form.result.is_repaired
@@ -373,6 +369,11 @@ impl Step {
                     fold_span = Some(span.clone());
                 }
                 let mut text = form.result.replay_text();
+                let is_error = form.result.is_error();
+                if blank(&text) && is_error {
+                    // Anthropic refuses an error result without text.
+                    text = "The call failed without a message.".into();
+                }
                 if blank(&text) {
                     text = self.no_output_text.clone().unwrap_or_default();
                 } else if let Some(turn) = old_turn.or(self.turn_position) {
@@ -390,7 +391,7 @@ impl Step {
                     Content::ToolResult {
                         id: call.id.clone(),
                         text,
-                        is_error: false,
+                        is_error,
                     }
                     .into(),
                 );
@@ -445,7 +446,7 @@ impl Step {
                     let source: String = f
                         .code
                         .chars()
-                        .take(if f.result.error.is_some() {
+                        .take(if f.result.is_error() {
                             2000
                         } else {
                             usize::MAX
@@ -499,13 +500,12 @@ impl Step {
     }
 }
 
-pub fn token_wire(usage: &Usage) -> Value {
-    json!({"input":usage.input,"input_regular":usage.regular_input(),"cached":usage.cache_read,
-        "cache_created":usage.cache_write,"output":usage.output,"reasoning":usage.reasoning})
-}
-
-pub fn trace_wire(steps: &[Step]) -> Value {
-    json!({"iterations": steps.iter().map(Step::to_wire).collect::<Vec<_>>()})
+/// The names that every provider accepts for a tool call.
+fn sendable(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 /// The supplied history must be a settled store snapshot. The current turn is not replayed.
@@ -608,6 +608,13 @@ pub(crate) fn finish_replay(
                 iteration: step.position,
             }),
         ) {
+            // A fold replaces the calls of the step, not the words of the user.
+            messages.extend(
+                step.input
+                    .iter()
+                    .filter(|message| message.parts.kind() == Some(MessageKind::UserRequest))
+                    .cloned(),
+            );
             push_gist(messages, shown, visible, owner);
         } else {
             messages.extend(step.replay(target, None));
@@ -706,7 +713,7 @@ fn turn_ending(turn: &Turn) -> Vec<Message> {
         messages
             .push(text_message(Role::Assistant, text).with_kind(MessageKind::AssistantResponse));
     }
-    if turn.status == Status::Cancelled {
+    if matches!(turn.status, Status::Cancelled | Status::Interrupted) {
         messages.push(
             text_message(Role::User, "The previous turn was interrupted.")
                 .with_kind(MessageKind::RuntimeNotice),
@@ -727,7 +734,7 @@ pub fn normalize_calls(parts: &mut [Part]) {
     }
 }
 
-fn normalize_value(value: &mut Value) {
+pub(crate) fn normalize_value(value: &mut Value) {
     match value {
         Value::Object(map) => {
             *map = std::mem::take(map)
@@ -890,7 +897,10 @@ mod tests {
                 usize::from(receipt.is_some())
             );
             assert_eq!(step.stored_forms()[0]["src"], code);
-            assert_eq!(step.to_wire()["blocks"][0]["code"], code);
+            assert_eq!(
+                crate::step_view::from_step("turn", &step)["blocks"][0]["code"],
+                code
+            );
         }
     }
 
@@ -1075,7 +1085,7 @@ mod tests {
         let messages = step.replay(None, None);
         assert_eq!(messages[0].parts.kind(), Some(MessageKind::ToolCall));
         assert_eq!(messages[1].parts.kind(), Some(MessageKind::ToolResult));
-        step.forms[0].result.error = Some("failed".into());
+        step.assistant.parts.clear();
         assert_eq!(
             step.replay(None, None)[0].parts.kind(),
             Some(MessageKind::ToolReplay)
@@ -1284,9 +1294,80 @@ mod tests {
         let old = result(&step, Some(3));
         assert_eq!(old.result_scope(), Some((3, 2)));
         assert!(old.protected_step());
-        step.forms[0].result.error = Some("failed".into());
-        let failed = result(&step, Some(3));
-        assert!(failed.is_tool_replay() && failed.protected_step());
+        // A form without a native call goes out as text.
+        step.assistant.parts.clear();
+        let text = result(&step, Some(3));
+        assert!(text.is_tool_replay() && text.protected_step());
+    }
+
+    #[test]
+    fn failed_and_unfinished_calls_keep_their_native_pair_and_thinking() {
+        let mut step = tool_step();
+        let route = Route {
+            provider: "p".into(),
+            model: "m".into(),
+        };
+        step.assistant.origin = Some(route.clone());
+        step.assistant.parts.insert(
+            0,
+            Content::Thinking {
+                text: "plan".into(),
+                signature: Some("signed".into()),
+                redacted: false,
+            }
+            .into(),
+        );
+        let results = [
+            (Some("fault"), None, "out", "out\nfault"),
+            (Some(""), None, "", "The call failed without a message."),
+            (
+                None,
+                Some(Unfinished::Interrupted),
+                "out",
+                "out\nInterrupted:",
+            ),
+            (None, Some(Unfinished::NotRun), "", "Not run:"),
+        ];
+        for (error, unfinished, stdout, expected) in results {
+            step.forms[0].result = ToolResult {
+                stdout: Some(stdout.into()),
+                error: error.map(str::to_owned),
+                unfinished,
+                ..ToolResult::default()
+            };
+            let live = step.replay(Some(&route), None);
+            assert!(matches!(live[0].parts[0].content, Content::Thinking { .. }));
+            for messages in [live, step.replay(None, Some(3))] {
+                let [called, answered] = &messages[..] else {
+                    panic!("a call and its result")
+                };
+                let Some(Content::ToolCall(call)) = called.parts.last().map(|p| &p.content) else {
+                    panic!("a native call")
+                };
+                let Content::ToolResult { id, text, is_error } = &answered.parts[0].content else {
+                    panic!("a native result")
+                };
+                assert!(
+                    *is_error && *id == call.id && text.contains(expected),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_name_that_a_provider_refuses_goes_out_as_text() {
+        let mut step = tool_step();
+        for part in step.assistant.parts.iter_mut() {
+            if let Content::ToolCall(call) = &mut part.content {
+                call.name = "functions.py3".into();
+            }
+        }
+        step.forms[0].result.error = Some("Use the session tool py3.".into());
+        let [message] = &step.replay(None, None)[..] else {
+            panic!("one text message")
+        };
+        assert!(message.parts.is_tool_replay());
     }
 
     #[test]

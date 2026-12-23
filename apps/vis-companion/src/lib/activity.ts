@@ -7,9 +7,8 @@
  * tool calls that produced them, and never enters the model's context.
  *
  * It is NOT a Live View. Protocol 8 stopped shipping it as a classified view
- * addressed from a distance by an anchor. Protocol 9 gives both running and settled
- * revisions the one `block.activity` event type; the settled revision is durable. It
- * is parsed here and painted by `ActivityPanel` —
+ * addressed from a distance by an anchor. It is part of its step block, running or
+ * settled. It is parsed here and painted by `ActivityPanel` —
  * the Live View rail shares some body components, but not the Activity lifecycle.
  *
  * History-backed snapshots are bounded windows, not complete histories. Their
@@ -613,11 +612,12 @@ export function failedVerdicts(activity: ActivityProjection): number {
  * Close every invocation a snapshot still reports running, as the engine's
  * `settle-running` does when the enclosing evaluation ends. A snapshot taken before
  * that settlement can outlive its form, and a finished step must not count work
- * that nothing is doing any more. Returns the same object when nothing is running.
+ * that nothing is doing any more. `idle` is for work without a known end; it is not counted.
+ * Returns the same object when nothing is running.
  */
 export function settleActivity(
   activity: ActivityProjection,
-  outcome: 'failed' | 'cancelled',
+  outcome: 'failed' | 'cancelled' | 'idle',
 ): ActivityProjection {
   const running = activity.counts.running;
   if (running === 0) return activity;
@@ -631,7 +631,8 @@ export function settleActivity(
   return {
     ...activity,
     state: outcome,
-    counts: { ...activity.counts, running: 0, [outcome]: activity.counts[outcome] + running },
+    counts: { ...activity.counts, running: 0,
+      ...(outcome === 'idle' ? {} : { [outcome]: activity.counts[outcome] + running }) },
     rows: activity.rows.map(settleRow),
   };
 }
@@ -1050,83 +1051,5 @@ export function activityProjectionFromWire(value: unknown): ActivityProjection |
     state,
     counts: counts as ActivityProjection['counts'],
     rows,
-  };
-}
-
-// A stream of `block.activity` events sends a form's receipt whole once. Each later
-// event of that form carries `row_ids`, every row id in order, and only the rows that
-// changed since the previous event of that form on the same stream. The gateway and
-// this decoder keep that state per connection, so a reconnect starts with whole receipts.
-// The rules mirror the stream rules in `contract/schema/activity.json`.
-
-const ACTIVITY_STREAM_FORM_LIMIT = 256;
-
-type ActivityStreamForm = { turn: string; rows: Map<string, unknown> };
-
-function streamRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function activityStreamRows(activity: Record<string, unknown>): Map<string, unknown> | null {
-  const rows = activity.rows;
-  if (!Array.isArray(rows)) return null;
-  const byId = new Map<string, unknown>();
-  for (const row of rows) {
-    const id = streamRecord(row)?.id;
-    if (typeof id !== 'string' || byId.has(id) || id === '') return null;
-    byId.set(id, row);
-  }
-  return byId;
-}
-
-/**
- * A decoder for ONE SSE connection. It turns a compact `block.activity` event back
- * into the whole receipt, without `row_ids`, and passes every other event unchanged.
- * `terminalTypes` are the event types that end a turn.
- */
-export function activityStreamDecoder(
-  terminalTypes: ReadonlySet<string>,
-): (event: Record<string, unknown>) => Record<string, unknown> {
-  let forms = new Map<string, ActivityStreamForm>();
-  return (event) => {
-    const turn = JSON.stringify([event.session_id ?? null, event.turn_id ?? null]);
-    const activity = streamRecord(event.activity);
-    if (event.type !== 'block.activity' || !activity) {
-      if (typeof event.type === 'string' && terminalTypes.has(event.type)) {
-        forms = new Map([...forms].filter(([, form]) => form.turn !== turn));
-      }
-      return event;
-    }
-    const key = JSON.stringify([
-      event.session_id ?? null,
-      event.turn_id ?? null,
-      event.iteration ?? null,
-      event.form_index ?? null,
-    ]);
-    const changed = activityStreamRows(activity);
-    let decoded = event;
-    if (Array.isArray(event.row_ids) && changed) {
-      const known = new Map([...(forms.get(key)?.rows ?? []), ...changed]);
-      const { row_ids: rowIds, ...rest } = event;
-      decoded = {
-        ...rest,
-        activity: {
-          ...activity,
-          rows: (rowIds as unknown[]).flatMap((id) =>
-            typeof id === 'string' && known.has(id) ? [known.get(id)] : [],
-          ),
-        },
-      };
-    }
-    const rows = activityStreamRows(streamRecord(decoded.activity) ?? {});
-    if (rows) {
-      if (forms.size >= ACTIVITY_STREAM_FORM_LIMIT) forms = new Map();
-      forms.set(key, { turn, rows });
-    } else {
-      forms.delete(key);
-    }
-    return decoded;
   };
 }

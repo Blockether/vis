@@ -4,7 +4,7 @@ import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { JUMP_MARGIN } from '../lib/transcript-outline';
 import type { SessionScreenHandle } from './SessionScreen';
-import { renderSessionScreen } from './session-screen-harness';
+import { renderSessionScreen, turnRow, turnStep } from './session-screen-harness';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -12,9 +12,9 @@ it.each([
   { side: 'request', term: 'Turn 0' },
   { side: 'reply', term: 'number 0' },
 ] as const)('pages in an old $side and seats its first match, not its turn header', async ({ side, term }) => {
-  const turns = Array.from({ length: 64 }, (_, position) => ({
+  const turns = Array.from({ length: 64 }, (_, position) => turnRow({
     turn_id: `t${position}`, position: position + 1, request: `Turn ${position}`,
-    status: 'completed', iterations: [{ assistant_prose: `Reply number ${position}.` }],
+    steps: [turnStep(`t${position}`, 1, { status: 'done', assistant_prose: `Reply number ${position}.` })],
   }));
   let offset = 56;
   const transcriptEarlier = vi.fn(async () => { offset = 0; return turns; });

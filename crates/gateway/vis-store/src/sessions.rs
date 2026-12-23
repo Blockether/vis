@@ -170,5 +170,6 @@ pub struct SessionPageFacts {
     /// The ID of the root row of the latest state.
     pub root_id: Option<String>,
     pub agent: Option<Agent>,
-    pub team: Option<AgentTeamCounts>,
+    /// Zero of each for a session that has no agents.
+    pub team: vis_contract::agents::TeamCounts,
 }

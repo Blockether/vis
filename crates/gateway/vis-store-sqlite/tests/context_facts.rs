@@ -1,6 +1,5 @@
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
-use std::time::Instant;
 use vis_store::{
     FinishTurn, FoldFacts, ForkSession, IterationStore, NewIteration, NewSession, NewTurn,
     PressureFacts, SessionStore, TurnStatus, TurnStore,
@@ -252,49 +251,4 @@ fn sibling_facts_do_not_shadow_the_common_parent() {
     expected.append(&db, &sid, &[Fold("right"), Measure(33)]);
     drop(db);
     assert_eq!(Facts::read(&dir.open(), &sid), expected);
-}
-
-#[test]
-#[ignore = "measures first reads after reopening progressively longer histories"]
-fn cold_reads_by_history_length() {
-    for case in ["empty", "sparse"] {
-        let dir = Temp::new(case);
-        let sid = session(&dir.open());
-        let mut expected = Facts::empty();
-        let mut count = 0;
-        if case == "sparse" {
-            expected.append(
-                &dir.open(),
-                &sid,
-                &[Measure(80), Fold("first"), Show("a", 1)],
-            );
-            count = 1;
-        }
-        for turns in [100, 1_000, 10_000] {
-            let db = dir.open();
-            for _ in count..turns {
-                db.turn_create(&NewTurn {
-                    session_id: sid.clone(),
-                    status: Some(TurnStatus::Done),
-                    ..Default::default()
-                })
-                .unwrap();
-            }
-            count = turns;
-            drop(db);
-            let mut samples = [0; 9];
-            for sample in &mut samples {
-                let db = dir.open();
-                let start = Instant::now();
-                let actual = Facts::read(&db, &sid);
-                *sample = start.elapsed().as_nanos();
-                assert_eq!(actual, expected);
-            }
-            samples.sort_unstable();
-            println!(
-                "BENCH facts {case} turns={turns} cold_median_ns={}",
-                samples[4]
-            );
-        }
-    }
 }

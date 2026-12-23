@@ -4,7 +4,6 @@ import { draftMessageKey, sessionTitle } from '../../lib/draft-messages';
 import { sessionIsArchived } from '../../lib/fleet';
 import type { GatewayClient } from '../../lib/gateway';
 import { noticeOf } from '../../lib/notification';
-import type { RunningTurn } from '../../lib/running-turn';
 import { useSessionActive } from '../../lib/session-active';
 import type { SessionSubscriptionHub } from '../../lib/subscriptions';
 import type { Session, TranscriptAttachment, TranscriptTurn } from '../../lib/types';
@@ -14,7 +13,8 @@ import { onWake } from '../../lib/wake';
 import { applyFiledViews, type FiledView } from './filed-views';
 import type { SessionParts } from './model';
 import { rememberRows, trimRecordingMetadata, type AttachmentRowCache } from './recording-data';
-import { cancelledTurnSeed, seedRunningTurn, type ScreenRunningTurn } from './turn-data';
+import type { RunningTurn } from './live-turn';
+import { seedRunningTurn } from './turn-data';
 
 /** The hub's state now: `subscribeConnection` reports it before it returns. */
 export function currentConnection(subscriptions: SessionSubscriptionHub, sid: string): boolean {
@@ -53,8 +53,10 @@ export function useConversation({
   }>();
   // Transcript requests can finish out of order. An absent record in their rows
   // never overrides a view close that the gateway has already filed.
-  const turns = useMemo(() => filedViews?.client === client && filedViews.sid === sid
-    ? applyFiledViews(transcriptRows, filedViews.records) : transcriptRows, [client, sid, filedViews, transcriptRows]);
+  const applyFiled = useCallback((rows: TranscriptTurn[]) =>
+    filedViews?.client === client && filedViews.sid === sid
+      ? applyFiledViews(rows, filedViews.records) : rows, [client, sid, filedViews]);
+  const turns = useMemo(() => applyFiled(transcriptRows), [applyFiled, transcriptRows]);
   // Whether the turns on screen were confirmed against the gateway during THIS
   // visit. Cached rows paint the first frame, but a cached 'running' row is a
   // placeholder with no outcome: rendered before confirmation it spins and
@@ -75,7 +77,7 @@ export function useConversation({
   const archiveRevisionRef = useRef(0);
 
   return {
-    activityHistorySource, openingTranscript, session, setSession, setTurns, setFiledViews, turns,
+    activityHistorySource, openingTranscript, session, setSession, setTurns, setFiledViews, applyFiled, turns,
     turnsFresh, setTurnsFresh, draftMessageId, previewSession, setRefusedDraft, isArchived, isUnarchiving,
     setUnarchiving, unarchiveError, setUnarchiveError, archiveRevisionRef,
   };
@@ -123,15 +125,12 @@ export function useTurnState({
   const [runningTurnSeed] = useState(() => seedRunningTurn(client, sid));
   const [running, setRunning] = useState(runningTurnSeed?.status === 'running');
   const [runningTurn, setRunningTurn] = useState<RunningTurn | null>(runningTurnSeed ?? null);
-  const [cancelledTurnSnapshots, setCancelledTurnSnapshots] = useState<
-    ReadonlyMap<string, RunningTurn>
-  >(() => cancelledTurnSeed(client, sid));
-  // A finished turn painted from its bubble until its durable row lands. See
-  // `retiredTurnAwaitingRow`. The ref lets `settle` hand it over without a stale read.
-  const [settlingTurn, setSettlingTurn] = useState<RunningTurn | null>(null);
-  const settlingTurnRef = useRef<RunningTurn | null>(null);
-  const attachmentScope = useMemo(() => new Set([...turns.map((turn) => turn.turn_id), runningTurn?.id, settlingTurn?.id]),
-    [turns, runningTurn?.id, settlingTurn?.id]);
+  // The steps of the transcript store, as of the last publish.
+  const [transcript, setTranscript] = useState(() => client.sessionTranscript(sid).state);
+  // The running turn that this visit opened on while its steps before `from` are read.
+  const [openingTurn, setOpeningTurn] = useState<{ id: string; from: number } | null>(null);
+  const attachmentScope = useMemo(() => new Set([...turns.map((turn) => turn.turn_id), runningTurn?.id]),
+    [turns, runningTurn?.id]);
   const [attachmentCache, setAttachmentCache] = useState<AttachmentRowCache>(() => ({
     scope: attachmentScope, recent: new Map(), metadata: new Map(),
   }));
@@ -148,8 +147,9 @@ export function useTurnState({
 
   return {
     loading, setLoading, setDetailLabels, sessionAgentName, sessionGoal, connected, setConnected, openedAt,
-    runningTurnSeed, running, setRunning, runningTurn, setRunningTurn, cancelledTurnSnapshots,
-    setCancelledTurnSnapshots, settlingTurn, setSettlingTurn, settlingTurnRef, setAttachmentCache,
+    runningTurnSeed, running, setRunning, runningTurn, setRunningTurn, transcript, setTranscript,
+    openingTurn, setOpeningTurn,
+    setAttachmentCache,
     attachmentRows, recordingMetadata, rememberAttachmentRows, turnsRef,
   };
 }
@@ -188,8 +188,8 @@ export function useRunningTurnState({
   route: { sid },
   turnState: { runningTurnSeed, setRunningTurn },
 }: Pick<SessionParts, 'route' | 'turnState'>) {
-  const runningTurnRef = useRef<ScreenRunningTurn | null>(runningTurnSeed ?? null);
-  const updateRunningTurn = useCallback((update: (turn: ScreenRunningTurn | null) => ScreenRunningTurn | null) => {
+  const runningTurnRef = useRef<RunningTurn | null>(runningTurnSeed ?? null);
+  const updateRunningTurn = useCallback((update: (turn: RunningTurn | null) => RunningTurn | null) => {
     const next = update(runningTurnRef.current);
     runningTurnRef.current = next;
     setRunningTurn(next);
@@ -199,9 +199,7 @@ export function useRunningTurnState({
   const runningTurnSidRef = useRef(sid);
   // Turns that this screen settled from a terminal frame or a registry verdict. They
   // really ended, so a stale `live` session row must never reopen their bubbles.
-  const endedTurnIdsRef = useRef(new Set<string>());
-
-  return { runningTurnRef, updateRunningTurn, runningTurnSidRef, endedTurnIdsRef };
+  return { runningTurnRef, updateRunningTurn, runningTurnSidRef };
 }
 
 export function buildSessionTitle({

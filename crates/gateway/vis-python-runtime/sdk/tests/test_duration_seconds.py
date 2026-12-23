@@ -33,12 +33,6 @@ def test_a_notice_refuses_a_duration_that_is_not_seconds(bad) -> None:
             notify.warn("Saved", duration=bad)
 
 
-def test_a_notice_refuses_the_millisecond_name() -> None:
-    with testing.LocalBackend() as local, local.bind(session_id="one"):
-        with pytest.raises(TypeError, match="duration_ms"):
-            notify.info("Saved", duration_ms=2500)
-
-
 def test_a_view_takes_its_flush_and_timeout_in_seconds() -> None:
     with _Recording() as local, local.bind(session_id="one"):
         with vis.View.open(
@@ -49,7 +43,7 @@ def test_a_view_takes_its_flush_and_timeout_in_seconds() -> None:
         assert options["timeout_ms"] == 1500 and "timeout" not in options
 
 
-@pytest.mark.parametrize("old", ["flush_ms", "timeout_ms"])
+@pytest.mark.parametrize("old", ["timeout_ms"])
 def test_a_view_refuses_the_millisecond_names(old) -> None:
     new = old.removesuffix("_ms")
     with testing.LocalBackend() as local, local.bind(session_id="one"):

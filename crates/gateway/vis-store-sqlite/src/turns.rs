@@ -257,6 +257,14 @@ impl SqliteStore {
                 crate::execute_cached(db, "INSERT OR IGNORE INTO session_attachment_meta(attachment_id,key,value)
                     SELECT id,'transcription',json_object('status','unavailable') FROM session_attachment WHERE session_turn_soul_id=?1
                     AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*'", [id])?;
+                // A run can end without the step that it closes: nothing stays open.
+                let status = match finish.status.unwrap_or_default() {
+                    TurnStatus::Error => "failed",
+                    TurnStatus::Interrupted if finish.prior_outcome.as_deref() == Some("cancelled") => "cancelled",
+                    TurnStatus::Done => "done",
+                    _ => "interrupted",
+                };
+                crate::steps::close(db, status, |open| open == state)?;
                 after(db)?;
             }
             Ok(updated)

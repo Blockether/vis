@@ -240,10 +240,13 @@ impl StreamCodec for Stream {
                             &mut events,
                         );
                     }
-                    if let Some(raw) = choice["finish_reason"].as_str() {
+                    if let Some(raw) = choice["finish_reason"]
+                        .as_str()
+                        .filter(|raw| !raw.is_empty())
+                    {
                         let pending: Vec<_> =
                             out.slots.keys().copied().filter(|i| *i >= 2).collect();
-                        if matches!(raw, "tool_calls" | "function_call" | "stop") {
+                        if matches!(raw, "tool_calls" | "function_call" | "stop" | "end") {
                             for i in pending {
                                 out.complete_tool(i, None, &mut events);
                             }

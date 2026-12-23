@@ -16,5 +16,6 @@ pub mod queue;
 pub mod reducer;
 pub mod request_health;
 mod stdout;
+pub mod step_view;
 pub mod title;
 pub mod transcript;

@@ -7,7 +7,7 @@ use vis_gateway_core::{
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 
-const VERSION: &str = "25";
+const VERSION: &str = "26";
 const TOKEN: &str = "sekret";
 
 fn fixture(config: Config, readiness: Readiness) -> (Gateway, Rc<ManualClock>) {
@@ -88,67 +88,6 @@ fn validate(definition: &str, body: &Value, registry: &jsonschema::Registry<'_>)
 }
 
 #[test]
-fn removed_evaluation_routes_do_not_dispatch() {
-    let (gateway, _) = open();
-    assert!(
-        ROUTES
-            .iter()
-            .all(|route| !route.path.starts_with("/v1/evals/"))
-    );
-    for operation in [
-        "agreement",
-        "compare",
-        "diagnose",
-        "labels",
-        "leaderboard",
-        "report",
-    ] {
-        let path = format!("/v1/evals/{operation}");
-        let response = ready(gateway.handle(header(
-            call("POST", &path),
-            "authorization",
-            "Bearer sekret",
-        )));
-        assert_eq!(response.status, 404, "{path}");
-    }
-}
-
-#[test]
-fn superseded_protocol_25_operations_are_not_in_the_catalog() {
-    for (method, path) in [
-        (Method::Get, "/v1/automations/:automation-id"),
-        (Method::Put, "/v1/mcp/servers/:name"),
-        (Method::Get, "/v1/projects/:pid"),
-        (Method::Get, "/v1/providers/:provider-id/models"),
-        (Method::Get, "/v1/sessions/:sid/keybindings"),
-        (Method::Get, "/v1/sessions/:sid/model"),
-        (Method::Get, "/v1/sessions/:sid/resources/logs"),
-        (Method::Get, "/v1/sessions/:sid/seq"),
-        (Method::Get, "/v1/sessions/:sid/slashes"),
-        (Method::Delete, "/v1/sessions/:sid/speech/jobs/:job-id"),
-        (Method::Get, "/v1/sessions/:sid/speech/jobs/:job-id"),
-        (Method::Get, "/v1/sessions/:sid/speech/jobs/:job-id/audio"),
-        (Method::Get, "/v1/sessions/:sid/speech/jobs/:job-id/events"),
-        (Method::Get, "/v1/sessions/:sid/turns/:tid/trace"),
-        (Method::Get, "/v1/sessions/:sid/vc/branches"),
-        (Method::Get, "/v1/sessions/:sid/views/input"),
-        (Method::Get, "/v1/sessions/:sid/views/live"),
-        (Method::Delete, "/v1/sessions/:sid/voice/jobs/:job-id"),
-        (Method::Get, "/v1/sessions/:sid/voice/jobs/:job-id"),
-        (Method::Get, "/v1/sessions/:sid/voice/jobs/:job-id/events"),
-        (Method::Get, "/v1/settings/:id"),
-    ] {
-        assert!(
-            !ROUTES
-                .iter()
-                .any(|route| route.method == method && route.path == path),
-            "{} {path} still in the route catalog",
-            method.as_str(),
-        );
-    }
-}
-
-#[test]
 fn review_reaches_the_session_lookup() {
     let (gateway, _) = open();
     let path = "/v1/sessions/invalid-id/review";
@@ -158,9 +97,9 @@ fn review_reaches_the_session_lookup() {
 }
 
 #[test]
-fn a_missing_turn_with_trace_include_is_not_found() {
+fn a_missing_turn_is_not_found() {
     let (gateway, _) = open();
-    let path = "/v1/sessions/00000000-0000-4000-8000-000000000033/turns/unknown?include=trace";
+    let path = "/v1/sessions/00000000-0000-4000-8000-000000000033/turns/unknown";
     let response = ready(gateway.handle(call("GET", path)));
     assert_eq!(response.status, 404);
     assert_eq!(data(&response)["error"]["type"], "turn-not-found");
@@ -518,13 +457,13 @@ fn protocol_verdict_reports_both_versions_and_release_order() {
         Readiness::Ready,
     );
     for key in ["protocol", "min_client", "min_gateway"] {
-        assert_eq!(gateway.protocol()[key], 25, "{key}");
+        assert_eq!(gateway.protocol()[key], 26, "{key}");
     }
     for (protocol, minimum, reason, upgrade, status) in [
-        ("", "25", "unknown", "client", 426),
-        ("24", "99", "client-too-old", "client", 426),
-        ("26", "", "gateway-too-old", "gateway", 426),
-        ("25", " 25 ", "ok", "", 200),
+        ("", "26", "unknown", "client", 426),
+        ("25", "99", "client-too-old", "client", 426),
+        ("27", "", "gateway-too-old", "gateway", 426),
+        ("26", " 26 ", "ok", "", 200),
     ] {
         let mut request = Request::new("GET", "/v1/admin/status");
         for (k, v) in [
@@ -658,8 +597,9 @@ fn leases_reap_only_after_timeout_and_never_resurrect() {
     clock.advance(5_000);
     touch(); // At exactly the interval the gateway does not write.
     clock.advance(115_000);
+    clock.set_wall(u64::MAX); // A wall clock jump ends no lease.
     assert!(remote().is_empty());
-    clock.advance(1);
+    clock.advance_monotonic(1);
     touch(); // Expired, but not yet removed. The request cannot renew it.
     assert_eq!(remote(), [id]);
     assert_eq!(touch().headers.get("x-vis-client-lease-unknown"), Some(id));

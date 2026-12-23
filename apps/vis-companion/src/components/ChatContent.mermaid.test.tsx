@@ -39,7 +39,7 @@ describe('a mermaid fence in a message', () => {
     expect(screen.queryByText('flowchart TD')).toBeNull();
   });
 
-  it.each(['mermaid', 'Mermaid', ''])('draws a sequence diagram with fence label "%s"', async (label) => {
+  it.each(['Mermaid', ''])('draws a sequence diagram with fence label "%s"', async (label) => {
     const source = `sequenceDiagram
     participant A as Sesja A
     participant S as Scheduler

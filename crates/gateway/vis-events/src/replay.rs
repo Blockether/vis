@@ -109,7 +109,7 @@ pub(crate) struct Session {
     pub floor: u64,
     pub metadata: ReadyMetadata,
     pub recovered_task_ends: Vec<Rc<Event>>,
-    pub open_step: Option<Rc<crate::OpenStep>>,
+    pub live_turn: Option<Rc<crate::LiveTurn>>,
     pub attach_deleted: bool,
     pub last_publish: Option<Instant>,
     ring: VecDeque<Rc<Frame>>,
@@ -128,13 +128,12 @@ fn is_terminal(event: &Event) -> bool {
 fn same_key(before: &Event, after: &Event) -> bool {
     match (before.kind(), after.kind()) {
         (Some(Kind::TurnProgress), Some(Kind::TurnProgress)) => true,
-        (Some(Kind::BlockActivity), Some(Kind::BlockActivity)) => {
-            turn(before).is_some()
-                && !before.as_wire()["iteration"].is_null()
-                && !before.as_wire()["form_index"].is_null()
-                && ["turn_id", "iteration", "form_index"]
-                    .iter()
-                    .all(|k| before.as_wire()[*k] == after.as_wire()[*k])
+        (Some(Kind::BlockUpdated), Some(Kind::BlockUpdated)) => {
+            // A client that misses a change of the same running block reads the step.
+            let running = |event: &Event| event.as_wire()["block"]["status"] == "running";
+            running(before)
+                && running(after)
+                && before.as_wire()["block"]["id"] == after.as_wire()["block"]["id"]
         }
         _ => false,
     }
@@ -146,9 +145,7 @@ fn retained(event: Rc<Event>, store: bool) -> Option<Rc<Event>> {
         Some(Kind::TurnProgress) => !["silent_ms", "busy_ms", "deadline_in_ms"]
             .iter()
             .any(|k| body.get(*k).is_some()),
-        Some(Kind::BlockActivity) => ["turn_id", "iteration", "form_index"]
-            .iter()
-            .all(|k| !body[*k].is_null()),
+        Some(Kind::BlockUpdated) => !body["block"]["id"].is_null(),
         _ => false,
     };
     if store || materialized {
@@ -207,7 +204,7 @@ impl Session {
 
     pub(crate) fn park_turn(&mut self, turn: &str, start_seq: u64) {
         if self.turn_start_seq(turn) == Some(start_seq) {
-            self.open_step = None;
+            self.live_turn = None;
             self.running = None;
         }
     }
@@ -215,7 +212,7 @@ impl Session {
     pub fn accept(&mut self, event: Rc<Event>, store: bool, limits: Limits) {
         self.head = event.seq();
         self.last_publish = Some(Instant::now());
-        crate::OpenStep::apply(&mut self.open_step, &event, crate::AttachLimits::default());
+        crate::LiveTurn::apply(&mut self.live_turn, &event, crate::AttachLimits::default());
         self.attach_deleted |= event.kind() == Some(Kind::SessionDeleted);
         if event.kind() == Some(Kind::TurnStarted) {
             self.running = turn(&event).map(|id| (id.into(), event.seq()));
@@ -234,7 +231,7 @@ impl Session {
     }
 
     fn retain(&mut self, event: Rc<Event>, limits: Limits) {
-        if matches!(event.kind(), Some(Kind::BlockActivity | Kind::TurnProgress))
+        if matches!(event.kind(), Some(Kind::BlockUpdated | Kind::TurnProgress))
             && let Some(index) = self
                 .ring
                 .iter()
@@ -388,7 +385,7 @@ impl Session {
             sid,
             cursor,
             ts,
-            self.open_step.as_deref().map(crate::OpenStep::turn_id),
+            self.live_turn.as_deref().map(crate::LiveTurn::turn_id),
             &self.metadata.goal,
         );
         let gap = inside.is_none().then(|| Event::gap(sid, self.head, ts));

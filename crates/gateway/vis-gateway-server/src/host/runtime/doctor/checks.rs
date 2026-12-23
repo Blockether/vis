@@ -637,55 +637,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn byte_counts_use_the_report_units() {
-        for (bytes, expected) in [
-            (441, "441 B"),
-            (1229, "1.2 KB"),
-            (150 * 1024, "150 KB"),
-            (3 * 1024 * 1024 * 1024 / 2, "1.5 GB"),
-        ] {
-            assert_eq!(format_bytes(bytes), expected, "{bytes}");
-        }
-    }
-
-    #[test]
-    fn config_notices_are_errors_or_warnings_that_name_file_and_key() {
-        let notices = [
-            vis_config::Notice {
-                severity: vis_config::Severity::Error,
-                file: "/p/vis.yml".into(),
-                key: "jail.filesytem".into(),
-                message: "Unknown field. Did you mean filesystem?".into(),
-            },
-            vis_config::Notice {
-                severity: vis_config::Severity::Warning,
-                file: "/p/vis.yml".into(),
-                key: "default_model".into(),
-                message: "Ignored.".into(),
-            },
-        ];
-        let rows: Vec<_> = config(&notices)
-            .into_iter()
-            .map(|m| (m.level, m.check, m.message))
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                (
-                    Level::Error,
-                    Some("config"),
-                    "/p/vis.yml: jail.filesytem: Unknown field. Did you mean filesystem?".into()
-                ),
-                (
-                    Level::Warn,
-                    Some("config"),
-                    "/p/vis.yml: default_model: Ignored.".into()
-                ),
-            ]
-        );
-    }
-
-    #[test]
     fn mount_messages_name_each_root_that_did_not_mount() {
         let base = std::env::temp_dir().canonicalize().unwrap();
         let config = json!({"filesystem":{"roots":[

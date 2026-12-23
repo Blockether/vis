@@ -13,7 +13,9 @@ describe('Android live voice preparation', () => {
   ])('copies sources and registers idempotently in %s', (initialActivity) => {
     const fixture = mkdtempSync(join(tmpdir(), 'vis-live-voice-'));
     try {
-      cpSync(join(root, 'native'), join(fixture, 'native'), { recursive: true });
+      // The other native folders hold hundreds of megabytes of build output.
+      for (const folder of ['native/android', 'native/android-test'])
+        cpSync(join(root, folder), join(fixture, folder), { recursive: true });
       const main = join(fixture, 'android/app/src/main');
       const java = join(main, 'java/com/blockether/viscompanion');
       mkdirSync(java, { recursive: true });

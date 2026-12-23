@@ -309,12 +309,13 @@ async fn check_client_collisions() {
     let home = scratch.0.join("state");
     let root = scratch.0.join("project");
     let sources = root.join(".vis/extensions");
+    disable_compiler_workers(&home, &[]);
     let runtime = installed_package(&source, &home);
     fs::create_dir_all(&sources).unwrap();
     fs::write(
         sources.join("greeting.py"),
         r#"from blockether import vis
-ext = vis.Extension("greeting", description="A loose greeting.")
+ext = vis.Extension("greeting", description="A loose greeting.", prompt="Use greet.")
 async def greet() -> str:
     """Return a greeting."""
     return "hello"
@@ -385,7 +386,8 @@ ext.expose(greet, name="greet")
     );
     async fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value) -> (u16, Value) {
         let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-        req.headers.insert("x-vis-protocol", "25");
+        req.headers
+            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
         req.headers
             .insert("authorization", "Bearer extension-conflict-test");
         if !lease.is_empty() {
@@ -433,7 +435,7 @@ ext.expose(greet, name="greet")
     worker.join().unwrap();
 }
 
-fn disable_compiler_workers(home: &Path, extra: &[&str]) {
+pub(crate) fn disable_compiler_workers(home: &Path, extra: &[&str]) {
     // Keep these packages out of the prompts and tool lists of the proofs.
     if let Some(target) = vis_guest::native::Target::host() {
         let base = home.join("extensions/.native").join(target.tag());

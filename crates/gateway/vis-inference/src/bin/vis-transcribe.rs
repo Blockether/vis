@@ -214,33 +214,18 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_confidence_method_fails_before_opening_models_or_audio() {
-        let args = "transcribe --models-dir missing --input recording.wav --confidence-method min"
-            .split_whitespace()
-            .map(OsString::from)
-            .collect::<Vec<_>>();
-        let failure = run(&args, |_| panic!("unexpected progress")).unwrap_err();
-        assert_eq!(failure["code"], "unsupported_confidence_method");
-    }
-
-    #[test]
-    fn unsupported_mode_fails_before_opening_models_or_audio() {
-        let args = "transcribe --models-dir missing --input recording.wav --mode raw"
-            .split_whitespace()
-            .map(OsString::from)
-            .collect::<Vec<_>>();
-        let failure = run(&args, |_| panic!("unexpected progress")).unwrap_err();
-        assert_eq!(failure["code"], "unsupported_mode");
-    }
-
-    #[test]
-    fn unsupported_language_fails_before_opening_models_or_audio() {
-        let args = "transcribe --models-dir missing --input recording.wav --language xx"
-            .split_whitespace()
-            .map(OsString::from)
-            .collect::<Vec<_>>();
-        let failure = run(&args, |_| panic!("unexpected progress")).unwrap_err();
-        assert_eq!(failure["code"], "unsupported_language");
-        assert!(failure["error"].as_str().unwrap().contains("pl"));
+    fn unsupported_choices_fail_before_opening_models_or_audio() {
+        for (flag, code) in [
+            ("--confidence-method min", "unsupported_confidence_method"),
+            ("--mode raw", "unsupported_mode"),
+            ("--language xx", "unsupported_language"),
+        ] {
+            let args = format!("transcribe --models-dir missing --input recording.wav {flag}")
+                .split_whitespace()
+                .map(OsString::from)
+                .collect::<Vec<_>>();
+            let failure = run(&args, |_| panic!("unexpected progress")).unwrap_err();
+            assert_eq!(failure["code"], code);
+        }
     }
 }

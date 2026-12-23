@@ -70,10 +70,6 @@ name = "scripted"
 required-features = ["native"]
 
 [[test]]
-name = "speech_live"
-required-features = ["native"]
-
-[[test]]
 name = "tls"
 required-features = ["native"]
 

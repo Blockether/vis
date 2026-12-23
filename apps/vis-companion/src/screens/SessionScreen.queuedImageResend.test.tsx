@@ -5,7 +5,7 @@ import { GatewayClient, type TurnCancelOutcome } from "../lib/gateway";
 import { attached } from "../lib/attach-test-fixture";
 import type { Session } from "../lib/types";
 import { clearDraftMessage, draftMessageKey } from "../lib/draft-messages";
-import { renderSessionScreen, sessionFixture, subscriptionHub } from "./session-screen-harness";
+import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub, turnRow } from "./session-screen-harness";
 
 // The first bytes of a real PNG: signature, then the IHDR chunk header.
 const PNG = Uint8Array.from([
@@ -15,7 +15,7 @@ const PNG = Uint8Array.from([
 ]);
 
 const runningTurn = () => ({
-  turn: { id: "turn-1", request: "Check the logs", answer: "", iterations: [], startedAt: Date.now(), status: "running" },
+  turn: { id: "turn-1", request: "Check the logs", startedAt: Date.now(), status: "running" },
   seq: 1,
 });
 
@@ -93,14 +93,14 @@ it("re-sends the original image bytes after Esc when the screen was opened again
   const session = sessionFixture();
   let readColdAfterStop = false;
   let sendCold!: (row: Session) => void;
-  let sendRequest!: (row: { status: string; request: string }) => void;
-  const turnStatus = vi.fn(() => new Promise<{ status: string; request: string }>((resolve) => { sendRequest = resolve; }));
+  const transcript = async () => readColdAfterStop
+    ? [turnRow({ turn_id: "turn-1", status: "running", request: "Check the stored logs" })] : [];
   const readSession = vi.fn((_sid: string, _signal?: AbortSignal, includeQueued?: boolean) =>
     readColdAfterStop && includeQueued
       ? new Promise<Session>((resolve) => { sendCold = resolve; })
       : Promise.resolve(session));
   renderSessionScreen({
-    client: { ...client, cachedQueuedTurns: () => [row], session: readSession, turnStatus },
+    client: { ...client, cachedQueuedTurns: () => [row], session: readSession, transcript },
     session,
     subscriptions: events,
   });
@@ -110,18 +110,12 @@ it("re-sends the original image bytes after Esc when the screen was opened again
 
   // The attach resets the tray while the stop is pending. Its reads must not replace the draft.
   readColdAfterStop = true;
-  await act(async () => events.emit(attached("s1", { attach_id: 2, turn: {
-    turn_id: "turn-1", iteration: 0, is_truncated: true,
-    frames: [{ type: "turn.started", turn_id: "turn-1", request: "Check" }],
-  } })));
+  await act(async () => events.emit(attached("s1", { attach_id: 2, turn: attachedTurn("turn-1", [], { request: "Check the stored logs" }) })));
   // The row is still queued until the stop answers, so the tray keeps it from the cache.
   expect(screen.getByRole("region", { name: "Queued messages" })).toBeInTheDocument();
   await act(async () => acceptStop({ status: "cancelling", also_cancelled: [row.turnId] }));
   expect(editor().value).toBe("[IMAGE #1]");
-  await act(async () => {
-    sendCold(session);
-    sendRequest({ status: "streaming", request: "Check the stored logs" });
-  });
+  await act(async () => sendCold(session));
   expect(screen.getByText("Check the stored logs")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
   expect(editor().value).toBe("[IMAGE #1]");

@@ -1,5 +1,5 @@
 use crate::{
-    AttachLimits, AttachRead, AttachReader, Attachment, Event, OpenStep, Subscription,
+    AttachLimits, AttachRead, AttachReader, Attachment, Event, LiveTurn, Subscription,
     attach::{attached_frame, bytes},
     attach_read::{ReadSlots, ReadStart, ReadWait},
     hub::attach::{AttachItem, Capture},
@@ -374,7 +374,7 @@ impl Sse<AttachSource> {
     ) -> Value {
         let sid = &capture.request.session_id;
         let limits = AttachLimits::default();
-        let step = capture.step.as_deref().map_or(Value::Null, OpenStep::wire);
+        let step = capture.step.as_deref().map_or(Value::Null, LiveTurn::wire);
         self.source.outbound.forget_session(sid);
         let missed = rows.and_then(|rows| self.project_missed(rows, limits, deadline));
         let mut frame = attached_frame(

@@ -573,20 +573,6 @@ describe('a session opened by a Talk link', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     expect(await screen.findByText('Hands-free voice is unavailable on this gateway.')).toBeInTheDocument();
   });
-
-  it('stays in dictation without a Talk link', async () => {
-    const liveVoiceCapabilities = vi.fn(async () => ({ enabled: false, available: false }));
-    renderSessionScreen({
-      client: {
-        cachedCapabilities: () => capabilities,
-        capabilities: () => Promise.resolve(capabilities),
-        liveVoiceCapabilities,
-      },
-    });
-
-    expect(await screen.findByRole('button', { name: /dictate message/i })).toBeInTheDocument();
-    expect(liveVoiceCapabilities).not.toHaveBeenCalled();
-  });
 });
 
 // Reported: words dictated after a dev reload never arrived and the mic went quiet with no

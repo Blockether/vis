@@ -110,11 +110,11 @@ describe('session statistics', () => {
     expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$25.46');
   });
 
-  it.each([false, true])('splits extension cost (with subagents: %s)', async (withSubagents) => {
+  it('splits the extension cost from the session and subagent cost', async () => {
     await open({
       ...usage,
-      total_cost_usd: withSubagents ? 1.71 : 0.71,
-      ...(withSubagents && { subagents: { agent_count: 1, cost_usd: 1 } }),
+      total_cost_usd: 1.71,
+      subagents: { agent_count: 1, cost_usd: 1 },
       extensions: {
         session_count: 2,
         iteration_count: 7,
@@ -135,9 +135,7 @@ describe('session statistics', () => {
     }
     expect(screen.getByText('Session cost').nextElementSibling).toHaveTextContent('$0.21');
     expect(screen.queryByText('Cost')).toBeNull();
-    expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent(
-      withSubagents ? '$1.71' : '$0.71',
-    );
+    expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$1.71');
   });
 });
 

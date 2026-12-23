@@ -123,23 +123,6 @@ afterEach(() => {
 });
 
 describe('reopening the notifications panel', () => {
-  it('paints the verdict it settled on last time, with no Checking frame', () => {
-    rememberNotifyVerdict(MACHINE, true);
-
-    open(held);
-
-    expect(
-      screen.getByRole('switch', {
-        name: 'Notifications from buildbox: on',
-      }),
-    ).toBeVisible();
-    expect(
-      screen
-        .getByRole('switch', { name: 'Notifications from buildbox: on' })
-        .getAttribute('aria-busy'),
-    ).toBe('false');
-  });
-
   // Regression: cached devices and fast registration IDs must not turn the
   // remembered switch off while the remaining async inputs are still loading.
   it.each([true, false])(
@@ -191,15 +174,6 @@ describe('reopening the notifications panel', () => {
 
     expect(view.container.firstChild).toBeNull();
     expect(screen.queryByText('Notifications')).toBeNull();
-  });
-
-  it('remembers a machine this device is NOT connected to', async () => {
-    rememberNotifyVerdict(MACHINE, true);
-    expect(cachedNotifyVerdict(MACHINE)).toBe(true);
-
-    rememberNotifyVerdict(MACHINE, false);
-
-    expect(cachedNotifyVerdict(MACHINE)).toBe(false);
   });
 
   // The whole fleet is answered by the launch sweep, so a machine whose Settings

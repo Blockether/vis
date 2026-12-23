@@ -2,11 +2,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { attached } from '../lib/attach-test-fixture';
+import {
+  blockUpdated, renderSessionScreen, sessionFixture, stepText, stepUpdated, subscriptionHub, turnRow, turnStep,
+} from './session-screen-harness';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import activityFixture from '../../../../contract/fixtures/activity.json';
-import { reduceRunningTurnEvent } from '../lib/running-turn';
-import type { SseEvent, TranscriptTurn } from '../lib/types';
+import { stepRevisions } from '../dev/story-steps';
+import type { ActivityProjection } from '../lib/activity';
+import type { CouncilRequest, SseEvent, TranscriptTurn } from '../lib/types';
+
+const activity = activityFixture as unknown as ActivityProjection;
+const councilTurns = councilWake.turns.map((turn) =>
+  turnRow({ ...turn, council: turn.council as CouncilRequest, request_kind: 'council', status: 'done' }));
 
 describe('turn header metadata', () => {
   it.each([false, true])('keeps the canonical position and datetime when live=%s', async (live) => {
@@ -28,7 +36,7 @@ describe('turn header metadata', () => {
             created_at: createdAt,
             request: 'A paginated request',
             status: live ? 'running' : 'completed',
-            iterations: [],
+            steps: [], revisions: [],
           },
         ],
       },
@@ -57,7 +65,7 @@ describe('turn header metadata', () => {
         running_created_at: createdAt,
         running_started_at: createdAt + 10_000,
       }),
-      client: { transcript: async () => [], turnTrace: async () => [] },
+      client: { transcript: async () => [] },
     });
     await screen.findByText('An adopted request');
     await waitFor(() => {
@@ -75,8 +83,7 @@ describe('turn header metadata', () => {
 
 describe('Council transcript requests', () => {
   it('links each sender and opens the stored message from in reply to', async () => {
-    const turns: TranscriptTurn[] = councilWake.turns.map((turn) => ({ ...turn, request_kind: 'council', status: 'done' }));
-    renderSessionScreen({ client: { transcript: async () => turns } });
+    renderSessionScreen({ client: { transcript: async () => councilTurns } });
     for (const { council } of councilWake.turns) {
       const sender = council.author_session_id.slice(0, 8);
       expect((await screen.findAllByRole('button', { name: new RegExp(sender) })).length).toBeGreaterThan(0);
@@ -89,8 +96,8 @@ describe('Council transcript requests', () => {
   });
 
   it('shows the content of each Council entry when the chip is opened', async () => {
-    const turn = councilWake.turns.find(({ turn_id }) => turn_id === 't5')!;
-    renderSessionScreen({ client: { transcript: async () => [{ ...turn, status: 'done' }] } });
+    const turn = councilTurns.find(({ turn_id }) => turn_id === 't5')!;
+    renderSessionScreen({ client: { transcript: async () => [turn] } });
     fireEvent.click(await screen.findByRole('button', { name: 'in reply to' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('All parser tests pass.');
   });
@@ -105,7 +112,7 @@ describe('Council transcript requests', () => {
         running_request_kind: 'council',
         running_council: council,
       }),
-      client: { transcript: async () => [], turnTrace: async () => [] },
+      client: { transcript: async () => [] },
       subscriptions: {
         subscribeConnection: (on: (live: boolean) => void) => {
           on(true);
@@ -142,7 +149,7 @@ describe('Council transcript requests', () => {
             request_kind: 'council',
             council,
             status: live ? 'running' : 'done',
-            iterations: [],
+            steps: [], revisions: [],
             content: [],
           },
         ]),
@@ -162,7 +169,7 @@ describe('a running transcript row without canonical session state', () => {
     request: 'check the logs',
     status: 'running',
     created_at: Date.now(),
-    iterations: [],
+    steps: [], revisions: [],
   };
 
   it('renders the row as history without creating live work', async () => {
@@ -183,28 +190,23 @@ describe('a running transcript row without canonical session state', () => {
   });
 
   it('keeps an already painted answer when its terminal arrived while away', async () => {
-    const visible = {
-      id: 'gateway-turn',
-      request: 'current voice turn',
-      answer: 'This answer was already visible.',
-      iterations: [],
-      startedAt: Date.now(),
-      status: 'running' as const,
-    };
-
+    const hub = subscriptionHub();
     renderSessionScreen({
+      session: sessionFixture({ live: true, current_turn_id: 'gateway-turn', running_request: 'current voice turn' }),
+      attachSteps: [turnStep('gateway-turn', 1, { assistant_prose: 'This answer was already visible.' })],
       client: {
-        cachedRunningTurn: () => ({ turn: visible, seq: 42 }),
         cachedTranscript: () => [],
         // Keep the persisted handover pending for the duration of the assertion.
         transcript: () => new Promise(() => {}),
+        turnStatus: () => new Promise(() => {}),
       },
-      subscriptions: {
-        hasEndedTurn: () => true,
-      },
+      subscriptions: hub,
     });
 
     expect(await screen.findByText('This answer was already visible.')).toBeInTheDocument();
+    await act(async () => hub.emit(attached('s1', { reset: false })));
+    expect(screen.getByText('This answer was already visible.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop response' })).toBeNull();
     expect(screen.queryByText(/Vis is waiting for an update/)).toBeNull();
   });
 
@@ -231,8 +233,6 @@ describe('a running transcript row without canonical session state', () => {
           turn: {
             id: 'audio-turn',
             request: 'listen',
-            answer: '',
-            iterations: [],
             startedAt: Date.now(),
             status: 'running',
             attachments: [
@@ -265,7 +265,7 @@ describe('a running transcript row without canonical session state', () => {
     expect(document.querySelectorAll('audio')).toHaveLength(1);
   });
 
-  it('streams a cold-restored recording on Play in the live and settling rows', async () => {
+  it('streams a cold-restored recording on Play in the live and finished rows', async () => {
     const turnId = 'cold-audio';
     const row = { id: 'stored-audio', filename: 'remote.m4a', media_type: 'audio/mp4', size: 4_000_000, duration: 2745, peaks: [40, 100] };
     const url = 'http://gateway.test/v1/sessions/s1/turns/cold-audio/attachments/stored-audio?expires=123&ticket=abc';
@@ -279,7 +279,7 @@ describe('a running transcript row without canonical session state', () => {
         session: sessionFixture({ status: 'running', live: true, current_turn_id: turnId }),
         client: {
           cachedRunningTurn: () => ({
-            turn: { id: turnId, request: 'listen', iterations: [], startedAt: Date.now(), status: 'running' },
+            turn: { id: turnId, request: 'listen', startedAt: Date.now(), status: 'running' },
             seq: 1,
           }),
           cachedTranscript: () => [],
@@ -315,13 +315,13 @@ describe('a running transcript row without canonical session state', () => {
           listener({ type: 'turn.started', turn_id: 'next-turn', request: 'next request', seq: 3 });
         }
       });
-      const settling = await waitFor(() => {
-        const row = document.querySelector<HTMLElement>('[data-settling]');
+      const finished = await waitFor(() => {
+        const row = document.querySelector<HTMLElement>(`[data-turn-id="${turnId}"]:not([data-live])`);
         expect(row).toBeInTheDocument();
         return row!;
       });
-      fireEvent.click(await within(settling).findByRole('button', { name: 'Play' }));
-      await waitFor(() => expect(settling.querySelector('audio')).toHaveAttribute('src', url));
+      fireEvent.click(await within(finished).findByRole('button', { name: 'Play' }));
+      await waitFor(() => expect(finished.querySelector('audio')).toHaveAttribute('src', url));
       expect(turnAttachmentStreamUrl).toHaveBeenCalledTimes(2);
       expect(fetchAttachmentBlob).not.toHaveBeenCalled();
     } finally {
@@ -336,8 +336,6 @@ describe('a running transcript row without canonical session state', () => {
   it('does not seed a bubble that never painted anything', async () => {
     const justSent = {
       request: 'run the tests',
-      answer: '',
-      iterations: [],
       startedAt: Date.now(),
       status: 'running' as const,
     };
@@ -355,7 +353,6 @@ describe('a running transcript row without canonical session state', () => {
         transcript: () => Promise.resolve([runningRow]),
       },
       subscriptions: {
-        hasEndedTurn: (_sid: string, tid?: string) => tid !== 't1',
         subscribeConnection: (on: (live: boolean) => void) => {
           on(true);
           return () => {};
@@ -380,18 +377,14 @@ describe('a running transcript row without canonical session state', () => {
         current_turn_id: 't-live',
         running_request: 'check benchmark',
       }),
-      attachIteration: 1,
-      attachFrames: [{ type: 'content.block.delta', turn_id: 't-live', field: 'reasoning', iteration: 1,
-        text: 'Earlier reasoning', block_id: 'thinking', offset: 0 }],
+      attachSteps: [turnStep('t-live', 1, { thinking: 'Earlier reasoning' })],
       client: {
         cachedRunningTurn: () => ({
           turn: {
             id: 't-live',
             request: 'check benchmark',
-            answer: '',
             status: 'running',
             startedAt: Date.now(),
-            iterations: [{ position: 1, thinking: 'Earlier reasoning', forms: [] }],
           },
           seq: 7,
         }),
@@ -415,16 +408,7 @@ describe('a running transcript row without canonical session state', () => {
     await waitFor(() => expect(listeners.size).toBeGreaterThanOrEqual(1));
     act(() => {
       for (const listener of listeners)
-        listener({
-          type: 'block.started',
-          session_id: 's1',
-          turn_id: 't-live',
-          block_id: 'code-1',
-          iteration: 1,
-          form_index: 0,
-          code: 'start_task()',
-          seq: 8,
-        });
+        listener(blockUpdated('t-live', 1, { code: 'start_task()' }, { seq: 8 }));
     });
     const phase = /Vis is running code \(iter 1\)/;
     const footer = screen.getByRole('contentinfo');
@@ -460,15 +444,14 @@ describe('a running transcript row without canonical session state', () => {
         current_turn_id: 't1',
         running_request: 'check the logs',
       }),
-      attachIteration: 1,
-      attachFrames: [{ type: 'iteration.completed', turn_id: 't1', iteration: 1, thinking: 'weighing it up' }],
+      attachSteps: [turnStep('t1', 1, { status: 'done', thinking: 'weighing it up' })],
       client: {
         transcript: () =>
           Promise.resolve([
-            {
+            turnRow({
               ...runningRow,
-              iterations: [{ position: 1, thinking: 'weighing it up', forms: [] }],
-            },
+              steps: [turnStep('t1', 1, { status: 'done', thinking: 'weighing it up' })],
+            }),
           ]),
         liveViews: () =>
           Promise.resolve([{ id: 'v1', title: 'CI · run 42', description: '', nodes: [] }]),
@@ -501,7 +484,7 @@ describe('a running transcript row without canonical session state', () => {
   // The frames land through the real subscription, the same way the screen sees
   // them in production.
   const withLiveBlock = async (
-    frames: (emit: (event: Record<string, unknown>) => void) => void,
+    frames: (emit: (event: SseEvent) => void) => void,
   ) => {
     const listeners = new Set<(event: Record<string, unknown>) => void>();
     renderSessionScreen({
@@ -510,21 +493,14 @@ describe('a running transcript row without canonical session state', () => {
           turn: {
             id: 'activity-turn',
             request: 'inspect the run',
-            answer: '',
             status: 'running',
             startedAt: Date.now(),
-            iterations: [
-              {
-                id: 'iteration-41',
-                position: 41,
-                forms: [{ block_id: 0, source: 'inspect_run()' }],
-              },
-            ],
           },
           seq: 42,
         }),
         transcript: () => Promise.resolve([]),
       },
+      attachSteps: [turnStep('activity-turn', 41, { blocks: [{ status: 'running', code: 'inspect_run()' }] })],
       subscriptions: {
         subscribeConnection: (on: (live: boolean) => void) => {
           on(true);
@@ -546,43 +522,11 @@ describe('a running transcript row without canonical session state', () => {
 
   it('puts a running Activity snapshot on the block that produced it', async () => {
     await withLiveBlock((emit) => {
-      emit({
-        type: 'block.activity',
-        iteration: 41,
-        form_index: 0,
-        activity: activityFixture,
-      });
+      emit(blockUpdated('activity-turn', 1, { code: 'inspect_run()', activity }, { position: 41 }));
     });
 
     fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
     expect(await screen.findByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
-  });
-
-  it('replaces a running snapshot with the settled block.activity revision', async () => {
-    await withLiveBlock((emit) => {
-      emit({
-        type: 'block.activity',
-        iteration: 41,
-        form_index: 0,
-        activity: activityFixture,
-      });
-      emit({
-        type: 'block.activity',
-        iteration: 41,
-        form_index: 0,
-        activity: { ...activityFixture, state: 'succeeded' },
-      });
-      emit({
-        type: 'block.output',
-        iteration: 41,
-        form_index: 0,
-        code: 'inspect_run()',
-        stdout: 'done\n',
-        duration_ms: 1_200,
-      });
-    });
-
-    await waitFor(() => expect(screen.queryByText(/RUNNING · SUITE/)).toBeNull());
   });
 });
 
@@ -594,7 +538,7 @@ describe('the streamed note of a running step', () => {
     const never = new Promise<never>(() => {});
     renderSessionScreen({
       session: sessionFixture({ status: 'running', live: true, current_turn_id: 't-live', running_request: 'find the footer' }),
-      client: { cachedTranscript: () => [], transcript: () => never, turnTrace: () => never },
+      client: { cachedTranscript: () => [], transcript: () => never, readTurnSteps: () => never },
       subscriptions: {
         subscribeConnection: (on: (live: boolean) => void) => {
           on(true);
@@ -611,30 +555,24 @@ describe('the streamed note of a running step', () => {
       for (const listener of listeners) listener({ session_id: 's1', turn_id: 't-live', ...event });
     };
   }
+  const run = { head: 1, kind: 'steps' as const };
   /** Whether `note` paints above the last step row. */
   const noteAboveDigest = (note: string, heading: string) => {
     const text = document.body.textContent ?? '';
     return text.includes(note) && text.indexOf(note) < text.lastIndexOf(heading);
   };
 
-  it('keeps a short conversation at the top as the first reply grows', async () => {
-    const emit = await liveScreen();
-    act(() => emit({ type: 'turn.started', request: 'find the footer', seq: 1 }));
-    await screen.findByText('find the footer');
-    expect(screen.getByRole('feed')).not.toHaveClass('justify-end');
-  });
-
   it('shows a digest before tool arguments finish and reuses it on start', async () => {
     const emit = await liveScreen();
-    const step = { iteration: 1, form_index: 0, run: { head: 1, kind: 'steps' } };
     act(() => {
       emit({ type: 'turn.started', request: 'find the footer', seq: 1 });
-      emit({ type: 'block.preview', ...step, seq: 2 });
+      emit(stepUpdated('t-live', turnStep('t-live', 1, { run }), { seq: 2 }));
+      emit(blockUpdated('t-live', 1, { code: null }, { run, seq: 3 }));
     });
     await screen.findByText('Preparing tool call');
     const digest = document.querySelector('[data-step-digest]');
     expect(digest).toBeTruthy();
-    act(() => emit({ type: 'block.started', ...step, code: 'ls()', seq: 3 }));
+    act(() => emit(blockUpdated('t-live', 2, { code: 'ls()' }, { run, seq: 4 })));
     await screen.findByText('Running code');
     expect(document.querySelectorAll('[data-step-digest]')).toHaveLength(1);
     expect(document.querySelector('[data-step-digest]')).toBe(digest);
@@ -642,15 +580,17 @@ describe('the streamed note of a running step', () => {
 
   it('paints the note above the digest while it streams and after the step', async () => {
     const emit = await liveScreen();
-    const run = { head: 1, kind: 'steps' };
     act(() => {
       emit({ type: 'turn.started', request: 'find the footer', seq: 1 });
-      emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:reasoning:1', field: 'text', text: 'Plan it.', offset: 0, seq: 2, run });
-      emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:content:1', field: 'markdown', text: 'Looking for the footer.', offset: 0, seq: 3, run });
+      emit(stepUpdated('t-live', turnStep('t-live', 1, { run }), { seq: 2 }));
+      emit(stepText('t-live', 1, 'Plan it.', { field: 'thinking', run, seq: 3 }));
+      emit(stepText('t-live', 2, 'Looking for the footer.', { run, seq: 4 }));
     });
     await waitFor(() => expect(noteAboveDigest('Looking for the footer.', 'Plan it.')).toBe(true));
     act(() => {
-      emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:assistant-prose:1', field: 'markdown', text: 'Looking for the footer.', offset: 0, seq: 4, run });
+      emit(stepUpdated('t-live', turnStep('t-live', 1, {
+        status: 'done', revision: 4, run, thinking: 'Plan it.', assistant_prose: 'Looking for the footer.',
+      }), { seq: 5 }));
     });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(noteAboveDigest('Looking for the footer.', 'Plan it.')).toBe(true);
@@ -659,14 +599,17 @@ describe('the streamed note of a running step', () => {
   it('paints the note of a later step above its own digest', async () => {
     const emit = await liveScreen();
     // Until its note lands, the gateway keeps a step in the run before it.
-    const run = { head: 1, kind: 'steps' };
     act(() => {
       emit({ type: 'turn.started', request: 'find the footer', seq: 1 });
-      emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:assistant-prose:1', field: 'markdown', text: 'First I list.', offset: 0, seq: 2, run });
-      emit({ type: 'block.output', iteration: 1, form_index: 0, code: 'ls()', stdout: 'a\n', seq: 3, run });
-      emit({ type: 'iteration.completed', iteration: 1, assistant_prose: 'First I list.', seq: 4, run });
-      emit({ type: 'content.block.delta', iteration: 2, block_id: 't-live:reasoning:2', field: 'text', text: 'Now read.', offset: 0, seq: 5, run });
-      emit({ type: 'content.block.delta', iteration: 2, block_id: 't-live:content:2', field: 'markdown', text: 'Now I read a.', offset: 0, seq: 6, run });
+      emit(stepUpdated('t-live', turnStep('t-live', 1, { run }), { seq: 2 }));
+      emit(stepText('t-live', 1, 'First I list.', { run, seq: 3 }));
+      emit(blockUpdated('t-live', 2, { status: 'done', code: 'ls()', stdout: 'a\n' }, { run, seq: 4 }));
+      emit(stepUpdated('t-live', turnStep('t-live', 1, {
+        status: 'done', revision: 4, run, assistant_prose: 'First I list.', blocks: [{ code: 'ls()', stdout: 'a\n' }],
+      }), { seq: 5 }));
+      emit(stepUpdated('t-live', turnStep('t-live', 2, { run }), { seq: 6 }));
+      emit(stepText('t-live', 1, 'Now read.', { position: 2, field: 'thinking', run, seq: 7 }));
+      emit(stepText('t-live', 2, 'Now I read a.', { position: 2, run: { head: 2, kind: 'steps' }, seq: 8 }));
     });
     await waitFor(() => expect(noteAboveDigest('Now I read a.', 'Now read.')).toBe(true));
     const text = document.body.textContent ?? '';
@@ -689,7 +632,7 @@ describe('the wait between a submit and the first token', () => {
       client: {
         cachedTranscript: () => [],
         transcript: () => never,
-        turnTrace: () => never,
+        readTurnSteps: () => never,
       },
       subscriptions: {
         subscribeConnection: (on: (live: boolean) => void) => {
@@ -775,10 +718,10 @@ describe('the wait between a submit and the first token', () => {
     }));
     expect((await screen.findAllByText(/Checking order totals/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Checking order totals\.{4}/)).toBeNull();
-    act(() => emit({
-      type: 'content.block.delta', session_id: 's1', turn_id: 't-live', iteration: 1,
-      block_id: 't-live:assistant-prose:1', field: 'markdown', text: 'Found a duplicate.', offset: 0, seq: 6,
-    }));
+    act(() => {
+      emit(stepUpdated('t-live', turnStep('t-live', 1), { seq: 6 }));
+      emit(stepText('t-live', 1, 'Found a duplicate.', { seq: 7 }));
+    });
     await waitFor(() => expect(screen.queryAllByText(/Checking order totals/)).toHaveLength(0));
   });
 
@@ -796,7 +739,7 @@ describe('the wait between a submit and the first token', () => {
       client: {
         cachedTranscript: () => [],
         transcript: () => never,
-        turnTrace: () => never,
+        readTurnSteps: () => never,
       },
       subscriptions: {
         subscribeConnection: (on: (live: boolean) => void) => {
@@ -865,17 +808,8 @@ describe('the wait between a submit and the first token', () => {
     ).toBeInTheDocument();
 
     act(() => {
-      emit({
-        type: 'content.block.delta',
-        session_id: 's1',
-        turn_id: 't-live',
-        iteration: 1,
-        block_id: 't-live:reasoning:1',
-        field: 'text',
-        text: 'Plan',
-        offset: 0,
-        seq: 4,
-      });
+      emit(stepUpdated('t-live', turnStep('t-live', 1), { seq: 4 }));
+      emit(stepText('t-live', 1, 'Plan', { field: 'thinking', seq: 5 }));
     });
 
     await waitFor(() => expect(screen.queryByText(/No response for/)).toBeNull());
@@ -883,50 +817,22 @@ describe('the wait between a submit and the first token', () => {
   });
 });
 
-// Regression: `form_index` is a number, and the reducer once read the form
-// coordinate with a string-only helper. Every frame then saw no owner, and a second
-// form carrying nothing but Activity was painted under the code block.
-describe("a form frame's numeric form_index", () => {
-  const frame = (event: Record<string, unknown>) => event as unknown as SseEvent;
-
-  it('puts the running snapshot on the block that is already there', () => {
-    const started = reduceRunningTurnEvent(
-      reduceRunningTurnEvent(null, frame({ type: 'turn.started', turn_id: 't-block' })),
-      frame({ type: 'block.started', iteration: 1, form_index: 0, code: 'grep()' }),
-    );
-    const turn = reduceRunningTurnEvent(
-      started,
-      frame({
-        type: 'block.activity',
-        iteration: 1,
-        form_index: 0,
-        activity: activityFixture,
-      }),
-    );
-
-    const forms = turn?.iterations[0]?.forms ?? [];
-    expect(forms).toHaveLength(1);
-    expect(forms[0].code).toBe('grep()');
-    expect(forms[0].activity?.state).toBe('running');
-  });
-});
-
 // A stored row reads lazily. A live attach shows its open step before the trace.
 describe('a windowed running turn', () => {
   it.each([false, true])('shows the visible step before the rest of the trace when live=%s', async (live) => {
-    const turnTrace = vi.fn(() => new Promise<never>(() => {}));
+    const readTurnSteps = vi.fn((_sid: string, _tid: string, _positions: number[]) => new Promise<never>(() => {}));
+    const steps = Array.from({ length: 100 }, (_, at) => turnStep('t-large', at + 1, {
+      status: live && at === 99 ? 'running' : 'done', assistant_prose: at === 99 ? 'Latest visible progress' : undefined,
+    }));
     renderSessionScreen({
       session: sessionFixture({ live, current_turn_id: live ? 't-large' : null, running_request: 'A large request' }),
-      attachIteration: 100,
-      attachFrames: [{ type: 'iteration.completed', turn_id: 't-large', iteration: 100,
-        assistant_prose: 'Latest visible progress' }],
+      attachSteps: steps,
       client: {
-        turnTrace,
-        transcript: async () => [{
+        readTurnSteps,
+        transcript: async () => [turnRow({
           turn_id: 't-large', status: live ? 'running' : 'done',
-          request: 'A large request', iterations_offset: 99, iterations_total: 100,
-          iterations: [{ id: 'i100', position: 100, assistant_prose: 'Latest visible progress' }],
-        }],
+          request: 'A large request', steps: steps.slice(-1), revisions: stepRevisions(steps),
+        })],
       },
     });
     const progress = await screen.findByText('Latest visible progress');
@@ -935,8 +841,10 @@ describe('a windowed running turn', () => {
       HTMLElement,
     );
     expect(screen.queryByRole('button', { name: /earlier step/ })).toBeNull();
-    if (live) expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't-large', expect.any(AbortSignal), undefined, true);
-    else expect(turnTrace).not.toHaveBeenCalled();
+    if (live) {
+      expect(readTurnSteps).toHaveBeenCalledOnce();
+      expect(readTurnSteps.mock.calls[0].slice(0, 3)).toEqual(['s1', 't-large', steps.slice(0, -1).map((step) => step.position)]);
+    } else expect(readTurnSteps).not.toHaveBeenCalled();
   });
 });
 
@@ -948,17 +856,18 @@ describe('a queued turn that starts before the finished row lands', () => {
   it('keeps the finished turn on screen until its row replaces it', async () => {
     const listeners = new Set<(event: Record<string, unknown>) => void>();
     let persisted: TranscriptTurn[] = [];
+    const step = turnStep('t-done', 1, { assistant_prose: 'The first answer.' });
+    const closed = { ...step, status: 'done' as const, revision: 2 };
     const finished = {
       id: 't-done',
       request: 'the first question',
-      answer: 'The first answer.',
-      iterations: [],
       startedAt: Date.now(),
       status: 'running' as const,
     };
 
     renderSessionScreen({
       session: sessionFixture({ status: 'running', live: true, current_turn_id: 't-done' }),
+      attachSteps: [step],
       client: {
         cachedRunningTurn: () => ({ turn: finished, seq: 1 }),
         cachedTranscript: () => [],
@@ -980,10 +889,12 @@ describe('a queued turn that starts before the finished row lands', () => {
     expect(await screen.findByText('The first answer.')).toBeInTheDocument();
     act(() => {
       for (const listener of listeners) {
+        listener(stepUpdated('t-done', closed));
         listener({
           type: 'turn.completed',
           turn_id: 't-done',
           seq: 2,
+          steps: stepRevisions([closed]),
           content: [{ id: 'answer', type: 'prose', markdown: 'The first answer.' }],
         });
         listener({
@@ -998,26 +909,23 @@ describe('a queued turn that starts before the finished row lands', () => {
     expect(await screen.findByText('the queued question')).toBeInTheDocument();
     expect(screen.getByText('The first answer.')).toBeInTheDocument();
     expect(screen.getByText('the first question')).toBeInTheDocument();
-    expect(document.querySelector('[data-settling][data-turn-id="t-done"]')).toHaveTextContent(
-      'The first answer.',
-    );
+    const row = document.querySelector('[data-turn-id="t-done"]');
+    expect(row).toHaveTextContent('The first answer.');
+    expect(row).not.toHaveAttribute('data-live');
 
     persisted = [
-      {
+      turnRow({
         turn_id: 't-done',
         position: 1,
-        request: 'the first question',
-        status: 'completed',
+        request: 'the first question, as stored',
         created_at: Date.now(),
         completed_at: Date.now(),
         content: [{ id: 'answer', type: 'prose', markdown: 'The first answer.' }],
-        iterations: [],
-      } as TranscriptTurn,
+        steps: [closed],
+      }),
     ];
-    // The row replaces the retained copy: the finished turn is painted once.
-    await waitFor(() => expect(document.querySelector('[data-settling]')).toBeNull(), {
-      timeout: 3000,
-    });
+    // The stored row replaces the provisional one: the finished turn is painted once.
+    expect(await screen.findByText('the first question, as stored', {}, { timeout: 3000 })).toBeInTheDocument();
     expect(document.querySelectorAll('[data-turn-id="t-done"]')).toHaveLength(1);
     expect(screen.getAllByText('The first answer.')).toHaveLength(1);
     expect(screen.getByText('the queued question')).toBeInTheDocument();
@@ -1031,8 +939,6 @@ describe('gateway recovery while a turn is visible', () => {
     turn: {
       id: 't-live',
       request: 'keep working',
-      answer: 'Still working.',
-      iterations: [],
       startedAt: Date.now(),
       status: 'running' as const,
     },
@@ -1051,10 +957,11 @@ describe('gateway recovery while a turn is visible', () => {
       status: 'done',
       completed_at: Date.now(),
       content: [{ id: 'answer', type: 'prose', markdown: 'The real answer.' }],
-      iterations: [],
+      steps: [], revisions: [],
     };
     renderSessionScreen({
       session: live,
+      attachSteps: [turnStep('t-live', 1, { assistant_prose: 'Still working.' })],
       client: {
         cachedRunningTurn,
         cachedQueuedTurns: () => [queued],

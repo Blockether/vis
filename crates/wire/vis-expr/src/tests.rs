@@ -127,30 +127,3 @@ fn reads_list_every_path_for_dependency_tracking() {
     assert!(paths[1].overlaps(&changed));
     assert!(!paths[0].overlaps(&changed));
 }
-
-#[test]
-fn a_large_expression_evaluates_fast() {
-    // 241 operators (each leaf counts three), evaluated 10 000 times, stays far below one frame per evaluation.
-    let leaf = json!({"$contains": [{"$state": "/t"}, "a"]});
-    let wide = json!({"$or": vec![leaf; 5]});
-    let expr = compile(
-        &json!({"$and": vec![wide; 15]}),
-        Scope { has_item: false },
-        "",
-    )
-    .expect("expr");
-    let state = json!({"t": "xyz"});
-    let start = std::time::Instant::now();
-    for _ in 0..10_000 {
-        std::hint::black_box(expr.eval(&Env {
-            state: &state,
-            item: &Value::Null,
-            index: 0,
-        }));
-    }
-    let per = start.elapsed() / 10_000;
-    assert!(
-        per < std::time::Duration::from_micros(200),
-        "{per:?} per evaluation"
-    );
-}

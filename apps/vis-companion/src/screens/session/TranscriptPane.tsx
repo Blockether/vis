@@ -160,12 +160,12 @@ export function TranscriptPane({ model }: { model: SessionViewModel }) {
   const { client, sid } = model.route;
   const { turns } = model.conversation;
   const { notices } = model.sessionNotices;
-  const { loading, runningTurn, settlingTurn } = model.turnState;
+  const { loading, runningTurn } = model.turnState;
   const { visibleTurnCount, hydratedTurnCount } = model.transcriptWindow;
   const { artifactsOpen, artifacts, linkedArtifact, closeArtifacts } = model.artifacts;
   const { setVoiceControlsTarget, isVoicePanelShown } = model.voiceState;
   const { restoring } = model.readingPlace;
-  const { openingPrefix } = model.openingPrefix;
+  const { openingSteps } = model.visibleTurns;
   const { pickedApp } = model.appPicker;
   const { closeApp } = model.sessionShortcuts;
 
@@ -198,9 +198,7 @@ export function TranscriptPane({ model }: { model: SessionViewModel }) {
           <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="chat" onClose={closeApp} />
         )}
         {(restoring ||
-          (loading &&
-            (!runningTurn || (openingPrefix?.sid === sid && openingPrefix.tid === runningTurn.id)) &&
-            !settlingTurn)) && (
+          (loading && (!runningTurn || openingSteps))) && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-ink">
             <LoadingSession
               ready={Math.min(hydratedTurnCount, visibleTurnCount, turns.length)}

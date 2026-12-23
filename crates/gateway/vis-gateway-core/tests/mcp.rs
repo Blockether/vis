@@ -281,7 +281,7 @@ fn request(g: &Gateway, method: &str, path: &str, body: Value, status: u16, sche
     if !body.is_null() {
         r = r.with_body(serde_json::to_vec(&body).unwrap());
     }
-    r.headers.insert("x-vis-protocol", "25");
+    r.headers.insert("x-vis-protocol", "26");
     let response = ready(g.handle(r));
     let Body::Bytes(bytes) = response.body else {
         panic!("expected a finite reply");

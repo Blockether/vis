@@ -18,8 +18,8 @@ pub(super) struct ReplayHistory {
 const MAX_REPLAY_TOKENS: u64 = 2_000_000;
 const MAX_REPLAY_MESSAGES: usize = 32_768;
 
-const RECEIPT_OWNER: &str = "com.blockether.vis.internal.gateway.state";
-const SENT: &str = "sent-turn";
+pub(super) const RECEIPT_OWNER: &str = "com.blockether.vis.internal.gateway.state";
+pub(super) const SENT: &str = "sent-turn";
 const LAUNCHED: &str = "rust-launched-turn";
 
 /// The owner and the run of a launched-turn receipt.
@@ -87,41 +87,49 @@ fn replay_result(row: &Value) -> ToolResult {
             .get("vis/fold-span")
             .and_then(|span| serde_json::from_value(span.clone()).ok()),
         is_timeout: row["is_timeout"].as_bool().unwrap_or_default(),
+        unfinished: row
+            .get("unfinished")
+            .and_then(|state| serde_json::from_value(state.clone()).ok()),
         ..ToolResult::default()
     }
 }
 
-// Rebuild the provider's tool pair from the stored form, not from its live ID or thinking.
-fn replay_settled_step(
+/// Rebuild a step from its stored calls, not from its live IDs or thinking. `input` has the
+/// messages that the user sent into the turn and this step received.
+pub(crate) fn stored_step(
     step: db::ReplayIteration,
     turn: u64,
     runtime_tool: Option<&str>,
     source_key: &str,
-) -> Vec<vis_llm_providers::canonical::Message> {
+    input: Vec<vis_llm_providers::canonical::Message>,
+) -> Step {
     use vis_engine::transcript::Form;
     use vis_llm_providers::canonical::{Content, Message, Role, ToolCall};
-    let rows = step.forms;
-    if rows.is_empty() {
-        return vec![];
-    }
     let mut parts = Vec::new();
     if let Some(text) = step.assistant_prose {
         parts.push(Content::Text { text }.into());
     }
-    let mut forms = Vec::with_capacity(rows.len());
-    for row in rows {
+    let mut forms = Vec::with_capacity(step.forms.len());
+    for (index, row) in step.forms.into_iter().enumerate() {
         let source = row["src"]
             .as_str()
             .or_else(|| row["source"].as_str())
             .unwrap_or_default();
-        let id = row["tool_call_id"].as_str().unwrap_or_default();
-        let name = row["tool_name"].as_str().unwrap_or_default();
+        let mut id = row["tool_call_id"].as_str().unwrap_or_default().to_owned();
+        let mut name = row["tool_name"].as_str().unwrap_or_default();
+        if step.is_unfinished {
+            // The view of a step has no tool name. A session has one runtime tool.
+            name = runtime_tool.unwrap_or_default();
+            if id.is_empty() {
+                id = format!("call_{index}");
+            }
+        }
         let call = ToolCall {
-            id: id.into(),
             name: name.into(),
             input: json!({ (source_key): source }),
+            id,
         };
-        if runtime_tool == Some(name) && !id.is_empty() {
+        if runtime_tool == Some(name) && !call.id.is_empty() {
             parts.push(Content::ToolCall(call.clone()).into());
         }
         forms.push(Form {
@@ -149,13 +157,12 @@ fn replay_settled_step(
         model_fallback: None,
         routing_trace: Vec::new(),
         account: None,
-        input: vec![],
+        input,
         follow_up: vec![],
         answer: None,
         presentation: None,
         error: None,
     }
-    .replay(None, Some(turn))
 }
 
 fn integer(n: u64) -> i64 {
@@ -384,6 +391,12 @@ impl NativeStore {
                 .map(|saved| saved.history)
                 .unwrap_or_default();
             let mut steps = slice.iterations;
+            let ids: Vec<_> = slice
+                .rows
+                .iter()
+                .map(|row| row.session_turn_id.clone())
+                .collect();
+            delivered::complete(&*w.db, &sid, &ids, &mut steps)?;
             for row in slice.rows {
                 // The previous turn can still hold this snapshot.
                 let history = std::sync::Arc::make_mut(&mut history);
@@ -409,15 +422,30 @@ impl NativeStore {
                     input.parts.mark_upload_turn(turn);
                 }
                 history.messages.push(input);
-                for step in steps.remove(&row.session_turn_id).into_iter().flatten() {
+                let mut steps = steps
+                    .remove(&row.session_turn_id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .peekable();
+                while let Some(mut step) = steps.next() {
                     let iteration = step.position.max(0) as u64;
-                    let start = history.messages.len();
-                    history.messages.extend(replay_settled_step(
-                        step,
-                        turn,
-                        runtime_tool.as_deref(),
-                        &source_key,
-                    ));
+                    // The reply of the turn follows its steps. A resumed turn asked again for
+                    // the text that a stop cut.
+                    if step.forms.is_empty()
+                        && step.assistant_prose.as_ref().is_some_and(|text| {
+                            text.trim() == reply.trim()
+                                || (step.is_unfinished && steps.peek().is_some())
+                        })
+                    {
+                        step.assistant_prose = None;
+                    }
+                    let input = delivered::messages(&*w.db, &sid, turn, &step)?;
+                    // A fold of the step replaces its calls, not the words of the user.
+                    let start = history.messages.len() + input.len();
+                    history.messages.extend(
+                        stored_step(step, turn, runtime_tool.as_deref(), &source_key, input)
+                            .replay(None, Some(turn)),
+                    );
                     let end = history.messages.len();
                     // A silent fold still anchors any later summary covering this step.
                     history
@@ -510,6 +538,20 @@ impl NativeStore {
                     ))
                 })
                 .unwrap_or(Value::Null))
+        })
+    }
+
+    /// Which model the last call of the turn chose and which one ran it.
+    pub(crate) fn turn_route(&self, sid: String, turn: String) -> StoreFuture<'_, Value> {
+        self.call(move |w| {
+            let calls =
+                w.db.turns_iteration_usage(std::slice::from_ref(&turn))?
+                    .remove(&turn)
+                    .unwrap_or_default();
+            let last = calls
+                .last()
+                .map(|call| (call.id.as_str(), call.llm_routing.as_ref()));
+            Ok(steps::route(&crate::runtime_dir::logs(&w.home), &sid, last))
         })
     }
 
@@ -680,6 +722,7 @@ impl NativeStore {
             let this = i64::from(std::process::id());
             let mut abandoned = Vec::new();
             let mut alive = Vec::new();
+            let mut kept = Vec::new();
             for (pid, run) in active.into_iter().filter_map(launched) {
                 let live = pid != this && crate::discovery::pid_alive(pid);
                 // Most receipts are of finished turns; a reused PID must not hold the wait.
@@ -687,11 +730,14 @@ impl NativeStore {
                     alive.push(pid);
                 }
                 if live || (pid == this && !include_this_process) {
+                    kept.push(run.2);
                     continue;
                 }
                 abandoned.push(run);
             }
             w.db.interrupt_abandoned_runs(&abandoned)?;
+            // Before a client can attach: no dead run leaves an open step.
+            w.db.interrupt_open_steps(&kept)?;
             Ok(alive)
         })
     }
@@ -770,6 +816,20 @@ impl NativeStore {
         })
     }
 
+    /// The open step of a turn, as a run left it, or the saved end of that turn.
+    #[cfg(test)]
+    pub(crate) fn dead_step(&self, tid: String, is_ended: bool) -> StoreFuture<'_, ()> {
+        self.call(move |w| {
+            let step = json!({"id":format!("{tid}:1"),"position":1,"revision":1,
+                "status":"running","blocks":[]});
+            w.db.step_put(&tid, None, &step)?;
+            if is_ended {
+                w.db.turn_finish(&tid, &db::FinishTurn::default())?;
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn load_queue(&self, sid: String) -> StoreFuture<'_, (Vec<Turn>, Option<Hold>)> {
         self.call(move |w| {
             let rows = w.db.list_pending_turns()?;
@@ -843,6 +903,11 @@ impl NativeStore {
         user_input: Option<Value>,
     ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<Value>)> {
         self.call(move |w| match record {
+            Record::View(step) => Ok((
+                w.db.step_put(&run.turn_id, Some(&run.run_id), &step)?,
+                None,
+                vec![],
+            )),
             Record::Start(_) => Ok((
                 w.db.turn_run_is_active(&run.turn_id, &run.run_id)?,
                 None,
@@ -916,6 +981,7 @@ impl NativeStore {
                         attachments,
                         council_publications,
                         user_input,
+                        step_position: Some(integer(step.position)),
                         ..Default::default()
                     },
                     &run.run_id,
@@ -948,6 +1014,7 @@ impl NativeStore {
                     .retain(|(state, _), _| *state != run.run_id);
                 let (status, prior) = match outcome.status {
                     Status::Cancelled => (db::TurnStatus::Interrupted, Some("cancelled".into())),
+                    Status::Interrupted => (db::TurnStatus::Interrupted, None),
                     Status::Failed => (db::TurnStatus::Error, None),
                     Status::Suspended => (db::TurnStatus::Done, Some("complete".into())),
                     Status::Streaming | Status::Queued | Status::Completed | Status::Sent => (db::TurnStatus::Done, None),

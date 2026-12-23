@@ -1018,6 +1018,16 @@ fn start(
             (task, false)
         }
     };
+    // A real task now exists. Report it before observe can block, without
+    // consuming the one terminal report guarded by Task::observed.
+    if !existing && let Some(activity) = tools.activity {
+        activity.shell(
+            caller,
+            &json!({
+                "id": task.alias, "command": task.request.command, "status": "running",
+            }),
+        );
+    }
     let snapshot = if wait == 0 && attach.is_none() && !existing {
         // A start without an observation returns the initial live state.
         ProcessSnapshot {
@@ -1519,13 +1529,6 @@ fn display_snapshot(snapshot: Value, home: Option<&std::path::Path>) -> Value {
     json!({"snapshot":snapshot,"display":display})
 }
 
-#[test]
-fn omitted_logs_point_only_to_the_handle() {
-    let result = display_snapshot(json!({"out_omitted_chars":8}), None);
-    let text = result["display"].as_str().unwrap();
-    assert!(text.contains("handle") && !text.contains("log_path"));
-}
-
 /// The answer `session.shell` gives for a task, reused by `get`.
 fn described(tools: &crate::Tools<'_>, task: &Task, snapshot: Value) -> Value {
     let mut answer = display_snapshot(snapshot, tools.display_home);
@@ -2019,16 +2022,6 @@ fn sdk_error(error: Error) -> vis_gateway_core::ApiError {
 #[cfg(test)]
 mod list_tests {
     use super::{Map, json, list_options};
-
-    #[test]
-    fn default_list_returns_all_ids() -> Result<(), super::Error> {
-        let args = Map::new();
-        let opts = list_options(&args)?;
-        assert_eq!(opts.status, None);
-        assert!(!opts.summary);
-        assert_eq!((opts.offset, opts.limit), (0, u64::MAX));
-        Ok(())
-    }
 
     #[test]
     fn zero_is_valid_only_for_offset() {

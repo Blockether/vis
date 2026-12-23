@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen } from '@testing-library/react';
 
-import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture, subscriptionHub, turnEnded, turnStep, turnRow } from './session-screen-harness';
 import type { SseEvent } from '../lib/types';
 
 const HISTORY = 9;
@@ -14,7 +14,7 @@ function completedRows() {
     status: 'completed',
     created_at: 1_700_000_000_000 + index,
     content: [{ id: `b${index}`, type: 'prose', markdown: `older answer ${index}` }],
-    iterations: [],
+    steps: [], revisions: [],
   }));
 }
 
@@ -71,7 +71,7 @@ describe('the transcript while the turn you just sent starts', () => {
       status: 'running',
       created_at: 1_700_000_100_000,
       content: [],
-      iterations: [],
+      steps: [], revisions: [],
     };
     let started = false;
 
@@ -139,25 +139,25 @@ describe('the transcript while the turn you are reading ends', () => {
   it('keeps every painted turn when the finished row takes the bubble', async () => {
     const events = subscriptionHub();
     const rows = completedRows();
+    const step = turnStep('gw-1', 1, { status: 'done', thinking: 'weighing it up' });
     const bubble = {
       id: 'gw-1',
       request: 'run the tests',
-      answer: '',
-      iterations: [{ position: 0, thinking: 'weighing it up' }],
       startedAt: Date.now(),
       status: 'running' as const,
     };
-    const settledRow = {
+    const settledRow = turnRow({
       turn_id: 'gw-1',
       request: 'run the tests',
       status: 'completed',
       created_at: Date.now(),
       content: [{ id: 'b-final', type: 'prose', markdown: 'THE FINAL ANSWER' }],
-      iterations: [{ position: 0, thinking: 'weighing it up' }],
-    };
+      steps: [step],
+    });
     let finished = false;
 
     renderSessionScreen({
+      attachSteps: [step],
       client: {
         cachedRunningTurn: () => ({ turn: bubble, seq: 5 }),
         cachedTranscript: () => rows,
@@ -175,13 +175,9 @@ describe('the transcript while the turn you are reading ends', () => {
     const oldest = screen.getByText(painted[0]);
 
     finished = true;
-    events.emit({
-      type: 'turn.completed',
-      turn_id: 'gw-1',
-      seq: 11,
-      status: 'completed',
-      content: [{ id: 'b-final', type: 'prose', markdown: 'THE FINAL ANSWER' }],
-    } as unknown as SseEvent);
+    events.emit(turnEnded('gw-1', [step], {
+      seq: 11, content: [{ id: 'b-final', type: 'prose', markdown: 'THE FINAL ANSWER' }],
+    }));
     expect(await screen.findByText('THE FINAL ANSWER')).toBeInTheDocument();
     await linger(600);
 

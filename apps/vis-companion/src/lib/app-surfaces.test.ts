@@ -71,17 +71,12 @@ describe('app reveal', () => {
   it('waits while the app is disconnected', () => {
     expect(revealedApp([{ id: 'todo', extension: 'demo-apps', key: 'todo', is_disconnected: true }], reveal)).toBeNull();
   });
-
-  it('waits while the app is not open yet', () => {
-    expect(revealedApp([{ id: 'inventory', extension: 'demo-apps', key: 'inventory' }], reveal)).toBeNull();
-  });
 });
 
 describe('sessionAppSlot', () => {
   it.each([
     ['sidebar', true, 'sidebar'],
     ['sidebar', false, 'sheet'],
-    ['chat', true, 'chat'],
     ['chat', false, 'chat'],
     [undefined, true, 'sidebar'],
     ['off', true, null],

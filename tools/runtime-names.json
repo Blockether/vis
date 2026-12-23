@@ -499,7 +499,6 @@
     "ruff.toml": 3,
     "scripts/build_preview.py": 1,
     "scripts/build_space.py": 1,
-    "tests/providers/chat-tool.sse": 1,
     "tests/sdk/extension-services.json": 3,
     "tests/sdk_smoke.py": 2,
     "tests/test_release_notices.py": 1,

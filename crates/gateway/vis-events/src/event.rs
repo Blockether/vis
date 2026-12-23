@@ -35,21 +35,12 @@ macro_rules! event_kinds {
 
 // Contract: session_event_type in gateway.json.
 event_kinds! {
-    BlockActivity => ("block.activity", "block_activity_payload", true, false),
-    BlockOutput => ("block.output", "block_output_payload", true, false),
-    BlockPreview => ("block.preview", "block_preview_payload", true, false),
-    BlockStarted => ("block.started", "block_started_payload", true, false),
-    ContentBlockCompleted => ("content.block.completed", "content_block_completed_payload", true, false),
-    ContentBlockDelta => ("content.block.delta", "content_block_delta_payload", true, false),
-    ContentBlockStarted => ("content.block.started", "content_block_started_payload", true, false),
+    BlockUpdated => ("block.updated", "block_updated_payload", true, false),
     ContextUpdated => ("context.updated", "context_updated_payload", false, false),
     EventElided => ("event.elided", "event_elided_payload", false, false),
     ExtensionsReloaded => ("extensions.reloaded", "extensions_reloaded_payload", false, false),
-    IterationCompleted => ("iteration.completed", "iteration_completed_payload", true, false),
-    IterationError => ("iteration.error", "iteration_error_payload", true, false),
     Notification => ("notification", "notification_payload", false, false),
     ProviderLimitsChanged => ("provider.limits_changed", "provider_limits_changed_payload", false, false),
-    ProviderRetry => ("provider.retry", "provider_retry_payload", true, false),
     QueuePaused => ("queue.paused", "queue_paused_payload", false, false),
     QueueResumed => ("queue.resumed", "queue_resumed_payload", false, false),
     SecretsStored => ("secrets.stored", "secrets_stored_payload", false, false),
@@ -66,6 +57,8 @@ event_kinds! {
     SettingsChanged => ("settings.changed", "settings_changed_payload", false, false),
     SpeechCommitted => ("speech.committed", "speech_committed_payload", false, false),
     SpeechInvalidated => ("speech.invalidated", "speech_invalidated_payload", false, false),
+    StepText => ("step.text", "step_text_payload", true, false),
+    StepUpdated => ("step.updated", "step_updated_payload", true, false),
     SubscriptionReady => ("subscription.ready", "subscription_ready_payload", false, false),
     TaskEnded => ("task.ended", "task_event_payload", false, false),
     TaskStarted => ("task.started", "task_event_payload", false, false),
@@ -74,7 +67,7 @@ event_kinds! {
     TurnCancelled => ("turn.cancelled", "turn_terminal_payload", false, true),
     TurnCompleted => ("turn.completed", "turn_terminal_payload", false, true),
     TurnFailed => ("turn.failed", "turn_terminal_payload", false, true),
-    TurnInput => ("turn.input", "turn_input_payload", true, false),
+    TurnInterrupted => ("turn.interrupted", "turn_terminal_payload", false, true),
     TurnProgress => ("turn.progress", "turn_progress_payload", true, false),
     TurnQueued => ("turn.queued", "turn_queued_payload", false, false),
     TurnQueuedDeleted => ("turn.queued.deleted", "turn_queued_deleted_payload", false, false),
@@ -180,11 +173,21 @@ impl Event {
         self.0["seq"] = json!(seq);
     }
 
+    /// The step that a `step.updated`, `block.updated` or `step.text` frame changes.
+    pub(crate) fn step_id(&self) -> Option<&Value> {
+        self.0
+            .get("step_id")
+            .or_else(|| self.0.get("step").and_then(|step| step.get("id")))
+    }
+
     pub(crate) fn replay_elision(&self) -> Self {
         let mut marker: Fields = ["session_id", "turn_id", "view_id", "scope", "cursor"]
             .into_iter()
             .filter_map(|k| self.0.get(k).map(|v| (k.into(), v.clone())))
             .collect();
+        if let Some(step) = self.step_id() {
+            marker.insert("step_id".into(), step.clone());
+        }
         marker.insert("schema".into(), json!(1));
         marker.insert("seq".into(), json!(self.seq()));
         marker.insert("ts".into(), self.0["ts"].clone());

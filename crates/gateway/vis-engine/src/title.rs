@@ -333,9 +333,11 @@ fn title_call(
 fn background_call(
     id: String,
     route: Option<Route>,
-    features: serde_json::Map<String, Value>,
+    mut features: serde_json::Map<String, Value>,
     messages: Vec<Message>,
 ) -> CallRequest {
+    // Do not retry cosmetic work on a busy provider.
+    features.insert("retry".into(), json!(false));
     CallRequest {
         run: Run {
             session_id: id.clone(),
@@ -344,8 +346,7 @@ fn background_call(
         },
         iteration: 0,
         route,
-        // Do not retry cosmetic work on a busy provider.
-        attempt: 1,
+        attempt: 0,
         request: Arc::new(CanonicalRequest {
             messages,
             stream: true,
@@ -381,7 +382,7 @@ async fn background_text(titler: &Titler, call: CallRequest) -> Option<String> {
         match poll_fn(|cx| stream.as_mut().poll_frame(cx)).await? {
             ProviderFrame::Reply(reply) => break reply,
             ProviderFrame::Failure(_) | ProviderFrame::Classified(_) => return None,
-            ProviderFrame::Event(_) | ProviderFrame::Cache(_) | ProviderFrame::Retry { .. } => {}
+            ProviderFrame::Event(_) | ProviderFrame::Cache(_) | ProviderFrame::Retry(_) => {}
         }
     };
     let answer: String = reply

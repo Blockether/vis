@@ -274,6 +274,14 @@ pub(crate) fn drop_retired(raw: &mut Value) {
             entry.shift_remove("draft");
         }
     }
+    drop_turn_tokens(raw);
+}
+
+/// Remove `turn_limits.max_tokens`. True when the file has it.
+pub(crate) fn drop_turn_tokens(raw: &mut Value) -> bool {
+    raw.get_mut("turn_limits")
+        .and_then(Value::as_object_mut)
+        .is_some_and(|limits| limits.shift_remove("max_tokens").is_some())
 }
 pub(crate) fn prune_machine(raw: &mut Value) {
     drop_retired(raw);

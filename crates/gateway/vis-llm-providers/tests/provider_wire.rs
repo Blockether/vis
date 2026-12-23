@@ -7,13 +7,60 @@ use vis_llm_providers::{
     sse::{Event, Reader},
 };
 
+/// The numbers follow Pi (`clampMaxTokensToContext`): the maximum of the model, less only when
+/// the input leaves less room in the window.
 #[test]
-fn routed_budgets_reserve_output_only_from_the_total_window() {
+fn a_request_asks_for_the_models_whole_output() {
     use vis_llm_providers::catalog::Model;
 
-    let unknown = Model::from_name("unknown");
-    assert_eq!(unknown.output_budget(), 2048);
-    assert_eq!(unknown.input_budget(unknown.output_budget()), 6144);
+    let model = |context, output_limit| Model {
+        context,
+        output_limit,
+        ..Model::default()
+    };
+    let large = model(Some(200_000), Some(64_000));
+    for (input, limit) in [
+        (10_000, 64_000),
+        (110_000, 64_000),
+        // 200k - 130k - 15% of the input.
+        (130_000, 50_500),
+        (150_000, 32_768),
+        (180_000, 15_904),
+        (199_000, 1),
+    ] {
+        assert_eq!(large.output_tokens(ApiStyle::Chat, input), Some(limit));
+    }
+    let local = model(Some(32_768), Some(32_768));
+    assert_eq!(local.output_tokens(ApiStyle::Chat, 4_000), Some(24_672));
+    // An unknown maximum sends no limit. Messages needs one.
+    let unknown = model(Some(32_768), None);
+    assert_eq!(unknown.output_tokens(ApiStyle::Chat, 4_000), None);
+    assert_eq!(
+        unknown.output_tokens(ApiStyle::Messages, 4_000),
+        Some(24_672)
+    );
+    let bare = Model::from_name("unknown");
+    assert_eq!(bare.output_tokens(ApiStyle::Responses, 4_000), None);
+    assert_eq!(bare.output_tokens(ApiStyle::Messages, 4_000), Some(32_000));
+}
+
+#[test]
+fn the_compaction_reserve_does_not_grow_with_the_output_limit() {
+    use vis_llm_providers::catalog::Model;
+
+    let input = |context, output_limit| {
+        let model = Model {
+            context,
+            output_limit,
+            ..Model::default()
+        };
+        model.input_budget(model.compaction_reserve())
+    };
+    assert_eq!(input(Some(200_000), Some(64_000)), 183_616);
+    assert_eq!(input(Some(200_000), None), 183_616);
+    assert_eq!(input(Some(200_000), Some(4_096)), 195_904);
+    assert_eq!(input(Some(32_768), Some(32_768)), 24_576);
+    assert_eq!(input(None, None), 111_616);
 
     let mut model = Model {
         context: Some(20_000),
@@ -21,7 +68,6 @@ fn routed_budgets_reserve_output_only_from_the_total_window() {
         output_limit: Some(2_000),
         ..Model::default()
     };
-    assert_eq!(model.output_budget(), 2_000);
     assert_eq!(model.input_budget(2_000), 12_000);
     assert_eq!(model.input_budget(10_000), 10_000);
     assert_eq!(model.input_budget(30_000), 0);
@@ -382,31 +428,6 @@ fn gemini_signatures_replay_on_the_originating_parts() {
             {"text":"","thoughtSignature":"sig-end"}
         ])
     );
-}
-
-#[test]
-fn chat_tool_arguments_join_without_losing_text() {
-    let input = CanonicalRequest {
-        model: "test-model".into(),
-        stream: true,
-        ..Default::default()
-    };
-    let mut codec = chat::Stream::new(&input, &ProviderFacts::default());
-    let mut events = Vec::new();
-    let mut reader = Reader::default();
-    for chunk in include_bytes!("../../../../tests/providers/chat-tool.sse").chunks(7) {
-        reader
-            .feed(chunk, |event| events.extend(codec.feed(event)))
-            .unwrap();
-    }
-    events.extend(codec.eof());
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, StreamEvent::TextDelta { text, .. } if text == "hello"))
-    );
-    assert!(events.iter().any(|e| matches!(e, StreamEvent::ToolCallEnd { call, .. } if call.id == "c1" && call.name == "run_python" && call.input == serde_json::json!({"code":"print(1)"}))));
-    assert_eq!(codec.response().finish, Some(FinishReason::ToolCalls));
 }
 
 #[test]

@@ -6,8 +6,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import blockether.vis as vis
+import pytest
 
 _SYMBOL_TAG_FIXTURE = """from typing import assert_type
 
@@ -98,7 +100,7 @@ _EVENTS_FIXTURE = """from typing import Literal, assert_type
 
 from collections.abc import Iterator
 from blockether.vis import Session, aio
-from blockether.vis.types import Event
+from blockether.vis.types import Event, TurnSettledStatus
 
 
 def follow(session: Session) -> list[str]:
@@ -122,12 +124,15 @@ def answers(session: Session) -> list[str]:
     for event in session.events(idle_timeout=5.0):
         if event.type == "turn.completed":
             assert_type(event.turn_id, str)
-            assert_type(event.data["status"], str)
+            assert_type(event.data["status"], TurnSettledStatus)
             found.append(event.data["status"])
+        elif event.type == "turn.interrupted":
+            assert_type(event.data["status"], TurnSettledStatus)
+            assert_type(event.data.get("error"), str | None)
         elif event.type == "queue.paused":
             assert_type(event.data["held"], int)
-        elif event.type == "content.block.delta":
-            assert_type(event.data["field"], Literal["text", "markdown"])
+        elif event.type == "step.text":
+            assert_type(event.data["field"], Literal["thinking", "assistant_prose"])
             found.append(event.data["state"])
     return found
 
@@ -206,95 +211,6 @@ def answer(value: vis.hitl.Answer, default: Result) -> None:
 """
 
 
-def test_polymorphic_returns_keep_the_requested_type(tmp_path):
-    fixture = tmp_path / "polymorphic_calls.py"
-    fixture.write_text(_POLYMORPHIC_FIXTURE)
-    result = _pyright(tmp_path, fixture, mode="strict")
-    diagnostics = json.loads(result.stdout)["generalDiagnostics"]
-    expected = [
-        (index, "reportAssignmentType")
-        for index, line in enumerate(_POLYMORPHIC_FIXTURE.splitlines())
-        if line.endswith("# error")
-    ]
-    assert [
-        (item["range"]["start"]["line"], item["rule"]) for item in diagnostics
-    ] == expected, result.stdout
-
-
-def _pyright(tmp_path, *targets, mode="standard"):
-    config = tmp_path / "pyrightconfig.json"
-    settings = {"typeCheckingMode": mode, "pythonVersion": "3.12"}
-    config.write_text(json.dumps(settings))
-    command = [
-        sys.executable,
-        "-m",
-        "pyright",
-        "--project",
-        str(config),
-        "--pythonpath",
-        sys.executable,
-        "--warnings",
-        "--outputjson",
-        *(str(target) for target in targets),
-    ]
-    return subprocess.run(command, capture_output=True, text=True, check=False)
-
-
-def test_public_symbols_have_no_ambiguous_type():
-    # A public attribute without an annotation can get a different type in each
-    # type checker. Pyright reports it as ambiguous or unknown.
-    command = [
-        sys.executable,
-        "-m",
-        "pyright",
-        "--pythonpath",
-        sys.executable,
-        "--outputjson",
-        "--ignoreexternal",
-        "--verifytypes",
-        "blockether.vis",
-    ]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
-    counts = json.loads(result.stdout)["typeCompleteness"]["exportedSymbolCounts"]
-    assert counts["withAmbiguousType"] == 0, result.stdout
-
-
-def test_sdk_sources_pass_pyright_standard(tmp_path):
-    # The SDK ships py.typed, so type checkers trust its annotations. Each
-    # standard-mode finding needs a fix or an explicit suppression (#315).
-    package = Path(vis.__file__).resolve().parent
-    result = _pyright(tmp_path, package)
-    assert result.returncode == 0, result.stdout + result.stderr
-    summary = json.loads(result.stdout)["summary"]
-    shipped = sum(path.suffix in {".py", ".pyi"} for path in package.rglob("*"))
-    assert summary["filesAnalyzed"] == shipped
-
-
-def test_symbol_tag_types_tags_in_variables(tmp_path):
-    # A tag in a variable or a helper parameter needs a public type (#313).
-    # The alias still rejects a tag that Vis does not know.
-    fixture = tmp_path / "symbol_tag.py"
-    fixture.write_text(_SYMBOL_TAG_FIXTURE)
-    result = _pyright(tmp_path, fixture)
-    report = json.loads(result.stdout)
-    found = [
-        (item["range"]["start"]["line"], item["rule"])
-        for item in report["generalDiagnostics"]
-    ]
-    unknown = _SYMBOL_TAG_FIXTURE.splitlines().index(
-        'UNKNOWN: vis.types.ToolTag = "unknown"'
-    )
-    assert found == [(unknown, "reportAssignmentType")], result.stdout
-
-
-def test_setting_value_has_the_type_of_its_default(tmp_path):
-    # A boolean setting reads a bool and a choice setting reads a str (#314).
-    fixture = tmp_path / "setting_value.py"
-    fixture.write_text(_SETTING_FIXTURE)
-    result = _pyright(tmp_path, fixture)
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
 _ROUTES_FIXTURE = """from typing import assert_type
 
 from blockether.vis import AsyncClient, Client
@@ -317,58 +233,126 @@ async def async_routes(client: AsyncClient) -> None:
 """
 
 
-def test_every_low_level_route_has_a_known_type_under_pyright_strict(tmp_path):
+# A `pyright: strict` comment sets the mode of one file. It goes last: line numbers stay.
+_STRICT = "\n# pyright: strict\n"
+_EXAMPLES = {
+    "symbol_tag.py": _SYMBOL_TAG_FIXTURE,
+    "setting_value.py": _SETTING_FIXTURE,
+    "extension_calls.py": _EXTENSION_FIXTURE,
+    "session_calls.py": _SESSION_FIXTURE + _STRICT,
+    "event_streams.py": _EVENTS_FIXTURE + _STRICT,
+    "polymorphic_calls.py": _POLYMORPHIC_FIXTURE + _STRICT,
+    "routes.py": _ROUTES_FIXTURE + _STRICT,
+}
+
+
+@pytest.fixture(scope="module")
+def pyright(tmp_path_factory):
+    """Check the SDK sources and every example in one Pyright process.
+
+    One start costs seconds, so the tests below only read their part of the report.
+    """
+    root = tmp_path_factory.mktemp("pyright")
+    package = Path(vis.__file__).resolve().parent
+    for name, source in _EXAMPLES.items():
+        (root / name).write_text(source, encoding="utf-8")
+    config = root / "pyrightconfig.json"
+    config.write_text('{"typeCheckingMode": "standard", "pythonVersion": "3.12"}')
+    command = [
+        sys.executable,
+        "-m",
+        "pyright",
+        "--project",
+        str(config),
+        "--pythonpath",
+        sys.executable,
+        "--warnings",
+        "--outputjson",
+        str(package),
+        *(str(root / name) for name in _EXAMPLES),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    report = json.loads(result.stdout)
+    found = {}
+    for item in report["generalDiagnostics"]:
+        found.setdefault(Path(item["file"]).name, []).append(item)
+        if not Path(item["file"]).resolve().is_relative_to(root.resolve()):
+            found.setdefault("sdk", []).append(item)
+    return SimpleNamespace(
+        summary=report["summary"], found=lambda name: found.get(name, [])
+    )
+
+
+def _places(items):
+    return [(item["range"]["start"]["line"], item["rule"]) for item in items]
+
+
+def test_polymorphic_returns_keep_the_requested_type(pyright):
+    found = pyright.found("polymorphic_calls.py")
+    expected = [
+        (index, "reportAssignmentType")
+        for index, line in enumerate(_POLYMORPHIC_FIXTURE.splitlines())
+        if line.endswith("# error")
+    ]
+    assert _places(found) == expected, found
+
+
+def test_sdk_sources_pass_pyright_standard(pyright):
+    # The SDK ships py.typed, so type checkers trust its annotations. Each
+    # standard-mode finding needs a fix or an explicit suppression (#315).
+    package = Path(vis.__file__).resolve().parent
+    assert pyright.found("sdk") == []
+    shipped = sum(path.suffix in {".py", ".pyi"} for path in package.rglob("*"))
+    assert pyright.summary["filesAnalyzed"] == shipped + len(_EXAMPLES)
+
+
+def test_symbol_tag_types_tags_in_variables(pyright):
+    # A tag in a variable or a helper parameter needs a public type (#313).
+    # The alias still rejects a tag that Vis does not know.
+    found = pyright.found("symbol_tag.py")
+    unknown = _SYMBOL_TAG_FIXTURE.splitlines().index(
+        'UNKNOWN: vis.types.ToolTag = "unknown"'
+    )
+    assert _places(found) == [(unknown, "reportAssignmentType")], found
+
+
+def test_setting_value_has_the_type_of_its_default(pyright):
+    # A boolean setting reads a bool and a choice setting reads a str (#314).
+    assert pyright.found("setting_value.py") == []
+
+
+def test_every_low_level_route_has_a_known_type_under_pyright_strict(pyright):
     # Routes added with setattr were unknown attributes to type checkers (#527).
-    fixture = tmp_path / "routes.py"
-    fixture.write_text(_ROUTES_FIXTURE)
-    result = _pyright(tmp_path, fixture, mode="strict")
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert pyright.found("routes.py") == []
 
 
-def test_session_calls_have_known_types_under_pyright_strict(tmp_path):
+def test_session_calls_have_known_types_under_pyright_strict(pyright):
     # `sessions.create(**layer.sessions.options(project))` is the documented call.
     # It and the turn calls of a session must have no unknown type for a strict
     # caller. Only the wrong argument of the last line is a finding.
-    fixture = tmp_path / "session_calls.py"
-    fixture.write_text(_SESSION_FIXTURE)
-    result = _pyright(tmp_path, fixture, mode="strict")
-    report = json.loads(result.stdout)
-    found = [
-        (item["range"]["start"]["line"], item["rule"])
-        for item in report["generalDiagnostics"]
-    ]
+    found = pyright.found("session_calls.py")
     wrong = _SESSION_FIXTURE.splitlines().index(
         'WRONG = Session.create(timeout="text")'
     )
-    assert found == [(wrong, "reportArgumentType")], result.stdout
+    assert _places(found) == [(wrong, "reportArgumentType")], found
 
 
-def test_event_streams_have_known_types_under_pyright_strict(tmp_path):
+def test_event_streams_have_known_types_under_pyright_strict(pyright):
     # `for` and `async for` over `Session.events` yield typed events (#485,
     # #487). Only an unknown payload key and the wrong argument are findings.
-    fixture = tmp_path / "event_streams.py"
-    fixture.write_text(_EVENTS_FIXTURE)
-    result = _pyright(tmp_path, fixture, mode="strict")
-    report = json.loads(result.stdout)
-    found = [
-        (item["range"]["start"]["line"], item["rule"])
-        for item in report["generalDiagnostics"]
-    ]
+    found = pyright.found("event_streams.py")
     lines = _EVENTS_FIXTURE.splitlines()
     unknown = lines.index('            found.append(event.data["state"])')
     wrong = lines.index('    session.events(idle_timeout="5")')
-    assert found == [
+    assert _places(found) == [
         (unknown, "reportGeneralTypeIssues"),
         (unknown, "reportUnknownArgumentType"),
         (wrong, "reportArgumentType"),
-    ], result.stdout
+    ], found
 
 
-def test_extension_types_match_host_capabilities(tmp_path):
-    fixture = tmp_path / "extension_calls.py"
-    fixture.write_text(_EXTENSION_FIXTURE)
-    result = _pyright(tmp_path, fixture)
-    diagnostics = json.loads(result.stdout)["generalDiagnostics"]
+def test_extension_types_match_host_capabilities(pyright):
+    diagnostics = pyright.found("extension_calls.py")
     lines = _EXTENSION_FIXTURE.splitlines()
     assert [item["range"]["start"]["line"] for item in diagnostics] == [
         lines.index(call)
@@ -378,7 +362,7 @@ def test_extension_types_match_host_capabilities(tmp_path):
             "    Session.current().views.list_inputs()",
             "    Session.current().group.clear()",
         )
-    ], result.stdout
+    ], diagnostics
     assert all(item["rule"] == "reportAttributeAccessIssue" for item in diagnostics)
 
 

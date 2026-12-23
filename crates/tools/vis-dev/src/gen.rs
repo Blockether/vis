@@ -11,6 +11,7 @@ mod openapi;
 mod speech_catalog;
 mod time_names;
 mod view_rules;
+mod vocab;
 
 fn main() -> std::io::Result<()> {
     vis_dev::run(|root, args| match args {
@@ -82,6 +83,10 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         (
             root.join("crates/wire/vis-contract/src/media_gen.rs"),
             media(&openapi::read_schema(root, "media"))?.into_bytes(),
+        ),
+        (
+            root.join("crates/wire/vis-contract/src/vocab_gen.rs"),
+            vocab::generate(root)?.into_bytes(),
         ),
         (
             root.join("crates/gateway/vis-guest/src/native/session_peer/runtime-session.gen.json.zst"),

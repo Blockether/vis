@@ -417,17 +417,6 @@ mod tests {
             .map(move |iteration| Scope { turn, iteration })
     }
 
-    #[test]
-    fn pressure_guidance_keeps_the_prefix_for_equally_short_ranges() {
-        for (old, recent, expected) in [(100, 80, "t2/i156"), (8192, 80, "t1")] {
-            let steps = scopes(1, [1]).chain(scopes(2, [156])).zip([old, recent]);
-            assert_eq!(
-                super::fold_key(2, 1..2, steps, &[], false).as_deref(),
-                Some(expected)
-            );
-        }
-    }
-
     fn fold_key(
         turn: u64,
         prior: impl Iterator<Item = u64>,
@@ -505,8 +494,9 @@ mod tests {
         assert_eq!(retry.low_yield, 0);
     }
 
+    /// Old unfolded turns come first, then settled steps, and never work inside a saved fold.
     #[test]
-    fn recommends_broad_explicit_scopes_without_crossing_history_gaps() {
+    fn recommends_the_oldest_settled_work_outside_saved_folds() {
         assert_eq!(
             fold_key(12, [1, 2, 3, 10].into_iter(), std::iter::empty(), &[]).as_deref(),
             Some("t1-t3")
@@ -521,10 +511,13 @@ mod tests {
             Some("t12/i4-i5"),
             "without an unfolded prefix, fold settled current work"
         );
-    }
-
-    #[test]
-    fn prefer_a_whole_unfolded_prefix_over_one_recent_step() {
+        for (old, recent, expected) in [(100, 80, "t2/i156"), (8192, 80, "t1")] {
+            let steps = scopes(1, [1]).chain(scopes(2, [156])).zip([old, recent]);
+            assert_eq!(
+                super::fold_key(2, 1..2, steps, &[], false).as_deref(),
+                Some(expected)
+            );
+        }
         let saved: Intent = serde_json::from_value(json!({
             "issued_turn":4,"issued_iteration":1,"turns":[1],"scopes":[]
         }))
@@ -533,32 +526,6 @@ mod tests {
             fold_key(5, 1..5, scopes(5, [1]), &[saved]).as_deref(),
             Some("t2-t3")
         );
-    }
-
-    #[test]
-    fn do_not_fold_the_fold_receipt() {
-        let saved: Intent = serde_json::from_value(json!({
-            "issued_turn":29,"issued_iteration":2,"turns":[24],"scopes":[]
-        }))
-        .unwrap();
-        let ledger = &[saved];
-        assert_eq!(
-            fold_key(29, [24].into_iter(), scopes(29, [2]), ledger),
-            None
-        );
-        assert_eq!(
-            fold_key(29, [24].into_iter(), scopes(29, 1..=5), ledger).as_deref(),
-            Some("t29/i3-i5")
-        );
-        assert_eq!(
-            fold_key(30, [24, 29].into_iter(), scopes(29, [1, 2]), ledger).as_deref(),
-            Some("t29/i1"),
-            "protect receipts in previous turns too"
-        );
-    }
-
-    #[test]
-    fn recommends_only_settled_work_outside_saved_folds() {
         let saved = Intent {
             compaction: None,
             issued_turn: 4,
@@ -587,5 +554,27 @@ mod tests {
             Some("t2/i2-i4")
         );
         assert_eq!(fold_key(4, [1, 2].into_iter(), empty(), ledger), None);
+    }
+
+    #[test]
+    fn do_not_fold_the_fold_receipt() {
+        let saved: Intent = serde_json::from_value(json!({
+            "issued_turn":29,"issued_iteration":2,"turns":[24],"scopes":[]
+        }))
+        .unwrap();
+        let ledger = &[saved];
+        assert_eq!(
+            fold_key(29, [24].into_iter(), scopes(29, [2]), ledger),
+            None
+        );
+        assert_eq!(
+            fold_key(29, [24].into_iter(), scopes(29, 1..=5), ledger).as_deref(),
+            Some("t29/i3-i5")
+        );
+        assert_eq!(
+            fold_key(30, [24, 29].into_iter(), scopes(29, [1, 2]), ledger).as_deref(),
+            Some("t29/i1"),
+            "protect receipts in previous turns too"
+        );
     }
 }

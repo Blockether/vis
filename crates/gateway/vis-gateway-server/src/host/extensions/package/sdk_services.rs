@@ -35,6 +35,7 @@ async fn check_services() {
     let uuid = crate::server::NativeRandom.uuid().unwrap();
     let scratch = Scratch(create_dir(&env::temp_dir().canonical().unwrap().join(&uuid)).unwrap());
     let home = create_dir(&scratch.0.join("home")).unwrap();
+    crate::host::runtime::proof::disable_compiler_workers(&home, &[]);
     write(&home.join("config.yml"), &json!({"jail":{"enabled":true}})).unwrap();
     let directory = create_dir(&home.join("runtimes").join(id))
         .unwrap()

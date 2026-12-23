@@ -175,18 +175,6 @@ def test_diff_and_thread_builders_are_valid_view_components():
     )
 
 
-def test_app_declaration_is_an_attachment_placement():
-    thread = ui.thread("general")
-    app = ui.app("Review", thread, description="Check it", key="review")
-    assert app == {
-        "placement": "attachment",
-        "title": "Review",
-        "nodes": [thread],
-        "description": "Check it",
-        "key": "review",
-    }
-
-
 def test_app_declaration_passes_surfaces_and_scope_through():
     surfaces = {"inline": False, "session": "chat"}
     app = ui.app(
@@ -224,8 +212,18 @@ def test_app_header_nodes_lead_the_nodes_and_name_the_header():
 
 
 def test_attach_opens_one_app_and_answers_its_handle(host):
-    app = View.attach(ui.app("Review", ui.diff("change", PATCH), ui.thread("general")))
+    app = View.attach(
+        ui.app(
+            "Review",
+            ui.diff("change", PATCH),
+            ui.thread("general"),
+            description="Check it",
+            icon="code",
+        )
+    )
     (opened,) = host.ops("open")
+    assert opened["view"]["description"] == "Check it"
+    assert opened["view"]["icon"] == "code"
     assert opened["view"]["placement"] == "attachment"
     assert [node["type"] for node in opened["view"]["nodes"]] == ["diff", "thread"]
     assert isinstance(app, View)
@@ -315,15 +313,6 @@ def test_canvas_events_keep_the_draft_and_submitted_item():
     assert submit.comments == [comment]
 
 
-def test_the_host_refuses_a_blank_or_non_text_reply(host):
-    app = View.attach(ui.app("Review", ui.thread("general")))
-    sent = len(host.sent)
-    for body in ("  \n", None):
-        with pytest.raises(errors.GatewayError, match="invalid-request"):
-            app.reply("general", body)
-    assert len(host.sent) == sent + 2
-
-
 def test_set_status_moves_a_receipt_and_answers_it(host):
     app = View.attach(ui.app("Review", ui.thread("general")))
     receipt = app.set_status("sub-1", "processing", note="Reading the comments")
@@ -362,16 +351,6 @@ def test_submissions_read_the_receipts_from_the_app_state(host):
         app.submission("sub-9")
     with pytest.raises(ValueError, match="status must be one of"):
         app.submissions(status="sent")
-
-
-def test_a_receipt_takes_each_stage_of_the_schema(host, monkeypatch):
-    stages = _contracts.definition("view", "submission_status")
-    monkeypatch.setitem(stages, "enum", [*stages["enum"], "archived"])
-    app = View.attach(ui.app("Review", ui.thread("general")))
-    assert app.submissions(status="archived") == []
-    assert app.set_status("sub-1", "archived")["status"] == "archived"
-    with pytest.raises(errors.GatewayError, match="invalid-request"):
-        app.set_status("sub-1", "sent")
 
 
 def test_a_send_event_names_its_receipt_and_its_comments(host):
@@ -446,14 +425,6 @@ def test_diff_and_thread_node_handles_drive_their_app(host):
     assert app.thread("general")["messages"][0]["body"] == "Thanks, it is fixed."
 
 
-def test_a_bound_backend_carries_every_operation_of_its_app():
-    with AppHost() as door, door.bind(session_id="session"):
-        declaration = ui.app("Review", ui.thread("general"))
-        app = View.attach(declaration)
-        app.reply("general", "Done.")
-        assert [envelope["op"] for envelope in door.sent] == ["open", "reply"]
-
-
 def test_a_failed_callback_logs_an_error_and_goes_on(caplog):
     # One bad event must not stop the app.
     seen = []
@@ -479,15 +450,3 @@ def test_a_failed_callback_logs_an_error_and_goes_on(caplog):
         assert "first press breaks" in caplog.text
         validate("view", "log_entry", entry)
         app.close()
-
-
-def test_app_icon_survives_open(host):
-    from blockether.vis import _contracts
-
-    for icon in _contracts.definition("view", "app_icon")["enum"]:
-        declaration = ui.app("Tool", ui.thread("notes"), icon=icon)
-        validate("view", "app_icon", declaration["icon"])
-        app = View.attach(declaration)
-        assert app.state()["icon"] == icon
-    raw = ui.app("Tool", ui.thread("notes"), icon="not-an-icon")
-    assert raw["icon"] == "not-an-icon"

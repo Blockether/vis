@@ -4,13 +4,14 @@ use crate::view_store::ViewStore;
 use serde_json::{Value, json};
 use std::{
     any::Any,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
+use vis_engine::queue::Status;
 use vis_gateway_core::automation::{Automation as Auto, Delivery, Run, RunFilter};
 use vis_gateway_core::{ports::LocalBoxFuture, secrets::SecretRow, store::*, views::ViewRecord};
 use vis_store as db;
@@ -24,6 +25,7 @@ pub(crate) mod context;
 #[cfg(test)]
 mod context_bench;
 mod council;
+mod delivered;
 pub(crate) mod devices;
 pub(crate) mod folds;
 #[cfg(any(
@@ -49,9 +51,10 @@ pub(crate) mod project_admin;
 pub(crate) mod restart;
 mod secrets;
 mod snapshots;
+mod steps;
 mod tool_output;
 mod transcript;
-mod turns;
+pub(crate) mod turns;
 mod voice;
 
 fn remove_checkpoints(home: &Path, id: &str) -> io::Result<()> {
@@ -472,6 +475,7 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         turn_count: 0,
         was_failed: false,
         was_interrupted: false,
+        team: page.team,
         session,
         root: page.root,
         is_claimed,
@@ -631,13 +635,22 @@ fn turn_request(row: &db::Turn) -> Option<String> {
     }
 }
 
+/// The error of an interrupted turn.
+pub(crate) const GATEWAY_STOPPED: &str = "The gateway stopped before the turn ended.";
+
+/// The turn status that a stored row gives.
+pub(crate) fn turn_status(row: &db::Turn) -> Status {
+    match row.meta.status {
+        db::TurnStatus::Running => Status::Streaming,
+        db::TurnStatus::Done => Status::Completed,
+        db::TurnStatus::Error => Status::Failed,
+        db::TurnStatus::Interrupted if row.is_cancelled() => Status::Cancelled,
+        db::TurnStatus::Interrupted => Status::Interrupted,
+    }
+}
+
 pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Value {
-    let status = match row.meta.status {
-        db::TurnStatus::Running => "streaming",
-        db::TurnStatus::Done => "completed",
-        db::TurnStatus::Error => "failed",
-        db::TurnStatus::Interrupted => "cancelled",
-    };
+    let status = turn_status(&row);
     let mut cost = json!({"total_cost":row.total_cost});
     if let Some(model) = &row.model {
         cost["model"] = json!(model);
@@ -661,6 +674,8 @@ pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Value {
     }
     if let Some(error) = row.error {
         wire["error"] = error.get("message").cloned().unwrap_or(error);
+    } else if status == Status::Interrupted {
+        wire["error"] = json!(GATEWAY_STOPPED);
     }
     wire
 }
@@ -1119,25 +1134,14 @@ impl Store for NativeStore {
     fn session_turn(&self, id: String, turn: String) -> StoreFuture<'_, Option<Value>> {
         self.call(move |w| Ok(w.db.session_turn(&id, &turn)?.map(|t| turn_wire(&id, t))))
     }
-    fn turn_trace(
-        &self,
-        id: String,
-        turn: String,
-        before: Option<usize>,
-        revision: Option<String>,
-    ) -> StoreFuture<'_, Value> {
+    fn turn_steps(&self, id: String, turn: String) -> StoreFuture<'_, Option<Vec<Value>>> {
         self.call(move |w| {
-            if w.db.session_turn(&id, &turn)?.is_none() {
-                return Ok(json!({"iterations":[]}));
-            }
-            transcript::trace(
-                &*w.db,
-                &crate::runtime_dir::logs(&w.home),
-                &id,
-                &turn,
-                before,
-                before.and(revision.as_deref()),
-            )
+            let Some(row) = w.db.session_turn(&id, &turn)? else {
+                return Ok(None);
+            };
+            let row = BTreeMap::from([(turn.clone(), row)]);
+            let mut found = steps::load(&*w.db, &id, &row)?;
+            Ok(Some(found.remove(&turn).unwrap_or_default().steps))
         })
     }
     fn session_fork(&self, id: String, through: Option<String>) -> StoreFuture<'_, ForkOutcome> {

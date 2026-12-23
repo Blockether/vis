@@ -311,14 +311,16 @@ describe('snapshot writes during polls', () => {
     const { flushSnapshots, hydrateSnapshots } = await import('./snapshot-store');
     const cache = stores();
     hydrateSnapshots(cache);
-    expect(cache.windows.get(transcript)).toEqual({ offset: 4, total: 12 });
+    // Its transcript rows have the old shape, so the gateway sends them again.
+    expect(cache.snapshots.has(transcript)).toBe(false);
+    expect(cache.windows.has(transcript)).toBe(false);
     flushSnapshots(cache);
 
     expect(localStorage.getItem('vis.snapshots.v1')).toBeNull();
     expect(persisted()).toEqual({
-      snapshots: { [key('session', 'old')]: { id: 'old' }, [transcript]: [{ answer: 'Kept' }] },
-      stamps: { [transcript]: 'stamp' },
-      windows: { [transcript]: { offset: 4, total: 12 } },
+      snapshots: { [key('session', 'old')]: { id: 'old' } },
+      stamps: {},
+      windows: {},
     });
 
     // The earlier version can run again and write its item. Then that item is the newest copy.

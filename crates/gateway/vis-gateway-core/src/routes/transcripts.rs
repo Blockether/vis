@@ -82,7 +82,7 @@ pub(super) const ROUTES: super::Area = &[
         "/v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization",
         attachments::visualization,
     ),
-    // Trace reads only persisted iterations, including for a live or missing turn.
+    (Method::Get, "/v1/sessions/:sid/turns/:tid/steps", steps),
 ];
 
 const PAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -93,10 +93,9 @@ fn size(row: &Value) -> usize {
     vis_codec::wire::canonical_json_str(row).len()
 }
 
-fn keep_steps(mut steps: Vec<Value>, limit: Option<usize>) -> (Vec<Value>, usize) {
-    let total = steps.len();
+fn keep_steps(mut steps: Vec<Value>, limit: Option<usize>) -> Vec<Value> {
     let Some(limit) = limit else {
-        return (steps, total);
+        return steps;
     };
     let mut bytes = 0;
     let keep = steps
@@ -108,7 +107,7 @@ fn keep_steps(mut steps: Vec<Value>, limit: Option<usize>) -> (Vec<Value>, usize
             bytes <= STEP_BYTES
         })
         .count();
-    (steps.split_off(total - keep), total)
+    steps.split_off(steps.len() - keep)
 }
 
 fn transcript<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -203,7 +202,8 @@ pub(super) async fn transcript_page(
     let mut bytes = 0;
     let mut turns = VecDeque::new();
     let count = page.rows.len();
-    for row in page.rows.into_iter().rev() {
+    for mut row in page.rows.into_iter().rev() {
+        overlay_live(g, &id.to_ascii_lowercase(), &row.id, &mut row.steps);
         let fields = hydrate(row, iteration_limit);
         bytes += size(&fields) + 1;
         if limit.is_some() && bytes > cap && !turns.is_empty() {
@@ -318,36 +318,88 @@ pub(super) fn get_turn<'a>(
         {
             return answer(200, row);
         }
-        if wait.is_some() && req.query_raw("include").as_deref() != Some("trace") {
+        if wait.is_some() {
             return Ok(Response::empty(204));
         }
         Err(ApiError::turn_not_found(&turn))
     })
 }
 
-pub(super) async fn turn_trace(
-    g: &Gateway,
-    req: &Request,
-    sid: &str,
-    tid: &str,
-) -> Result<Value, ApiError> {
-    if !valid_uuid(sid) {
-        return Err(not_found("session", sid));
-    }
-    if !valid_uuid(tid) {
-        return Ok(json!({"iterations":null}));
-    }
-    let before = req.query_raw("before").and_then(|v| v.parse().ok());
-    let revision = req.query_raw("trace_revision");
-    Ok(g.services()
-        .store
-        .turn_trace(
-            sid.to_ascii_lowercase(),
-            tid.to_ascii_lowercase(),
-            before,
-            revision,
+fn steps<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let sid = path_id(p.clone(), "sid");
+        let tid = path_id(p, "tid");
+        let positions = positions(req)?;
+        if !valid_uuid(&sid) {
+            return Err(not_found("session", &sid));
+        }
+        if !valid_uuid(&tid) {
+            return Err(ApiError::turn_not_found(&tid));
+        }
+        let (sid, turn) = (sid.to_ascii_lowercase(), tid.to_ascii_lowercase());
+        let mut steps = g
+            .services()
+            .store
+            .turn_steps(sid.clone(), turn.clone())
+            .await?
+            .ok_or_else(|| ApiError::turn_not_found(&tid))?;
+        overlay_live(g, &sid, &turn, &mut steps);
+        let revisions = steps.iter().map(step_revision).collect::<Vec<_>>();
+        if let Some(positions) = positions {
+            steps.retain(|step| {
+                step["position"]
+                    .as_u64()
+                    .is_some_and(|position| positions.contains(&position))
+            });
+        }
+        answer(
+            200,
+            json!({"turn_id":turn,"revisions":revisions,"steps":steps}),
         )
-        .await?)
+    })
+}
+
+fn positions(req: &Request) -> Result<Option<Vec<u64>>, ApiError> {
+    req.query_raw("positions")
+        .map(|raw| {
+            raw.split(',')
+                .map(|part| part.trim().parse::<u64>().ok().filter(|n| *n > 0))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| invalid("positions must be a list of positive integers"))
+        })
+        .transpose()
+}
+
+/// Events hold the running step. It can be newer than its last stored form.
+fn overlay_live(g: &Gateway, sid: &str, turn: &str, steps: &mut Vec<Value>) {
+    if let Some(live) = g.services().events.hub().live_step(sid, turn) {
+        merge_live(steps, live);
+    }
+}
+
+fn merge_live(steps: &mut Vec<Value>, live: Value) {
+    let (position, revision) = (live["position"].as_u64(), live["revision"].as_u64());
+    let is_next = steps
+        .last()
+        .is_none_or(|last| last["position"].as_u64() < position);
+    match steps
+        .iter_mut()
+        .find(|step| step["position"].as_u64() == position)
+    {
+        Some(step) if step["revision"].as_u64() < revision => *step = live,
+        Some(_) => {}
+        None if is_next => steps.push(live),
+        None => {}
+    }
+}
+
+fn step_revision(step: &Value) -> Value {
+    json!({
+        "id": step["id"],
+        "position": step["position"],
+        "revision": step["revision"],
+        "status": step["status"],
+    })
 }
 
 pub(super) fn fork_points<'a>(
@@ -528,24 +580,12 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
         fields.entry("request").or_insert(request);
     }
     fields["turn_id"] = json!(row.id);
-    let revision = if limit.is_some() && !in_flight {
-        let ids = row
-            .iterations
-            .iter()
-            .map(|it| &it["id"])
-            .collect::<Vec<_>>();
-        serde_json::to_vec(&ids)
-            .ok()
-            .map(|ids| vis_codec::etag::sha256_hex(&ids))
-    } else {
-        None
-    };
     if !in_flight
         && fields["duration_ms"].as_i64() == Some(0)
         && let Some(start) = fields["created_at"].as_i64()
     {
         let end = row
-            .iterations
+            .calls
             .iter()
             .filter_map(|it| it["finished_at"].as_i64())
             .max()
@@ -555,7 +595,7 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
         }
     }
     let (elapsed, tokens) = row
-        .iterations
+        .calls
         .iter()
         .filter_map(|it| {
             let ms = it["llm_full_duration_ms"].as_i64()?;
@@ -568,19 +608,8 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
     if let Some(rate) = rate {
         fields["tokens_per_second"] = json!(rate);
     }
-    let (steps, len) = keep_steps(row.iterations, limit);
-    if limit.is_some() {
-        let start = len - steps.len();
-        fields["iterations_offset"] = json!(start);
-        fields["iterations_total"] = json!(len);
-        if start > 0
-            && let Some(revision) = revision
-        {
-            fields["trace_revision"] = json!(revision);
-        }
-    }
     if !in_flight {
-        let last = steps.last().unwrap_or(&Value::Null);
+        let last = row.calls.last().unwrap_or(&Value::Null);
         let footer = meta_summary(&fields, last, rate);
         if !footer.is_empty() {
             fields["meta_summary"] = json!(footer);
@@ -594,7 +623,22 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
             ));
         }
     }
-    fields["iterations"] = json!(steps);
+    // A step has only its model name: the turn takes the route of its last call.
+    if let Some(call) = row.calls.last() {
+        for key in [
+            "llm_selected",
+            "llm_actual",
+            "is_llm_fallback",
+            "llm_routing_trace",
+        ] {
+            if fields[key].is_null() && !call[key].is_null() {
+                fields[key] = call[key].clone();
+            }
+        }
+    }
+    // A window omits earlier steps, never their revisions.
+    fields["revisions"] = row.steps.iter().map(step_revision).collect();
+    fields["steps"] = json!(keep_steps(row.steps, limit));
     fields
 }
 

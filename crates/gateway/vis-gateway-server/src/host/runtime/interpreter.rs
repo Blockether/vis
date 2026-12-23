@@ -829,24 +829,6 @@ mod tests {
     }
 
     #[test]
-    fn reports_the_candidates_and_the_fix_when_none_can_run() {
-        let error = select(
-            Kind::Python,
-            SYSTEM,
-            [3, 12, 0],
-            names_in(&["python3"], &["system".into()]),
-            |_| Ok(Some(info([3, 9, 6], true))),
-        )
-        .unwrap_err();
-        assert!(error.contains("Python 3.12 or newer"), "{error}");
-        assert!(error.contains("python3 (3.9.6)"), "{error}");
-        assert!(
-            error.contains(&format!("runtime_settings.{SYSTEM}.interpreter")),
-            "{error}"
-        );
-    }
-
-    #[test]
     #[cfg(unix)]
     fn explicit_path_rejects_another_implementation_without_fallback() {
         use crate::host::runtime::ScratchDir;

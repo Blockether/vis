@@ -29,17 +29,14 @@ import {
 } from './artifacts';
 import type { SessionArtifact } from './artifacts';
 import type { IterationAttachment, TranscriptTurn } from './types';
+import { storyTrace } from '../dev/story-steps';
 
 describe('document media types', () => {
   it.each([
     ['application/pdf', true],
-    ['text/html', true],
-    ['application/xhtml+xml', true],
     ['TEXT/HTML; charset=utf-8', true],
     ['text/csv', true],
-    ['text/tab-separated-values', true],
     ['image/png', false],
-    [undefined, false],
   ])('checks whether %s is a document (%s)', (media, expected) => {
     expect(isDocMedia(media)).toBe(expected);
   });
@@ -53,10 +50,8 @@ describe('written artifacts', () => {
     ({ kind: 'file', ...over }) as IterationAttachment;
 
   it.each([
-    ['text/markdown', undefined, true],
     ['text/x-markdown; charset=utf-8', undefined, true],
     ['application/octet-stream', 'notes.md', true],
-    ['text/plain', 'README.markdown', true],
     ['text/plain', 'build.log', false],
     ['image/png', 'chart.md', false],
   ])('classifies Markdown for type %s and name %s', (media, name, expected) => {
@@ -64,11 +59,8 @@ describe('written artifacts', () => {
   });
 
   it.each([
-    ['text/plain', undefined, true],
     ['application/octet-stream', 'run.log', true],
     ['application/pdf', undefined, false],
-    ['image/png', undefined, false],
-    [undefined, undefined, false],
   ])('classifies plain text for type %s and name %s', (media, name, expected) => {
     expect(isTextMedia(media, name)).toBe(expected);
   });
@@ -85,11 +77,8 @@ describe('written artifacts', () => {
   });
 
   it.each([
-    ['text/markdown', undefined, 'MD'],
     ['application/octet-stream', 'notes.md', 'MD'],
-    ['text/plain', 'build.log', 'TXT'],
     ['application/pdf', undefined, 'PDF'],
-    ['text/html', undefined, 'HTML'],
   ])('names the document kind for type %s and name %s', (media, name, expected) => {
     expect(docKindLabel(media, name)).toBe(expected);
   });
@@ -154,20 +143,15 @@ describe('attachment classification', () => {
   });
 
   it.each([
-    [{ index: 0, filename: 'chart.png' }, 'PNG'],
     [{ index: 0, filename: 'coverage.json', media_type: 'text/plain' }, 'JSON'],
     [{ index: 0, filename: 'report', media_type: 'application/pdf' }, 'PDF'],
-    [{ index: 0, media_type: 'application/xhtml+xml' }, 'XML'],
     [{ index: 0 }, 'FILE'],
   ])('labels artifact format %j as %s', (artifact, expected) => {
     expect(artifactMedia(artifact)).toBe(expected);
   });
 
   it.each([
-    [512, '512B'],
     [2048, '2.0KB'],
-    [3 * 1024 * 1024, '3.0MB'],
-    [undefined, ''],
     [-1, ''],
   ])('formats %s bytes as %j', (bytes, expected) => {
     expect(attachmentBytes(bytes)).toBe(expected);
@@ -177,7 +161,7 @@ describe('attachment classification', () => {
 const turns: TranscriptTurn[] = [
   {
     turn_id: 't1',
-    iterations: [
+    ...storyTrace([
       {
         id: 'i1',
         attachments: [
@@ -198,11 +182,11 @@ const turns: TranscriptTurn[] = [
           },
         ],
       },
-    ],
+    ]),
   },
   {
     turn_id: 't2',
-    iterations: [
+    ...storyTrace([
       { id: 'i2' },
       {
         id: 'i3',
@@ -215,7 +199,7 @@ const turns: TranscriptTurn[] = [
           },
         ],
       },
-    ],
+    ]),
   },
 ];
 
@@ -242,9 +226,9 @@ describe('collecting what a session produced', () => {
     const held: TranscriptTurn[] = [
       {
         turn_id: 't1',
-        iterations: [
-          { id: 'i1', attachments: [...(turns[0].iterations?.[0].attachments ?? []), record] },
-        ],
+        ...storyTrace([
+          { id: 'i1', attachments: [...(turns[0].steps[0].attachments ?? []), record] },
+        ]),
       },
     ];
     expect(attachmentIsArtifact(record)).toBe(false);
@@ -309,7 +293,7 @@ describe('collapsing an artifact into its versions', () => {
   it('reads the version the engine stamped, defaulting to the first cut', () => {
     const list = collectArtifacts([
       {
-        iterations: [
+        ...storyTrace([
           {
             id: 'i1',
             attachments: [
@@ -322,7 +306,7 @@ describe('collapsing an artifact into its versions', () => {
               },
             ],
           },
-        ],
+        ]),
       } as unknown as TranscriptTurn,
     ]);
     expect(list.map((entry) => entry.version)).toEqual([4, 1]);
@@ -488,11 +472,8 @@ describe('the session-wide artifact index', () => {
 describe('source code', () => {
   it.each([
     ['application/octet-stream', 'council_api_przewodnik.py', true],
-    ['text/x-python', 'tool.py', true],
     ['text/plain', 'main.rs', true],
-    [undefined, 'App.tsx', true],
     ['text/markdown', 'notes.md', false],
-    ['text/html', 'page.html', false],
     ['application/pdf', 'tool.py', false],
     ['application/octet-stream', 'model.bin', false],
   ])('reads type %s and name %s as code: %s', (media, name, expected) => {

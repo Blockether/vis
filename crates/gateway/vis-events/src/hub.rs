@@ -240,6 +240,28 @@ impl Hub {
         Some(self.state.borrow().sessions.get(sid)?.head)
     }
 
+    /// The open step of the running turn `turn_id`, or its last closed one.
+    pub fn live_step(&self, sid: &str, turn_id: &str) -> Option<Value> {
+        let state = self.state.borrow();
+        let turn = state.sessions.get(sid)?.live_turn.as_deref()?;
+        (turn.turn_id() == turn_id)
+            .then(|| turn.step().cloned())
+            .flatten()
+    }
+
+    /// Give attach the revisions of the steps that an earlier run of `turn_id` stored.
+    pub fn seed_steps(&self, sid: &str, turn_id: &str, revisions: &[Value]) {
+        let mut state = self.state.borrow_mut();
+        if let Some(turn) = state
+            .sessions
+            .get_mut(sid)
+            .and_then(|session| session.live_turn.as_mut())
+            .filter(|turn| turn.turn_id() == turn_id)
+        {
+            std::rc::Rc::make_mut(turn).seed_steps(revisions);
+        }
+    }
+
     pub fn current_turn(&self, sid: &str) -> Option<String> {
         self.state
             .borrow()

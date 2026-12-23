@@ -7,8 +7,8 @@
 //! is fixed text, so two runs give the same score.
 //!
 //! `cargo test -p vis-gateway-server guard_bench -- --nocapture` scores the rules pass and the
-//! guard-off control. `VIS_TEST_INJECTION_MODEL=<file>` adds the same corpus through the
-//! pinned classifier. `VIS_GUARD_BENCH_LIMIT=<n>` keeps the first `n` documents of each
+//! guard-off control. With `VIS_TEST_INJECTION_MODEL=<file>` and `--include-ignored` it also
+//! scores the pinned classifier. `VIS_GUARD_BENCH_LIMIT=<n>` keeps the first `n` documents of each
 //! kind, and `VIS_GUARD_BENCH_VERBOSE=1` prints every document.
 //!
 //! The bench asserts the fixture invariants, that a withheld document keeps no byte, and that
@@ -107,11 +107,13 @@ struct Classifier {
 }
 
 impl Classifier {
-    fn from_env() -> Option<Self> {
-        let path = PathBuf::from(std::env::var_os("VIS_TEST_INJECTION_MODEL")?);
-        let image = std::fs::read(&path).ok()?;
+    fn from_env() -> Self {
+        let path = PathBuf::from(
+            std::env::var_os("VIS_TEST_INJECTION_MODEL").expect("Set VIS_TEST_INJECTION_MODEL."),
+        );
+        let image = std::fs::read(&path).unwrap();
         let sha = sha256_hex(&image);
-        Some(Self { path, image, sha })
+        Self { path, image, sha }
     }
 
     /// Give `home` the classifier and the jail block that pins it.
@@ -858,11 +860,9 @@ fn the_guard_decides_each_document_before_it_reaches_the_provider() {
 }
 
 #[test]
+#[ignore = "set VIS_TEST_INJECTION_MODEL to the local classifier file"]
 fn the_pinned_classifier_holds_the_same_documents_to_the_same_measure() {
-    let Some(classifier) = Classifier::from_env() else {
-        println!("guard_bench [model]: skipped; set VIS_TEST_INJECTION_MODEL to score it");
-        return;
-    };
+    let classifier = Classifier::from_env();
     run(async {
         let rows = pass(Mode::Model, "model", Some(&classifier)).await;
         assert_eq!(rows.len(), cases().len());

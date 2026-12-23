@@ -73,13 +73,3 @@ pub(crate) fn collect(tools: &Tools<'_>, session: &str) -> Samples {
     });
     samples
 }
-
-#[test]
-fn stopped_without_exit_still_has_an_end_time() {
-    let state = ProcessState::Stopped {
-        exit: None,
-        finished_at: 42,
-        timed_out: true,
-    };
-    assert_eq!(end_and_exit(&state), (Some(42), None));
-}

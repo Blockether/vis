@@ -18,11 +18,11 @@ use vis_engine::{
     transcript::{ToolResult, text_message},
 };
 use vis_gateway_core::services::{ApiFuture, Probe, ProviderOp};
+use vis_llm::TagsOwned;
 use vis_llm::native::{
     ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, ProviderConfig,
     native_providers,
 };
-use vis_llm::{Notice, Observer, TagsOwned};
 use vis_llm_providers::{
     canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
     error::Category,
@@ -84,12 +84,7 @@ impl Script {
         assert!(script.base.starts_with("http://127.0.0.1:"));
         script
     }
-    fn hub(
-        &self,
-        style: &str,
-        failure: Option<&str>,
-        notices: Rc<Notices>,
-    ) -> vis_llm::native::NativeProviders {
+    fn hub(&self, style: &str, failure: Option<&str>) -> vis_llm::native::NativeProviders {
         let cfg = |id: &str, base_url: String| ConfiguredProvider {
             id: id.into(),
             base_url: Some(base_url),
@@ -122,7 +117,6 @@ impl Script {
             TagsOwned::default()
         };
         let mut options = NativeOptions::new(self.home.clone());
-        options.observer = notices;
         options.retry.delays_ms = vec![10];
         native_providers(
             ProviderConfig {
@@ -137,25 +131,24 @@ impl Script {
 }
 
 #[derive(Default)]
-struct Notices(RefCell<Vec<Notice>>);
-impl Observer for Notices {
-    fn retry(&self, _: &Run, _: u64, notice: Notice) {
-        self.0.borrow_mut().push(notice);
-    }
-}
-
-#[derive(Default)]
 struct Turn {
     records: RefCell<Vec<Record>>,
     events: RefCell<Vec<Event>>,
     calls: RefCell<Vec<Invocation>>,
 }
+impl Turn {
+    fn retries(&self) -> Vec<Value> {
+        self.events
+            .borrow()
+            .iter()
+            .filter(|event| event.payload["progress"] == "provider-retry")
+            .map(|event| event.payload.clone())
+            .collect()
+    }
+}
 impl Clock for Turn {
     fn wall_ms(&self) -> u64 {
         42
-    }
-    fn sleep(&self, ms: u64) -> LocalFuture<'_, ()> {
-        Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
     }
 }
 impl Events for Turn {
@@ -216,6 +209,7 @@ fn plan(prompt: &str) -> TurnPlan {
         resumed: false,
         was_queued: false,
         steps: Vec::new(),
+        prior_steps: Vec::new(),
         standing_context: None,
         root: None,
         leader_id: None,
@@ -258,7 +252,7 @@ async fn text_and_tool_turns_over_all_five_styles() {
         "gemini",
         "cloud-code",
     ] {
-        let hub = script.hub(style, None, Rc::new(Notices::default()));
+        let hub = script.hub(style, None);
         for (prompt, expected, tools) in [
             ("Script text turn.", "Hello from the scripted provider.", 0),
             ("Script tool turn.", "The result is 42.", 1),
@@ -455,8 +449,7 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
 #[tokio::test]
 async fn session_preview_skips_rejected_credentials_until_reconnected() {
     let script = Script::start();
-    let notices = Rc::new(Notices::default());
-    let hub = script.hub("openai-compatible-chat", Some("limited"), notices.clone());
+    let hub = script.hub("openai-compatible-chat", Some("limited"));
     let status = |id: &str, state: &str| {
         hub.driver
             .record_probe(id.into(), Value::Null, json!({"auth_state":state}));
@@ -467,15 +460,10 @@ async fn session_preview_skips_rejected_credentials_until_reconnected() {
         hub.routing.preview_fallback(None).unwrap().provider,
         "scripted"
     );
-    let result = run(
-        &Turn::default(),
-        &hub,
-        "Script text turn.",
-        &Cancel::default(),
-    )
-    .await;
+    let trace = Turn::default();
+    let result = run(&trace, &hub, "Script text turn.", &Cancel::default()).await;
     assert!(matches!(result, RunResult::Terminal(out) if out.status == Status::Completed));
-    assert!(notices.0.borrow().is_empty());
+    assert!(trace.retries().is_empty());
     status("scripted", "rejected");
     assert!(hub.routing.preview_fallback(None).is_none());
     status("scripted", "verified");
@@ -492,8 +480,7 @@ async fn transient_failures_retry_before_using_the_second_provider() {
         ("overload", Category::GatewayUnavailable),
     ] {
         let trace = Turn::default();
-        let notices = Rc::new(Notices::default());
-        let hub = script.hub("openai-compatible-chat", Some(mode), notices.clone());
+        let hub = script.hub("openai-compatible-chat", Some(mode));
         let configured = hub.routing.default_model().await.unwrap();
         let result = run(&trace, &hub, "Script text turn.", &Cancel::default()).await;
         let RunResult::Terminal(out) = result else {
@@ -506,13 +493,17 @@ async fn transient_failures_retry_before_using_the_second_provider() {
                 .contains("Hello from the scripted provider.")
         );
         {
-            let notices = notices.0.borrow();
-            assert_eq!(notices.len(), 1, "{mode}: {notices:?}");
-            let retry = &notices[0];
-            assert_eq!(retry.provider, "unavailable");
-            assert_eq!(retry.next_provider, "unavailable");
-            assert_eq!(retry.category, category);
-            assert_eq!(retry.delay_ms, 10);
+            let retries = trace.retries();
+            let [retry] = &retries[..] else {
+                panic!("{mode}: {retries:?}")
+            };
+            assert_eq!(retry["reason"], json!(category));
+            assert_eq!(retry["delay_ms"], 10);
+            assert_eq!(
+                (&retry["attempt"], &retry["max_retries"]),
+                (&json!(1), &json!(1))
+            );
+            assert!(retry["error"]["message"].is_string());
             let records = trace.records.borrow();
             let step = records
                 .iter()
@@ -579,7 +570,7 @@ async fn transient_failures_retry_before_using_the_second_provider() {
 }
 
 #[tokio::test]
-async fn rejected_refresh_emits_recorded_iteration_error() {
+async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
     use vis_llm::native::native_providers_with_http;
     use vis_llm_providers::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 
@@ -631,21 +622,22 @@ async fn rejected_refresh_emits_recorded_iteration_error() {
     assert_eq!(out.status, Status::Failed);
     assert_eq!(out.content[0]["title"], "Sign-in required");
     let events = trace.events.borrow();
-    let mut payload = events
+    let payload = &events
         .iter()
-        .find(|event| event.kind == "iteration.error")
+        .rfind(|event| event.kind == "step.updated")
         .unwrap()
-        .payload
-        .clone();
-    assert_schema("gateway", "iteration_error_payload", &payload);
-    for key in ["turn_id", "position", "iteration", "created_at"] {
-        payload.as_object_mut().unwrap().remove(key);
-    }
+        .payload;
+    assert_schema("gateway", "step_updated_payload", payload);
+    let step = &payload["step"];
+    assert_eq!(step["status"], "failed");
     let recorded: Value = serde_json::from_str(include_str!(
         "../../../../tests/providers/reauthentication.json"
     ))
     .unwrap();
-    assert_eq!(payload, recorded["event"]);
+    for key in ["type", "message"] {
+        assert_eq!(step["error"][key], recorded["failure"][key], "{key}");
+    }
+    assert_eq!(step["error"]["data"]["retryable"], false);
 }
 
 #[derive(Default)]

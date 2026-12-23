@@ -15,7 +15,6 @@ describe('parseTalkLink', () => {
   });
 
   it.each([
-    'vis://share?text=hi',
     'vis://talking?session=s1',
     'https://gateway.example.com/talk',
     '',

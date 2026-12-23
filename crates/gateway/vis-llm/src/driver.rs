@@ -15,7 +15,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     future::{Future, poll_fn},
     pin::Pin,
@@ -23,7 +23,7 @@ use std::{
     task::{Context, Poll},
 };
 use vis_engine::{
-    driver::{CallRequest, InputObserver, Provider, ProviderFrame, ProviderStream, Run},
+    driver::{CallRequest, InputObserver, Provider, ProviderFrame, ProviderStream, Retry, Run},
     provider_failure::{Failure, Recovery},
 };
 use vis_llm_providers::{
@@ -45,7 +45,11 @@ use vis_llm_providers::{
 };
 
 const BACKOFF: [u64; 6] = [1000, 2000, 4000, 8000, 15000, 15000];
+/// Waits for a new credential to reach the whole provider.
+const AUTH_DELAYS: [u64; 4] = [0, 2400, 3600, 4800];
 const TRANSIENT_BUDGET: u64 = 180_000;
+/// Retries of a stream that broke or went silent, as in Pi.
+const STREAM_RETRIES: usize = 3;
 
 #[cfg(test)]
 mod retry_tests {
@@ -209,6 +213,7 @@ impl RetryPolicy {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Timeouts {
+    /// The limit of a whole attempt, 0 for none: a reply that makes progress may take long.
     pub wall: u64,
     pub headers: u64,
     pub first_byte: u64,
@@ -219,7 +224,7 @@ pub struct Timeouts {
 impl Default for Timeouts {
     fn default() -> Self {
         Self {
-            wall: 300_000,
+            wall: 0,
             headers: 200_000,
             first_byte: 120_000,
             idle: 300_000,
@@ -250,32 +255,13 @@ impl Timeouts {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Notice {
-    pub provider: String,
-    pub next_provider: String,
-    pub category: Category,
-    pub watchdog: Option<WatchdogNotice>,
-    pub attempt: usize,
-    pub delay_ms: u64,
-}
-
-#[derive(Clone, Debug)]
-pub struct WatchdogNotice {
-    pub reason: &'static str,
-    pub message: String,
-    pub model: String,
-    pub max_retries: usize,
-}
-
-/// The host maps these notices onto the current turn journal.
+/// Counters of the provider traffic, for the host.
 pub trait Observer {
     /// Enable aggregate payload counters. Detailed mode also measures JSON fields.
     fn traffic_detail(&self) -> Option<bool> {
         None
     }
     fn traffic(&self, _run: &Run, _iteration: u64, _data: Value) {}
-    fn retry(&self, _run: &Run, _iteration: u64, _notice: Notice) {}
 }
 impl Observer for () {}
 
@@ -761,8 +747,41 @@ struct Slot {
     observer: std::cell::OnceCell<InputObserver>,
     warm_generation: Option<u64>,
     silent: bool,
+    /// The caller got output of the running attempt.
+    shown: Cell<bool>,
 }
 impl Slot {
+    /// Tell the caller to drop what it got, because the request goes out again.
+    async fn retry(
+        &self,
+        model: &Model,
+        failed: &Failed,
+        (attempt, max): (usize, usize),
+        delay_ms: u64,
+    ) {
+        self.shown.set(false);
+        if self.silent {
+            return;
+        }
+        let code = failed.failure.code.as_deref();
+        let reason = vis_llm_providers::error::watchdog_reason(code).map_or_else(
+            || match serde_json::to_value(failed.class.category) {
+                Ok(Value::String(name)) => name,
+                _ => String::new(),
+            },
+            Into::into,
+        );
+        self.emit(ProviderFrame::Retry(Box::new(Retry {
+            reason,
+            message: failed.failure.message.clone(),
+            model: model.name.clone(),
+            attempt,
+            max_retries: max.max(attempt),
+            delay_ms,
+        })))
+        .await;
+    }
+
     async fn publish_input(&self, estimate: u64, exact: Option<&ExactInputCount>) {
         if let Some(observer) = self.observer.get() {
             observer(exact.map_or(estimate, |count| count.tokens)).await;
@@ -1123,17 +1142,8 @@ impl ModelDriver {
 
     fn timeouts(&self, def: &Definition) -> Timeouts {
         let mut timeouts = self.0.timeouts;
-        if matches!(def.id.as_str(), "anthropic" | "anthropic-coding-plan")
-            && timeouts.wall == Timeouts::default().wall
-        {
-            // Long adaptive thinking may keep making progress for several minutes.
-            timeouts.wall = 900_000;
-        }
         if def.id == "github-copilot" {
             let base = Timeouts::default();
-            if timeouts.wall == base.wall {
-                timeouts.wall = 900_000;
-            }
             if timeouts.headers == base.headers {
                 timeouts.headers = 240_000;
             }
@@ -1388,7 +1398,7 @@ impl ModelDriver {
                     }
                     let class = &failed.class;
                     let configured = self.0.retry.configured_transient(class);
-                    if failed.failure.reached_output
+                    if (failed.failure.reached_output && !class.retryable)
                         || (class.category == Category::RateLimited
                             && !self.0.retry.fallback_on_rate_limit)
                         || configured == Some(false)
@@ -1397,7 +1407,6 @@ impl ModelDriver {
                                 class.category,
                                 Category::ContentFiltered
                                     | Category::ContextLengthExceeded
-                                    | Category::OutputBudgetExhausted
                                     | Category::InvalidRequest
                                     | Category::ToolSchemaUnsupported
                             )
@@ -1411,6 +1420,12 @@ impl ModelDriver {
                         } else {
                             key
                         });
+                    }
+                    if slot.shown.get() {
+                        if standby.is_none() {
+                            return Err(failed);
+                        }
+                        slot.retry(target.model, &failed, (1, 1), 0).await;
                     }
                     // A route that sent nothing keeps the evidence of a real failure.
                     let sent = !matches!(
@@ -1484,29 +1499,6 @@ impl ModelDriver {
             }
         }
         excluded
-    }
-
-    fn notice(
-        &self,
-        call: &CallRequest,
-        provider: &str,
-        next: &str,
-        failed: &Failed,
-        attempt: usize,
-        delay_ms: u64,
-    ) {
-        self.0.observer.retry(
-            &call.run,
-            call.iteration,
-            Notice {
-                provider: provider.into(),
-                next_provider: next.into(),
-                category: failed.class.category,
-                watchdog: None,
-                attempt,
-                delay_ms,
-            },
-        );
     }
 
     async fn resolve(
@@ -1598,8 +1590,9 @@ impl ModelDriver {
                 if !has_standby
                     && time.saturating_sub(start) <= self.0.retry.breaker.max_wait_ms =>
             {
-                self.notice(call, id, id, &self.cooling(), 0, time.saturating_sub(start));
-                self.0.timer.sleep_ms(time.saturating_sub(start)).await;
+                let wait = time.saturating_sub(start);
+                slot.retry(model, &self.cooling(), (1, 1), wait).await;
+                self.0.timer.sleep_ms(wait).await;
                 health
                     .borrow_mut()
                     .claim_model(key, model_key, self.now(), true)
@@ -1650,9 +1643,6 @@ impl ModelDriver {
             );
         }
         let effort = request.reasoning_effort.take();
-        request
-            .max_tokens
-            .get_or_insert_with(|| model.output_budget());
         let display = call
             .turn_features
             .as_ref()
@@ -1699,7 +1689,7 @@ impl ModelDriver {
         let mut facts = facts_for(style, &resolved);
         let mut retried = 0;
         // Only the waits between attempts spend the retry budget, as in Codex.
-        // A slow attempt, up to the 300 s wall timeout, must not end the retries.
+        // A slow attempt must not end the retries.
         let mut waited = 0;
         let mut auth_retries = 0;
         let mut repaired = false;
@@ -1708,6 +1698,19 @@ impl ModelDriver {
         let mut prediction = preflight::Prediction::default();
         let route = format!("{id}/{}", model.name);
         loop {
+            if needs_preflight {
+                let learned = &self.0.calibration;
+                prediction = learned.measurements.borrow().predict(
+                    call,
+                    &route,
+                    &request,
+                    call.history.as_ref(),
+                    &learned.table.borrow(),
+                );
+                if call.request.max_tokens.is_none() {
+                    request.max_tokens = model.output_tokens(style, prediction.tokens);
+                }
+            }
             if id == "opencode-go" && !call.run.session_id.is_empty() {
                 facts
                     .headers
@@ -1751,14 +1754,16 @@ impl ModelDriver {
                 .as_ref()
                 .filter(|_| std::ptr::eq(sent, &request));
             if needs_preflight {
-                let learned = &self.0.calibration;
-                prediction = learned.measurements.borrow().predict(
-                    call,
-                    &route,
-                    sent,
-                    history,
-                    &learned.table.borrow(),
-                );
+                if !std::ptr::eq(sent, &request) {
+                    let learned = &self.0.calibration;
+                    prediction = learned.measurements.borrow().predict(
+                        call,
+                        &route,
+                        sent,
+                        None,
+                        &learned.table.borrow(),
+                    );
+                }
                 exact_count = self
                     .preflight(sent, &facts, style, model, prediction.tokens)
                     .await?;
@@ -1861,7 +1866,7 @@ impl ModelDriver {
                     Repair::DisableExplicitCache => facts.disable_explicit_cache = true,
                     Repair::StripAdditionalProperties => facts.strip_additional_properties = true,
                 }
-                self.notice(call, id, id, &failed, 1, 0);
+                slot.retry(model, &failed, (1, 1), 0).await;
                 continue;
             }
             // The first rejection forces one credential refresh. An unchanged credential ends the route.
@@ -1891,12 +1896,13 @@ impl ModelDriver {
                 health.borrow_mut().refreshed(key, now);
             }
             if category == Category::Auth && !failed.failure.reached_output {
-                let delay = [0, 2400, 3600, 4800].get(auth_retries).copied();
+                let delay = AUTH_DELAYS.get(auth_retries).copied();
                 if let Some(delay) = delay
                     && health.borrow().propagation(key, now)
                 {
                     auth_retries += 1;
-                    self.notice(call, id, id, &failed, auth_retries, delay);
+                    slot.retry(model, &failed, (auth_retries, AUTH_DELAYS.len()), delay)
+                        .await;
                     if delay > 0 {
                         self.0.timer.sleep_ms(delay).await;
                     }
@@ -1937,48 +1943,42 @@ impl ModelDriver {
                 .retry
                 .configured_transient(&failed.class)
                 .unwrap_or(failed.class.retryable);
-            if !retryable || call.attempt > 0 {
+            let may_retry = !call.turn_features.as_ref().is_some_and(|features| {
+                features.get("retry").and_then(Value::as_bool) == Some(false)
+            });
+            if !retryable || !may_retry {
                 return give_up(failed);
             }
             let code = failed.failure.code.as_deref();
-            let watchdog = vis_llm_providers::error::watchdog_reason(code);
-            let stream_failure = category == Category::StreamInterrupted || watchdog.is_some();
-            let ladder = if !stream_failure {
-                &self.0.retry.delays_ms[..]
-            } else if !has_standby {
-                &[1000, 3000][..]
-            } else if watchdog.is_some() && code != Some("stream_ttft_timeout") {
-                &[1000][..]
+            let watchdog = vis_llm_providers::error::watchdog_reason(code).is_some();
+            let delays = &self.0.retry.delays_ms[..];
+            // A silent or broken stream costs more time than a refusal: ask fewer times, and
+            // go to another provider early when no text is lost.
+            let tries = if !watchdog
+                && !matches!(
+                    category,
+                    Category::StreamInterrupted | Category::UpstreamTimeout
+                ) {
+                delays.len()
+            } else if !has_standby || failed.failure.reached_output {
+                STREAM_RETRIES
             } else {
-                &[]
+                usize::from(watchdog && code != Some("stream_ttft_timeout"))
             };
-            let retry_after = (!stream_failure)
-                .then_some(failed.class.retry_after_ms)
-                .flatten();
-            let Some(delay) = self.0.retry.delay(ladder, retried, waited, retry_after) else {
+            let ladder = delays.get(..tries).unwrap_or(delays);
+            let Some(delay) =
+                self.0
+                    .retry
+                    .delay(ladder, retried, waited, failed.class.retry_after_ms)
+            else {
                 let mut failed = failed;
                 failed.note_give_up(retried, now.saturating_sub(start));
                 return give_up(failed);
             };
             retried += 1;
             waited = waited.saturating_add(delay);
-            self.0.observer.retry(
-                &call.run,
-                call.iteration,
-                Notice {
-                    provider: id.into(),
-                    next_provider: id.into(),
-                    category,
-                    watchdog: watchdog.map(|reason| WatchdogNotice {
-                        reason,
-                        message: failed.failure.message.clone(),
-                        model: request.model.clone(),
-                        max_retries: ladder.len(),
-                    }),
-                    attempt: retried,
-                    delay_ms: delay,
-                },
-            );
+            slot.retry(model, &failed, (retried, ladder.len()), delay)
+                .await;
             if delay > 0 {
                 self.0.timer.sleep_ms(delay).await;
             }
@@ -2096,12 +2096,10 @@ impl ModelDriver {
         };
         let started = self.now();
         let mut plan = None;
-        let mut sent_output_budget = None;
         let wire = match style {
             ApiStyle::Chat => chat::build_request_with_history(request, facts, chat_history),
             ApiStyle::Messages => {
                 let (mut wire, body) = messages::prepare_request(request, facts);
-                sent_output_budget = body["max_tokens"].as_u64();
                 if facts.provider == "anthropic"
                     && facts.anthropic_identity.is_none()
                     && !session_id.is_empty()
@@ -2132,17 +2130,10 @@ impl ModelDriver {
             }
         };
         slot.encoded(self.now().saturating_sub(started));
-        let record_budget = |mut failure: Failed| {
-            if let Some(recovery) = failure.recovery.as_mut() {
-                recovery.sent_output_budget = sent_output_budget;
-            }
-            failure
-        };
         let Some(mut pending) = plan else {
             return self
                 .send_wire(wire, style, request, facts, slot, timeouts)
                 .await
-                .map_err(record_budget)
                 .map(|reply| (reply, true));
         };
         if pending.invalid_input() {
@@ -2177,9 +2168,7 @@ impl ModelDriver {
             result.as_ref().is_err_and(|error| error.thread_refusal),
             self.now(),
         );
-        result
-            .map_err(record_budget)
-            .map(|reply| (reply, can_replay))
+        result.map(|reply| (reply, can_replay))
     }
 
     async fn send_wire(
@@ -2467,6 +2456,14 @@ impl ModelDriver {
             _ => {}
         }
         if !slot.silent {
+            if matches!(
+                event,
+                StreamEvent::TextDelta { .. }
+                    | StreamEvent::ThinkingDelta { .. }
+                    | StreamEvent::ToolCallStart { .. }
+            ) {
+                slot.shown.set(true);
+            }
             slot.emit(ProviderFrame::Event(event)).await;
         }
         Ok(())
@@ -2514,10 +2511,6 @@ impl ModelDriver {
         }
         if anthropic && let Some(code) = reply.continuation.raw_finish_reason.as_deref() {
             let stop = match code {
-                "max_tokens" => Some((
-                    FailureKind::OutputBudgetExhausted,
-                    "Claude reached its output token budget.",
-                )),
                 "model_context_window_exceeded" => Some((
                     FailureKind::ContextOverflow,
                     "Claude reached its context window.",
@@ -2540,6 +2533,36 @@ impl ModelDriver {
                     code,
                 )));
             }
+        }
+        let stopped = match &reply.finish {
+            // A paused turn goes on with the next request.
+            Some(FinishReason::Other(reason)) if reason != "pause_turn" => Some(reason.as_str()),
+            Some(FinishReason::Incomplete) => Some("incomplete"),
+            _ => None,
+        };
+        if let Some(reason) = stopped {
+            let is_transient = [
+                "error",
+                "network_error",
+                "incomplete",
+                "malformed_response",
+                "malformed_function_call",
+                "unexpected_tool_call",
+            ]
+            .iter()
+            .any(|name| reason.eq_ignore_ascii_case(name));
+            let message =
+                format!("The provider stopped the reply with the finish reason \"{reason}\".");
+            return Err(recover(self.failed(
+                Evidence {
+                    kind: is_transient.then_some(FailureKind::Incomplete),
+                    headers: Some(headers),
+                    message: &message,
+                    reached_output: reached,
+                    ..Evidence::default()
+                },
+                "provider_finish_reason",
+            )));
         }
         if matches!(
             reply.finish,
@@ -2575,6 +2598,10 @@ struct Reduction<'a> {
 
 #[cfg(test)]
 mod account_tests;
+#[cfg(test)]
+mod output_tests;
+#[cfg(test)]
+mod recovery_tests;
 
 #[cfg(test)]
 mod duplicate_tests {
@@ -2618,14 +2645,8 @@ mod duplicate_tests {
     }
     struct Http;
     impl HttpPort for Http {
-        fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-            let body = if request.url.ends_with("/messages") {
-                let sent: Value = serde_json::from_slice(&request.body).unwrap();
-                assert_eq!(sent["max_tokens"], 1234);
-                br#"{"type":"message","stop_reason":"max_tokens","content":[],"usage":{"output_tokens":1234}}"#.to_vec()
-            } else {
-                br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}"#.to_vec()
-            };
+        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+            let body = br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}"#.to_vec();
             Box::pin(async move {
                 Ok(HttpResponse {
                     status: 200,
@@ -2717,55 +2738,6 @@ mod duplicate_tests {
     }
 
     #[test]
-    fn output_recovery_reports_the_wire_budget_and_keeps_the_cap() {
-        let http = Rc::new(Http);
-        let time = Rc::new(Time::default());
-        let driver = ModelDriver::builder(
-            Configured::default(),
-            http.clone(),
-            time.clone(),
-            time,
-            http,
-        )
-        .build();
-        let request = CanonicalRequest {
-            model: "claude-opus-5-6".into(),
-            max_tokens: Some(4096),
-            messages: vec![text_message(Role::User, "hi")],
-            ..Default::default()
-        };
-        let mut facts = ProviderFacts {
-            provider: "anthropic".into(),
-            ..Default::default()
-        };
-        facts
-            .extra_body
-            .insert("max_tokens".into(), serde_json::json!(1234));
-        for session_id in ["", "thread"] {
-            let error = ready(driver.attempt(Attempt {
-                chat_history: None,
-                session_id,
-                turn_id: "t",
-                request: &request,
-                facts: &facts,
-                style: ApiStyle::Messages,
-                project: None,
-                timeouts: Timeouts::default(),
-                slot: &Slot::silent(),
-            }))
-            .unwrap_err()
-            .into_failure();
-            assert_eq!(
-                error.classification.category,
-                Category::OutputBudgetExhausted,
-                "{session_id} {error:?}"
-            );
-            assert_eq!(error.recovery.sent_output_budget, Some(1234));
-            assert_eq!(error.recovery.next_output_budget, None);
-        }
-    }
-
-    #[test]
     fn anthropic_stops_preserve_usage_and_block_partial_results() {
         let http = Rc::new(Http);
         let time = Rc::new(Time::default());
@@ -2778,7 +2750,6 @@ mod duplicate_tests {
         )
         .build();
         for (raw, category) in [
-            ("max_tokens", Category::OutputBudgetExhausted),
             (
                 "model_context_window_exceeded",
                 Category::ContextLengthExceeded,
@@ -2836,7 +2807,7 @@ mod duplicate_tests {
             id: "anthropic".into(),
             ..Default::default()
         };
-        assert!(driver.timeouts(&def).wall > 300_000);
+        assert_eq!(driver.timeouts(&def).wall, 0);
         def.network = serde_json::json!({"timeout_ms":5000});
         assert_eq!(driver.timeouts(&def).wall, 5000);
     }
@@ -2906,7 +2877,7 @@ mod duplicate_tests {
                 }
                 ProviderFrame::Failure(error) => panic!("{error:?}"),
                 ProviderFrame::Classified(error) => panic!("{error:?}"),
-                ProviderFrame::Retry { .. } => panic!("unexpected retry frame"),
+                ProviderFrame::Retry(_) => panic!("unexpected retry frame"),
                 ProviderFrame::Event(_) => {}
                 ProviderFrame::Cache(_) => {}
             }
@@ -2934,7 +2905,7 @@ mod duplicate_tests {
     }
 
     #[test]
-    fn a_bad_sse_frame_after_output_keeps_the_output_and_does_not_retry() {
+    fn a_bad_sse_frame_after_output_keeps_the_output_and_is_retried() {
         let http = Rc::new(BadFrame(Cell::new(0)));
         let time = Rc::new(Time::default());
         let config = Configured {
@@ -2972,12 +2943,17 @@ mod duplicate_tests {
         };
         let mut frames = ready(driver.request(call)).unwrap();
         let mut text = String::new();
+        let mut retries = 0;
         let failure = loop {
             match ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).expect("frame") {
                 ProviderFrame::Event(StreamEvent::TextDelta { text: delta, .. }) => {
                     text.push_str(&delta)
                 }
                 ProviderFrame::Event(_) | ProviderFrame::Cache(_) => {}
+                ProviderFrame::Retry(_) => {
+                    retries += 1;
+                    text.clear();
+                }
                 ProviderFrame::Classified(failure) => break failure,
                 other => panic!("unexpected frame {other:?}"),
             }
@@ -2988,10 +2964,6 @@ mod duplicate_tests {
         );
         assert_eq!(failure.stream.code.as_deref(), Some("stream_truncated"));
         assert!(failure.stream.reached_output);
-        assert_eq!(
-            http.0.get(),
-            1,
-            "a reply that reached output must not be sent again"
-        );
+        assert_eq!((http.0.get(), retries), (4, 3));
     }
 }

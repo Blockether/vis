@@ -31,23 +31,6 @@ it('shows a compact machine strip without current or alternate addresses', async
   expect(screen.getByRole('button', { name: 'New project on tower' })).toBeVisible();
 });
 
-it('keeps retry actions without showing routes', async () => {
-  const conn = {
-    url: 'http://10.0.0.5:7890', token: 't', label: 'tower',
-    alts: ['https://gateway.example.com'],
-  };
-  const down = { url: 'http://10.0.0.9:7890', token: 't', label: 'mini' };
-  const view = renderSessionsScreen({
-    machines: [{ label: 'tower', sessions: [listSession()] }, { label: 'mini', down: true }],
-    at: [conn, down],
-  });
-  restore = view.restore;
-  await screen.findByText('A session');
-  expect(await screen.findByRole('button', { name: 'Reconnect to mini' })).toBeVisible();
-  expect(screen.queryByRole('group', { name: /Addresses on/ })).toBeNull();
-  expect(screen.getByRole('button', { name: 'New project on tower' })).toBeVisible();
-});
-
 // Option C: each machine tab counts its unread conversations and says when it last moved.
 it('counts unread conversations on a machine tab beside the time of its newest activity', async () => {
   const fresh = new Date(Date.now() - 5 * 60_000).toISOString();

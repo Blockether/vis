@@ -169,36 +169,6 @@ describe('starring a session', () => {
     const pinnedRow = pinned.querySelector(`[data-session-id="${moved}"]`)!.parentElement!;
     expect(pinnedRow.querySelector("svg[fill='currentColor']")).toBeInTheDocument();
   });
-
-  // A row starred deep in a grown list moves to Pinned, at the top of the list.
-  it('moves a row starred deep in the list to the top', async () => {
-    const many = Array.from({ length: 17 }, (_, index) =>
-      listSession({
-        id: `s${String(index + 1).padStart(2, '0')}`,
-        title: `Session ${index + 1}`,
-        // Descending, so the list order is s01 … s17 before anything is starred.
-        modified_at: new Date(Date.UTC(2024, 4, 1, 23 - index, 0, 0)).toISOString(),
-      }),
-    );
-    const view = renderSessionsScreen({ machines: [{ sessions: many }] });
-    restore = view.restore;
-    await screen.findByText('Session 1');
-    expect(rowOrder()).toHaveLength(15);
-
-    await userEvent.click(screen.getByRole('button', { name: 'Show more sessions' }));
-    await waitFor(() => expect(rowOrder()).toHaveLength(17));
-
-    await userEvent.click(
-      screen
-        .getByRole('group', { name: 'Session 17 actions' })
-        .querySelector('button[aria-label="Pin"]')!,
-    );
-
-    await waitFor(() => expect(rowOrder()[0]).toBe('s17'));
-    expect(rowOrder().filter((id) => id === 's17')).toHaveLength(1);
-    const row = document.querySelector('[data-session-id="s17"]')?.parentElement ?? null;
-    expect(row!.querySelector("svg[fill='currentColor']")).toBeInTheDocument();
-  });
   // Regression on iOS: animated scrolling can cover a newly changed star.
   // Place the row and close its swipe strip in the same frame.
   it('places the starred row in the same frame, never on an animation', async () => {

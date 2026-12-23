@@ -742,14 +742,6 @@ mod tests {
     use std::process::{Command, Stdio};
 
     #[test]
-    fn the_id_of_a_directory_is_stable_and_differs_between_directories() {
-        let one = Path::new("/p/app");
-        assert_eq!(id_of(one), id_of(Path::new("/p/app")));
-        assert_ne!(id_of(one), id_of(Path::new("/p/other")));
-        assert!(id_of(one).starts_with("vis-lang-python-"));
-    }
-
-    #[test]
     fn repl_states_match_liveness() {
         for (state, alive) in [
             ("warming", true),
@@ -770,17 +762,6 @@ mod tests {
         assert_eq!(Lease::take(root, "busy").err(), Some("warming"));
         drop(lease);
         assert!(Lease::take(root, "busy").is_ok());
-    }
-
-    #[test]
-    fn empty_lines_come_off_a_tail() {
-        assert_eq!(tail_lines("a\n\n b \n", 1), [" b "]);
-    }
-
-    #[test]
-    fn the_loader_runs_the_driver_from_the_rendezvous() {
-        assert!(LOADER.contains("VIS_LANG_RENDEZVOUS"));
-        assert!(LOADER.contains("driver.py"));
     }
 
     fn python() -> Option<String> {

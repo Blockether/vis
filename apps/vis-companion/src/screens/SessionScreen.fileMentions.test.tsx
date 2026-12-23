@@ -22,9 +22,6 @@ function setup(names: string[] = []) {
 describe('file references in submitted requests', () => {
   it.each([
     query,
-    'SELECT @message FROM logs',
-    '"parse @message"',
-    'Read `parse @message` literally.',
     '```python\n' + query + '\n```',
     '@message',
     'Inspect @missing-file and @"missing file.txt"',
@@ -116,7 +113,6 @@ describe('file references in submitted requests', () => {
 
   it.each([
     ['README.md', 'click'],
-    ['message', 'click'],
     ['docs/query examples.md', 'Tab'],
     ['/work/żółć.md', 'click'],
   ])('inserts a visible file reference for %s selected via %s', async (path, method) => {

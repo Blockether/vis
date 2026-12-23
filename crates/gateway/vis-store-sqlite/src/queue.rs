@@ -179,6 +179,7 @@ fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &str) -> Result<b
     if changed == 0 {
         return Ok(false);
     }
+    crate::steps::close(db, "interrupted", |open| open == state)?;
     // Settle even an obsolete run so it no longer blocks require_idle.
     if !is_current_turn(db, sid, tid)? {
         return Ok(true);

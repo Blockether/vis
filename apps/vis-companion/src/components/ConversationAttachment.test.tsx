@@ -9,9 +9,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(['user', 'tool'])('inline %s file', source => {
+describe('inline file', () => {
   function show(filename: string, media_type: string, content: string) {
-    const attachment: TranscriptAttachment = { filename, media_type, base64: btoa(content), source };
+    const attachment: TranscriptAttachment = { filename, media_type, base64: btoa(content), source: 'tool' };
     const { container } = render(<ConversationAttachment attachment={attachment} />);
     expect(screen.queryByText('You')).toBeNull();
     return container;

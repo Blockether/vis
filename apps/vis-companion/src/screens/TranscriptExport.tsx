@@ -26,7 +26,7 @@ import {
   type TranscriptExport as TranscriptExportData,
 } from '../lib/transcript-export';
 import { answerMarkdown, JUMP_MARGIN } from '../lib/transcript-outline';
-import type { TranscriptIteration } from '../lib/types';
+import type { TranscriptStep } from '../lib/types';
 import { SessionRootsContext } from '../lib/session-roots';
 
 // A parent session name fits in the export path.
@@ -150,7 +150,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
   const teams = useMemo(() => agentsByTurn(data.agents), [data.agents]);
   const [showsMetrics, setShowsMetrics] = useState(false);
   const [showsFailures, setShowsFailures] = useState(false);
-  const failures = useMemo(() => failedToolCalls(turns, data.failed_tools), [turns, data.failed_tools]);
+  const failures = useMemo(() => failedToolCalls(data.failed_tools), [data.failed_tools]);
   // The jump of the session screen: the turn's top lands `JUMP_MARGIN` below the scroller's top.
   const jumpToTurn = (id: string) => {
     const viewport = scrollRef.current;
@@ -511,7 +511,7 @@ function ExportTurnRow({
   turn: ExportTurn;
   near: NearRows;
 }) {
-  const [steps, setSteps] = useState<TranscriptIteration[] | undefined>(() => heldTurnSteps(turn));
+  const [steps, setSteps] = useState<TranscriptStep[] | undefined>(() => heldTurnSteps(turn));
   const boxRef = useRef<HTMLDivElement>(null);
   // Before the frame: a box in view at the first frame draws in that frame.
   useLayoutEffect(() => {
@@ -531,7 +531,7 @@ function ExportTurnRow({
     );
   }, [near, steps, turn]);
   const drawn = useMemo(
-    () => (steps ? { ...turn, attachments: turnAttachments(turn), iterations: steps } : null),
+    () => (steps ? { ...turn, attachments: turnAttachments(turn), revisions: turn.revisions, steps } : null),
     [steps, turn],
   );
   const answer = useMemo(() => (drawn ? '' : answerMarkdown(turn.content ?? [])), [drawn, turn.content]);

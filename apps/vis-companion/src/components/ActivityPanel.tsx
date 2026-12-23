@@ -878,7 +878,8 @@ function stepError(row: ActivityRow): ActivityTextEvidence | undefined {
 
 /** The word that a screen reader says for the mark of a row. */
 function stepWord(row: ActivityRow, tone: keyof typeof TONE_WORD): string {
-  return row.state === 'cancelled' ? 'Cancelled' : TONE_WORD[tone];
+  if (row.state === 'cancelled') return 'Cancelled';
+  return row.state === 'idle' ? 'No result' : TONE_WORD[tone];
 }
 
 /** Why a command failed, on its own line under the closed row. */

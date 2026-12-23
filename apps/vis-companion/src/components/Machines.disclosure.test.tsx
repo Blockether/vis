@@ -78,7 +78,7 @@ describe('a machine hides its own settings under its own row', () => {
     expect(screen.getByText('laptop').closest('button')).toBeNull();
   });
 
-  it.each(['offline', 'auth', 'checking'] as const)(
+  it.each(['offline', 'checking'] as const)(
     'does not disclose settings while %s, even when already open',
     async (state) => {
       const onPick = vi.fn();

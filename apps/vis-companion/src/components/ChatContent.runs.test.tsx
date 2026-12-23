@@ -4,34 +4,29 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import runs from '../../../../contract/fixtures/trace-runs.json';
 import { useTranscriptFold } from '../lib/transcript-fold';
 import { TurnAgents } from './AgentTeam';
-import { IterationTrace } from './ChatContent';
+import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
-import { reduceRunningTurnEvent } from '../lib/running-turn';
-import type { SseEvent, TranscriptIteration } from '../lib/types';
+import { storySteps, type StoryStep } from '../dev/story-steps';
 
 afterEach(cleanup);
 
 // The gateway owns the runs of a turn (`contract/fixtures/trace-runs.json`). The Companion
 // paints one digest per run and has no grouping rule of its own.
 describe('gateway runs', () => {
-  const steps = (name: string, withRuns: boolean): TranscriptIteration[] => {
+  const steps = (name: string, withRuns: boolean): StoryStep[] => {
     const found = runs.cases.find((item) => item.name === name)!;
     return found.steps.map((step, index) => ({
-      ...(step as TranscriptIteration),
-      forms: ((step as { forms?: Array<{ src?: string }> }).forms ?? []).map((form) => ({
-        ...form,
-        source: form.src,
-      })),
-      ...(withRuns ? { run: found.runs[index] as TranscriptIteration['run'] } : {}),
+      ...(step as StoryStep),
+      ...(withRuns ? { run: found.runs[index] as StoryStep['run'] } : {}),
     }));
   };
   const digests = (root: HTMLElement) => root.querySelectorAll('button[data-step-digest]').length;
 
   it('mounts visible steps first and cancels queued steps on close or unmount', () => {
     vi.useFakeTimers();
-    const view = render(<IterationTrace whole iterations={Array.from({ length: 8 }, (_, index) => ({
+    const view = render(<StepTrace whole steps={storySteps(Array.from({ length: 8 }, (_, index) => ({
       id: String(index), assistant_prose: `Note ${index}`, thinking: `Details ${index}`,
-    }))} />);
+    })))} />);
     try {
       const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('button[data-step-digest]')];
       expect(buttons).toHaveLength(8);
@@ -79,7 +74,7 @@ describe('gateway runs', () => {
 
   it('slides steps and Team without dropping space held by the other fold', () => {
     const view = render(<div data-keeps-reading-position><div role="feed">
-      <IterationTrace whole iterations={[{ id: 'one', forms: [{ source: 'check()' }] }]} />
+      <StepTrace whole steps={storySteps([{ id: 'one', blocks: [{ code: 'check()' }] }])} />
       <TurnAgents agents={[{ session_id: 'a', team_id: 'one', parent_id: 'lead', leader_id: 'lead',
         status: 'completed', task: 'Review', iteration_budget: 1, iterations_used: 1 }]} onOpen={vi.fn()} />
     </div></div>);
@@ -107,13 +102,13 @@ describe('gateway runs', () => {
 
   it.each([false, true])('names steps by their tools beside the counts, not by a summary heading (live: %s)', (live) => {
     const trace = (thinking: string) => (
-      <IterationTrace whole live={live} iterations={[{
-        id: 'step', thinking, forms: [{ source: 'check()', duration_ms: 49, activity: {
+      <StepTrace whole live={live} steps={storySteps([{
+        id: 'step', thinking, blocks: [{ code: 'check()', duration_ms: 49, activity: {
           state: 'succeeded', counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
           rows: [{ id: 'a', sequence: 1, operation: 'bash', presenter: 'shell', signal: 'external',
             state: 'succeeded', summary: 'git status', resources: [], evidence: [] }],
         } }],
-      }]} />
+      }])} />
     );
     const first = '**Checking the SDK**\n\nRead the package file.';
     const view = render(trace('Plain prose stays folded.'));
@@ -138,74 +133,58 @@ describe('gateway runs', () => {
   });
 
   it('names the command even without a summary heading', () => {
-    const step: TranscriptIteration = {
-      id: 'check', thinking: 'Plain text stays folded.', forms: [{ source: 'run()', activity: {
+    const step: StoryStep = {
+      id: 'check', thinking: 'Plain text stays folded.', blocks: [{ code: 'run()', activity: {
         state: 'succeeded', counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
         rows: [{ id: 's', sequence: 1, operation: 'bash', presenter: 'shell', signal: 'external',
           state: 'succeeded', summary: 'git status', resources: [], evidence: [],
           presentation: { headline: 'cd ~/vis && git status --short && git log -1', summary: '', content: [] } }],
       } }],
     };
-    const view = render(<IterationTrace whole iterations={[step]} />);
+    const view = render(<StepTrace whole steps={storySteps([step])} />);
     expect(view.getByRole('button', { name: /Checking Git status.*1 command/ })).not.toHaveTextContent('cd ~/vis');
   });
 
   it('names Git commands without showing arguments or the generic shell caption', () => {
-    const step: TranscriptIteration = {
-      id: 'git', forms: [{ source: 'run()', activity: {
+    const step: StoryStep = {
+      id: 'git', blocks: [{ code: 'run()', activity: {
         state: 'succeeded', counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
         rows: [{ id: 'g', sequence: 1, operation: 'bash', presenter: 'shell', signal: 'external',
           state: 'succeeded', summary: 'cd ~/vis && git add file && git commit -m private && git push',
           resources: [], evidence: [] }],
       } }],
     };
-    const view = render(<IterationTrace whole iterations={[step]} />);
+    const view = render(<StepTrace whole steps={storySteps([step])} />);
     const digest = view.getByRole('button', { name: /Committing and pushing changes.*1 command/ });
     expect(digest).not.toHaveTextContent('private');
   });
 
   it('uses the gateway edit label without a model heading and switches to the attached image', () => {
-    const step: TranscriptIteration = {
-      id: 'edit', thinking: 'Ordinary prose stays folded.', forms: [{ source: 'edit()', activity: {
+    const step: StoryStep = {
+      id: 'edit', thinking: 'Ordinary prose stays folded.', blocks: [{ code: 'edit()', activity: {
         state: 'succeeded', counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
         rows: [{ id: 'b', sequence: 1, operation: 'patch', presenter: 'generic', signal: 'mutation',
           state: 'succeeded', summary: 'lib.rs', fallback: { headline: 'Edited', object: 'lib.rs' },
           resources: [], evidence: [] }],
       } }],
     };
-    const view = render(<IterationTrace whole iterations={[step]} />);
+    const view = render(<StepTrace whole steps={storySteps([step])} />);
     const digest = view.getByRole('button', { name: /Edited lib.rs.*1 mutation/ });
     expect(digest.querySelector('svg.lucide-pencil')).toBeTruthy();
     expect(view.container).not.toHaveTextContent('Ordinary prose');
     const attachments = [{ index: 0, media_type: 'image/png', filename: 'preview.png' }];
-    view.rerender(<IterationTrace whole iterations={[{ ...step, attachments }]} />);
+    view.rerender(<StepTrace whole steps={storySteps([{ ...step, attachments }])} />);
     const updated = view.getByRole('button', { name: /Attached preview.png.*1 mutation/ });
     expect(updated.querySelector('svg.lucide-image')).toBeTruthy();
   });
 
   it('paints one digest per run of the gateway', () => {
     const name = 'a note opens a run and later steps join it';
-    const grouped = renderOpenSteps(<IterationTrace whole iterations={steps(name, true)} />);
+    const grouped = renderOpenSteps(<StepTrace whole steps={storySteps(steps(name, true))} />);
     expect(digests(grouped.container)).toBe(2);
     cleanup();
     // Without the gateway's runs, each step is a run of its own.
-    const alone = renderOpenSteps(<IterationTrace whole iterations={steps(name, false)} />);
+    const alone = renderOpenSteps(<StepTrace whole steps={storySteps(steps(name, false))} />);
     expect(digests(alone.container)).toBeGreaterThan(2);
-  });
-
-  it('keeps the run that a live event gives to its step', () => {
-    const [live] = runs.live;
-    let turn = reduceRunningTurnEvent(null, { type: 'turn.started', turn_id: 't1' } as SseEvent);
-    for (const event of live.events) {
-      turn = reduceRunningTurnEvent(turn, {
-        ...event.payload,
-        type: event.type,
-        run: event.run,
-      } as SseEvent);
-      const step = turn!.iterations.find(
-        (iteration) => iteration.position === event.payload.iteration,
-      );
-      expect(step?.run).toEqual(event.run);
-    }
   });
 });

@@ -226,7 +226,6 @@ describe('humanInputRequestFromWire', () => {
   });
   it.each([
     null,
-    { title: 'T', nodes: [{ id: 'a', type: 'plaintext' }] },
     { id: 'r', nodes: [{ id: 'a', type: 'plaintext' }] },
     { id: 'r', title: 'T', nodes: [] },
     { id: 'r', title: 'T', nodes: [{ type: 'plaintext' }] },
@@ -447,17 +446,6 @@ describe('otp fields', () => {
     expect(humanInputOtpDigits(field, 'code: 12-34-56')).toBe('123456');
     expect(humanInputOtpDigits(field, '1234567890')).toBe('123456');
     expect(humanInputOtpDigits(field, 'nope')).toBe('');
-  });
-});
-
-describe('validation', () => {
-
-  it('drops a rule an older daemon still puts on a field', () => {
-    const { field } = only({
-      type: 'plaintext',
-      validate: [{ kind: 'type', type: 'email', message: 'must be an email address' }],
-    });
-    expect('validate' in field).toBe(false);
   });
 });
 

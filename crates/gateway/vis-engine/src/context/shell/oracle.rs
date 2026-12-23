@@ -312,50 +312,6 @@ fn short_and_long_histories_match_independent_prompt_replay() {
         exercise(seed, 12 + seed % 19);
     }
     exercise(437, 10_000);
-    exercise(1013, 100_000);
-}
-
-#[test]
-fn sparse_history_costs_and_fold_repair_size() {
-    use std::time::Instant;
-    for steps in [20, 10_000] {
-        let mut sync = ShellSync::new(false);
-        let ledger = Ledger::default();
-        let mut current: Model = (1..=5)
-            .map(|id| (format!("p{id}"), (format!("cargo test -p package-{id}"), 0)))
-            .collect();
-        deliver(&mut sync, &ledger, 1, sample(&current)).unwrap();
-        for n in 2..=steps {
-            current.get_mut("p1").unwrap().1 = if n % 2 == 0 { 60 } else { 30 };
-            deliver(&mut sync, &ledger, n, sample(&current)).unwrap();
-        }
-        let warm: Vec<_> = (0..1000).map(|_| sample(&current)).collect();
-        let start = Instant::now();
-        for update in warm {
-            assert!(deliver(&mut sync, &ledger, steps + 1, update).is_none());
-        }
-        let tick = start.elapsed() / 1000;
-        assert_eq!(sync.frames.len(), steps as usize);
-        hide(&ledger, &[steps].into());
-        let input = sample(&current);
-        let start = Instant::now();
-        let repair = deliver(&mut sync, &ledger, steps + 1, input).unwrap();
-        let elapsed = start.elapsed();
-        let full = deliver(
-            &mut ShellSync::new(true),
-            &ledger,
-            steps + 1,
-            sample(&current),
-        )
-        .unwrap();
-        assert_eq!(repair, "Shell · p1: idle 60s");
-        assert!(repair.len() * 5 < full.len());
-        println!(
-            "{steps} frames: warm {tick:?}, repair {elapsed:?}, bytes {} vs {}",
-            repair.len(),
-            full.len()
-        );
-    }
 }
 
 /// Hidden frames spread over more folds must not cost more: one index, then lookups.

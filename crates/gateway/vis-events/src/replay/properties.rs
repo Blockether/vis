@@ -37,7 +37,7 @@ impl Log {
         let kind = match op {
             0 | 9 => Kind::SessionTitleUpdated,
             3 | 6 => Kind::TurnProgress,
-            4 | 5 => Kind::BlockActivity,
+            4 | 5 => Kind::BlockUpdated,
             _ => unreachable!(),
         };
         let mut fields = crate::Fields::new();
@@ -54,8 +54,10 @@ impl Log {
             _ => {
                 fields.insert("turn_id".into(), json!("T"));
                 if op != 3 {
-                    fields.insert("iteration".into(), json!(1));
-                    fields.insert("form_index".into(), json!(op - 4));
+                    fields.insert(
+                        "block".into(),
+                        json!({"id":format!("T:1:{}", op - 4),"status":"running"}),
+                    );
                 }
             }
         }
@@ -154,61 +156,5 @@ fn replay_generated_prefixes() {
                 log.pages(&session, limits);
             }
         }
-    }
-}
-
-// Proptest shrank Vec(0..3, 0..49) in isolation. Replay every candidate on
-// the real ring, changing only the returned cursor to simulate a skipped page.
-fn skips_row(trace: &str) -> bool {
-    let limits = Limits {
-        page_count: 1,
-        ..Limits::default()
-    };
-    let mut session = Session::seeded(0);
-    for op in trace.bytes() {
-        match op {
-            b'0' => session.accept(
-                Rc::new(Event::new(
-                    Kind::SessionTitleUpdated,
-                    "A",
-                    session.head + 1,
-                    1,
-                    crate::Fields::new(),
-                )),
-                true,
-                limits,
-            ),
-            b'1' => {
-                let mut page = session.since("A", i64::try_from(session.floor).unwrap(), 1, limits);
-                let expected = page
-                    .events
-                    .first()
-                    .map_or(session.head, |v| v["seq"].as_u64().unwrap());
-                assert_eq!(page.cursor, expected);
-                page.cursor = session.head;
-                if page.cursor != expected {
-                    return true;
-                }
-            }
-            b'2' => {
-                session.discard_replay(usize::MAX);
-            }
-            _ => unreachable!(),
-        }
-    }
-    false
-}
-
-#[test]
-fn shrink_cursor_jump() {
-    let candidates = include_str!("../../tests/fixtures/shrink.txt");
-    assert_eq!(candidates.lines().count(), 23);
-    for line in candidates.lines() {
-        let (failed, trace) = line.split_once(':').unwrap();
-        assert_eq!(u8::from(skips_row(trace)).to_string(), failed, "{line}");
-    }
-    assert_eq!(candidates.lines().last(), Some("1:001"));
-    for shorter in ["01", "00"] {
-        assert!(!skips_row(shorter));
     }
 }

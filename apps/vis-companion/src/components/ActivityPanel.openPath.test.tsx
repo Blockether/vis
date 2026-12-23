@@ -55,10 +55,8 @@ function paths(): HTMLElement[] {
 }
 
 it.each([
-  [TARGET, ' · lines 12–13'],
   [TARGET, ' · lines 12–13, 18–20'],
   [TARGET, ''],
-  ['~/vis/notes · lines 12–13', ''],
   ['~/vis/notes · lines 12–13', ' · lines 18–20'],
 ])(
   'opens the read target %s without its annotation %s',

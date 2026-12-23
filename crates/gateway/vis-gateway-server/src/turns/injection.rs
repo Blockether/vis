@@ -90,10 +90,10 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[ignore = "set VIS_TEST_INJECTION_MODEL to the local classifier file"]
     async fn pinned_classifier_runs_through_the_shared_engine() {
-        let Some(file) = std::env::var_os("VIS_TEST_INJECTION_MODEL") else {
-            return;
-        };
+        let file =
+            std::env::var_os("VIS_TEST_INJECTION_MODEL").expect("Set VIS_TEST_INJECTION_MODEL.");
         let path = Path::new(&file);
         assert!(load_model(path, "wrong").is_none());
         let pin = sha256_hex(&std::fs::read(path).unwrap());

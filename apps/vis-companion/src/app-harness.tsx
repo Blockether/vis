@@ -16,6 +16,7 @@ import { act, render, waitFor } from '@testing-library/react';
 // The prefetch regression deliberately rejects this chunk; keep that rejection
 // cached so App still exercises its own failed-prefetch handling.
 await import('./screens/SessionScreen').catch(() => {});
+await import('./screens/SettingsScreen').catch(() => {});
 import { App } from './App';
 import type { WebLaunch } from './lib/web-launch';
 import { attached } from './lib/attach-test-fixture';

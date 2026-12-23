@@ -1,81 +1,132 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { MOTION_KEY, useListMotion } from './list-motion';
-import { edgePull } from './session-drag';
+import { edgePull, LIFT_DELAY_MS, movedBeyond } from './session-drag';
+import { createTimer } from './timers';
+import { holdPageSelection } from './use-tap-press';
 
-/** Kept outside the hook: React Compiler rejects a function that refers to itself, like `tick`. */
-function startDrag({ event, list, from, count, onStop, onDrop }: {
+const DRAG_SLOP_PX = 4;
+
+/** The look of a row in a reorderable list. The dragged row dims in place, and a line fills the
+ * gap that takes it. */
+export const reorderRowClass = 'relative data-dragging:bg-hover data-dragging:opacity-40 '
+  + 'data-drop:after:pointer-events-none data-drop:after:absolute data-drop:after:inset-x-(--layout-gutter) data-drop:after:z-10 '
+  + 'data-drop:after:h-0.5 data-drop:after:bg-drop-line data-drop:after:content-[""] '
+  + 'data-[drop=before]:after:-top-px data-[drop=after]:after:-bottom-px';
+
+/** Drop the click that ends a drag, so the control under the pointer stays unpressed. */
+function swallowClick() {
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  window.addEventListener('click', event => {
+    controller.abort();
+    if (!event.detail) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, options);
+  window.addEventListener('pointerdown', () => controller.abort(), options);
+}
+
+function startDrag({ event, list, from, count, held, onStop, onDrop }: {
   event: PointerEvent<HTMLElement>;
   list: HTMLElement;
   from: number;
   count: number;
+  /** A touch must rest before it lifts the row. A quick swipe stays with the scroller. */
+  held: boolean;
   onStop: () => void;
   onDrop: (to: number) => void;
 }): (() => void) | null {
-  const handle: HTMLElement = event.currentTarget;
-  const { pointerId, clientY: start } = event;
   const rows = Array.from(list.querySelectorAll<HTMLElement>(`[${MOTION_KEY}]`));
   if (rows.length !== count || !rows[from]) return null;
+  const source: HTMLElement = event.currentTarget;
+  const { pointerId, clientX: x, clientY: start } = event;
   const boxes = rows.map(row => row.getBoundingClientRect());
-  const origin = boxes[from];
   const scroll = list.scrollTop;
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  const hold = createTimer();
   let y = start;
   let to = from;
   let frame = 0;
   let dragging = false;
-  const controller = new AbortController();
-  const options = { signal: controller.signal };
-  const paint = () => {
-    const dy = y - start + list.scrollTop - scroll;
-    const center = origin.top + origin.height / 2 + dy;
-    to = boxes.findIndex(box => center < box.bottom);
-    if (to < 0) to = boxes.length - 1;
-    rows.forEach((row, i) => {
-      const shift = i === from ? dy : i > from && i <= to ? -origin.height
-        : i < from && i >= to ? origin.height : 0;
-      row.style.translate = `0 ${shift}px`;
-    });
-  };
-  const tick = () => {
+
+  // The rows stay in place. A line marks the gap that takes the dragged row.
+  function paint() {
+    const at = y + list.scrollTop - scroll;
+    const gap = boxes.filter(box => box.top + box.height / 2 < at).length;
+    to = gap > from ? gap - 1 : gap;
+    clearLine();
+    if (to === from) return;
+    if (gap < rows.length) rows[gap].dataset.drop = 'before';
+    else rows[gap - 1].dataset.drop = 'after';
+  }
+  function clearLine() {
+    rows.forEach(row => { delete row.dataset.drop; });
+  }
+  function tick() {
     frame = 0;
     const before = list.scrollTop;
     list.scrollTop += edgePull(y, list.getBoundingClientRect());
     paint();
     if (list.scrollTop !== before) frame = requestAnimationFrame(tick);
-  };
-  const stop = () => {
+  }
+  function lift() {
+    dragging = true;
+    source.setPointerCapture(pointerId);
+    rows[from].dataset.dragging = '';
+  }
+  function stop() {
     controller.abort();
+    hold.cancel();
     cancelAnimationFrame(frame);
     onStop();
-    if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
     if (!dragging) return;
-    rows.forEach(row => row.style.removeProperty('translate'));
+    if (source.hasPointerCapture(pointerId)) source.releasePointerCapture(pointerId);
+    clearLine();
     delete rows[from].dataset.dragging;
-  };
-  handle.setPointerCapture(pointerId);
-  handle.addEventListener('pointermove', e => {
+  }
+
+  if (held) hold.schedule(lift, LIFT_DELAY_MS);
+  window.addEventListener('pointermove', e => {
     if (e.pointerId !== pointerId) return;
     y = e.clientY;
-    if (!dragging && Math.abs(y - start) < 4) return;
-    dragging = true;
-    rows[from].dataset.dragging = '';
+    if (!dragging) {
+      if (held) {
+        if (movedBeyond({ x, y: start }, { x: e.clientX, y })) stop();
+        return;
+      }
+      if (Math.abs(y - start) < DRAG_SLOP_PX) return;
+      lift();
+    }
     if (!frame) frame = requestAnimationFrame(tick);
   }, options);
-  handle.addEventListener('pointerup', e => {
+  window.addEventListener('pointerup', e => {
     if (e.pointerId !== pointerId) return;
     y = e.clientY;
-    if (dragging) paint();
+    const dropped = dragging;
+    if (dropped) {
+      paint();
+      swallowClick();
+    }
     stop();
-    if (to !== from) onDrop(to);
+    if (dropped && to !== from) onDrop(to);
   }, options);
-  for (const type of ['pointercancel', 'lostpointercapture'] as const) {
-    handle.addEventListener(type, e => { if (e.pointerId === pointerId) stop(); }, options);
-  }
+  window.addEventListener('pointercancel', e => { if (e.pointerId === pointerId) stop(); }, options);
+  // A lift takes the capture from the pressed button. Only the row's own loss ends the drag.
+  source.addEventListener('lostpointercapture', e => {
+    if (e.pointerId === pointerId && e.target === source) stop();
+  }, options);
+  // A non-passive listener keeps the scroller still under a lifted row.
+  list.addEventListener('touchmove', e => { if (dragging && e.cancelable) e.preventDefault(); },
+    { ...options, passive: false });
+  window.addEventListener('contextmenu', e => { if (dragging) e.preventDefault(); }, options);
   window.addEventListener('keydown', e => { if (e.key === 'Escape') stop(); }, options);
   window.addEventListener('blur', stop, options);
   return stop;
 }
 
-/** Vertical list with stable MOTION_KEY rows. Only the handle owns touch gestures.
+/** Vertical list with stable MOTION_KEY rows. A row drags with a mouse, or after a held touch.
+ * `data-reorder-ignore` marks the parts that do not drag. Arrow keys move the focused row.
  * Positions are zero based. The caller owns the order and commits the drop. */
 export function useListReorder(
   container: RefObject<HTMLElement | null>,
@@ -83,32 +134,51 @@ export function useListReorder(
   move: (from: number, to: number) => void,
   disabled = false,
 ) {
-  const resetMotion = useListMotion(container, keys);
+  useListMotion(container, keys);
   const cancel = useRef<(() => void) | null>(null);
   const order = JSON.stringify(keys);
   // A remote reorder or removal invalidates both the geometry and the target.
   useLayoutEffect(() => () => cancel.current?.(), [order, disabled]);
+  // A move disables the pressed control, and the browser then drops its focus. Give it back,
+  // so the next arrow key moves the same row.
+  const moved = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (disabled || !moved.current) return;
+    const row = Array.from(container.current?.querySelectorAll<HTMLElement>(`[${MOTION_KEY}]`) ?? [])
+      .find(node => node.getAttribute(MOTION_KEY) === moved.current);
+    moved.current = null;
+    if (document.activeElement === document.body) row?.querySelector<HTMLElement>('[aria-keyshortcuts]')?.focus();
+  }, [container, order, disabled]);
 
-  return (from: number) => ({
-    disabled,
-    'aria-keyshortcuts': 'ArrowUp ArrowDown',
-    onKeyDown(event: KeyboardEvent<HTMLElement>) {
-      if (disabled || cancel.current || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-      event.preventDefault();
-      const to = from + (event.key === 'ArrowUp' ? -1 : 1);
-      if (to >= 0 && to < keys.length) move(from, to);
-    },
-    onPointerDown(event: PointerEvent<HTMLElement>) {
-      const list = container.current;
-      if (!list || disabled || event.button !== 0 || cancel.current) return;
-      cancel.current = startDrag({
-        event, list, from, count: keys.length,
-        onStop: () => { cancel.current = null; },
-        onDrop: to => {
-          resetMotion();
-          move(from, to);
-        },
-      });
-    },
-  });
+  return {
+    /** Pointer props of the whole row. */
+    row: (from: number) => ({
+      onPointerDown(event: PointerEvent<HTMLElement>) {
+        const list = container.current;
+        const target = event.target as Element;
+        if (!list || disabled || keys.length < 2 || event.button !== 0 || cancel.current) return;
+        // React also sends events from a popover that a chip in the row opened.
+        if (!event.currentTarget.contains(target) || target.closest('[data-reorder-ignore]')) return;
+        const held = event.pointerType !== 'mouse';
+        if (held) holdPageSelection(event);
+        cancel.current = startDrag({
+          event, list, from, held, count: keys.length,
+          onStop: () => { cancel.current = null; },
+          onDrop: to => move(from, to),
+        });
+      },
+    }),
+    /** Keyboard props of the main control in the row. */
+    rowKeys: (from: number) => ({
+      'aria-keyshortcuts': 'ArrowUp ArrowDown',
+      onKeyDown(event: KeyboardEvent<HTMLElement>) {
+        if (disabled || cancel.current || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        const to = from + (event.key === 'ArrowUp' ? -1 : 1);
+        if (to < 0 || to >= keys.length) return;
+        moved.current = keys[from];
+        move(from, to);
+      },
+    }),
+  };
 }

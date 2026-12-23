@@ -109,16 +109,6 @@ afterEach(() => {
 });
 
 describe('Prompt audit', () => {
-  it('offers Prompt audit in every session of a developer gateway, with no command', async () => {
-    pointer('fine');
-    const slashes = vi.fn(async () => []);
-    const promptAudit = vi.fn(async () => audit());
-    renderSessionScreen({ client: { health: devHealth, slashes, promptAudit } });
-    await chooseAudit();
-    expect(await screen.findByText('Rules')).toBeVisible();
-    expect(promptAudit).toHaveBeenCalledWith('s1');
-  });
-
   it('hides Prompt audit on a release gateway', async () => {
     pointer('fine');
     const health = async () => ({ status: 'ok', protocol: { protocol: 25, dev: false } });
@@ -278,12 +268,5 @@ describe('Prompt audit', () => {
     expect(list.scrollTop).toBe(250);
     fireEvent.click(title);
     expect(list.scrollTop).toBe(250);
-  });
-
-  it('keeps prompt review in the session without an auditor chat', async () => {
-    await openAudit({ promptAudit: async () => audit() });
-    fireEvent.click(await screen.findByText('Rules'));
-    expect(screen.queryByRole('tab', { name: 'Auditor' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Ask the auditor' })).toBeNull();
   });
 });

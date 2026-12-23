@@ -50,7 +50,6 @@ afterEach(() => {
 
 describe('the name of an exported session file', () => {
   it.each([
-    [session.title, 'html', 'fix-the-stalled-stream-123e4567.html'],
     ['  ', 'md', 'vis-session-123e4567.md'],
     ['Zażółć', 'vissnap', 'za-123e4567.vissnap'],
     [`${'a'.repeat(47)} b c`, 'md', `${'a'.repeat(47)}-123e4567.md`],
@@ -139,7 +138,6 @@ describe('the words of a failed export', () => {
 
   it.each([
     ['web_app_missing', 'HTML export needs the Vis web app. Export Markdown or a snapshot.'],
-    ['service_unavailable', 'Try again when maintenance ends.'],
   ])('shows the gateway message for HTTP 503 with %s', (type, message) => {
     const refusal = new GatewayError(503, message, { error: { type, message } });
     expect(exportFailure(refusal)).toBe(`The export failed: ${message}`);

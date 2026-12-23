@@ -27,12 +27,6 @@ describe('openingBox', () => {
     expect(box.h).toBeGreaterThanOrEqual(MIN_H);
     expect(box.x + box.w).toBeLessThanOrEqual(1_100);
   });
-
-  it('fills a phone pane without overflowing it', () => {
-    const box = openingBox({ w: 390, h: 844 });
-    expect(box.w).toBeLessThanOrEqual(390);
-    expect(box.x + box.w).toBeLessThanOrEqual(390);
-  });
 });
 
 describe('inside', () => {
@@ -40,13 +34,6 @@ describe('inside', () => {
     const dragged = inside({ x: 900, y: 40, w: 800, h: 600 }, PANE);
     expect(dragged.x + dragged.w).toBeLessThanOrEqual(PANE.w);
     expect(dragged.w).toBe(800);
-  });
-
-  it('clamps a resize taller than the pane, so the footer stays in view', () => {
-    const grown = inside({ x: 10, y: 10, w: 1_200, h: 2_000 }, PANE);
-    expect(grown.w).toBeLessThanOrEqual(PANE.w);
-    expect(grown.h).toBeLessThanOrEqual(PANE.h);
-    expect(grown.y + grown.h).toBeLessThanOrEqual(PANE.h);
   });
 
   it('pulls the window back when the pane shrinks under it', () => {

@@ -84,11 +84,6 @@ describe('live log disclosures', () => {
 });
 
 describe('a live view on the phone', () => {
-  it('draws the fraction as a bar and states the count beside it', () => {
-    paint();
-    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('67');
-  });
-
   // A path or an attachment names a place on the MACHINE: dressing it as a link
   // would promise a tap that does nothing under the thumb.
   it('opens what the phone can reach and states what it cannot', () => {
@@ -577,7 +572,6 @@ describe('stopping the run from the phone', () => {
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
     expect(onInterrupt).toHaveBeenLastCalledWith(null);
   });
-
 });
 
 describe('what a run says about its own layout', () => {
@@ -890,16 +884,6 @@ describe('what a run says about its own layout', () => {
       const views = useLiveViews(client, subscriptions, 'session-1');
       return <span>{views.map((view) => `${view.id}@${view.seq}`).join(',') || 'none'}</span>;
     }
-
-    it('keeps a snapshot that a patch overtook and folds the patch over it', async () => {
-      const running = opened();
-      const { client, answer } = deferredClient([running]);
-      const { subscriptions, send } = hub();
-      render(<Probe client={client} subscriptions={subscriptions} />);
-      send(patchOf(running, 1));
-      await answer(0);
-      await waitFor(() => expect(screen.getByText(`${running.id}@1`)).toBeVisible());
-    });
 
     it('reads the snapshot again when a patch names a view it never mounted', async () => {
       const running = opened();

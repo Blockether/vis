@@ -2,7 +2,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
 import { noteReaderGesture } from '../lib/reader-gesture';
 
 // Regression, user report ("it was live, I even scrolled all the way down, and
@@ -20,18 +20,11 @@ const SHELL = 800;
 const FLUSH = 300;
 
 function transcript() {
-  return [1, 2, 3].map((position) => ({
+  return [1, 2, 3].map((position) => turnRow({
     turn_id: `t${position}`,
     request: `question ${position}`,
     status: 'completed',
-    iterations: [
-      {
-        position,
-        id: `i${position}`,
-        assistant_prose: `answer ${position}`,
-        forms: [],
-      },
-    ],
+    steps: [turnStep(`t${position}`, 1, { status: 'done', assistant_prose: `answer ${position}` })],
   }));
 }
 

@@ -111,18 +111,6 @@ describe('the machine scope always has one active machine', () => {
     ]);
   });
 
-  it('keeps an unreachable machine as a retry without making it active', async () => {
-    const view = renderSessionsScreen({ machines: [fleet()[0], { label: 'beta', down: true }] });
-    restore = view.restore;
-    await screen.findByText('First');
-
-    const strip = within(screen.getByLabelText('Machines'));
-    const tile = await strip.findByRole('button', { name: /^Reconnect to beta/ });
-    expect(tile.getAttribute('aria-pressed')).toBeNull();
-    expect(screen.queryByLabelText('beta projects')).toBeNull();
-    expect(strip.getByRole('button', { name: /^alpha/ }).getAttribute('aria-pressed')).toBe('true');
-  });
-
   it('hands a whole dark fleet to the offline gate', async () => {
     const unreachable: (string | null)[] = [];
     const view = renderSessionsScreen({

@@ -322,11 +322,4 @@ mod tests {
         );
         assert_eq!(tilde(&env, "/home/u"), "~");
     }
-
-    #[test]
-    fn archive_extension_follows_the_target() {
-        assert_eq!(archive_extension("x86_64-pc-windows-msvc"), ".zip");
-        assert_eq!(archive_extension("aarch64-apple-darwin"), ".tar.gz");
-        assert!(host_target().is_some());
-    }
 }

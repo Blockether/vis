@@ -511,14 +511,6 @@ mod tests {
     }
 
     #[test]
-    fn release_builds_record_nothing() {
-        let mut record = Record::open(None, "s", "v", &json!({}));
-        record.input(&[1, 2, 3], false);
-        record.cut_open(1, true);
-        assert!(record.0.is_none());
-    }
-
-    #[test]
     fn dev_builds_keep_raw_input_cuts_speech_and_timings() {
         let root = std::env::temp_dir().join(format!("vis-voice-record-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);

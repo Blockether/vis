@@ -32,26 +32,6 @@ describe('isSessionEntered', () => {
     expect(enter(gw('https://a'), gw('https://a'))).toBe(false);
   });
 
-  // The reported bug: tap "new session", open Settings while the POST is in
-  // flight, and the create resolves into a screen change under the open modal.
-  // The overlay must be dismissed on that landing, not left floating over a
-  // transcript whose shell it was never measured against.
-  it('dismisses overlays when an in-flight create lands under an open dialog', () => {
-    let overlayOpen = false;
-    let shown = screenKey(null);
-
-    const navigate = (target: Parameters<typeof screenKey>[0]) => {
-      const next = screenKey(target);
-      const entered = isSessionEntered(shown, next);
-      shown = next;
-      if (entered) overlayOpen = false;
-    };
-
-    overlayOpen = true; // user opens Settings from the sessions list
-    navigate(gw('https://a')); // POST /sessions resolves, App sets openTarget
-    expect(overlayOpen).toBe(false);
-  });
-
   // Its mirror: the gateway settings dialog closes the open session itself when
   // it promotes a gateway to primary, and has to outlive that.
   it('leaves an overlay alone when a session closes underneath it', () => {

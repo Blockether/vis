@@ -60,12 +60,6 @@ pub struct AgentRun {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentTeamCounts {
-    pub active: i64,
-    pub total: i64,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TeamClock {
     pub worked_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]

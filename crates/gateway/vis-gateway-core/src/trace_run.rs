@@ -13,22 +13,7 @@
 //!   Adjacent isolated errors with the same type, message and raw data are one run.
 //! - The step after an isolated error opens a run. Other steps join the open run.
 
-use serde_json::{Map, Value, json};
-
-/// The events that belong to one step of the running turn. Each gets `run`.
-pub const STEP_EVENTS: [&str; 11] = [
-    "content.block.started",
-    "content.block.delta",
-    "content.block.completed",
-    "block.preview",
-    "block.started",
-    "block.activity",
-    "block.output",
-    "iteration.completed",
-    "iteration.error",
-    "turn.input",
-    "turn.progress",
-];
+use serde_json::{Value, json};
 
 fn text(value: &Value, key: &str) -> bool {
     value
@@ -52,7 +37,7 @@ pub fn opens(step: &Value) -> bool {
         || !items(step, "user_input").is_empty()
 }
 
-/// An error as an object. A saved form keeps its error as text.
+/// An error as an object. A block keeps its error as text.
 fn error_object(value: Option<&Value>) -> Option<Value> {
     let value = value.filter(|value| value.is_object() || value.is_string())?;
     let message = value.as_str().filter(|text| !text.trim().is_empty());
@@ -62,24 +47,21 @@ fn error_object(value: Option<&Value>) -> Option<Value> {
         .or_else(|| Some(json!({ "message": message? })))
 }
 
-/// The error of a step that has only an error, else `None`. The store keeps only the
-/// status of a failed step, not its message.
+/// The error of a step that has only an error, else `None`.
 pub fn isolated_error(step: &Value) -> Option<Value> {
     if opens(step) || text(step, "thinking") || !items(step, "attachments").is_empty() {
         return None;
     }
-    let failed = step.get("status").and_then(Value::as_str) == Some("error");
+    let failed = step.get("status").and_then(Value::as_str) == Some("failed");
     let error = error_object(step.get("error"))
         .or_else(|| failed.then(|| json!({"message": "The step failed."})));
-    let [form] = items(step, "forms") else {
-        return error.filter(|_| items(step, "forms").is_empty());
+    let [block] = items(step, "blocks") else {
+        return error.filter(|_| items(step, "blocks").is_empty());
     };
-    let quiet = !["src", "source", "code", "stdout"]
-        .iter()
-        .any(|key| text(form, key))
-        && form.get("activity").is_none_or(Value::is_null);
-    let form_error = error_object(form.get("error")).filter(|_| quiet)?;
-    error.or(Some(form_error))
+    let quiet = !["code", "stdout"].iter().any(|key| text(block, key))
+        && block.get("activity").is_none_or(Value::is_null);
+    let block_error = error_object(block.get("error")).filter(|_| quiet)?;
+    error.or(Some(block_error))
 }
 
 fn signature(error: &Value) -> Value {
@@ -134,7 +116,7 @@ pub fn stamp_turn_error(steps: &mut [Value], turn_error: Option<&Value>) {
     let Some(fields) = steps.last_mut().and_then(Value::as_object_mut) else {
         return;
     };
-    let failed = fields.get("status").and_then(Value::as_str) == Some("error");
+    let failed = fields.get("status").and_then(Value::as_str) == Some("failed");
     if failed && error_object(fields.get("error")).is_none() {
         fields.insert("error".into(), error);
     }
@@ -153,124 +135,4 @@ pub fn assign(steps: &mut [Value]) {
             fields.insert("run".into(), run);
         }
     }
-}
-
-/// Follows the live events of one turn and gives the run of the step that an event names.
-/// It keeps a small copy of the open step in the wire shape, so the live run and the saved
-/// run come from the same rule.
-#[derive(Clone, Debug, Default)]
-pub struct Live {
-    turn: String,
-    runs: Runs,
-    open: Option<(u64, Value)>,
-}
-
-impl Live {
-    /// Note the facts of the event `kind`, and return the run of its step. Returns `None`
-    /// for an event that names no step of a turn.
-    pub fn observe(&mut self, kind: &str, payload: &Value) -> Option<Value> {
-        let turn = payload.get("turn_id").and_then(Value::as_str)?;
-        let iteration = payload.get("iteration").and_then(Value::as_u64)?;
-        if !STEP_EVENTS.contains(&kind) || iteration == 0 {
-            return None;
-        }
-        if self.turn != turn {
-            *self = Self {
-                turn: turn.to_owned(),
-                ..Self::default()
-            };
-        }
-        let open = self.open.as_ref().map_or(0, |(open, _)| *open);
-        if open > iteration {
-            return None;
-        }
-        if open < iteration {
-            if let Some((open, step)) = self.open.take() {
-                self.runs.place(open, &step);
-            }
-            self.open = Some((iteration, Value::Object(Map::new())));
-        }
-        let (_, step) = self.open.as_mut()?;
-        note(step.as_object_mut()?, kind, payload);
-        Some(self.runs.peek(iteration, step))
-    }
-}
-
-/// Copy the facts of one event into the open step.
-fn note(step: &mut Map<String, Value>, kind: &str, payload: &Value) {
-    let field = |key: &str| payload.get(key).filter(|value| !value.is_null()).cloned();
-    let block = payload
-        .get("block_id")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let (key, value) = match kind {
-        "content.block.delta" if payload.get("field").and_then(Value::as_str) == Some("text") => {
-            ("thinking", field("text"))
-        }
-        "content.block.delta" if block.contains(":assistant-prose:") => {
-            ("assistant_prose", field("text"))
-        }
-        "content.block.started" => {
-            let shown = |block: &Value| {
-                let kind = block.get("type").and_then(Value::as_str);
-                matches!(kind, Some("conversation" | "visual"))
-            };
-            let block = field("block").filter(shown);
-            ("presentation_content", block.map(|block| json!([block])))
-        }
-        "turn.input" => ("user_input", field("messages")),
-        "block.started" | "block.output" | "block.activity" => {
-            ("forms", Some(note_form(step.remove("forms"), payload)))
-        }
-        "iteration.error" => {
-            let error = field("error_data")
-                .filter(Value::is_object)
-                .or_else(|| field("error"));
-            (
-                "error",
-                error.map(|error| error_object(Some(&error)).unwrap_or(error)),
-            )
-        }
-        _ => ("", None),
-    };
-    if let Some(value) = value.filter(|value| !value.as_str().is_some_and(|t| t.trim().is_empty()))
-    {
-        step.insert(key.into(), value);
-    }
-    if kind == "iteration.completed" || kind == "iteration.error" {
-        for key in [
-            "thinking",
-            "assistant_prose",
-            "presentation_content",
-            "attachments",
-        ] {
-            if let Some(value) = field(key) {
-                step.insert(key.into(), value);
-            }
-        }
-    }
-}
-
-/// Merge the fields of a block event into its form.
-fn note_form(forms: Option<Value>, payload: &Value) -> Value {
-    let field = |key: &str| payload.get(key).filter(|value| !value.is_null()).cloned();
-    let index = payload
-        .get("form_index")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let form: Map<String, Value> = ["code", "source", "stdout", "error", "activity"]
-        .into_iter()
-        .filter_map(|key| Some((key.to_owned(), field(key)?)))
-        .collect();
-    let mut forms = forms.unwrap_or_else(|| json!([]));
-    if let Some(forms) = forms.as_array_mut() {
-        let at = usize::try_from(index)
-            .unwrap_or(usize::MAX)
-            .min(forms.len());
-        match forms.get_mut(at).and_then(Value::as_object_mut) {
-            Some(old) => old.extend(form),
-            None => forms.push(Value::Object(form)),
-        }
-    }
-    forms
 }

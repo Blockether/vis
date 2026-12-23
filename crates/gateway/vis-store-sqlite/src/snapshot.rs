@@ -175,6 +175,13 @@ impl SqliteStore {
                     set(&mut soul, &[("request_kind", s("user")), ("user_request", S::String(request)),
                         ("display_request", S::Null), ("council_entry_id", S::Null)]);
                 }
+                let steps = match latest_turn(db,&id)? {
+                    Some(state_id) => crate::steps::state_steps(db,&state_id)?
+                        .into_iter()
+                        .map(|row| map([("iteration_id", row.iteration_id.map_or(S::Null, S::String)), ("step", row.step)]))
+                        .collect(),
+                    None => Vec::new(),
+                };
                 let (state, iterations) = if let Some(state_id) = latest_turn(db,&id)? {
                     let state = one_row(db,"SELECT * FROM session_turn_state WHERE id=?1",&state_id)?;
                     let iterations = row_map(db,"SELECT * FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",&state_id)?;
@@ -191,7 +198,7 @@ impl SqliteStore {
                     FROM session_attachment a {} WHERE a.session_turn_soul_id=?1 ORDER BY a.position,a.id",
                     crate::attachments::METADATA),&id)?
                     .into_iter().map(|row| raw_attachment(row,&mut blobs,limit)).collect::<Result<Vec<_>>>()?;
-                turns.push(map([("soul",map(soul)),("state",state),("iterations", S::Array(iterations)),("attachments",S::Array(attachments)),("council-later-entry-ids",S::Array(vec![]))]));
+                turns.push(map([("soul",map(soul)),("state",state),("iterations", S::Array(iterations)),("steps", S::Array(steps)),("attachments",S::Array(attachments)),("council-later-entry-ids",S::Array(vec![]))]));
             }
             let session = map([("soul",map(soul)),("state",map(state)),("parent-id",S::Null),
                 ("settings",S::Array(settings.into_iter().map(map).collect())),("agent",S::Null),

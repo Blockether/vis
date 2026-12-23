@@ -158,6 +158,7 @@ pub struct SessionFacts {
     pub is_claimed: bool,
     pub was_failed: bool,
     pub was_interrupted: bool,
+    pub team: vis_contract::agents::TeamCounts,
 }
 
 #[derive(Clone, Debug)]
@@ -233,7 +234,10 @@ pub struct TranscriptPage {
 pub struct TranscriptTurn {
     pub id: String,
     pub fields: Value,
-    pub iterations: Vec<Value>,
+    /// `gateway.json` `$defs/step`, by position.
+    pub steps: Vec<Value>,
+    /// The saved model calls of these steps: cost, time and route.
+    pub calls: Vec<Value>,
 }
 
 /// A complete projection at one Activity revision.
@@ -331,7 +335,7 @@ pub trait Store {
         session_usage(id: String) -> Option<Value>;
         session_turns(id: String) -> Vec<Value>;
         session_turn(id: String, turn: String) -> Option<Value>;
-        turn_trace(id: String, turn: String, before: Option<usize>, revision: Option<String>) -> Value;
+        turn_steps(id: String, turn: String) -> Option<Vec<Value>>;
         session_fork(id: String, through: Option<String>) -> ForkOutcome;
         session_create(input: NewSession) -> SessionCreation;
         session_pin_model(id: String, pin: ModelPin, account: Option<String>) -> ();

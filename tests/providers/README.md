@@ -6,9 +6,6 @@ recording is necessary.
 - `requests.jsonl` holds a one-message request for each Vis provider and each
   preset dialect, with the Vis vendor overrides. For providers without a
   specific case, the row pairs the generic request with the Vis base and auth.
-- `chat-tool.sse` starts with the `hello` delta and a native tool-call
-  preview. The second fragment and terminal complete the partial script to
-  test the normalized call result.
 - `messages-hidden.sse` holds a hidden-thinking Messages stream with one
   ping.
 - `responses-progress.sse` holds a Responses progress script and its SSE

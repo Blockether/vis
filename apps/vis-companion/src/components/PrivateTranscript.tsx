@@ -14,6 +14,8 @@ function messageRows(messages: History['messages']) {
       turn_id,
       request: question,
       status: 'completed',
+      steps: [],
+      revisions: [],
       // Private history supplies text only. Never resolve embedded Markdown images.
       content: answer === null ? [] : [{ id: turn_id, type: 'conversation', phase: 'answer', text: answer }],
     };

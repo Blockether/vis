@@ -66,6 +66,7 @@ impl Store for StoredSession {
                 is_claimed: false,
                 was_failed: false,
                 was_interrupted: false,
+                team: vis_contract::agents::TeamCounts::default(),
             }))
         })
     }
@@ -118,7 +119,7 @@ fn stub() -> Gateway {
 }
 
 fn request(method: &str, path: &str) -> Request {
-    header(Request::new(method, path), "x-vis-protocol", "25")
+    header(Request::new(method, path), "x-vis-protocol", "26")
 }
 
 fn header(mut req: Request, key: &str, val: &str) -> Request {

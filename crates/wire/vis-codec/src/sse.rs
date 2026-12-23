@@ -149,10 +149,10 @@ fn session_frame(event: &Value) -> Result<Vec<u8>, Error> {
 }
 
 fn repair_marker(event: &Value) -> Value {
-    const ROUTING: [&str; 4] = ["session_id", "turn_id", "view_id", "scope"];
+    const ROUTING: [&str; 5] = ["session_id", "turn_id", "step_id", "view_id", "scope"];
     // The stored map switches to hash order above eight keys. There
     // are no hash collisions among these fixed field names.
-    const HASH_ORDER: [&str; 10] = [
+    const HASH_ORDER: [&str; 11] = [
         "seq",
         "ts",
         "schema",
@@ -163,11 +163,16 @@ fn repair_marker(event: &Value) -> Value {
         "reason",
         "session_id",
         "turn_id",
+        "step_id",
     ];
     let mut marker: Map<_, _> = ROUTING
         .into_iter()
         .filter_map(|key| event.get(key).map(|v| (key.into(), v.clone())))
         .collect();
+    // `step.updated` has the step id inside its step.
+    if let Some(id) = event.get("step").and_then(|step| step.get("id")) {
+        marker.insert("step_id".into(), id.clone());
+    }
     marker.insert(
         "schema".into(),
         event.get("schema").cloned().unwrap_or(Value::from(1)),
@@ -214,6 +219,7 @@ pub fn encode_frame(event: &Value) -> Result<Frame, Error> {
             let map = marker.as_object_mut().ok_or(Error::InvalidRepairMarker)?;
             map.shift_remove("view_id");
             map.shift_remove("turn_id");
+            map.shift_remove("step_id");
             session_frame(&marker).map_err(|_| Error::InvalidRepairMarker)?
         }
         Err(_) => return Err(Error::InvalidRepairMarker),

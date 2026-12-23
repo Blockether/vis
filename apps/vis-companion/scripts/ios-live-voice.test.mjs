@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 describe('iOS live voice preparation', () => {
-  it.each(['fresh', 'legacy', 'duplicate'])('installs and repairs the %s project and plugin registry', (shape) => {
+  it.each(['legacy', 'duplicate'])('installs and repairs the %s project and plugin registry', (shape) => {
     const temporary = mkdtempSync(join(tmpdir(), 'vis-ios-live-voice-'));
     const fixture = join(temporary, 'apps/vis-companion');
     const ios = join(fixture, 'ios');

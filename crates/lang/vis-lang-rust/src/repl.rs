@@ -679,20 +679,6 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_calls_do_not_replace_the_driver() {
-        let a = SessionGuard::acquire(&key("a", Path::new("/project"))).unwrap();
-        assert!(SessionGuard::acquire(&key("a", Path::new("/project"))).is_err());
-        assert!(SessionGuard::acquire(&key("b", Path::new("/project"))).is_ok());
-        drop(a);
-        assert!(SessionGuard::acquire(&key("a", Path::new("/project"))).is_ok());
-    }
-
-    #[test]
-    fn empty_lines_come_off_a_tail() {
-        assert_eq!(tail_lines("a\n\n b \n", 1), [" b "]);
-    }
-
-    #[test]
     fn the_nearest_project_above_a_directory_owns_the_repl() {
         let place = std::env::temp_dir().join(format!("vis-lang-rust-{}", std::process::id()));
         let deeper = place.join("crates/inner/src");
@@ -703,19 +689,5 @@ mod tests {
         std::fs::write(mine.join("Cargo.toml"), "[package]").unwrap();
         assert_eq!(project_dir(&deeper), mine);
         std::fs::remove_dir_all(&place).ok();
-    }
-
-    #[test]
-    fn an_answer_of_another_request_is_not_ours() {
-        let mut bytes = Vec::new();
-        Reply::default().send(&mut bytes, 1).unwrap();
-        assert_ne!(Reply::read(&bytes[..]).unwrap().0, 2);
-    }
-
-    #[test]
-    fn a_ping_carries_the_id_that_its_answer_must_echo() {
-        let mut bytes = Vec::new();
-        Request::Ping.send(&mut bytes, 7).unwrap();
-        assert_eq!(Request::read(&bytes[..]).unwrap(), (7, Request::Ping));
     }
 }

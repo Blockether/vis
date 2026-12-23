@@ -106,9 +106,14 @@ interface PersistedShape {
   windows: Record<string, HeldWindow>;
 }
 
-/** The body of one item. Only a transcript has a stamp and a window. */
+// The shape of a persisted transcript turn: `steps` and `revisions` (docs/TRANSCRIPT.md).
+// A transcript of another shape stays unread, and the next flush removes it.
+const TRANSCRIPT_SHAPE = 2;
+
+/** The body of one item. Only a transcript has a shape, a stamp and a window. */
 interface ItemBody {
   value: unknown;
+  shape?: unknown;
   stamp?: unknown;
   window?: Partial<HeldWindow> | null;
 }
@@ -170,6 +175,7 @@ function parseBody(body: string): ItemBody | null {
 
 /** Put one restored snapshot into the live caches. A live entry always wins. */
 function restore(stores: SnapshotStores, key: string, held: ItemBody): void {
+  if (kindOf(key) === 'transcript' && held.shape !== TRANSCRIPT_SHAPE) return;
   if (!stores.snapshots.has(key)) stores.snapshots.set(key, held.value);
   if (typeof held.stamp === 'string' && !stores.stamps.has(key)) stores.stamps.set(key, held.stamp);
   const window = held.window;
@@ -276,7 +282,8 @@ function plan(stores: SnapshotStores): { small: Planned[]; history: Planned[] } 
     const windowJson = held
       ? `,"window":${JSON.stringify({ offset: held.offset + dropped, total: held.total })}`
       : '';
-    const item = { key, name: itemName(key), body: `{"value":${encoded}${stampJson}${windowJson}}` };
+    const item = { key, name: itemName(key), body:
+      `{"value":${encoded},"shape":${TRANSCRIPT_SHAPE}${stampJson}${windowJson}}` };
     const added = cost(item, small.length + history.length === 0);
     if (length + added > MAX_BYTES) break;
     length += added;

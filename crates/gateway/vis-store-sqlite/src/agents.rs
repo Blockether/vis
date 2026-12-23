@@ -5,6 +5,7 @@ use rusqlite::{Connection, Row, params, types::ValueRef};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use vis_contract::agents::TeamCounts;
 use vis_store::Error as StoreError;
 
 fn terminal(status: &str) -> bool {
@@ -136,15 +137,15 @@ pub(crate) fn agent_many(db: &Connection, ids: &str) -> Result<BTreeMap<String, 
     Ok(rows(db,&format!("SELECT {COLUMNS} FROM session_agent WHERE session_id IN (SELECT value FROM json_each(?1))"),[ids],agent_row)?.into_iter().map(|a|(a.session_id.clone(),a)).collect())
 }
 
-pub(crate) fn team_counts(db: &Connection, ids: &str) -> Result<BTreeMap<String, AgentTeamCounts>> {
-    Ok(rows(db,"SELECT leader_id,count(*),sum(status IN ('queued','running')) FROM session_agent WHERE leader_id IN (SELECT value FROM json_each(?1)) GROUP BY leader_id",[ids],|r|Ok((r.get(0)?,AgentTeamCounts{total:r.get(1)?,active:r.get(2)?})))?.into_iter().collect())
+pub(crate) fn team_counts(db: &Connection, ids: &str) -> Result<BTreeMap<String, TeamCounts>> {
+    Ok(rows(db,"SELECT leader_id,count(*),sum(status IN ('queued','running')) FROM session_agent WHERE leader_id IN (SELECT value FROM json_each(?1)) GROUP BY leader_id",[ids],|r|Ok((r.get(0)?,TeamCounts{total:r.get(1)?,active:r.get(2)?})))?.into_iter().collect())
 }
 
 impl SqliteStore {
     pub fn agent_team_counts(
         &self,
         ids: &[String],
-    ) -> vis_store::Result<BTreeMap<String, AgentTeamCounts>> {
+    ) -> vis_store::Result<BTreeMap<String, TeamCounts>> {
         let ids = serde_json::to_string(ids)?;
         self.read(|db| team_counts(db, &ids))
     }
@@ -632,6 +633,7 @@ mod tests {
                 db.agent_team_counts(std::slice::from_ref(id))
                     .unwrap()
                     .remove(id)
+                    .unwrap_or_default()
             );
         }
         assert_eq!(
@@ -640,10 +642,10 @@ mod tests {
         );
         assert_eq!(
             facts[&leader].team,
-            Some(AgentTeamCounts {
+            TeamCounts {
                 active: 1,
                 total: 1
-            })
+            }
         );
         assert_eq!(
             facts[&child].agent.as_ref().unwrap().files,

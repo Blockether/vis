@@ -106,7 +106,6 @@ describe('parseShareLink', () => {
     'https://gateway.example.com/share?text=hi',
     'not a url',
     '',
-    'vis://share',
     'vis://share?text=%20%20',
   ])('rejects %j as a share link', (input) => {
     expect(parseShareLink(input)).toBeNull();

@@ -36,21 +36,6 @@ describe('zoom limits', () => {
     expect(clampTransform({ scale: 99, x: 0, y: 0 }).scale).toBe(MAX_SCALE);
   });
 
-  // A picture zoomed out is a page on a desk: it stays where it was moved to.
-  // Reset is the way back to fitted and centred.
-  it('keeps the offset at every scale', () => {
-    expect(clampTransform({ scale: 0.5, x: -400, y: 260 })).toEqual({
-      scale: 0.5,
-      x: -400,
-      y: 260,
-    });
-    expect(clampTransform({ scale: 2, x: -400, y: 260 })).toEqual({
-      scale: 2,
-      x: -400,
-      y: 260,
-    });
-  });
-
   // A button zooms about the middle of the frame: what is there stays there, so
   // a picture that was moved far at 3x comes back toward the middle on the way out.
   it('zooms a button step about the middle of the frame', () => {

@@ -668,7 +668,6 @@ pub fn changed(paths: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn history_flush_counts_repeats_and_keeps_later_opens_separate() {
@@ -803,23 +802,6 @@ mod tests {
         assert_eq!(budget.max_files, CONTENT_FILES);
         assert_eq!(budget.max_file_size, CONTENT_FILE_BYTES);
         assert_eq!(MAX_FILE_BYTES, 256 * 1024 * 1024);
-    }
-
-    #[test]
-    fn settings_read_the_grep_keys() {
-        let settings = Settings::from_config(&json!({"grep":{
-            "include_gitignored_paths":["repositories/", " "],
-            "always_exclude":["logs/"]
-        }}));
-        assert_eq!(settings.include, ["repositories/"]);
-        assert_eq!(settings.exclude, ["logs/"]);
-        let defaults = Settings::from_config(&json!({}));
-        assert_eq!(defaults, Settings::default());
-        assert!(defaults.exclude.iter().any(|s| s == "node_modules/"));
-        let overlay = settings.overlay(Path::new("/"));
-        assert_eq!(overlay.unignore_globs, ["repositories/"]);
-        assert_eq!(overlay.exclude_globs, ["logs/"]);
-        assert!(overlay.include_hidden);
     }
 
     #[test]

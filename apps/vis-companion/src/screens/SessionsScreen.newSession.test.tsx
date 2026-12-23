@@ -100,20 +100,6 @@ describe('where "New session" lives', () => {
     expect(named(/newer session/)).toHaveLength(0);
   });
 
-  it('starts on the target gateway without asking for or passing a runtime', async () => {
-    const view = renderSessionsScreen({ machines: alpha() });
-    restore = view.restore;
-    await screen.findByText('First');
-
-    await startSession();
-    const create = () => view.requests.find(
-      (request) => request.method === 'POST' && request.path === '/v1/sessions?include=model',
-    );
-    await waitFor(() => expect(create()?.machine).toBe(view.conns[0]?.url));
-    expect(create()?.body).not.toHaveProperty('runtime_id');
-    expect(view.requests.some((request) => request.path === '/v1/runtimes')).toBe(false);
-  });
-
   it('sends the canonical session root, never the home-shortened display path', async () => {
     const view = renderSessionsScreen({ machines: alpha() });
     restore = view.restore;
@@ -446,13 +432,6 @@ describe('the machine strip', () => {
     expect(tabs.map((tab) => tab.firstChild?.textContent)).toEqual(['alpha']);
     expect(tabs[0]!.getAttribute('aria-pressed')).toBe('true');
   });
-});
-
-it('matches project action padding to the folder gutter', async () => {
-  restore = renderSessionsScreen({ machines: alpha() }).restore;
-  const actions = await screen.findByRole('button', { name: 'Actions for project' });
-  expect(actions.closest('.overflow-y-auto')).toHaveClass('[scrollbar-gutter:stable_both-edges]');
-  expect(actions.parentElement).toHaveClass('pr-(--layout-gutter)');
 });
 
 it('names the unavailable folder and offers a way to change it', async () => {

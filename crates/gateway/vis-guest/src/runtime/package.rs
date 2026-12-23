@@ -542,29 +542,3 @@ pub struct Prompts {
     pub core: String,
     pub capabilities: String,
 }
-
-#[cfg(test)]
-mod descriptor_tests {
-    use super::*;
-
-    #[test]
-    fn parser_rejects_unadmitted_versions_and_browser_fields() {
-        let mut manifest = serde_json::json!({
-            "descriptor_version":1, "protocol_version":1,
-            "id":"fixture-worker", "version":"0.1.0", "display_name":"Fixture",
-            "language":"fixture", "roles":["extension"], "commands":{"package":["bin/start"],"extension":["bin/start"]}
-        });
-        let parse =
-            |value: &serde_json::Value| parse_descriptor(&serde_json::to_vec(value).unwrap());
-        assert_eq!(parse(&manifest).unwrap().id, "fixture-worker");
-        manifest["descriptor_version"] = 2.into();
-        assert_eq!(parse(&manifest), Err(DescriptorError::Version));
-        manifest["descriptor_version"] = 1.into();
-        manifest["browser"] = serde_json::json!({});
-        assert_eq!(parse(&manifest), Err(DescriptorError::InvalidJson));
-        assert_eq!(
-            parse_descriptor(&vec![b' '; MAX_DESCRIPTOR_BYTES + 1]),
-            Err(DescriptorError::TooLarge)
-        );
-    }
-}

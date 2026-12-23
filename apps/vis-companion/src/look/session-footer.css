@@ -15,10 +15,5 @@
   }
   [data-live-phase], [data-agent-dock] {
     border-color: var(--line);
-    padding-inline: var(--layout-gutter);
-  }
-  [data-agent-dock] > [data-team-line] {
-    margin-inline: calc(-1 * var(--layout-gutter));
-    padding-inline: var(--layout-gutter);
   }
 }

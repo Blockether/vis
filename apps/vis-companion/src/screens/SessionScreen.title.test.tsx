@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture, subscriptionHub, turnRow } from './session-screen-harness';
 
-const sent = {
+const sent = turnRow({
   turn_id: 'old',
   request: 'First question',
-  status: 'completed',
   content: [{ id: 'a', type: 'prose', markdown: 'Existing answer' }],
-};
+});
 
 const heading = () => document.querySelector('h1');
 const type = (value: string) => fireEvent.input(screen.getByLabelText('Message Vis'), { target: { value } });

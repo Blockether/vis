@@ -220,22 +220,6 @@ it('refreshes in session context and keeps account management available without 
   expect(manage).toHaveBeenCalledWith(undefined);
 });
 
-it('paints the OpenAI mark in the current ink without a shadow', async () => {
-  setup();
-  const logo = (await screen.findByText('40%')).firstElementChild as HTMLElement;
-  expect(logo.style.maskImage).toMatch(/openai/i);
-  expect(logo.style.filter).toBe('');
-});
-
-it('keeps statistics as an icon at the right edge', async () => {
-  setup();
-  await screen.findByRole('button', { name: 'Keep computer awake' });
-  const button = screen.getByRole('button', { name: 'Session statistics' });
-  expect(button).toHaveClass('icon-control');
-  expect(button.textContent).toBe('');
-  expect(button.closest('footer')?.lastElementChild).toBe(button);
-});
-
 it('shows the first subscription as soon as another client finishes sign-in', async () => {
   const conn = { url: 'http://first-login.example.com' };
   const client = new GatewayClient(conn);

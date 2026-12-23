@@ -165,6 +165,12 @@ describe('groupByWorkDir', () => {
     ]);
   });
 
+  // Regression, duplicate project header: one root, with and without a slash, gave two headers.
+  it('files a root with a trailing slash under the same header', () => {
+    const rows = [session('s1', { root: '/Users/me/vis' }), session('s2', { root: '/Users/me/vis/' })];
+    expect(groupByWorkDir(rows)).toEqual([['/Users/me/vis', rows]]);
+  });
+
   // Regression, user report ("the way we sort the projects is non-deterministic"): the groups came
   // back in the order the Map happened to be filled, so a project sat wherever its best-ranked
   // SESSION sat. One row starred on this device, one unsent draft, or one turn starting anywhere in
@@ -849,18 +855,6 @@ describe('a row that names its project', () => {
     expect(
       projectLabel([session('s7', { project_name: 'C:\\Users\\me\\billing\\' })]),
     ).toBe('billing');
-  });
-});
-
-// Regression, duplicate project header: the gateway files EVERY session under its
-// session `root` (`state/session-project-root`). A second rule on this device
-// gave one project two headers.
-describe('the path a session is grouped under', () => {
-  it('is the session root, the same for two sessions of one project', () => {
-    const first = session('s1', { root: '/Users/me/vis' });
-    const second = session('s2', { root: '/Users/me/vis/' });
-
-    expect(groupByWorkDir([first, second])).toEqual([['/Users/me/vis', [first, second]]]);
   });
 });
 

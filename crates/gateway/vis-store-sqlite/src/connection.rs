@@ -23,7 +23,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 49;
+pub const GENERATION: i64 = 50;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -612,7 +612,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=48 => (),
+        32..=49 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     if stored < 43 {
@@ -634,10 +634,26 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         rename_team_busy_start(db)?;
     }
     migrate_attachment_metadata(db)?;
+    add_step_table(db)?;
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),
     )?;
+    Ok(())
+}
+
+/// Add an empty table only. Older turns keep their rows: a read makes their steps
+/// from them, so a large store opens without a rewrite.
+fn add_step_table(db: &Connection) -> Result<()> {
+    if db.table_exists(None, "session_turn_step")? {
+        return Ok(());
+    }
+    let schema = schema()?;
+    let (ddl, _) = schema
+        .split_once("-- BEGIN TURN STEPS")
+        .and_then(|(_, tail)| tail.split_once("-- END TURN STEPS"))
+        .ok_or(Error::Invalid("Missing turn steps schema."))?;
+    db.execute_batch(ddl)?;
     Ok(())
 }
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from blockether.vis import Agent, Extension, Session
 from blockether.vis.activity import Activity, ActivityPresentation
-from test_engine import activity_rows, sdk_fixture
+from test_engine import ActivityFeed, activity_rows, sdk_fixture
 
 CALLBACK_CODE = """
 if "capture" not in globals():
@@ -138,6 +138,7 @@ def test_application_extensions_identity_activity_and_session_lifetime(
                         "turn.completed",
                         "turn.failed",
                         "turn.cancelled",
+                        "turn.interrupted",
                     }:
                         break
                     assert len(seen) < 300, [item.type for item in seen]
@@ -158,7 +159,13 @@ def test_application_extensions_identity_activity_and_session_lifetime(
             assert ("Capture name", "success", owner_thread) in phases
             assert ("Fail callback", "failure", owner_thread) in phases
             assert ("Read empty result", "start", owner_thread) not in phases
-            rows = [row for event in seen for row in activity_rows(event.activity)]
+            feed = ActivityFeed()
+            rows = [
+                row
+                for event in seen
+                for receipt in feed(event)
+                for row in activity_rows(receipt)
+            ]
             presentations = [row.presentation for row in rows if row.presentation]
             assert any(
                 item["headline"] == "Capture name" and item["summary"] == "success"

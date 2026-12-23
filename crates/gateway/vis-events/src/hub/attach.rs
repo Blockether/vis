@@ -1,5 +1,5 @@
 use super::*;
-use crate::attach::{ATTACH_MAX_SESSIONS, AttachRequest, OpenStep};
+use crate::attach::{ATTACH_MAX_SESSIONS, AttachRequest, LiveTurn};
 use std::future::poll_fn;
 
 pub(crate) const LIVE_REFERENCE_BYTES: usize = 256 * 1024;
@@ -16,7 +16,7 @@ pub(crate) struct Capture {
     pub request: AttachRequest,
     pub head: u64,
     pub floor: u64,
-    pub step: Option<Rc<OpenStep>>,
+    pub step: Option<Rc<LiveTurn>>,
 }
 
 #[derive(Debug)]
@@ -371,7 +371,7 @@ impl AttachControl {
             AttachItem::Snapshot(Capture {
                 head: session.head,
                 floor: session.floor,
-                step: session.open_step.clone(),
+                step: session.live_turn.clone(),
                 request,
             }),
         );

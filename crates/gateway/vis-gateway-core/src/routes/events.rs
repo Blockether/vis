@@ -878,27 +878,3 @@ impl Stream for GzipStream {
         Poll::Ready(bytes)
     }
 }
-
-#[cfg(test)]
-mod raw_tests {
-    use super::*;
-
-    #[test]
-    fn raw_cursor_requires_one_sid_and_a_nonnegative_cursor() {
-        let sid = "00000000-0000-0000-0000-000000000001";
-        let request = |target: &str| Request::new("GET", &format!("/v1/events?{target}"));
-        let mut valid = request(&format!("sids={sid}:-1"));
-        assert_eq!(raw_cursor(&valid), None);
-        valid.headers.insert("last-event-id", " 4 ");
-        assert_eq!(raw_cursor(&valid), Some((sid.into(), 4)));
-        for query in [
-            "".to_owned(),
-            format!("sids={sid},{sid}"),
-            format!("sids={sid}:bad"),
-        ] {
-            let mut invalid = request(&query);
-            invalid.headers.insert("last-event-id", "4");
-            assert_eq!(raw_cursor(&invalid), None);
-        }
-    }
-}

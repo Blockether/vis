@@ -17,6 +17,7 @@ import { ChevronIcon, CircleCheckIcon, CircleSlashIcon, CircleXIcon, MARK_NUDGE,
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { cn } from '@/lib/utils';
 import {
   LEADER_INK,
   LEADER_ROLE,
@@ -55,6 +56,7 @@ const STATUS_DOT: Record<string, string> = {
   done: 'bg-ok-ink',
   failed: 'bg-err-ink',
   cancelled: 'bg-warn',
+  stopped: 'bg-warn',
   blocked: 'bg-err-ink',
 };
 
@@ -101,7 +103,7 @@ function TeamProgress({ agents }: { agents: readonly Subagent[] }) {
 }
 
 const stateIcons: Record<string, ComponentType<{ className?: string }>> = {
-  done: CircleCheckIcon, running: LoaderCircle, failed: CircleXIcon, cancelled: CircleSlashIcon, blocked: Lock, queued: Clock,
+  done: CircleCheckIcon, running: LoaderCircle, failed: CircleXIcon, cancelled: CircleSlashIcon, stopped: CircleSlashIcon, blocked: Lock, queued: Clock,
 };
 
 function StateIcon({ state }: { state: string }) {
@@ -147,7 +149,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
   const now = useClock(clock?.busy_started_at !== undefined);
   const time = teamClockTime(clock, now);
   return (
-    <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) footer-row-height' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? 'px-(--layout-gutter) footer-row-height' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
       {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute left-(--layout-indent) right-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} aria-labelledby={`${label} ${tally}`} data-step-digest
@@ -162,7 +164,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
       {hasGraph && (
         <Button type="button" variant="plain" aria-label="Graph"
           data-disclosure-toggle aria-expanded={expanded} aria-controls={expanded ? stages.id : body}
-          className="relative ml-auto inline-flex items-center gap-(--layout-xs) type-control-detail text-code-syntax-keyword hover:text-white aria-expanded:text-accent-ink"
+          className="relative ml-auto inline-flex items-center gap-(--layout-xs) type-control-copy text-code-syntax-keyword hover:text-white aria-expanded:text-accent-ink"
           onClick={() => {
             stages.setOpen(!expanded);
             if (!open) onToggle();
@@ -226,6 +228,7 @@ const BAR_INK: Record<string, string> = {
   done: 'bg-ok-ink',
   failed: 'bg-err-ink',
   cancelled: 'bg-warn',
+  stopped: 'bg-warn',
 };
 
 // The status word of a row on a wide screen, in capitals and in its ink, such as DONE or FAILED.
@@ -614,7 +617,8 @@ function TeamStages({ graph, highlight, active, sources }: {
   );
 }
 
-function AgentReply({ agent, label, onSelect, children }: {
+function AgentReply({ agent, label, onSelect, dock, children }: {
+  dock?: boolean;
   agent: Subagent;
   label: string;
   onSelect: TableProps['onSelect'];
@@ -626,7 +630,7 @@ function AgentReply({ agent, label, onSelect, children }: {
   return (
     <TraceRow agentId={agent.session_id} open={open} toggle={() => toggle(value => !value)}
       action={`Open session for ${label}`} onJump={hasStarted(agent) ? () => onSelect(agent.session_id) : undefined}
-      preview={preview ? () => <TeamProse text={preview} className="line-clamp-3 text-dialog-hint" /> : undefined}>
+      preview={preview ? () => <TeamProse text={preview} className={cn('line-clamp-3 text-dialog-hint', dock && 'type-trace-copy!')} /> : undefined}>
       {children}
     </TraceRow>
   );
@@ -660,6 +664,15 @@ function stageSources(rows: readonly Subagent[], active: Subagent) {
   return sources;
 }
 
+// The dock has no padding of its own, so each part keeps the edges of the header.
+const DOCK_TREE = {
+  body: 'py-(--layout-xs)',
+  inset: 'px-(--layout-gutter)',
+  note: 'px-(--layout-gutter) py-(--layout-sm) type-trace-copy!',
+  list: 'type-trace-copy',
+};
+const FLOW_TREE = { body: 'py-(--layout-sm)', inset: '', note: 'py-(--layout-sm)', list: '' };
+
 function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProps) {
   const mode = useContext(TeamArrows);
   const stages = useMemo(() => mode === 'stages' ? stageGraph(rows) : null, [mode, rows]);
@@ -677,18 +690,19 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
     return time === undefined ? '' : formatAgentTime(time);
   });
   const timeWidth = Math.max(...times.map(time => time.length));
+  const look = dock ? DOCK_TREE : FLOW_TREE;
   return (
-    <div className="py-(--layout-sm)">
+    <div className={look.body}>
       {stages && stages.levels.length > 1 && (
-        <CollapsibleContent id={stageControl.id} open={stageControl.open}>
+        <CollapsibleContent id={stageControl.id} open={stageControl.open} className={look.inset}>
           <TeamStages graph={stages} active={active} sources={sources} highlight={agent => setActiveId(agent?.session_id)} />
         </CollapsibleContent>
       )}
       {leader?.note && leader.end == null && (
-        <TeamProse text={leader.note} className="py-(--layout-sm)" />
+        <TeamProse text={leader.note} className={look.note} />
       )}
-      {dock && graph}
-      <ul data-disclosure-group className={lines ? 'ml-(--layout-sm)' : undefined}>
+      {dock && <div className={look.inset}>{graph}</div>}
+      <ul data-disclosure-group className={cn(look.list, lines && 'ml-(--layout-sm)')}>
         {rows.map((agent, index) => {
           const status = agentStatus(agent);
           const running = status.text === 'running';
@@ -702,11 +716,11 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
               onPointerLeave={event => {
                 if (mode === 'stages' && event.pointerType !== 'touch') setActiveId(undefined);
               }}
-              className={`${traceGrid} data-[highlight=target]:bg-accent-ink/15 data-[highlight=source]:bg-role-research/10`} style={lines ? { paddingLeft: gutter } : undefined}>
+              className={cn(traceGrid, look.inset, 'data-[highlight=target]:bg-accent-ink/15 data-[highlight=source]:bg-role-research/10')} style={lines ? { paddingLeft: gutter } : undefined}>
               {lines && <span className="absolute inset-y-0 left-0" style={{ width: gutter }}>
                 <DependencyLines tracks={tracks} index={index} rows={rows} />
               </span>}
-              <AgentReply agent={agent} label={agentKey(agent, index)} onSelect={onSelect}>
+              <AgentReply dock={dock} agent={agent} label={agentKey(agent, index)} onSelect={onSelect}>
                 <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
                 <span className="flex min-w-0 items-center gap-(--layout-gap)">
                   <AgentRoleIcon agent={agent} />
@@ -720,7 +734,7 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
                     <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />
                   ))}
                 </span>
-                <TimeLabel style={{ width: `${timeWidth}ch` }} className={`text-right ${running ? status.ink : 'text-dialog-hint'}`}>{times[index]}</TimeLabel>
+                <TimeLabel inheritTypography={dock} style={{ width: `${timeWidth}ch` }} className={`text-right ${running ? status.ink : 'text-dialog-hint'}`}>{times[index]}</TimeLabel>
               </span>
             </li>
           );

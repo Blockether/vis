@@ -88,7 +88,8 @@ impl Drop for Shadow {
 
 fn request(method: &str, path: &str, body: Value) -> Request {
     let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-    req.headers.insert("x-vis-protocol", "25");
+    req.headers
+        .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
     req
 }
 
@@ -581,9 +582,10 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
             .seq()
     };
     let seq = publish(
-        Kind::BlockOutput,
-        json!({"turn_id":old,"iteration":1,"form_index":0,
-        "code":"read()","stdout":raw,"silent":false}),
+        Kind::BlockUpdated,
+        json!({"turn_id":old,"step_id":format!("{old}:1"),"base_revision":1,"revision":2,
+        "block":{"id":format!("{old}:1:0"),"index":0,"status":"done","code":"read()",
+        "stdout":raw,"silent":false}}),
     );
     let terminal = publish(Kind::TurnCompleted, json!({"turn_id":old,"status":"done"}));
     let (id, stub) = read(ready(poll_fn(|cx| stream.as_mut().poll_next(cx))).unwrap());
@@ -591,7 +593,8 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     assert_eq!(
         stub,
         json!({"schema":1,"type":"event.elided","reason":"frame_size",
-        "event_type":"block.output","ts":1,"seq":seq,"session_id":sid,"turn_id":old})
+        "event_type":"block.updated","ts":1,"seq":seq,"session_id":sid,"turn_id":old,
+        "step_id":format!("{old}:1")})
     );
     let (_, next) = read(ready(poll_fn(|cx| stream.as_mut().poll_next(cx))).unwrap());
     assert_eq!(next["seq"], terminal);
@@ -601,20 +604,19 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     let turn = call(&g, "GET", &turn_path, Value::Null, 200, None).await;
     assert_eq!(turn["turn_id"], old);
     assert_eq!(turn["status"], "completed");
-    let trace = call(
+    let read_steps = call(
         &g,
         "GET",
-        &format!("{turn_path}?include=trace"),
+        &format!("{turn_path}/steps"),
         Value::Null,
         200,
         None,
     )
-    .await["trace"]
-        .clone();
-    let form = &trace["iterations"][0]["forms"][0];
+    .await;
+    let form = &read_steps["steps"][0]["blocks"][0];
     assert_eq!(form["stdout"].as_str(), Some(excerpt.as_str()));
     assert!(form.get("stdout_preview").is_none());
-    assert!(trace["iterations"][0].get("attachments").is_none());
+    assert!(read_steps["steps"][0].get("attachments").is_none());
     assert!(
         store
             .session_artifacts(sid.clone())
@@ -656,15 +658,14 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     let after_expiry = call(
         &g,
         "GET",
-        &format!("{turn_path}?include=trace"),
+        &format!("{turn_path}/steps"),
         Value::Null,
         200,
-        None,
+        Some("turn_steps"),
     )
-    .await["trace"]
-        .clone();
-    assert_eq!(after_expiry["iterations"][0]["forms"][0]["stdout"], excerpt);
-    assert!(after_expiry["iterations"][0].get("attachments").is_none());
+    .await;
+    assert_eq!(after_expiry["steps"][0]["blocks"][0]["stdout"], excerpt);
+    assert!(after_expiry["steps"][0].get("attachments").is_none());
     let history = store
         .model_history(sid, current, Some("execute".into()), "source".into())
         .await
@@ -958,7 +959,13 @@ async fn m1_schema_answers_and_store_writes() {
     assert_eq!(row["request"], "Second request");
     assert_eq!(row["display_request"], "Second [Pasted #1]");
     assert!(row.get("user_request").is_none());
-    assert_eq!(row["iterations_total"], 0);
+    assert_eq!(row["revisions"], json!([]));
+    assert_eq!(row["steps"], json!([]));
+    // The route keys are always there, also before the first model call.
+    for key in ["llm_selected", "llm_actual", "llm_routing_trace"] {
+        assert_eq!(row.get(key), Some(&Value::Null), "{key}");
+    }
+    assert_eq!(row["is_llm_fallback"], false);
     let found = call(
         &g,
         "GET",
@@ -1726,7 +1733,7 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
             let iid = w.db.iteration_append(&db::NewIteration {
                 turn_id: turn.clone(),
                 forms: vec![
-                    json!({"src":"read()","tool_name":"read","error":{"message":"Test refusal"},
+                    json!({"src":"read()","tool_name":"read","tool_call_id":"call-1","error":{"message":"Test refusal"},
                         "activity":{"history":{"id":history}}}),
                 ],
                 assistant_prose: Some("I will read it.".into()),
@@ -1792,36 +1799,54 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     )
     .await;
     let row = &page["turns"][0];
-    assert_eq!(row["iterations_offset"], 1);
-    assert_eq!(row["iterations_total"], 2);
-    assert_eq!(row["trace_revision"].as_str().unwrap().len(), 64);
+    // The window omits the first step, never its revision.
+    let ids = [format!("{turn}:1"), format!("{turn}:2")];
+    assert_eq!(
+        row["revisions"],
+        json!([
+            {"id":ids[0],"position":1,"revision":1,"status":"done"},
+            {"id":ids[1],"position":2,"revision":1,"status":"done"}
+        ])
+    );
+    assert_eq!(row["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(row["steps"][0]["id"], ids[1]);
+    assert_eq!(row["llm_selected"], json!({"provider":"p","model":"m"}));
+    assert_eq!(row["is_llm_fallback"], true);
+    assert_eq!(row["llm_routing_trace"][0]["provider"], "p");
     assert!(row["attachments"][0]["base64"].is_null());
-    let desc = &row["iterations"][0]["attachments"];
+    let desc = &row["steps"][0]["attachments"];
     assert_eq!(desc.as_array().unwrap().len(), 1);
     assert_eq!(desc[0]["filename"], "visible.png");
     assert_eq!(desc[0]["index"], 0);
     assert_eq!(desc[0]["iteration_id"], iid);
-    let projection = &row["iterations"][0]["forms"][0]["activity"];
+    let projection = &row["steps"][0]["blocks"][0]["activity"];
     assert_schema("activity", "projection", projection);
     assert_eq!(projection["rows"][0]["summary"], "A visible receipt");
-    let trace = call(
+    let read = call(
         &g,
         "GET",
-        &format!("{path}/turns/{turn}?include=trace"),
+        &format!("{path}/turns/{turn}/steps"),
         Value::Null,
         200,
-        None,
+        Some("turn_steps"),
     )
-    .await["trace"]
-        .clone();
-    let step = &trace["iterations"][1];
+    .await;
+    assert_eq!(read["revisions"], row["revisions"]);
+    let step = &read["steps"][1];
     assert_eq!(step["assistant_prose"], "I will read it.");
-    assert_eq!(step["llm_selected"], json!({"provider":"p","model":"m"}));
-    assert_eq!(step["llm_routing_trace"][0]["provider"], "p");
-    assert!(step.get("llm_routing").is_none());
-    assert!(trace["iterations"][0].get("llm_routing_trace").is_none());
-    assert_eq!(step["attachments"], *desc);
-    assert_eq!(trace["iterations"][1]["forms"][0]["activity"], *projection);
+    assert_eq!(step["blocks"][0]["error"], "Test refusal");
+    assert_eq!(step, &row["steps"][0]);
+    let some = call(
+        &g,
+        "GET",
+        &format!("{path}/turns/{turn}/steps?positions=1"),
+        Value::Null,
+        200,
+        Some("turn_steps"),
+    )
+    .await;
+    assert_eq!(some["revisions"], row["revisions"]);
+    assert_eq!(some["steps"], json!([read["steps"][0]]));
     let points = call(
         &g,
         "GET",
@@ -3551,19 +3576,11 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
             "{name}"
         );
     }
-    let trace = call(
-        &g,
-        "GET",
-        &format!("/v1/sessions/{sid}/turns/{turn_id}?include=trace"),
-        Value::Null,
-        200,
-        None,
-    )
-    .await["trace"]
-        .clone();
-    let step = &trace["iterations"][0];
-    assert_eq!(step["is_llm_fallback"], true);
-    assert_eq!(step["llm_routing_trace"][0]["error"], "Too many requests");
+    let transcript = format!("/v1/sessions/{sid}/transcript");
+    let page = call(&g, "GET", &transcript, Value::Null, 200, Some("transcript")).await;
+    let row = &page["turns"][0];
+    assert_eq!(row["is_llm_fallback"], true);
+    assert_eq!(row["llm_routing_trace"][0]["error"], "Too many requests");
     let shell = home.0.join(format!("logs/2026-12-07/shell/{sid}/1.log"));
     // read_session puts the routing failure on its iteration, read from the log files.
     let history = call(
@@ -3577,20 +3594,13 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     .await;
     let routing = &history["turns"][0]["iterations"][0]["routing"];
     assert_eq!(routing[0]["error"], "Too many requests", "{history}");
-    // Log maintenance can delete the file: the step keeps its routing summary.
+    // Log maintenance can delete the file: the turn keeps its routing summary.
     std::fs::remove_dir_all(home.0.join("logs")).unwrap();
-    let trace = call(
-        &g,
-        "GET",
-        &format!("/v1/sessions/{sid}/turns/{turn_id}?include=trace"),
-        Value::Null,
-        200,
-        None,
-    )
-    .await["trace"]
-        .clone();
-    assert!(trace["iterations"][0].get("llm_routing_trace").is_none());
-    assert_eq!(trace["iterations"][0]["llm_actual"]["model"], "second");
+    let page = call(&g, "GET", &transcript, Value::Null, 200, Some("transcript")).await;
+    let row = &page["turns"][0];
+    assert_eq!(row["llm_routing_trace"], Value::Null);
+    assert_eq!(row["llm_selected"]["model"], "first");
+    assert_eq!(row["llm_actual"]["model"], "second");
     // Deleting the session deletes its logs at once.
     std::fs::create_dir_all(shell.parent().unwrap()).unwrap();
     std::fs::write(&shell, "line\n").unwrap();
@@ -3610,6 +3620,82 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     assert!(db::logs::routing_files(&home.0.join("logs"), &sid).is_empty());
     assert!(other.exists());
     drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
+
+/// An earlier Vis saved only the model calls of a turn.
+#[tokio::test]
+async fn old_rows_read_as_steps_with_revision_1_and_their_stored_state() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let (sid, turn) = store
+        .call(|w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })?;
+            let turn = w.db.turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })?;
+            for call in [
+                db::NewIteration {
+                    thinking: Some("Look.".into()),
+                    assistant_prose: Some("I will read it.".into()),
+                    forms: vec![
+                        json!({"src":"read()","tool_name":"py","tool_call_id":"a","scope":"t1/i1/f1",
+                            "stdout":"text","model_text":"for the model","duration_ms":7}),
+                        json!({"src":"fail()","tool_name":"py","tool_call_id":"b",
+                            "error":{"message":"No file.","trace":"line 1"}}),
+                    ],
+                    ..Default::default()
+                },
+                db::NewIteration {
+                    error: Some(json!({"message":"Provider stopped."})),
+                    ..Default::default()
+                },
+            ] {
+                w.db.iteration_append(&db::NewIteration {
+                    turn_id: turn.clone(),
+                    ..call
+                })?;
+            }
+            Ok((sid, turn))
+        })
+        .await
+        .unwrap();
+    let steps = json!(store.turn_steps(sid, turn.clone()).await.unwrap().unwrap());
+    let revisions: Vec<_> = steps
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(vis_engine::step_view::revision_of)
+        .collect();
+    assert_schema(
+        "gateway",
+        "turn_steps",
+        &json!({"turn_id":turn,"revisions":revisions,"steps":steps}),
+    );
+    assert_eq!(
+        json!(revisions),
+        json!([
+            {"id":format!("{turn}:1"),"position":1,"revision":1,"status":"done"},
+            {"id":format!("{turn}:2"),"position":2,"revision":1,"status":"failed"}
+        ])
+    );
+    assert_eq!(steps[0]["thinking"], "Look.");
+    assert_eq!(steps[0]["assistant_prose"], "I will read it.");
+    assert_eq!(
+        steps[0]["blocks"],
+        json!([
+            {"id":format!("{turn}:1:0"),"index":0,"status":"done","scope":"t1/i1/f1",
+                "tool_call_id":"a","duration_ms":7,"code":"read()","stdout":"text"},
+            {"id":format!("{turn}:1:1"),"index":1,"status":"failed","tool_call_id":"b",
+                "code":"fail()","error":"No file."}
+        ])
+    );
     drop(store);
     worker.join().unwrap();
 }
@@ -3725,14 +3811,13 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
     let trace = call(
         &g,
         "GET",
-        &format!("/v1/sessions/{sid}/turns/{turn_id}?include=trace"),
+        &format!("/v1/sessions/{sid}/turns/{turn_id}/steps"),
         Value::Null,
         200,
-        None,
+        Some("turn_steps"),
     )
-    .await["trace"]
-        .clone();
-    assert_eq!(runs(&trace["iterations"]), expected, "{trace}");
+    .await;
+    assert_eq!(runs(&trace["steps"]), expected, "{trace}");
     let transcript = call(
         &g,
         "GET",
@@ -3742,7 +3827,7 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
         Some("transcript"),
     )
     .await;
-    assert_eq!(runs(&transcript["turns"][0]["iterations"]), expected);
+    assert_eq!(runs(&transcript["turns"][0]["steps"]), expected);
     drop(g);
     drop(store);
     worker.join().unwrap();

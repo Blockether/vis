@@ -4,7 +4,7 @@ use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{Channel, Host, Keybinding, Reload, ReloadTarget, client},
     ports::Readiness,
-    services::{ApiFuture, Services, ShellHost, WorkCall},
+    services::{ApiFuture, Services},
     store::{Session, SessionFacts, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -53,6 +53,7 @@ impl Store for Sessions {
                 is_claimed: false,
                 was_failed: false,
                 was_interrupted: false,
+                team: vis_contract::agents::TeamCounts::default(),
             }))
         })
     }
@@ -109,10 +110,6 @@ impl Host for Extensions {
 }
 
 fn setup() -> Gateway {
-    setup_with_shell(Services::default().shell)
-}
-
-fn setup_with_shell(shell: Rc<dyn ShellHost>) -> Gateway {
     Gateway::with_services(
         Config {
             token: "test-token".into(),
@@ -127,7 +124,6 @@ fn setup_with_shell(shell: Rc<dyn ShellHost>) -> Gateway {
         Services {
             store: Rc::new(Sessions),
             extensions: Rc::new(Extensions),
-            shell,
             ..Services::default()
         },
     )
@@ -138,7 +134,7 @@ fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value, status:
     if !body.is_null() {
         r = r.with_body(serde_json::to_vec(&body).unwrap());
     }
-    r.headers.insert("x-vis-protocol", "25");
+    r.headers.insert("x-vis-protocol", "26");
     r.headers.insert("authorization", "Bearer test-token");
     if !lease.is_empty() {
         r.headers.insert("x-vis-client-id", lease);
@@ -443,39 +439,6 @@ fn a_time_unit_in_a_parameter_name_loads_with_a_warning() {
         200,
     );
     assert_eq!(g.services().client_extensions.declarations(SID).len(), 1);
-}
-
-#[test]
-fn bash_route_is_not_registered() {
-    let g = setup();
-    let a = lease(&g, "shell-owner");
-    let path = format!("/v1/sessions/{SID}/bash/t1/log");
-    call(&g, "GET", &path, &a, Value::Null, 404);
-}
-
-#[test]
-fn task_kind_is_not_rewritten() {
-    struct LegacyTasks;
-    impl ShellHost for LegacyTasks {
-        fn work(&self, _: String, call: WorkCall) -> ApiFuture<'_, Value> {
-            let task = json!({"id":"t1", "kind":"bash"});
-            Box::pin(async move {
-                Ok(match call {
-                    WorkCall::Tasks => json!({"tasks":[task]}),
-                    WorkCall::Task { .. } => json!({"task":task}),
-                    _ => unreachable!(),
-                })
-            })
-        }
-    }
-
-    let g = setup_with_shell(Rc::new(LegacyTasks));
-    let lease = lease(&g, "shell-owner");
-    let path = format!("/v1/sessions/{SID}/tasks");
-    let list = call(&g, "GET", &path, &lease, Value::Null, 200);
-    assert_eq!(list["tasks"][0]["kind"], "bash");
-    let read = call(&g, "GET", &format!("{path}/t1"), &lease, Value::Null, 200);
-    assert_eq!(read["task"]["kind"], "bash");
 }
 
 #[test]

@@ -43,9 +43,7 @@ impl JournalRecord {
             None | Some(Value::Bool(false) | Value::Null)
         );
         // A crash-recovery terminal has no sequence or time until delivery.
-        if wire.get("type").and_then(Value::as_str) == Some("turn.failed")
-            && wire.get("status").and_then(Value::as_str) == Some("interrupted")
-        {
+        if wire.get("type").and_then(Value::as_str) == Some("turn.interrupted") {
             wire.entry("seq").or_insert(json!(0));
             wire.entry("ts").or_insert(json!(0));
         }

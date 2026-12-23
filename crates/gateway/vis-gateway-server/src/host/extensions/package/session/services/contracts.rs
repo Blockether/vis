@@ -319,22 +319,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn old_shell_schema_names_are_unknown() {
-        for definition in [
-            "sdk_bash_request",
-            "sdk_bash",
-            "sdk_bash_list",
-            "sdk_bash_io",
-            "sdk_bash_input",
-            "bash_log_page",
-        ] {
-            assert_eq!(
-                problems("gateway", definition, &json!({})),
-                Err("Unknown contract schema.".into()),
-                "{definition}"
-            );
-        }
-    }
 }

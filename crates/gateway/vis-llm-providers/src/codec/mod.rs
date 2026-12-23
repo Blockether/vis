@@ -1,4 +1,5 @@
 //! Pure request builders and stream reducers.
+mod arguments;
 mod cache_key;
 mod fields;
 pub use fields::FieldCache;
@@ -651,7 +652,7 @@ fn openai_usage(v: &Value) -> Usage {
 
 fn reason(s: &str) -> FinishReason {
     match s {
-        "stop" | "completed" | "end_turn" | "stop_sequence" => FinishReason::Stop,
+        "stop" | "completed" | "end" | "end_turn" | "stop_sequence" => FinishReason::Stop,
         "tool_calls" | "tool_use" | "function_call" => FinishReason::ToolCalls,
         "max_tokens" | "max_output_tokens" | "length" => FinishReason::MaxTokens,
         "refusal" => FinishReason::Refusal,
@@ -674,6 +675,9 @@ struct ToolBuffer {
     started: bool,
     ended: bool,
     overflow: bool,
+    /// The arguments ended and are not a JSON object. The finish reason says if the output
+    /// limit cut them.
+    broken: bool,
 }
 
 #[derive(Debug, Default)]
@@ -906,10 +910,10 @@ impl Output {
         if !b.started || b.overflow {
             return;
         }
-        let args = authoritative
-            .filter(|text| !text.is_empty())
-            .unwrap_or(&b.arguments);
-        if let Ok(input @ Value::Object(_)) = serde_json::from_str(args) {
+        if let Some(args) = authoritative.filter(|text| !text.is_empty()) {
+            b.arguments = args.into();
+        }
+        if let Ok(input @ Value::Object(_)) = serde_json::from_str(&b.arguments) {
             let call = ToolCall {
                 id: b.id.clone(),
                 name: b.name.clone(),
@@ -919,13 +923,41 @@ impl Output {
             self.reached_output = true;
             events.push(StreamEvent::ToolCallEnd { index, call });
         } else {
-            events.push(StreamEvent::Error {
-                failure: StreamFailure {
-                    code: Some("invalid_tool_arguments".into()),
-                    message: "Tool arguments are not a JSON object.".into(),
-                    status: None,
-                    reached_output: self.reached_output,
-                },
+            b.broken = true;
+        }
+    }
+
+    /// Settle the calls whose arguments are not a JSON object. A cut call keeps what arrived:
+    /// the engine never runs a call of a cut reply. Another one is repaired, or it stays with
+    /// an error for the model.
+    fn settle_tools(&mut self, is_cut: bool, events: &mut Vec<StreamEvent>) {
+        for (index, slot) in &mut self.slots {
+            let Some(b) = slot.tool.as_mut() else {
+                continue;
+            };
+            if slot.part.is_some() || !b.started || b.overflow || !(is_cut || b.broken) {
+                continue;
+            }
+            b.ended = true;
+            let input = if is_cut {
+                arguments::cut(&b.arguments)
+            } else {
+                arguments::whole(&b.arguments).unwrap_or_else(|error| {
+                    let broken = &mut self.data.continuation.broken_calls;
+                    broken.insert(b.id.clone(), error);
+                    json!({})
+                })
+            };
+            let call = ToolCall {
+                id: b.id.clone(),
+                name: b.name.clone(),
+                input,
+            };
+            slot.part = Some(Content::ToolCall(call.clone()).into());
+            self.reached_output = true;
+            events.push(StreamEvent::ToolCallEnd {
+                index: *index,
+                call,
             });
         }
     }
@@ -943,6 +975,7 @@ impl Output {
         }
         self.finish_emitted = true;
         let reason = reason(raw);
+        self.settle_tools(reason == FinishReason::MaxTokens, events);
         self.data.finish = Some(reason.clone());
         self.data.continuation.raw_finish_reason = Some(raw.into());
         events.push(StreamEvent::Finish { reason });

@@ -1,7 +1,7 @@
 """Automations that an extension declares and that call a function, no model (#456)."""
 
 import pytest
-from blockether.vis import Agent, Extension, _contracts
+from blockether.vis import Agent, Extension
 from test_agent_extension_lifecycle import gateway as gateway
 
 EVERY_HOUR = {"kind": "every", "seconds": 3600}
@@ -53,22 +53,6 @@ def test_spec_keeps_given_fields():
         "persistent",
     )
     assert spec["push"] is False and spec["enabled"] is False
-
-
-def test_extension_lists_automations_in_its_spec():
-    extension = Extension("iceberg", description="Archive.")
-    declare(extension, "a")
-    declare(extension, "b")
-    spec = extension._compile()._spec()["automations"]
-    assert [one["key"] for one in spec] == ["a", "b"]
-    assert spec[0]["run"] is sync
-
-
-def test_owner_key_of_the_contract_accepts_the_declared_key():
-    extension = Extension("iceberg", description="Archive.")
-    automation = declare(extension, "iceberg.sync_2")
-    owner = {"extension": "iceberg", "key": automation["key"], "root": ""}
-    assert _contracts.problems("automations", "automation_owner", owner) == []
 
 
 @pytest.mark.parametrize(

@@ -652,8 +652,8 @@ impl Media {
                 self.views
                     .insert(str_field(&event, "view_id").into(), turn.into());
             }
-            "turn.input" => {
-                if !task_steered(&mut self.turns, turn, &event) {
+            "step.updated" if !event["step"]["user_input"].is_null() => {
+                if !task_steered(&mut self.turns, turn, &event["step"]) {
                     return Ok(());
                 }
             }
@@ -687,7 +687,7 @@ impl Media {
                 )
                 .await?;
             }
-            "speech.invalidated" | "turn.failed" | "turn.cancelled" => {
+            "speech.invalidated" | "turn.failed" | "turn.cancelled" | "turn.interrupted" => {
                 let Some(task) = self.turns.get_mut(turn) else {
                     return Ok(());
                 };
@@ -785,12 +785,12 @@ fn update_agent(
     fields.insert("agent".into(), json!(status));
 }
 
-fn task_steered(turns: &mut BTreeMap<String, Turn>, active: &str, event: &Value) -> bool {
-    let Some(iteration) = event["iteration"].as_u64() else {
+fn task_steered(turns: &mut BTreeMap<String, Turn>, active: &str, step: &Value) -> bool {
+    let Some(iteration) = step["position"].as_u64() else {
         return false;
     };
     let mut epoch = None;
-    for id in event["messages"]
+    for id in step["user_input"]
         .as_array()
         .into_iter()
         .flatten()
@@ -1154,10 +1154,10 @@ mod tests {
             ("spoken".into(), task(4, "queued")),
             ("other".into(), task(5, "queued")),
         ]);
-        let event = json!({"iteration": 3, "messages": [
+        let event = json!({"position": 3, "user_input": [
             {"queued_turn_id":"spoken"}, {"queued_turn_id":"spoken"}, {"queued_turn_id":"external"}
         ]});
-        let external = json!({"iteration": 2, "messages": [{"queued_turn_id":"other"}]});
+        let external = json!({"position": 2, "user_input": [{"queued_turn_id":"other"}]});
         assert!(task_steered(&mut turns, "external", &external));
         assert!(!turns.contains_key("external"));
         assert_eq!(turns["other"].status, "terminal");

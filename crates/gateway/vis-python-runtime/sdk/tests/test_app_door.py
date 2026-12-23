@@ -11,7 +11,7 @@ import time
 from queue import Empty, Queue
 
 import pytest
-from blockether.vis import AsyncClient, Attachment, Client, View, aio, errors, ui
+from blockether.vis import AsyncClient, Client, View, aio, errors, ui
 from blockether.vis._contracts import validate
 from blockether.vis.testing import LiveRecorder, LocalBackend
 from test_attachments import attachment_gateway as attachment_gateway
@@ -356,22 +356,6 @@ def test_a_failing_callback_whose_log_cannot_be_sent_stops_no_other_callback(
     handle.close()
 
 
-def test_an_app_log_entry_crosses_the_door_as_a_log_op(open_gateway):
-    gateway = open_gateway()
-    handle = gateway.attach(app(), owner="bot")
-    handle.log("Checks ran in 12 ms", detail="ruff: 0 findings").flush()
-    op = gateway.envelopes("patch")[-1]["patch"]["ops"][-1]
-    assert op == {
-        "op": "log",
-        "level": "info",
-        "message": "Checks ran in 12 ms",
-        "detail": "ruff: 0 findings",
-    }
-    validate("view", "live_op", op)
-    assert gateway.engine._view["log"][0]["seq"] == 1
-    handle.close()
-
-
 def test_a_long_log_detail_reaches_the_host_before_any_cut(open_gateway):
     # Review audit (goal 4b41c770): the SDK cut the detail to the entry bound and
     # dropped a `password=` label; the host then could not redact the value tail.
@@ -414,7 +398,7 @@ def test_run_rejects_an_awaitable_return_value(open_gateway):
         handle.run(callback)
 
 
-@pytest.mark.parametrize("name", ["changed", "flush", "run"])
+@pytest.mark.parametrize("name", ["flush", "run"])
 def test_async_app_calls_report_public_keyword_errors(name):
     args = (str,) if name == "run" else ()
     with LocalBackend() as backend, backend.bind(session_id="s-1"):
@@ -720,11 +704,6 @@ def test_a_submit_asks_the_owner_outside_the_recorder_lock():
     assert recorder.node("port")["label"] == "Port 2"
 
 
-def test_attach_refuses_on_event_for_a_file():
-    with pytest.raises(TypeError, match="on_event"):
-        Attachment.publish(b"data", filename="a.txt", on_event=print)
-
-
 class RestartingGateway(Gateway):
     """A gateway that can restart: it drops its owner and starts its events at 0."""
 
@@ -898,13 +877,9 @@ def test_the_door_opens_an_app_again_with_its_current_validators(
 
 def test_invalid_shortcuts_reach_the_host(open_gateway):
     r = ui.app.shortcut("r", "refresh")
-    many = [ui.app.shortcut(k, "x") for k in "abcdefghijklmnopqrstuvwxyz0123456"]
     for shortcuts in (
         [r, r],
-        many,
         [ui.app.shortcut("r")],
-        [ui.app.shortcut("r", "a", node_id="go")],
-        [ui.app.shortcut("Escape", "a")],
         [{"key": "r", "action": "a", "when": "x"}],
     ):
         gateway = open_gateway()

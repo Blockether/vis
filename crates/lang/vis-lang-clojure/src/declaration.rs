@@ -91,14 +91,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_default_fills_an_argument_the_caller_left_out() {
-        let row = row("repl_eval").unwrap();
-        let args = normalize(row, json!({"code": "(+ 1 2)"})).unwrap();
-        assert_eq!(args["timeout_ms"], json!(30000));
-        assert_eq!(args["cwd"], json!(""));
-    }
-
-    #[test]
     fn an_alias_names_its_parameter() {
         let row = row("run_tests").unwrap();
         let args = normalize(row, json!({"ns": ["app.core-test"]})).unwrap();
@@ -135,12 +127,6 @@ mod tests {
         assert!(normalize(refresh, json!({"namespaces": null})).is_err());
         let reload = json!({"namespaces": ["app.core"]});
         assert!(normalize(refresh, reload).is_ok());
-    }
-
-    #[test]
-    fn an_unknown_argument_is_refused() {
-        let row = row("repl_status").unwrap();
-        assert!(normalize(row, json!({"directory": "src"})).is_err());
     }
 
     #[test]

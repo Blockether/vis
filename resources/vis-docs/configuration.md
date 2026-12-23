@@ -278,9 +278,8 @@ video, speech, and embedding models when listing or saving.
 
 ### Set verified limits for a model
 
-Vis stops the turn with **Model limits unavailable** before sending a request if neither
-the catalog nor the live model list has valid input and context limits. Set your provider's
-published limits for your account in `vis.yml`.
+Vis takes the limits from its catalog and the live model list. If a model has none there, set
+your provider's published limits for your account in `vis.yml`.
 
 ```yaml
 providers:
@@ -293,9 +292,20 @@ providers:
 ```
 
 These values override discovery for one model. `output_limit` must be below `context`.
-`input_limit` may equal it. If live limits are missing or invalid, the gateway logs
-`model-metadata-unavailable` with limit fields or similar IDs if there is no match.
-The warning has no credentials. [Gateway logs](logging.md).
+`input_limit` may equal it.
+
+| Limit | What Vis does |
+| --- | --- |
+| `output_limit` is known | Each request asks for all of it. Vis asks for less only when the input leaves less room in `context`. |
+| `output_limit` is unknown | The request has no output limit. The Anthropic Messages format needs one, so Vis sends 32000. |
+| `context` is known | Vis compacts the history before the window is full. It keeps up to 16384 tokens free for the reply, and at most a quarter of the window. |
+| `context` and `input_limit` are unknown | Vis assumes 128000 tokens for compaction. It never refuses a request because of this guess. |
+
+A limit that you set in `extra_body` wins.
+
+If a reply hits the output limit, Vis runs none of its tool calls and does not show its text as
+the answer. The model gets the reason and tries again. The turn fails after two cut answers or
+three cut replies in a row.
 
 ### Reduce latency with Anthropic threads
 
@@ -523,19 +533,24 @@ router:
     is_respect_retry_after: true
     is_fallback_provider: true    # may a rate-limited turn move to another provider
   network:
-    timeout_ms: 300000
-    idle_timeout_ms: 45000
+    ttft_timeout_ms: 200000       # wait for the response headers
+    first_byte_timeout_ms: 120000 # wait for the first bytes
+    idle_timeout_ms: 300000       # wait between bytes
+    semantic_timeout_ms: 240000   # wait between parts of the reply
   budget:
     max_tokens: 1000000
     max_cost: 5.0
 ```
 
-For rate limits, `router.rate_limit.same_provider_delays_ms` lists the base delays between
-attempts with the same provider. Vis shortens a delay to fit the time left in `fallback_after_ms`.
+`router.rate_limit.same_provider_delays_ms` lists the base delays between attempts with the same
+provider. Vis uses them for rate limits, server errors, and lost connections, also after a part of
+the reply arrived. Vis then drops that part. A broken or silent stream gets at most three retries.
+An empty list turns retries off. Vis shortens a delay to fit the time left in `fallback_after_ms`.
 With `is_respect_retry_after: true`, the provider's `Retry-After` takes precedence. If that
 wait exceeds the remaining budget, Vis skips the retry.
 
-Use `router.network` for request timeouts.
+Use `router.network` for request timeouts. A reply that makes progress has no total time limit.
+Set `timeout_ms` to add one for each attempt.
 Don't use `initial_delay_ms`, `max_delay_ms`, `max_retries` or `multiplier` under
 `router.network` to set the rate-limit retry schedule.
 
@@ -553,9 +568,6 @@ turn_limits:
 | `max_repeated_failures` | Accepts `0` or at least `2`. Same tool, arguments, and error count together. Vis ignores key order and surrounding string whitespace. Any successful tool call resets every count. Repeats tell the model to change approach or stop. At the limit, terminal and Companion show the turn error. |
 | `0` | Disables that limit. |
 | `router.budget` | Counts all turns in the gateway process. |
-
-Vis accepts `turn_limits.max_tokens` in older configurations but ignores it. Don't replace it
-with `router.budget.max_tokens` unless you want one budget for all turns in the gateway process.
 
 ## Jail, filesystem and network
 

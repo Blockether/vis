@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { writeParked } from '../lib/parked';
 import { noteReaderGesture } from '../lib/reader-gesture';
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
 
 const SHELL = 800;
 const TURN_PX = 10_000;
@@ -13,19 +13,12 @@ const TURNS = 30;
 function transcript(count: number) {
   return Array.from({ length: count }, (_unused, index) => {
     const position = index + 1;
-    return {
+    return turnRow({
       turn_id: `t${position}`,
       request: `question ${position}`,
       status: 'completed',
-      iterations: [
-        {
-          position,
-          id: `i${position}`,
-          assistant_prose: `answer ${position}`,
-          forms: [],
-        },
-      ],
-    };
+      steps: [turnStep(`t${position}`, 1, { status: 'done', assistant_prose: `answer ${position}` })],
+    });
   });
 }
 

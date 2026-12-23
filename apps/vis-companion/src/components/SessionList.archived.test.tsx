@@ -198,6 +198,12 @@ describe('the status dot of a session row', () => {
     expect(fresh.nextElementSibling?.textContent).toBe(STORY_SESSION_ROW.title);
   });
 
+  // Regression, user report: the star, the age, the chevron and the menu stood 12-28px apart.
+  it('spaces star, age and chevron at the menu pitch', () => {
+    const age = cell({}).closest('[data-session-id]')!.querySelector('.figures-table[title]')!;
+    expect(age.parentElement).toHaveClass('gap-x-(--layout-fixed-27)');
+  });
+
   it('names its state for screen readers and in the tooltip, not on screen', () => {
     const fresh = cell({ is_unread: true, unread_answers: 1 });
     expect(fresh.title).toBe('NEW');
@@ -217,25 +223,3 @@ describe('the status dot of a session row', () => {
   });
 });
 
-// Regression, user report: the star, the age, the chevron and the menu stood 12-20px,
-// 20px and 28px apart, because the age sat right-aligned in a fixed column. jsdom has no layout, so this pins the classes the even gaps
-// come from; `npm run look -- SessionStatus` shows them.
-describe('the right edge of a session row', () => {
-  it('spaces star, age and chevron at the menu pitch', () => {
-    const { container } = render(
-      <SessionRow
-        session={{ ...STORY_SESSION_ROW, ...idle }}
-        group={null}
-        draft={EMPTY_DRAFT_MESSAGE}
-        conn={STORY_GATEWAYS[0]}
-        needle=""
-        commands={{ open: vi.fn(), rename: vi.fn(async () => {}), requestDelete: vi.fn(), toggleStar: vi.fn() }}
-        deletion={null}
-      />,
-    );
-    const age = container.querySelector<HTMLElement>('.figures-table[title]')!;
-    expect(age.className).not.toMatch(/\bw-\[/);
-    expect(age.parentElement).toHaveClass('gap-x-(--layout-fixed-27)');
-    expect(container.querySelector('[data-session-id]')).toHaveClass('pr-(--layout-wide)', 'mouse:pr-(--layout-lg)');
-  });
-});

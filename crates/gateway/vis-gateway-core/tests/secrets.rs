@@ -53,6 +53,7 @@ impl Store for Host {
                 is_claimed: false,
                 was_failed: false,
                 was_interrupted: false,
+                team: vis_contract::agents::TeamCounts::default(),
             }))
         })
     }
@@ -109,7 +110,7 @@ fn request(method: &str, path: &str, body: Option<Value>) -> Request {
     if let Some(body) = body {
         request = request.with_body(body.to_string().into_bytes());
     }
-    request.headers.insert("x-vis-protocol", "25");
+    request.headers.insert("x-vis-protocol", "26");
     request
 }
 

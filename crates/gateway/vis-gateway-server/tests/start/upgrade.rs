@@ -113,7 +113,7 @@ fn legacy_access(
     let token = saved.trim();
     assert!(!token.is_empty());
     let request = |header: &str| {
-        super::exchange(port, format!("GET /v1/sessions/{sid} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 25\r\n{header}\r\n").as_bytes())
+        super::exchange(port, format!("GET /v1/sessions/{sid} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 26\r\n{header}\r\n").as_bytes())
     };
     assert!(request("").starts_with("HTTP/1.1 401 "));
     assert!(request(&format!("Authorization: Bearer {token}\r\n")).starts_with("HTTP/1.1 200 "));

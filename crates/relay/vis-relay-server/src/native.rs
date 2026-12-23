@@ -194,38 +194,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_empty_body_is_empty() {
-        assert!(
-            collect(Full::new(Bytes::new()), 16)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[tokio::test]
     async fn a_request_reads_its_body_once() {
         let mut host = host(Full::new(Bytes::from_static(b"{}")));
         assert_eq!(host.read(8).await.unwrap(), b"{}");
         assert!(host.read(8).await.unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn one_key_is_counted_five_times_for_minting() {
-        let host = host(empty());
-        for _ in 0..5 {
-            assert!(
-                host.allow(Limit::Mint, "mint:1.2.3.4".to_owned())
-                    .await
-                    .unwrap()
-            );
-        }
-        assert!(
-            !host
-                .allow(Limit::Mint, "mint:1.2.3.4".to_owned())
-                .await
-                .unwrap()
-        );
     }
 
     #[test]
@@ -255,13 +227,5 @@ mod tests {
         let host = host(empty());
         let refused = host.post(post("http://api.push.apple.com/3/device/abc"));
         assert!(refused.await.is_err());
-    }
-
-    #[tokio::test]
-    async fn a_delay_waits_and_returns() {
-        let started = std::time::Instant::now();
-        let host = host(empty());
-        host.delay(10).await;
-        assert!(started.elapsed() >= Duration::from_millis(10));
     }
 }

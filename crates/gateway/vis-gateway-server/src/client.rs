@@ -20,6 +20,9 @@ use vis_codec::id::is_uuid;
 
 mod media;
 
+/// The wire protocol of this client. It is the protocol of the gateway in this binary.
+pub(crate) const PROTOCOL: i64 = 26;
+
 fn http_error(status: hyper::StatusCode, value: &Value) -> io::Error {
     let error = value.get("error").unwrap_or(value);
     let message = error["message"]
@@ -255,9 +258,9 @@ impl Endpoint {
             (&method, path),
             (&Method::GET, "/v1/admin/status") | (&Method::POST, "/v1/admin/stop")
         ) {
-            self.lifecycle_min.unwrap_or(25)
+            self.lifecycle_min.unwrap_or(PROTOCOL)
         } else {
-            25
+            PROTOCOL
         };
         let mut builder = Request::builder()
             .method(method)
@@ -266,7 +269,7 @@ impl Endpoint {
             .header("connection", "close")
             .header("accept", accept)
             .header("accept-encoding", "identity")
-            .header("x-vis-protocol", "25")
+            .header("x-vis-protocol", PROTOCOL)
             .header("x-vis-min-gateway-protocol", min)
             .header("x-vis-client", "vis")
             .header("x-vis-client-version", release_version());
@@ -359,7 +362,7 @@ impl<'a> Target<'a> {
         }
         endpoint.lifecycle_min = health["protocol"]["protocol"]
             .as_i64()
-            .filter(|n| (1..24).contains(n));
+            .filter(|n| (1..PROTOCOL).contains(n));
         Ok(Some((endpoint, health)))
     }
 
@@ -736,8 +739,8 @@ fn with_child(
     temp: Option<&Path>,
 ) -> io::Result<Output> {
     let protocol = &health["protocol"];
-    if protocol["protocol"].as_i64().is_none_or(|n| n < 25)
-        || protocol["min_client"].as_i64().is_none_or(|n| n > 25)
+    if protocol["protocol"].as_i64().is_none_or(|n| n < PROTOCOL)
+        || protocol["min_client"].as_i64().is_none_or(|n| n > PROTOCOL)
     {
         return Err(io::Error::other(
             "The gateway protocol is incompatible with this engine.",
@@ -992,6 +995,16 @@ impl RawArgs for [String] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_client_speaks_the_protocol_of_the_contract() {
+        let schema: Value =
+            serde_json::from_str(include_str!("../../../../contract/schema/gateway.json")).unwrap();
+        let handshake = &schema["$defs"]["handshake"]["properties"];
+        assert_eq!(handshake["protocol"]["const"], PROTOCOL);
+        // The client sends the same number as its oldest gateway.
+        assert_eq!(handshake["min_gateway"]["const"], PROTOCOL);
+    }
 
     #[test]
     fn release_order_matches_numeric_dotted_segments() {

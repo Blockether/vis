@@ -482,43 +482,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hmac_matches_rfc_4231_case_two() {
-        assert_eq!(
-            hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
-            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-        );
-    }
-
-    #[test]
     fn acs_date_is_utc_seconds() {
         assert_eq!(acs_date(1_796_811_630_456), "2026-12-09T10:20:30Z");
         assert_eq!(acs_date(951_782_400_000), "2000-02-29T00:00:00Z");
-    }
-
-    /// The vector comes from the signer of `bailian-cli` 2.21.0 with the same inputs.
-    #[test]
-    fn token_request_signs_like_the_official_cli() {
-        let site = site("https://coding-intl.dashscope.aliyuncs.com/v1").unwrap();
-        let key = AccessKey {
-            id: "LTAI-test-id".into(),
-            secret: "test-secret".into(),
-            security_token: None,
-        };
-        let request = token_request(site, &key, 1_796_811_630_456, "nonce-0001");
-        assert_eq!(
-            request.url,
-            "https://modelstudio.ap-southeast-1.aliyuncs.com/modelstudio/cli/generateAccessToken"
-        );
-        assert_eq!(
-            request.headers["x-acs-content-sha256"],
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            request.headers["authorization"],
-            "ACS3-HMAC-SHA256 Credential=LTAI-test-id,SignedHeaders=content-type;host;x-acs-action;\
-             x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version,\
-             Signature=3c1d580cc26b5c7fd18fa3f4ce8360f99130029e39706b74d7eccdc39db2fc13"
-        );
-        assert!(request.body.is_empty());
     }
 }

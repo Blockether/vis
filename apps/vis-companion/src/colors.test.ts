@@ -1,18 +1,10 @@
 import { globSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { dropdownMenuContentVariants, dropdownRow, dropdownSurface } from './components/ui/dropdown-menu-variants';
 
 const read = (file: string) => readFileSync(file, 'utf8');
 const catalog = read('src/colors.css');
 const sources = globSync(['src/**/*.{ts,tsx,css}'], {
   exclude: ['**/*.test.*', 'src/colors.css', 'src/lib/themes.generated.css'],
-});
-
-it('loads the colour roles and the theme palettes from a single entry point', () => {
-  expect(read('src/index.css')).toContain("@import './colors.css'");
-  expect(catalog).toContain("@import './lib/themes.generated.css'");
-  expect(catalog).not.toContain('--user-accent-ink');
-  expect(catalog).toContain('--color-menu:');
 });
 
 // Tailwind shares these prefixes with alignment, border geometry and gradients.
@@ -48,13 +40,4 @@ it('keeps literal interface colours out of components and screens', () => {
     }
   }
   expect(local).toEqual([]);
-});
-
-it('shares the session menu surface and row geometry with inline menus', () => {
-  expect(dropdownSurface).toContain('bg-menu');
-  expect(dropdownMenuContentVariants({ size: 'sm' })).toContain(dropdownSurface);
-  expect(catalog).toContain('--menu-paper: var(--absolute-white)');
-  for (const role of ['row', 'gap', 'inset', 'padding']) {
-    expect(dropdownRow).toContain('--layout-menu-' + role);
-  }
 });

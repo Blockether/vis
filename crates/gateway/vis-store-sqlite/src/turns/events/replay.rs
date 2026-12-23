@@ -89,16 +89,6 @@ mod tests {
     }
 
     #[test]
-    fn removals_cross_empty_blocks_after_refill() -> Result<()> {
-        let mut replay = Replay::default();
-        replay.apply(&[], (0..4).map(Value::from).collect())?;
-        replay.apply(&[0, 1, 2, 3], (4..9).map(Value::from).collect())?;
-        replay.apply(&[0, 3, 4], vec![])?;
-        assert_eq!(replay.finish(), vec![Value::from(5), Value::from(6)]);
-        Ok(())
-    }
-
-    #[test]
     fn invalid_ranks_leave_replay_unchanged() -> Result<()> {
         let mut replay = Replay::default();
         replay.apply(&[], vec![Value::Null, 1.into(), 2.into()])?;

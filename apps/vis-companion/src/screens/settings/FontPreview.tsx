@@ -1,6 +1,7 @@
 import { StoredTurnRow } from '@/components/TranscriptRows';
 import { transcriptColumnClass } from '@/components/transcript-column';
 import { TRANSCRIPT_SCROLLER_CLASS } from '@/components/transcript-layout';
+import { storyTrace } from '@/dev/story-steps';
 import type { TranscriptTurn } from '@/lib/types';
 
 const turn: TranscriptTurn = {
@@ -8,11 +9,11 @@ const turn: TranscriptTurn = {
   position: 1,
   status: 'completed',
   request: 'Why does the file list skip żółw.ts? Add a regression test.',
-  iterations: [{
+  ...storyTrace([{
     id: 'check-file-list',
     thinking: 'Check the filter against a file name with Polish letters.',
-    forms: [{
-      source: "await js.run_tests(cwd='.')",
+    blocks: [{
+      code: "await js.run_tests(cwd='.')",
       stdout: '12 tests passed',
       activity: {
         state: 'succeeded',
@@ -34,7 +35,7 @@ const turn: TranscriptTurn = {
         }],
       },
     }],
-  }],
+  }]),
   content: [
     { id: 'filter', type: 'prose', markdown: 'The filter only matched ASCII letters. I changed it to keep **Unicode file names** and added a test for `żółw.ts`.' },
     { id: 'test', type: 'code', language: 'typescript', text: [

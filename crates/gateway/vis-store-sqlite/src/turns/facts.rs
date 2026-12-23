@@ -184,45 +184,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_pending_show_keeps_the_completed_iteration_until_success() {
-        let store = SqliteStore::memory().unwrap();
-        let sid = store
-            .session_create(&NewSession {
-                root: "/work".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let turn = store
-            .turn_create(&NewTurn {
-                session_id: sid.clone(),
-                ..Default::default()
-            })
-            .unwrap();
-        let state = store.turn_states(&turn).unwrap()[0].state_id.clone();
-        let append = || {
-            store
-                .iteration_append(&NewIteration {
-                    turn_id: turn.clone(),
-                    ..Default::default()
-                })
-                .unwrap()
-        };
-        assert!(store.save_reinspection(&turn, &state, "photo", 1).unwrap());
-        append();
-        for _ in 0..2 {
-            assert!(store.save_reinspection(&turn, &state, "photo", 2).unwrap());
-        }
-        assert!(store.save_reinspection(&turn, &state, "future", 3).unwrap());
-        let shown = store.session_reinspections(&sid).unwrap();
-        assert_eq!(shown.len(), 1);
-        assert_eq!(shown["photo"]["iteration"], 1);
-        append();
-        let shown = store.session_reinspections(&sid).unwrap();
-        assert_eq!(shown["photo"]["iteration"], 2);
-        assert_eq!(shown["future"]["iteration"], 3);
-    }
-
-    #[test]
     fn only_the_row_owner_can_claim_an_iteration() {
         let store = SqliteStore::memory().unwrap();
         let sid = store

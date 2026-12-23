@@ -419,11 +419,10 @@ export function collectArtifacts(turns: TranscriptTurn[], earlier = 0): SessionA
   const list: SessionArtifact[] = [];
   turns.forEach((turn, position) => {
     const ordinal = earlier + position + 1;
-    for (const iteration of turn.iterations ?? []) {
-      const iterationId = iteration.id ?? '';
-      for (const attachment of iteration.attachments ?? []) {
+    for (const step of turn.steps) {
+      for (const attachment of step.attachments ?? []) {
         if (!attachmentIsArtifact(attachment)) continue;
-        list.push(toArtifact(attachment, { turn: ordinal, iterationId }));
+        list.push(toArtifact(attachment, { turn: ordinal, iterationId: step.id }));
       }
     }
   });

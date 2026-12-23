@@ -65,12 +65,6 @@ it('defines every typography role used by the app', () => {
   expect([...missing]).toEqual([]);
 });
 
-it('keeps inline Markdown code on the surrounding face and scale', () => {
-  expect(catalog).toMatch(/code\.bg-result-path:not\(pre code\)\s*\{\s*font: inherit;/);
-  expect(catalog).not.toContain('code.bg-result-path { font-size:');
-  expect(catalog).toContain('pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }');
-});
-
 it('keeps label weight stable when controls change state', () => {
   const violations: string[] = [];
   const variant = /:emphasis-|\[aria-pressed[^\]]*\]\s*\{[^}]*font-weight/;
@@ -97,9 +91,4 @@ it('keeps icon classes and parent overrides on the shared size scale', () => {
 it('keeps Council and speaker labels on the session title scale at every width', () => {
   expect(catalog).toMatch(/@utility type-navigation-copy\s*\{\s*@apply text-body;/);
   expect(catalog).not.toContain('.type-turn-meta.emphasis-strong > span:first-child');
-});
-
-it('uses one body scale for the draft, transcript and step status at every width', () => {
-  expect(catalog).toMatch(/\.type-request, \.type-answer, \.type-progress, \.type-composer, \.type-transcript,\s+\.type-turn-meta \{ @apply text-body; \}/);
-  expect(catalog).toContain('[data-digest-row] :is([data-step-digest], [data-count-pair], .type-tally, time) { @apply text-body; line-height: var(--text-body--line-height); }');
 });

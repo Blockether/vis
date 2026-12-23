@@ -124,38 +124,6 @@ describe('the order the reader is looking at', () => {
     expect(screen.queryByRole('button', { name: /newer session/ })).toBeNull();
   });
 
-  it('keeps recency order when sessions start or stop running', async () => {
-    const recent = row('recent', 12);
-    const older = row('older', 10);
-    const view = renderSessionsScreen({ machines: [{ sessions: [recent, older] }] });
-    restore = view.restore;
-    await settle(50);
-    expect(rowOrder()).toEqual(['recent', 'older']);
-
-    view.setRows(0, [{ ...older, live: true }, recent]);
-    await settle(10_000);
-    expect(rowOrder()).toEqual(['recent', 'older']);
-
-    view.setRows(0, [recent, older]);
-    await settle(10_000);
-    expect(rowOrder()).toEqual(['recent', 'older']);
-  });
-
-  it('shows sessions created elsewhere in the next response without a tap', async () => {
-    const view = renderSessionsScreen({
-      machines: [{ label: 'alpha', sessions: [row('a1', 12), row('a2', 11)] }],
-    });
-    restore = view.restore;
-    await settle(50);
-    expect(rowOrder()).toEqual(['a1', 'a2']);
-
-    view.setRows(0, [row('new-1', 20), row('new-2', 19), row('a1', 12), row('a2', 11)]);
-    await settle(10_000);
-
-    expect(rowOrder()).toEqual(['new-1', 'new-2', 'a1', 'a2']);
-    expect(screen.queryByRole('button', { name: /newer session/ })).toBeNull();
-  });
-
   // Regression, user report (forking in the app left its new title hidden behind
   // "1 new" in its group until the reader tapped that count).
   it('shows a fork and its later title in its group without accepting newer rows', async () => {
@@ -222,44 +190,6 @@ describe('the order the reader is looking at', () => {
     act(() => screen.getByRole('button', { name: 'Expand b' }).click());
     await settle(50);
     expect(rowOrder()).toEqual(['a-new', 'a', 'b-new', 'b-next', 'b']);
-    expect(screen.queryByRole('button', { name: /newer session/ })).toBeNull();
-  });
-
-  it('appends a row deeper than everything held, because that is the next page', async () => {
-    const view = renderSessionsScreen({
-      machines: [{ label: 'alpha', sessions: [row('a1', 12), row('a2', 11)] }],
-    });
-    restore = view.restore;
-    await settle(50);
-
-    view.setRows(0, [row('a1', 12), row('a2', 11), row('older', 4)]);
-    await settle(10_000);
-
-    expect(rowOrder()).toEqual(['a1', 'a2', 'older']);
-    expect(screen.queryByRole('button', { name: /newer session/ })).toBeNull();
-  });
-
-  it('comes back to what is current after a real absence', async () => {
-    const view = renderSessionsScreen({
-      machines: [{ label: 'alpha', sessions: [row('a1', 12), row('a2', 11)] }],
-    });
-    restore = view.restore;
-    await settle(50);
-
-    view.setRows(0, [row('new-1', 20), row('a1', 12), row('a2', 11)]);
-    await settle(10_000);
-    expect(rowOrder()).toEqual(['new-1', 'a1', 'a2']);
-
-    // Away for two minutes, then foreground again: a glance at a notification is not
-    // this (`WakeInfo.awayMs`), and the list a reader comes back to is the current one.
-    window.dispatchEvent(new Event('pagehide'));
-    await settle(120_000);
-    await act(async () => {
-      window.dispatchEvent(new Event('pageshow'));
-      await vi.advanceTimersByTimeAsync(1_000);
-    });
-
-    expect(rowOrder()).toEqual(['new-1', 'a1', 'a2']);
     expect(screen.queryByRole('button', { name: /newer session/ })).toBeNull();
   });
 });

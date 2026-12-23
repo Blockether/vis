@@ -204,7 +204,8 @@ fn status(value: &Value) -> &'static str {
     match value["status"].as_str() {
         Some("done" | "completed") => "done",
         Some("error" | "failed") => "error",
-        Some("interrupted" | "cancelled") => "interrupted",
+        Some("cancelled") => "cancelled",
+        Some("interrupted") => "interrupted",
         _ => "running",
     }
 }
@@ -255,12 +256,13 @@ fn usage(turn: &Value) -> Value {
         "cost": turn["total_cost"].as_f64().unwrap_or_default()})
 }
 
-fn model(iteration: &Value) -> Option<String> {
-    let actual = &iteration["llm_actual"];
+/// The model that answered a step, from its saved call when there is one.
+fn model(step: &Value, call: &Value) -> Option<String> {
+    let actual = &call["llm_actual"];
     match (actual["provider"].as_str(), actual["model"].as_str()) {
         (Some(provider), Some(model)) => Some(format!("{provider}/{model}")),
         (None, Some(model)) => Some(model.to_owned()),
-        _ => iteration["model"].as_str().map(str::to_owned),
+        _ => step["llm_model"].as_str().map(str::to_owned),
     }
 }
 
@@ -294,17 +296,21 @@ fn shell_row(log: &HistoryLog) -> Value {
         "output": handle(&address, &log.preview, Some(log.chars))})
 }
 
-fn iteration_row(turn: i64, it: &Value, logs: &[HistoryLog]) -> Value {
+fn iteration_row(turn: i64, it: &Value, calls: &[Value], logs: &[HistoryLog]) -> Value {
     let step = it["position"].as_i64().unwrap_or_default();
-    let iteration_id = it["id"].as_str().unwrap_or_default();
+    let call = calls
+        .iter()
+        .rfind(|call| call["position"].as_i64() == Some(step))
+        .unwrap_or(&Value::Null);
+    let iteration_id = call["iteration_id"].as_str();
     let mine: Vec<&HistoryLog> = logs
         .iter()
         .filter(|log| match log.kind.as_str() {
-            "routing" => log.iteration_id.as_deref() == Some(iteration_id),
+            "routing" => iteration_id.is_some() && log.iteration_id.as_deref() == iteration_id,
             _ => log.step == Some(step),
         })
         .collect();
-    let blocks: Vec<Value> = it["forms"]
+    let blocks: Vec<Value> = it["blocks"]
         .as_array()
         .into_iter()
         .flatten()
@@ -347,7 +353,7 @@ fn iteration_row(turn: i64, it: &Value, logs: &[HistoryLog]) -> Value {
                 "shells": shells})
         })
         .collect();
-    json!({"position": step, "status": status(it), "model": model(it),
+    json!({"position": step, "status": status(it), "model": model(it, call),
         "duration_ms": it["duration_ms"], "blocks": blocks,
         "routing": mine.iter().filter(|log| log.kind == "routing")
             .map(|log| log.facts.clone()).collect::<Vec<_>>()})
@@ -371,9 +377,9 @@ fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> Value {
         "error": error(x).map(|text| handle(&at("error"), text, None))});
     if let Some(logs) = logs {
         turn["iterations"] = row
-            .iterations
+            .steps
             .iter()
-            .map(|it| iteration_row(position, it, logs))
+            .map(|it| iteration_row(position, it, &row.calls, logs))
             .collect();
     }
     if x["request_kind"] == "council" {
@@ -504,9 +510,9 @@ async fn search(
                 };
                 hits.text(json!({"turn": turn, "part": part}), &address, &text);
             }
-            for it in &row.iterations {
+            for it in &row.steps {
                 let iteration = it["position"].as_i64().unwrap_or_default();
-                for (index, form) in it["forms"].as_array().into_iter().flatten().enumerate() {
+                for (index, form) in it["blocks"].as_array().into_iter().flatten().enumerate() {
                     let block = index as i64 + 1;
                     for (part, text) in [
                         ("code", code(form)),
@@ -585,10 +591,10 @@ pub async fn read_text(
                 .pop()
                 .ok_or_else(gone)?;
             let form = row
-                .iterations
+                .steps
                 .iter()
                 .find(|it| it["position"].as_i64() == Some(*iteration))
-                .and_then(|it| it["forms"].get(usize::try_from(block - 1).ok()?))
+                .and_then(|it| it["blocks"].get(usize::try_from(block - 1).ok()?))
                 .ok_or_else(gone)?;
             match part.as_str() {
                 "code" => code(form),

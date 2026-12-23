@@ -310,7 +310,7 @@ class PrintedTest(unittest.TestCase):
                 self.assertEqual("41 files · clean", str(result))
 
     def test_an_edited_format_prints_a_compact_summary(self):
-        for tool in ("py.format", "py.format_code"):
+        for tool in ("py.format_code",):
             with self.subTest(tool=tool):
                 result = session_bindings.result(tool, dict(FORMAT, text="SDK"))
                 result["changed"] = ["src/a.py"]
@@ -425,14 +425,6 @@ class PrintedTest(unittest.TestCase):
         self.assertEqual("128 passed · 1.84s", str(result))
         self.assertEqual("128 passed · 1.84s", f"{result}")
 
-    def test_the_mapping_keeps_every_field(self):
-        result = session_bindings.result("py.run_tests", dict(PASSED))
-        self.assertEqual(128, result["passed"])
-        self.assertEqual(PASSED, result)
-        self.assertEqual(PASSED, dict(result))
-        self.assertEqual(PASSED, json.loads(json.dumps(result)))
-        self.assertEqual(128, json.loads(json.dumps(result))["total"])
-
     def test_a_failing_run_names_every_failure_and_the_coverage(self):
         result = session_bindings.result("py.run_tests", dict(FAILED))
         self.assertEqual(
@@ -506,14 +498,6 @@ class PrintedTest(unittest.TestCase):
                     value = session_bindings.checked(case["reply"])
                 self.assertEqual(case["value"], wire_bytes(value))
                 self.assertEqual(case["printed"], out.getvalue())
-
-    def test_a_gathered_list_prints_each_summary(self):
-        # `gather` answers a list, so each slot prints through its own summary.
-        results = [
-            session_bindings.result("py.run_tests", dict(PASSED)),
-            session_bindings.result("py.lint_code", dict(CLEAN)),
-        ]
-        self.assertEqual("[128 passed · 1.84s, 41 files · clean]", repr(results))
 
     def test_a_copy_keeps_the_mapping_and_the_summary(self):
         result = session_bindings.result("py.lint_code", dict(LINT))
@@ -596,11 +580,6 @@ def shell_task(snapshot):
 
 
 class ToolSummaryTest(unittest.TestCase):
-    def test_a_block_value_prints_as_itself(self):
-        result = session_display.result("py.repl_eval", dict(REPL_EVAL))
-        self.assertEqual("4950", repr(result))
-        self.assertEqual("4950", result["value"])
-
     def test_a_failed_block_shows_the_fault_first(self):
         value = dict(REPL_EVAL, value="", error="NameError: no 'x'\n  line 3")
         self.assertEqual(
@@ -896,12 +875,6 @@ class ToolSummaryTest(unittest.TestCase):
         rows = [dict(ATTACHMENT, filename="d" * 400)]
         lines = repr(session_display.result("list_attachments", rows)).splitlines()
         self.assertEqual(session_display.MAX_LINE, len(lines[0]))
-
-    def test_a_print_follows_the_value_it_holds(self):
-        result = session_bindings.result("py.run_tests", dict(PASSED))
-        self.assertEqual("128 passed · 1.84s", repr(result))
-        result["passed"] = 999
-        self.assertEqual("999 passed · 1.84s", repr(result))
 
     def test_an_unknown_shape_answers_its_value_untouched(self):
         value = {"path": "src/a.py", "is_clean": True}

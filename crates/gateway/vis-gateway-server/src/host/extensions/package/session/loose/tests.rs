@@ -1,5 +1,5 @@
 use super::*;
-use vis_guest::native::{Target, discover_installed};
+use vis_guest::native::discover_installed;
 
 fn path(name: &str) -> PathBuf {
     PathBuf::from(env::var_os(name).unwrap_or_else(|| panic!("Set {name}.")))
@@ -283,161 +283,6 @@ fn native_declaration_rules_match_the_shared_contract_fixtures() {
 }
 
 #[tokio::test]
-#[ignore = "needs the pinned SDK worker, jail and relay fixture"]
-async fn pinned_worker_relays_live_events_and_nested_form_validators() {
-    tokio::task::LocalSet::new().run_until(prove_relay()).await;
-}
-
-async fn prove_relay() {
-    use crate::server::{NativeClock, NativeRandom, NativeSpawner};
-    use std::time::{Duration, Instant};
-    use vis_gateway_core::{Body, Gateway, Ports, Request, ports::Readiness, services::Services};
-
-    let home = path("VIS_UPSYNC_RUNTIME_HOME").canonical().unwrap();
-    let resources = path("VIS_GATEWAY_RESOURCES").canonical().unwrap();
-    let root = env::temp_dir()
-        .canonical()
-        .unwrap()
-        .join(NativeRandom.uuid().unwrap());
-    fs::create_dir(&root).unwrap();
-    let scratch = Scratch(root);
-    let root_dir = scratch.0.join("project");
-    source(
-        &root_dir.join(".vis/extensions"),
-        "relay_demo.py",
-        fs::read(path("VIS_UPSYNC_LOOSE_SOURCE").join("loose_view_relay.py")).unwrap(),
-    );
-    let runtime = Arc::new(pinned_package(&home));
-    let (store, opened, _) = NativeStore::start(":memory:".into(), scratch.0.clone()).unwrap();
-    opened.await.unwrap().unwrap();
-    let gateway = Rc::new(Gateway::with_services(
-        vis_gateway_core::Config {
-            token: "relay-test".into(),
-            ..Default::default()
-        },
-        Ports {
-            clock: Rc::new(NativeClock(Instant::now())),
-            random: Rc::new(NativeRandom),
-            spawner: Rc::new(NativeSpawner),
-        },
-        Readiness::Ready,
-        Services {
-            store: Rc::new(store.clone()),
-            ..Default::default()
-        },
-    ));
-    let sid = NativeRandom.uuid().unwrap();
-    let (extensions, declarations, failures) = Extensions::load_report(
-        home,
-        Some(root_dir),
-        &resources,
-        ConfigSources {
-            global: false,
-            project: true,
-        },
-        runtime,
-        HostContext {
-            store,
-            session: sid.clone(),
-            attachments: Default::default(),
-            gateway: Rc::downgrade(&gateway),
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(names(&declarations), ["relay-demo"]);
-    assert_eq!(failures.len(), 0);
-    let invoke = |name| {
-        extensions.call(
-            name,
-            HostArguments {
-                session: None,
-                args: vec![],
-                kwargs: None,
-                tool_args: None,
-                call_display: None,
-            },
-        )
-    };
-    async fn request(gateway: &Gateway, method: &str, path: &str, payload: Value) -> Value {
-        let mut req = Request::new(method, path).with_body(serde_json::to_vec(&payload).unwrap());
-        req.headers.insert("x-vis-protocol", "25");
-        req.headers.insert("authorization", "Bearer relay-test");
-        let response = gateway.handle(req).await;
-        let Body::Bytes(bytes) = response.body else {
-            panic!("expected a finite reply")
-        };
-        let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(response.status, 200, "{value}");
-        value
-    }
-    let budget = Duration::from_secs(8);
-    let view = invoke("relay.open").await.unwrap();
-    let view = view.as_str().unwrap();
-    let path = format!("/v1/sessions/{sid}/views/{view}/actions");
-    let reply = request(
-        &gateway,
-        "POST",
-        &path,
-        json!({"action":"activate","node_id":"go"}),
-    )
-    .await;
-    assert_eq!(reply["is_accepted"], true);
-    tokio::time::timeout(budget, async {
-        loop {
-            if invoke("relay.last_event").await.unwrap() == "go" {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("worker did not receive the View action");
-    let mut ask = Box::pin(invoke("relay.ask"));
-    let scope = format!("/v1/sessions/{sid}/views");
-    let form = tokio::time::timeout(budget, async {
-        let path = format!("{scope}/input");
-        loop {
-            let response = request(&gateway, "GET", &path, Value::Null).await;
-            if let Some(id) = response["requests"][0]["id"].as_str() {
-                break id.to_owned();
-            }
-            tokio::select! {
-                result = &mut ask => panic!("worker returned before the input opened: {result:?}"),
-                () = tokio::time::sleep(Duration::from_millis(20)) => {},
-            }
-        }
-    })
-    .await
-    .expect("worker did not open the form");
-    let path = format!("{scope}/{form}/actions");
-    for (name, accepted) in [("No", false), ("Ada", true)] {
-        let action = request(
-            &gateway,
-            "POST",
-            &path,
-            json!({"action":"submit","values":{"full_name":name}}),
-        );
-        let reply = tokio::time::timeout(budget, async {
-            tokio::select! {
-                biased;
-                reply = action => reply,
-                result = &mut ask => panic!("worker returned before the submit response: {result:?}"),
-            }
-        }).await.expect("validation did not finish");
-        assert_eq!(reply["is_accepted"], accepted, "{reply}");
-        if !accepted {
-            assert_eq!(reply["errors"]["full_name"], "Use Ada.");
-        }
-    }
-    assert_eq!(
-        tokio::time::timeout(budget, ask).await.unwrap().unwrap(),
-        "Ada"
-    );
-    services::release_session(&sid);
-}
-
-#[tokio::test]
 #[ignore = "needs the pinned SDK worker and OS jail"]
 async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     use super::super::super::{InstallHost, InstallOptions, symlink};
@@ -455,6 +300,10 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     let global = home.join("extensions");
     let project = root_dir.join(".vis/extensions");
     let explicit = root_dir.join("glob/pack");
+    crate::host::runtime::proof::disable_compiler_workers(
+        &home,
+        &["vis-lang-javascript", "vis-lang-python"],
+    );
     let greet = |prefix| {
         format!(
             "from __future__ import annotations\nfrom blockether import vis\next = vis.Extension('hello', description={prefix:?}, prompt='Use greet.')\nasync def greet() -> str:\n    \"\"\"Return the test message.\"\"\"\n    return {prefix:?}\next.expose(greet, name='greet')\n"
@@ -555,143 +404,6 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
         .await
         .unwrap();
     assert_eq!(value, "manifest");
-}
-
-#[tokio::test]
-#[ignore = "needs the pinned Toy worker and OS jail resources"]
-async fn pinned_loose_workers_use_declarations_without_receipts() {
-    use vis_gateway_core::services::SettingTarget;
-
-    let staged = path("VIS_LX4_TOY_HOME").canonical().unwrap();
-    let resources = path("VIS_GATEWAY_RESOURCES").canonical().unwrap();
-    let root = env::temp_dir()
-        .canonical()
-        .unwrap()
-        .join(crate::server::NativeRandom.uuid().unwrap());
-    fs::create_dir(&root).unwrap();
-    let scratch = Scratch(root);
-    let home = scratch.0.join("state");
-    fs::create_dir(&home).unwrap();
-    super::super::super::symlink(staged.join("runtimes"), home.join("runtimes")).unwrap();
-    let root_dir = scratch.0.join("work");
-    let directory = root_dir.join("source");
-    source(
-        &root_dir,
-        "vis.yaml",
-        "extensions:
-  fixture:
-    source: 'source/*.toy'
-",
-    );
-    source(&directory, "extension.toy", "greeting:access-first");
-    source(&root_dir.join("write"), "ready.txt", "before");
-    let grant = root_dir.join("write/ready.txt");
-    let runtime =
-        Arc::new(Package::resolve_at(&staged, "toy", "1.0.0", Target::host().unwrap()).unwrap());
-    let (_, user) = crate::host::runtime::host_roots(&home).unwrap();
-    let realm = ConfigSources {
-        global: false,
-        project: true,
-    };
-    let (store, opened, _) = NativeStore::start(":memory:".into(), scratch.0.clone()).unwrap();
-    opened.await.unwrap().unwrap();
-    let host = HostContext {
-        store,
-        session: "6dc91f41-a9df-409b-a348-2100d4c55a2e".into(),
-        attachments: Default::default(),
-        gateway: Default::default(),
-    };
-    let bind = || async {
-        let (mut rows, failed) = pick(&home, &user, Some(&root_dir), realm, &runtime, &resources)
-            .await
-            .unwrap();
-        assert_eq!((rows.len(), failed.len()), (1, 0));
-        let snapshot = rows.pop().unwrap();
-        let identity = snapshot.loose_review.as_ref().unwrap().1.clone();
-        let (worker, bound, decl) = start(
-            runtime.clone(),
-            &resources,
-            user.clone(),
-            snapshot,
-            &host,
-            StartOptions {
-                specs: vec![],
-                sources: realm,
-                nested: None,
-                automation_input: None,
-                activity: None,
-                worker_settings: Object::new(),
-            },
-        )
-        .await
-        .unwrap();
-        let extensions = Extensions::with_worker(worker, bound, &decl);
-        (identity, extensions)
-    };
-    async fn call(extensions: &Extensions) -> Value {
-        extensions
-            .call(
-                "greet",
-                HostArguments {
-                    session: None,
-                    args: vec![],
-                    kwargs: None,
-                    tool_args: None,
-                    call_display: None,
-                },
-            )
-            .await
-            .unwrap()
-    }
-
-    let (id, ext) = bind().await;
-    assert_eq!(call(&ext).await, "false:allowed");
-    let rows = setting_owner::Catalog::scan(
-        home.clone(),
-        Some(root_dir.clone()),
-        realm,
-        vec![runtime.clone()],
-        &resources,
-    )
-    .await
-    .read(
-        &resources,
-        &host,
-        SettingTarget {
-            root: root_dir.to_str(),
-            scope: "project",
-            id: None,
-            sources: realm,
-        },
-    )
-    .await
-    .sections;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    vis_testkit::validate_schema("gateway", "settings_extension", &rows[0]).unwrap();
-    assert!(rows[0].get("access_review").is_none());
-    source(&directory, "extension.toy", "greeting:access-second");
-    drop(ext);
-    let (new_id, ext) = bind().await;
-    assert_ne!(id, new_id);
-    assert_eq!(call(&ext).await, "false:allowed");
-    drop(ext);
-    source(&directory, "extension.toy", "greeting:write-path");
-    let (_, ext) = bind().await;
-    assert_eq!(call(&ext).await, "pending");
-    assert_eq!(fs::read_to_string(&grant).unwrap(), "before");
-    assert!(!home.join("extension-approvals").exists());
-    assert!(!directory.join("unexpected").exists());
-}
-
-#[test]
-fn bind_access_requests_is_only_for_discovered_extensions() {
-    let mut frame = json!({"id":2,"op":"bind","package_dir":"/work","implementation":"greet.toy",
-        "declaration":{"name":"greeting","contract_version":2,"runtime":"toy","version":"1.0.0",
-            "description":"A loose greeting.","tools":[],"implementations":{"toy":"greet.toy"}},
-        "prepared":{},"access_requests":true});
-    assert!(vis_testkit::validate_schema("runtime-protocol", "bind_request", &frame).is_err());
-    frame["origin"] = json!("discovered");
-    vis_testkit::validate_schema("runtime-protocol", "bind_request", &frame).unwrap();
 }
 
 #[tokio::test]
@@ -827,11 +539,17 @@ async def proof() -> str:
             })
             .unwrap();
         let id = if id == "external" { &external } else { id };
+        let settings = if *id == external {
+            json!({"runtime_settings":{(id.clone()):
+                {"interpreter":path("VIS_TEST_EXTERNAL_INTERPRETER")}}})
+        } else {
+            Value::Null
+        };
         let idx = runtimes
             .iter()
             .position(|runtime| runtime.descriptor().id == *id)
             .unwrap();
-        let runtime = Arc::new(runtimes.swap_remove(idx));
+        let runtime = Arc::new(interpreter::bind(runtimes.swap_remove(idx), &settings).unwrap());
         source(&snapshot_dir, file, code);
         let (worker, bound, declaration) = start(runtime, &resources, user.clone(), Snapshot {
             id: NativeRandom.uuid().unwrap(),

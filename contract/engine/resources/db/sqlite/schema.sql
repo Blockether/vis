@@ -672,6 +672,27 @@ BEGIN
   END;
 END;
 
+-- BEGIN TURN STEPS
+-- One transcript step as the gateway sends it. The open step is replaced.
+CREATE TABLE session_turn_step (
+  session_turn_state_id  TEXT NOT NULL
+                         REFERENCES session_turn_state(id) ON DELETE CASCADE,
+  position               INTEGER NOT NULL CHECK (position >= 1),
+  revision               INTEGER NOT NULL CHECK (revision >= 1),
+  status                 TEXT NOT NULL
+                         CHECK (status IN ('running', 'done', 'failed', 'cancelled', 'interrupted')),
+  -- Plain JSON TEXT or a Zstandard frame in a BLOB.
+  view                   TEXT NOT NULL,
+  -- The model call of this step, once it is saved.
+  iteration_id           TEXT,
+  updated_at             INTEGER NOT NULL,
+  PRIMARY KEY (session_turn_state_id, position)
+);
+
+CREATE INDEX idx_session_turn_step_open
+  ON session_turn_step(session_turn_state_id) WHERE status = 'running';
+-- END TURN STEPS
+
 -- Begin request health retention.
 -- NULL last_rowid means the one-time sweep has finished.
 CREATE TABLE IF NOT EXISTS request_health_sweep (

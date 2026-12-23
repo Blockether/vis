@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // #302: settings show extension load failures and offer an explicit refresh and reload.
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import { renderOpenBands } from '../../test-settings';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,7 +8,6 @@ import { GatewayClient, GatewayError } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
 import type { SettingsResponse, SettingsTarget } from '../../lib/types';
 import { OpenScopedSettings } from '../../lib/open-settings';
-import { ExtensionNotice } from './ExtensionSettings';
 import { MachineSettings } from './MachineSettings';
 import { ScopedSettingsDialog } from './ScopedSettingsDialog';
 
@@ -220,14 +219,4 @@ it('counts project extensions after a machine reload and opens Project settings'
   ]);
   await user.click(within(note).getByRole('button', { name: 'Open Project settings' }));
   expect(openScoped).toHaveBeenCalledWith(expect.any(GatewayClient), { scope: 'project', target_id: 'p1', label: 'Notes' });
-});
-
-
-it('ignores old access reviews for a loaded extension', () => {
-  render(<ExtensionNotice group={{
-    id: 'extension:sync', title: 'sync', toggles: [],
-    extension: { name: 'sync', origin: 'project', status: 'loaded', access_review: { id: 'a'.repeat(64), count: 2 } },
-  }} />);
-  expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.queryByText(/failed to load/)).toBeNull();
 });

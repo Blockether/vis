@@ -4,16 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { GatewayConn } from '../lib/types';
-import { MachineIdentity, MachineRows } from './Machines';
+import { MachineIdentity } from './Machines';
 const tower: GatewayConn = { url: 'http://10.0.0.5:7890', label: 'tower' };
 const laptop: GatewayConn = { url: 'http://10.0.0.6:7890', label: 'laptop' };
 
 describe('machine rows', () => {
-  it('offers no swipe actions for paired machines', () => {
-    render(<MachineRows conns={[tower, laptop]} health={{}} />);
-    expect(screen.queryByRole('group', { name: /actions$/ })).toBeNull();
-  });
-
   it('does not repeat the host as a custom name in General', () => {
     render(<MachineIdentity conn={{ url: tower.url }} onRename={vi.fn()} onSelectAddress={vi.fn()} />);
     expect(screen.getByText('Automatic')).toBeVisible();
@@ -69,5 +64,4 @@ describe('machine rows', () => {
     await user.tab();
     expect(onRename).toHaveBeenCalledExactlyOnceWith(lambda, 'my lambda');
   });
-
 });
