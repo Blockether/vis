@@ -58,8 +58,8 @@ const rowTexts = () => screen.getAllByRole('button').filter((row) => row.hasAttr
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it.each(['note', 'activity'] as const)('folds a running agent %s like a finished reply', field => {
-  const agent = { ...child, id: 'a1', title: 'Review', [field]: 'Checking routes' };
+it('folds a running agent note like a finished reply', () => {
+  const agent = { ...child, id: 'a1', title: 'Review', note: 'Checking routes' };
   renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents {...props} agents={[agent]} />
   </TeamViewContext.Provider>);
@@ -505,11 +505,11 @@ describe('agent rows', () => {
     expect(within(screen.getByRole('list', { name: 'Timeline' })).getAllByRole('listitem')).toHaveLength(2);
   });
 
-  it('shows what a working agent does now: its newest note, its activity or its task, then its result', () => {
+  it('shows what a working agent does now: its newest note or its task, then its result', () => {
     const asks = { question: 'Keep the old API?', budget_request: { iterations: 8, reason: 'Slow tests' } };
     expect(agentUpdate({ ...child, ...asks, note: 'The bug is in tokenize', activity: 'Read ~/a.rs' })).toBe('The bug is in tokenize');
-    // The update is Markdown: plain activity text is escaped.
-    expect(agentUpdate({ ...child, activity: 'Read ~/a.rs' })).toBe('Read \\~/a.rs');
+    // User report 2026-12-22: a raw command stood where the note belongs. Activity is never a note.
+    expect(agentUpdate({ ...child, task: 'Check the links.', activity: 'head -60 a.rs' })).toBe('Check the links.');
     expect(agentUpdate({ ...child, status: 'queued', task: '  Check the links.\nReport the dead ones.' })).toBe('Check the links.');
     expect(agentUpdate({ ...child, status: 'completed', note: 'Old note', result: 'All pass' })).toBe('All pass');
     // Without a result, the update gives the end that `failed` hides.
@@ -521,6 +521,18 @@ describe('agent rows', () => {
     renderOpen(<TurnAgents {...props} agents={[{ ...child, ...asks, note: 'The bug is in tokenize' }]} />);
     expect(rowTexts()[0]).toMatch(/^—A1The bug is in tokenize/);
     expect(screen.queryByText(/old API|Slow tests/)).not.toBeInTheDocument();
+  });
+
+  it('shows no command under an agent that has no note yet', () => {
+    const agent = { ...child, status: 'running' as const, activity: 'head -60 a.rs' };
+    const tree = (row: Subagent) => <TeamViewContext.Provider value="mix">
+      <TurnAgents {...props} agents={[row]} />
+    </TeamViewContext.Provider>;
+    const view = renderOpen(tree(agent));
+    expect(view.container).not.toHaveTextContent('head -60');
+    view.rerender(tree({ ...agent, note: 'Reading the parser.' }));
+    fireEvent.click(screen.getByRole('button', { name: /^A1/, expanded: false }));
+    expect(screen.getByText('Reading the parser.')).toBeInTheDocument();
   });
 
   it('keeps the spawn order whatever the status', () => {

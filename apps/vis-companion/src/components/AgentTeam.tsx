@@ -621,7 +621,7 @@ function AgentReply({ agent, label, onSelect, children }: {
   children: ReactNode;
 }) {
   const [open, toggle] = useChunkDisclosure(`agent-reply-${agent.session_id}`);
-  const content = isLive(agent) ? agent.note ?? agent.activity : agent.result;
+  const content = isLive(agent) ? agent.note : agent.result;
   const preview = content?.trim() && hasStarted(agent) ? agentUpdate(agent) : undefined;
   return (
     <TraceRow agentId={agent.session_id} open={open} toggle={() => toggle(value => !value)}

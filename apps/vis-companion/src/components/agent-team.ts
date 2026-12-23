@@ -127,16 +127,16 @@ export function agentTime(agent: Subagent, now: number): number | undefined {
 
 /**
  * The update of a row. While the agent works: its newest progress note, the note that its
- * leader also reads, else its latest Activity line, else the lead line of its task. After
- * its task: its result, else the reason of its end. One line of inline Markdown: a note, a
- * result and a task keep their marks, and plain text is escaped.
+ * leader also reads, else the lead line of its task. An Activity line, such as a raw command, is
+ * never a note. After its task: its result, else the reason of its end. One line of inline
+ * Markdown: a note, a result and a task keep their marks, and plain text is escaped.
  */
 export function agentUpdate(agent: Subagent, agents: readonly Subagent[] = []): string | undefined {
   const plain = (text: string | undefined) => text === undefined ? undefined : escapeMarkdown(text);
   if (!hasStarted(agent)) return plain(waitLine(agent, agents));
   if (!isLive(agent)) return agent.result == null ? plain(END_REASON[agent.status]) : councilLine(agent.result);
   if (agent.note != null) return councilLine(agent.note);
-  return agent.activity == null ? leadLine(agent.task) || undefined : escapeMarkdown(agent.activity);
+  return leadLine(agent.task) || undefined;
 }
 
 const marks = (values: readonly (number | null | undefined)[]) => values.filter((mark): mark is number => typeof mark === 'number');
