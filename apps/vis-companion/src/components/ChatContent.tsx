@@ -2,6 +2,7 @@ import { TimeLabel } from './ui/time-label';
 import { Dialog, DialogContent } from './ui/dialog';
 import { useTranscriptFold } from '../lib/transcript-fold';
 import { useStepDisclosure } from '../lib/step-disclosure';
+import { showPanelStart } from '../lib/step-heading';
 import { createTimer } from '../lib/timers';
 import { keyed } from '../lib/keyed';
 import { TraceGrowthContext } from './trace-growth';
@@ -3106,13 +3107,25 @@ function DigestPanels({ chunks, hasRun, thinking, live, children }: {
     ?? tabs.find((choice) => results || choice.id !== 'results')
     ?? tabs[0];
   const panel = tabbed && current ? current.id : 'single';
+  const start = useRef<HTMLDivElement>(null);
+  const picked = useRef(false);
+  // Deep in a long panel the tabs are stuck. The next panel then starts under them.
+  useLayoutEffect(() => {
+    if (!picked.current) return;
+    picked.current = false;
+    if (start.current) showPanelStart(start.current);
+  }, [selected]);
   return (
     <Tabs
+      ref={start}
       label="Step view"
       digest
       choices={tabbed ? tabs : []}
       selected={panel}
-      onSelect={setSelected}
+      onSelect={(id) => {
+        picked.current = id !== selected;
+        setSelected(id);
+      }}
       className={tabbed ? 'mt-(--layout-xs) grid gap-(--layout-xs) space-y-0' : 'mt-(--layout-xs) space-y-0'}
     >
       <div className="grid min-w-0 gap-(--layout-xs)">
@@ -3212,7 +3225,15 @@ function StepDigest({
   ];
   const { icon, title } = digestCaption(thinking, activity.rows, blocks, attachments, counts);
   return (
-    <div className={cn('isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)', enters && transcriptEnterClass)} data-digest-row>
+    <div
+      className={cn(
+        'isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)',
+        // An open step can be many screens long. Its row stays in reach to close it.
+        isOpen && 'sticky top-0 z-10 h-(--step-row-height) bg-ink',
+        enters && transcriptEnterClass,
+      )}
+      data-digest-row
+    >
       <CollapsibleTrigger
         variant="chronology"
         alignsWithMarks
@@ -3693,51 +3714,52 @@ const TraceSegment = memo(function TraceSegment({
     >
       <TraceIntroduction segment={segment} client={client} sid={sid} live={live} enters={partEnters} />
       {digest && (
-        <StepDigest
-          thinking={thinking}
-          attachments={attachments}
-          chunks={chunks}
-          live={live}
-          enters={live && (partEnters || !hadDigest)}
-          body={body}
-          isOpen={open}
-          onToggle={button => {
-            if (ready) closing();
-            toggle(button);
-          }}
-        >
-          {client && sid && (
-            <DigestLive views={lives.views} records={lives.records} client={client} sid={sid} />
-          )}
-        </StepDigest>
-      )}
-      {digest && (
-        <CollapsibleContent ref={fold} id={body} open={ready} onOpened={opened} className="flow-root pb-(--layout-md)">
-          {() => (
-            <DigestPanels live={live} chunks={chunks} hasRun={Boolean(client && sid && hasRun)} thinking={thinking}>
-              {(panel) => chunks.map((chunk) => {
-                return (
-                  <div key={chunk.key} hidden={panel === 'failures'} className="relative min-w-0">
-                    {chunk.kind === 'code' ? (
-                      <BlockTrace
-                        blocks={chunk.blocks}
-                        live={live}
-                        rises={live && chunk.step > restoredThrough}
-                        liveViews={liveViews}
-                        attachments={attachments}
-                        client={client}
-                        sid={sid}
-                        panel={panel}
-                      />
-                    ) : (
-                      <CardGrid cards={chunk.cards} rises={live && chunk.step > restoredThrough} />
-                    )}
-                  </div>
-                );
-              })}
-            </DigestPanels>
-          )}
-        </CollapsibleContent>
+        // The sticky headings leave with this box, before the next prose.
+        <div data-step-fold>
+          <StepDigest
+            thinking={thinking}
+            attachments={attachments}
+            chunks={chunks}
+            live={live}
+            enters={live && (partEnters || !hadDigest)}
+            body={body}
+            isOpen={open}
+            onToggle={button => {
+              if (ready) closing();
+              toggle(button);
+            }}
+          >
+            {client && sid && (
+              <DigestLive views={lives.views} records={lives.records} client={client} sid={sid} />
+            )}
+          </StepDigest>
+          <CollapsibleContent ref={fold} id={body} open={ready} onOpened={opened} className="flow-root pb-(--layout-md)">
+            {() => (
+              <DigestPanels live={live} chunks={chunks} hasRun={Boolean(client && sid && hasRun)} thinking={thinking}>
+                {(panel) => chunks.map((chunk) => {
+                  return (
+                    <div key={chunk.key} hidden={panel === 'failures'} className="relative min-w-0">
+                      {chunk.kind === 'code' ? (
+                        <BlockTrace
+                          blocks={chunk.blocks}
+                          live={live}
+                          rises={live && chunk.step > restoredThrough}
+                          liveViews={liveViews}
+                          attachments={attachments}
+                          client={client}
+                          sid={sid}
+                          panel={panel}
+                        />
+                      ) : (
+                        <CardGrid cards={chunk.cards} rises={live && chunk.step > restoredThrough} />
+                      )}
+                    </div>
+                  );
+                })}
+              </DigestPanels>
+            )}
+          </CollapsibleContent>
+        </div>
       )}
       {segment.items.slice(1).map(entry => entry.prose && (
         <LiveText key={entry.step.id} live={live} enters={live && entry.step.position > restoredThrough} className="py-(--layout-xs) type-progress text-vis-message">

@@ -1,10 +1,11 @@
-import { useId, type ReactNode } from 'react';
+import { useId, type ReactNode, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
 
 type Choice = { id: string; label: string; icon?: ReactNode; hint?: string };
 
-export function Tabs({ label, choices, selected, onSelect, children, className, panelClassName, bar, digest = false }: {
+export function Tabs({ label, choices, selected, onSelect, children, className, panelClassName, bar, digest = false, ref }: {
+  ref?: Ref<HTMLDivElement>;
   digest?: boolean;
   label?: string;
   choices: readonly Choice[];
@@ -25,7 +26,8 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
     <div role="tablist" aria-label={label || 'Tabs'} className={cn(
       'flex min-w-0 overflow-x-auto',
       bar ? 'flex-1' : 'gap-(--layout-xs) border-b border-edge-strong',
-      digest && 'gap-(--layout-lg) @lg:gap-(--layout-xl)',
+      // Right under the sticky row of its step.
+      digest && 'sticky top-(--step-row-height) z-9 bg-ink gap-(--layout-lg) @lg:gap-(--layout-xl)',
     )}>
       {choices.map((choice, index) => (
         <ButtonBase
@@ -80,7 +82,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
     </div>
   );
   return (
-    <div data-slot="tabs" className={cn('min-w-0 space-y-(--layout-md)', digest && '@container pl-(--layout-indent)', className)}>
+    <div ref={ref} data-slot="tabs" className={cn('min-w-0 space-y-(--layout-md)', digest && '@container pl-(--layout-indent)', className)}>
       {plain ? null : bar ? <header className={bar.className}>{list}{bar.actions}</header> : list}
       {(plain || selectedAt >= 0) && (
         <div id={id} role={plain ? undefined : 'tabpanel'} className={cn('min-w-0', panelClassName)} aria-labelledby={plain ? undefined : `${id}-${selectedAt}`}>

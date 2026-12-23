@@ -5,6 +5,7 @@ import {
 import { readerOwnsScroll, releaseReaderScroll } from '../../lib/reader-gesture';
 import { bottomOf } from '../../lib/reading-position';
 import { glideTo } from '../../lib/scroll-glide';
+import { stepHeadingHeight } from '../../lib/step-heading';
 import {
   clearTranscriptHit as unpaintTranscriptHit, holdTranscriptHit, revealRenderedHit, type TranscriptHit,
 } from '../../lib/transcript-hit';
@@ -282,7 +283,8 @@ export function useTranscriptJump({
           scrollAnchorRef.current = null;
           const active = holdTranscriptHit(row, pending.hit, ranges) ?? ranges[0];
           seatScroller(viewport, viewport.scrollTop + active.getBoundingClientRect().top -
-            viewport.getBoundingClientRect().top - JUMP_MARGIN);
+            viewport.getBoundingClientRect().top - JUMP_MARGIN -
+            stepHeadingHeight(active.startContainer.parentElement));
           correctedTopRef.current = -1;
           captureScrollAnchor();
           correctedTopRef.current = viewport.scrollTop;

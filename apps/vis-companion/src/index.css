@@ -755,20 +755,24 @@ iframe[data-scaled-preview] {
   color: var(--color-accent-ink);
 }
 
+/* The tabs of an open step stick right under its row, so both use this height. */
+[data-step-fold] {
+  --step-row-height: calc(var(--layout-xxl) + 2 * var(--layout-fixed-7));
+}
 /* A closed step row is 24px around one 16px line; its touch target grows outside the layout.
    Above a team card, its blank lower half widens the gap. The row gives it back, so the card
    stands as far from the step text as from the answer. */
-[data-before-card] > section:last-child > [data-digest-row]:has(+ [data-slot="collapsible-content"]:last-child) {
+[data-before-card] > section:last-child > [data-step-fold]:last-child > [data-digest-row] {
   margin-bottom: calc((var(--text-ui--line-height) - var(--layout-xxl)) / 2);
 }
 /* Keep the existing top inset of bare steps. Trim the gap after the
    previous closed block regardless of whether the next row is opening. */
-[data-transcript-part]:has(> [data-digest-row] > button:first-child[aria-expanded="false"]):has(
-  + [data-transcript-part] > [data-digest-row]:first-child
+[data-transcript-part]:has(> [data-step-fold] > [data-digest-row] > button:first-child[aria-expanded="false"]):has(
+  + [data-transcript-part] > [data-step-fold]:first-child
 ) {
   margin-bottom: calc(-1 * var(--layout-xs));
 }
-[data-before-card]:has(> section:last-child > [data-digest-row] > button:first-child[aria-expanded="false"]):has(
+[data-before-card]:has(> section:last-child > [data-step-fold] > [data-digest-row] > button:first-child[aria-expanded="false"]):has(
   + [data-transcript-part] > [data-team-line]:first-child
 ) {
   margin-bottom: 0;

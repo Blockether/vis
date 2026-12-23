@@ -57,6 +57,21 @@ describe('gateway runs', () => {
     }
   });
 
+  it('keeps the row and the tabs of an open step at the top of the view', () => {
+    const view = render(<StepTrace whole steps={storySteps([{
+      id: 'long', assistant_prose: 'Read files.', thinking: 'Plan', blocks: [{ code: 'read()', stdout: 'text' }],
+    }])} />);
+    const button = view.container.querySelector<HTMLButtonElement>('button[data-step-digest]')!;
+    const row = button.closest('[data-digest-row]')!;
+    expect(row).not.toHaveClass('sticky');
+    fireEvent.click(button);
+    expect(row).toHaveClass('sticky');
+    const tabs = view.getByRole('tablist', { name: 'Step view' });
+    expect(tabs).toHaveClass('sticky');
+    // Both leave with the step that they name.
+    expect(row.parentElement).toContainElement(tabs);
+  });
+
   it('keeps the original space when a slide reverses before opening finishes', () => {
     const { result } = renderHook(() => useTranscriptFold());
     const viewport = document.createElement('div');
