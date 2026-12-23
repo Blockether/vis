@@ -2156,6 +2156,13 @@ impl driver::Journal for NativeTurns {
                 if matches!(&record, Record::Step(_) | Record::End { .. }) {
                     let session = self.session(&run.session_id);
                     let mut slot = session.lock().await;
+                    // A read shows the stored end before the event of it goes out. A message
+                    // that answers the end waits for the queue, so a failure does not hold it.
+                    if matches!(&record, Record::End { .. })
+                        && slot.live.as_ref().is_some_and(|(id, _)| *id == run.turn_id)
+                    {
+                        slot.settling.get_or_insert_with(Default::default);
+                    }
                     slot.observations
                         .get_mut(&run.turn_id)
                         .map(|row| {
