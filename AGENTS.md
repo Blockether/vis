@@ -40,6 +40,13 @@
 - External runtime or `vis-jail`: push upstream before updating its pin in `contract/engine/`.
 - Release or deploy only when asked (`docs/RELEASE.md`).
 
+## Dev instance
+- One dev instance: gateway on `127.0.0.1:17890`, Companion (Vite) on `127.0.0.1:15273`. Home: `~/.local/share/vis-dev-main/`.
+- Try changes on this instance and its real database. Never copy the database or home, and never start a second gateway to test.
+- Companion follows the checkout. The gateway keeps its old build until a restart. After gateway or contract changes,
+  run `cargo build --bin vis`, stop the gateway on 17890 and run `~/.local/share/vis-dev-main/start gateway` in the background.
+- Restart without asking. Then check that `/healthz` shows the current protocol, and report any turns that stopped.
+
 ## Checks
 Use named arguments for `check` and `run_tests`.
 
