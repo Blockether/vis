@@ -259,6 +259,35 @@ describe('opening on a long turn in view', () => {
     expect(readTurnSteps).toHaveBeenCalledOnce();
   });
 
+  // Regression, session 803a6fc9-0df0-4209-9908-181ea7408bd5: the list had read the running
+  // turn ahead, so no sheet covered the steps that landed above the open one.
+  it('covers a cached running turn until its missing steps land', async () => {
+    placeEarlierSteps(300);
+    const steps = Array.from({ length: 11 }, (_, at) => turnStep('live', at + 1, {
+      status: at === 10 ? 'running' : 'done', assistant_prose: `Live step ${at + 1}`,
+    }));
+    const row = turnRow({
+      turn_id: 'live', request: 'Continue', status: 'running',
+      steps: steps.slice(0, 3), revisions: stepRevisions(steps.slice(0, 3)),
+    });
+    let finish!: () => void;
+    const readTurnSteps = vi.fn((_sid: string, tid: string, positions: number[]) => new Promise((resolve) => {
+      finish = () => resolve({ turn_id: tid, revisions: stepRevisions(steps),
+        steps: steps.filter((step) => positions.includes(step.position)) });
+    }));
+    renderSessionScreen({
+      session: sessionFixture({ live: true, status: 'running', current_turn_id: 'live', running_request: 'Continue' }),
+      attachSteps: steps,
+      client: { cachedTranscript: () => [row], transcript: async () => [row], readTurnSteps },
+    });
+    await waitFor(() => expect(readTurnSteps).toHaveBeenCalled());
+    await act(() => new Promise((done) => setTimeout(done, 150)));
+    expect(screen.getByLabelText('Loading recent turns')).toBeInTheDocument();
+    await act(async () => finish());
+    await waitFor(() => expect(screen.queryByLabelText('Loading recent turns')).not.toBeInTheDocument());
+    for (const step of steps) expect(screen.getByText(`Live step ${step.position}`)).toBeInTheDocument();
+  });
+
   it('holds the sheet until the earlier steps land', async () => {
     let land!: () => void;
     const readTurnSteps = vi.fn((_sid: string, tid: string, positions: number[]) => new Promise((done) => {

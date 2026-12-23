@@ -61,7 +61,7 @@ export function useSessionEvents({
     noteQueueOrder, acceptQueueBacklog, setQueuePaused, queuePausedRevisionRef,
   },
   historyRequest: { setEarlierRetry },
-  followState: { flushRunningTurnEventsBeforeRotationRestoreRef, resumePinRef },
+  followState: { flushRunningTurnEventsBeforeRotationRestoreRef, resumePinRef, followingRef },
   runningTurnState: { runningTurnRef, runningTurnSidRef },
   queuedDrafts: { restoreCancelledQueued },
   submissionState: { submitsInFlightRef, endedInFlightRef },
@@ -86,6 +86,7 @@ export function useSessionEvents({
 
   useEffect(() => {
     let disposed = false;
+    let isFirstAttach = true;
     const attachmentReads = new AbortController();
     transcriptProofSignal.current = attachmentReads.signal;
     let coldReads: AbortController | undefined;
@@ -547,8 +548,13 @@ export function useSessionEvents({
         const pending = !next && !!held && !held.id && submitsInFlightRef.current > 0 ? held : null;
         // Never hide steps that a reconnect to the painted turn already shows.
         const { open_step: open, steps = [] } = snapshot.turn ?? {};
-        setOpeningTurn(next?.id && held?.id !== next.id && staleSteps(store.state, next.id).length
-          ? { id: next.id, from: open?.position ?? (steps.at(-1)?.position ?? 0) + 1 } : null);
+        const opening = next?.id && held?.id !== next.id && staleSteps(store.state, next.id).length
+          ? { id: next.id, from: open?.position ?? (steps.at(-1)?.position ?? 0) + 1 } : null;
+        setOpeningTurn(opening);
+        // A cached session opens without the sheet. Cover the steps that land above the open one,
+        // but never a transcript that the reader scrolled.
+        if (opening && isFirstAttach && followingRef.current) setLoading(true);
+        isFirstAttach = false;
         runningTurnRef.current = next ?? pending;
         setRunningTurn(next ?? pending);
         setRunning(!!(next ?? pending));
@@ -636,7 +642,7 @@ export function useSessionEvents({
     setDetailLabels, queuePausedRevisionRef, setQueuePaused, queueRevisionRef,
     modelPrefRevisionRef, archiveRevisionRef, setSession, setRefusedDraft, setModelPref,
     setDefaultPref, runningTurnRef, setRunning, setRunningTurn, setTranscript, setOpeningTurn, setTurns,
-    setTurnsFresh, setError, setLoading,
+    setTurnsFresh, setError, setLoading, followingRef,
     predictionTurn, setPrediction, setQueued, setQueueMove, turnsRef,
     flushRunningTurnEventsBeforeRotationRestoreRef, setConnected, setEarlierRetry,
     draftMessageReadyRef, runningTurnSidRef, queueDeltasRef, queueOrderRef, submitsInFlightRef, endedInFlightRef,
