@@ -1,12 +1,11 @@
 /** The Activity projection against `internal.activity.core`'s own bounded snapshot. */
 import { describe, expect, it, vi } from 'vitest';
+import type { ActivityProjection, ActivityRow } from './wire.generated';
 import {
   activityContentWithoutError,
   activityCopyText,
   activityHistoryCopyText,
   settleActivity,
-  type ActivityProjection,
-  type ActivityRow,
   argumentGroups,
   operationGroups,
   activityProjectionFromWire,

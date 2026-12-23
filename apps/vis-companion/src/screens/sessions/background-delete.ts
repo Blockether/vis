@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { projectPath, type ProjectGroupView } from '../../lib/fleet';
 import { GatewayError } from '../../lib/gateway';
 import type { SessionNotice } from '../../lib/notification';
-import type { Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
 import type { Notices } from '../../lib/use-notices';
 import { deleteInOrder } from './delete-in-order';
 

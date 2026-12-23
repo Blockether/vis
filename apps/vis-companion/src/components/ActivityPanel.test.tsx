@@ -12,7 +12,8 @@ import argumentCases from '../../../../contract/fixtures/activity-arguments.json
 import { ACTIVITY_LONG_RUNNING, ACTIVITY_TREE_CHANGES } from '../dev/story-data';
 import * as storyData from '../dev/story-data';
 import { SessionRootsContext } from '../lib/session-roots';
-import { activityProjectionFromWire, type ActivityProjection } from '../lib/activity';
+import type { ActivityProjection } from '../lib/wire.generated';
+import { activityProjectionFromWire } from '../lib/activity';
 
 afterEach(cleanup);
 

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import './gateway';
+import { sessionRow } from '../test-wire';
 
 beforeEach(() => { localStorage.clear(); vi.resetModules(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -70,10 +71,10 @@ describe('bounded reads during session switches', () => {
     vi.stubGlobal('fetch', fetched);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient({ url: 'http://gateway.example.com' });
-    const row = { id: 's1', live: true, turn_count: 1, modified_at: '2026-08-15T12:00:00Z' };
-    client.warmTranscript(row as import('./types').Session);
+    const row = sessionRow({ id: 's1', live: true, turn_count: 1, modified_at: Date.parse('2026-08-15T12:00:00Z') });
+    client.warmTranscript(row);
     await vi.waitFor(() => expect(fetched).toHaveBeenCalledOnce());
-    const foreground = client.transcriptIfMoved('s1', row as import('./types').Session);
+    const foreground = client.transcriptIfMoved('s1', row);
     release(new Response(JSON.stringify({ turns: [
       { turn_id: 't1', status: 'running', revisions: [{ id: 't1:100', position: 100, revision: 1, status: 'running' }],
         steps: [{ id: 't1:100', position: 100, revision: 1, status: 'running', blocks: [] }] },

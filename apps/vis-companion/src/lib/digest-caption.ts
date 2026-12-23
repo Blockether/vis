@@ -1,6 +1,7 @@
-import { testTitle, workTitle, type ActivityRow } from './activity';
+import { testTitle, workTitle } from './activity';
 import { attachmentIsArtifact, isVisualization } from './artifacts';
-import type { IterationAttachment, TranscriptBlock } from './types';
+import type { ActivityRow, IterationAttachment } from './wire.generated';
+import type { HeldBlock } from './types';
 
 const testNames = new Intl.ListFormat('en');
 
@@ -15,7 +16,7 @@ function summaryHeading(text: string): string {
   return heading;
 }
 
-function blockSource(block: TranscriptBlock | undefined): string {
+function blockSource(block: HeldBlock | undefined): string {
   return block?.code ?? block?.display_code ?? '';
 }
 
@@ -83,7 +84,7 @@ function activityTitle(row: ActivityRow | undefined): string {
 export function digestCaption(
   thinking: string,
   rows: ActivityRow[],
-  blocks: TranscriptBlock[],
+  blocks: HeldBlock[],
   attachments: IterationAttachment[],
   counts?: { running: number; failed: number; cancelled: number; notRun?: number },
 ): { icon: 'image' | 'edit' | ReturnType<typeof operationIcon>; title: string } {

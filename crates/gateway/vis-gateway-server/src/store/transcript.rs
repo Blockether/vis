@@ -267,8 +267,8 @@ fn descriptor(iteration: &str, index: usize, info: db::AttachmentInfo) -> Value 
     if let Some(t) = info.transcription_segments.filter(nonempty_array) {
         row["transcription_segments"] = t;
     }
-    if let Some(duration) = info.duration {
-        row["duration"] = json!(duration);
+    if let Some(duration) = info.duration_ms {
+        row["duration_ms"] = json!(duration);
     }
     if let Some(peaks) = info.peaks.filter(nonempty_array) {
         row["peaks"] = peaks;

@@ -2,7 +2,8 @@ import './session-footer.css';
 import { useEffect } from 'react';
 import { storyStep } from '../dev/story-steps';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from '../screens/session-screen-harness';
-import type { QueuedTurn, QueuedTurnDeliver } from '../lib/types';
+import type { TurnQueuedPayload } from '../lib/wire.generated';
+import type { QueuedTurn } from '../lib/types';
 import type { SceneView } from './registry';
 import { live as liveTeam } from './team-data';
 
@@ -20,7 +21,7 @@ function mountFooter(state: string) {
   const messages = ['Check the mobile layout too.', 'Test the migration rollback.', 'Summarize the changes.'];
   let turns: QueuedTurn[] = state === 'running' || state === 'team' ? [] :
     messages.map((request, i) => ({ turnId: `next-${i}`, request, preview: request, attachments: [] }));
-  const mark = (id: string, deliver: QueuedTurnDeliver) => {
+  const mark = (id: string, deliver: TurnQueuedPayload['deliver']) => {
     turns = turns.map(row => row.turnId === id ? { ...row, deliver } : row);
     const row = turns.find(item => item.turnId === id);
     if (row) events.emit({ type: 'turn.queued.updated', seq: ++seq, turn_id: id,
@@ -43,7 +44,7 @@ function mountFooter(state: string) {
         turns = turns.filter(row => row.turnId !== id);
         events.emit({ type: 'turn.queued.deleted', seq: ++seq, turn_id: id, reason: 'cancelled' });
       },
-      markQueuedTurn: async (_sid: string, id: string, deliver: QueuedTurnDeliver) => mark(id, deliver),
+      markQueuedTurn: async (_sid: string, id: string, deliver: TurnQueuedPayload['deliver']) => mark(id, deliver),
       sendQueueNow: async () => turns.forEach(row => mark(row.turnId, 'next_iteration')),
       moveQueuedTurn: async (_sid: string, id: string, position: number) => {
         const row = turns.find(item => item.turnId === id);

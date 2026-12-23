@@ -92,8 +92,8 @@ describe('a sessions list that is not on the glass', () => {
   // went back, so the list changed in front of them. The accepted message now reads the
   // new order behind the open session, once, and the list is in place before it shows.
   it('takes the order of a sent message before it is shown again', async () => {
-    const newer = listSession({ id: 's1', title: 'Newer session', modified_at: '2026-01-02T00:00:00Z' });
-    const older = listSession({ id: 's2', title: 'Older session', modified_at: '2026-01-01T00:00:00Z' });
+    const newer = listSession({ id: 's1', title: 'Newer session', modified_at: Date.parse('2026-01-02T00:00:00Z') });
+    const older = listSession({ id: 's2', title: 'Older session', modified_at: Date.parse('2026-01-01T00:00:00Z') });
     const view = renderSessionsScreen({
       machines: [
         {
@@ -113,7 +113,7 @@ describe('a sessions list that is not on the glass', () => {
       await settle(60);
       const before = view.requests.filter(isListRead).length;
       // The gateway ranks the session by the message as soon as it accepts it.
-      view.setRows(0, [{ ...older, modified_at: '2026-01-03T00:00:00Z' }, newer]);
+      view.setRows(0, [{ ...older, modified_at: Date.parse('2026-01-03T00:00:00Z') }, newer]);
       await act(async () => {
         await new GatewayClient(view.conns[0]).submitTurn('s2', 'Next step');
       });

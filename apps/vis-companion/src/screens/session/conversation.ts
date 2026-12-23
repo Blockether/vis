@@ -6,7 +6,8 @@ import type { GatewayClient } from '../../lib/gateway';
 import { noticeOf } from '../../lib/notification';
 import { useSessionActive } from '../../lib/session-active';
 import type { SessionSubscriptionHub } from '../../lib/subscriptions';
-import type { Session, TranscriptAttachment, TranscriptTurn } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
+import type { HeldAttachment, HeldTurn } from '../../lib/types';
 import { visibleAnsweredTurnCount } from '../../lib/unread';
 import { useNotices } from '../../lib/use-notices';
 import { onWake } from '../../lib/wake';
@@ -47,13 +48,13 @@ export function useConversation({
   );
   const openingTranscript = useMemo(() => client.cachedTranscript(sid), [client, sid]);
   const [session, setSession] = useState<Session | null>(() => client.cachedSession(sid));
-  const [transcriptRows, setTurns] = useState<TranscriptTurn[]>(() => openingTranscript ?? []);
+  const [transcriptRows, setTurns] = useState<HeldTurn[]>(() => openingTranscript ?? []);
   const [filedViews, setFiledViews] = useState<{
     client: GatewayClient; sid: string; records: ReadonlyMap<string, FiledView>;
   }>();
   // Transcript requests can finish out of order. An absent record in their rows
   // never overrides a view close that the gateway has already filed.
-  const applyFiled = useCallback((rows: TranscriptTurn[]) =>
+  const applyFiled = useCallback((rows: HeldTurn[]) =>
     filedViews?.client === client && filedViews.sid === sid
       ? applyFiledViews(rows, filedViews.records) : rows, [client, sid, filedViews]);
   const turns = useMemo(() => applyFiled(transcriptRows), [applyFiled, transcriptRows]);
@@ -140,10 +141,10 @@ export function useTurnState({
     });
   }
   const { recent: attachmentRows, metadata: recordingMetadata } = attachmentCache;
-  const rememberAttachmentRows = useCallback((tid: string, rows: TranscriptAttachment[]) => {
+  const rememberAttachmentRows = useCallback((tid: string, rows: HeldAttachment[]) => {
     if (rows.length) setAttachmentCache((held) => rememberRows(held, tid, rows));
   }, []);
-  const turnsRef = useRef<TranscriptTurn[]>([]);
+  const turnsRef = useRef<HeldTurn[]>([]);
 
   return {
     loading, setLoading, setDetailLabels, sessionAgentName, sessionGoal, connected, setConnected, openedAt,

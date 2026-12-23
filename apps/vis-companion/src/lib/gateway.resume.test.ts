@@ -2,7 +2,8 @@
 // row carries.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Session } from './types';
+import type { Session } from './wire.generated';
+import { sessionRow } from '../test-wire';
 
 class MemoryStorage implements Storage {
   private readonly rows = new Map<string, string>();
@@ -56,7 +57,7 @@ afterEach(() => {
 describe('a lean single-session payload', () => {
   const root = '/repo/a';
 
-  const listRow: Session = {
+  const listRow: Session = sessionRow({
     id: 's1',
     title: 'Row',
     live: false,
@@ -66,7 +67,7 @@ describe('a lean single-session payload', () => {
     root,
     is_unread: true,
     unread_answers: 2,
-  };
+  });
 
   /** Exactly what the gateway answers for one session: the list row, less those keys. */
   function leanRow(extra: Partial<Session> = {}): Record<string, unknown> {
@@ -111,12 +112,6 @@ describe('a lean single-session payload', () => {
     expect(merged.title).toBe('Renamed');
     expect(merged.turn_count).toBe(4);
     expect(merged.root).toEqual(root);
-  });
-
-  it('clears a root the gateway reports as gone', async () => {
-    const client = await warmed(leanRow({ root: null }));
-
-    await expect(client.session('s1')).resolves.toMatchObject({ root: null });
   });
 
   // The full chain the duplicate header came down: open the session (lean row

@@ -6,7 +6,8 @@ import { isKeyboardInputElement } from '../../lib/viewport';
 import { SHELF_ROWS, nestAgentSessions, shelfRows } from './agent-nesting';
 import { MOTION_KEY } from '../../lib/list-motion';
 import { NO_ROWS, type useProjectSource, type usePageWindow, type useDisclosure } from './project-pages';
-import type { GatewayConn, Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
+import type { GatewayConn } from '../../lib/types';
 import type { useVisibleRows, useGroupBands, useFiledRows, GroupBandView } from './project-rows';
 import type { ProjectGroupProps } from './SessionProjectGroups';
 

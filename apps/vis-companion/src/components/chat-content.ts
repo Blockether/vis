@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import { isViewportRotating, onViewportRotation } from '../lib/viewport';
-import type { ContentBlock } from '../lib/types';
+import type { ContentBlock } from '../lib/wire.generated';
 
 // Height measurement batched across the whole transcript: THINKING bands
 // deciding what they hide, and finished turns sizing their own paint skip. One
@@ -93,8 +93,8 @@ export function unparkBox(box: Element): void {
 export function answeredProse(blocks: readonly ContentBlock[] | undefined): ReadonlySet<string> {
   const answered = new Set<string>();
   for (const block of blocks ?? []) {
-    if (!['prose', 'visual', 'conversation'].includes(block.type)) continue;
-    const markdown = (block.type === 'conversation' ? block.text : block.markdown)?.trim();
+    if (block.type !== 'prose' && block.type !== 'visual' && block.type !== 'conversation') continue;
+    const markdown = (block.type === 'conversation' ? block.text : block.markdown).trim();
     if (markdown) answered.add(markdown);
   }
   return answered;

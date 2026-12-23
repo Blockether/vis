@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 
 import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
-import type { ActivityProjection } from '../lib/activity';
+import type { ActivityProjection } from '../lib/wire.generated';
 
 const runningActivity: ActivityProjection = {
   state: 'running',

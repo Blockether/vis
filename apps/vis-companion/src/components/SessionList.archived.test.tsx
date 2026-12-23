@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { STORY_GATEWAYS, STORY_SESSION_ROW } from '../dev/story-data';
 import { EMPTY_DRAFT_MESSAGE } from '../lib/draft-messages';
 import { GatewayError } from '../lib/gateway';
-import type { GatewayConn, Session } from '../lib/types';
+import type { Session } from '../lib/wire.generated';
+import type { GatewayConn } from '../lib/types';
 import { SessionRow, type SessionRowCommands } from './SessionList';
 
 // A conversation that has stopped. The archive is for sessions nobody is waiting on, so

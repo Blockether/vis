@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { STORY_GOAL } from '../dev/story-data';
 import { onSpaceChange } from '../lib/space-changes';
 import { SessionHeader } from './SessionHeader';
+import type { SessionGoal } from '../lib/wire.generated';
+import { sessionGroup, sessionRow } from '../test-wire';
 
 const model = {
   title: 'Investigate stalled stream',
@@ -203,12 +205,12 @@ describe('SessionHeader', () => {
     expect(screen.queryByText(goal.objective.trim())).not.toBeInTheDocument();
   });
   it('shows only model explanations below goal events', () => {
-    const goal = { ...STORY_GOAL, status: 'blocked', history: [
+    const goal: SessionGoal = { ...STORY_GOAL, status: 'blocked', history: [
       { status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: 't1' },
       { status: 'paused', changed_at: 2000, actor: 'gateway', reason: 'turn_failed', turn_id: 't2' },
       { status: 'active', changed_at: 3000, actor: 'user', reason: 'resume_command', turn_id: 't3' },
       { status: 'blocked', changed_at: 4000, actor: 'model', reason: 'model_blocked', turn_id: 't3' },
-    ] } as const;
+    ] };
     const goalExcerpt = vi.fn(() => 'Missing test data.');
     render(<SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn(), goalExcerpt }} />);
     fireEvent.click(screen.getByTitle(/^Goal:/));
@@ -229,10 +231,10 @@ describe('SessionHeader', () => {
 
   it('links goal intervals to their turns and leaves the total in the header', () => {
     const jumpToGoalTurn = vi.fn();
-    const goal = { ...STORY_GOAL, status: 'paused', history: [
+    const goal: SessionGoal = { ...STORY_GOAL, status: 'paused', history: [
       { status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: 't1' },
       { status: 'paused', changed_at: 13000, actor: 'gateway', reason: 'turn_failed', turn_id: 't2' },
-    ] } as const;
+    ] };
     render(<SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn(), jumpToGoalTurn }} />);
     fireEvent.click(screen.getByTitle(/^Goal:/));
     const panel = within(screen.getByRole('dialog', { name: 'Goal' }));
@@ -328,8 +330,8 @@ describe('SessionHeader', () => {
 
 describe('Spaces in the open session menu', () => {
   function mount(group_ids: string[] = [], show?: () => void) {
-    const session = { id: model.sessionId, root: '/work', project_id: 'p', group_ids, favorite_rank: 1, live: false, current_turn_id: null, server_time_ms: 1, turn_count: 0 };
-    const space = { owner_id: 'local', id: 'notes', name: 'Notes', color: 'blue', session_count: 0 };
+    const session = sessionRow({ id: model.sessionId, root: '/work', project_id: 'p', group_ids, favorite_rank: 1, server_time_ms: 1 });
+    const space = sessionGroup({ id: 'notes', name: 'Notes', color: 'blue' });
     const client = {
       base: 'https://local.test',
       session: vi.fn(async () => session),

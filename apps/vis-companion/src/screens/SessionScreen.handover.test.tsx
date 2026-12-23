@@ -7,7 +7,7 @@ import { stepRevisions } from '../dev/story-steps';
 import {
   renderSessionScreen, sessionFixture, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep,
 } from './session-screen-harness';
-import type { SseEvent, TranscriptTurn } from '../lib/types';
+import type { SseEvent, HeldTurn } from '../lib/types';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -98,7 +98,7 @@ describe('a finished turn handed to its persisted row', () => {
   it('goes directly to history when the finished request has attachments', async () => {
     const events = subscriptionHub();
     const attachments = [{ filename: 'report.gz', media_type: 'application/gzip', base64: 'YQ==' }];
-    const transcript = vi.fn(async () => [] as TranscriptTurn[]);
+    const transcript = vi.fn(async () => [] as HeldTurn[]);
     renderSessionScreen({
       attachSteps: [step],
       client: {
@@ -168,11 +168,11 @@ describe('the handover from the provisional row to the stored row', () => {
       blocks: [{ code: 'inspect()', started_at: Date.now(), duration_ms: 20 }] });
     const content = [{ id: 'b1', type: 'prose' as const, markdown: ANSWER }];
     const stored = turnRow({ turn_id: 'gw-1', request: REQUEST, content, steps: [closed],
-      created_at: Date.now(), input_tokens: 1200, output_tokens: 80 } as Partial<TranscriptTurn>);
-    const page = deferred<TranscriptTurn[]>();
+      created_at: Date.now(), input_tokens: 1200, output_tokens: 80 });
+    const page = deferred<HeldTurn[]>();
     const steps = deferred<object>();
     let ended = false;
-    const transcript = vi.fn(() => ended ? page.promise : Promise.resolve([] as TranscriptTurn[]));
+    const transcript = vi.fn(() => ended ? page.promise : Promise.resolve([] as HeldTurn[]));
     const readTurnSteps = vi.fn(() => steps.promise);
     renderSessionScreen({
       session: sessionFixture({ live: true, status: 'running', current_turn_id: 'gw-1', running_request: REQUEST }),
@@ -271,7 +271,7 @@ describe('a subagent turn that its leader stopped', () => {
 describe('a turn cancelled from this screen', () => {
   it('keeps one stable cancellation status while the transcript catches up', async () => {
     const events = subscriptionHub();
-    const persisted = deferred<TranscriptTurn[]>();
+    const persisted = deferred<HeldTurn[]>();
     const bubble = {
       id: 'gw-cancel',
       request: 'stop this turn',
@@ -322,7 +322,7 @@ describe('a turn cancelled from this screen', () => {
   it.each([
     ['gw-partial-cancel', 'cancelled', false],
     ['gw-named-cancel', 'interrupted', true],
-  ])('keeps partial agent work when %s settles as %s', async (turnId, status, named) => {
+  ] as const)('keeps partial agent work when %s settles as %s', async (turnId, status, named) => {
     const events = subscriptionHub();
     let finished = false;
     const step = turnStep(turnId, 1, { status: 'cancelled', revision: 2, thinking: 'PARTIAL AGENT WORK' });
@@ -425,8 +425,8 @@ describe('a turn cancelled from this screen', () => {
       prior_outcome: 'cancelled',
       created_at: Date.now(),
     });
-    let rows: TranscriptTurn[] = [];
-    let cached: TranscriptTurn[] = [];
+    let rows: HeldTurn[] = [];
+    let cached: HeldTurn[] = [];
 
     renderSessionScreen({
       attachSteps: [turnStep('gw-stopped', 1, { thinking: 'PARTIAL AGENT WORK' })],
@@ -622,7 +622,7 @@ describe("the wait for a finished turn's persisted row", () => {
   it('does not publish the old terminal transcript or metadata after navigation', async () => {
     vi.useFakeTimers();
     const events = subscriptionHub();
-    const persisted = deferred<TranscriptTurn[]>();
+    const persisted = deferred<HeldTurn[]>();
     const metadata = deferred<ReturnType<typeof sessionFixture>>();
     let settling = false;
     const row = (sid: string) => sessionFixture({ id: sid, title: `Session ${sid}` });

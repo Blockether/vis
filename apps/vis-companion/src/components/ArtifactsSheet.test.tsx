@@ -26,6 +26,7 @@ const client = {
 
 const artifact = (over: Partial<SessionArtifact>): SessionArtifact => ({
   key: over.key ?? 'i1:0',
+  attachmentId: 'i1-0',
   kind: 'image',
   name: 'revenue.png',
   media: 'PNG',

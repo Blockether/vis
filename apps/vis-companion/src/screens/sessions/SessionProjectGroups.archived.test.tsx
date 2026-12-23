@@ -6,9 +6,11 @@ import userEvent from '@testing-library/user-event';
 import type { SessionRowCommands } from '../../components/SessionList';
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
 import { ALL_SPACES, GatewayError, type GatewayClient } from '../../lib/gateway';
-import type { ArchiveView, BandWindow, GatewayConn, Session, SessionGroup } from '../../lib/types';
+import type { Session, SessionGroup } from '../../lib/wire.generated';
+import type { ArchiveView, BandWindow, GatewayConn } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import { MachineSpaces, ProjectGroup, type ProjectCreation } from './SessionProjectGroups';
+import { sessionGroup } from '../../test-wire';
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
@@ -21,23 +23,23 @@ const MENU = 'Spaces';
 const ARCHIVED_BANDS: BandWindow = { limit: 15, offset: 0 };
 
 /** Still active, and it holds one active session and one a reader archived inside it. */
-const WALLET: SessionGroup = {
+const WALLET: SessionGroup = sessionGroup({
   id: 'group-wallet',
   owner_id: 'local',
   name: 'Wallet work',
   color: 'blue',
   session_count: 2,
-};
+});
 
 /** Archived whole, with its one session: a band the project only paints while revealing. */
-const RECEIPTS: SessionGroup = {
+const RECEIPTS: SessionGroup = sessionGroup({
   id: 'group-receipts',
   owner_id: 'local',
   name: 'Receipts',
   color: 'amber',
   session_count: 1,
   archived_at: 1730000000,
-};
+});
 
 const [FIRST, SECOND, THIRD, FOURTH] = STORY_NEWER_PROJECT.rows;
 const ACTIVE: Session = { ...FIRST, group_ids: [WALLET.id] };

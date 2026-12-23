@@ -8,7 +8,7 @@ import { sessionBarClass } from './session-bar';
 import { Input } from '@/components/ui/input';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
-import type { SessionGoal } from '../lib/types';
+import type { SessionGoal } from '../lib/wire.generated';
 import { EDGE_MARGIN, menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
 import { useClock } from '../lib/clock';
 import { appStateWord, canOpenApp } from '../lib/app-view';

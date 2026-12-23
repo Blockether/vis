@@ -13,7 +13,7 @@ const rows = Array.from({ length: 40 }, (_, index) =>
     id: `s${index}`,
     title: `alpha ${String(index).padStart(2, '0')}`,
     root: '/Users/dev/alpha',
-    modified_at: at(40 - index),
+    modified_at: Date.parse(at(40 - index)),
   }),
 );
 
@@ -47,7 +47,7 @@ describe('gateway-backed project pages', () => {
           id: `alpha-${index}`,
           title: `Alpha ${index}`,
           root: '/Users/dev/alpha',
-          modified_at: at(200 - index),
+          modified_at: Date.parse(at(200 - index)),
         }),
       ),
       listSession({ id: 'beta', title: 'Beta session', root: '/Users/dev/beta' }),

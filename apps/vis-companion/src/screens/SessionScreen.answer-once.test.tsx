@@ -5,7 +5,7 @@ import { act, screen, waitFor } from '@testing-library/react';
 import {
   renderSessionScreen, sessionFixture, stepText, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep,
 } from './session-screen-harness';
-import type { SseEvent, TranscriptTurn } from '../lib/types';
+import type { SseEvent, HeldTurn } from '../lib/types';
 
 const linger = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -126,7 +126,7 @@ describe('an answer its own trace repeats', () => {
 describe('the answer of a stored row and the prose of its steps', () => {
   const ANSWER = 'The suite is green and the pin is unchanged.';
 
-  function mountRow(row: TranscriptTurn) {
+  function mountRow(row: HeldTurn) {
     renderSessionScreen({
       client: {
         cachedTranscript: () => [row],
@@ -135,7 +135,7 @@ describe('the answer of a stored row and the prose of its steps', () => {
     });
   }
 
-  const stored = (tid: string, prose: string, content: TranscriptTurn['content']) => turnRow({
+  const stored = (tid: string, prose: string, content: HeldTurn['content']) => turnRow({
     turn_id: tid,
     request: 'did anything else move',
     created_at: Date.now(),
@@ -170,7 +170,7 @@ describe('typed hands-free answer delivery', () => {
     ];
     const step = turnStep('typed-turn', 1, { status: 'done', revision: 2, presentation_content: content });
     const row = turnRow({ turn_id: 'typed-turn', request: 'show a typed result', content, steps: [step] });
-    let persisted: TranscriptTurn[] = [];
+    let persisted: HeldTurn[] = [];
     let persistedRead = false;
     renderSessionScreen({
       session: sessionFixture({ live: true, status: 'running', current_turn_id: 'typed-turn', running_request: row.request! }),

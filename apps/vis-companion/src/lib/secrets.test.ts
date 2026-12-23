@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { secretRow, secretRows } from './secrets';
-import type { SecretInfo } from './types';
+import type { SecretInfo } from './wire.generated';
 
 const row = (overrides: Partial<SecretInfo> = {}): SecretInfo => ({
   name: 'GITHUB_TOKEN',

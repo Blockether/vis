@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { favoriteRank, isFavorite, nextFavoriteRank } from './favorites';
-import type { Session } from './types';
+import type { Session } from './wire.generated';
 
 const session = (id: string, rank?: number | null): Session =>
   ({ id, title: id, favorite_rank: rank }) as Session;

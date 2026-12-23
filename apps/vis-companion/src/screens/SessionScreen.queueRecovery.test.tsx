@@ -6,7 +6,8 @@ import { collapsePastePlaceholders, createComposerPaste } from '../lib/paste';
 import { GatewayError } from '../lib/gateway';
 import { attached } from '../lib/attach-test-fixture';
 import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
-import type { QueuedTurn, Session, SseEvent } from '../lib/types';
+import type { Session } from '../lib/wire.generated';
+import type { QueuedTurn, SseEvent } from '../lib/types';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 

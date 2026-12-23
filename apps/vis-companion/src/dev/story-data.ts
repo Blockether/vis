@@ -22,7 +22,7 @@
 import { attachmentCapabilities } from '../lib/attachment-fixtures';
 import type { Automation, AutomationRun } from '../lib/automations';
 import type { AutomationsClient } from '../screens/AutomationsScreen';
-import { activityProjectionFromWire, type ActivityProjection } from '../lib/activity';
+import { activityProjectionFromWire } from '../lib/activity';
 import activityWire from '../../../../contract/fixtures/activity.json';
 import activityResults from '../../../../contract/fixtures/activity-results.json';
 import activityTables from '../../../../contract/fixtures/activity-tables.json';
@@ -37,24 +37,12 @@ import STORY_DOC_HTML from './story-coverage.html?raw';
 import liveViewWire from '../lib/live-view.fixture.json';
 import livePrimitivesWire from '../../../../contract/fixtures/live-primitives.json';
 import { createComposerPaste, type ComposerPaste } from '../lib/paste';
-import type {
-  ContentBlock,
-  FileMedia,
-  FileSuggestion,
-  FileWindow,
-  GatewayConn,
-  QueuedTurn,
-  QueuePausedInfo,
-  RouterProvider,
-  Session,
-  SessionGroup,
-  SessionUsage,
-  SlashCommand,
-  TranscriptStep,
-  TranscriptTurn,
-} from '../lib/types';
+import type { ActivityProjection, ContentBlock, FilePreview, QueuePausedMarker, Session, SessionGroup, Step } from '../lib/wire.generated';
+import type { FileSuggestion, GatewayConn, QueuedTurn, RouterProvider, SessionUsage, SlashCommand, HeldTurn, SessionHealthData } from '../lib/types';
 import type { GwHealth } from '../components/fleet-health';
 import type { ProviderAuth } from '../components/provider-auth';
+import { sessionGroup, sessionRow } from '../test-wire';
+import { groupColor } from '../lib/group-colors';
 
 /**
  * The fleet every story shares. Three machines, because two never show that the
@@ -666,7 +654,7 @@ export const STORY_SESSION = {
 } as const;
 
 /** The same session in the gateway row shape consumed by the real navigator. */
-export const STORY_SESSION_ROW: Session = {
+export const STORY_SESSION_ROW: Session = sessionRow({
   id: STORY_SESSION.id,
   title: STORY_SESSION.title,
   model: STORY_SESSION.model,
@@ -678,10 +666,10 @@ export const STORY_SESSION_ROW: Session = {
   is_awaiting_input: true,
   server_time_ms: Date.UTC(2030, 0, 2, 12, 0, 0),
   turn_count: STORY_SESSION.turns,
-  created_at: '2030-01-02T11:00:00.000Z',
-  modified_at: '2030-01-02T11:59:00.000Z',
+  created_at: Date.parse('2030-01-02T11:00:00.000Z'),
+  modified_at: Date.parse('2030-01-02T11:59:00.000Z'),
   root: STORY_SESSION.where,
-};
+});
 
 /** Messages a search found in one session, newest first; links and images stay inert. */
 export const STORY_SESSION_SEARCH_MATCH: SessionMatch = {
@@ -736,7 +724,7 @@ export const STORY_SESSION_USAGE: SessionUsage = {
 };
 
 /** Deterministic /usage response fixture, not live gateway data. */
-export const STORY_SESSION_HEALTH: import('../lib/types').SessionHealthData = {
+export const STORY_SESSION_HEALTH: SessionHealthData = {
   last_request_tokens: 138_020,
   budget_tokens: 200_000,
   reminder_tokens: 150_000,
@@ -1433,7 +1421,7 @@ export const STORY_QUEUE_CLIENT = {
 } as unknown as GatewayClient;
 
 /** One bounded window of a session file, standing where a pressed path pointed. */
-export const STORY_FILE_WINDOW: FileWindow = {
+export const STORY_FILE_WINDOW: Extract<FilePreview, { kind: 'text' }> = {
   kind: 'text',
   path: 'crates/gateway/vis-gateway-core/src/routes/files.rs',
   line: 4902,
@@ -1452,7 +1440,7 @@ export const STORY_FILE_WINDOW: FileWindow = {
 };
 
 /** A long recording on the gateway machine. The player streams it and loads no bytes first. */
-export const STORY_FILE_MEDIA: FileMedia = {
+export const STORY_FILE_MEDIA: Extract<FilePreview, { kind: 'media' }> = {
   kind: 'media',
   path: '/Users/me/Podcasts/zero-to-demo-day/final/zero-to-demo-day.mp3',
   media_type: 'audio/mpeg',
@@ -1462,7 +1450,7 @@ export const STORY_FILE_MEDIA: FileMedia = {
 };
 
 /** A preview reads one window and hands the editor a path; a story picks what it reads. */
-export function storyPreviewClient(answer: FileWindow | FileMedia | Error) {
+export function storyPreviewClient(answer: Extract<FilePreview, { kind: 'text' }> | Extract<FilePreview, { kind: 'media' }> | Error) {
   return {
     readPath: async () => {
       if (answer instanceof Error) throw answer;
@@ -1490,7 +1478,7 @@ export const STORY_QUEUED_TURNS: QueuedTurn[] = [
   },
 ];
 
-export const STORY_QUEUE_PAUSED: QueuePausedInfo = {
+export const STORY_QUEUE_PAUSED: QueuePausedMarker = {
   held: 2,
   reason: 'turn_failed',
 };
@@ -1574,6 +1562,7 @@ export const STORY_PROJECT_ROOTS = ['/Users/me/code/vis', '/Users/me/code/demo']
 export const STORY_ARTIFACTS: SessionArtifact[] = [
   {
     key: 'i7:0',
+    attachmentId: 'i7-0',
     kind: 'file',
     name: 'build.log',
     media: 'LOG',
@@ -1587,6 +1576,7 @@ export const STORY_ARTIFACTS: SessionArtifact[] = [
   },
   {
     key: 'i5:0',
+    attachmentId: 'i5-0',
     kind: 'file',
     name: 'release-notes.txt',
     media: 'TXT',
@@ -1600,6 +1590,7 @@ export const STORY_ARTIFACTS: SessionArtifact[] = [
   },
   {
     key: 'i3:0',
+    attachmentId: 'i3-0',
     kind: 'file',
     name: 'vis-companion-debug-2026-05-14.zip',
     media: 'ZIP',
@@ -1627,7 +1618,7 @@ export const STORY_ARTIFACTS: SessionArtifact[] = [
  * progress note, which starts the next group, and is unfinished, which is the only
  * state that draws the live marker and runs the line past its own step.
  */
-export const STORY_TURN_STEPS: TranscriptStep[] = storySteps([
+export const STORY_TURN_STEPS: Step[] = storySteps([
   {
     id: 'i1',
     position: 1,
@@ -1684,7 +1675,7 @@ export const STORY_TURN_STEPS: TranscriptStep[] = storySteps([
  * and the thread stops at the last step — the state a transcript is READ in, and
  * the one a running-only fixture never shows.
  */
-export const STORY_TURN_STEPS_SETTLED: TranscriptStep[] = STORY_TURN_STEPS.map((step) => {
+export const STORY_TURN_STEPS_SETTLED: Step[] = STORY_TURN_STEPS.map((step) => {
   // The middle step FAILED and the turn carried on past it; the last one was
   // STOPPED before it finished. A settled sheet where everything worked is
   // the one sheet that proves nothing: the marker for a step that ended
@@ -1722,7 +1713,7 @@ export const STORY_TURN_STEPS_SETTLED: TranscriptStep[] = STORY_TURN_STEPS.map((
  * Cycled from the settled fixture so the marks alternate and every render of
  * this sheet is the same one.
  */
-export const STORY_TURN_STEPS_LONG: TranscriptStep[] = Array.from(
+export const STORY_TURN_STEPS_LONG: Step[] = Array.from(
   { length: 120 },
   (_, index) => {
     const source = STORY_TURN_STEPS_SETTLED[index % STORY_TURN_STEPS_SETTLED.length];
@@ -1742,7 +1733,7 @@ export const STORY_TURN_STEPS_LONG: TranscriptStep[] = Array.from(
  * be compared: they are the transcript's whole structure, and a few pixels of
  * drift between them reads as a wobble rather than as a column.
  */
-export const STORY_EXCHANGE_TURN: TranscriptTurn = {
+export const STORY_EXCHANGE_TURN: HeldTurn = {
   turn_id: 'turn-exchange',
   request: 'The steps of a turn read as a pile. Make them read as one thread.',
   status: 'completed',
@@ -1818,7 +1809,7 @@ export const STORY_COMPOSER_SUBSCRIPTIONS = {
 } as unknown as SessionSubscriptionHub;
 
 /** First migrated symbol: the listing owns its heading, totals and entries. */
-export const STORY_LISTING: TranscriptStep[] = storySteps([
+export const STORY_LISTING: Step[] = storySteps([
   {
     id: 'listing',
     position: 1,
@@ -1904,6 +1895,8 @@ export const ACTIVITY_LISTING_BATCH: ActivityProjection = {
   ],
 };
 
+type ErrorBlock = Extract<ContentBlock, { type: 'error' }>;
+
 /**
  * EVERY PROVIDER FAILURE THE ENGINE CAN NAME. This is the product taxonomy, not
  * a collection of HTTP examples: no route, no response, an HTTP rejection and a
@@ -1914,8 +1907,8 @@ function storyProviderError(
   title: string,
   explanation: string,
   nextStep: string,
-  extra: Partial<ContentBlock> = {},
-): ContentBlock {
+  extra: Partial<ErrorBlock> = {},
+): ErrorBlock {
   return {
     id: `provider-${kind}`,
     type: 'error',
@@ -2122,7 +2115,7 @@ function fleetRow(
   state: 'idle' | 'running' | 'awaiting' = 'idle',
 ): Session {
   const at = new Date(STORY_FLEET_NOW - minutesAgo * 60_000).toISOString();
-  return {
+  return sessionRow({
     id,
     title,
     status: state === 'idle' ? 'idle' : 'running',
@@ -2131,11 +2124,11 @@ function fleetRow(
     is_awaiting_input: state === 'awaiting',
     favorite_rank: null,
     turn_count: turns,
-    created_at: at,
-    modified_at: at,
+    created_at: Date.parse(at),
+    modified_at: Date.parse(at),
     server_time_ms: STORY_FLEET_NOW,
     root,
-  };
+  });
 }
 
 /** Four checkouts on one machine — the shape the list is read in every day. */
@@ -2304,7 +2297,7 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
     // A row in a Space nothing here has read yet. The SPACE owns its name and its colour,
     // so the fixture stands the same placeholder the screen does until it is read.
     for (const id of all.flatMap(spacesOf))
-      if (!named.has(id)) named.set(id, { id, owner_id: 'local', name: 'Space', color: 'slate', session_count: 0 });
+      if (!named.has(id)) named.set(id, sessionGroup({ id, name: 'Space', color: 'slate' }));
     return [...named.values()]
       .filter((group) => !dropped.has(group.id))
       .map((group) => ({
@@ -2412,7 +2405,10 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
         id: `story-group-${made.length + 1}`,
         owner_id: 'local',
         name: typeof body.name === 'string' ? body.name : 'Space',
-        color: typeof body.color === 'string' ? body.color : 'slate',
+        color: groupColor(typeof body.color === 'string' ? body.color : null),
+        created_at: Date.now(),
+        active_at: Date.now(),
+        archived_at: null,
         session_count: 0,
       };
       // The gateway lists the freshest group first, and a new group is the freshest.
@@ -2440,10 +2436,18 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
       const body = sent(init);
       // A band the fixture's own rows named is overridden by a made one with its id.
       const next: SessionGroup = {
-        ...(band ?? { id: gid, owner_id: 'local', name: 'Space', color: 'slate' }),
+        ...(band ?? {
+          id: gid,
+          owner_id: 'local',
+          name: 'Space',
+          color: 'slate',
+          created_at: Date.now(),
+          active_at: Date.now(),
+          archived_at: null,
+        }),
         session_count: band?.session_count ?? 0,
         ...(typeof body.name === 'string' ? { name: body.name } : {}),
-        ...(typeof body.color === 'string' ? { color: body.color } : {}),
+        ...(typeof body.color === 'string' ? { color: groupColor(body.color) } : {}),
       };
       const held = made.findIndex((one) => one.id === gid);
       if (held === -1) made.push(next);

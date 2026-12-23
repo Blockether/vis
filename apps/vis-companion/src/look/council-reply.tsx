@@ -4,7 +4,7 @@ import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import { useEffect } from 'react';
 import { AssistantMessage } from '../components/ChatContent';
 import { OpenSessionContext } from '../lib/open-session';
-import type { TranscriptTurn } from '../lib/types';
+import type { HeldTurn } from '../lib/types';
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 const MESSAGE = [
@@ -36,7 +36,7 @@ const turn = {
     author_title: 'Naprawa wklejania tekstu',
   },
   content: [{ id: 'answer', type: 'prose', markdown: ANSWER }],
-} as unknown as TranscriptTurn;
+} as unknown as HeldTurn;
 
 const hub = { subscribeFleet: () => () => {} } as unknown as SessionSubscriptionHub;
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Session, GatewayConn } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
+import type { GatewayConn } from '../../lib/types';
 import { unreadAfterVisit, unreadTurnCount } from '../../lib/unread';
 import { clearMachineOutage, isMachineHidden, rememberMachineOutage } from '../../lib/fleet-outage';
 import {

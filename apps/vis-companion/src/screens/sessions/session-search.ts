@@ -5,7 +5,8 @@ import { draftSearchText } from '../../components/session-labels';
 import { searchSelection, useOpenSessionHits } from '../../components/use-open-session-hits';
 import { useSessionSearchScope } from './SessionSearchScopes';
 import type { SessionMatch, SessionMatchHit, GatewayClient } from '../../lib/gateway';
-import type { Session, GatewayConn } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
+import type { GatewayConn } from '../../lib/types';
 import { draftMessageKey } from '../../lib/draft-messages';
 import { isFavorite } from '../../lib/favorites';
 import {

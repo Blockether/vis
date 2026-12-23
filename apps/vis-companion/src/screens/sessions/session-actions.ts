@@ -14,7 +14,8 @@ import { machineKey, projectPath, sessionSpaces, type FleetMachine, type Project
 import { createAttempt, creationKey } from './creation-key';
 import { clientFor, type useFleet, type useReadMarks } from './fleet-state';
 import { filterProjects, GatewayError, type GatewayClient, type ProjectWindows } from '../../lib/gateway';
-import type { GatewayConn, Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
+import type { GatewayConn } from '../../lib/types';
 import type { useMachineReader } from './fleet-reader';
 import type { usePollReader } from './fleet-polling';
 import type { Props } from '../SessionsScreen';
@@ -268,7 +269,7 @@ export function useRowActions(
         return {
           ...machine,
           sessions: rows.map((row) =>
-            row.id === sid ? { ...row, title, ...renamed, id: sid } : row,
+            row.id === sid ? { ...row, ...renamed, id: sid } : row,
           ),
         };
       });

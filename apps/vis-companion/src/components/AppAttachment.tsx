@@ -32,7 +32,7 @@ import {
   shortcutName,
 } from '../lib/app-shortcuts';
 import { SessionEventsContext } from '../lib/session-events';
-import type { IterationAttachment } from '../lib/types';
+import type { IterationAttachment } from '../lib/wire.generated';
 import { type ViewCopy, type ViewReorderAction } from '../lib/view';
 import type { AppNodeActions } from './AppNodes';
 import { ActionStatus } from './ReviewDraft';
@@ -493,6 +493,9 @@ function AppRowButton({ embedded, name, word, open, isOpenable, icon }: {
  * Full screen opens the same app in the session dialog. An app without the inline
  * surface never shows its frame in the turn: its row opens it full screen.
  */
+/** The file of an app: its row in the turn, or the open view before that row lands. */
+export type AppFile = Pick<IterationAttachment, 'filename' | 'view_id'>;
+
 export const AppAttachmentRow = memo(function AppAttachmentRow({
   client,
   sid,
@@ -501,7 +504,7 @@ export const AppAttachmentRow = memo(function AppAttachmentRow({
 }: {
   client: GatewayClient;
   sid: string;
-  attachment: IterationAttachment;
+  attachment: AppFile;
   embedded?: boolean;
 }) {
   const viewId = attachment.view_id ?? '';

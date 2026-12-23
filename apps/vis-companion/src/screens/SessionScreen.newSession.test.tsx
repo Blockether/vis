@@ -5,10 +5,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 
-/** A session of the `notes` project, filed in one of its groups. */
+/** A session of the `notes` project, filed in a Space. */
 const inNotes = () =>
   sessionFixture({
-    group_id: 'g-receipts',
+    group_ids: ['g-receipts'],
     root: '/Users/dev/notes',
   });
 

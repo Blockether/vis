@@ -5,7 +5,8 @@ import { STORY_GOAL } from '../dev/story-data';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import viewCases from '../../../../contract/fixtures/view.json';
-import type { Session } from './types';
+import type { Session } from './wire.generated';
+import { sessionRow } from '../test-wire';
 
 class MemoryStorage implements Storage {
   private readonly rows = new Map<string, string>();
@@ -1130,7 +1131,7 @@ describe('GatewayClient rolling transcript cache', () => {
   const transcriptResponse = (sid: string) =>
     new Response(
       JSON.stringify({
-        turns: [{ id: `turn-${sid}`, status: 'completed' }],
+        turns: [{ turn_id: `turn-${sid}`, status: 'completed' }],
         total: 1,
         offset: 0,
         has_more: false,
@@ -1153,14 +1154,14 @@ describe('GatewayClient rolling transcript cache', () => {
       await first.transcript(`session-${index}`);
     }
     await second.transcript('other-session');
-    expect(first.cachedTranscript('session-1')?.map((turn) => turn.id)).toEqual(['turn-session-1']);
+    expect(first.cachedTranscript('session-1')?.map((turn) => turn.turn_id)).toEqual(['turn-session-1']);
 
     await first.transcript('session-11');
 
     expect(first.cachedTranscript('session-2')).toBeNull();
-    expect(first.cachedTranscript('session-1')?.map((turn) => turn.id)).toEqual(['turn-session-1']);
-    expect(first.cachedTranscript('session-11')?.map((turn) => turn.id)).toEqual(['turn-session-11']);
-    expect(second.cachedTranscript('other-session')?.map((turn) => turn.id)).toEqual([
+    expect(first.cachedTranscript('session-1')?.map((turn) => turn.turn_id)).toEqual(['turn-session-1']);
+    expect(first.cachedTranscript('session-11')?.map((turn) => turn.turn_id)).toEqual(['turn-session-11']);
+    expect(second.cachedTranscript('other-session')?.map((turn) => turn.turn_id)).toEqual([
       'turn-other-session',
     ]);
 
@@ -1170,11 +1171,11 @@ describe('GatewayClient rolling transcript cache', () => {
     const coldFirst = new cold.GatewayClient(conn);
     const coldSecond = new cold.GatewayClient({ url: 'http://second.example.com:7890' });
     expect(coldFirst.cachedTranscript('session-2')).toBeNull();
-    expect(coldFirst.cachedTranscript('session-1')?.map((turn) => turn.id)).toEqual(['turn-session-1']);
-    expect(coldFirst.cachedTranscript('session-11')?.map((turn) => turn.id)).toEqual([
+    expect(coldFirst.cachedTranscript('session-1')?.map((turn) => turn.turn_id)).toEqual(['turn-session-1']);
+    expect(coldFirst.cachedTranscript('session-11')?.map((turn) => turn.turn_id)).toEqual([
       'turn-session-11',
     ]);
-    expect(coldSecond.cachedTranscript('other-session')?.map((turn) => turn.id)).toEqual([
+    expect(coldSecond.cachedTranscript('other-session')?.map((turn) => turn.turn_id)).toEqual([
       'turn-other-session',
     ]);
   });
@@ -1223,7 +1224,7 @@ describe('GatewayClient rolling transcript cache', () => {
     releaseTranscript(
       new Response(
         JSON.stringify({
-          turns: [{ id: 'turn-active-session', status: 'running' }],
+          turns: [{ turn_id: 'turn-active-session', status: 'running' }],
           total: 1,
           offset: 0,
           has_more: false,
@@ -1231,7 +1232,7 @@ describe('GatewayClient rolling transcript cache', () => {
       ),
     );
     await vi.waitFor(() =>
-      expect(client.cachedTranscript('active-session')?.map((turn) => turn.id)).toEqual([
+      expect(client.cachedTranscript('active-session')?.map((turn) => turn.turn_id)).toEqual([
         'turn-active-session',
       ]),
     );
@@ -1262,8 +1263,8 @@ describe('GatewayClient rolling transcript cache', () => {
             new Response(
               JSON.stringify({
                 turns: [
-                  { id: 'turn-1', status: 'completed' },
-                  { id: 'turn-2', status: 'running' },
+                  { turn_id: 'turn-1', status: 'completed' },
+                  { turn_id: 'turn-2', status: 'running' },
                 ],
                 total: 2,
                 offset: 0,
@@ -1294,7 +1295,7 @@ describe('GatewayClient rolling transcript cache', () => {
 
     await client.listSessions();
     await vi.waitFor(() =>
-      expect(client.cachedTranscript('news-session')?.map((turn) => turn.id)).toEqual([
+      expect(client.cachedTranscript('news-session')?.map((turn) => turn.turn_id)).toEqual([
         'turn-1',
         'turn-2',
       ]),
@@ -1318,8 +1319,8 @@ describe('GatewayClient rolling transcript cache', () => {
       new Response(
         JSON.stringify({
           turns: [
-            { id: 'turn-1', status: 'completed' },
-            { id: 'turn-2', status: 'completed' },
+            { turn_id: 'turn-1', status: 'completed' },
+            { turn_id: 'turn-2', status: 'completed' },
           ],
           total: 2,
           offset: 0,
@@ -1954,15 +1955,15 @@ describe('GatewayClient turn cancellation', () => {
 // "nothing moved" about a transcript that was missing the newest turn.
 describe('GatewayClient transcript revalidation', () => {
   it('does not stamp a transcript page with a session row that outruns it', async () => {
-    const answered = {
+    const answered = sessionRow({
       id: 'session-1',
       title: 'Cached session',
       live: false,
       current_turn_id: null,
       turn_count: 2,
       server_time_ms: 0,
-      modified_at: '2026-08-14T03:00:02Z',
-    };
+      modified_at: Date.parse('2026-08-14T03:00:02Z'),
+    });
     const stale = [{ turn_id: 'turn-1', request: 'first', status: 'completed' }];
     const fresh = [...stale, { turn_id: 'turn-2', request: 'second', status: 'completed' }];
     let turns = stale;
@@ -2000,15 +2001,15 @@ describe('GatewayClient transcript revalidation', () => {
   // tick of a running turn, because a cached 'running' row always counted as moved.
   // The row still naming that turn as live is no news; the row letting it go is.
   it('rereads a running placeholder only once the row no longer names it live', async () => {
-    const running = {
+    const running = sessionRow({
       id: 'session-1',
       title: 'Running',
       live: true,
       current_turn_id: 'turn-1',
       turn_count: 1,
       server_time_ms: 0,
-      modified_at: '2026-08-14T03:00:00Z',
-    };
+      modified_at: Date.parse('2026-08-14T03:00:00Z'),
+    });
     const fetched = vi.fn((url: string) =>
       Promise.resolve(
         new Response(
@@ -2042,7 +2043,7 @@ describe('GatewayClient opening a session', () => {
   const page = (sid: string) =>
     new Response(
       JSON.stringify({
-        turns: [{ id: `turn-${sid}`, status: 'completed' }],
+        turns: [{ turn_id: `turn-${sid}`, status: 'completed' }],
         total: 1,
         offset: 0,
         has_more: false,
@@ -2071,7 +2072,7 @@ describe('GatewayClient opening a session', () => {
 
     await vi.waitFor(() => expect(paths).toHaveLength(3));
     expect(paths[2]).toBe('/v1/sessions/session-1/transcript');
-    expect((await opening).map((turn) => turn.id)).toEqual(['turn-session-1']);
+    expect((await opening).map((turn) => turn.turn_id)).toEqual(['turn-session-1']);
     for (const release of held.splice(0)) release();
   });
 
@@ -2083,20 +2084,20 @@ describe('GatewayClient opening a session', () => {
     vi.stubGlobal('fetch', fetch);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);
-    const row = {
+    const row = sessionRow({
       id: 'session-1',
       title: 'Reached for',
       live: false,
       turn_count: 1,
-      modified_at: '2026-08-15T12:00:00Z',
-    } as Session;
+      modified_at: Date.parse('2026-08-15T12:00:00Z'),
+    }) as Session;
 
     client.warmTranscript(row);
     const opening = client.openingTranscript('session-1');
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     answer?.();
 
-    expect((await opening).map((turn) => turn.id)).toEqual(['turn-session-1']);
+    expect((await opening).map((turn) => turn.turn_id)).toEqual(['turn-session-1']);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

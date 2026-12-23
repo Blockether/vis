@@ -1,4 +1,4 @@
-import type { IterationAttachment, TranscriptionSegment } from './types';
+import type { IterationAttachment, TranscriptionSegment } from './wire.generated';
 import { attachmentIsAudio, isSubtitleMedia } from './artifacts';
 
 /**
@@ -83,7 +83,7 @@ export function subtitleSegments(cues: SubtitleCue[]): TranscriptionSegment[] {
   }));
 }
 
-function stem(name: string | undefined): string {
+function stem(name: string | null | undefined): string {
   const base = (name ?? '').trim().toLowerCase();
   const dot = base.lastIndexOf('.');
   return dot > 0 ? base.slice(0, dot) : base;

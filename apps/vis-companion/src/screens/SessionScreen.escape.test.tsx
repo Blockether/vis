@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SessionSearchDialog } from '../components/SessionSearchDialog';
 import { isLayerUp, useBackLayer } from '../lib/edge-back';
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { sessionAgent } from '../test-wire';
 
 const runningTurn = () => ({
   turn: {
@@ -112,7 +113,7 @@ describe('Escape over a running turn', () => {
     const cancelTurn = vi.fn(() => Promise.resolve(null));
     const row = { session_id: 's1', parent_id: 'lead', leader_id: 'lead', team_id: 't1', task: 'Fix', status: 'running', iterations_used: 1 };
     renderSessionScreen({
-      session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
+      session: sessionFixture({ title: 'Fix the parser', agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }) }),
       client: { cachedRunningTurn: runningTurn, cancelTurn, cachedAgents: () => [row] },
     });
     await screen.findByRole('heading', { name: 'Fix the parser' });

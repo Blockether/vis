@@ -1,5 +1,5 @@
 import { livePlacement, viewDrafts, type LiveView } from './live-view';
-import type { TurnComment } from './types';
+import type { TurnComment } from './wire.generated';
 
 /** One saved app draft that the next message of the session adds. */
 export interface ComposerComment extends TurnComment {

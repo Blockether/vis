@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onSettingChange } from '../../lib/gateway';
-import type { ModelPref, RouterModelDetails, RouterProvider, Toggle } from '../../lib/types';
+import type { SessionModelPair } from '../../lib/wire.generated';
+import type { RouterModelDetails, RouterProvider, Toggle } from '../../lib/types';
 import { onWake } from '../../lib/wake';
 import type { SessionParts } from './model';
 
@@ -77,13 +78,13 @@ export function useModelPreferences({
   // The session's provider/model pick. Seeded from the client's snapshot so the
   // header chip names the model on the FIRST frame instead of reading "model"
   // until the gateway answers, then written through by authoritative events and picks.
-  const [modelPref, setModelPref] = useState<ModelPref | null>(() =>
+  const [modelPref, setModelPref] = useState<SessionModelPair>(() =>
     client.cachedSessionModel(sid),
   );
   // An initial GET may finish after a gateway model event. The revision makes that
   // older read observational only instead of letting it roll the session backward.
   const modelPrefRevisionRef = useRef(0);
-  const commitModelPref = useCallback((pref: ModelPref | null) => {
+  const commitModelPref = useCallback((pref: SessionModelPair) => {
     modelPrefRevisionRef.current += 1;
     setModelPref(pref);
   }, []);
@@ -125,7 +126,7 @@ export function useResponseSettings({
   // The default route of THIS session, shown when it pins nothing: a project
   // `.vis/config.yml` overlay can set it. Same seed: resolving the gateway
   // default costs a `/v1/router` probe on a cold daemon.
-  const [defaultPref, setDefaultPref] = useState<ModelPref | null>(() =>
+  const [defaultPref, setDefaultPref] = useState<SessionModelPair>(() =>
     client.cachedDefaultModel(sid),
   );
   const [modelFleet, setModelFleet] = useState<RouterProvider[] | null>(() =>

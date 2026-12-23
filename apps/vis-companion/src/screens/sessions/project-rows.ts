@@ -12,7 +12,7 @@ import {
 } from '../../lib/fleet';
 import type { ShelfRest } from '../../lib/gateway';
 import { useListMotion } from '../../lib/list-motion';
-import type { Session, SessionGroup, SessionGroupPage } from '../../lib/types';
+import type { Session, SessionGroup, SessionGroupPage } from '../../lib/wire.generated';
 import { unreadAfterVisit } from '../../lib/unread';
 import {
   NO_ROWS,

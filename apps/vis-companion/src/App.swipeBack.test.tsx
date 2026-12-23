@@ -20,7 +20,7 @@ const fleet = () => [
         id: 'one',
         title: 'Alpha one',
         root: '/Users/dev/alpha',
-        modified_at: '2024-05-01T11:00:00Z',
+        modified_at: Date.parse('2024-05-01T11:00:00Z'),
       }),
     ],
   },

@@ -35,7 +35,7 @@ import { SHELF_ROWS, nestAgentSessions } from './agent-nesting';
 import { creationKey } from './creation-key';
 import { cn } from '@/lib/utils';
 import { fromProjectMenu } from './project-actions';
-import type { SessionGroup } from '../../lib/types';
+import type { SessionGroup } from '@/lib/wire.generated';
 import type { GroupStatusCounts } from './project-rows';
 import type { SectionSelection } from './project-selection';
 import type { ProjectView } from './SessionProjectGroups';

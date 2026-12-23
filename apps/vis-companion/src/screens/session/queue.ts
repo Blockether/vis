@@ -7,7 +7,8 @@ import {
 } from '../../lib/gateway';
 import type { ComposerPaste } from '../../lib/paste';
 import type { PromptRecall } from '../../lib/prompt-history';
-import type { GatewayAttachment, QueuePausedInfo, QueuedTurn, TranscriptAttachment } from '../../lib/types';
+import type { QueuePausedMarker } from '../../lib/wire.generated';
+import type { GatewayAttachment, QueuedTurn, HeldAttachment } from '../../lib/types';
 import { randomUuid } from '../../lib/uuid';
 import type { SessionParts } from './model';
 import { turnHasStarted } from './turn-data';
@@ -107,7 +108,7 @@ export function useTurnQueue({
       client.forgetQueuedTurn(sid, id);
     }
   }, [client, drained, sid]);
-  const [queuePaused, setQueuePaused] = useState<QueuePausedInfo | null>(null);
+  const [queuePaused, setQueuePaused] = useState<QueuePausedMarker | null>(null);
   // In-flight snapshots must not undo a newer live pause or resume.
   const queuePausedRevisionRef = useRef(0);
 
@@ -207,7 +208,7 @@ export function useQueuedDrafts({
       return;
     }
     const aside = draft?.attachments ?? [];
-    const apply = (rows: TranscriptAttachment[]) => {
+    const apply = (rows: HeldAttachment[]) => {
       const incoming = rows.filter(hasAttachmentBytes).map(pendingFromGateway);
       const restored = restoreImageReferences('', [], text, incoming, 0);
       imageCounterRef.current = restored.counter;

@@ -16,7 +16,7 @@ import {
   type SyntaxSegment,
 } from "../lib/syntax";
 import { fileName, type SessionFileRead } from "../lib/session-file";
-import type { FileMedia, FileWindow, TranscriptionSegment } from "../lib/types";
+import type { FilePreview, IterationAttachment, TranscriptionSegment } from '../lib/wire.generated';
 import { commentLines, type FileComment } from "../lib/file-comments";
 import { Markdown } from "./ChatContent";
 import { MediaRecording, RecordingPlayer } from "./Media";
@@ -124,7 +124,7 @@ export function FileLines({
   line,
   notes,
 }: {
-  file: FileWindow;
+  file: Extract<FilePreview, { kind: 'text' }>;
   path: string;
   line?: number;
   notes?: LineComments;
@@ -403,14 +403,14 @@ export function MediaPreview({
   transcriptionSegments,
   transcriptionStatus,
 }: {
-  file: FileMedia;
+  file: Extract<FilePreview, { kind: 'media' }>;
   name: string;
   src: string;
   onError: () => void;
   /** The words of a recording, when the gateway read them; see `MediaRecording`. */
   transcription?: string;
   transcriptionSegments?: TranscriptionSegment[];
-  transcriptionStatus?: string;
+  transcriptionStatus?: IterationAttachment['transcription_status'];
 }) {
   const meta = mediaMeta({
     filename: name,

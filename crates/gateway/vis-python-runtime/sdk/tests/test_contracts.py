@@ -781,10 +781,16 @@ class _Renderer:
             self.fail(node, "`properties` without `type`")
         return self.anything(node)
 
+    def is_anything(self, node, hint):
+        if "$ref" in node:
+            node = self.target(node["$ref"])
+        return self.type_of(node, hint + "Value") == "JSONValue"
+
     def object_type(self, node, hint):
         extra = node.get("additionalProperties", True)
         if node.get("properties") or extra is False:
-            if isinstance(extra, dict):
+            # Extra keys with any JSON say no more than an open object.
+            if isinstance(extra, dict) and not self.is_anything(extra, hint):
                 self.fail(node, "typed extra keys beside `properties`")
             return self.typed_dict(hint, node)
         if node.get("required"):
@@ -1195,6 +1201,9 @@ def test_response_types_are_current_with_the_gateway_schema():
 # the test below: give it a schema, or a reason here.
 _OPEN = {
     "The person, the extension or the model chooses this data.": """
+        content.json#/$defs/block/oneOf/6/properties/error
+        content.json#/$defs/block/oneOf/6/properties/input
+        content.json#/$defs/block/oneOf/6/properties/output
         extension.json#/$defs/parameter/properties/default
         gateway.json#/$defs/app_door_answer
         gateway.json#/$defs/client_call_result/oneOf/0/properties/result
@@ -1260,7 +1269,6 @@ _OPEN = {
         gateway.json#/$defs/provider_presets/properties/presets/items
         gateway.json#/$defs/router_fleet/properties/providers/items
         gateway.json#/$defs/session/properties/response_controls/properties/detail
-        gateway.json#/$defs/session_artifacts/properties/artifacts/items
         gateway.json#/$defs/session_context
         gateway.json#/$defs/session_history/properties/matches/items
         gateway.json#/$defs/session_history/properties/session
@@ -1270,18 +1278,11 @@ _OPEN = {
         gateway.json#/$defs/setting/properties/editor_options
         gateway.json#/$defs/settings/properties/lineage/items
         gateway.json#/$defs/speech_voice/properties/voice
-        gateway.json#/$defs/step/properties/attachments/items
-        gateway.json#/$defs/step/properties/error
-        gateway.json#/$defs/step/properties/user_input/items/properties/attachment_previews/items
         gateway.json#/$defs/step_block/properties/render_segments
         gateway.json#/$defs/step_block/properties/result_detail
-        gateway.json#/$defs/step_block/properties/tag
-        gateway.json#/$defs/trace_run/properties/error
-        gateway.json#/$defs/turn/properties/content/items
-        gateway.json#/$defs/turn_attachments/properties/attachments/items
+        gateway.json#/$defs/step_error/properties/data
+        gateway.json#/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items
         gateway.json#/$defs/turn_queued_deleted_payload/properties/attachments/items
-        gateway.json#/$defs/turn_queued_payload/properties/attachment_previews/items
-        gateway.json#/$defs/turn_queued_updated_payload/properties/attachment_previews/items
         gateway.json#/$defs/view_requests/properties/requests/items
         provider.json#/$defs/limit_row/properties/subject
         provider.json#/$defs/report/properties/error/properties/data

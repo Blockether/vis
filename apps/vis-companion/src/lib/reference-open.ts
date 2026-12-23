@@ -3,7 +3,7 @@ import { attachmentIsAudio, attachmentIsVideo, isArchiveMedia, isPdfMedia } from
 import { desktopInvoke, openExternalUrl } from './desktop';
 import type { GatewayClient } from './gateway';
 import type { PdfRangeSource } from './pdf-annotate';
-import type { AttachmentLink, IterationAttachment } from './types';
+import type { AttachmentLink, IterationAttachment } from './wire.generated';
 
 /**
  * OPENING A FILE THAT THE SESSION DATABASE DOES NOT KEEP (#451).
@@ -25,7 +25,7 @@ import type { AttachmentLink, IterationAttachment } from './types';
 export type ReferencePlan = 'stream' | 'read' | 'open' | 'reveal' | 'download' | 'system';
 
 export function referencePlan(
-  attachment: IterationAttachment,
+  attachment: Pick<IterationAttachment, 'path' | 'filename' | 'media_type' | 'size'>,
   host: FileHost = fileHost(),
 ): ReferencePlan {
   if (attachmentIsAudio(attachment) || attachmentIsVideo(attachment)) return 'stream';
@@ -37,7 +37,7 @@ export function referencePlan(
 
 /** How this host gives the file to another app or to the disk, the PDF reader not counted. */
 export function handOffPlan(
-  attachment: IterationAttachment,
+  attachment: Pick<IterationAttachment, 'path' | 'filename' | 'media_type' | 'size'>,
   host: FileHost = fileHost(),
 ): 'open' | 'reveal' | 'download' | 'system' {
   if (host === 'desktop') {

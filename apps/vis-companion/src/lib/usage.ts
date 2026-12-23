@@ -1,4 +1,4 @@
-import type { TranscriptTurn } from './types';
+import type { HeldTurn } from './types';
 
 /**
  * Turn usage math and the canonical `meta-tokens` / `meta-cost` renderers shared
@@ -62,23 +62,17 @@ export function formatCost(value?: number): string | null {
  * gateway repeated, so re-rendering a long session re-reads these numbers
  * instead of re-deriving them per bubble, per frame.
  */
-const turnTotals = new WeakMap<TranscriptTurn, Usage>();
+const turnTotals = new WeakMap<HeldTurn, Usage>();
 
-/** One turn's token + cost slots, tolerating every shape the wire has carried. */
-export function turnUsage(turn: TranscriptTurn): Usage {
+/** One turn's token + cost slots, zero where the gateway counted none. */
+export function turnUsage(turn: HeldTurn): Usage {
   const memo = turnTotals.get(turn);
   if (memo) return memo;
-  const costMap = typeof turn.cost === 'object' && turn.cost ? turn.cost : undefined;
   const usage = {
-    input: finiteNumber(turn.tokens?.input, turn.input_tokens) ?? 0,
-    output: finiteNumber(turn.tokens?.output, turn.output_tokens) ?? 0,
-    cached: finiteNumber(turn.tokens?.cached, turn.input_cache_read_tokens) ?? 0,
-    cost:
-      finiteNumber(
-        // A settled turn can still carry the running transcript's flat total.
-        typeof turn.cost === 'number' ? turn.cost : costMap?.total_cost,
-        turn.total_cost,
-      ) ?? 0,
+    input: finiteNumber(turn.input_tokens) ?? 0,
+    output: finiteNumber(turn.output_tokens) ?? 0,
+    cached: finiteNumber(turn.input_cache_read_tokens) ?? 0,
+    cost: finiteNumber(turn.total_cost) ?? 0,
   };
   turnTotals.set(turn, usage);
   return usage;

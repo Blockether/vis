@@ -31,15 +31,17 @@ import {
   shortAge,
   type FleetMachine,
 } from './fleet';
-import type { GatewayConn, GatewayOverview, Session } from './types';
+import type { ProjectOverview, Session } from './wire.generated';
+import type { GatewayConn } from './types';
 import { unreadTurnCount } from './unread';
+import { projectTally, sessionRow } from '../test-wire';
 
 const studio: GatewayConn = { url: 'http://studio.local:7890', label: 'studio' };
 const tower: GatewayConn = { url: 'http://tower.local:7890' };
 const vps: GatewayConn = { url: 'http://10.0.0.5:7890', label: 'vps-eu' };
 
 function session(id: string, extra: Partial<Session> = {}): Session {
-  return {
+  return sessionRow({
     id,
     title: id,
     live: false,
@@ -47,7 +49,7 @@ function session(id: string, extra: Partial<Session> = {}): Session {
     turn_count: 0,
     server_time_ms: 0,
     ...extra,
-  };
+  });
 }
 
 // Regression, user report (paraphrased: the INPUT NEEDED mark does not go away
@@ -58,10 +60,6 @@ describe('open input requests', () => {
     const parked = session('s', { is_awaiting_input: true, awaiting_input_count: 2 });
     expect(sessionInputCount(session('s'))).toBe(0);
     expect(sessionInputCount(parked)).toBe(2);
-  });
-
-  it('still counts a parked row from a gateway that sends no count', () => {
-    expect(sessionInputCount(session('s', { is_awaiting_input: true }))).toBe(1);
   });
 });
 
@@ -134,7 +132,6 @@ describe('identityPatch', () => {
   it('removes a saved name when the gateway reports none', () => {
     const named = { ...conn, name: 'Studio' };
     expect(identityPatch(named, { status: 'ok', id: 'abc' })).toEqual({ name: undefined });
-    expect(identityPatch(named, { id: 'abc', machine_name: null })).toEqual({ name: undefined });
   });
 });
 
@@ -144,17 +141,17 @@ describe('groupByWorkDir', () => {
     const rows = [
       session('a', {
         project_name: 'first-name',
-        modified_at: '2024-05-01T10:00:00Z',
+        modified_at: Date.parse('2024-05-01T10:00:00Z'),
         root: '/Users/me/vis',
       }),
       session('b', {
         project_name: 'second-name',
-        modified_at: '2024-04-01T10:00:00Z',
+        modified_at: Date.parse('2024-04-01T10:00:00Z'),
         root: '/Users/me/vis',
       }),
       session('c', {
         project_name: 'other',
-        modified_at: '2024-03-01T10:00:00Z',
+        modified_at: Date.parse('2024-03-01T10:00:00Z'),
         root: '/Users/me/other',
       }),
     ];
@@ -180,11 +177,11 @@ describe('groupByWorkDir', () => {
 
   it('orders fallback projects by root regardless of arrival order', () => {
     const old = session('old', {
-      modified_at: '2024-01-01T00:00:00Z',
+      modified_at: Date.parse('2024-01-01T00:00:00Z'),
       root: '/Users/me/old',
     });
     const fresh = session('fresh', {
-      modified_at: '2024-06-01T00:00:00Z',
+      modified_at: Date.parse('2024-06-01T00:00:00Z'),
       root: '/Users/me/fresh',
     });
 
@@ -399,7 +396,7 @@ describe('machine tab age', () => {
 
   it('reads the newest of the gateway projects and the held rows', () => {
     const machine = {
-      sessions: [{ id: 'a', modified_at: '2024-05-02T11:50:00Z' }],
+      sessions: [{ id: 'a', modified_at: Date.parse('2024-05-02T11:50:00Z') }],
       overview: { projects: [{ last_activity_ms: now - 2 * 60_000 }, { last_activity_ms: 0 }] },
     } as unknown as FleetMachine;
     expect(machineLastActivity(machine)).toBe(now - 2 * 60_000);
@@ -426,8 +423,8 @@ describe('machine tab age', () => {
 
 describe('sessionOrder', () => {
   it('puts the newest message first, also above a star', () => {
-    const starred = session('starred', { modified_at: '2026-01-01T00:00:00Z', favorite_rank: 1 });
-    const sent = session('sent', { modified_at: '2026-01-02T00:00:00Z' });
+    const starred = session('starred', { modified_at: Date.parse('2026-01-01T00:00:00Z'), favorite_rank: 1 });
+    const sent = session('sent', { modified_at: Date.parse('2026-01-02T00:00:00Z') });
     expect(sessionOrder([starred, sent]).map((row) => row.id)).toEqual(['sent', 'starred']);
   });
 
@@ -465,9 +462,9 @@ describe('projectGroups', () => {
   });
 
   it('orders gateway projects by name without changing their counts or the snapshot', () => {
-    const overview: GatewayOverview = {
+    const overview: ProjectOverview = {
       projects: [
-        {
+        projectTally({
           root: '/repo/quiet',
           project_id: 'p-q',
           name: 'Quiet',
@@ -475,8 +472,8 @@ describe('projectGroups', () => {
           live_count: 0,
           awaiting_count: 0,
           last_activity_ms: 900,
-        },
-        {
+        }),
+        projectTally({
           root: '/repo/busy',
           project_id: 'p-b',
           name: 'Busy',
@@ -484,9 +481,9 @@ describe('projectGroups', () => {
           live_count: 2,
           awaiting_count: 0,
           last_activity_ms: 100,
-        },
+        }),
       ],
-      project_count: 2,
+      project_count: 2, unread_count: 0, stopped_count: 0, server_time_ms: 0,
       session_count: 412,
       live_count: 2,
       awaiting_count: 0,
@@ -517,9 +514,9 @@ describe('projectGroups', () => {
   });
 
   it('keeps a local root in the same position when its overview arrives', () => {
-    const overview: GatewayOverview = {
+    const overview: ProjectOverview = {
       projects: [
-        {
+        projectTally({
           root: '/repo/a',
           project_id: 'p-a',
           name: 'A',
@@ -527,9 +524,9 @@ describe('projectGroups', () => {
           live_count: 0,
           awaiting_count: 0,
           last_activity_ms: 10,
-        },
+        }),
       ],
-      project_count: 1,
+      project_count: 1, unread_count: 0, stopped_count: 0, server_time_ms: 0,
       session_count: 9,
       live_count: 0,
       awaiting_count: 0,
@@ -539,7 +536,7 @@ describe('projectGroups', () => {
     expect(groups.map((group) => group.root)).toEqual(['/repo/a', '/local/x']);
     expect(groups[1]?.tally).toEqual({ count: 1, live: 0, awaiting: 0, unread: 0, stopped: 0 });
     expect(groups[1]?.sessions).toEqual([local]);
-    overview.projects.unshift({
+    overview.projects.unshift(projectTally({
       root: '/local/x',
       project_id: 'p-d',
       name: 'X',
@@ -547,7 +544,7 @@ describe('projectGroups', () => {
       live_count: 0,
       awaiting_count: 0,
       last_activity_ms: 20,
-    });
+    }));
     const refreshed = projectGroups(overview, [local]);
     expect(refreshed.map((group) => group.root)).toEqual(groups.map((group) => group.root));
     expect(refreshed[1]?.projectId).toBe('p-d');
@@ -556,12 +553,11 @@ describe('projectGroups', () => {
 
   // User report: project headers stood in folder-path order, which reads as random.
   it('orders projects alphabetically by name, whatever their folder paths say', () => {
-    const project = (root: string, name: string) => ({
-      root, project_id: root, name, session_count: 1, live_count: 0, awaiting_count: 0, last_activity_ms: 1,
-    });
-    const overview: GatewayOverview = {
+    const project = (root: string, name: string) =>
+      projectTally({ root, project_id: root, name, session_count: 1, last_activity_ms: 1 });
+    const overview: ProjectOverview = {
       projects: [project('/a/zeta', 'zeta'), project('/b/Alpha', 'Alpha'), project('/c/beta', 'beta')],
-      project_count: 3, session_count: 3, live_count: 0, awaiting_count: 0,
+      project_count: 3, unread_count: 0, stopped_count: 0, server_time_ms: 0, session_count: 3, live_count: 0, awaiting_count: 0,
     };
     expect(projectGroups(overview, []).map((group) => group.label)).toEqual(['Alpha', 'beta', 'zeta']);
   });
@@ -571,9 +567,9 @@ describe('projectGroups', () => {
 // list and then the counts inside it): the numbers were a tally of the session
 // windows this device had paged in, so they read low and moved as pages landed.
 describe('machineTally', () => {
-  const overview: GatewayOverview = {
+  const overview: ProjectOverview = {
     projects: [
-      {
+      projectTally({
         root: '/repo/a',
         project_id: 'p-a',
         name: 'Vis',
@@ -581,9 +577,9 @@ describe('machineTally', () => {
         live_count: 3,
         awaiting_count: 0,
         last_activity_ms: 300,
-      },
+      }),
     ],
-    project_count: 1,
+    project_count: 1, unread_count: 0, stopped_count: 0, server_time_ms: 0,
     session_count: 412,
     live_count: 4,
     awaiting_count: 1,
@@ -612,11 +608,11 @@ describe('machineTally', () => {
 // head window, and a wake lifts the sessions it runs above every unread conversation.
 // A running session never shows NEW on its own row either.
 describe('the NEW a header counts', () => {
-  const overviewOf = (unread?: number): GatewayOverview => {
-    const counted = unread === undefined ? {} : { unread_count: unread };
+  const overviewOf = (unread: number): ProjectOverview => {
+    const counted = { unread_count: unread };
     return {
       projects: [
-        {
+        projectTally({
           root: '/repo/a',
           project_id: 'p-a',
           name: 'Vis',
@@ -625,9 +621,11 @@ describe('the NEW a header counts', () => {
           awaiting_count: 0,
           ...counted,
           last_activity_ms: 300,
-        },
+        }),
       ],
       project_count: 1,
+      stopped_count: 0,
+      server_time_ms: 0,
       session_count: 40,
       live_count: 2,
       awaiting_count: 0,
@@ -650,7 +648,7 @@ describe('the NEW a header counts', () => {
     session('n1', { answer_count: 4, is_unread: true, unread_answers: 1, root: inA }),
   ];
   const isUnread = (row: Session) => unreadTurnCount(row) > 0;
-  const held = (rows: Session[], overview: GatewayOverview): FleetMachine => ({
+  const held = (rows: Session[], overview: ProjectOverview): FleetMachine => ({
     ...machine(studio, rows),
     overview,
     countedUnread: servedUnread(rows),
@@ -685,23 +683,17 @@ describe('the NEW a header counts', () => {
     expect(servedUnread(woken(), first)).toBe(first);
     expect(servedUnread(woken().slice(0, 2), first)).toEqual(new Set(['w2']));
   });
-
-  it('counts the rows on screen for an overview without a NEW count', () => {
-    const overview = overviewOf();
-    expect(projectGroups(overview, woken(), isUnread)[0]?.tally.unread).toBe(1);
-    expect(machineCounts(held(woken(), overview), sessionIsLive, isUnread).unread).toBe(1);
-  });
 });
 
 // Regression, user report (paraphrased: STOPPED is missing from the group and project
 // headers): a header counted a stopped conversation as NEW.
 describe('the STOPPED a header counts', () => {
   const inA = '/repo/a';
-  const overviewOf = (stopped?: number): GatewayOverview => {
-    const counted = stopped === undefined ? {} : { stopped_count: stopped };
+  const overviewOf = (stopped: number): ProjectOverview => {
+    const counted = { stopped_count: stopped };
     return {
       projects: [
-        {
+        projectTally({
           root: '/repo/a',
           project_id: 'p-a',
           name: 'Vis',
@@ -711,9 +703,10 @@ describe('the STOPPED a header counts', () => {
           unread_count: 3,
           ...counted,
           last_activity_ms: 300,
-        },
+        }),
       ],
       project_count: 1,
+      server_time_ms: 0,
       session_count: 40,
       live_count: 0,
       awaiting_count: 0,
@@ -774,10 +767,6 @@ describe('the STOPPED a header counts', () => {
     )[0]?.tally;
     expect(tally).toMatchObject({ unread: 2, stopped: 1 });
   });
-
-  it('counts the stopped rows on screen for an overview without a STOPPED count', () => {
-    expect(projectGroups(overviewOf(), rows(), isUnread)[0]?.tally.stopped).toBe(1);
-  });
 });
 
 // Regression, duplicate project header: a group is keyed by a path, but a row
@@ -785,9 +774,9 @@ describe('the STOPPED a header counts', () => {
 // project it claims minted a second header for a project the overview was
 // already counting it in — the same project, twice, one of them nameless.
 describe('a row that names its project', () => {
-  const overview: GatewayOverview = {
+  const overview: ProjectOverview = {
     projects: [
-      {
+      projectTally({
         root: '/Users/me/vis',
         project_id: 'p-vis',
         name: 'vis',
@@ -795,9 +784,9 @@ describe('a row that names its project', () => {
         live_count: 0,
         awaiting_count: 0,
         last_activity_ms: 10,
-      },
+      }),
     ],
-    project_count: 1,
+    project_count: 1, unread_count: 0, stopped_count: 0, server_time_ms: 0,
     session_count: 3,
     live_count: 0,
     awaiting_count: 0,
@@ -842,7 +831,7 @@ describe('a row that names its project', () => {
   // The header names the project and never its path: an older gateway stored the
   // folder path as the project name, and its header must still say only the folder.
   it('names a project whose stored name is a path by its folder', () => {
-    const legacy: GatewayOverview = {
+    const legacy: ProjectOverview = {
       ...overview,
       projects: overview.projects.map((project) => ({ ...project, name: project.root })),
     };

@@ -7,7 +7,8 @@ import {
 import { attachAction } from './transcript-store';
 import { registerMemoryOwner, type MemoryCell } from './perf';
 import { TURN_TERMINAL_EVENTS } from './gateway-vocabulary.generated';
-import type { SessionAttached, SseEvent, Subagent, TeamClock } from './types';
+import type { AgentsAgent, AgentsTeamClock } from './wire.generated';
+import type { SessionAttached, SseEvent } from './types';
 import { onAway, onWake } from './wake';
 
 type SessionListener = (event: SseEvent) => void;
@@ -52,7 +53,7 @@ type Session = {
   suggestion?: { tid: string; text: string };
   taskChanges: Map<string, { seq: number; row: BackgroundTask | null }>;
   teamChanges: Map<string, AgentChange>;
-  teamClockChanges: Map<string, TeamClock>;
+  teamClockChanges: Map<string, AgentsTeamClock>;
   goalChanged: boolean;
   nameChanged: boolean;
 };
@@ -362,8 +363,8 @@ export class SessionSubscriptionHub {
   private readonly fleetListeners = new Set<SessionListener>();
   private readonly connectionListeners = new Set<ConnectionListener>();
   private readonly sessionConnections = new Map<string, Set<() => void>>();
-  private readonly teams = new Map<string, readonly Subagent[]>();
-  private readonly clocks = new Map<string, ReadonlyMap<string, TeamClock>>();
+  private readonly teams = new Map<string, readonly AgentsAgent[]>();
+  private readonly clocks = new Map<string, ReadonlyMap<string, AgentsTeamClock>>();
   private readonly gone = new Map<string, ReadonlySet<string>>();
   private readonly background = new Map<string, { seq: number; rows: readonly BackgroundTask[] }>();
   private openSid?: string;
@@ -502,8 +503,8 @@ export class SessionSubscriptionHub {
     this.background.delete(sid);
   }
 
-  team(sid: string): readonly Subagent[] | undefined { return this.teams.get(sid); }
-  teamClocks(sid: string): ReadonlyMap<string, TeamClock> | undefined { return this.clocks.get(sid); }
+  team(sid: string): readonly AgentsAgent[] | undefined { return this.teams.get(sid); }
+  teamClocks(sid: string): ReadonlyMap<string, AgentsTeamClock> | undefined { return this.clocks.get(sid); }
   teamGone(sid: string): ReadonlySet<string> | undefined { return this.gone.get(sid); }
   tasks(sid: string): readonly BackgroundTask[] | undefined { return this.background.get(sid)?.rows; }
 
@@ -553,7 +554,7 @@ export class SessionSubscriptionHub {
     }
   }
 
-  private teamChanged(sid: string, entry: Session, rows: readonly Subagent[]): void {
+  private teamChanged(sid: string, entry: Session, rows: readonly AgentsAgent[]): void {
     this.teams.set(sid, rows);
     this.client.rememberAgents?.(sid, rows);
     this.client.rememberTeamClocks?.(sid, [...(this.clocks.get(sid)?.values() ?? [])]);
@@ -561,7 +562,7 @@ export class SessionSubscriptionHub {
   }
 
   private noteTeam(sid: string, entry: Session, event: SseEvent): void {
-    const clocks = teamClocksFromWire(event.team_clocks).map((clock): [string, TeamClock] => [clock.turn_id, clock]);
+    const clocks = teamClocksFromWire(event.team_clocks).map((clock): [string, AgentsTeamClock] => [clock.turn_id, clock]);
     const rows = teamRowsFromWire(event.agents) ?? [];
     const changes = teamChangesFromWire(event.changes) ?? [];
     const removed = new Set(Array.isArray(event.removed) ? event.removed.filter((id): id is string => typeof id === 'string') : []);
@@ -602,7 +603,7 @@ export class SessionSubscriptionHub {
     this.clocks.set(sid, clocks);
     const changed = [...entry.teamChanges.values()];
     const agents = applyAgentChanges(mergeAgents(teamRowsFromWire(event.agents) ?? [], changed.flatMap((row) =>
-      typeof row.team_id === 'string' && typeof row.status === 'string' ? [row as unknown as Subagent] : [])), changed);
+      typeof row.team_id === 'string' && typeof row.status === 'string' ? [row as unknown as AgentsAgent] : [])), changed);
     const gone = this.gone.get(sid);
     entry.teamChanges.clear();
     entry.teamClockChanges.clear();

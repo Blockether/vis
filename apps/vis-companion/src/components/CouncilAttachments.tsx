@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import type { PendingAttachment } from '../lib/attachments';
-import type { AttachmentOrigin } from '../lib/types';
 import { isTextAttachment, sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
 import { randomUuid } from '../lib/uuid';
 import { ConversationAttachment } from './ChatContent';
@@ -8,6 +7,7 @@ import { RecentSpaces, SpaceShortcut, type SpaceEntry } from './RecentSpaces';
 import { MessageIcon } from './icons';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
+import type { AttachmentOrigin } from '../lib/wire.generated';
 
 type Options = { ticket: string; sessions: { id: string; name: string }[] };
 type Invitation = Options & { space: string; from: string };

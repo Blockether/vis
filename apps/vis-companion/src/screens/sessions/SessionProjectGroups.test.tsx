@@ -13,21 +13,23 @@ import {
   dropTargetAt,
   releaseLift,
 } from '../../lib/session-drag';
-import type { ArchiveView, BandWindow, Session, SessionGroup, SettingsTarget } from '../../lib/types';
+import type { Session, SessionGroup } from '../../lib/wire.generated';
+import type { ArchiveView, BandWindow, SettingsTarget } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import { MachineSpaces, ProjectGroup, type ProjectActions, type ProjectCreation } from './SessionProjectGroups';
+import { sessionGroup } from '../../test-wire';
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
 const WALLET = 'group-wallet';
 
-const WALLET_GROUP: SessionGroup = {
+const WALLET_GROUP: SessionGroup = sessionGroup({
   id: WALLET,
   owner_id: 'local',
   name: 'Wallet work',
   color: 'blue',
   session_count: 2,
-};
+});
 
 /** The steps over a project's ARCHIVED bands move this many at a time. Live bands have none. */
 const ARCHIVED_GROUPS_PAGE = 15;

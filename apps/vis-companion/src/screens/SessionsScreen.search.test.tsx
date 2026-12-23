@@ -3,7 +3,7 @@ import { act, configure, fireEvent, getConfig, screen, within } from '@testing-l
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Session } from '../lib/types';
+import type { Session } from '../lib/wire.generated';
 import { listSession, renderSessionsScreen, searchAnswer } from './sessions-screen-harness';
 
 let restore = () => {};
@@ -43,7 +43,18 @@ async function search(view: ReturnType<typeof renderSessionsScreen>, query: stri
 const first = listSession({ id: 'a1', title: 'First' });
 
 /** `First` as the search answers it: a list row carrying where the query hit it. */
-const matched = { ...first, match: { rank: 1, is_in_request: true, request_snippet: 'the needle' } };
+const matched = {
+  ...first,
+  match: {
+    hits: [],
+    rank: 1,
+    is_in_title: false,
+    is_in_request: true,
+    is_in_reply: false,
+    is_in_thinking: false,
+    request_snippet: 'the needle',
+  },
+};
 
 const machines = (found: Session[]) => [
   {
@@ -357,9 +368,9 @@ describe('search results are ordered by freshness', () => {
   const ancient = listSession({
     id: 'ancient',
     title: 'star charts',
-    modified_at: '2024-01-02T10:00:00Z',
+    modified_at: Date.parse('2024-01-02T10:00:00Z'),
   });
-  const today = listSession({ id: 'today', title: 'Deploy', modified_at: '2024-06-01T10:00:00Z' });
+  const today = listSession({ id: 'today', title: 'Deploy', modified_at: Date.parse('2024-06-01T10:00:00Z') });
   const machines = [
     {
       label: 'alpha',
@@ -465,8 +476,8 @@ describe('search lists each session as one flat row', () => {
 // said what to type. A blank field now asks the gateway's one search endpoint for the
 // recents, and the dialog lists them in the order that answer gave.
 describe('the search dialog opens on the recent sessions', () => {
-  const older = listSession({ id: 'older', title: 'Older work', modified_at: '2024-01-02T10:00:00Z' });
-  const newer = listSession({ id: 'newer', title: 'Newer work', modified_at: '2024-06-01T10:00:00Z' });
+  const older = listSession({ id: 'older', title: 'Older work', modified_at: Date.parse('2024-01-02T10:00:00Z') });
+  const newer = listSession({ id: 'newer', title: 'Newer work', modified_at: Date.parse('2024-06-01T10:00:00Z') });
   /** One machine whose search answers a blank question with these recents. */
   const recents = (sessions: Session[]) => [
     {
@@ -492,7 +503,7 @@ describe('the search dialog opens on the recent sessions', () => {
   });
 
   it('shows loaded recents in order before the gateway replies on each open', async () => {
-    const extra = listSession({ id: 'extra', title: 'Earlier', modified_at: '2023-01-01T10:00:00Z' });
+    const extra = listSession({ id: 'extra', title: 'Earlier', modified_at: Date.parse('2023-01-01T10:00:00Z') });
     const view = renderSessionsScreen({ machines: recents([newer, older, extra]) });
     restore = view.restore;
     view.setOpenSession({ conn: view.conns[0], sid: 'older' });
@@ -511,7 +522,7 @@ describe('the search dialog opens on the recent sessions', () => {
     const machines = recents([newer, older]);
     const pin = { ...newer, favorite_rank: 2 };
     machines[0].sessions = [
-      { ...older, id: 'old-pin', favorite_rank: 1, modified_at: '2021-01-01T10:00:00Z' },
+      { ...older, id: 'old-pin', favorite_rank: 1, modified_at: Date.parse('2021-01-01T10:00:00Z') },
       pin, older,
     ];
     const view = renderSessionsScreen({ machines });
@@ -570,13 +581,13 @@ describe('the search starts on the session the reader is in', () => {
   const fresh = listSession({
     id: 'fresh',
     title: 'Fresh work',
-    modified_at: '2024-06-01T10:00:00Z',
+    modified_at: Date.parse('2024-06-01T10:00:00Z'),
     root: '/Users/dev/alpha',
   });
   const inUse = listSession({
     id: 'in-use',
     title: 'Work in use',
-    modified_at: '2024-01-02T10:00:00Z',
+    modified_at: Date.parse('2024-01-02T10:00:00Z'),
     root: '/Users/dev/zulu',
   });
   /** `session` as the search answers it: a list row carrying one message that matched. */

@@ -193,6 +193,10 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
     for (name, source) in shapes::generate(root)? {
         outputs.push((contract.join(name), source.into_bytes()));
     }
+    outputs.push((
+        root.join("apps/vis-companion/src/lib/wire.generated.ts"),
+        shapes::typescript(root)?.into_bytes(),
+    ));
     let mut stale = false;
     for (path, text) in outputs {
         let current = std::fs::read(&path).unwrap_or_default();

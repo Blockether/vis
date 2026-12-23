@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DropdownMenuItem, DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { NewGroupIcon, ProjectsIcon } from './icons';
-import type { Session, SessionGroup } from '../lib/types';
+import type { Session, SessionGroup } from '../lib/wire.generated';
 import type { GatewayClient } from '../lib/gateway';
 import { sessionSpaces } from '../lib/fleet';
 import { groupSwatch } from '../lib/group-colors';

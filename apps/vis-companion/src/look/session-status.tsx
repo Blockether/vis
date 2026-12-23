@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import { SessionRow } from '../components/SessionList';
 import { STORY_GATEWAYS, STORY_SESSION_ROW } from '../dev/story-data';
 import { EMPTY_DRAFT_MESSAGE } from '../lib/draft-messages';
-import type { Session } from '../lib/types';
+import type { Session } from '../lib/wire.generated';
+import { sessionRow } from '../test-wire';
 
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 const noop = () => {};
@@ -31,7 +32,7 @@ export function SessionStatusScene({ ready }: { state: string; ready: () => void
       {ROWS.map((row) => (
         <SessionRow
           key={row.id}
-          session={{ ...STORY_SESSION_ROW, ...idle, ...row.session, id: row.id, title: row.title, modified_at: ago(row.minutes) } as Session}
+          session={sessionRow({ ...STORY_SESSION_ROW, ...idle, ...row.session, id: row.id, title: row.title, modified_at: Date.parse(ago(row.minutes)) }) as Session}
           group={null}
           draft={row.draft ? { ...EMPTY_DRAFT_MESSAGE, text: row.draft } : EMPTY_DRAFT_MESSAGE}
           conn={STORY_GATEWAYS[0]}

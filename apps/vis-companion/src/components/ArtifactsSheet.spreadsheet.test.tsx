@@ -9,10 +9,12 @@ import type { GatewayClient } from '../lib/gateway';
 
 const workbook: SessionArtifact = {
   key: 'i1:0',
+  attachmentId: 'i1-0',
   kind: 'file',
   name: 'Q3 report.xlsx',
   media: 'XLSX',
   mediaType: XLSX_MEDIA,
+  size: 4,
   sizeLabel: '4B',
   turn: 1,
   iterationId: 'i1',

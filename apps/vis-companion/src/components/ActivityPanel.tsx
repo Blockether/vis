@@ -18,15 +18,14 @@ import { InlineButton, LoadMore } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import type {
-  ActivityDiffEvidence,
+  ActivityContent,
+  ActivityEvidence,
   ActivityProjection,
   ActivityResource,
   ActivityRow,
-  ActivityContent,
   ActivitySection,
-  ActivityTextEvidence,
   ActivityTextFormat,
-} from '../lib/activity';
+} from '@/lib/wire.generated';
 import {
   activityContentWithoutError,
   argumentGroups,
@@ -144,21 +143,21 @@ export function ActivityTally({
   );
 }
 
-function diffLineInk(kind: ActivityDiffEvidence['lines'][number]['kind']): string {
+function diffLineInk(kind: Extract<ActivityEvidence, { kind: 'diff' }>['lines'][number]['kind']): string {
   if (kind === 'addition') return 'bg-code-ok text-code-success';
   if (kind === 'deletion') return 'bg-code-err text-code-error';
   if (kind === 'header' || kind === 'hunk') return 'text-code-syntax-keyword';
   return 'text-code-foreground';
 }
 
-function diffLineMarker(kind: ActivityDiffEvidence['lines'][number]['kind']): string {
+function diffLineMarker(kind: Extract<ActivityEvidence, { kind: 'diff' }>['lines'][number]['kind']): string {
   if (kind === 'addition') return '+';
   if (kind === 'deletion') return '-';
   return ' ';
 }
 
 /** The patch a step left, in the transcript's own diff ink. */
-function ActivityDiff({ diff }: { diff: ActivityDiffEvidence }) {
+function ActivityDiff({ diff }: { diff: Extract<ActivityEvidence, { kind: 'diff' }> }) {
   return (
     <div
       className="max-w-full overflow-x-auto overscroll-x-contain bg-code py-(--layout-xs) face-app type-trace-caption"
@@ -228,7 +227,7 @@ function readPathCaption(id: string, caption: string): { id: string; note: strin
  * opener still carry the whole path.
  */
 function ActivityPath({ id, label, note, diff }: {
-  id: string; label?: string; note?: string; diff?: ActivityDiffEvidence;
+  id: string; label?: string; note?: string; diff?: Extract<ActivityEvidence, { kind: 'diff' }>;
 }) {
   const review = useContext(ReviewPathContext);
   const roots = useSessionRoots();
@@ -307,8 +306,8 @@ const ACTIVITY_FILES_SHOWN = 4;
  */
 function activityFileRows(
   resources: ActivityResource[],
-  diffs: readonly ActivityDiffEvidence[],
-): { key: string; id: string; diff?: ActivityDiffEvidence }[] {
+  diffs: readonly Extract<ActivityEvidence, { kind: 'diff' }>[],
+): { key: string; id: string; diff?: Extract<ActivityEvidence, { kind: 'diff' }> }[] {
   const byPath = new Map(diffs.map((diff) => [diff.text, diff]));
   const named = new Set(resources.map((resource) => resource.id));
   return [
@@ -332,7 +331,7 @@ function activityFileRows(
  * a thumb has to hit. Two heights in one list is the honest reading — a target that
  * measured 18px would be the design lying about what can be pressed.
  */
-function ActivityFileRow({ id, diff }: { id: string; diff?: ActivityDiffEvidence }) {
+function ActivityFileRow({ id, diff }: { id: string; diff?: Extract<ActivityEvidence, { kind: 'diff' }> }) {
   const [open, setOpen] = useState(false);
   if (!diff)
     return (
@@ -374,7 +373,7 @@ function ActivityFiles({
   diffs = [],
 }: {
   resources: ActivityResource[];
-  diffs?: readonly ActivityDiffEvidence[];
+  diffs?: readonly Extract<ActivityEvidence, { kind: 'diff' }>[];
 }) {
   const [showAll, setShowAll] = useState(false);
   const rows = activityFileRows(resources, diffs);
@@ -414,7 +413,7 @@ function ActivityChanges({
   diffs,
   files,
 }: {
-  diffs: ActivityDiffEvidence[];
+  diffs: Extract<ActivityEvidence, { kind: 'diff' }>[];
   files: ActivityResource[];
 }) {
   const alone = files.length === 0 && diffs.length === 1 ? diffs[0] : undefined;
@@ -430,7 +429,7 @@ function ActivityChanges({
  * step failed, so all of it is here - the engine already bounds it in bytes
  * where the event is built.
  */
-function ActivityError({ evidence }: { evidence: ActivityTextEvidence }) {
+function ActivityError({ evidence }: { evidence: Exclude<ActivityEvidence, { kind: 'diff' }> }) {
   const lines = evidence.text.split('\n');
   return (
     <div className="mt-(--layout-compact) min-w-0 border border-err-edge bg-err-surface">
@@ -484,8 +483,8 @@ function ActivityText({
 }
 
 /** Consecutive tables with the same schema share intrinsic column sizing, not data. */
-function activityContentRuns(content: ActivityContent[]): ActivityContent[][] {
-  const runs: ActivityContent[][] = [];
+function activityContentRuns(content: ActivityContent[number][]): ActivityContent[number][][] {
+  const runs: ActivityContent[number][][] = [];
   for (const block of content) {
     const previous = runs.at(-1);
     const first = previous?.[0];
@@ -514,7 +513,7 @@ const TERMINAL_STAGE = /^(&&|\|\||\||;)\s*([\s\S]*)$/;
 /** Output lines that a closed, running Shell step shows under its head. */
 const ACTIVITY_TERMINAL_TAIL = 3;
 
-type ActivityTerminalBlock = Extract<ActivityContent, { type: 'terminal' }>;
+type ActivityTerminalBlock = Extract<ActivityContent[number], { type: 'terminal' }>;
 
 // The head is the command itself, on one line. Only the width of the row cuts it.
 function commandPreview(command: string) {
@@ -590,7 +589,7 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
     </div>
   );
 }
-function runIdentity([block]: ActivityContent[]) {
+function runIdentity([block]: ActivityContent[number][]) {
   if ('attachment_id' in block) return block.attachment_id;
   if (block.type === 'terminal') return JSON.stringify(block.command);
   if (block.type === 'heading') return block.text;
@@ -598,7 +597,7 @@ function runIdentity([block]: ActivityContent[]) {
   return block.type;
 }
 
-function ActivityBody({ content, running, isRich = false }: { content: ActivityContent[]; running: boolean; isRich?: boolean }) {
+function ActivityBody({ content, running, isRich = false }: { content: ActivityContent[number][]; running: boolean; isRich?: boolean }) {
   const attachment = useContext(ActivityAttachmentContext);
   return (
     <div className={`grid min-w-0 ${isRich ? 'gap-(--layout-gap)' : 'gap-(--layout-xs)'}`} data-activity-content>
@@ -851,7 +850,7 @@ function ActivitySectionView({ section, running, className, isRich }: {
   );
 }
 
-function hasSharedDetail(block: ActivityContent): boolean {
+function hasSharedDetail(block: ActivityContent[number]): boolean {
   return block.type === 'tally' || block.type === 'compare' || block.type === 'steps' ||
     block.type === 'badge' || (block.type === 'code' &&
       (block.start_line !== undefined || Boolean(block.marks?.length)));
@@ -871,9 +870,9 @@ function stepTone(row: ActivityRow): 'running' | 'error' | 'warn' | 'ok' | 'idle
 }
 
 /** The error of a row. The interrupt that stopped a cancelled step is the stop itself, said by its mark. */
-function stepError(row: ActivityRow): ActivityTextEvidence | undefined {
+function stepError(row: ActivityRow): Exclude<ActivityEvidence, { kind: 'diff' }> | undefined {
   if (row.state === 'cancelled') return undefined;
-  return row.evidence.find((item): item is ActivityTextEvidence => item.kind === 'error');
+  return row.evidence.find((item): item is Exclude<ActivityEvidence, { kind: 'diff' }> => item.kind === 'error');
 }
 
 /** The word that a screen reader says for the mark of a row. */
@@ -897,9 +896,9 @@ function CommandError({ reason }: { reason: string }) {
 }
 
 /** The first tally block of a row's own content. */
-function rowTally(row: ActivityRow): Extract<ActivityContent, { type: 'tally' }> | undefined {
+function rowTally(row: ActivityRow): Extract<ActivityContent[number], { type: 'tally' }> | undefined {
   return row.presentation?.content.find(
-    (block): block is Extract<ActivityContent, { type: 'tally' }> => block.type === 'tally',
+    (block): block is Extract<ActivityContent[number], { type: 'tally' }> => block.type === 'tally',
   );
 }
 
@@ -1004,7 +1003,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const children = nested || shellHandle ? [] : (row.children ?? []);
   const hasChildren = children.length > 0;
   const Headline: 'p' | 'h4' = nested ? 'p' : 'h4';
-  const diffs = row.evidence.filter((item): item is ActivityDiffEvidence => item.kind === 'diff');
+  const diffs = row.evidence.filter((item): item is Extract<ActivityEvidence, { kind: 'diff' }> => item.kind === 'diff');
   const patch = row.operation === 'patch' && diffs.length === 1 ? diffs[0] : undefined;
   // A failed step says WHY once: the machine's own text when it left one, and
   // the engine's summary line only when it did not. There is no pill — a framed
@@ -1462,7 +1461,7 @@ function mergeReadRows(rows: readonly ActivityRow[]): ActivityRow[] {
         ).values(),
       ],
       evidence: reads.flatMap((row) => row.evidence),
-      is_truncated: reads.some((row) => row.is_truncated),
+      is_truncated: reads.some((row) => row.is_truncated) || undefined,
       presentation: {
         ...first.presentation!,
         summary,
@@ -1478,7 +1477,7 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
   const groups: ActivityRow[][] = [];
   let previous: string | undefined;
   for (const row of rows) {
-    const diffs = row.evidence.filter((item): item is ActivityDiffEvidence => item.kind === 'diff');
+    const diffs = row.evidence.filter((item): item is Extract<ActivityEvidence, { kind: 'diff' }> => item.kind === 'diff');
     const presentation = row.presentation;
     const target = diffs.length === 1 ? diffs[0].text : '';
     const eligible =
@@ -1502,7 +1501,7 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
     const first = patches[0];
     if (patches.length === 1) return first;
     const diffs = patches.flatMap((row) =>
-      row.evidence.filter((item): item is ActivityDiffEvidence => item.kind === 'diff'),
+      row.evidence.filter((item): item is Extract<ActivityEvidence, { kind: 'diff' }> => item.kind === 'diff'),
     );
     const lines = diffs.flatMap((diff) => diff.lines);
     // Keep the combined edit preview as short as a single one.
@@ -1514,7 +1513,7 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
         })
       : -1;
     const clipped = end >= 0 && end + 1 < lines.length;
-    const mergedDiff: ActivityDiffEvidence = {
+    const mergedDiff: Extract<ActivityEvidence, { kind: 'diff' }> = {
       ...diffs[0],
       lines: clipped ? lines.slice(0, end + 1) : lines,
       additions: diffs.reduce((sum, diff) => sum + diff.additions, 0),
@@ -1540,7 +1539,7 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
         ...patches.flatMap((row) => row.evidence.filter((item) => item.kind !== 'diff')),
         mergedDiff,
       ],
-      is_truncated: patches.some((row) => row.is_truncated),
+      is_truncated: patches.some((row) => row.is_truncated) || undefined,
     };
   });
 }

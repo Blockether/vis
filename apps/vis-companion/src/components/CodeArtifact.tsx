@@ -2,7 +2,7 @@ import { CodeCommentsContext } from './code-comments';
 import { memo, useContext, useEffect, useMemo, useState } from 'react';
 
 import { commentLines, fileCommentsPrompt } from '../lib/file-comments';
-import type { FileWindow } from '../lib/types';
+import type { FilePreview } from '../lib/wire.generated';
 import { FileLines, type LineComments } from './FileView';
 import type { DocumentChrome } from './MarkdownArtifact';
 import { readArtifactText } from './text-reader';
@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 
 /** The lines of a text as the window the file reader paints. */
-function codeWindow(name: string, text: string): FileWindow {
+function codeWindow(name: string, text: string): Extract<FilePreview, { kind: 'text' }> {
   const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
   return { kind: 'text', path: name, size_bytes: text.length, line: 1, first_line: 1, lines, is_truncated: false };
 }

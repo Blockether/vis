@@ -157,7 +157,10 @@
                 "pending",
                 "running"
               ]
-            }
+            },
+            "input": {},
+            "output": {},
+            "error": {}
           },
           "required": [
             "id",
@@ -211,6 +214,62 @@
             },
             "retryable": {
               "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "description": "The kind of a provider failure, such as auth."
+            },
+            "title": {
+              "type": "string"
+            },
+            "explanation": {
+              "type": "string"
+            },
+            "next_step": {
+              "type": "string",
+              "description": "What the user can do now."
+            },
+            "status": {
+              "type": "integer",
+              "description": "The HTTP status of the provider."
+            },
+            "provider": {
+              "type": "string"
+            },
+            "request_id": {
+              "type": "string"
+            },
+            "log_id": {
+              "type": "string",
+              "description": "Only in a turn of an earlier Vis."
+            },
+            "body": {
+              "type": "string",
+              "description": "Only in a turn of an earlier Vis."
+            },
+            "attempts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "Only in a turn of an earlier Vis."
             }
           },
           "required": [

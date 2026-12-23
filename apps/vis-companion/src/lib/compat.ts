@@ -14,7 +14,7 @@
  */
 
 import { GATEWAY_PROTOCOL, MIN_GATEWAY_PROTOCOL } from './gateway-vocabulary.generated';
-import type { GatewayHealth, GatewayProtocol } from './types';
+import type { Health, ProtocolInfo } from './wire.generated';
 
 /** Read the protocol from the same contract as the engine. */
 export const APP_PROTOCOL = GATEWAY_PROTOCOL;
@@ -42,8 +42,6 @@ export const PROTOCOL_HEADERS: Readonly<Record<string, string>> = {
 
 export type CompatReason = 'ok' | 'client-too-old' | 'gateway-too-old' | 'unknown';
 
-export type { GatewayProtocol };
-
 export interface Compat {
   isCompatible: boolean;
   reason: CompatReason;
@@ -60,6 +58,9 @@ export interface Compat {
   remedy: string[];
 }
 
+/** What a gateway of any version can answer to `/healthz`. */
+type AnyHealth = Partial<Omit<Health, 'protocol'>> & { protocol?: Partial<ProtocolInfo> };
+
 function asInt(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
   if (typeof value === 'string' && value.trim() !== '') {
@@ -73,7 +74,7 @@ function asInt(value: unknown): number | null {
  * Judge one gateway from its advertised `protocol` block. An unversioned gateway
  * is unsupported; this app drives only the current daemon wire contract.
  */
-export function compatOf(block?: GatewayProtocol | null): Compat {
+export function compatOf(block?: Partial<ProtocolInfo> | null): Compat {
   const gatewayProtocol = asInt(block?.protocol);
   const gatewayMinClient = asInt(block?.min_client) ?? gatewayProtocol;
   const gatewayVersion = typeof block?.version === 'string' ? block.version : null;
@@ -158,7 +159,7 @@ export function compatOf(block?: GatewayProtocol | null): Compat {
  * gateway, so it yields NO verdict (`null`) and the connect screens report it.
  * A gateway that really answered and named no protocol is still unsupported.
  */
-export function compatFromHealth(health?: GatewayHealth | null): Compat | null {
+export function compatFromHealth(health?: AnyHealth | null): Compat | null {
   if (!health) return null;
   return compatOf(health.protocol);
 }

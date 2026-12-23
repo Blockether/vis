@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { projectTally } from '../test-wire';
 
 let restore = () => {};
 afterEach(() => restore());
@@ -77,10 +78,10 @@ describe('a project band holds only its own menu', () => {
       machines: [{
         label: 'alpha',
         sessions: [listSession({ id: 'a1', title: 'First', project_id: 'p-busy' })],
-        projects: [{
+        projects: [projectTally({
           project_id: 'p-busy', root: '/Users/dev/project', name: 'project',
           session_count: 1, live_count: 1, awaiting_count: 0, last_activity_ms: 0,
-        }],
+        })],
       }],
     });
     restore = view.restore;
@@ -106,7 +107,7 @@ describe('a project band holds only its own menu', () => {
           label: 'alpha',
           sessions: [listSession({ id: 'a1', title: 'Unassigned session' })],
           projects: [
-            {
+            projectTally({
               project_id: 'p-project',
               root: '/Users/dev/project',
               name: 'project',
@@ -114,7 +115,7 @@ describe('a project band holds only its own menu', () => {
               live_count: 0,
               awaiting_count: 0,
               last_activity_ms: 0,
-            },
+            }),
           ],
           routes: { '/v1/projects/p-project': { deleted_session_ids: [] } },
         },
@@ -485,9 +486,9 @@ describe('deleting a selected batch of projects', () => {
         {
           label: 'alpha',
           sessions: [
-            listSession({ id: 'o1', title: 'In one', modified_at: at(3), root: '/Users/dev/one' }),
-            listSession({ id: 't1', title: 'In two', modified_at: at(2), root: '/Users/dev/two' }),
-            listSession({ id: 'h1', title: 'In three', modified_at: at(1), root: '/Users/dev/three' }),
+            listSession({ id: 'o1', title: 'In one', modified_at: Date.parse(at(3)), root: '/Users/dev/one' }),
+            listSession({ id: 't1', title: 'In two', modified_at: Date.parse(at(2)), root: '/Users/dev/two' }),
+            listSession({ id: 'h1', title: 'In three', modified_at: Date.parse(at(1)), root: '/Users/dev/three' }),
           ],
         },
       ],

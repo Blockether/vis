@@ -9,6 +9,7 @@ import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { OpenPathContext } from '../lib/open-path';
 import { longUrlLabel } from '../lib/web-links';
 import { Markdown, UserMessage } from './ChatContent';
+import { sessionRow } from '../test-wire';
 
 afterEach(cleanup);
 
@@ -18,7 +19,7 @@ it('names session links from the list and reads a missing title once for both me
   const session = vi.fn().mockResolvedValue({ id: other, title: '  Another chat  ' });
   const client = {
     cachedSession: () => null,
-    cachedSessions: () => [{ id: known, title: 'Known chat', live: false, current_turn_id: null, server_time_ms: 0, turn_count: 0 }],
+    cachedSessions: () => [sessionRow({ id: known, title: 'Known chat' })],
     session,
   };
   const text = `vis_session_id#${known} and vis_session_id#${other}`;

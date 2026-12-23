@@ -14,8 +14,22 @@
  * History-backed snapshots are bounded windows, not complete histories. Their
  * durable identity and cursor let the clients retrieve every retained operation.
  */
-import type { LiveBadge, LiveStep } from './live-view';
-import { isViewTone, tallySum, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail } from './view-detail';
+import type {
+  ActivityContent,
+  ActivityDiffLine,
+  ActivityEvidence,
+  ActivityPresentation,
+  ActivityPresenter,
+  ActivityProjection,
+  ActivityResource,
+  ActivityRow,
+  ActivitySection,
+  ActivitySignal,
+  ActivityState,
+  ActivityTextFormat,
+  ActivityVerdict,
+} from './wire.generated';
+import { isViewTone, tallySum, validCodeLines, validCompareRows, validTally } from './view-detail';
 import activitySchema from '../../../../contract/schema/activity.json';
 
 const RESOURCE_LIMIT = activitySchema.$defs.row.properties.resources.maxItems;
@@ -256,77 +270,6 @@ export const ACTIVITY_VERDICTS = activitySchema.$defs.verdict.enum as readonly A
 export const ACTIVITY_TEXT_FORMATS = activitySchema.$defs.text_format
   .enum as readonly ActivityTextFormat[];
 
-export type ActivityPresenter =
-  | 'generic'
-  | 'shell'
-  | 'tests'
-  | 'patch'
-  | 'observation'
-  | 'lint'
-  | 'repl'
-  | 'format'
-  | 'list';
-export type ActivityTextFormat = 'inline' | 'markdown';
-export type ActivitySignal = 'generic' | 'observation' | 'mutation' | 'verification' | 'external';
-export type ActivityState = 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-export type ActivityVerdict = 'passed' | 'failed';
-
-export interface ActivityResource {
-  type: string;
-  id: string;
-}
-
-export interface ActivityTextEvidence {
-  kind: 'arguments' | 'result' | 'error';
-  text: string;
-}
-
-export interface ActivityDiffLine {
-  kind: 'header' | 'hunk' | 'context' | 'addition' | 'deletion';
-  text: string;
-  is_redacted?: true;
-}
-
-export interface ActivityDiffEvidence {
-  kind: 'diff';
-  text: string;
-  lines: ActivityDiffLine[];
-  additions: number;
-  deletions: number;
-  modifications: number;
-  is_truncated: boolean;
-  is_redacted: boolean;
-}
-
-export type ActivityEvidence = ActivityTextEvidence | ActivityDiffEvidence;
-
-export type ActivityContent =
-  | { type: 'heading' | 'text' | 'markdown'; text: string }
-  | ({ type: 'code'; text: string; language?: string } & CodeLines)
-  | { type: 'diff'; text: string; language?: string }
-  | ({ type: 'tally' } & TallyDetail)
-  | { type: 'compare'; rows: CompareRow[] }
-  | { type: 'steps'; steps: Array<Omit<LiveStep, 'value'> & { value?: number | null }> }
-  | { type: 'badge'; badges: Array<Omit<LiveBadge, 'tone'> & Partial<Pick<LiveBadge, 'tone'>>> }
-  | { type: 'table'; columns: string[]; rows: string[][]; paths?: string[] }
-  | {
-      type: 'image' | 'video' | 'audio' | 'file';
-      attachment_id: string;
-      label: string;
-    }
-  | { type: 'progress'; label: string; value?: number; total?: number }
-  | {
-      type: 'terminal';
-      command: string[];
-      lines: ActivityTerminalLine[];
-      omitted_lines?: number;
-      exit?: number;
-    };
-
-export interface ActivityTerminalLine {
-  text: string;
-  stream: 'stdout' | 'stderr';
-}
 
 function validTerminalLine(value: unknown): boolean {
   const line = record(value);
@@ -361,7 +304,7 @@ function validTerminal(b: Record<string, unknown>): boolean {
 }
 
 /** Closed, lossless content grammar shared with activity.json. Never accept markup as HTML. */
-function activityContentFromWire(value: unknown): ActivityContent[] | null {
+function activityContentFromWire(value: unknown): ActivityContent[number][] | null {
   if (!Array.isArray(value)) return null;
   const string = (v: unknown, max = 256): v is string =>
     typeof v === 'string' && [...v].length <= max;
@@ -473,25 +416,7 @@ function activityContentFromWire(value: unknown): ActivityContent[] | null {
         return null;
     }
   }
-  return value as ActivityContent[];
-}
-
-export interface ActivitySection {
-  headline: string;
-  trail?: string[];
-  summary: string;
-  summary_format?: ActivityTextFormat;
-  content: ActivityContent[];
-}
-
-export interface ActivityPresentation extends ActivitySection {
-  sections?: ActivitySection[];
-  handle_id?: string;
-  verdict?: ActivityVerdict;
-  /** One line that says what the work produced, shown after the headline. */
-  outcome?: string;
-  /** Quiet context, such as a working directory and an exit code. */
-  aside?: string;
+  return value as ActivityContent[number][];
 }
 
 function validHandleId(value: unknown): value is string {
@@ -527,47 +452,6 @@ function activityPresentationFromWire(value: unknown): ActivityPresentation | nu
         !activityContentFromWire(section.content)) return null;
   }
   return value as ActivityPresentation;
-}
-
-export interface ActivityRow {
-  id: string;
-  sequence: number;
-  operation: string;
-  presenter: ActivityPresenter;
-  signal: ActivitySignal;
-  state: ActivityState;
-  summary: string;
-  summary_format?: ActivityTextFormat;
-  argument_key?: string;
-  handle_id?: string;
-  read_key?: string;
-  group_token?: string;
-  duration_ms?: number;
-  result_summary?: string;
-  result_format?: ActivityTextFormat;
-  error_summary?: string;
-  resources: ActivityResource[];
-  evidence: ActivityEvidence[];
-  children?: ActivityRow[];
-  is_truncated?: boolean;
-  fallback?: { headline: string; object?: string };
-  presentation?: ActivityPresentation;
-}
-
-export interface ActivityHistory {
-  id: string;
-  revision: number;
-  total: number;
-  after: number;
-  next_after: number | null;
-}
-
-/** One form's current window, or a complete inline historical receipt. */
-export interface ActivityProjection {
-  history?: ActivityHistory;
-  state: ActivityState;
-  counts: Record<'running' | 'succeeded' | 'failed' | 'cancelled', number>;
-  rows: ActivityRow[];
 }
 
 /** Merge display receipts without replacing their source histories or mutating wire data. */
@@ -653,12 +537,12 @@ function errorComparable(text: string): string {
  * the error, not in the authored content, so path directories do not count.
  */
 export function activityContentWithoutError(
-  content: ActivityContent[],
+  content: ActivityContent[number][],
   error: string | undefined,
-): ActivityContent[] {
+): ActivityContent[number][] {
   const said = errorComparable(error ?? '');
   if (!said) return content;
-  const repeats = (block: ActivityContent) => {
+  const repeats = (block: ActivityContent[number]) => {
     if (!['text', 'code', 'markdown'].includes(block.type) || !('text' in block)) return false;
     const text = errorComparable(block.text);
     return text !== '' && said.includes(text);
@@ -680,7 +564,7 @@ export function activityContentWithoutError(
 
 /** Copy retained invocations, not the visible grouping or viewport. Never include identity keys. */
 export function activityCopyText(activity: ActivityProjection): string {
-  const contentText = (block: ActivityContent): string => {
+  const contentText = (block: ActivityContent[number]): string => {
     if ('text' in block) return block.text;
     if (block.type === 'tally') {
       // Copy every count, also a zero, as the engine does (activity-copy.json).
@@ -1047,7 +931,7 @@ export function activityProjectionFromWire(value: unknown): ActivityProjection |
     return null;
   }
   return {
-    ...(history ? { history: history as unknown as ActivityHistory } : {}),
+    ...(history ? { history: history as unknown as NonNullable<ActivityProjection['history']> } : {}),
     state,
     counts: counts as ActivityProjection['counts'],
     rows,

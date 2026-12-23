@@ -1,4 +1,4 @@
-import type { SecretInfo, SecretSource } from './types';
+import type { SecretInfo, SecretSource } from './wire.generated';
 
 /** Parse secret metadata without retaining values. */
 const SOURCES: readonly SecretSource[] = ['user', 'detected', 'config', 'extension'];

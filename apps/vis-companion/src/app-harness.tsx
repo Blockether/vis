@@ -23,7 +23,8 @@ import { attached } from './lib/attach-test-fixture';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL } from './lib/compat';
 import { searchAnswer, sessionsWindow } from './screens/sessions-screen-harness';
 import type { AttachControl } from './lib/gateway';
-import type { GatewayConn, Session } from './lib/types';
+import type { Session } from './lib/wire.generated';
+import type { GatewayConn } from './lib/types';
 
 export interface AppMachine {
   requireFirstToken?: boolean;

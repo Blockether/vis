@@ -4,8 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage, AttachmentRail } from './ChatContent';
 import { earlierStepsPendingInView } from './chat-content';
 import { GatewayClient } from '../lib/gateway';
-import type { TranscriptStep, TranscriptTurn } from '../lib/types';
+import type { HeldTurn } from '../lib/types';
 import { stepRevisions, storySteps } from '../dev/story-steps';
+import { iterationAttachment } from '../test-wire';
+import type { Step } from '../lib/wire.generated';
 
 /** The test decides when the trace nears the reader. Only marks above loading content hear it. */
 function stubNearness() {
@@ -31,7 +33,7 @@ function stubNearness() {
 }
 
 /** A client that reads the steps of a turn, and holds `cached` from an earlier visit. */
-function traceClient(turnSteps: unknown, cached: TranscriptStep[] | null = null) {
+function traceClient(turnSteps: unknown, cached: Step[] | null = null) {
   return { turnSteps, heldTurnSteps: () => cached } as unknown as GatewayClient;
 }
 
@@ -42,11 +44,11 @@ describe('a windowed turn trace', () => {
     { id: 'i100', position: 100, assistant_prose: 'Latest progress' },
   ]);
   const revisions = stepRevisions([earliest, newest]);
-  const turn: TranscriptTurn = {
+  const turn: HeldTurn = {
     turn_id: 't1', status: 'done', steps: [newest], revisions,
     content: [{ id: 'answer', type: 'prose', markdown: 'The answer is ready.' }],
   };
-  const stepsAnswer = (steps: TranscriptStep[]) =>
+  const stepsAnswer = (steps: Step[]) =>
     Response.json({ turn_id: 't1', revisions: stepRevisions(steps), steps });
 
   afterEach(() => {
@@ -58,8 +60,8 @@ describe('a windowed turn trace', () => {
   // counted 26 hidden steps opened as two notes and two digests.
   it('paints the answer without reading history, then reads earlier steps as the trace nears', async () => {
     const near = stubNearness();
-    let resolve!: (rows: TranscriptStep[]) => void;
-    const turnTrace = vi.fn(() => new Promise<TranscriptStep[]>((done) => { resolve = done; }));
+    let resolve!: (rows: Step[]) => void;
+    const turnTrace = vi.fn(() => new Promise<Step[]>((done) => { resolve = done; }));
     const client = traceClient(turnTrace);
     const view = render(<AssistantMessage turn={turn} client={client} sid="s1" />);
     expect(screen.getByText('The answer is ready.')).toBeVisible();
@@ -202,8 +204,8 @@ describe('a windowed turn trace', () => {
 
   it('reports a turn in view until its earlier steps land', async () => {
     const near = stubNearness();
-    let resolve!: (rows: TranscriptStep[]) => void;
-    const turnTrace = vi.fn(() => new Promise<TranscriptStep[]>((done) => { resolve = done; }));
+    let resolve!: (rows: Step[]) => void;
+    const turnTrace = vi.fn(() => new Promise<Step[]>((done) => { resolve = done; }));
     render(
       <div data-testid="reader">
         <AssistantMessage turn={turn} client={traceClient(turnTrace)} sid="s1" />
@@ -230,8 +232,8 @@ describe('a windowed turn trace', () => {
   // by some pixels. Earlier steps landed mid-flick, where no correction can hold the line.
   it('lands earlier steps only when the transcript stops moving', async () => {
     const near = stubNearness();
-    let resolve!: (rows: TranscriptStep[]) => void;
-    const turnTrace = vi.fn(() => new Promise<TranscriptStep[]>((done) => { resolve = done; }));
+    let resolve!: (rows: Step[]) => void;
+    const turnTrace = vi.fn(() => new Promise<Step[]>((done) => { resolve = done; }));
     render(<AssistantMessage turn={turn} client={traceClient(turnTrace)} sid="s1" />);
     near(true);
     // A flick starts with the reader's gesture; momentum then scrolls in each frame.
@@ -267,7 +269,7 @@ describe('attachment visibility', () => {
     const retainAttachment = vi.fn(() => release);
     const client = { attachmentUrl, retainAttachment } as unknown as GatewayClient;
     const view = render(<AttachmentRail client={client} sid="s1" attachments={[
-      { iteration_id: 'i1', index: 0, filename: 'earlier.png', media_type: 'image/png' },
+      iterationAttachment({ iteration_id: 'i1', index: 0, filename: 'earlier.png', media_type: 'image/png' }),
     ]} />);
     expect(observe).toHaveBeenCalledOnce();
     expect(attachmentUrl).not.toHaveBeenCalled();

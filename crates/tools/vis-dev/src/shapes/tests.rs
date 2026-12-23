@@ -253,3 +253,94 @@ fn an_unknown_form_of_an_object_is_refused_with_its_place() {
         "{error}"
     );
 }
+
+/// The TypeScript type `Probe` of one gateway definition, and whether it is an open place.
+fn typescript_probe(value: Value) -> Result<(String, bool), String> {
+    let mut documents = contract();
+    documents.file("gateway")["$defs"]["probe"] = value;
+    let source = typescript::print(&documents)?;
+    let is_open = source.contains("//   gateway.json/$defs/probe");
+    let at = source
+        .find("\nexport type Probe ")
+        .or_else(|| source.find("\nexport interface Probe "));
+    let text = source.split_at(at.unwrap() + 1).1;
+    let end = text.find("\n\n").unwrap_or(text.trim_end().len());
+    Ok((text.split_at(end).0.trim_end().to_owned(), is_open))
+}
+
+#[test]
+fn the_committed_typescript_types_are_current() {
+    let root = root();
+    let path = root.join("apps/vis-companion/src/lib/wire.generated.ts");
+    let source = typescript(&root).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    for word in ["any", "unknown"] {
+        for form in [
+            format!(": {word};"),
+            format!("= {word};"),
+            format!("{word}[]"),
+        ] {
+            assert!(!source.contains(&form), "{form}");
+        }
+    }
+}
+
+#[test]
+fn typescript_types_follow_the_schema() {
+    let cases = [
+        (
+            json!({"type":"object","additionalProperties":false,"required":["id"],"properties":{
+                "id":{"type":"string"},"at":{"type":["integer","null"],"description":"A time."}}}),
+            "export interface Probe {\n  id: string;\n  /** A time. */\n  at?: number | null;\n}",
+        ),
+        (json!({"enum":["a","b"]}), "export type Probe = 'a' | 'b';"),
+        (
+            json!({"type":"array","items":{"$ref":"#/$defs/session"}}),
+            "export type Probe = Session[];",
+        ),
+        (
+            json!({"type":"object","additionalProperties":{"type":"integer"}}),
+            "export type Probe = { [key: string]: number };",
+        ),
+        (
+            json!({"type":"array","prefixItems":[{"type":"string"},{"type":"integer"}],"minItems":1,"items":false}),
+            "export type Probe = [string, number?];",
+        ),
+    ];
+    for (schema, expected) in cases {
+        assert_eq!(
+            typescript_probe(schema).unwrap(),
+            (expected.to_owned(), false)
+        );
+    }
+}
+
+#[test]
+fn typescript_lists_an_open_place() {
+    let (source, is_open) = typescript_probe(json!({"type":"object"})).unwrap();
+    assert_eq!(source, "export type Probe = { [key: string]: JsonValue };");
+    assert!(is_open);
+}
+
+#[test]
+fn typescript_refuses_a_form_without_a_rule() {
+    for (schema, reason) in [
+        (
+            json!({"type":"string","unevaluatedItems":false}),
+            "this keyword is not supported",
+        ),
+        (json!({"type":"decimal"}), "is not supported"),
+        (
+            json!({"properties":{"id":{"type":"string"}}}),
+            "fields without the type",
+        ),
+        (
+            json!({"type":"object","required":["id"]}),
+            "no schema for the required",
+        ),
+    ] {
+        let error = typescript_probe(schema).unwrap_err();
+        assert!(error.contains("gateway.json/$defs/probe"), "{error}");
+        assert!(error.contains(reason), "{error}");
+    }
+}

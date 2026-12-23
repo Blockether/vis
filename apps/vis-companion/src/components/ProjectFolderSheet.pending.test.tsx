@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { PENDING_RETRY_MS, ProjectFolderSheet } from './ProjectFolderSheet';
 import type { GatewayClient } from '../lib/gateway';
-import type { BrowseListing } from '../lib/types';
+import type { FsListing } from '../lib/wire.generated';
 
 const HOME = '/Users/me';
 
-function listing(isAllowed: boolean): BrowseListing {
+function listing(isAllowed: boolean): FsListing {
   return {
     path: HOME,
     parent: '/Users',

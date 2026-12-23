@@ -1,11 +1,11 @@
-import type { Subagent } from '../lib/types';
+import type { AgentsAgent } from '../lib/wire.generated';
 
 /** Where ← and → go from session `sid`: its parent, or the child that works, else the newest child. */
 export function agentHop(
   key: string,
   sid: string,
   parentId: string | undefined,
-  agents: readonly Subagent[],
+  agents: readonly AgentsAgent[],
 ): string | undefined {
   if (key === 'ArrowLeft') return parentId;
   if (key !== 'ArrowRight') return undefined;

@@ -10,7 +10,7 @@ import { LiveArtifact, LiveRunRow } from './LiveArtifact';
 import { liveRecordFromEdges, liveRunName, LIVE_RECORD_FOLD_LIMIT } from './live-record';
 import fixture from '../lib/live-view.fixture.json';
 import type { GatewayClient } from '../lib/gateway';
-import type { IterationAttachment } from '../lib/types';
+import type { IterationAttachment } from '../lib/wire.generated';
 
 afterEach(cleanup);
 

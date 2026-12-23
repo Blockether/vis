@@ -49,7 +49,7 @@ export function createComposerPaste(id: number, content: string): ComposerPaste 
 export function insertPasteReference(
   field: { value: string; selectionStart: number; selectionEnd: number },
   paste: ComposerPaste,
-  images: readonly { reference?: string }[],
+  images: readonly { reference?: string | null }[],
 ) {
   const { value, selectionStart, selectionEnd } = field;
   const before = value.slice(0, selectionStart);

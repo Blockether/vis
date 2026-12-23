@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
 import { SHELF_ROWS, nestAgentSessions, shelfRows } from './agent-nesting';
+import { sessionAgent, sessionRow } from '../../test-wire';
 
 const base = { live: false, current_turn_id: null, server_time_ms: 0, turn_count: 0 };
-const leader = (id: string): Session => ({ ...base, id, agent: { role: 'leader', leader_id: id } });
-const child = (id: string, parent: string): Session => ({
+const leader = (id: string): Session => (sessionRow({ ...base, id, agent: sessionAgent({ role: 'leader', leader_id: id }) }));
+const child = (id: string, parent: string): Session => (sessionRow({
   ...base,
   id,
-  agent: { role: 'subagent', parent_id: parent, leader_id: parent },
-});
+  agent: sessionAgent({ role: 'subagent', parent_id: parent, leader_id: parent }),
+}));
 
 const shape = (rows: Session[]) => nestAgentSessions(rows).map(({ session, depth }) => `${depth}:${session.id}`);
 

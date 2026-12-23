@@ -7,7 +7,8 @@ import type { GatewayClient } from '../lib/gateway';
 import teamFixture from '../../../../contract/fixtures/team-updated.json';
 import { SessionEventsContext } from '../lib/session-events';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
-import type { SseEvent, Subagent, TranscriptTurn } from '../lib/types';
+import type { AgentsAgent } from '../lib/wire.generated';
+import type { SseEvent, HeldTurn, HeldBlock } from '../lib/types';
 import { AgentDock } from './AgentDock';
 import { stageGraph, stageLayout } from './team-stages';
 import { TeamArrows, TeamView as TeamViewContext } from './team-view';
@@ -33,7 +34,7 @@ import { storySteps, storyTrace } from '../dev/story-steps';
 
 const T0 = new Date(2026, 4, 3, 14, 3, 7).getTime();
 
-function waitActivity(operation: string, duration_ms?: number): NonNullable<import('../lib/types').TranscriptBlock['activity']> {
+function waitActivity(operation: string, duration_ms?: number): NonNullable<HeldBlock['activity']> {
   return {
     state: duration_ms === undefined ? 'running' : 'succeeded',
     counts: { running: duration_ms === undefined ? 1 : 0, succeeded: duration_ms === undefined ? 0 : 1, failed: 0, cancelled: 0 },
@@ -41,7 +42,7 @@ function waitActivity(operation: string, duration_ms?: number): NonNullable<impo
       summary: '', state: duration_ms === undefined ? 'running' : 'succeeded', duration_ms, resources: [], evidence: [] }],
   };
 }
-const child: Subagent = { session_id: 'child', parent_id: 'leader', leader_id: 'leader', team_id: 'turn-1',
+const child: AgentsAgent = { session_id: 'child', parent_id: 'leader', leader_id: 'leader', team_id: 'turn-1',
   task: 'Verify the contract', status: 'running', iterations_used: 2,
   provider: 'p', model: 'small', created_at: T0 };
 const props = { onOpen: vi.fn() };
@@ -89,7 +90,7 @@ it('gives docked rows the edges and text size of the team header', () => {
 
 it('previews a finished reply without opening its session and skips empty results', () => {
   const onOpen = vi.fn();
-  const agent = { ...child, id: 'a1', title: 'Review', role: 'research', status: 'completed' as const, result: 'Checks **passed**.' };
+  const agent = { ...child, id: 'a1', title: 'Review', role: 'research' as const, status: 'completed' as const, result: 'Checks **passed**.' };
   renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents agents={[agent, { ...child, id: 'a2', session_id: 'second' }]} onOpen={onOpen} />
   </TeamViewContext.Provider>);
@@ -294,7 +295,7 @@ describe('agent rows', () => {
       { pending_input: true }, { status: 'completed' },
       { status: 'completed', outcome: 'passed' }, { status: 'completed', outcome: 'failed' }, { status: 'failed' },
       { status: 'cancelled' }, { status: 'waiting' }, { status: 'blocked' },
-    ].map((change) => agentStatus({ ...child, ...change } as Subagent).text);
+    ].map((change) => agentStatus({ ...child, ...change } as AgentsAgent).text);
     expect(words).toEqual([
       'queued', 'running', 'running', 'running', 'done',
       'done', 'failed', 'failed', 'cancelled', 'waiting', 'blocked',
@@ -303,7 +304,7 @@ describe('agent rows', () => {
 
   // A task that its leader cancelled did not fail: its word is CANCELLED, in the yellow warning ink.
   it('shows a cancelled task as cancelled in the warning ink, not as failed', () => {
-    expect(agentStatus({ ...child, status: 'cancelled' } as Subagent)).toEqual({ text: 'cancelled', ink: 'text-warn' });
+    expect(agentStatus({ ...child, status: 'cancelled' } as AgentsAgent)).toEqual({ text: 'cancelled', ink: 'text-warn' });
   });
 
   it('names an agent by its title, else by #N in the spawn order of its team', () => {
@@ -346,7 +347,7 @@ describe('agent rows', () => {
       { ...child, session_id: 'run', created_at: T0 + 30_000, resumed_at: T0 + 60_000 },
       { ...child, session_id: 'wait', status: 'queued', created_at: T0 + 90_000 },
       { ...child, session_id: 'lost', status: 'failed', created_at: T0 + 10_000 },
-    ] as Subagent[];
+    ] as AgentsAgent[];
     expect(Object.fromEntries(agentBars(team, T0 + 120_000))).toEqual({
       done: [{ start: 0, end: 0.25, isWaiting: false }],
       run: [{ start: 0.5, end: 1, isWaiting: false }],
@@ -361,7 +362,7 @@ describe('agent rows', () => {
     const team = [
       { ...child, session_id: 'done', status: 'completed', resumed_at: later, finished_at: later + 40_000 },
       { ...child, session_id: 'run', resumed_at: later + 40_000 },
-    ] as Subagent[];
+    ] as AgentsAgent[];
     expect(Object.fromEntries(agentBars(team, later + 80_000))).toEqual({
       done: [{ start: 0, end: 0.5, isWaiting: false }],
       run: [{ start: 0.5, end: 1, isWaiting: false }],
@@ -374,15 +375,15 @@ describe('agent rows', () => {
   // User report: an agent failed on a provider error and resumed; the chart showed only its short
   // resumed task, as if the hour before it never happened.
   it('keeps a failed earlier run on the chart in the failed ink, with the time down to the resume', () => {
-    const resumed = teamFixture.merged.find((row) => row.session_id === 'child-c') as Subagent;
-    const team = [{ ...resumed, status: 'completed', finished_at: 8_000 }] as Subagent[];
+    const resumed = teamFixture.merged.find((row) => row.session_id === 'child-c') as AgentsAgent;
+    const team = [{ ...resumed, status: 'completed', finished_at: 8_000 }] as AgentsAgent[];
     expect(agentBars(team, 8_000).get('child-c')).toEqual([
       { start: 0, end: 0.4, isWaiting: false, status: 'failed' },
       { start: 0.4, end: 0.6, isWaiting: true, status: 'failed' },
       { start: 0.6, end: 1, isWaiting: false },
     ]);
     // A completed earlier run is a done bar with no line after it.
-    const done = [{ ...team[0], runs: [{ start: 3_000, end: 5_000, status: 'completed' }] }] as Subagent[];
+    const done = [{ ...team[0], runs: [{ start: 3_000, end: 5_000, status: 'completed' }] }] as AgentsAgent[];
     expect(agentBars(done, 8_000).get('child-c')).toEqual([
       { start: 0, end: 0.4, isWaiting: false, status: 'done' },
       { start: 0.6, end: 1, isWaiting: false },
@@ -493,8 +494,8 @@ describe('agent rows', () => {
     }));
     const leader = { start: T0 - 10_000, end: T0 + 20_000, waits: [{ start: T0, end: T0 + 12_000 }], note: 'Both reviews pass.' };
     renderOpen(<TurnAgents {...props} leader={leader} agents={[
-      { ...child, title: 'Companion review', role: 'verify', status: 'completed', finished_at: T0 + 9_000, result: 'All **12** keys pass' },
-      { ...child, session_id: 'tui', title: 'TUI review', role: 'verify', status: 'completed', finished_at: T0 + 15_000 },
+      { ...child, title: 'Companion review', role: 'verify' as const, status: 'completed', finished_at: T0 + 9_000, result: 'All **12** keys pass' },
+      { ...child, session_id: 'tui', title: 'TUI review', role: 'verify' as const, status: 'completed', finished_at: T0 + 15_000 },
     ]} />);
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
     const lanes = within(screen.getByRole('list', { name: 'Timeline' })).getAllByRole('listitem').map((lane) => lane.textContent);
@@ -538,7 +539,7 @@ describe('agent rows', () => {
 
   it('shows no command under an agent that has no note yet', () => {
     const agent = { ...child, status: 'running' as const, activity: 'head -60 a.rs' };
-    const tree = (row: Subagent) => <TeamViewContext.Provider value="mix">
+    const tree = (row: AgentsAgent) => <TeamViewContext.Provider value="mix">
       <TurnAgents {...props} agents={[row]} />
     </TeamViewContext.Provider>;
     const view = renderOpen(tree(agent));
@@ -646,7 +647,7 @@ describe('team line', () => {
 
   // User request: an ended team has no status dots; each row shows its status. A failure stays as words.
   it('drops the dots once the team ended and names its failures', () => {
-    const ended = (status: Subagent['status'], n: number) => ({ ...child, session_id: `e${n}`, status, finished_at: T0 + 9_000 });
+    const ended = (status: AgentsAgent['status'], n: number) => ({ ...child, session_id: `e${n}`, status, finished_at: T0 + 9_000 });
     const { unmount } = render(<TurnAgents {...props} agents={[ended('completed', 1), ended('completed', 2)]} />);
     const line = () => screen.getByRole('region', { name: 'Subagents' }).querySelector('[data-team-line]')!;
     expect(line().querySelector('[data-team-dots]')).toBeNull();
@@ -710,7 +711,7 @@ describe('teams', () => {
     expect(groups.get('turn-3')?.map((agent) => agent.session_id)).toEqual(['pinged', 'new']);
     expect(dockTeams([pinged, { ...child, session_id: 'new', team_id: 'turn-3' }], 'leader', 'turn-3').map((team) => team.map((agent) => agent.session_id)))
       .toEqual([['pinged', 'new']]);
-    const turn = (turn_id: string, agents: Subagent[]) => ({ turn_id, agents }) as unknown as TranscriptTurn;
+    const turn = (turn_id: string, agents: AgentsAgent[]) => ({ turn_id, agents }) as unknown as HeldTurn;
     expect(storedAgents([turn('turn-1', [pinged]), turn('turn-3', [pinged])]).map((agent) => agent.session_id)).toEqual(['pinged']);
   });
 });
@@ -741,10 +742,10 @@ describe('leader row', () => {
     turn_id: 'turn-1', status, created_at: T0 - 10_000, duration_ms: 30_000,
     ...storyTrace([{ blocks: [{ code: 'council.wait([child])', started_at: T0, duration_ms: 12_000, activity: waitActivity('council.wait', 12_000) }] }]),
     content: [{ id: 'answer', type: 'prose', markdown: '**Both** reviews pass.' }],
-  }) as unknown as TranscriptTurn;
+  }) as unknown as HeldTurn;
   const team = [
-    { ...child, title: 'Companion review', role: 'verify', status: 'completed' as const, finished_at: T0 + 9_000 },
-    { ...child, session_id: 'tui', title: 'TUI review', role: 'verify', status: 'completed' as const, finished_at: T0 + 15_000 },
+    { ...child, title: 'Companion review', role: 'verify' as const, status: 'completed' as const, finished_at: T0 + 9_000 },
+    { ...child, session_id: 'tui', title: 'TUI review', role: 'verify' as const, status: 'completed' as const, finished_at: T0 + 15_000 },
   ];
   const tableRows = () => [...document.querySelectorAll('[data-leader-row], [data-agent-row]')].map((row) => row.textContent);
 
@@ -775,7 +776,7 @@ describe('leader row', () => {
           blocks: [{ duration_ms: 36, code: 'res = await council.wait(session_ids=ids)', activity: waitActivity('council.wait', 36) }] },
         { duration_ms: 0 },
       ]),
-    } as unknown as TranscriptTurn;
+    } as unknown as HeldTurn;
     const leader = storedLeaderLane(stored);
     expect(leader?.waits).toEqual([
       { start: 1794213410289 - 36, end: 1794213410289 },
@@ -806,7 +807,7 @@ describe('leader row', () => {
     ['failed', undefined, 'failed'],
   ])('marks the leader of a stored %s turn (prior outcome %s) as %s', (status, prior, word) => {
     wide(true);
-    const stored = { ...turn(status), prior_outcome: prior } as unknown as TranscriptTurn;
+    const stored = { ...turn(status), prior_outcome: prior } as unknown as HeldTurn;
     renderOpen(<TurnAgents {...props} agents={team} leader={storedLeaderLane(stored)} />);
     expect(document.querySelector('[data-leader-row]')).toHaveTextContent(new RegExp(`30s \\(waited 12s\\)${word}$`));
   });
@@ -817,8 +818,8 @@ describe('leader row', () => {
     wide(true);
     vi.useFakeTimers({ now: T0 + 5_000 });
     const leader = leaderLane(T0 - 10_000, undefined, storySteps([{ assistant_prose: 'I wait for both implementers.' }]));
-    const early = [1, 2, 3, 4].map((n) => ({ ...child, session_id: `r${n}`, id: `a${n}`, team_id: 'turn-0', role: 'research', title: `Read ${n}`, created_at: T0 - 7_000_000 + n }));
-    const late = [5, 6].map((n) => ({ ...child, session_id: `i${n}`, id: `a${n}`, role: 'implement', title: `Write ${n}`, created_at: T0 - 9_000 + n }));
+    const early = [1, 2, 3, 4].map((n) => ({ ...child, session_id: `r${n}`, id: `a${n}`, team_id: 'turn-0', role: 'research' as const, title: `Read ${n}`, created_at: T0 - 7_000_000 + n }));
+    const late = [5, 6].map((n) => ({ ...child, session_id: `i${n}`, id: `a${n}`, role: 'implement' as const, title: `Write ${n}`, created_at: T0 - 9_000 + n }));
     render(<AgentDock sid="leader" runningTurnId="turn-1" onOpen={vi.fn()} leader={leader} agents={[...early, ...late]} />);
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
     const lanes = within(screen.getByRole('list', { name: 'Timeline' })).getAllByRole('listitem').map((lane) => lane.textContent?.split(' ')[0]);
@@ -861,14 +862,14 @@ function streamHub(rememberAgents = vi.fn()) {
     async refresh() {
       await act(async () => { hub.refreshSession('leader'); });
     },
-    detail(agents: Subagent[] = [], extra: Record<string, unknown> = {}) {
+    detail(agents: AgentsAgent[] = [], extra: Record<string, unknown> = {}) {
       const attachId = transport.control.mock.calls.at(-1)?.[1].attach[0]?.attach_id;
       this.emit({ type: 'session.detail', session_id: 'leader', attach_id: attachId, agents, ...extra });
     },
   };
 }
 
-function TeamView({ client, sid, stored }: { client: GatewayClient; sid: string; stored?: Subagent[] }) {
+function TeamView({ client, sid, stored }: { client: GatewayClient; sid: string; stored?: AgentsAgent[] }) {
   const team = useAgentTeam(client, sid, stored);
   return <TurnAgents agents={team.agents} onOpen={vi.fn()} placement="dock" />;
 }
@@ -878,7 +879,7 @@ function ClockView({ client, sid }: { client: GatewayClient; sid: string }) {
   return <TurnAgents agents={team.agents} clock={team.clocks.get('turn-1')} onOpen={vi.fn()} />;
 }
 
-function Team({ hub = null, ...props }: { client: GatewayClient; sid: string; stored?: Subagent[]; hub?: SessionSubscriptionHub | null }) {
+function Team({ hub = null, ...props }: { client: GatewayClient; sid: string; stored?: AgentsAgent[]; hub?: SessionSubscriptionHub | null }) {
   return <SessionEventsContext.Provider value={hub}><TeamView {...props} /></SessionEventsContext.Provider>;
 }
 

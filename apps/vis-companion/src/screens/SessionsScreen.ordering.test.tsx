@@ -3,6 +3,7 @@ import { act, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { sessionGroup } from '../test-wire';
 
 // Regression: the list must follow recency and liveness while it remains open.
 // Opening a session does not change its content clock or move project headers.
@@ -25,7 +26,7 @@ const row = (id: string, hour: number) =>
   listSession({
     id,
     title: `Session ${id}`,
-    modified_at: at(hour),
+    modified_at: Date.parse(at(hour)),
     root: '/Users/dev/project',
   });
 
@@ -60,7 +61,7 @@ describe('the order the reader is looking at', () => {
     expect(rowOrder()).toEqual(['a', 'b']);
 
     // The fixture returns the overview in activity order, reversing the headers.
-    view.setRows(0, [{ ...b, modified_at: at(18), live: true }, a]);
+    view.setRows(0, [{ ...b, modified_at: Date.parse(at(18)), live: true }, a]);
     await settle(10_000);
     expect(projectOrder()).toEqual(['/repo/a', '/repo/b']);
     expect(rowOrder()).toEqual(['a', 'b']);
@@ -98,7 +99,7 @@ describe('the order the reader is looking at', () => {
 
     const resumed = renderSessionsScreen({
       at: previous.conns,
-      machines: [{ sessions: [{ ...a, modified_at: at(18) }, b], holdsList: true }],
+      machines: [{ sessions: [{ ...a, modified_at: Date.parse(at(18)) }, b], holdsList: true }],
     });
     restore = resumed.restore;
     expect(projectOrder()).toEqual(['/repo/a', '/repo/b']);
@@ -134,13 +135,7 @@ describe('the order the reader is looking at', () => {
         {
           sessions: [source],
           groups: [
-            {
-              id: groupId,
-              owner_id: 'local',
-              name: 'Forks',
-              color: 'blue',
-              session_count: 1,
-            },
+            sessionGroup({ id: groupId, name: 'Forks', color: 'blue', session_count: 1 }),
           ],
         },
       ],

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ActivityDiffEvidence, ActivityProjection, ActivityRow } from '../lib/activity';
+import type { ActivityEvidence, ActivityProjection, ActivityRow } from '../lib/wire.generated';
 import { ActivityPanel } from './ActivityPanel';
 
 afterEach(() => {
@@ -121,10 +121,10 @@ it.each([
 ])('keeps %s patches separate rather than hiding evidence', (reason) => {
   const second = patchRow(2);
   if (reason === 'different') second.evidence = patchRow(2, 'other.md').evidence;
-  if (reason === 'unknown') (second.evidence[0] as ActivityDiffEvidence).text = '';
-  if (reason === 'fallback') (second.evidence[0] as ActivityDiffEvidence).text = 'diff';
+  if (reason === 'unknown') (second.evidence[0] as Extract<ActivityEvidence, { kind: 'diff' }>).text = '';
+  if (reason === 'fallback') (second.evidence[0] as Extract<ActivityEvidence, { kind: 'diff' }>).text = 'diff';
   if (reason === 'redacted target')
-    (second.evidence[0] as ActivityDiffEvidence).text = '[REDACTED]';
+    (second.evidence[0] as Extract<ActivityEvidence, { kind: 'diff' }>).text = '[REDACTED]';
   if (reason === 'missing presentation') delete second.presentation;
   if (reason === 'failed' || reason === 'running' || reason === 'cancelled') second.state = reason;
   if (reason === 'children') second.children = [{ ...patchRow(3), id: 'child' }];
@@ -142,7 +142,7 @@ it.each([
 it('omits redacted lines and truncation notices while keeping available changes', () => {
   const first = patchRow(1);
   first.is_truncated = true;
-  const diff = first.evidence[0] as ActivityDiffEvidence;
+  const diff = first.evidence[0] as Extract<ActivityEvidence, { kind: 'diff' }>;
   diff.is_redacted = true;
   diff.lines.push({ kind: 'context', text: '[REDACTED]', is_redacted: true });
   const second = patchRow(2);

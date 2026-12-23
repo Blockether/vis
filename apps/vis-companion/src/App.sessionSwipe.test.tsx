@@ -13,9 +13,9 @@ vi.mock('./lib/host', async (original) => ({
 it('keeps the session, history and draft when swiping the title in either direction', async () => {
   window.location.hash = '';
   const view = renderApp({ machines: [{ sessions: [
-    listSession({ id: 'old', title: 'Older', modified_at: '2026-01-01T00:00:00Z' }),
-    listSession({ id: 'middle', title: 'Middle', modified_at: '2026-01-01T12:00:00Z' }),
-    listSession({ id: 'new', title: 'Newer', modified_at: '2026-01-02T00:00:00Z' }),
+    listSession({ id: 'old', title: 'Older', modified_at: Date.parse('2026-01-01T00:00:00Z') }),
+    listSession({ id: 'middle', title: 'Middle', modified_at: Date.parse('2026-01-01T12:00:00Z') }),
+    listSession({ id: 'new', title: 'Newer', modified_at: Date.parse('2026-01-02T00:00:00Z') }),
   ] }] });
   const swipe = (dx: number) => act(() => drag(document.querySelector('[data-session-header] h1')!,
     { x: 180, y: 40 }, [{ x: 180 + dx, y: 40 }]));

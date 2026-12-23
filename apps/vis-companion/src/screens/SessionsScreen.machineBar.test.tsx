@@ -40,8 +40,8 @@ it('counts unread conversations on a machine tab beside the time of its newest a
       {
         label: 'beta',
         sessions: [
-          listSession({ id: 'b1', title: 'First', is_unread: true, modified_at: fresh }),
-          listSession({ id: 'b2', title: 'Second', is_unread: true, modified_at: fresh }),
+          listSession({ id: 'b1', title: 'First', is_unread: true, modified_at: Date.parse(fresh) }),
+          listSession({ id: 'b2', title: 'Second', is_unread: true, modified_at: Date.parse(fresh) }),
         ],
       },
     ],

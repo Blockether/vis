@@ -7,20 +7,21 @@ import {
   transcriptSteps,
   type TranscriptState,
 } from './transcript-store';
-import type { SseEvent, StepRevision, TranscriptBlock, TranscriptStep } from './types';
+import type { Step, StepBlock, StepRevision } from './wire.generated';
+import type { SseEvent } from './types';
 
 type Case = {
   name: string;
   log: SseEvent[];
-  states: TranscriptStep[][];
-  stored: TranscriptStep[];
+  states: Step[][];
+  stored: Step[];
   restart?: number;
 };
 /** The positions of a turn that need a read. */
 const stalePositions = (state: TranscriptState, turnId: string) =>
   staleSteps(state, turnId).map((step) => step.position);
 const cases = fixture.cases as unknown as Case[];
-const revisions = (steps: TranscriptStep[]): StepRevision[] =>
+const revisions = (steps: Step[]): StepRevision[] =>
   steps.map(({ id, position, revision, status }) => ({ id, position, revision, status }));
 
 function client({ log, states, stored }: Case) {
@@ -152,13 +153,13 @@ it('shows no running state for a step whose end was missed', () => {
 
 describe('one step in the store', () => {
   const turnId = 't';
-  const block = (index: number, status: TranscriptBlock['status'], rest: Partial<TranscriptBlock> = {}): TranscriptBlock =>
+  const block = (index: number, status: StepBlock['status'], rest: Partial<StepBlock> = {}): StepBlock =>
     ({ id: `t:1:${index}`, index, status, ...rest });
-  const step = (revision: number, rest: Partial<TranscriptStep> = {}): TranscriptStep =>
+  const step = (revision: number, rest: Partial<Step> = {}): Step =>
     ({ id: 't:1', position: 1, revision, status: 'running', blocks: [], ...rest });
   const send = (state: TranscriptState, type: string, rest: Record<string, unknown>) =>
     reduceTranscript(state, { type: 'event', event: { type, turn_id: turnId, ...rest } as SseEvent });
-  const whole = (state: TranscriptState, held: TranscriptStep) => send(state, 'step.updated', { step: held });
+  const whole = (state: TranscriptState, held: Step) => send(state, 'step.updated', { step: held });
   const text = (state: TranscriptState, base_revision: number, offset: number, value: string, field = 'thinking') =>
     send(state, 'step.text', { step_id: 't:1', base_revision, revision: base_revision + 1, field, offset, text: value });
   const shown = (state: TranscriptState) => transcriptSteps(state, turnId)[0]!;
@@ -168,7 +169,7 @@ describe('one step in the store', () => {
   });
   const activity = (rows: ReturnType<typeof row>[]) =>
     ({ state: 'running', counts: { running: rows.length, succeeded: 0, failed: 0, cancelled: 0 }, rows }) as unknown as
-      NonNullable<TranscriptBlock['activity']>;
+      NonNullable<StepBlock['activity']>;
 
   // Regression td-a972c8: the Companion kept streamed reasoning that the engine removed.
   it('takes the reasoning of the closed step, also when the engine removed it', () => {
@@ -208,7 +209,7 @@ describe('one step in the store', () => {
     { id: 'visual', type: 'visual', markdown: '```mermaid\ngraph TD; A-->B;\n```' },
     { id: 'silence', type: 'silence', reason: 'user_requested' },
   ])('keeps a typed $type record of a step apart from its reasoning', (record) => {
-    const presentation_content = [record] as TranscriptStep['presentation_content'];
+    const presentation_content = [record] as Step['presentation_content'];
     const state = whole(emptyTranscript, step(1, { presentation_content }));
     expect(shown(state).presentation_content).toEqual([record]);
     expect(shown(text(state, 1, 0, 'plan'))).toMatchObject({ presentation_content, thinking: 'plan' });

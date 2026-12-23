@@ -18,6 +18,7 @@ const steps = storySteps([
     position: 1,
     user_input: [
       {
+        queued_turn_id: 'q1',
         request: `Zobacz to: ${PASTE}${AFTER}`,
         display_request: ['Zobacz to: ', '````vis-paste', '[Pasted #1: 6 lines, 377B]', PASTE, '````', AFTER].join('\n'),
       },

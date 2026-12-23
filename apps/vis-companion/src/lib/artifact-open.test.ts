@@ -24,7 +24,7 @@ import {
   isZipMedia,
   XLSX_MEDIA,
 } from './artifacts';
-import type { IterationAttachment } from './types';
+import type { IterationAttachment } from './wire.generated';
 
 const data = new Uint8Array([80, 75, 3, 4, 0, 255]);
 const workbook = () => new Blob([data], { type: XLSX_MEDIA });

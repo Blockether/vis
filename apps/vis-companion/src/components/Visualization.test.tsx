@@ -9,6 +9,7 @@ import lookHtml from '../../look.html?raw';
 import { previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { SessionEventsContext } from '../lib/session-events';
 import { Visualization, VisualizationPreview } from './Visualization';
+import { iterationAttachment } from '../test-wire';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -171,7 +172,7 @@ it('can retry a failed visualization without reloading the session', async () =>
   const attachmentUrl = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue('blob:retry');
   const client = {attachmentUrl, retainAttachment: () => () => {}} as unknown as import('../lib/gateway').GatewayClient;
   vi.stubGlobal('fetch', async () => new Response('<p>Recovered</p>'));
-  const attachment = {filename: 'panel.visualize.html', media_type: 'text/html', iteration_id: 'step', index: 0};
+  const attachment = iterationAttachment({filename: 'panel.visualize.html', media_type: 'text/html', iteration_id: 'step'});
   render(<AttachmentRail client={client} sid="s" attachments={[attachment]} />);
   await userEvent.setup().click(await screen.findByRole('button', {name: 'Retry visualization'}, {timeout: 1000}));
   expect(await screen.findByTitle('Visualization')).toHaveAttribute('srcdoc', expect.stringContaining('Recovered'));

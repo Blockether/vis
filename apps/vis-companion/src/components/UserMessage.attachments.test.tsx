@@ -200,7 +200,7 @@ it('shows a recording’s duration and waveform and only streams on Play', async
     const view = render(
       <UserMessage
         attachments={[
-          { id: 'a2', filename: 'talk.wav', media_type: 'audio/mp4', size: 2_000_000, duration: 2745.41, peaks: [20, 100, 40] },
+          { id: 'a2', filename: 'talk.wav', media_type: 'audio/mp4', size: 2_000_000, duration_ms: 2_745_410, peaks: [20, 100, 40] },
         ]}
         client={{ turnAttachmentStreamUrl, fetchAttachmentBlob } as unknown as GatewayClient}
         sid="s1"

@@ -9,8 +9,8 @@ import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import type { ComposerPaste } from './paste';
 import type { PendingAttachment } from './attachments';
-import type { AttachmentOrigin } from './types';
 import { insertImageReferences } from './composer-images';
+import type { AttachmentOrigin } from './wire.generated';
 
 const DRAFT_MESSAGES_KEY = 'vis.draftMessages';
 /** The staged bytes, apart from the words that are rewritten on every pause. */
@@ -36,7 +36,7 @@ function titleProse(text: string): string {
     .replace(/\s+/g, ' ');
 }
 
-export function sessionTitle(saved?: string | null, ...messages: (string | undefined)[]): string {
+export function sessionTitle(saved?: string | null, ...messages: (string | null | undefined)[]): string {
   const title = titleProse(saved ?? '');
   if (title) return title;
   for (const message of messages) {

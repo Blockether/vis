@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StepTrace } from './ChatContent';
 import runtimeBlock from '../../../../contract/fixtures/runtime-block.json';
 import { renderOpenSteps } from './trace-harness';
-import type { TranscriptBlock } from '../lib/types';
-import type { ActivityProjection } from '../lib/activity';
+import type { ActivityProjection, StepBlock } from '../lib/wire.generated';
 import { storySteps, type StoryStep } from '../dev/story-steps';
 
 const activity = (state: ActivityProjection['state'], label: string): ActivityProjection => ({
@@ -35,7 +34,7 @@ const titled = (state: 'running' | 'succeeded', headline: string) => {
   result.rows[0].presentation = { headline, summary: '', content: [] };
   return result;
 };
-const iterations = (forms: Partial<TranscriptBlock>[]): StoryStep[] => [
+const iterations = (forms: Partial<StepBlock>[]): StoryStep[] => [
   { id: 'one', position: 1, blocks: forms },
 ];
 afterEach(() => {
@@ -121,7 +120,7 @@ describe('execution grouping', () => {
   });
 
   it('labels a running step until an operation starts or the step fails', () => {
-    const trace = (form: Partial<TranscriptBlock>) => <StepTrace whole live steps={storySteps(iterations([form]))} />;
+    const trace = (form: Partial<StepBlock>) => <StepTrace whole live steps={storySteps(iterations([form]))} />;
     const view = renderOpenSteps(trace({ status: 'running', code: 'wait_for_runner()' }));
     const row = view.getByRole('button', { name: /Running code: 1 running/ });
     expect(row).toHaveTextContent('Running code');
@@ -214,9 +213,9 @@ describe('execution grouping', () => {
   it.each(['Toy', undefined])('renders the gateway runtime block with language label %s', (language) => {
     const source = runtimeBlock.steps[0].blocks[0];
     expect(source.block_kind).toBe('code');
-    const form: Partial<TranscriptBlock> = {
+    const form: Partial<StepBlock> = {
       ...source,
-      block_kind: source.block_kind as Partial<TranscriptBlock>['block_kind'],
+      block_kind: source.block_kind as Partial<StepBlock>['block_kind'],
       display_language: language === undefined ? undefined : source.display_language,
     };
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([form]))} />);

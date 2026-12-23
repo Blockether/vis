@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { GatewayError } from '../../lib/gateway';
-import type { TranscriptAttachment } from '../../lib/types';
+import type { HeldAttachment } from '../../lib/types';
 import { onWake } from '../../lib/wake';
 import type { SessionParts } from './model';
 import {
@@ -56,7 +56,7 @@ export function useRecordingUpdates({
     const retry = recordingRetry();
     // An older gateway never sends a duration: stop asking for it after a bound.
     let reads = 0;
-    const applyRows = (rows: TranscriptAttachment[]) => {
+    const applyRows = (rows: HeldAttachment[]) => {
       if (cancelled) return;
       rememberAttachmentRows(runningTurnId, rows);
       reads += 1;
@@ -117,7 +117,7 @@ export function useRecordingUpdates({
       reading = true;
       // `null` is a failed read, which earns another try; a 404 is a turn that is gone.
       const updates = await Promise.all(
-        remaining.map(async (id): Promise<readonly [string, TranscriptAttachment[] | null]> => {
+        remaining.map(async (id): Promise<readonly [string, HeldAttachment[] | null]> => {
           try {
             return [
               id,

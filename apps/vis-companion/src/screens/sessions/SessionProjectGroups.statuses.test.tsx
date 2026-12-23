@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
 import { sessionRowKey } from '../../lib/fleet';
 import type { GatewayClient } from '../../lib/gateway';
-import type { Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
 import { MachineSpaces, ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
 
 const conn = STORY_FLEET_CONNS[0];

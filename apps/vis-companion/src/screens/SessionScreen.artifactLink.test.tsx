@@ -7,8 +7,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderSessionScreen, subscriptionHub, turnRow, turnStep } from './session-screen-harness';
 import { stepRevisions } from '../dev/story-steps';
 import { DIFF_MEDIA } from '../lib/artifacts';
-import type { TranscriptStep, TurnSteps } from '../lib/types';
+import type { Step, TurnSteps } from '../lib/wire.generated';
 import diffFixture from '../../../../contract/fixtures/diff.json';
+import { iterationAttachment } from '../test-wire';
 
 const ATTACHMENT_ID = '8e3a587d-232c-497d-a290-7d16cfcf0e02';
 const DIFF_ID = '7f477ec2-2c01-49bc-88eb-d0d7186179cf';
@@ -28,7 +29,7 @@ const row = turnRow({
     turnStep('turn-1', 1, {
       status: 'done',
       attachments: [
-        {
+        iterationAttachment({
           index: 0,
           iteration_id: 'iteration-1',
           attachment_id: ATTACHMENT_ID,
@@ -36,7 +37,7 @@ const row = turnRow({
           filename: 'mobile-preview.png',
           media_type: 'image/png',
           size: 1024,
-        },
+        }),
       ],
     }),
   ],
@@ -172,7 +173,7 @@ describe('an attachment link in an answer', () => {
 });
 
 /** The step read of `turn-1` that answers with `step`. */
-const stepsWith = (step: TranscriptStep): TurnSteps => ({ turn_id: 'turn-1', revisions: stepRevisions([step]), steps: [step] });
+const stepsWith = (step: Step): TurnSteps => ({ turn_id: 'turn-1', revisions: stepRevisions([step]), steps: [step] });
 
 it('keeps a late view record after an older transcript read settles', async () => {
   const subscriptions = subscriptionHub();

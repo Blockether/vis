@@ -34,7 +34,8 @@ import {
   TrashIcon,
 } from './icons';
 import { normalizeBase } from '../lib/gateway';
-import type { GatewayConn, Session, SessionGroup, SessionUsage } from '../lib/types';
+import type { Session, SessionGroup } from '@/lib/wire.generated';
+import type { GatewayConn, SessionUsage } from '../lib/types';
 import { draftMessageHasUnsent, sessionTitle, type DraftMessage } from '../lib/draft-messages';
 import { unreadAfterVisit } from '../lib/unread';
 import { isFavorite } from '../lib/favorites';
@@ -389,7 +390,7 @@ function SessionRowContent({
   status: string;
   isStarred: boolean;
   renameBusy: boolean;
-  timestamp?: string;
+  timestamp: number;
   voiceMark: ReactNode;
   children: ReactNode;
 }) {
@@ -974,21 +975,13 @@ function statusLabel(session: Session, stopped: boolean, hasUnsent: boolean, unr
   return 'IDLE';
 }
 
-function dateMillis(value?: string): number {
-  if (!value) return 0;
-  const millis = new Date(value).getTime();
-  return Number.isFinite(millis) ? millis : 0;
-}
-
 /** The row's age in one short token ("3m"), or "-" when the stamp is unreadable. */
-function rowAge(value?: string): string {
-  const millis = dateMillis(value);
-  return millis ? compactAge(millis) : '-';
+function rowAge(value: number): string {
+  return value ? compactAge(value) : '-';
 }
 
-function formatExact(value?: string): string {
-  const millis = dateMillis(value);
-  return millis ? new Date(millis).toLocaleString() : '';
+function formatExact(value: number): string {
+  return value ? new Date(value).toLocaleString() : '';
 }
 
 function sessionRowStatus({ renameBusy, renameDraft, session, hasUnsent, draft, isOpen, seenAnswers, group }: {

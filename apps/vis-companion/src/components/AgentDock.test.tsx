@@ -1,22 +1,22 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Subagent } from '../lib/types';
+import type { AgentsAgent } from '../lib/wire.generated';
 import { agentHop, arrowsTaken } from './agent-navigation';
 import { TeamArrows, TeamView } from './team-view';
 import { AgentDock, TeamPhase } from './AgentDock';
 import { TurnPhaseLine } from './ChatContent';
 
-const base: Subagent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',
+const base: AgentsAgent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',
   task: 'Read the logs', role: 'research', status: 'running', iterations_used: 12 };
 // A subagent that asks its leader. The leader answers it; the person never sees the question.
-const asking: Subagent = { ...base, session_id: 'a2', task: 'Fix the bug', role: 'implement',
+const asking: AgentsAgent = { ...base, session_id: 'a2', task: 'Fix the bug', role: 'implement',
   question: 'Keep the old API?', question_entry_id: 40 };
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('AgentDock', () => {
-  const dock = (agents: Subagent[], runningTurnId?: string) =>
+  const dock = (agents: AgentsAgent[], runningTurnId?: string) =>
     render(<AgentDock agents={agents} sid="lead" runningTurnId={runningTurnId} onOpen={vi.fn()} />);
   const region = () => screen.getByRole('region', { name: 'Subagents of this turn' });
   const rows = () => within(region()).queryAllByRole('button').filter((button) => button.hasAttribute('data-agent-row'));
@@ -24,7 +24,7 @@ describe('AgentDock', () => {
   it('keeps the phase and its own clock above the team when folded or open', () => {
     const now = 1_700_000_100_000;
     vi.spyOn(Date, 'now').mockReturnValue(now);
-    const view = (agents: Subagent[]) => (
+    const view = (agents: AgentsAgent[]) => (
       <TeamView.Provider value="mix">
         <AgentDock agents={agents} sid="lead" runningTurnId="turn-1" onOpen={vi.fn()}
           renderPhase={joined => joined
@@ -48,7 +48,7 @@ describe('AgentDock', () => {
   });
 
   it('updates dependencies in place as a live agent finishes', () => {
-    const live = (first: Subagent) => (
+    const live = (first: AgentsAgent) => (
       <TeamView.Provider value="mix">
         <AgentDock agents={[first, { ...asking, id: 'a2', after: ['a1'] }]}
           sid="lead" runningTurnId="turn-1" onOpen={vi.fn()} />
@@ -74,7 +74,7 @@ describe('AgentDock', () => {
     const agents = [[], [], ['a1', 'a2'], [], ['a3', 'a4']].map((after, index) => ({
       ...base, after, id: 'a' + (index + 1), session_id: String(index), created_at: index,
     }));
-    const live = (members: Subagent[]) => (
+    const live = (members: AgentsAgent[]) => (
       <TeamView.Provider value="mix">
         <TeamArrows.Provider value="horizontal">
           <AgentDock agents={members} sid="lead" runningTurnId="turn-1" onOpen={vi.fn()} />
@@ -173,7 +173,7 @@ describe('phase line clock', () => {
 
 // User request: ← and → move between the leader and its subagents.
 describe('agentHop', () => {
-  const done: Subagent = { ...base, session_id: 'a3', status: 'completed' };
+  const done: AgentsAgent = { ...base, session_id: 'a3', status: 'completed' };
 
   it('goes left to the parent and right to the working child, else the newest', () => {
     expect(agentHop('ArrowLeft', 'a1', 'lead', [base])).toBe('lead');

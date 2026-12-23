@@ -4,7 +4,8 @@ import type { GatewayClient } from '../lib/gateway';
 import { GatewayError, isCommandRequest } from '../lib/gateway';
 import { hasPasteFence } from '../lib/paste';
 import { useCommands } from '../lib/command-registry';
-import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
+import type { QueuePausedMarker } from '../lib/wire.generated';
+import type { QueuedTurn } from '../lib/types';
 import { CornerDownRight, Hourglass } from 'lucide-react';
 import { reorderRowClass, useListReorder } from '../lib/use-list-reorder';
 import { MOTION_KEY } from '../lib/list-motion';
@@ -18,7 +19,7 @@ type QueuedTurnsTrayProps = {
   client: GatewayClient;
   sid: string;
   queued: readonly QueuedTurn[];
-  paused: QueuePausedInfo | null;
+  paused: QueuePausedMarker | null;
   /**
    * A turn is running, so a queued message has a next step to go into. Without one
    * the Steer buttons stay hidden: an unmarked row waits for the turn end as before.

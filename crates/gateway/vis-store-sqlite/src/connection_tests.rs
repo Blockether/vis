@@ -428,14 +428,8 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
     verify();
 }
 
-/// Generation 52: a Space belongs to its owner and a session can be in many Spaces.
-#[test]
-fn upgrades_generation_51_spaces_to_memberships() {
-    let temp = Temp::new();
-    SqliteStore::open(&temp.0).unwrap().close();
-    let db = Connection::open(temp.0.join("store.db")).unwrap();
-    db.execute_batch(
-        "PRAGMA foreign_keys=OFF;
+/// Undo generation 52 in a new store: a Space of a project, and one Space for each session.
+const OLD_SPACES: &str = "PRAGMA foreign_keys=OFF;
          DROP TABLE session_group_member;
          DROP TABLE session_group;
          CREATE TABLE session_group (
@@ -454,8 +448,17 @@ fn upgrades_generation_51_spaces_to_memberships() {
          CREATE TABLE group_setting (
            owner_id TEXT NOT NULL REFERENCES session_group(id) ON DELETE CASCADE,
            setting_id TEXT NOT NULL, value TEXT NOT NULL,
-           PRIMARY KEY (owner_id, setting_id));
-         INSERT INTO owner(id,name,created_at) VALUES('other','Other',1);
+           PRIMARY KEY (owner_id, setting_id));";
+
+/// Generation 52: a Space belongs to its owner and a session can be in many Spaces.
+#[test]
+fn upgrades_generation_51_spaces_to_memberships() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    db.execute_batch(OLD_SPACES).unwrap();
+    db.execute_batch(
+        "INSERT INTO owner(id,name,created_at) VALUES('other','Other',1);
          INSERT INTO project(id,owner_id,name,created_at) VALUES
            ('p','local','P',1),('q','local','Q',2),('r','other','R',3);
          INSERT INTO session_group(id,project_id,name,color,position,created_at,archived_at) VALUES
@@ -2824,13 +2827,64 @@ fn audio_metadata_migrates_and_survives_transcription_and_forks() {
             Ok(())
         })
         .unwrap();
-    let audio = json!({"duration":2.25,"peaks":[0,100,16]});
+    let audio = json!({"duration_ms":2250,"peaks":[0,100,16]});
     assert_eq!(
         store.attachment_meta(&sid, &aid, "audio").unwrap(),
         Some(audio.clone())
     );
+    // Generations 48 to 52 kept the length in seconds. A development build of generation 52
+    // had milliseconds and the old Spaces.
+    drop(store);
+    let seconds = r#"{"duration":2.25,"peaks":[0,100,16]}"#;
+    let milliseconds = audio.to_string();
+    for (generation, value, has_old_spaces) in [
+        (51, seconds, false),
+        (52, seconds, false),
+        (52, milliseconds.as_str(), true),
+    ] {
+        let db = Connection::open(temp.0.join("store.db")).unwrap();
+        if has_old_spaces {
+            db.execute_batch(OLD_SPACES).unwrap();
+            db.execute_batch(
+                "INSERT INTO project(id,owner_id,name,created_at) VALUES('p','local','P',1);
+                 INSERT INTO session_group(id,project_id,name,color,created_at)
+                   VALUES('a','p','Space','blue',1);",
+            )
+            .unwrap();
+            db.execute("UPDATE session_soul SET group_id='a' WHERE id=?1", [&sid])
+                .unwrap();
+        }
+        db.execute(
+            "UPDATE session_attachment_meta SET value=?1 WHERE key='audio'",
+            [value],
+        )
+        .unwrap();
+        db.execute("UPDATE vis_schema SET generation=?1", [generation])
+            .unwrap();
+        drop(db);
+        let store = SqliteStore::open(&temp.0).unwrap();
+        assert_eq!(
+            store.attachment_meta(&sid, &aid, "audio").unwrap(),
+            Some(audio.clone())
+        );
+        let members = store
+            .read(|db| {
+                assert!(!db.column_exists(None, "session_soul", "group_id")?);
+                crate::rows(
+                    db,
+                    "SELECT group_id||':'||session_id FROM session_group_member",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+            })
+            .unwrap();
+        let expected = has_old_spaces.then(|| format!("a:{sid}"));
+        assert_eq!(members, Vec::from_iter(expected));
+        store.close();
+    }
+    let store = SqliteStore::open(&temp.0).unwrap();
     let row = &store.turn_attachments(&tid).unwrap()[0].info;
-    assert_eq!(row.duration, Some(2.25));
+    assert_eq!(row.duration_ms, Some(2250));
     assert_eq!(row.peaks, Some(json!([0, 100, 16])));
     assert_eq!(row.transcription_status.as_deref(), Some("silent"));
     assert_eq!(

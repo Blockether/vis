@@ -23,7 +23,7 @@ import { attachmentBytes } from '../lib/artifacts';
 import type { GatewayClient } from '../lib/gateway';
 import { type LiveRecord } from '../lib/live-view';
 import { useStickyOverlay } from '../lib/sticky-overlay';
-import type { IterationAttachment } from '../lib/types';
+import type { IterationAttachment } from '../lib/wire.generated';
 import { LiveViewPanel, RunDialog } from './LiveView';
 import { Text } from '@/components/ui/text';
 import { Item } from '@/components/ui/item';

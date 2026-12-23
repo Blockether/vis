@@ -1,4 +1,5 @@
-import type { Session, TranscriptTurn } from './types';
+import type { Session } from './wire.generated';
+import type { HeldTurn } from './types';
 
 /**
  * The gateway owns "new". It counts the answers addressed to the human, remembers
@@ -24,7 +25,7 @@ export function answeredTurnCount(session: Session | null | undefined): number {
  */
 export function visibleAnsweredTurnCount(
   session: Session | null | undefined,
-  turns: readonly TranscriptTurn[],
+  turns: readonly HeldTurn[],
   runningTurnStatus: string | null | undefined,
   runningRequestKind: string | null | undefined = session?.running_request_kind,
 ): number {

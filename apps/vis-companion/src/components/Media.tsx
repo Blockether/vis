@@ -23,7 +23,7 @@ import {
   type PictureSize,
 } from '../lib/media-frame';
 import { ImageGallery } from '../lib/gallery';
-import type { TranscriptionSegment } from '../lib/types';
+import type { TranscriptionSegment, TurnAttachment } from '@/lib/wire.generated';
 import { ArrowOutIcon, DownloadIcon, PauseIcon, PlayIcon, ShareIcon } from './icons';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
@@ -196,12 +196,11 @@ export function MediaShareButton({
  * What a recording's row says when it has NO words — the app's spelling of the
  * gateway's `transcription_status`.
  *
- * A player with nothing under it is the one thing this must never mean twice: a memo
- * still being transcribed, a memo nothing could read, and a memo nobody spoke into
- * are three different facts, and the reader is owed which one it is.
+ * A memo that nothing could read and a memo that nobody spoke into are two facts, and
+ * the reader is owed which one it is. The gateway sends no status until it has read one.
  */
-const TRANSCRIPTION_STATUS_LABEL: Record<string, string> = {
-  pending: 'TRANSCRIBING…',
+type TranscriptionStatus = NonNullable<TurnAttachment['transcription_status']>;
+const TRANSCRIPTION_STATUS_LABEL: Record<TranscriptionStatus, string> = {
   unavailable: 'NO TRANSCRIPTION',
   silent: 'NO SPEECH',
 };
@@ -426,15 +425,15 @@ function RecordingPlayButton({
 export function RecordingPlayer({
   src,
   resolveSrc,
-  duration,
+  durationMs,
   peaks,
   onError,
 }: {
   src?: string;
   /** Get the audio source on demand, including on retry. */
   resolveSrc?: ResolveRecordingSource;
-  /** Length in seconds and peaks from 0 to 100, known before the audio loads. */
-  duration?: number;
+  /** Length and peaks from 0 to 100, known before the audio loads. */
+  durationMs?: number;
   peaks?: number[];
   onError?: () => void;
 }) {
@@ -445,7 +444,7 @@ export function RecordingPlayer({
   const [ownElapsed, setOwnElapsed] = useState(0);
   const [mediaDuration, setMediaDuration] = useState(0);
   const elapsed = timeline.playFromRef ? timeline.position : ownElapsed;
-  const total = positiveDuration(duration) || positiveDuration(mediaDuration);
+  const total = positiveDuration((durationMs ?? 0) / 1000) || positiveDuration(mediaDuration);
   const position = total > 0 ? Math.min(elapsed, total) : 0;
   const clock = `${clockTime(position)} / ${total > 0 ? clockTime(total) : '–:––'}`;
 
@@ -476,7 +475,7 @@ export function RecordingPlayer({
         <audio
           ref={audioRef}
           src={src}
-          preload={src?.startsWith('blob:') && !duration ? 'metadata' : 'none'}
+          preload={src?.startsWith('blob:') && !durationMs ? 'metadata' : 'none'}
           className="hidden"
           onLoadedMetadata={(event) => setMediaDuration(event.currentTarget.duration)}
           onDurationChange={(event) => setMediaDuration(event.currentTarget.duration)}
@@ -573,11 +572,10 @@ export function MediaRecording({
    */
   transcriptionSegments?: TranscriptionSegment[];
   /**
-   * WHY there are none, when there are none: `pending` while the speech engine is
-   * still working, `unavailable` when this machine could not read the recording,
+   * WHY there are none, once the gateway tried: `unavailable` when this machine could not read the recording,
    * `silent` when it read the whole thing and nobody spoke.
    */
-  transcriptionStatus?: string;
+  transcriptionStatus?: TranscriptionStatus;
   /** A control docked at the caption's end, e.g. a `MediaShareButton`. */
   action?: ReactNode;
   children: ReactNode;
@@ -588,7 +586,7 @@ export function MediaRecording({
   const transcript = transcription?.trim() ?? '';
   const lines = (transcriptionSegments ?? []).filter((line) => line.text.trim().length > 0);
   const spoken = transcript.length > 0 || lines.length > 0;
-  const statusLabel = spoken ? '' : (TRANSCRIPTION_STATUS_LABEL[transcriptionStatus ?? ''] ?? '');
+  const statusLabel = spoken ? '' : (transcriptionStatus ? TRANSCRIPTION_STATUS_LABEL[transcriptionStatus] : '');
   // The line being SPOKEN is the last one that has STARTED: a needle caught in the
   // breath between two sentences keeps the sentence it just finished lit rather
   // than blinking off, and a player parked before the first word lights nothing.

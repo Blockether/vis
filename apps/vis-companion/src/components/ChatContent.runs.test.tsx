@@ -7,6 +7,7 @@ import { TurnAgents } from './AgentTeam';
 import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
 import { storySteps, type StoryStep } from '../dev/story-steps';
+import { iterationAttachment } from '../test-wire';
 
 afterEach(cleanup);
 
@@ -172,7 +173,7 @@ describe('gateway runs', () => {
     const digest = view.getByRole('button', { name: /Edited lib.rs.*1 mutation/ });
     expect(digest.querySelector('svg.lucide-pencil')).toBeTruthy();
     expect(view.container).not.toHaveTextContent('Ordinary prose');
-    const attachments = [{ index: 0, media_type: 'image/png', filename: 'preview.png' }];
+    const attachments = [iterationAttachment({ media_type: 'image/png', filename: 'preview.png' })];
     view.rerender(<StepTrace whole steps={storySteps([{ ...step, attachments }])} />);
     const updated = view.getByRole('button', { name: /Attached preview.png.*1 mutation/ });
     expect(updated.querySelector('svg.lucide-image')).toBeTruthy();

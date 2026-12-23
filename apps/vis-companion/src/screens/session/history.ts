@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect } from 'react';
-import type { Session, TranscriptTurn } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
+import type { HeldTurn } from '../../lib/types';
 import type { SessionParts } from './model';
 import { isSettledRow, rowId, settledTurnRow } from './turn-data';
 
@@ -34,7 +35,7 @@ export function useTranscriptHistory({
   }, [runningTurn, turns, transcriptRef]);
 
   const handOverSettledRow = useCallback(
-    (row: TranscriptTurn) => {
+    (row: HeldTurn) => {
       const streamed = runningTurnRef.current;
       const tid = rowId(row);
       if (!streamed || streamed.id !== tid) return;
@@ -54,7 +55,7 @@ export function useTranscriptHistory({
 ],
   );
 
-  const proveHistory = useCallback((rows: readonly TranscriptTurn[] | null) => {
+  const proveHistory = useCallback((rows: readonly HeldTurn[] | null) => {
     const recovery = subscriptions.recovery(sid);
     if (!recovery || !rows) return;
     for (const row of rows) {
@@ -74,12 +75,12 @@ export function useTranscriptHistory({
   // expensive thing this screen can do. Called with no row it reads the newest page,
   // joining a read the session list already started when the reader reached for it.
   const loadTranscript = useCallback(
-    async (row?: Session | null, signal?: AbortSignal, snapshot?: TranscriptTurn[]) => {
+    async (row?: Session | null, signal?: AbortSignal, snapshot?: HeldTurn[]) => {
       const read = () =>
         snapshot ?? (row === undefined
           ? client.openingTranscript(sid, signal)
           : client.transcriptIfMoved(sid, row, signal));
-      const settle = (received: TranscriptTurn[] | null) => {
+      const settle = (received: HeldTurn[] | null) => {
         // This screen deliberately survives a sid change. Its outgoing read may
         // still settle after the next session is already painted (some WebViews
         // do not stop a fetch promptly), so cancellation guards the state as well

@@ -1,4 +1,4 @@
-import type { TranscriptAttachment } from '../../lib/types';
+import type { HeldAttachment } from '../../lib/types';
 
 /** Reads of a pending recording's transcription before it waits for a wake: about 7.5 minutes. */
 export const RECORDING_READS = 20;
@@ -20,22 +20,22 @@ export function recordingReadDelay(attempt: number, wordsPending: boolean): numb
 }
 
 /** A recording whose words the gateway is still making. */
-export function recordingAwaitsWords(row: TranscriptAttachment): boolean {
+export function recordingAwaitsWords(row: HeldAttachment): boolean {
   return (
     !!row.media_type?.startsWith('audio/') &&
     !row.transcription?.trim() &&
-    (!row.transcription_status || row.transcription_status === 'pending')
+    !row.transcription_status
   );
 }
 
 /** A recording that has no words yet, or no duration and waveform from the compactor yet. */
-export function recordingAwaitsGateway(row: TranscriptAttachment): boolean {
-  return recordingAwaitsWords(row) || (!!row.media_type?.startsWith('audio/') && row.duration == null);
+export function recordingAwaitsGateway(row: HeldAttachment): boolean {
+  return recordingAwaitsWords(row) || (!!row.media_type?.startsWith('audio/') && row.duration_ms == null);
 }
 
 /** Keep fields an earlier read did not see. */
-function mergeRecordingRow(row: TranscriptAttachment, current: TranscriptAttachment): TranscriptAttachment {
-  const measured = current.duration != null && row.duration == null;
+function mergeRecordingRow(row: HeldAttachment, current: HeldAttachment): HeldAttachment {
+  const measured = current.duration_ms != null && row.duration_ms == null;
   const transcriptionReady = !row.transcription && (
     !!current.transcription || (recordingAwaitsWords(row) && !recordingAwaitsWords(current))
   );
@@ -46,9 +46,9 @@ function mergeRecordingRow(row: TranscriptAttachment, current: TranscriptAttachm
 
 /** Keep data a transcript read found that an earlier metadata read did not. */
 export function recordingRows(
-  read: TranscriptAttachment[] | undefined,
-  stored: TranscriptAttachment[] | undefined,
-): TranscriptAttachment[] | undefined {
+  read: HeldAttachment[] | undefined,
+  stored: HeldAttachment[] | undefined,
+): HeldAttachment[] | undefined {
   if (!read?.length || !stored?.length) return read ?? stored;
   return read.map((row) => {
     const current = row.id && stored.find((item) => item.id === row.id);
@@ -58,9 +58,9 @@ export function recordingRows(
 
 /** Keep the byte-free read for a loaded turn even after the recent cache drops its rows. */
 export function overlayRecordingMetadata(
-  rows: TranscriptAttachment[] | undefined,
-  recordings: TranscriptAttachment[] | undefined,
-): TranscriptAttachment[] | undefined {
+  rows: HeldAttachment[] | undefined,
+  recordings: HeldAttachment[] | undefined,
+): HeldAttachment[] | undefined {
   if (!recordings?.length) return rows;
   if (!rows?.length) return recordings;
   let slot = 0;
@@ -76,9 +76,9 @@ export function overlayRecordingMetadata(
 
 /** Retain metadata for loaded turns and a small window of turns not yet in history. */
 export function trimRecordingMetadata(
-  rows: ReadonlyMap<string, TranscriptAttachment[]>,
+  rows: ReadonlyMap<string, HeldAttachment[]>,
   heldTurns: ReadonlySet<string | undefined>,
-): ReadonlyMap<string, TranscriptAttachment[]> {
+): ReadonlyMap<string, HeldAttachment[]> {
   const outside = [...rows.keys()].filter((tid) => !heldTurns.has(tid));
   if (outside.length <= ATTACHMENT_ROW_CACHE_LIMIT) return rows;
   const next = new Map(rows);
@@ -86,7 +86,7 @@ export function trimRecordingMetadata(
   return next;
 }
 
-type AttachmentRows = ReadonlyMap<string, TranscriptAttachment[]>;
+type AttachmentRows = ReadonlyMap<string, HeldAttachment[]>;
 
 export interface AttachmentRowCache {
   scope: ReadonlySet<string | undefined>;
@@ -95,7 +95,7 @@ export interface AttachmentRowCache {
 }
 
 /** Retain attachment reads across a stale transcript read or the turn handover. */
-export function rememberRows(held: AttachmentRowCache, tid: string, rows: TranscriptAttachment[]): AttachmentRowCache {
+export function rememberRows(held: AttachmentRowCache, tid: string, rows: HeldAttachment[]): AttachmentRowCache {
   const recent = new Map(held.recent);
   recent.delete(tid);
   recent.set(tid, rows);
@@ -110,6 +110,6 @@ export function rememberRows(held: AttachmentRowCache, tid: string, rows: Transc
 }
 
 /** Whether the running turn reads its rows again after read number `reads`. */
-export function runningRecordingsPending(rows: TranscriptAttachment[], reads: number): boolean {
+export function runningRecordingsPending(rows: HeldAttachment[], reads: number): boolean {
   return rows.some(recordingAwaitsWords) || (reads < RECORDING_READS && rows.some(recordingAwaitsGateway));
 }

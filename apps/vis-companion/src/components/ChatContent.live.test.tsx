@@ -12,6 +12,7 @@ import { dismissTopLayer, EDGE_SETTLE_MS } from '../lib/edge-back';
 import { drag } from '../lib/pull-to-search.fixture';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
 import { storySteps, storyTrace } from '../dev/story-steps';
+import { iterationAttachment } from '../test-wire';
 
 // The dialog belongs to the SESSION, not to the window: the list beside the transcript stays
 // uncovered and undimmed, so the layer mounts in the session screen's own positioned root.
@@ -235,7 +236,7 @@ it.each(['live', 'settled'] as const)(
   (phase) => {
     const activity = activityHistoryPage();
     const owner = { invocation_id: 'watch', activity_id: activity.history!.id };
-    const record = (name: string, index: number, recordOwner?: typeof owner) => ({
+    const record = (name: string, index: number, recordOwner?: typeof owner) => iterationAttachment({
       filename: `${name}.live.ndjson`,
       media_type: 'application/vnd.vis.live+ndjson',
       iteration_id: 'iteration',
@@ -252,12 +253,12 @@ it.each(['live', 'settled'] as const)(
               record('ci-run-101', 0),
               record('ci-run-102', 1),
               ...(phase === 'settled' ? [record('Beta Native', 2, owner)] : []),
-              {
+              iterationAttachment({
                 filename: 'summary.zip',
                 media_type: 'application/zip',
                 iteration_id: 'iteration',
                 index: 3,
-              },
+              }),
             ],
           },
         ])}
@@ -296,13 +297,13 @@ it('replaces the live view with one retained run receipt beside the same Activit
         {
           ...iteration,
           attachments: [
-            {
+            iterationAttachment({
               index: 0,
               iteration_id: 'iteration',
               media_type: 'application/vnd.vis.live+ndjson',
               filename: 'Monitor.live.ndjson',
               owner,
-            },
+            }),
           ],
         },
       ])}
@@ -448,13 +449,13 @@ it('does not open the recording by itself after the opened live view ends', () =
       ? {
           ...iteration,
           attachments: [
-            {
+            iterationAttachment({
               filename: 'monitor.live.ndjson',
               media_type: 'application/vnd.vis.live+ndjson',
               iteration_id: iteration.id,
               index: 0,
               owner: liveView.owner,
-            },
+            }),
           ],
         }
       : iteration,
@@ -489,13 +490,13 @@ it('keeps only the newest owned receipt version in the shared surface', () => {
         {
           id: 'iteration',
           blocks: [{ code: 'monitor()', activity }],
-          attachments: [0, 1].map((index) => ({
+          attachments: [0, 1].map((index) => (iterationAttachment({
             index,
             iteration_id: 'iteration',
             filename: 'Monitor.live.ndjson',
             media_type: 'application/vnd.vis.live+ndjson',
             owner,
-          })),
+          }))),
         },
       ])}
       liveViews={[]}
@@ -530,13 +531,13 @@ it('lists an open app at its owning step until its durable row lands', () => {
     {
       ...iterations[0],
       attachments: [
-        {
+        iterationAttachment({
           filename: 'Pick a plan.app.json',
           media_type: 'application/vnd.vis.app+json',
           iteration_id: 'step-1',
           index: 0,
           view_id: 'app-429',
-        },
+        }),
       ],
     },
   ];

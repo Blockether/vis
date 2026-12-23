@@ -848,7 +848,6 @@ function ArtifactDetail({
             attachment={{
               index: artifact.index,
               iteration_id: artifact.iterationId,
-              attachment_id: artifact.attachmentId,
               filename: artifact.name,
               media_type: artifact.mediaType,
               size: artifact.size,

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GatewayClient } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import { attached } from '../lib/attach-test-fixture';
-import type { AttachedTurn, TurnSteps } from '../lib/types';
+import type { AttachTranscript, TurnSteps } from '../lib/wire.generated';
 import fixture from '../../../../contract/fixtures/attach-stream.json';
 import { SessionScreen } from './SessionScreen';
 import { stepRevisions } from '../dev/story-steps';
@@ -26,8 +26,8 @@ it('paints the open step 3 on the first attach commit while the other reads wait
     status: position === 3 ? 'running' : 'done', assistant_prose: `Prose of step ${position}`,
     blocks: [{ status: position === 3 ? 'running' : 'done', code: 'work()' }],
   }));
-  const snapshot = { ...cold, turn: { ...cold.turn, ...attachedTurn(tid, steps, cold.turn!.start as AttachedTurn['start'], {
-    progress: { progress: 'running-block', iteration: 3 },
+  const snapshot = { ...cold, turn: { ...cold.turn, ...attachedTurn(tid, steps, cold.turn!.start as AttachTranscript['start'], {
+    progress: { turn_id: tid, progress: 'running-block', iteration: 3 },
   }) } };
   const sid = snapshot.session_id;
   const streamId = 'test-stream';
@@ -83,7 +83,7 @@ it('paints the open step 3 on the first attach commit while the other reads wait
 // The gateway cuts a long start at attach. The turn itself has the whole request.
 it('paints a cut start, reads the full request once and keeps it', async () => {
   const sample = fixture.compactions.find((entry) => entry.name === 'long request keeps a bounded start')!;
-  const state = sample.state as AttachedTurn;
+  const state = sample.state as AttachTranscript;
   const start = sample.log[0];
   if (!('request' in start) || typeof start.request !== 'string') throw new Error('Expected the original request');
   const request = start.request;
@@ -175,7 +175,7 @@ it.each(['cuts the entries', 'cuts all optional keys'])('reads the Council batch
     deliver = () => resolve({ status: 'running', request: 'Full request', request_kind: 'council', council: batch });
   });
   renderSessionScreen({ subscriptions, client: { turnStatus } });
-  const fallback = fixture.compactions.find((entry) => entry.name === 'seed fallback keeps the full identity and times')!.state as AttachedTurn;
+  const fallback = fixture.compactions.find((entry) => entry.name === 'seed fallback keeps the full identity and times')!.state as AttachTranscript;
   const seed = { ...fallback.start, turn_id: tid };
   const start = cut === 'cuts the entries' ? { ...seed, request: 'Short request', request_kind: 'council' as const,
     council: { ...entries[0], note: 'Cut batch note', content: 'Cut message' } as never } : seed;

@@ -19,7 +19,7 @@ import {
   onSettingsChanged,
 } from '../../lib/gateway';
 import { replaceSetting, settingWriteMessage } from '../../lib/setting-tree';
-import type { GatewayConn, McpAuthFlow, McpServer, McpKeep, McpServerInput, McpTransport, SettingDecidedIn, SettingValue, SettingsProjectExtensions, SpeechPrefs, Toggle, ToggleGroup } from '../../lib/types';
+import type { GatewayConn, McpAuthFlow, McpServer, McpKeep, McpServerInput, McpTransport, SettingDecidedIn, SettingValue, SettingsProjectExtensions, SpeechPrefs, Toggle, ToggleGroup, SettingsTarget } from '../../lib/types';
 import {
   AccountKeyIcon,
   AlertIcon,
@@ -1122,7 +1122,7 @@ function maskedRows(names: string[] | undefined, separator: string) {
 
 type McpServersPanelProps = {
   client: GatewayClient;
-  target?: import('../../lib/types').SettingsTarget;
+  target?: SettingsTarget;
   /** The paired machine's id. A new client of the same machine keeps a sign-in. */
   machine?: string;
 };

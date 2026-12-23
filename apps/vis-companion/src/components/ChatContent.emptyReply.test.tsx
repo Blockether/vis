@@ -6,7 +6,7 @@ import { storyTrace } from '../dev/story-steps';
 
 afterEach(cleanup);
 
-const turn = { turn_id: 'live', ...storyTrace(), position: 1, created_at: 1, status: 'running' };
+const turn = { turn_id: 'live', ...storyTrace(), position: 1, created_at: 1, status: 'running' as const };
 
 // User report: "Vis" and a time stood over an empty reply until the first step arrived.
 it.each([

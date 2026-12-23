@@ -16,7 +16,8 @@ import {
   sessionRowKey,
   type FleetMachine,
 } from '../../lib/fleet';
-import type { GatewayConn, Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
+import type { GatewayConn } from '../../lib/types';
 import type { Props } from '../SessionsScreen';
 
 const fleetClients = new Map<string, GatewayClient>();

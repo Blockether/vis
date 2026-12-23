@@ -1,13 +1,13 @@
 /** Gateway steps for stories, look scenes and component tests (`step` in the contract). */
-import type { StepRevision, TranscriptBlock, TranscriptStep } from '../lib/types';
+import type { Step, StepBlock, StepRevision } from '../lib/wire.generated';
 
-export type StoryStep = Partial<Omit<TranscriptStep, 'blocks'>> & { blocks?: Partial<TranscriptBlock>[] };
+export type StoryStep = Partial<Omit<Step, 'blocks'>> & { blocks?: Partial<StepBlock>[] };
 
 /**
  * A step with its identity. A step and a block are `done` unless the spec says otherwise;
  * nothing is derived from their content.
  */
-export function storyStep(spec: StoryStep = {}, at = 0): TranscriptStep {
+export function storyStep(spec: StoryStep = {}, at = 0): Step {
   const position = spec.position ?? at + 1;
   const id = spec.id ?? `step-${position}`;
   return {
@@ -20,9 +20,9 @@ export function storyStep(spec: StoryStep = {}, at = 0): TranscriptStep {
   };
 }
 
-export const storySteps = (specs: readonly StoryStep[]): TranscriptStep[] => specs.map(storyStep);
+export const storySteps = (specs: readonly StoryStep[]): Step[] => specs.map(storyStep);
 
-export const stepRevisions = (steps: readonly TranscriptStep[]): StepRevision[] =>
+export const stepRevisions = (steps: readonly Step[]): StepRevision[] =>
   steps.map(({ id, position, revision, status }) => ({ id, position, revision, status }));
 
 /** The trace fields of a turn that holds all its steps. */

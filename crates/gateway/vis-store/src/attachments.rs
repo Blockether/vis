@@ -67,7 +67,7 @@ pub struct AttachmentInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<AttachmentOwner>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub duration: Option<f64>,
+    pub duration_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub peaks: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]

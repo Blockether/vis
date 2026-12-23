@@ -6,7 +6,7 @@ import fixture from '../../../../contract/fixtures/attachment-reference.json';
 import { artifactsFromIndex, attachmentIsReference, referenceShape } from '../lib/artifacts';
 import type { GatewayClient } from '../lib/gateway';
 import { OpenPathContext } from '../lib/open-path';
-import type { IterationAttachment, SessionFile } from '../lib/types';
+import type { FilePreview, IterationAttachment } from '../lib/wire.generated';
 import { AttachmentRail } from './ChatContent';
 import type { PdfReader } from './PdfArtifact';
 
@@ -38,7 +38,7 @@ function gateway() {
   const attachmentUrl = vi.fn(async () => 'blob:inline');
   const attachmentBlob = vi.fn(async () => new Blob(['x']));
   const readPath = vi.fn(
-    async (_sid: string, path: string): Promise<SessionFile> =>
+    async (_sid: string, path: string): Promise<FilePreview> =>
       path.endsWith('.mp3')
         ? {
             path,
@@ -117,7 +117,7 @@ it('shows the card when the gateway cannot play the file of a reference', async 
 });
 
 it('keeps the path of a reference in the artifacts sheet, and none for an inline one', () => {
-  const rows = artifactsFromIndex(descriptors).reverse();
+  const rows = artifactsFromIndex(descriptors.map((row) => ({ ...row, turn: 1, turn_id: 't1' }))).reverse();
   expect(rows.map((row) => row.path)).toEqual([recording.path, document.path, undefined]);
 });
 

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { machineKey } from '../../lib/fleet';
 import { ALL_SPACES, type ProjectWindows, type ShelfRest } from '../../lib/gateway';
 import { projectFoldKey, projectRevealKey, readProjectFold, writeProjectFold } from '../../lib/project-fold';
-import type { BandWindow, SessionGroup, ArchiveView, Session, SessionGroupPage } from '../../lib/types';
+import type { Session, SessionGroup, SessionGroupPage } from '../../lib/wire.generated';
+import type { BandWindow, ArchiveView } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import type { ProjectGroupProps } from './SessionProjectGroups';
 

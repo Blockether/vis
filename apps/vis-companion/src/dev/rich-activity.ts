@@ -1,5 +1,6 @@
 import copyCases from '../../../../contract/fixtures/activity-copy.json';
-import { activityProjectionFromWire, type ActivityPresentation, type ActivityRow } from '../lib/activity';
+import type { ActivityPresentation, ActivityRow } from '../lib/wire.generated';
+import { activityProjectionFromWire } from '../lib/activity';
 import { liveViewFromWire } from '../lib/live-view';
 
 const sample = copyCases.find(({ name }) => name === 'shared components in a test presentation')!;

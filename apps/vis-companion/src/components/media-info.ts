@@ -42,11 +42,11 @@ export function mediaSummary(pictures: { size?: number }[]): string {
 
 /** `PNG · 287KB` — the right half of a plate's caption, spelled the same way
  *  for a picture the human sent and one the model produced. */
-export function mediaMeta(item: { filename?: string; media_type?: string; size?: number; duration?: number }): string {
-  const duration = item.duration;
+export function mediaMeta(item: { filename?: string | null; media_type?: string; size?: number; duration_ms?: number }): string {
+  const seconds = (item.duration_ms ?? 0) / 1000;
   return [
     item.media_type === 'audio/mp4' ? 'M4A' : artifactMedia(item),
     attachmentBytes(item.size),
-    duration !== undefined && Number.isFinite(duration) && duration > 0 ? clockTime(duration) : '',
+    seconds > 0 ? clockTime(seconds) : '',
   ].filter(Boolean).join(' · ');
 }

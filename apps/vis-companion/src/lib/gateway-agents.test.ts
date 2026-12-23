@@ -4,7 +4,8 @@ import teamUpdated from '../../../../contract/fixtures/team-updated.json';
 import { attachTransport } from './attach-test-fixture';
 import { GatewayClient } from './gateway';
 import { SessionSubscriptionHub } from './subscriptions';
-import type { SseEvent, Subagent } from './types';
+import type { AgentsAgent } from './wire.generated';
+import type { SseEvent } from './types';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -36,9 +37,9 @@ describe('streamed agent rows', () => {
     const { hub, emit } = await hubWith();
     emit({ type: 'session.detail', attach_id: 1, agents: teamUpdated.base });
     for (const event of teamUpdated.events) emit({ type: 'session.team_updated', ...event });
-    expect(hub.team('lead')).toEqual(teamUpdated.merged as unknown as Subagent[]);
+    expect(hub.team('lead')).toEqual(teamUpdated.merged as unknown as AgentsAgent[]);
     for (const event of teamUpdated.events) emit({ type: 'session.team_updated', ...event });
-    expect(hub.team('lead')).toEqual(teamUpdated.merged as unknown as Subagent[]);
+    expect(hub.team('lead')).toEqual(teamUpdated.merged as unknown as AgentsAgent[]);
     hub.dispose();
   });
 
@@ -52,11 +53,11 @@ describe('streamed agent rows', () => {
 
   it('keeps the last team of a session for the next app start, and forgets it with the session', () => {
     const client = new GatewayClient({ url: 'http://team-cache.example.com' });
-    client.rememberAgents('lead', teamUpdated.base as unknown as Subagent[]);
+    client.rememberAgents('lead', teamUpdated.base as unknown as AgentsAgent[]);
     expect(client.cachedAgents('lead')).toEqual(teamUpdated.base);
     client.rememberAgents('lead', []);
     expect(client.cachedAgents('lead')).toBeNull();
-    client.rememberAgents('lead', teamUpdated.base as unknown as Subagent[]);
+    client.rememberAgents('lead', teamUpdated.base as unknown as AgentsAgent[]);
     client.forgetDeletedSession('lead');
     expect(client.cachedAgents('lead')).toBeNull();
   });

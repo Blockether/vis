@@ -43,7 +43,7 @@ import { notifyDesktopFleet, resetDesktopAlerts } from './desktop-notify';
 import * as voice from './live-voice-owner';
 import { setGatewayNotify } from './storage';
 import type { FleetMachine } from './fleet';
-import type { Session } from './types';
+import type { Session } from './wire.generated';
 
 type DesktopWindow = Window & { __TAURI__?: { core: { invoke: ReturnType<typeof vi.fn> } } };
 

@@ -3,14 +3,14 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import type { GatewayClient } from '../../lib/gateway';
-import type { GenerationCatalog } from '../../lib/types';
+import type { GenerationModels } from '../../lib/wire.generated';
 import { GenerationIcon, RefreshIcon } from '../../components/icons';
 import { ModelDisclosure, SettingsItemList } from './SettingsSection';
 
 type Client = Pick<GatewayClient, 'generationModels'>;
 
 // The gateway runs one probe at a time, even if the panel closes mid-request.
-const probes = new WeakMap<Client, Promise<GenerationCatalog>>();
+const probes = new WeakMap<Client, Promise<GenerationModels>>();
 
 function readCatalog(client: Client) {
   const pending = probes.get(client);
@@ -20,13 +20,13 @@ function readCatalog(client: Client) {
   return probe;
 }
 
-function backendHint({ id, available, media }: GenerationCatalog['backends'][number]) {
+function backendHint({ id, available, media }: GenerationModels['backends'][number]) {
   if (id === 'mlx') return available ? 'Text only.' : 'Set up the MLX runtime on an Apple Silicon Mac.';
   if (!available) return 'Install matching libllama and GGML libraries on the gateway.';
   return media ? 'Text and media.' : 'Text only. Add matching libmtmd for media.';
 }
 
-function modelLabel(model: GenerationCatalog['models'][number], catalog: GenerationCatalog) {
+function modelLabel(model: GenerationModels['models'][number], catalog: GenerationModels) {
   const mlx = model.backend === 'mlx';
   if (!model.available) return `${mlx ? 'MLX safetensors' : 'GGUF'} · backend unavailable`;
   if (mlx) return 'MLX safetensors · text only';
@@ -36,14 +36,14 @@ function modelLabel(model: GenerationCatalog['models'][number], catalog: Generat
 }
 
 export function GenerationModelsPanel({ defaultOpen = false, client }: { defaultOpen?: boolean; client: Client }) {
-  const [result, setResult] = useState<{ client: Client; refresh: number; catalog: GenerationCatalog | null }>();
+  const [result, setResult] = useState<{ client: Client; refresh: number; catalog: GenerationModels | null }>();
   const [expanded, setExpanded] = useState(defaultOpen);
   const [refresh, setRefresh] = useState(0);
   const catalog = result?.client === client && result.refresh === refresh ? result.catalog : undefined;
   const failed = catalog === null;
   useEffect(() => {
     let active = true;
-    function finish(catalog: GenerationCatalog | null) {
+    function finish(catalog: GenerationModels | null) {
       if (active) setResult({ client, refresh, catalog });
     }
     void readCatalog(client).then((value) => {

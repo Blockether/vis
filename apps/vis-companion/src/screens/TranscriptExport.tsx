@@ -26,7 +26,7 @@ import {
   type TranscriptExport as TranscriptExportData,
 } from '../lib/transcript-export';
 import { answerMarkdown, JUMP_MARGIN } from '../lib/transcript-outline';
-import type { TranscriptStep } from '../lib/types';
+import type { HeldStep } from '../lib/types';
 import { SessionRootsContext } from '../lib/session-roots';
 
 // A parent session name fits in the export path.
@@ -511,7 +511,7 @@ function ExportTurnRow({
   turn: ExportTurn;
   near: NearRows;
 }) {
-  const [steps, setSteps] = useState<TranscriptStep[] | undefined>(() => heldTurnSteps(turn));
+  const [steps, setSteps] = useState<HeldStep[] | undefined>(() => heldTurnSteps(turn));
   const boxRef = useRef<HTMLDivElement>(null);
   // Before the frame: a box in view at the first frame draws in that frame.
   useLayoutEffect(() => {

@@ -4,6 +4,7 @@ import { act, screen, waitFor } from '@testing-library/react';
 
 import { stepRevisions } from '../dev/story-steps';
 import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
+import { sessionRow } from '../test-wire';
 
 // Regression, session 617d3b77-8522-4866-b4b4-01cc8253bf1a: an image-heavy traced
 // answer stayed hidden behind "Loading session…" while the off-screen history
@@ -118,7 +119,7 @@ describe('opening a session', () => {
     const resolvers = new Map<string, (turns: Turn[]) => void>();
     const signals = new Map<string, AbortSignal | undefined>();
     const view = renderSessionScreen({
-      session: {
+      session: sessionRow({
         id: 'first',
         title: 'First',
         status: 'idle',
@@ -126,7 +127,7 @@ describe('opening a session', () => {
         current_turn_id: null,
         turn_count: 0,
         server_time_ms: 0,
-      },
+      }),
       client: {
         cachedSession: (sid: string) => ({
           id: sid,

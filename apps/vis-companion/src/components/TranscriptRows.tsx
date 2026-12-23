@@ -2,7 +2,7 @@ import { memo, type ComponentProps, type ReactNode } from 'react';
 import { AssistantMessage, TranscriptChunk, UserMessage } from './ChatContent';
 import { TurnDisclosureScope } from '../lib/chunk-hold';
 import { turnChunks } from '../lib/turn-chunks';
-import type { TranscriptTurn } from '../lib/types';
+import type { HeldTurn } from '../lib/types';
 
 /**
  * One persisted turn of a transcript: the request, then the answer. The HTML export draws the same row.
@@ -14,7 +14,7 @@ export function StoredTurnRow({
   requestOnly = false,
   ...answer
 }: Omit<ComponentProps<typeof AssistantMessage>, 'turn'> & {
-  turn: TranscriptTurn;
+  turn: HeldTurn;
   feedPosition?: number;
   feedSize?: number;
   requestOnly?: boolean;

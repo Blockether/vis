@@ -17,9 +17,8 @@ import type { RunningTurn } from './session/live-turn';
 import { stepRevisions, storyStep, type StoryStep } from '../dev/story-steps';
 import { SessionTranscript } from '../lib/session-transcript';
 import { attachAction } from '../lib/transcript-store';
-import type {
-  AttachedTurn, Session, SessionAttached, SseEvent, TranscriptBlock, TranscriptStep, TranscriptTurn, TurnSteps,
-} from '../lib/types';
+import type { AttachTranscript, Session, Step, StepBlock, TurnProgressPayload, TurnSteps } from '../lib/wire.generated';
+import type { SessionAttached, SseEvent, HeldTurn } from '../lib/types';
 
 /** The parts of the gateway client and hub this screen touches. */
 type Fake = Record<string, unknown>;
@@ -52,13 +51,15 @@ export function sessionFixture(overrides: Partial<Session> = {}): Session {
   } as Session;
 }
 
+type StoredTurn = HeldTurn & { steps: Step[] };
+
 /** A transcript row that holds all its steps. */
-export function turnRow({ steps = [], ...fields }: Partial<TranscriptTurn> = {}): TranscriptTurn {
+export function turnRow({ steps = [], ...fields }: Partial<StoredTurn> = {}): StoredTurn {
   return { turn_id: 't1', status: 'completed', content: [], revisions: stepRevisions(steps), ...fields, steps };
 }
 
 /** Step `position` of a turn with the ids of the contract; `running` unless told otherwise. */
-export function turnStep(tid: string, position = 1, fields: StoryStep = {}): TranscriptStep {
+export function turnStep(tid: string, position = 1, fields: StoryStep = {}): Step {
   return storyStep({ id: `${tid}:${position}`, position, status: 'running', ...fields });
 }
 
@@ -66,7 +67,7 @@ const stepFrame = (tid: string, extra: Record<string, unknown> & { type: string 
   ({ session_id: 's1', turn_id: tid, ...extra });
 
 /** `step.updated` of a whole step. */
-export const stepUpdated = (tid: string, step: TranscriptStep, extra: Record<string, unknown> = {}): SseEvent =>
+export const stepUpdated = (tid: string, step: Step, extra: Record<string, unknown> = {}): SseEvent =>
   stepFrame(tid, { type: 'step.updated', step, ...extra });
 
 /** `step.text` on the held revision `base`. */
@@ -78,22 +79,22 @@ export const stepText = (
 
 /** `block.updated` on the held revision `base`. */
 export const blockUpdated = (
-  tid: string, base: number, block: Partial<TranscriptBlock> = {},
+  tid: string, base: number, block: Partial<StepBlock> = {},
   { position = 1, ...extra }: Record<string, unknown> = {},
 ): SseEvent => stepFrame(tid, { type: 'block.updated', step_id: `${tid}:${position}`, base_revision: base,
   revision: base + 1, block: { index: 0, id: `${tid}:${position}:${block.index ?? 0}`, status: 'running', ...block }, ...extra });
 
 /** The terminal frame of a turn with the revision of every step. */
 export const turnEnded = (
-  tid: string, steps: readonly TranscriptStep[] = [],
+  tid: string, steps: readonly Step[] = [],
   { status = 'completed', ...extra }: Record<string, unknown> = {},
 ): SseEvent => stepFrame(tid, { type: `turn.${String(status)}`, status, steps: stepRevisions(steps), ...extra });
 
 /** `turn` of `session.attached` for a turn that runs with `steps`. */
 export function attachedTurn(
-  tid: string, steps: readonly TranscriptStep[] = [], start: Partial<AttachedTurn['start']> = {},
-  extra: Partial<AttachedTurn> = {},
-): AttachedTurn {
+  tid: string, steps: readonly Step[] = [], start: Partial<AttachTranscript['start']> = {},
+  extra: Partial<AttachTranscript> = {},
+): AttachTranscript {
   return { turn_id: tid, start: { turn_id: tid, request: 'Keep working', ...start }, steps: stepRevisions(steps),
     open_step: steps.find((step) => step.status === 'running'), ...extra };
 }
@@ -120,9 +121,9 @@ export function renderSessionScreen({
   /** The session was just made, as after New session. */
   fresh?: boolean;
   /** The steps of the running turn that `session.attached` reports. */
-  attachSteps?: TranscriptStep[];
+  attachSteps?: Step[];
   /** The last `turn.progress` payload of that snapshot. */
-  attachProgress?: Record<string, unknown>;
+  attachProgress?: TurnProgressPayload;
 } = {}) {
   const nothing = () => null;
   const known: Fake = {
@@ -161,9 +162,9 @@ export function renderSessionScreen({
   // through it. A read of steps answers from the rows that the gateway gave, unless a test
   // hands over `readTurnSteps`.
   const stores = new Map<string, SessionTranscript>();
-  const given = new Map<string, TranscriptTurn>();
+  const given = new Map<string, HeldTurn>();
   const cachedRows = (sid: string) =>
-    ((known.cachedTranscript as ((sid: string) => unknown) | undefined)?.(sid) ?? []) as TranscriptTurn[];
+    ((known.cachedTranscript as ((sid: string) => unknown) | undefined)?.(sid) ?? []) as HeldTurn[];
   known.readTurnSteps ??= async (sid: string, tid: string, positions?: readonly number[]) => {
     const row = cachedRows(sid).find((turn) => turn.turn_id === tid) ?? given.get(tid);
     const wanted = positions && new Set(positions);
@@ -181,7 +182,7 @@ export function renderSessionScreen({
     return store;
   };
   known.sessionTranscript ??= storeOf;
-  const held = (sid: string, rows: TranscriptTurn[], since: number) => {
+  const held = (sid: string, rows: HeldTurn[], since: number) => {
     for (const row of rows) given.set(row.turn_id, row);
     storeOf(sid).page(rows, since);
     return storeOf(sid).withAllSteps(rows);
@@ -190,7 +191,7 @@ export function renderSessionScreen({
   // `transcript` read, so a test that stages `transcript` stages the open as well.
   known.openingTranscript ??= known.transcript;
   for (const name of ['transcript', 'openingTranscript', 'transcriptIfMoved', 'transcriptEarlier']) {
-    const read = known[name] as ((...args: unknown[]) => Promise<TranscriptTurn[] | null>) | undefined;
+    const read = known[name] as ((...args: unknown[]) => Promise<HeldTurn[] | null>) | undefined;
     if (!read) continue;
     known[name] = async (sid: string, ...args: unknown[]) => {
       const since = storeOf(sid).state.seq;
@@ -202,7 +203,7 @@ export function renderSessionScreen({
     const row = cachedRows(sid).find((turn) => turn.turn_id === tid) ?? given.get(tid);
     return storeOf(sid).complete(row ?? { turn_id: tid, revisions: [] }, signal, urgent);
   };
-  known.heldTurnSteps ??= (sid: string, turn: TranscriptTurn) => storeOf(sid).heldSteps(turn);
+  known.heldTurnSteps ??= (sid: string, turn: HeldTurn) => storeOf(sid).heldSteps(turn);
   const call = (name: string, ...args: unknown[]) => (known[name] as ((...args: unknown[]) => unknown) | undefined)?.(...args);
   known.settingsItems ??= async (ids: string[], globals: string[], target: unknown, signal: AbortSignal) => Object.fromEntries(
     await Promise.all([

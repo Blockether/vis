@@ -24,6 +24,7 @@ vi.mock('@capacitor/app', () => ({
 import { renderApp } from './app-harness';
 import { Dialog } from '@/components/ui/dialog';
 import { listSession } from './screens/sessions-screen-harness';
+import { sessionAgent } from './test-wire';
 
 let restore = () => {};
 afterEach(() => {
@@ -42,7 +43,7 @@ const fleet = () => [
         id: 'one',
         title: 'Alpha one',
         root: '/Users/dev/alpha',
-        modified_at: '2024-05-01T11:00:00Z',
+        modified_at: Date.parse('2024-05-01T11:00:00Z'),
       }),
     ],
   },
@@ -98,7 +99,7 @@ describe("the phone's back button", () => {
     const child = listSession({
       id: 'child',
       title: 'Child task',
-      agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' },
+      agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }),
     });
     window.location.hash = '#/s/child';
     const view = renderApp({
@@ -135,7 +136,7 @@ describe("the phone's back button", () => {
     const child = listSession({
       id: 'child',
       title: 'Child task',
-      agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' },
+      agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }),
     });
     window.location.hash = '#/s/child';
     const view = renderApp({
@@ -173,7 +174,7 @@ describe("the phone's back button", () => {
     const child = listSession({
       id: 'child',
       title: 'Child task',
-      agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' },
+      agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }),
     });
     const agent = {
       session_id: 'child', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1', task: 'Check',

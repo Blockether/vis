@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { menuPosition } from '../lib/anchored-menu';
 import type { GatewayClient } from '../lib/gateway';
 import { homeifyPath, projectName } from '../lib/path';
-import type { Project, Session } from '../lib/types';
+import type { Project, Session } from '../lib/wire.generated';
 import { CheckIcon, CloseIcon, PlusIcon, ProjectsIcon } from './icons';
 import { ProjectFolderSheet } from './ProjectFolderSheet';
 import { DropdownMenuItem, DropdownMenuNote, DropdownMenuSeparator } from './ui/dropdown-menu';
@@ -16,7 +16,7 @@ type Choice = { id: string; name: string; root: string; note?: string };
 
 function projectChoices(projects: Project[]) {
   const choices = projects.flatMap((p) =>
-    typeof p.root === 'string' && p.root && !p.archived_at && !p.archived
+    typeof p.root === 'string' && p.root && !p.archived_at
       ? [{ id: p.id, name: p.name || projectName(p.root), root: p.root }] : []);
   const names = new Set<string>();
   const duplicates = new Set<string>();

@@ -75,7 +75,7 @@ describe('a fleet far deeper than one window', () => {
           id: `${prefix}-${index}`,
           title: `${prefix} ${index}`,
           root: `/Users/dev/${prefix}-p${Math.floor(index / perProject)}`,
-          modified_at: new Date(Date.UTC(2024, 4, 1, 0, 0, count - index)).toISOString(),
+          modified_at: Date.UTC(2024, 4, 1, 0, 0, count - index),
         }),
       );
     const view = renderSessionsScreen({

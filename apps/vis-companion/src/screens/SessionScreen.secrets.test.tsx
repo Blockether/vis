@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { act, screen } from '@testing-library/react';
 
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
-import type { SecretInfo } from '../lib/types';
+import type { SecretInfo } from '../lib/wire.generated';
 
 const secret = (overrides: Partial<SecretInfo> = {}): SecretInfo => ({
   name: 'GITHUB_TOKEN',

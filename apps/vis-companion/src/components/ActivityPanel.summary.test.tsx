@@ -2,11 +2,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
-import {
-  activityProjectionFromWire,
-  type ActivityProjection,
-  type ActivityTextFormat,
-} from '../lib/activity';
+import type { ActivityProjection, ActivityTextFormat } from '../lib/wire.generated';
+import { activityProjectionFromWire } from '../lib/activity';
 import { ACTIVITY_RESULTS } from '../dev/story-data';
 
 const issue = '[#252](https://github.com/Blockether/vis/issues/252)';

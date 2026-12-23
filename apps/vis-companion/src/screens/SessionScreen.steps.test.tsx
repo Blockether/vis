@@ -5,9 +5,9 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import stepFixture from '../../../../contract/fixtures/transcript-steps.json';
 import { stepRevisions } from '../dev/story-steps';
 import { attached } from '../lib/attach-test-fixture';
-import type { ActivityProjection } from '../lib/activity';
+import type { ActivityProjection, Step, TranscriptTurn, TurnProgressPayload } from '../lib/wire.generated';
 import { GatewayError } from '../lib/gateway';
-import type { SseEvent, TranscriptStep, TranscriptTurn } from '../lib/types';
+import type { SseEvent, HeldTurn } from '../lib/types';
 import {
   attachedTurn, blockUpdated, renderSessionScreen, sessionFixture, stepText, stepUpdated, subscriptionHub,
   turnEnded, turnRow, turnStep,
@@ -30,7 +30,7 @@ afterEach(async () => {
 
 const tick = (ms = 200) => act(() => vi.advanceTimersByTimeAsync(ms));
 const running = (code: string, started_at = START) => ({ status: 'running' as const, code, started_at });
-const answered = (steps: TranscriptStep[]) => ({ turn_id: tid, revisions: stepRevisions(steps), steps });
+const answered = (steps: Step[]) => ({ turn_id: tid, revisions: stepRevisions(steps), steps });
 
 /** The digest rows of the transcript, as `[label, time]`. */
 const digests = () => [...document.querySelectorAll('[data-digest-row]')].map((row) => {
@@ -41,7 +41,7 @@ const runningDigests = () => digests().filter(({ label }) => /running/i.test(lab
 
 type Read = (sid: string, tid: string, positions: number[]) => Promise<unknown>;
 
-function openTurn(steps: TranscriptStep[], client: Record<string, unknown> = {}, attachProgress?: Record<string, unknown>) {
+function openTurn(steps: Step[], client: Record<string, unknown> = {}, attachProgress?: TurnProgressPayload) {
   const hub = subscriptionHub();
   const readTurnSteps = vi.fn<Read>(() => new Promise(() => {}));
   renderSessionScreen({
@@ -54,7 +54,7 @@ function openTurn(steps: TranscriptStep[], client: Record<string, unknown> = {},
   return { hub, readTurnSteps: (client.readTurnSteps ?? readTurnSteps) as typeof readTurnSteps };
 }
 
-const note = (position: number, text: string, code: string, started_at = START): TranscriptStep =>
+const note = (position: number, text: string, code: string, started_at = START): Step =>
   turnStep(tid, position, { assistant_prose: text, blocks: [running(code, started_at)] });
 
 // Reported: two blocks looked as if they ran at once, and the time of the first never stopped.
@@ -67,7 +67,7 @@ it.each(['an attach', 'the next step'])('stops an earlier block whose end was lo
   expect(runningDigests()).toHaveLength(1);
   expect(digests()[0].text).toMatch(/5s/);
 
-  const closed: TranscriptStep = {
+  const closed: Step = {
     ...first, status: 'done', revision: 3, blocks: [{ ...first.blocks[0], status: 'done', duration_ms: 2_000 }],
   };
   const second = note(2, 'Second note.', 'next()', START + 5_000);
@@ -94,12 +94,12 @@ it.each(['an attach', 'the next step'])('stops an earlier block whose end was lo
 
 it.each([true, false])('reads its own turn once when a reconnect finds another turn: %s', async (other) => {
   const work = note(1, 'Work of the first turn.', 'slow()');
-  const closed: TranscriptStep = {
+  const closed: Step = {
     ...work, status: 'done', revision: 4, assistant_prose: 'Full work of the first turn.',
     blocks: [{ ...work.blocks[0], status: 'done', duration_ms: 1_000 }],
   };
   const content = [{ id: 'answer', type: 'prose' as const, markdown: 'The end that was lost.' }];
-  let rows: TranscriptTurn[] = [];
+  let rows: HeldTurn[] = [];
   const turnStatus = vi.fn(async () => {
     rows = [turnRow({ turn_id: tid, request: 'Do the work', content, steps: [], revisions: stepRevisions([closed]) })];
     return { status: 'completed', content };
@@ -200,7 +200,7 @@ it('stops the block of a cancelled turn and keeps its work', async () => {
   const work = note(1, 'Work before the stop.', 'slow()');
   const { hub, readTurnSteps } = openTurn([work]);
   await tick(3_000);
-  const stopped: TranscriptStep = {
+  const stopped: Step = {
     ...work, status: 'cancelled', revision: 2,
     blocks: [{ ...work.blocks[0], status: 'cancelled', duration_ms: 3_000 }],
   };
@@ -222,7 +222,7 @@ it('stops the block of a cancelled turn and keeps its work', async () => {
 it('stops the block that a gateway restart interrupted and shows the next step', async () => {
   const work = note(1, 'Work before the restart.', 'slow()');
   const { hub } = openTurn([work], { readTurnSteps: vi.fn<Read>(async () => answered([interrupted])) });
-  const interrupted: TranscriptStep = {
+  const interrupted: Step = {
     ...work, status: 'interrupted', revision: 2,
     blocks: [{ ...work.blocks[0], status: 'interrupted', duration_ms: 3_000 }],
   };
@@ -250,7 +250,7 @@ const GATEWAY_STOP = 'Vis stopped before this turn ended.';
 // A gateway stop is no cancel of the user and no error of the model.
 it.each(['its event', 'a reload', 'a missed end'])('shows a turn that a gateway stop ended, from %s', async (source) => {
   const work = note(1, 'Work before the stop.', 'slow()');
-  const stopped: TranscriptStep = {
+  const stopped: Step = {
     ...work, status: 'interrupted', revision: 2,
     blocks: [{ ...work.blocks[0], status: 'interrupted', duration_ms: 3_000 }],
   };
@@ -282,7 +282,7 @@ it('shows the calls that a stop left out as not run', async () => {
   const work = note(1, 'Two calls.', 'first()');
   const { hub } = openTurn([work]);
   await tick(3_000);
-  const stopped: TranscriptStep = {
+  const stopped: Step = {
     ...work, status: 'cancelled', revision: 2,
     blocks: [
       { ...work.blocks[0], status: 'done', duration_ms: 3_000 },
@@ -413,9 +413,9 @@ it.each(contractEnds.flatMap((end) => [[...end, 'live'], [...end, 'reload']] as 
   'follows the contract: %s, %s %s %s', async (name, phase, counts, source) => {
     const found = stepFixture.cases.find((entry) => entry.name === name)!;
     const log = found.log as unknown as SseEvent[];
-    const stored = found.stored as unknown as TranscriptStep[];
+    const stored = found.stored as unknown as Step[];
     const id = log[0]!.turn_id as string;
-    const { status, error } = log.at(-1) as unknown as { status: string; error?: string };
+    const { status, error } = log.at(-1) as unknown as { status: TranscriptTurn['status']; error?: string };
     const row = turnRow({ turn_id: id, request: 'Run the tests.', status, content: [], steps: stored, revisions: stepRevisions(stored) });
     if (source === 'reload') {
       renderSessionScreen({ client: { transcript: async () => [row] } });

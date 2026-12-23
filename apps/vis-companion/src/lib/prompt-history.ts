@@ -11,7 +11,7 @@ export const PROMPT_HISTORY_LIMIT = 20;
 
 export interface PromptHistorySource {
   turn_id?: string;
-  request?: string;
+  request?: string | null;
   request_kind?: string;
 }
 

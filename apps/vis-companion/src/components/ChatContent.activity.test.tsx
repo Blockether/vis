@@ -3,8 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
-import type { ActivityProjection } from '../lib/activity';
-import type { TranscriptBlock, TranscriptStep } from '../lib/types';
+import type { ActivityProjection, Step, StepBlock } from '../lib/wire.generated';
 import { storySteps } from '../dev/story-steps';
 
 afterEach(cleanup);
@@ -53,7 +52,7 @@ function snapshot(state: 'running' | Outcome, revision?: number): ActivityProjec
   };
 }
 
-type Turn = { status: string; steps: TranscriptStep[] };
+type Turn = { status: string; steps: Step[] };
 
 // The digest and the expanded Activity can share a headline.
 function activityPanel() {
@@ -71,7 +70,7 @@ function start(): Turn {
 }
 
 /** The turn with new fields on its first block, as `block.updated` gives them. */
-function withBlock(turn: Turn, fields: Partial<TranscriptBlock>): Turn {
+function withBlock(turn: Turn, fields: Partial<StepBlock>): Turn {
   const [step, ...rest] = turn.steps;
   const [block, ...blocks] = step.blocks;
   return { ...turn, steps: [{ ...step, blocks: [{ ...block, ...fields }, ...blocks] }, ...rest] };

@@ -38,7 +38,8 @@ import { ALL_SPACES, type GatewayClient } from '../../lib/gateway';
 import { forgetListScroll } from '../../lib/list-scroll';
 import { MOTION_KEY } from '../../lib/list-motion';
 import { onSpaceReveal } from '../../lib/space-changes';
-import type { GatewayConn, Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
+import type { GatewayConn } from '../../lib/types';
 import type { NestedSession } from './agent-nesting';
 
 /**

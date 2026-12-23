@@ -4,15 +4,16 @@
  * end: `status` comes from the gateway. Open work of a turn that the gateway does not run
  * shows as `unknown`.
  */
-import { settleActivity, type ActivityProjection } from './activity';
+import { settleActivity } from './activity';
 import { TURN_TERMINAL_EVENTS } from './gateway-vocabulary.generated';
-import type { AttachedTurn, SseEvent, StepRevision, TraceRun, TranscriptBlock, TranscriptStep } from './types';
+import type { ActivityProjection, AttachTranscript, TraceRun } from './wire.generated';
+import type { HeldBlock, HeldRevision, HeldStep, SseEvent } from './types';
 
 interface StepEntry {
   /** What the gateway last said about the step. */
-  head: StepRevision;
+  head: HeldRevision;
   /** The held data. It can be older than `head`; then a read is needed. */
-  step?: TranscriptStep;
+  step?: HeldStep;
   /** The count of the last action that changed this entry. */
   touched: number;
   /** An event of the step did not fit the stream. */
@@ -41,14 +42,14 @@ export interface TranscriptState {
 export type TranscriptAction =
   | { type: 'event'; event: SseEvent }
   /** `turnId` is null when the gateway runs no turn. */
-  | { type: 'attach'; turnId: string | null; steps: readonly StepRevision[]; openStep?: TranscriptStep }
+  | { type: 'attach'; turnId: string | null; steps: readonly HeldRevision[]; openStep?: HeldStep }
   | {
       type: 'read';
       turnId: string;
       /** `seq` of the state when the request started. */
       since: number;
-      revisions: readonly StepRevision[];
-      steps: readonly TranscriptStep[];
+      revisions: readonly HeldRevision[];
+      steps: readonly HeldStep[];
       /** The events of the turn that arrived during the request, in order. */
       during?: readonly SseEvent[];
     };
@@ -60,7 +61,7 @@ const TURN_LIMIT = 48;
 
 const NO_TURN: TurnSteps = { entries: new Map(), attached: 0 };
 
-const headOf = (step: TranscriptStep): StepRevision => ({
+const headOf = (step: HeldStep): HeldRevision => ({
   id: step.id,
   position: step.position,
   revision: step.revision,
@@ -71,12 +72,12 @@ const isStale = ({ head, step, elided }: StepEntry): boolean =>
   elided || !step || step.revision !== head.revision || step.status !== head.status;
 
 /** An answer equal to the held step keeps the held object, so memoised rows hold. */
-const isHeld = (entry: StepEntry | undefined, step: TranscriptStep): boolean =>
+const isHeld = (entry: StepEntry | undefined, step: HeldStep): boolean =>
   !!entry?.step && !isStale(entry) && entry.step.revision === step.revision &&
   (entry.step === step || JSON.stringify(entry.step) === JSON.stringify(step));
 
 /** The action of `turn` in `session.attached`. */
-export const attachAction = (turn: AttachedTurn | null | undefined): TranscriptAction =>
+export const attachAction = (turn: AttachTranscript | null | undefined): TranscriptAction =>
   ({ type: 'attach', turnId: turn?.turn_id ?? null, steps: turn?.steps ?? [], openStep: turn?.open_step });
 
 const isOpen = ({ entries }: TurnSteps): boolean =>
@@ -120,7 +121,7 @@ export function reduceTranscript(before: TranscriptState, action: TranscriptActi
     changed = true;
   };
   /** A revision that the gateway named. It differs from the held one: a read is needed. */
-  const announce = (head: StepRevision) => {
+  const announce = (head: HeldRevision) => {
     const entry = entries.get(head.id);
     if (entry && entry.head.revision === head.revision && entry.head.status === head.status) return;
     put({ head, step: entry?.step });
@@ -180,11 +181,11 @@ function applyEvent(
   event: SseEvent,
   entries: ReadonlyMap<string, StepEntry>,
   put: (entry: Omit<StepEntry, 'touched'>) => void,
-  announce: (head: StepRevision) => void,
+  announce: (head: HeldRevision) => void,
 ): void {
   if (event.type === 'step.updated') {
-    const step = event.step as TranscriptStep;
-    if (event.previous) announce(event.previous as StepRevision);
+    const step = event.step as HeldStep;
+    if (event.previous) announce(event.previous as HeldRevision);
     const entry = entries.get(step.id);
     if (!entry || step.revision > entry.head.revision ||
         (step.revision === entry.head.revision && isStale(entry))) {
@@ -196,7 +197,7 @@ function applyEvent(
     const id = event.step_id;
     if (typeof id !== 'string') return;
     const entry = entries.get(id);
-    const head: StepRevision = entry?.head ??
+    const head: HeldRevision = entry?.head ??
       { id, position: positionOf(id), revision: 0, status: 'running' };
     put({ head, step: entry?.step, elided: true });
     return;
@@ -206,7 +207,7 @@ function applyEvent(
     const revision = event.revision as number;
     const entry = entries.get(id);
     if (entry && revision <= entry.head.revision) return;
-    const head: StepRevision = {
+    const head: HeldRevision = {
       id,
       position: entry?.head.position ?? positionOf(id),
       revision,
@@ -219,7 +220,7 @@ function applyEvent(
     return;
   }
   if ((TURN_TERMINAL_EVENTS as readonly string[]).includes(event.type)) {
-    if (Array.isArray(event.steps)) (event.steps as StepRevision[]).forEach(announce);
+    if (Array.isArray(event.steps)) (event.steps as HeldRevision[]).forEach(announce);
   }
 }
 
@@ -227,14 +228,14 @@ function applyEvent(
 const positionOf = (id: string): number => Number(id.slice(id.lastIndexOf(':') + 1));
 
 /** The step after one `step.text` or `block.updated`. Undefined: the held step misses data. */
-function withChange(step: TranscriptStep, event: SseEvent): TranscriptStep | undefined {
+function withChange(step: HeldStep, event: SseEvent): HeldStep | undefined {
   const next = event.type === 'step.text' ? withText(step, event) : withBlock(step, event);
   const run = event.run as TraceRun | undefined;
   return next && { ...next, revision: event.revision as number, ...(run ? { run } : {}) };
 }
 
 /** `step` after each event that continues its revision. */
-function withEvents(step: TranscriptStep, events: readonly SseEvent[]): TranscriptStep {
+function withEvents(step: HeldStep, events: readonly SseEvent[]): HeldStep {
   let next = step;
   for (const event of events) {
     if (event.step_id !== step.id || event.base_revision !== next.revision) continue;
@@ -245,7 +246,7 @@ function withEvents(step: TranscriptStep, events: readonly SseEvent[]): Transcri
 }
 
 /** `text` replaces all held text after `offset` (UTF-16). Undefined: the held text is too short. */
-function withText(step: TranscriptStep, event: SseEvent): TranscriptStep | undefined {
+function withText(step: HeldStep, event: SseEvent): HeldStep | undefined {
   const field = event.field as 'thinking' | 'assistant_prose';
   const current = step[field] ?? '';
   const offset = event.offset as number;
@@ -254,8 +255,8 @@ function withText(step: TranscriptStep, event: SseEvent): TranscriptStep | undef
 }
 
 /** Replace one block. Undefined: its Activity names a row that is neither held nor sent. */
-function withBlock(step: TranscriptStep, event: SseEvent): TranscriptStep | undefined {
-  let block = event.block as TranscriptBlock;
+function withBlock(step: HeldStep, event: SseEvent): HeldStep | undefined {
+  let block = event.block as HeldBlock;
   const index = step.blocks.findIndex((held) => held.id === block.id);
   if (Array.isArray(event.row_ids) && block.activity) {
     const activity = withRows(block.activity, step.blocks[index]?.activity, event.row_ids as string[]);
@@ -279,14 +280,14 @@ function withRows(
   return { ...sent, rows: merged as ActivityProjection['rows'] };
 }
 
-const shownSteps = new WeakMap<StepEntry, TranscriptStep>();
+const shownSteps = new WeakMap<StepEntry, HeldStep>();
 
 /**
  * The held step with the status that the gateway named. A block cannot run in a closed step:
  * until the read, it takes the status of the step, as the gateway closes it.
  * The same object until the entry changes.
  */
-function shownStep(entry: StepEntry): TranscriptStep[] {
+function shownStep(entry: StepEntry): HeldStep[] {
   const { head, step } = entry;
   if (!step) return [];
   if (step.status === head.status) return [step];
@@ -301,9 +302,9 @@ function shownStep(entry: StepEntry): TranscriptStep[] {
 }
 
 /** Open work of a turn that does not run: no end is known, so it keeps the time that it had. */
-function stillStep(step: TranscriptStep, stoppedAt: number | null): TranscriptStep {
+function stillStep(step: HeldStep, stoppedAt: number | null): HeldStep {
   if (step.status !== 'running') return step;
-  const stillBlock = (block: TranscriptBlock): TranscriptBlock => {
+  const stillBlock = (block: HeldBlock): HeldBlock => {
     if (block.status !== 'running') return block;
     const seconds = stoppedAt === null || block.started_at === undefined ? 0
       : Math.floor((stoppedAt - block.started_at) / 1_000);
@@ -316,8 +317,8 @@ function stillStep(step: TranscriptStep, stoppedAt: number | null): TranscriptSt
   return { ...step, status: 'unknown', blocks: step.blocks.map(stillBlock) };
 }
 
-const stepLists = new WeakMap<TurnSteps, readonly TranscriptStep[]>();
-const NO_STEPS: readonly TranscriptStep[] = [];
+const stepLists = new WeakMap<TurnSteps, readonly HeldStep[]>();
+const NO_STEPS: readonly HeldStep[] = [];
 
 /**
  * The held steps of a turn by position. A held step that is older than the gateway's answer
@@ -325,7 +326,7 @@ const NO_STEPS: readonly TranscriptStep[] = [];
  * runs in a turn that the gateway does not run.
  * The list keeps its identity until the turn changes.
  */
-export function transcriptSteps(state: TranscriptState, turnId: string): readonly TranscriptStep[] {
+export function transcriptSteps(state: TranscriptState, turnId: string): readonly HeldStep[] {
   const turn = state.turns.get(turnId);
   if (!turn) return NO_STEPS;
   let steps = stepLists.get(turn);

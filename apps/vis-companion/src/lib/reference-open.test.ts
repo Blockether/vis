@@ -9,7 +9,8 @@ import {
   referencePlan,
   referenceRange,
 } from './reference-open';
-import type { AttachmentLink, IterationAttachment } from './types';
+import type { AttachmentLink, IterationAttachment } from './wire.generated';
+import { iterationAttachment } from '../test-wire';
 
 const LINK_SCHEMA = gatewaySchema.$defs.attachment_link;
 const NOW = 1_794_200_000_000;
@@ -52,14 +53,14 @@ describe('GatewayClient.attachmentLink', () => {
 });
 
 describe('referencePlan', () => {
-  const file = (filename: string, media_type: string, size = 200_000_000): IterationAttachment => ({
+  const file = (filename: string, media_type: string, size = 200_000_000): IterationAttachment => (iterationAttachment({
     index: 0,
     filename,
     media_type,
     size,
     storage: 'reference',
     path: `/data/${filename}`,
-  });
+  }));
   const cases: [IterationAttachment, Record<FileHost, string>][] = [
     [file('talk.mp3', 'audio/mpeg'), { desktop: 'stream', web: 'stream', phone: 'stream' }],
     [file('talk.mp4', 'video/mp4'), { desktop: 'stream', web: 'stream', phone: 'stream' }],

@@ -10,7 +10,7 @@ import { LIVE_VOCABULARY } from './live-vocabulary.generated';
 import viewSchema from '../../../../contract/schema/view.json';
 import { compareSortKeys, ExprError, parsePath, type StatePath } from './live-expr';
 
-import type { ActivityProjection, ActivityRow } from './activity';
+import type { ActivityProjection, ActivityRow } from './wire.generated';
 import {
   VIEW_CLOSE_EVENT,
   VIEW_OPEN_EVENT,

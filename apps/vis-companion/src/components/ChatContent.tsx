@@ -38,12 +38,11 @@ import { docStackSummary } from './doc-bridge';
 import { McpAppAttachment } from './McpApp';
 import { LiveRunDialog, LiveRunRow } from './LiveArtifact';
 import { liveRunName } from './live-record';
-import { AppAttachmentRow } from './AppAttachment';
+import { AppAttachmentRow, type AppFile } from './AppAttachment';
 import { LiveView } from './LiveView';
 import { MermaidBlock } from './MermaidBlock';
 import { JustifiedProse } from './JustifiedProse';
 import {
-  APP_ATTACHMENT_MEDIA,
   liveOwnerMatches,
   livePlacement,
   type LiveView as LiveViewModel,
@@ -51,12 +50,7 @@ import {
 } from '../lib/live-view';
 import { ActivityPanel, ActivityTally } from './ActivityPanel';
 import { ActivityAttachmentContext, activityCostParts, activityStatePart } from './activity-parts';
-import {
-  failedVerdicts,
-  mergeActivity,
-  settleActivity,
-  type ActivityProjection,
-} from '../lib/activity';
+import { failedVerdicts, mergeActivity, settleActivity } from '../lib/activity';
 import {
   formCodeLanguage,
   isRuntimeCodeBlock,
@@ -134,18 +128,22 @@ import { formatCost, formatTokens, turnUsage } from '../lib/usage';
 import { isViewportRotating } from '../lib/viewport';
 import { untilScrollRests } from '../lib/reader-gesture';
 import type {
+  ActivityProjection,
   ContentBlock,
-  GatewayAttachment,
-  DeliveredUserInput,
-  QueuedTurn,
   IterationAttachment,
   JsonValue,
-  TranscriptAttachment,
-  TranscriptBlock,
-  TranscriptStep,
-  TranscriptTurn,
+  Step,
   TranscriptionSegment,
-  CouncilRequest,
+  TurnCouncil,
+  AttachmentPreview,
+} from '@/lib/wire.generated';
+import type {
+  GatewayAttachment,
+  QueuedTurn,
+  HeldAttachment,
+  HeldBlock,
+  HeldStep,
+  HeldTurn,
 } from '../lib/types';
 import type { GatewayClient } from '../lib/gateway';
 import { candidateMediaType, hasAttachmentBytes, originLabel } from '../lib/attachments';
@@ -1234,14 +1232,14 @@ const IN_FLIGHT_STATUSES = new Set(['running', 'streaming', 'queued', 'pending']
 /** The client-only status of a turn that does not run and whose end is not read yet. */
 const UNKNOWN_END = 'unknown';
 
-function modelPair(value?: { provider?: string; model?: string }): string | null {
+function modelPair(value?: { provider?: string | null; model?: string | null } | null): string | null {
   const provider = value?.provider?.replace(/^:/, '').trim();
   const model = value?.model?.trim().replaceAll('/', '-');
   if (provider && model) return `${provider}/${model}`;
   return model || provider || null;
 }
 
-function turnRouting(turn: TranscriptTurn) {
+function turnRouting(turn: HeldTurn) {
   return {
     selected: turn.llm_selected,
     actual: turn.llm_actual,
@@ -1382,17 +1380,16 @@ function FooterStats({ meta, note, actions }: { meta: string; note: string | nul
   );
 }
 
-function turnMetaSummary(turn: TranscriptTurn): string | null {
+function turnMetaSummary(turn: HeldTurn): string | null {
   const summary = turn.meta_summary?.trim();
   if (summary) return summary.replace(/\(cached ([^)]+)\)/, '↺ $1');
 
   const routing = turnRouting(turn);
-  const cost = typeof turn.cost === 'object' && turn.cost ? turn.cost : undefined;
   const model =
     modelPair(routing.actual) ??
     modelPair({
-      provider: turn.provider ?? cost?.provider,
-      model: turn.model ?? cost?.model,
+      provider: turn.provider,
+      model: turn.model,
     });
   const usage = turnUsage(turn);
   const tokens = formatTokens(usage);
@@ -1404,7 +1401,7 @@ function turnMetaSummary(turn: TranscriptTurn): string | null {
   return parts.length ? parts.join(META_SEPARATOR) : null;
 }
 
-function turnFallbackNote(turn: TranscriptTurn): string | null {
+function turnFallbackNote(turn: HeldTurn): string | null {
   if (turn.meta_fallback_note?.trim()) return turn.meta_fallback_note.trim();
   const routing = turnRouting(turn);
   const fallbackTypes = new Set([
@@ -1469,12 +1466,12 @@ function turnFallbackNote(turn: TranscriptTurn): string | null {
   return `↳ from ${from}${tail.length ? ` — ${tail.join(', ')}` : ''}`;
 }
 
-function assistantUsage(turn: TranscriptTurn): boolean {
+function assistantUsage(turn: HeldTurn): boolean {
   const usage = turnUsage(turn);
   return usage.input > 0 || usage.output > 0 || usage.cost > 0;
 }
 
-function commandTurn(turn: TranscriptTurn): boolean {
+function commandTurn(turn: HeldTurn): boolean {
   const request = (turn.request ?? '').trimStart();
   if (turn.request_kind === 'council') return false;
   return request.startsWith('/') || request.startsWith('!');
@@ -1495,19 +1492,19 @@ function fenced(body: string, lang = ''): string {
  * A closed block without a start never ran: its step ended first. A duration or an operation
  * proves work, because older stored blocks have no start.
  */
-function neverRan(block: TranscriptBlock): boolean {
+function neverRan(block: HeldBlock): boolean {
   return isStopped(block) && block.started_at === undefined && block.duration_ms === undefined &&
     !hasOperations(block.activity);
 }
 
 /** Cancelled, or interrupted by a gateway stop. */
-function isStopped({ status }: TranscriptBlock): boolean {
+function isStopped({ status }: HeldBlock): boolean {
   return status === 'cancelled' || status === 'interrupted';
 }
 
 const statusWord = (status: string) => status.charAt(0).toUpperCase() + status.slice(1);
 
-function resultBody(block: TranscriptBlock): string {
+function resultBody(block: HeldBlock): string {
   if (isStopped(block)) return '';
   if (block.error != null) return block.error;
 
@@ -1527,12 +1524,12 @@ function resultBody(block: TranscriptBlock): string {
 const HIDDEN_BLOCK_TAGS = new Set(['user-slash']);
 
 /** A block the trace paints nothing for: explicit engine chrome or a slash command. */
-function hiddenBlock(block: TranscriptBlock): boolean {
+function hiddenBlock(block: HeldBlock): boolean {
   return Boolean(block.silent) || HIDDEN_BLOCK_TAGS.has(String(block.tag ?? ''));
 }
 
 // Every visible block is its own card; stdout belongs to that block and is never fanned out.
-function toolCards(block: TranscriptBlock): TranscriptBlock[] {
+function toolCards(block: HeldBlock): HeldBlock[] {
   return hiddenBlock(block) ? [] : [block];
 }
 
@@ -1606,7 +1603,7 @@ function ToolSummary({ children, className }: { children: string; className: str
  */
 const CARD_BAND = 'flex min-h-8 items-center gap-(--layout-compact)';
 
-function toolResult(block: TranscriptBlock) {
+function toolResult(block: HeldBlock) {
   const stopped = isStopped(block);
   const failed = block.status === 'failed';
   // Work without an end has no outcome to show.
@@ -1628,7 +1625,7 @@ const ToolCard = memo(function ToolCard({
   searchPart,
 }: {
   searchPart?: string;
-  block: TranscriptBlock;
+  block: HeldBlock;
   isCopyable?: boolean;
 }) {
   const { failed, running, body, duration, stateLabel, stateClass } = toolResult(block);
@@ -1728,11 +1725,11 @@ const ToolCard = memo(function ToolCard({
   );
 });
 
-function isFailure(block: TranscriptBlock) {
+function isFailure(block: HeldBlock) {
   return block.status === 'failed';
 }
 
-function FailureMessages({ failures }: { failures: TranscriptBlock[] }) {
+function FailureMessages({ failures }: { failures: HeldBlock[] }) {
   return (
     <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-(--layout-sm) type-trace-caption text-code-error-result">
       {failures.map((block) => (
@@ -1744,7 +1741,7 @@ function FailureMessages({ failures }: { failures: TranscriptBlock[] }) {
   );
 }
 
-function blockCode(block: TranscriptBlock): string {
+function blockCode(block: HeldBlock): string {
   // The canonical formatted surface, falling back to the source. A block is the
   // program the model wrote; there is no second dialect.
   return (block.display_code ?? block.code ?? '').trim();
@@ -1752,7 +1749,7 @@ function blockCode(block: TranscriptBlock): string {
 
 // Source is eligible for display unless the block belongs to hidden engine chrome
 // or a slash command. The device preference controls the runtime code details.
-function showBlockCode(block: TranscriptBlock, code: string): boolean {
+function showBlockCode(block: HeldBlock, code: string): boolean {
   return Boolean(code) && !hiddenBlock(block);
 }
 
@@ -1791,7 +1788,7 @@ function BlockCode({ value, language, stop }: {
   );
 }
 
-const ExecutionResult = memo(function ExecutionResult({ block }: { block: TranscriptBlock }) {
+const ExecutionResult = memo(function ExecutionResult({ block }: { block: HeldBlock }) {
   const code = blockCode(block);
   const stdout = block.stdout?.trimEnd() ?? '';
   const preview = outputPreview(stdout);
@@ -1852,7 +1849,7 @@ const CardGrid = memo(function CardGrid({
   bare = false,
   isCopyable = true,
 }: {
-  cards: TranscriptBlock[];
+  cards: HeldBlock[];
   rises?: boolean;
   bare?: boolean;
   isCopyable?: boolean;
@@ -1885,7 +1882,7 @@ const CardGrid = memo(function CardGrid({
  * A closed block runs nothing. Activity rows that its stored snapshot left open take the
  * outcome of the block: failed after a failure, else cancelled.
  */
-function blockActivity({ activity, status }: TranscriptBlock): ActivityProjection | undefined {
+function blockActivity({ activity, status }: HeldBlock): ActivityProjection | undefined {
   if (!activity || status === 'running') return activity;
   return settleActivity(activity, status === 'failed' ? 'failed' : 'cancelled');
 }
@@ -1896,12 +1893,12 @@ function hasOperations(activity?: ActivityProjection) {
 }
 
 /** A running block that has named no operation. */
-function isUnnamedRun(block: TranscriptBlock): boolean {
+function isUnnamedRun(block: HeldBlock): boolean {
   return block.status === 'running' && !hasOperations(block.activity);
 }
 
 /** The status of the blocks of one execution group: running, then failed, then stopped. `not run` when none ran. */
-function groupStatus(blocks: TranscriptBlock[]): TranscriptBlock['status'] | 'not run' {
+function groupStatus(blocks: HeldBlock[]): HeldBlock['status'] | 'not run' {
   const first = blocks.find((block) => block.status === 'running')
     ?? blocks.find((block) => block.status === 'failed')
     ?? blocks.find((block) => isStopped(block) && !neverRan(block));
@@ -1911,7 +1908,7 @@ function groupStatus(blocks: TranscriptBlock[]): TranscriptBlock['status'] | 'no
 
 /** The live views and recorded runs that these blocks started. */
 function blockRuns(
-  blocks: TranscriptBlock[],
+  blocks: HeldBlock[],
   liveViews: LiveViewModel[],
   attachments: IterationAttachment[],
 ): { views: LiveViewModel[]; runs: IterationAttachment[] } {
@@ -1965,7 +1962,7 @@ const BlockTrace = memo(function BlockTrace({
   sid,
   panel,
 }: {
-  blocks: TranscriptBlock[];
+  blocks: HeldBlock[];
   live?: boolean;
   panel: DigestPanel;
   /** Rise into place. Only a call streamed while the reader watches rises. */
@@ -2352,7 +2349,7 @@ function RecordingTile({ client, sid, attachment, name, media }: MediaTileProps)
       ) : (
         <RecordingPlayer
           src={url}
-          duration={attachment.duration}
+          durationMs={attachment.duration_ms}
           peaks={attachment.peaks?.length ? attachment.peaks : wavPeaks}
           onError={() => setFailed(true)}
         />
@@ -2590,10 +2587,13 @@ export const AttachmentRail = memo(function AttachmentRail({
   client,
   sid,
   attachments: given,
+  openApps = NO_APPS,
 }: {
   client: GatewayClient;
   sid: string;
   attachments: IterationAttachment[];
+  /** The open apps of the step that have no durable row yet. */
+  openApps?: AppFile[];
 }) {
   const [open, setOpen] = useState(false);
   const artifactLinks = useContext(ArtifactLinkContext);
@@ -2601,7 +2601,7 @@ export const AttachmentRail = memo(function AttachmentRail({
   // so hidden media cannot delay a session switch on a slow connection.
   const [pages, setPages] = useState(1);
   useHoldChunk(open || pages > 1);
-  if (!given.length) return null;
+  if (!given.length && !openApps.length) return null;
   // A FILE THAT THE SESSION DATABASE DOES NOT KEEP is never downloaded (#450). It
   // leaves the rail before anything below can ask for its bytes: a tile, a document
   // reader, the captions of a recording and the share control of a recorded file all
@@ -2659,12 +2659,15 @@ export const AttachmentRail = memo(function AttachmentRail({
     attachments.filter((entry) => attachmentIsLive(entry) && entry.iteration_id),
   ).map((thread) => thread[0]);
   // An app is one row that opens it, also when the step attached it twice.
-  const apps = attachments.filter(
-    (entry, at) =>
-      attachmentIsApp(entry) &&
-      entry.view_id &&
-      attachments.findIndex((other) => other.view_id === entry.view_id) === at,
-  );
+  const apps: AppFile[] = [
+    ...attachments.filter(
+      (entry, at) =>
+        attachmentIsApp(entry) &&
+        entry.view_id &&
+        attachments.findIndex((other) => other.view_id === entry.view_id) === at,
+    ),
+    ...openApps,
+  ];
   // An MCP App renders in place, as the tool call that opened it.
   const mcpApps = attachments.filter((entry) => attachmentIsMcpApp(entry) && entry.iteration_id);
   const files = recordedFiles(
@@ -2887,7 +2890,7 @@ const NOTHING_ANSWERED: ReadonlySet<string> = new Set<string>();
  * trace's width and again at the answer band's. The match is exact on the
  * trimmed text, so commentary that merely resembles the answer survives.
  */
-function traceProse(step: TranscriptStep, answered: ReadonlySet<string>): string {
+function traceProse(step: HeldStep, answered: ReadonlySet<string>): string {
   if (step.presentation_content) return '';
   const raw = step.assistant_prose?.trim() ?? '';
   if (answered.has(raw)) return '';
@@ -2899,7 +2902,7 @@ function traceProse(step: TranscriptStep, answered: ReadonlySet<string>): string
 }
 
 function traceEntry(
-  step: TranscriptStep,
+  step: HeldStep,
   answered: ReadonlySet<string>,
   seenPresentation: Set<string>,
 ) {
@@ -2930,10 +2933,10 @@ type Chunk =
       kind: 'code';
       key: string;
       step: number;
-      blocks: TranscriptBlock[];
+      blocks: HeldBlock[];
       isRuntimeCode: boolean;
     }
-  | { kind: 'cards'; key: string; step: number; cards: TranscriptBlock[] };
+  | { kind: 'cards'; key: string; step: number; cards: HeldBlock[] };
 
 /** The run of a step: the gateway's `run.head`, else the step alone (it heads its own run). */
 function runHead({ step }: TraceEntry): number {
@@ -2960,7 +2963,7 @@ function joinsDigest(open: TraceSegmentData, entry: TraceEntry): boolean {
 }
 
 function buildSegments(
-  steps: TranscriptStep[],
+  steps: HeldStep[],
   answered: ReadonlySet<string> = NOTHING_ANSWERED,
   answeredIds: ReadonlySet<string> = NOTHING_ANSWERED,
 ): TraceSegmentData[] {
@@ -3060,7 +3063,7 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean, live
   let pending = false;
   let code = false;
   let results = false;
-  const failures: TranscriptBlock[] = [];
+  const failures: HeldBlock[] = [];
   for (const chunk of chunks) {
     if (chunk.kind === 'cards') continue;
     for (const block of chunk.blocks) {
@@ -3127,7 +3130,7 @@ function DigestPanels({ chunks, hasRun, thinking, live, children }: {
 }
 
 /** The measured time of the steps, plus the time since the start of each step that still runs. */
-function DigestTime({ blocks, live, divided }: { blocks: TranscriptBlock[]; live: boolean; divided: boolean }) {
+function DigestTime({ blocks, live, divided }: { blocks: HeldBlock[]; live: boolean; divided: boolean }) {
   // Total measured time of the blocks, not wall time across concurrent calls.
   const measured = blocks.reduce(
     (total, block) => total + (formatDuration(block.duration_ms) == null ? 0 : block.duration_ms!),
@@ -3327,12 +3330,15 @@ function DigestLiveControl({
 }
 
 /** What a delivered message paints: the paste-collapsed text when the gateway made one. */
-function deliveredText(message: DeliveredUserInput): string {
+function deliveredText(message: NonNullable<Step['user_input']>[number]): string {
   return message.display_request?.trim() ? message.display_request : message.request;
 }
 
 /** Reads of a delivered message's pictures before its chips stay: the first and three more. */
 const DELIVERED_PICTURE_READS = 4;
+
+/** What names a file of a message before its bytes. */
+type DeliveredPreview = Pick<AttachmentPreview, 'filename' | 'media_type' | 'reference'>;
 
 /**
  * The stored pictures of one message sent with `→`, read by its queued turn id. The
@@ -3342,13 +3348,12 @@ const DELIVERED_PICTURE_READS = 4;
 function useDeliveredPictures(
   client: GatewayClient | undefined,
   sid: string | undefined,
-  message: DeliveredUserInput,
+  message: { queued_turn_id?: string; attachment_previews?: DeliveredPreview[] },
 ): GatewayAttachment[] {
   const [pictures, setPictures] = useState<GatewayAttachment[]>([]);
   const tid = message.queued_turn_id;
   const expected = (message.attachment_previews ?? []).filter(
-    (preview) =>
-      typeof preview.media_type !== 'string' || preview.media_type.startsWith('image/'),
+    (preview) => preview.media_type.startsWith('image/'),
   ).length;
   useEffect(() => {
     if (!client || !sid || !tid || expected === 0) return undefined;
@@ -3357,7 +3362,7 @@ function useDeliveredPictures(
     const read = async (attempt: number) => {
       const rows = await client
         .fetchTurnAttachments(sid, tid, controller.signal)
-        .catch((): TranscriptAttachment[] => []);
+        .catch((): HeldAttachment[] => []);
       if (controller.signal.aborted) return;
       const found = rows
         .filter(hasAttachmentBytes)
@@ -3377,30 +3382,24 @@ function useDeliveredPictures(
 
 /** The pictures of a delivered message: each image preview, with its stored bytes once read. */
 function deliveredPictures(
-  previews: Array<Record<string, unknown>>,
+  previews: DeliveredPreview[],
   fetched: GatewayAttachment[],
-): TranscriptAttachment[] {
-  const images = previews.filter(
-    (preview) => typeof preview.media_type !== 'string' || preview.media_type.startsWith('image/'),
-  );
+): HeldAttachment[] {
+  const images = previews.filter((preview) => preview.media_type.startsWith('image/'));
   if (!images.length) return fetched;
   const left = [...fetched];
-  return images.map((preview) => {
-    const filename = typeof preview.filename === 'string' ? preview.filename : 'image';
-    const reference = typeof preview.reference === 'string' ? preview.reference : undefined;
+  return images.map(({ filename, media_type, reference }) => {
     const at = left.findIndex((att) => (reference && att.reference === reference) || att.filename === filename);
     if (at >= 0) return left.splice(at, 1)[0];
-    const media_type = typeof preview.media_type === 'string' ? preview.media_type : 'image/png';
     return { filename, media_type, source: 'user', ...(reference ? { reference } : {}) };
   });
 }
 
 /** Keep the queue's short preview, but open its pictures like a delivered message. */
 export function QueuedPreview({ item, client, sid }: { item: QueuedTurn; client: GatewayClient; sid: string }) {
-  const previews = item.attachments.map(({ filename, mediaType }) => ({ filename, media_type: mediaType }));
+  const previews: DeliveredPreview[] = item.attachments.map(({ filename, mediaType }) => ({ filename, media_type: mediaType }));
   const fetched = useDeliveredPictures(client, sid, {
     queued_turn_id: item.sending ? undefined : item.turnId,
-    request: item.request,
     attachment_previews: previews,
   });
   return <UserMessageParts parts={parseUserMessage(item.preview)} pictures={deliveredPictures(previews, fetched)} />;
@@ -3413,7 +3412,7 @@ function DeliveredMessage({
   client,
   sid,
 }: {
-  message: DeliveredUserInput;
+  message: NonNullable<Step['user_input']>[number];
   index: number;
   client?: GatewayClient;
   sid?: string;
@@ -3423,9 +3422,7 @@ function DeliveredMessage({
   // Each picture is its chip from the first frame: the preview names it, the bytes come later.
   const pictures = deliveredPictures(previews, fetched);
   const painted = new Set(pictures.map((att) => att.filename));
-  const chips = previews.filter(
-    (preview) => typeof preview.filename !== 'string' || !painted.has(preview.filename),
-  );
+  const chips = previews.filter((preview) => !painted.has(preview.filename));
   return (
     <div
       className={`min-w-0 whitespace-pre-wrap break-words ${PROSE} ${index > 0 ? 'mt-(--layout-sm) border-t border-edge pt-(--layout-sm)' : ''}`}
@@ -3433,11 +3430,10 @@ function DeliveredMessage({
       {/* The person already saw these pictures: each is a chip in the line, like a paste. */}
       <UserMessageParts parts={parseUserMessage(deliveredText(message))} pictures={pictures} />
       {chips.map((preview, previewIndex) => {
-        const name = typeof preview.filename === 'string' ? preview.filename : 'image';
         return (
           <Fragment key={previewIndex}>
             {' '}
-            <ImageChip label={`Image #${pictures.length + previewIndex + 1}`} src={null} alt={name} cue={<p className="type-trace-caption text-dialog-hint">The picture is still on its way.</p>} />
+            <ImageChip label={`Image #${pictures.length + previewIndex + 1}`} src={null} alt={preview.filename} cue={<p className="type-trace-caption text-dialog-hint">The picture is still on its way.</p>} />
           </Fragment>
         );
       })}
@@ -3460,7 +3456,7 @@ function DeliveredUserInputBand({
   client,
   sid,
 }: {
-  messages: DeliveredUserInput[];
+  messages: NonNullable<Step['user_input']>[number][];
   step: number;
   client?: GatewayClient;
   sid?: string;
@@ -3526,7 +3522,7 @@ function useTraceDigest(
   // #429: an app that waits for the person keeps its block open, and its durable row lands
   // only when the block ends. Until then the owning step lists the open app itself.
   const appRows = useMemo(() => {
-    if (!appViews.length) return NO_ATTACHMENTS;
+    if (!appViews.length) return NO_APPS;
     const blocks = segment.items.flatMap((entry) => entry.blocks);
     const rows = appViews
       .filter(
@@ -3535,7 +3531,7 @@ function useTraceDigest(
           blocks.some((block) => liveOwnerMatches(view.owner, block.activity)),
       )
       .map((view) => appAttachment(view));
-    return rows.length ? rows : NO_ATTACHMENTS;
+    return rows.length ? rows : NO_APPS;
   }, [appViews, attachments, segment]);
   // A run already has its own section (live now or retained beside Activity). Do not
   // list earlier record files from the same execution as a second stack of RUN rows.
@@ -3585,13 +3581,12 @@ function useTraceDigest(
     return { views, records };
   }, [chunks, liveViews, strayViews, attachments]);
 
-  const railAttachments = useMemo(() => {
-    const shown =
-      hasRun || !expanded ? attachments.filter((entry) => !attachmentIsLive(entry)) : attachments;
-    return appRows.length ? [...shown, ...appRows] : shown;
-  }, [hasRun, expanded, attachments, appRows]);
+  const railAttachments = useMemo(
+    () => (hasRun || !expanded ? attachments.filter((entry) => !attachmentIsLive(entry)) : attachments),
+    [hasRun, expanded, attachments],
+  );
 
-  return { digest, thinking, attachments, chunks, lives, hasRun, railAttachments };
+  return { digest, thinking, attachments, chunks, lives, hasRun, railAttachments, appRows };
 }
 
 function TraceIntroduction({ segment, client, sid, live, enters }:
@@ -3621,12 +3616,13 @@ function TraceIntroduction({ segment, client, sid, live, enters }:
   );
 }
 
-function TraceMedia({ client, sid, strayViews, railAttachments, showStrays, enters }: {
+function TraceMedia({ client, sid, strayViews, railAttachments, openApps, showStrays, enters }: {
   enters: boolean;
   client: GatewayClient;
   sid: string;
   strayViews: LiveViewModel[];
   railAttachments: IterationAttachment[];
+  openApps: AppFile[];
   showStrays: boolean;
 }) {
   return (
@@ -3637,13 +3633,14 @@ function TraceMedia({ client, sid, strayViews, railAttachments, showStrays, ente
       {showStrays && strayViews.length > 0 && (
         <LiveView views={strayViews} client={client} sid={sid} />
       )}
-      {railAttachments.length > 0 && (
+      {(railAttachments.length > 0 || openApps.length > 0) && (
         // Files stand as far from the step above as from the text below.
         <div className={cn('mb-(--layout-md) empty:hidden [&>:first-child]:mt-(--layout-xs)', enters && transcriptEnterClass)} data-trace-media>
           <AttachmentRail
             client={client}
             sid={sid}
             attachments={railAttachments}
+            openApps={openApps}
           />
         </div>
       )}
@@ -3673,7 +3670,7 @@ const TraceSegment = memo(function TraceSegment({
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
   const paintSkip = useMeasuredPaintSkip(!settled);
-  const { digest, thinking, attachments, chunks, lives, hasRun, railAttachments } =
+  const { digest, thinking, attachments, chunks, lives, hasRun, railAttachments, appRows } =
     useTraceDigest(segment, liveViews, strayViews, appViews, open);
   // A session switch, the ramp and a late history page mount restored steps. Only a step
   // streamed while the reader watches enters.
@@ -3753,6 +3750,7 @@ const TraceSegment = memo(function TraceSegment({
           sid={sid}
           strayViews={strayViews}
           railAttachments={railAttachments}
+          openApps={appRows}
           showStrays={!digest || chunks.length === 0}
           enters={partEnters}
         />
@@ -3762,11 +3760,11 @@ const TraceSegment = memo(function TraceSegment({
 }, sameTraceSegment);
 
 const NO_LIVE_VIEWS: LiveViewModel[] = [];
-const NO_ATTACHMENTS: IterationAttachment[] = [];
+const NO_APPS: AppFile[] = [];
 
 /** The transcript row of an open app, until its durable row lands. */
-function appAttachment(view: LiveViewModel): IterationAttachment {
-  return { index: 0, media_type: APP_ATTACHMENT_MEDIA, filename: view.title, view_id: view.id };
+function appAttachment(view: LiveViewModel): AppFile {
+  return { filename: view.title, view_id: view.id };
 }
 
 /** Split session views into the views that a trace places and the open apps. */
@@ -3779,7 +3777,7 @@ function splitAppViews(views: LiveViewModel[]): [LiveViewModel[], LiveViewModel[
 
 /** Activity attachment IDs resolve only against this turn's own steps. */
 function stepAttachment(
-  steps: TranscriptStep[],
+  steps: HeldStep[],
   client?: GatewayClient,
   sid?: string,
 ): (id: string) => ReactNode {
@@ -3805,7 +3803,7 @@ export const StepTrace = memo(function StepTrace({
   liveViews: sessionViews = NO_LIVE_VIEWS,
   beforeCard = false,
 }: {
-  steps: TranscriptStep[];
+  steps: HeldStep[];
   /** Prose the ANSWER band already paints — see `answeredProse`. */
   answered?: ReadonlySet<string>;
   /** Canonical blocks already displayed in the answer. */
@@ -4179,8 +4177,10 @@ function providerAttemptText(value: unknown): string | undefined {
   return [route, verdict].filter(Boolean).join(': ') || undefined;
 }
 
+type ErrorBlock = Extract<ContentBlock, { type: 'error' }>;
+
 /** One failure, with the human decision first and machine evidence on demand. */
-function failureDetails(block: ContentBlock) {
+function failureDetails(block: ErrorBlock) {
   const structuredTitle = errorText(block.title);
   const title = structuredTitle ?? 'Turn failed';
   const explanation = structuredTitle ? errorText(block.explanation) : errorText(block.message);
@@ -4189,9 +4189,9 @@ function failureDetails(block: ContentBlock) {
   const requestId = errorText(block.request_id);
   const logId = errorText(block.log_id);
   const status = typeof block.status === 'number' ? String(block.status) : undefined;
-  const attempts = Array.isArray(block.attempts)
-    ? block.attempts.map(providerAttemptText).filter((one): one is string => Boolean(one))
-    : [];
+  const attempts = (block.attempts ?? [])
+    .map(providerAttemptText)
+    .filter((one): one is string => Boolean(one));
   const code = errorText(block.code);
   const body = errorText(block.body);
   const hasFacts = Boolean(status || provider || requestId || logId);
@@ -4205,7 +4205,7 @@ function failureDetails(block: ContentBlock) {
   };
 }
 
-export function ErrorBlockCard({ block }: { block: ContentBlock }) {
+export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   useHoldChunk(diagnosticsOpen);
   const manageProviders = useContext(ProviderSettingsContext);
@@ -4331,7 +4331,7 @@ function BlockResult({ block }: { block: ContentBlock }) {
       const status = typeof block.status === 'string' ? block.status.trim() : '';
       const stdout = [status, output].filter(Boolean).join('\n');
       const error = block.error == null ? undefined : errorText(block.error) ?? jsonText(block.error);
-      const call: TranscriptBlock = {
+      const call: HeldBlock = {
         id: block.id,
         index: 0,
         status: error === undefined ? 'done' : 'failed',
@@ -4398,7 +4398,7 @@ export const ContentBlockView = memo(function ContentBlockView({
   }
 });
 
-function runningTurnPhase(turn: TranscriptTurn, agentName: string): string {
+function runningTurnPhase(turn: HeldTurn, agentName: string): string {
   const count = turn.revisions.length;
   const request = (turn.request ?? '').trim();
   if (count === 0) {
@@ -5385,7 +5385,7 @@ function TurnStamp({ position, createdAt, compact }: { position?: number; create
 }
 
 /** The read history of a window. A newer step of the turn replaces its older copy. */
-function withHistory(turn: TranscriptTurn, history: TranscriptStep[] | null): TranscriptStep[] {
+function withHistory(turn: HeldTurn, history: HeldStep[] | null): HeldStep[] {
   if (!history) return turn.steps;
   const steps = new Map(history.map((step) => [step.id, step]));
   for (const step of turn.steps) {
@@ -5404,7 +5404,7 @@ function EarlierStepsButton({ failed, onClick }: { failed: boolean; onClick: () 
 }
 
 type TurnTraceProps = Omit<ComponentProps<typeof StepTrace>, 'steps'> & {
-  turn: TranscriptTurn;
+  turn: HeldTurn;
   searching?: boolean;
 };
 
@@ -5504,7 +5504,7 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
 }
 
 type AssistantMessageProps = {
-  turn: TranscriptTurn;
+  turn: HeldTurn;
   /** The turn began while the reader watches: nothing in it is restored. */
   isNewTurn?: boolean;
   agentName?: string;
@@ -5545,7 +5545,7 @@ type AssistantMessageProps = {
   team?: ReactNode;
 };
 
-function answerContent(turn: TranscriptTurn, streaming: boolean) {
+function answerContent(turn: HeldTurn, streaming: boolean) {
   const blocks = turn.content ?? [];
   const cancelled = turn.status === 'cancelled' || turn.prior_outcome === 'cancelled';
   const interrupted = turn.status === 'interrupted' && !cancelled;
@@ -5554,7 +5554,7 @@ function answerContent(turn: TranscriptTurn, streaming: boolean) {
   // `content/leader-cancel-notice` in the engine). The phase line says it; no person
   // cancelled the turn.
   const settleNotice = cancelled
-    ? blocks.find((block) => isForkNotice(block) || isLeaderCancelNotice(block))
+    ? blocks.filter((block) => block.type === 'notice').find((block) => isForkNotice(block) || isLeaderCancelNotice(block))
     : undefined;
   const shownBlocks = settleNotice ? blocks.filter((block) => block !== settleNotice) : blocks;
   const copyText = shownBlocks.map((block) => {
@@ -5584,7 +5584,7 @@ function answerContent(turn: TranscriptTurn, streaming: boolean) {
   return { cancelled, interrupted, settleNotice, shownBlocks, copyText, emptyStatus };
 }
 
-function answerMetadata(turn: TranscriptTurn, streaming: boolean, cancelled: boolean) {
+function answerMetadata(turn: HeldTurn, streaming: boolean, cancelled: boolean) {
   // A row still IN FLIGHT has no footer to show. Usage, cost and duration only
   // exist once the turn ends, so mid-turn the summary degrades to a bare
   // `provider/model` (the gateway stamps it from the last completed iteration's
@@ -5777,7 +5777,7 @@ function attachmentSrc(att: GatewayAttachment): string {
 
 // Metadata catches up while a recording plays. Identity belongs to its content
 // slot, not to a database id that arrives later and would replace the player.
-function attachmentKey(att: TranscriptAttachment, index: number): string {
+function attachmentKey(att: HeldAttachment, index: number): string {
   return `${index}:${att.media_type}:${att.filename}:${att.size ?? att.base64?.length ?? 0}`;
 }
 
@@ -5800,20 +5800,20 @@ function releaseAttachmentRead(entry: AttachmentRead) {
 
 /** The bytes that the transcript rows of one message left in the gateway's store. */
 interface StoredBytes {
-  canLoad: (att: TranscriptAttachment) => boolean;
-  state: (att: TranscriptAttachment) => StoredBytesState | undefined;
-  asset: (att: TranscriptAttachment) => StoredAttachment | undefined;
-  load: (att: TranscriptAttachment) => Promise<Blob>;
-  resolveRecording: (att: TranscriptAttachment, signal: AbortSignal) => Promise<string>;
+  canLoad: (att: HeldAttachment) => boolean;
+  state: (att: HeldAttachment) => StoredBytesState | undefined;
+  asset: (att: HeldAttachment) => StoredAttachment | undefined;
+  load: (att: HeldAttachment) => Promise<Blob>;
+  resolveRecording: (att: HeldAttachment, signal: AbortSignal) => Promise<string>;
 }
 
-function isStoredAttachment(att: TranscriptAttachment): boolean {
+function isStoredAttachment(att: HeldAttachment): boolean {
   return !!att.id && (!att.base64 || att.media_type.startsWith('audio/'));
 }
 
 /** Request previews near the viewport. A file without a preview waits for Save. */
 function useStoredBytes(
-  attachments: TranscriptAttachment[],
+  attachments: HeldAttachment[],
   client: GatewayClient | undefined,
   sid: string | undefined,
   turnId: string | undefined,
@@ -5886,20 +5886,20 @@ function useStoredBytes(
     [source],
   );
   const load = useCallback(
-    (att: TranscriptAttachment): Promise<Blob> =>
+    (att: HeldAttachment): Promise<Blob> =>
       att.id
         ? read(att.id, att.size ?? 0).then((asset) => asset.blob)
         : Promise.reject(new Error('The attachment has no bytes to read.')),
     [read],
   );
-  const resolveRecording = async (att: TranscriptAttachment, signal: AbortSignal) => {
+  const resolveRecording = async (att: HeldAttachment, signal: AbortSignal) => {
     if (!source || !att.id) throw new Error('The recording has no bytes to read.');
     const url = await source.client.turnAttachmentStreamUrl(source.sid, source.turnId, att.id, signal);
     signal.throwIfAborted();
     return url ? mediaStreamSrc(url) : (await read(att.id, att.size ?? 0)).url;
   };
-  const canLoad = (att: TranscriptAttachment) => !!source && isStoredAttachment(att);
-  const row = (att: TranscriptAttachment) =>
+  const canLoad = (att: HeldAttachment) => !!source && isStoredAttachment(att);
+  const row = (att: HeldAttachment) =>
     att.id && isStoredAttachment(att) && snapshot?.source === source ? snapshot?.rows.get(att.id) : undefined;
   return {
     canLoad,
@@ -5925,7 +5925,7 @@ function StoredBytesCue({
   noun,
   stored,
 }: {
-  attachment: TranscriptAttachment;
+  attachment: HeldAttachment;
   /** What the control calls the attachment, e.g. `recording`. */
   noun: string;
   stored: StoredBytes;
@@ -5969,11 +5969,11 @@ function StoredBytesCue({
 }
 
 // Keep the player when the gateway fills in the ID, size or format of this slot.
-function recordingKey(attachment: TranscriptAttachment, index: number): string {
+function recordingKey(attachment: HeldAttachment, index: number): string {
   return `${index}:${attachment.filename}`;
 }
 
-function UserRecording({ attachment, stored }: { attachment: TranscriptAttachment; stored: StoredBytes }) {
+function UserRecording({ attachment, stored }: { attachment: HeldAttachment; stored: StoredBytes }) {
   const name = attachment.filename || 'recording';
   const shareName = attachment.media_type === 'audio/mp4' && !/\.(m4a|mp4)$/i.test(name)
     ? `${name.replace(/\.[^.]+$/, '')}.m4a`
@@ -5985,10 +5985,10 @@ function UserRecording({ attachment, stored }: { attachment: TranscriptAttachmen
     : inline ? async () => (await fetchArtifact(inline)).blob() : undefined;
   return (
     <MediaRecording
-      name={attachment.filename}
+      name={attachment.filename ?? undefined}
       meta={mediaMeta(attachment)}
-      transcription={attachment.transcription}
-      transcriptionSegments={attachment.transcription_segments}
+      transcription={attachment.transcription ?? undefined}
+      transcriptionSegments={attachment.transcription_segments ?? undefined}
       transcriptionStatus={attachment.transcription_status}
       action={load ? (
         <MediaShareButton
@@ -6000,7 +6000,7 @@ function UserRecording({ attachment, stored }: { attachment: TranscriptAttachmen
       ) : null}
     >
       <RecordingPlayer
-        duration={attachment.duration}
+        durationMs={attachment.duration_ms}
         peaks={attachment.peaks}
         resolveSrc={canLoad
           ? (signal) => stored.resolveRecording(attachment, signal)
@@ -6011,7 +6011,7 @@ function UserRecording({ attachment, stored }: { attachment: TranscriptAttachmen
 }
 
 /** User files keep their original bytes and a usable action in the transcript. */
-function fileAttachmentUrl(attachment: TranscriptAttachment, asset?: StoredAttachment) {
+function fileAttachmentUrl(attachment: HeldAttachment, asset?: StoredAttachment) {
   return asset?.url ?? (hasAttachmentBytes(attachment) ? attachmentSrc(attachment) : null);
 }
 
@@ -6021,10 +6021,10 @@ function UserFileAttachment({
   onLoad,
   isLoadFailed = false,
 }: {
-  attachment: TranscriptAttachment;
+  attachment: HeldAttachment;
   asset?: StoredAttachment;
   /** Reads the bytes that the transcript row left in the store. Absent when nothing can. */
-  onLoad?: (attachment: TranscriptAttachment) => Promise<Blob>;
+  onLoad?: (attachment: HeldAttachment) => Promise<Blob>;
   isLoadFailed?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
@@ -6103,7 +6103,7 @@ function CouncilRequestBody({ children }: { children: string }) {
   );
 }
 
-function CouncilPreview({ turn }: { turn: TranscriptTurn }) {
+function CouncilPreview({ turn }: { turn: HeldTurn }) {
   const { council } = turn;
   const content = councilRequestContent(council) || turn.display_request || turn.request;
   return (
@@ -6115,7 +6115,7 @@ function CouncilPreview({ turn }: { turn: TranscriptTurn }) {
   );
 }
 
-function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?: GatewayClient; compact: boolean }) {
+function CouncilReply({ turn, client, compact }: { turn: HeldTurn; client?: GatewayClient; compact: boolean }) {
   const { council } = turn;
   const openSession = useOpenSession();
   const sender = councilSender(council) ?? { short: 'Council', full: 'Council' };
@@ -6239,7 +6239,7 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
   });
 }
 
-const NO_USER_PICTURES: TranscriptAttachment[] = [];
+const NO_USER_PICTURES: HeldAttachment[] = [];
 const NO_UNMARKED_PICTURES: ReturnType<typeof unmarkedPictures> = [];
 
 /**
@@ -6251,7 +6251,7 @@ function UserMessageParts({
 }: {
   parts: UserMessagePart[];
   /** The pictures the person sent, in order: the nth image chip opens the nth picture. */
-  pictures?: TranscriptAttachment[];
+  pictures?: HeldAttachment[];
   stored?: StoredBytes;
   sid?: string;
   turnId?: string;
@@ -6336,12 +6336,12 @@ const COMPOSER_IMAGE = /\[IMAGE #(\d+)\]/g;
  * The composer markers of a user message that name a sent picture, cut out of its text as
  * image parts. A picture stored without its marker takes the next marker in order.
  */
-function markedPictures(parts: UserMessagePart[], pictures: TranscriptAttachment[]) {
+function markedPictures(parts: UserMessagePart[], pictures: HeldAttachment[]) {
   const byReference = new Map(pictures.flatMap((picture) => (picture.reference ? [[picture.reference, picture] as const] : [])));
   const loose = pictures.filter((picture) => !picture.reference);
-  const byMarker = new Map<string, TranscriptAttachment>();
-  const byKey = new Map<string, TranscriptAttachment>();
-  const claimed = new Set<TranscriptAttachment>();
+  const byMarker = new Map<string, HeldAttachment>();
+  const byKey = new Map<string, HeldAttachment>();
+  const claimed = new Set<HeldAttachment>();
   const out = parts.flatMap((part): UserMessagePart[] => {
     if (part.type !== 'text') return [part];
     const split: UserMessagePart[] = [];
@@ -6369,7 +6369,7 @@ function markedPictures(parts: UserMessagePart[], pictures: TranscriptAttachment
 }
 
 /** Legacy pictures can lack IDs. Count copies of each descriptor, not positions in the list. */
-function unmarkedPictures(pictures: TranscriptAttachment[]) {
+function unmarkedPictures(pictures: HeldAttachment[]) {
   const copies = new Map<string, number>();
   return pictures.map((attachment, index) => {
     const descriptor = attachment.id ? `id:${attachment.id}` : JSON.stringify([
@@ -6635,7 +6635,7 @@ function StoredImageChip({
   summary, attachment, stored, sid, turnId,
 }: {
   summary: string;
-  attachment?: TranscriptAttachment;
+  attachment?: HeldAttachment;
   stored?: StoredBytes;
   sid?: string;
   turnId?: string;
@@ -6659,7 +6659,7 @@ function StoredImageChip({
 function UserAttachments({
   attachments, stored,
 }: {
-  attachments: TranscriptAttachment[];
+  attachments: HeldAttachment[];
   stored: StoredBytes;
 }) {
   // Pictures are chips in the message line; clips, recordings and files stay below it.
@@ -6675,7 +6675,7 @@ function UserAttachments({
   );
 }
 
-function UserFileAttachments({ files, stored }: { files: TranscriptAttachment[]; stored: StoredBytes }) {
+function UserFileAttachments({ files, stored }: { files: HeldAttachment[]; stored: StoredBytes }) {
   if (!files.length) return null;
   return (
     <div className="mt-(--layout-control) min-w-0">
@@ -6697,7 +6697,7 @@ function UserFileAttachments({ files, stored }: { files: TranscriptAttachment[];
 function UserMediaAttachments({
   attachments: mediaAttachments, stored,
 }: {
-  attachments: TranscriptAttachment[];
+  attachments: HeldAttachment[];
   stored: StoredBytes;
 }) {
   if (!mediaAttachments.length) return null;
@@ -6718,7 +6718,7 @@ function UserMediaAttachments({
         return (
           <MediaPlate
             key={att.id ?? attachmentKey(att, index)}
-            name={att.filename}
+            name={att.filename ?? undefined}
             meta={mediaMeta(att)}
             action={
               src ? (
@@ -6767,7 +6767,7 @@ function userCopyText(parts: UserMessagePart[]): string {
   }).join('');
 }
 
-function UserCouncilMessageBody({ council, content }: { council?: CouncilRequest; content: string }) {
+function UserCouncilMessageBody({ council, content }: { council?: TurnCouncil; content: string }) {
   if (!council?.entries?.length) return <CouncilRequestBody>{content}</CouncilRequestBody>;
   return (
     <>
@@ -6782,7 +6782,7 @@ function UserCouncilMessageBody({ council, content }: { council?: CouncilRequest
 
 type UserMessageProps = {
   children: string;
-  attachments?: TranscriptAttachment[];
+  attachments?: HeldAttachment[];
   position?: number;
   createdAt?: number;
   /** With `sid` and `turnId`: reads the bytes that a transcript row left in the store. */
@@ -6837,7 +6837,7 @@ function RichUserMessage({
 }
 
 /** The caller supplies authorized inline bytes. This view has no session to read from. */
-export function ConversationAttachment({ attachment }: { attachment: TranscriptAttachment }) {
+export function ConversationAttachment({ attachment }: { attachment: HeldAttachment }) {
   if (!hasAttachmentBytes(attachment)) return null;
   return (
     <LocalAttachmentPreview>
@@ -6858,7 +6858,7 @@ function RichMessageBody({
   parts, attachments, client, sid, turnId,
 }: Pick<UserMessageProps, 'client' | 'sid' | 'turnId'> & {
   parts: UserMessagePart[];
-  attachments: TranscriptAttachment[];
+  attachments: HeldAttachment[];
 }) {
   const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');
   // An empty request still parses to ONE empty text part, so "is there a body?" is

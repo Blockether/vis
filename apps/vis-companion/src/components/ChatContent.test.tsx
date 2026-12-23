@@ -14,12 +14,13 @@ import {
 } from './ChatContent';
 import { ProviderSettingsContext } from './chat-content';
 import { openStepsMarkup, renderOpenSteps } from './trace-harness';
-import type { ActivityProjection } from '../lib/activity';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import type { GatewayClient } from '../lib/gateway';
 import { speechOutput } from '../lib/speech';
-import type { IterationAttachment, TranscriptTurn } from '../lib/types';
+import type { ActivityProjection, ActivityRow, IterationAttachment, StepBlock } from '../lib/wire.generated';
+import type { HeldTurn } from '../lib/types';
 import { storySteps, storyTrace } from '../dev/story-steps';
+import { iterationAttachment } from '../test-wire';
 
 /**
  * Visible text of a rendered chunk: tags out, entities back. A tag ends outside its
@@ -60,7 +61,7 @@ it.each([':', '&'])('removes a leading %s from progress notes', (prefix) => {
 describe('authentication error recovery', () => {
   it('opens the failed provider from Sign in and leaves server errors without a login action', () => {
     const manage = vi.fn();
-    const block = { id: 'auth-failure', type: 'error' as const, kind: 'auth', provider: 'anthropic-coding-plan', message: 'Token revoked' };
+    const block = { id: 'auth-failure', type: 'error' as const, code: 'provider_auth', kind: 'auth', provider: 'anthropic-coding-plan', message: 'Token revoked' };
     const view = render(
       <ProviderSettingsContext.Provider value={manage}>
         <ErrorBlockCard block={block} />
@@ -105,7 +106,7 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     <UserMessage position={28}>Question</UserMessage>
     <AssistantMessage turn={{ turn_id: 't28', ...storyTrace(), position: 28, content: [
       { id: 'a', type: 'prose', markdown: '**Answer**' },
-      { id: 'b', type: 'conversation', text: 'Done.' },
+      { id: 'b', type: 'conversation', phase: 'answer', text: 'Done.' },
     ] }} onFork={vi.fn()} />
   </>);
   try {
@@ -497,7 +498,7 @@ describe('request speaker labels', () => {
     const request = 'Actual request\nLine two\nLine three\nLine four\nLast line';
     const view = render(
       <AssistantMessage
-        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: request, author_session_id: 'abcdef1234', author_title: 'Analiza padających workerów sesji' } }}
+        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { source: 'council', entry_id: 1, thread_id: 6, content: request, author_session_id: 'abcdef1234', author_title: 'Analiza padających workerów sesji' } }}
       />,
     );
     fireEvent.click(view.getByRole('button', { name: /Analiza padających…/ }));
@@ -510,7 +511,7 @@ describe('request speaker labels', () => {
   it('names the sender by its short session id without a title', () => {
     const view = render(
       <AssistantMessage
-        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: '51872f3f-aaaa' } }}
+        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { source: 'council', entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: '51872f3f-aaaa' } }}
       />,
     );
     expect(view.getByRole('button', { name: /51872f3f/ })).toBeInTheDocument();
@@ -519,7 +520,7 @@ describe('request speaker labels', () => {
   it('says which Council message a reply answers', () => {
     const view = render(
       <AssistantMessage
-        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: 's', author_title: 'Analiza padających workerów sesji' } }}
+        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { source: 'council', entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: 's', author_title: 'Analiza padających workerów sesji' } }}
       />,
     );
     const header = view.container.querySelector('article')!.firstElementChild!;
@@ -532,7 +533,7 @@ describe('request speaker labels', () => {
     const content = 'Context: run `npm test`.\nGoals:\n1. First goal\n2. Second goal\nDone: tests pass.';
     const view = render(
       <AssistantMessage
-        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { entry_id: 1, thread_id: 6, content, author_session_id: 's', author_title: 'peer' } }}
+        turn={{ turn_id: 't', ...storyTrace(), request_kind: 'council', council: { source: 'council', entry_id: 1, thread_id: 6, content, author_session_id: 's', author_title: 'peer' } }}
       />,
     );
     fireEvent.click(view.getByRole('button', { name: /peer/ }));
@@ -625,7 +626,7 @@ describe('user bubble recordings', () => {
 describe('collapsed tool results', () => {
   it('does not mount result bodies before a card is opened', () => {
     const bodySentinel = 'UNMOUNTED_TOOL_RESULT_BODY';
-    const turn: TranscriptTurn = {
+    const turn: HeldTurn = {
       turn_id: 'large-trace',
       status: 'completed',
       ...storyTrace([
@@ -811,7 +812,7 @@ describe('a Python evaluation without detected Activity', () => {
       status,
       ...storyTrace([{ id: 'iteration-1', position: 41, blocks: [form] }]),
       content: [],
-    }) as unknown as TranscriptTurn;
+    }) as unknown as HeldTurn;
 
   // Regression, user screenshot: an open digest showed Failed without the CODE that failed.
   it('opens the diagnostic when only Code and Failures are available', () => {
@@ -1026,7 +1027,7 @@ describe('a Python evaluation without detected Activity', () => {
 // The step answers that structurally: the snapshot IS a field of its block, so
 // there is no anchor to resolve and no way for it to land under the wrong one.
 describe('Activity follows the combined Python source', () => {
-  const rows = [
+  const rows: ActivityRow[] = [
     {
       id: 'call-1',
       sequence: 1,
@@ -1050,17 +1051,16 @@ describe('Activity follows the combined Python source', () => {
       evidence: [],
     },
   ];
-  const runningActivity = {
+  const runningActivity: ActivityProjection = {
     state: 'running',
     counts: { running: 1, succeeded: 1, failed: 0, cancelled: 0 },
     rows,
   };
-  const turnOf = (forms: Record<string, unknown>[]): TranscriptTurn =>
-    ({
-      turn_id: 'activity-turn',
-      status: 'completed',
-      ...storyTrace([{ id: 'iteration-1', position: 41, blocks: forms }]),
-    }) as unknown as TranscriptTurn;
+  const turnOf = (forms: Partial<StepBlock>[]) => ({
+    turn_id: 'activity-turn',
+    status: 'completed' as const,
+    ...storyTrace([{ id: 'iteration-1', position: 41, blocks: forms }]),
+  });
 
   it('groups adjacent calls without dropping either result', () => {
     const painted = renderOpenSteps(
@@ -1262,7 +1262,7 @@ describe('Activity follows the combined Python source', () => {
                 ...runningActivity,
                 state: 'succeeded',
                 counts: { running: 0, succeeded: 2, failed: 0, cancelled: 0 },
-                rows: rows.map((row) => ({ ...row, state: 'succeeded' })),
+                rows: rows.map((row) => ({ ...row, state: 'succeeded' as const })),
               },
             },
           ])}
@@ -1290,7 +1290,7 @@ describe('Activity follows the combined Python source', () => {
               ...runningActivity,
               state: 'succeeded',
               counts: { running: 0, succeeded: 2, failed: 0, cancelled: 0 },
-              rows: rows.map((row) => ({ ...row, state: 'succeeded' })),
+              rows: rows.map((row) => ({ ...row, state: 'succeeded' as const })),
             },
           },
         ])}
@@ -1336,10 +1336,10 @@ describe('the attachment rail', () => {
       <AttachmentRail
         client={{ ...client, attachmentBlob } as unknown as GatewayClient}
         sid="s1"
-        attachments={[{
+        attachments={[iterationAttachment({
           filename: 'bop.wav', media_type: 'audio/wav', size: bytes.length, iteration_id: 'i1', index: 0,
-          ...(known ? { duration: 2, peaks: [0, 100] } : {}),
-        }]}
+          ...(known ? { duration_ms: 2000, peaks: [0, 100] } : {}),
+        })]}
       />,
     );
     const slider = await view.findByRole('slider', { name: 'Seek' });
@@ -1357,19 +1357,19 @@ describe('the attachment rail', () => {
       <AttachmentRail
         client={client}
         sid="s1"
-        attachments={Array.from({ length: count }, (_, at) => ({
+        attachments={Array.from({ length: count }, (_, at) => (iterationAttachment({
           filename: `report-${at}.pdf`,
           media_type: 'application/pdf',
           size,
           iteration_id: 'i1',
           index: at,
-        }))}
+        })))}
       />,
     );
 
   it('loads live image thumbnails by the step id of each attachment', async () => {
     const attachmentUrl = vi.fn(async (_sid: string, _step: string, index: number) => `blob:picture-${index}`);
-    const images = ['list.png', 'logs.png'].map((filename, index) => ({
+    const images = ['list.png', 'logs.png'].map((filename, index) => iterationAttachment({
       filename, index, media_type: 'image/png', iteration_id: 'step-19',
     }));
     const view = render(<StepTrace whole live sid="s1"
@@ -1401,13 +1401,13 @@ describe('the attachment rail', () => {
         client={{ ...client, attachmentBlob } as unknown as GatewayClient}
         sid="s1"
         attachments={[
-          {
+          iterationAttachment({
             filename: 'brag.mp4',
             media_type: 'video/mp4',
             size: 8_600_000,
             iteration_id: 'i1',
             index: 0,
-          },
+          }),
         ]}
       />,
     );
@@ -1433,9 +1433,9 @@ describe('the attachment rail', () => {
       <AttachmentRail
         client={client}
         sid="s1"
-        attachments={['Mag-po-godzinach.mp4', 'clip.MP4', 'notes.bin'].map((filename, index) => ({
+        attachments={['Mag-po-godzinach.mp4', 'clip.MP4', 'notes.bin'].map((filename, index) => (iterationAttachment({
           filename, index, kind: 'file', iteration_id: 'i1', media_type: 'application/octet-stream',
-        }))}
+        })))}
       />,
     );
     await waitFor(() => expect(view.container.querySelectorAll('video[controls]')).toHaveLength(2));
@@ -1446,9 +1446,9 @@ describe('the attachment rail', () => {
       <AttachmentRail
         client={client}
         sid="s1"
-        attachments={['live-supertonic.wav', 'zonos.WAV', 'notes.bin'].map((filename, index) => ({
+        attachments={['live-supertonic.wav', 'zonos.WAV', 'notes.bin'].map((filename, index) => (iterationAttachment({
           filename, index, iteration_id: 'i1', media_type: 'application/octet-stream',
-        }))}
+        })))}
       />,
     );
     await waitFor(() => expect(view.container.querySelectorAll('audio')).toHaveLength(2));
@@ -1466,8 +1466,8 @@ describe('the attachment rail', () => {
         client={{ ...client, attachmentBlob } as unknown as GatewayClient}
         sid="s1"
         attachments={[
-          { filename: 'memo.m4a', media_type: 'audio/mp4', size: 4_000, iteration_id: 'i1', index: 0 },
-          { filename: 'bundle.zip', media_type: 'application/zip', size: 9_000, iteration_id: 'i1', index: 1 },
+          iterationAttachment({ filename: 'memo.m4a', media_type: 'audio/mp4', size: 4_000, iteration_id: 'i1', index: 0 }),
+          iterationAttachment({ filename: 'bundle.zip', media_type: 'application/zip', size: 9_000, iteration_id: 'i1', index: 1 }),
         ]}
       />,
     );
@@ -1497,15 +1497,15 @@ describe('the attachment rail', () => {
           client={client as unknown as GatewayClient}
           sid="s1"
           attachments={[
-            {
+            iterationAttachment({
               filename: 'bundle.zip',
               media_type: 'application/zip',
               size: 9_000,
               iteration_id: 'i1',
               index: 0,
               attachment_id: 'att-zip',
-            },
-            { filename: 'notes.bin', media_type: 'application/octet-stream', iteration_id: 'i1', index: 1, attachment_id: 'att-bin' },
+            }),
+            iterationAttachment({ filename: 'notes.bin', media_type: 'application/octet-stream', iteration_id: 'i1', index: 1, attachment_id: 'att-bin' }),
           ]}
         />
       </ArtifactLinkContext.Provider>,
@@ -1535,7 +1535,7 @@ describe('the attachment rail', () => {
     const revoke = URL.revokeObjectURL;
     URL.createObjectURL = () => 'blob:bridged';
     URL.revokeObjectURL = () => {};
-    const page = (index: number, version: number) => ({
+    const page = (index: number, version: number) => iterationAttachment({
       filename: 'board.html',
       media_type: 'text/html',
       iteration_id: 'i1',
@@ -1570,7 +1570,7 @@ describe('the attachment rail', () => {
   // as the NEXT VERSION of the same artifact; this rail painted a row per
   // descriptor, so the revision arrived as a second row under the same name and
   // the stack grew a header summing both cuts.
-  const note = (size: number, index: number, version: number) => ({
+  const note = (size: number, index: number, version: number) => iterationAttachment({
     filename: 'README.md',
     media_type: 'text/markdown',
     size,
@@ -1601,14 +1601,14 @@ describe('the attachment rail', () => {
 
   it('still reports a GROUP, counting artifacts and not cuts', () => {
     const html = revised([
-      {
+      iterationAttachment({
         filename: 'NOTES.md',
         media_type: 'text/markdown',
         size: 1_000,
         iteration_id: 'i1',
         index: 2,
         version: 1,
-      },
+      }),
     ]);
     expect(text(html)).toContain('2 documents');
     expect(text(html)).not.toContain('3 documents');
@@ -1629,12 +1629,12 @@ describe('the attachment rail', () => {
       <AttachmentRail
         client={client}
         sid="s1"
-        attachments={Array.from({ length: 11 }, (_, index) => ({
+        attachments={Array.from({ length: 11 }, (_, index) => (iterationAttachment({
           ...run,
           index,
           version: index + 1,
           size: 40_000 + index,
-        }))}
+        })))}
       />,
     );
 
@@ -1677,7 +1677,7 @@ describe('a vis-doc fence', () => {
 // handover of a short turn, the scroller lost 102 nodes and 378 px and got them
 // back 8 ms later; on a long answer that is most of the transcript.
 describe('the trace a settled row inherits from the running-turn bubble', () => {
-  const finished: TranscriptTurn = {
+  const finished: HeldTurn = {
     turn_id: 't1',
     request: 'do the long thing',
     status: 'completed',
@@ -1828,20 +1828,20 @@ describe('steps between progress notes', () => {
     attachmentUrl: async () => 'blob:none',
     retainAttachment: () => () => {},
   } as unknown as GatewayClient;
-  const report: IterationAttachment = {
+  const report: IterationAttachment = iterationAttachment({
     index: 0,
     iteration_id: 'step-2',
     filename: 'report.pdf',
     media_type: 'application/pdf',
     size: 2048,
-  };
-  const release: IterationAttachment = {
+  });
+  const release: IterationAttachment = iterationAttachment({
     index: 1,
     iteration_id: 'step-2',
     filename: 'Release.live.ndjson',
     media_type: 'application/vnd.vis.live+ndjson',
     size: 2048,
-  };
+  });
   // One settled read: its open steps show it as Activity, and the digest row does not count it.
   const read: ActivityProjection = {
     state: 'succeeded',
@@ -2291,7 +2291,7 @@ it('keeps independently paged Activity sources addressable in a combined executi
         ],
       },
     ]),
-  } as TranscriptTurn;
+  } as HeldTurn;
   const view = renderOpenSteps(
     <ActivityHistoryContext.Provider value={{ load }}>
       <AssistantMessage turn={turn} />
@@ -2335,11 +2335,10 @@ describe('typed hands-free content', () => {
 
   it('hides explicit silence without falling back to the raw answer', () => {
     const html = renderToStaticMarkup(<AssistantMessage turn={{
-      turn_id: 'silent', ...storyTrace(), status: 'completed', answer: 'raw record must stay hidden',
+      turn_id: 'silent', ...storyTrace(), status: 'completed', request: null,
       content: [{ id: 'silence', type: 'silence', reason: 'user_requested' }],
     }} />);
     expect(html).not.toContain('user_requested');
-    expect(html).not.toContain('raw record must stay hidden');
   });
 });
 
@@ -2351,7 +2350,7 @@ describe('durable presentation history', () => {
 
   it('restores progress and visuals and deduplicates final canonical ids', () => {
     const turn = {
-      turn_id: 'history', status: 'completed', content: [answer],
+      turn_id: 'history', status: 'completed' as const, content: [answer],
       ...storyTrace([
         { position: 0, presentation_content: [progress, visual], assistant_prose: 'RAW JSON MUST NOT DISPLAY' },
         { position: 1, presentation_content: [{ ...progress }, { ...answer }] },

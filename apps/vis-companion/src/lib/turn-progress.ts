@@ -2,7 +2,8 @@
  * What the running turn does now (`turn.progress`). It never changes a step.
  */
 import { eventString } from './session-stream';
-import type { ExtensionWait, RecordingTranscription, SseEvent } from './types';
+import type { TurnProgressPayload } from './wire.generated';
+import type { SseEvent } from './types';
 
 export interface ProviderRetry {
   attempt?: number;
@@ -60,17 +61,17 @@ export interface TurnProgress {
   /** A provider retry (`provider-retry`): the next attempt and why it is needed. */
   retry?: ProviderRetry;
   /** Readiness before the first live iteration. */
-  extensionWait?: ExtensionWait;
+  extensionWait?: NonNullable<TurnProgressPayload['extension_wait']>;
   /** Readiness start on the device clock. */
   extensionWaitStartedAt?: number;
   /** The recording the turn waits on while `kind` is `attachment-transcription`. */
-  transcription?: RecordingTranscription;
+  transcription?: NonNullable<TurnProgressPayload['transcription']>;
 }
 
 const positiveInteger = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value > 0;
 
-function transcriptionFromEvent(event: SseEvent): RecordingTranscription | undefined {
+function transcriptionFromEvent(event: SseEvent): NonNullable<TurnProgressPayload['transcription']> | undefined {
   const wait = event.transcription;
   if (!wait || !positiveInteger(wait.recording) || !positiveInteger(wait.recordings)) return undefined;
   const percent =

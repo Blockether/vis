@@ -89,15 +89,15 @@ it.each([0, 0.01])('replaces a running transcript cost of %s with the finished t
   const client = new GatewayClient({ url });
   await client.transcript(sid);
   const settled = client.settleTurn(sid, {
-    ...turn, status: 'completed', cost: { total_cost: 0.0367 }, steps: [], revisions: [], provisional: true,
+    ...turn, status: 'completed', total_cost: 0.0367, steps: [], revisions: [], provisional: true,
   });
   expect(formatCost(turnUsage(settled![0]!).cost)).toBe('~$0.0367');
 });
 
 it('settles an adjoining turn without re-reading history', async () => {
   const sid = 'settle';
-  const first = { turn_id: 'first', position: 1, status: 'completed', steps: [], revisions: [] };
-  const row = { turn_id: 'second', position: 2, status: 'completed', request: 'Next', steps: [], revisions: [] };
+  const first = { turn_id: 'first', position: 1, status: 'done' as const, steps: [], revisions: [] };
+  const row = { turn_id: 'second', position: 2, status: 'done' as const, request: 'Next', steps: [], revisions: [] };
   const fetcher = vi.fn(async () => json({ turns: [first], offset: 0, total: 1 }));
   vi.stubGlobal('fetch', fetcher);
   const client = new GatewayClient({ url });

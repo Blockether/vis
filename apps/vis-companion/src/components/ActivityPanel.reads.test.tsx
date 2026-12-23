@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import readFixture from '../../../../contract/fixtures/activity-reads.json';
-import { activityProjectionFromWire, type ActivityProjection } from '../lib/activity';
+import type { ActivityProjection } from '../lib/wire.generated';
+import { activityProjectionFromWire } from '../lib/activity';
 import { ActivityPanel } from './ActivityPanel';
 
 afterEach(() => {

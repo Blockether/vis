@@ -1,5 +1,5 @@
 import type { LeaderLane } from '../components/agent-team';
-import type { Subagent } from '../lib/types';
+import type { AgentsAgent } from '../lib/wire.generated';
 
 export const started = Date.now() - 378000;
 
@@ -8,7 +8,7 @@ function exampleAgents(turn: string, live: boolean, issues: boolean) {
     'Biblioteka `vis-lang-python` przeniesiona do `crates/lang/`.',
     'Dodano `vis-lang-javascript`. Clippy i testy przeszły.',
     live ? 'Uruchamiam `npm test`, potem sprawdzę lint.' : 'Testy i lint przeszły.',
-  ].map((text, i): Subagent => {
+  ].map((text, i): AgentsAgent => {
     const running = live && i === 2;
     const created = started + (i === 2 ? 363000 : 0);
     const duration = [322000, 360000, 57000][i];
@@ -23,7 +23,7 @@ function exampleAgents(turn: string, live: boolean, issues: boolean) {
         issues && i === 1 ? {status: 'cancelled', worked_ms: duration, finished_at: created + duration} :
         running ? {status: 'running', busy_started_at: created, note: text} :
         {status: 'completed', outcome: 'passed', result: text, worked_ms: duration, finished_at: created + duration}),
-    } as Subagent;
+    } as AgentsAgent;
   });
 }
 
@@ -34,7 +34,7 @@ function exampleLeader(live: boolean, issues: boolean): LeaderLane {
 }
 
 /** Two tasks run, and the check waits for both. */
-function showWaiting(agents: Subagent[], leader: LeaderLane) {
+function showWaiting(agents: AgentsAgent[], leader: LeaderLane) {
   leader.note = 'Integruję oba moduły równolegle.';
   for (const [index, agent] of agents.entries()) {
     agent.status = index === 2 ? 'waiting' : 'running';
@@ -50,14 +50,14 @@ function showWaiting(agents: Subagent[], leader: LeaderLane) {
 }
 
 /** A larger team, whose later tasks wait for the earlier ones. */
-function showFive(agents: Subagent[], leader: LeaderLane, turn: string, live: boolean) {
+function showFive(agents: AgentsAgent[], leader: LeaderLane, turn: string, live: boolean) {
   leader.note = live ? 'Pracuję równolegle nad integracjami i dokumentacją.' : 'Obie integracje przeszły testy. Pakiet jest gotowy.';
   const titles = ['Integracja Pythona', 'Integracja JavaScriptu', 'Testy integracyjne', 'Dokumentacja', 'Budowa pakietu'];
   const notes = ['Sprawdzam importy.', 'Podłączam moduł do hosta.', '', 'Aktualizuję przykłady.', ''];
   const starts = [0, 12000, 380000, 24000, 488000];
   const ends = [340000, 380000, 462000, 488000, 530000];
   const dependencies = [[], [], ['a1', 'a2'], [], ['a3', 'a4']];
-  agents.splice(0, agents.length, ...titles.map((title, i): Subagent => ({
+  agents.splice(0, agents.length, ...titles.map((title, i): AgentsAgent => ({
     ...agents[0], title, task: title, session_id: turn + i, id: 'a' + (i + 1), after: dependencies[i],
     created_at: started + i, resumed_at: live && !notes[i] ? undefined : started + starts[i], finished_at: live ? undefined : started + ends[i],
     status: live ? (dependencies[i].length ? 'waiting' : 'running') : 'completed',

@@ -35,7 +35,7 @@ import { SearchInput } from './ui/search-input';
 import { FolderPlusIcon, ProjectsIcon } from './icons';
 import type { GatewayClient } from '../lib/gateway';
 import { shellHost } from '../lib/host';
-import type { BrowseEntry, BrowseListing } from '../lib/types';
+import type { FsEntry, FsListing } from '@/lib/wire.generated';
 import { cn } from '@/lib/utils';
 import {
   isPathQuery, isFolderName, type Crumb, crumbsOf, homeify, splitTyped, startingDir,
@@ -58,17 +58,17 @@ const SHEET_EDGE = 'px-(--layout-gutter)';
 
 /** The fact beside a folder's name: only that it is empty. */
 /** The folder did not answer in time, as while macOS waits for a person to allow access. */
-function isHeld(entry: BrowseEntry): boolean {
+function isHeld(entry: FsEntry): boolean {
   return entry.access === 'pending';
 }
 
 /** A folder known to hold nothing; a held folder is not known empty. */
-function isEmpty(entry: BrowseEntry): boolean {
+function isEmpty(entry: FsEntry): boolean {
   return !isHeld(entry) && entry.entry_count === 0;
 }
 
 /** Names the folders that macOS holds, and the two ways to let the gateway read them. */
-function PendingNotice({ entries, label }: { entries: BrowseEntry[]; label: string }) {
+function PendingNotice({ entries, label }: { entries: FsEntry[]; label: string }) {
   const held = entries.filter(isHeld);
   if (held.length === 0) return null;
   return (
@@ -80,7 +80,7 @@ function PendingNotice({ entries, label }: { entries: BrowseEntry[]; label: stri
   );
 }
 
-function entryMeta(entry: BrowseEntry): string | undefined {
+function entryMeta(entry: FsEntry): string | undefined {
   if (isHeld(entry)) return 'waiting for macOS';
   return entry.entry_count === 0 ? 'empty' : undefined;
 }
@@ -97,8 +97,8 @@ function folderKey(path: string) {
 type FolderClient = Pick<GatewayClient, 'browse'> & Partial<Pick<GatewayClient, 'createDirectory'>>;
 
 function useFolderListing(client: FolderClient, wanted: string, isTyping: boolean) {
-  const [folders, setFolders] = useState(() => new Map<string, BrowseListing>());
-  const [read, setRead] = useState<BrowseListing | null>(null);
+  const [folders, setFolders] = useState(() => new Map<string, FsListing>());
+  const [read, setRead] = useState<FsListing | null>(null);
   // The folder read fresh in THIS opening; a remembered listing still gets one read.
   const [freshFor, setFreshFor] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ path: string; message: string } | null>(null);
@@ -306,7 +306,7 @@ function FolderBrowser({
     else if (typedSplit) commit();
   };
 
-  const row = (entry: BrowseEntry) => (
+  const row = (entry: FsEntry) => (
     <DropdownMenuItem
       key={entry.path}
       icon={<ProjectsIcon className="size-4" />}
@@ -377,7 +377,7 @@ function FolderBrowser({
 }
 
 function folderChoices(
-  listing: BrowseListing | null,
+  listing: FsListing | null,
   settled: boolean,
   knownRoots: Set<string>,
   typedSplit: ReturnType<typeof splitTyped> | null,
@@ -547,16 +547,16 @@ function FolderResults({
   holdField: (event: MouseEvent<HTMLDivElement>) => void;
   error: string | null;
   busy: boolean;
-  listing: BrowseListing | null;
+  listing: FsListing | null;
   label: string;
   isPlacesShown: boolean;
   places: [string, number][];
   home: string;
   enter: (path: string) => void;
-  repos: BrowseEntry[];
-  row: (entry: BrowseEntry) => React.JSX.Element;
-  others: BrowseEntry[];
-  rows: BrowseEntry[];
+  repos: FsEntry[];
+  row: (entry: FsEntry) => React.JSX.Element;
+  others: FsEntry[];
+  rows: FsEntry[];
   query: string;
 }) {
   return (
@@ -614,8 +614,8 @@ function FolderResults({
 }
 
 function EmptyFolder({ rows, listing, query }: {
-  rows: BrowseEntry[];
-  listing: BrowseListing | null;
+  rows: FsEntry[];
+  listing: FsListing | null;
   query: string;
 }) {
   return (

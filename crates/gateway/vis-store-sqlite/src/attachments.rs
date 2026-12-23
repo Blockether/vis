@@ -23,7 +23,7 @@ const INFO:&str="a.id,a.session_turn_soul_id,a.session_turn_iteration_id,a.tool_
  json_extract(live.value,'$.view_id') view_id,json_extract(live.value,'$.invocation_id') live_invocation_id,
  json_extract(live.value,'$.activity_id') live_activity_id,
  json_extract(transcript.value,'$.text') transcription,json_extract(transcript.value,'$.segments') transcription_segments,
- json_extract(audio.value,'$.duration') duration,json_extract(audio.value,'$.peaks') peaks,
+ json_extract(audio.value,'$.duration_ms') duration_ms,json_extract(audio.value,'$.peaks') peaks,
  json_extract(transcript.value,'$.status') transcription_status,origin.value origin";
 pub(crate) const METADATA:&str="LEFT JOIN session_attachment_meta audio ON audio.attachment_id=a.id AND audio.key='audio' AND a.media_type GLOB 'audio/*'
  LEFT JOIN session_attachment_meta transcript ON transcript.attachment_id=a.id AND transcript.key='transcription'
@@ -65,7 +65,7 @@ fn info(row: &Row<'_>) -> rusqlite::Result<AttachmentInfo> {
             invocation_id,
             activity_id,
         }),
-        duration: row.get("duration")?,
+        duration_ms: row.get("duration_ms")?,
         peaks: json_col(row, "peaks")?,
         transcription_status,
         origin: json_col(row, "origin")?

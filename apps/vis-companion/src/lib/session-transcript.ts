@@ -13,7 +13,8 @@ import {
   type TranscriptAction,
   type TranscriptState,
 } from './transcript-store';
-import type { SseEvent, TranscriptStep, TranscriptTurn, TurnSteps } from './types';
+import type { TurnSteps } from './wire.generated';
+import type { SseEvent, HeldStep, HeldTurn } from './types';
 
 /** `positions` selects steps; without it the read has every step of the turn. */
 export type TurnStepsRead = (
@@ -35,7 +36,7 @@ const isRefused = (cause: unknown): boolean => {
 };
 
 /** A stored row that came without its earlier steps. */
-const isWindow = (turn: TranscriptTurn): boolean =>
+const isWindow = (turn: HeldTurn): boolean =>
   turn.status !== 'running' && !(turn as { provisional?: boolean }).provisional &&
   (turn.steps?.length ?? 0) < (turn.revisions?.length ?? 0);
 
@@ -94,7 +95,7 @@ export class SessionTranscript {
    * Turns of a transcript read that started when the state had `since`. A window omits
    * earlier steps; they stay unread until a view asks for them.
    */
-  page(turns: readonly TranscriptTurn[], since: number): void {
+  page(turns: readonly HeldTurn[], since: number): void {
     for (const turn of turns) {
       if (!turn.turn_id || !turn.steps) continue;
       const sent = new Set(turn.steps.map((step) => step.id));
@@ -109,7 +110,7 @@ export class SessionTranscript {
     }
   }
 
-  steps(turnId: string): readonly TranscriptStep[] {
+  steps(turnId: string): readonly HeldStep[] {
     return transcriptSteps(this.state, turnId);
   }
 
@@ -117,30 +118,30 @@ export class SessionTranscript {
    * `turn` with the held steps. The same object when they are its own. A stored row that shows
    * a window keeps its start: the view adds the earlier steps when the reader can take them.
    */
-  withSteps<T extends TranscriptTurn>(turn: T): T {
+  withSteps<T extends HeldTurn>(turn: T): T {
     const first = isWindow(turn) ? (turn.steps?.[0]?.position ?? Infinity) : 0;
     return this.merged(turn, this.steps(turn.turn_id).filter((step) => step.position >= first));
   }
 
   /** Rows that arrive now, with every held step, so a turn that was read whole paints whole. */
-  wholeRows<T extends TranscriptTurn>(turns: T[]): T[] {
+  wholeRows<T extends HeldTurn>(turns: T[]): T[] {
     return turns.map((turn) => this.merged(turn, this.steps(turn.turn_id)));
   }
 
-  private merged<T extends TranscriptTurn>(turn: T, steps: readonly TranscriptStep[]): T {
+  private merged<T extends HeldTurn>(turn: T, steps: readonly HeldStep[]): T {
     if (!steps.length || (steps.length === turn.steps?.length &&
         steps.every((step, index) => step === turn.steps[index]))) return turn;
-    return { ...turn, steps: steps as TranscriptStep[] };
+    return { ...turn, steps: steps as HeldStep[] };
   }
 
   /** `turns` with the held steps. The same array when no turn changes. */
-  withAllSteps<T extends TranscriptTurn>(turns: T[]): T[] {
+  withAllSteps<T extends HeldTurn>(turns: T[]): T[] {
     const next = turns.map((turn) => this.withSteps(turn));
     return next.some((turn, index) => turn !== turns[index]) ? next : turns;
   }
 
   /** Every step of `turn`, or null when the store does not hold them all. */
-  heldSteps(turn: TranscriptTurn): TranscriptStep[] | null {
+  heldSteps(turn: HeldTurn): HeldStep[] | null {
     const steps = this.steps(turn.turn_id);
     const held = new Map(steps.map((step) => [step.id, step.revision]));
     const complete = (turn.revisions ?? []).every((head) => (held.get(head.id) ?? 0) >= head.revision);
@@ -150,10 +151,10 @@ export class SessionTranscript {
 
   /** Every step of `turn`. Only the missing and stale ones are read. */
   async complete(
-    turn: Pick<TranscriptTurn, 'turn_id' | 'revisions'>,
+    turn: Pick<HeldTurn, 'turn_id' | 'revisions'>,
     signal?: AbortSignal,
     urgent?: boolean,
-  ): Promise<TranscriptStep[]> {
+  ): Promise<HeldStep[]> {
     const flight = this.flights.get(turn.turn_id);
     if (flight) {
       await flight;
@@ -175,7 +176,7 @@ export class SessionTranscript {
     turnId: string,
     signal?: AbortSignal,
     urgent?: boolean,
-  ): Promise<TranscriptStep[]> {
+  ): Promise<HeldStep[]> {
     await this.flights.get(turnId);
     return this.readNow(turnId, undefined, signal, urgent);
   }
@@ -186,7 +187,7 @@ export class SessionTranscript {
     positions?: readonly number[],
     signal?: AbortSignal,
     urgent?: boolean,
-  ): Promise<TranscriptStep[]> {
+  ): Promise<HeldStep[]> {
     signal?.throwIfAborted();
     const flight = this.fetch(turnId, positions, signal, urgent);
     const tracked = flight.catch(() => undefined).finally(() => {

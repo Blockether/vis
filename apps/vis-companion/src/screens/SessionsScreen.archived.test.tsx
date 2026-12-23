@@ -20,13 +20,13 @@ describe('the sessions list', () => {
             listSession({
               id: 'filed',
               title: 'Filed session',
-              modified_at: '2024-05-01T11:00:00Z',
+              modified_at: Date.parse('2024-05-01T11:00:00Z'),
               archived_at: 1717,
             }),
             listSession({
               id: 'open',
               title: 'Open session',
-              modified_at: '2024-05-01T09:00:00Z',
+              modified_at: Date.parse('2024-05-01T09:00:00Z'),
             }),
           ],
         },
@@ -46,7 +46,7 @@ describe('the sessions list', () => {
             listSession({
               id: 'other',
               title: 'Other session',
-              modified_at: '2024-05-01T09:00:00Z',
+              modified_at: Date.parse('2024-05-01T09:00:00Z'),
             }),
           ],
         },
@@ -79,7 +79,7 @@ describe('the sessions list', () => {
               id: `s${index}`,
               title: `alpha ${String(index).padStart(2, '0')}`,
               root: '/Users/dev/alpha',
-              modified_at: at(60 - index),
+              modified_at: Date.parse(at(60 - index)),
             }),
           ),
         },
@@ -117,7 +117,7 @@ describe('the sessions list', () => {
                 id: `alpha-${name}`,
                 title: `alpha ${name}`,
                 root: '/Users/dev/alpha',
-                modified_at: `2024-05-01T1${index}:00:00Z`,
+                modified_at: Date.parse(`2024-05-01T1${index}:00:00Z`),
               }),
             ),
             listSession({

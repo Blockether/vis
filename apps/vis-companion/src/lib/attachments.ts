@@ -2,7 +2,7 @@ import { FilePicker, type PickedFile } from '@capawesome/capacitor-file-picker';
 import { EXTENSION_MEDIA_TYPES } from './file-types';
 import { Capacitor } from '@capacitor/core';
 import { blobAsDataUrl } from './image-file';
-import type { GatewayAttachment, GatewayCapabilities, TranscriptAttachment } from './types';
+import type { GatewayAttachment, GatewayCapabilities, HeldAttachment } from './types';
 import { randomUuid } from './uuid';
 
 export interface PendingAttachment extends GatewayAttachment {
@@ -74,7 +74,7 @@ export function attachmentLimits(feature?: AttachmentFeature): AttachmentLimits 
 }
 
 /** Whether a transcript row carries the bytes of its attachment. */
-export function hasAttachmentBytes(attachment: TranscriptAttachment): attachment is GatewayAttachment {
+export function hasAttachmentBytes(attachment: HeldAttachment): attachment is GatewayAttachment {
   return !!attachment.base64;
 }
 

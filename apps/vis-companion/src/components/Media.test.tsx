@@ -104,7 +104,7 @@ describe('RecordingPlayer', () => {
     try {
       const { container } = render(
         <MediaRecording transcriptionSegments={[{ start: 5, end: 9, text: 'a timed line' }]}>
-          <RecordingPlayer resolveSrc={resolveSrc} duration={30} />
+          <RecordingPlayer resolveSrc={resolveSrc} durationMs={30_000} />
         </MediaRecording>,
       );
       const audio = container.querySelector('audio')!;

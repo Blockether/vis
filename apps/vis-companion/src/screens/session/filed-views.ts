@@ -1,8 +1,8 @@
-import type { TranscriptStep, TranscriptTurn } from '../../lib/types';
+import type { HeldStep, HeldTurn } from '../../lib/types';
 import { rowId } from './turn-data';
 
 /** Does a transcript hold the record artifact of the closed live view `viewId`? */
-export function transcriptShowsRecord(turns: readonly TranscriptTurn[] | null | undefined, viewId: string): boolean {
+export function transcriptShowsRecord(turns: readonly HeldTurn[] | null | undefined, viewId: string): boolean {
   return (
     !!viewId &&
     !!turns?.some((turn) =>
@@ -11,10 +11,10 @@ export function transcriptShowsRecord(turns: readonly TranscriptTurn[] | null | 
   );
 }
 
-export type FiledView = { viewId: string; turnId: string; seq: number; step: TranscriptStep };
+export type FiledView = { viewId: string; turnId: string; seq: number; step: HeldStep };
 
 /** A stored view record can arrive before a transcript read includes it. */
-export function addFiledView<T extends { steps?: TranscriptStep[] }>(turn: T, { step: filed, viewId }: FiledView): T {
+export function addFiledView<T extends { steps?: HeldStep[] }>(turn: T, { step: filed, viewId }: FiledView): T {
   const steps = turn.steps ?? [];
   if (steps.some((step) => step.attachments?.some((row) => row.view_id === viewId))) return turn;
   const held = steps.find((step) => (filed.id && step.id === filed.id) || step.position === filed.position);
@@ -25,7 +25,7 @@ export function addFiledView<T extends { steps?: TranscriptStep[] }>(turn: T, { 
     ? { ...step, attachments: [...(step.attachments ?? []), ...added] } : step) } : turn;
 }
 
-export function applyFiledViews(turns: TranscriptTurn[], records: ReadonlyMap<string, FiledView>): TranscriptTurn[] {
+export function applyFiledViews(turns: HeldTurn[], records: ReadonlyMap<string, FiledView>): HeldTurn[] {
   const next = turns.map((turn) => {
     let row = turn;
     for (const record of records.values()) {

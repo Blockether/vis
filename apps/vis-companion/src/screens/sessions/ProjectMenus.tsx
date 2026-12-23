@@ -30,7 +30,7 @@ import { GROUP_COLORS, groupColor, groupSwatch } from '../../lib/group-colors';
 import { SpaceChoices, SpaceList } from '../../components/SessionSpaceActions';
 import { creationKey } from './creation-key';
 import { fromProjectMenu, type MenuStep } from './project-actions';
-import type { Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
 import type { ProjectView } from './SessionProjectGroups';
 
 const projectItem = { size: 'sm', className: COMPACT_MENU.item } as const;

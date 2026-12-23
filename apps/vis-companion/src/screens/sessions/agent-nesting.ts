@@ -1,4 +1,4 @@
-import type { Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
 
 /** One sidebar row and how deep it stands under the session that started it. */
 export interface NestedSession {

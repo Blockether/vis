@@ -28,8 +28,10 @@ import {
   isSubtitleMedia,
 } from './artifacts';
 import type { SessionArtifact } from './artifacts';
-import type { IterationAttachment, TranscriptTurn } from './types';
+import type { IterationAttachment, SessionArtifactRow } from './wire.generated';
+import type { HeldTurn } from './types';
 import { storyTrace } from '../dev/story-steps';
+import { iterationAttachment } from '../test-wire';
 
 describe('document media types', () => {
   it.each([
@@ -98,28 +100,28 @@ describe('written artifacts', () => {
 
 describe('attachment classification', () => {
   it('reads the media type first and the kind only as a fallback', () => {
-    expect(attachmentIsImage({ index: 0, media_type: 'image/png' })).toBe(true);
-    expect(attachmentIsImage({ index: 0, kind: 'image' })).toBe(true);
-    expect(attachmentIsImage({ index: 0, media_type: 'text/csv' })).toBe(false);
-    expect(attachmentIsVideo({ index: 0, media_type: 'video/mp4' })).toBe(true);
-    expect(attachmentIsAudio({ index: 0, media_type: 'audio/mp4' })).toBe(true);
-    expect(attachmentIsAudio({ index: 0, media_type: 'video/mp4' })).toBe(false);
-    expect(attachmentIsDoc({ index: 0, media_type: 'application/pdf' })).toBe(true);
-    expect(attachmentIsDoc({ index: 0, kind: 'doc' })).toBe(true);
+    expect(attachmentIsImage({ media_type: 'image/png' })).toBe(true);
+    expect(attachmentIsImage({ kind: 'image' })).toBe(true);
+    expect(attachmentIsImage({ media_type: 'text/csv' })).toBe(false);
+    expect(attachmentIsVideo({ media_type: 'video/mp4' })).toBe(true);
+    expect(attachmentIsAudio({ media_type: 'audio/mp4' })).toBe(true);
+    expect(attachmentIsAudio({ media_type: 'video/mp4' })).toBe(false);
+    expect(attachmentIsDoc({ media_type: 'application/pdf' })).toBe(true);
+    expect(attachmentIsDoc({ kind: 'doc' })).toBe(true);
   });
 
   it('infers clips only when the media type is missing or generic', () => {
-    expect(attachmentIsVideo({ index: 0, filename: 'clip.mov' })).toBe(true);
-    expect(attachmentIsVideo({ index: 0, filename: 'clip.m4v', media_type: 'binary/octet-stream' })).toBe(true);
-    expect(attachmentIsVideo({ index: 0, filename: 'memo.mp4', media_type: 'audio/mp4' })).toBe(false);
-    expect(attachmentIsVideo({ index: 0, filename: 'mp4' })).toBe(false);
+    expect(attachmentIsVideo({ filename: 'clip.mov' })).toBe(true);
+    expect(attachmentIsVideo({ filename: 'clip.m4v', media_type: 'binary/octet-stream' })).toBe(true);
+    expect(attachmentIsVideo({ filename: 'memo.mp4', media_type: 'audio/mp4' })).toBe(false);
+    expect(attachmentIsVideo({ filename: 'mp4' })).toBe(false);
   });
 
   it('puts a still, a clip and a recording on the same rail and nothing else', () => {
-    expect(attachmentIsPlayable({ index: 0, media_type: 'image/png' })).toBe(true);
-    expect(attachmentIsPlayable({ index: 0, media_type: 'video/mp4' })).toBe(true);
-    expect(attachmentIsPlayable({ index: 0, media_type: 'audio/mpeg' })).toBe(true);
-    expect(attachmentIsPlayable({ index: 0, media_type: 'application/pdf' })).toBe(false);
+    expect(attachmentIsPlayable({ media_type: 'image/png' })).toBe(true);
+    expect(attachmentIsPlayable({ media_type: 'video/mp4' })).toBe(true);
+    expect(attachmentIsPlayable({ media_type: 'audio/mpeg' })).toBe(true);
+    expect(attachmentIsPlayable({ media_type: 'application/pdf' })).toBe(false);
   });
 
   const run = {
@@ -137,15 +139,15 @@ describe('attachment classification', () => {
     expect(attachmentIsLive({ ...run, media_type: `${LIVE_ARTIFACT_MEDIA}; charset=utf-8` })).toBe(
       true,
     );
-    expect(attachmentIsLive({ index: 0, filename: 'notes.live.ndjson' })).toBe(false);
+    expect(attachmentIsLive({ filename: 'notes.live.ndjson' })).toBe(false);
     expect(attachmentIsDoc(run)).toBe(false);
     expect(attachmentIsPlayable(run)).toBe(false);
   });
 
   it.each([
-    [{ index: 0, filename: 'coverage.json', media_type: 'text/plain' }, 'JSON'],
-    [{ index: 0, filename: 'report', media_type: 'application/pdf' }, 'PDF'],
-    [{ index: 0 }, 'FILE'],
+    [{ filename: 'coverage.json', media_type: 'text/plain' }, 'JSON'],
+    [{ filename: 'report', media_type: 'application/pdf' }, 'PDF'],
+    [{}, 'FILE'],
   ])('labels artifact format %j as %s', (artifact, expected) => {
     expect(artifactMedia(artifact)).toBe(expected);
   });
@@ -158,28 +160,28 @@ describe('attachment classification', () => {
   });
 });
 
-const turns: TranscriptTurn[] = [
+const turns: HeldTurn[] = [
   {
     turn_id: 't1',
     ...storyTrace([
       {
         id: 'i1',
         attachments: [
-          {
+          iterationAttachment({
             index: 0,
             attachment_id: 'att-revenue',
             iteration_id: 'i1',
             filename: 'revenue.png',
             media_type: 'image/png',
             size: 2048,
-          },
-          {
+          }),
+          iterationAttachment({
             index: 1,
             iteration_id: 'i1',
             filename: 'notes.csv',
             media_type: 'text/csv',
             size: 1024,
-          },
+          }),
         ],
       },
     ]),
@@ -191,12 +193,12 @@ const turns: TranscriptTurn[] = [
       {
         id: 'i3',
         attachments: [
-          {
+          iterationAttachment({
             index: 0,
             iteration_id: 'i3',
             filename: 'report.pdf',
             media_type: 'application/pdf',
-          },
+          }),
         ],
       },
     ]),
@@ -215,15 +217,15 @@ describe('collecting what a session produced', () => {
   // in the transcript, which already holds the run where it happened. The gallery carries
   // what a turn PRODUCED, so a run stays one thing in one place.
   it('leaves a settled run to the transcript, from either source', () => {
-    const record: IterationAttachment = {
+    const record: IterationAttachment = iterationAttachment({
       index: 1,
       attachment_id: 'att-run',
       iteration_id: 'i1',
       filename: 'release.live.ndjson',
       media_type: LIVE_ARTIFACT_MEDIA,
       size: 4096,
-    };
-    const held: TranscriptTurn[] = [
+    });
+    const held: HeldTurn[] = [
       {
         turn_id: 't1',
         ...storyTrace([
@@ -236,7 +238,7 @@ describe('collecting what a session produced', () => {
       'notes.csv',
       'revenue.png',
     ]);
-    expect(artifactsFromIndex([{ ...record, turn: 1 }])).toEqual([]);
+    expect(artifactsFromIndex([{ ...record, turn: 1, turn_id: 't1' }])).toEqual([]);
   });
 
   // The gallery no longer has to exclude host Activity receipts: protocol 7 files
@@ -268,16 +270,16 @@ describe('collecting what a session produced', () => {
     expect(collectArtifacts(turns, 40).map((entry) => entry.turn)).toEqual([42, 41, 41]);
   });
 
-  it('adds up only the sizes it was told, and says nothing otherwise', () => {
+  it('adds up the sizes, and says nothing for an empty list', () => {
     expect(artifactTotalLabel(collectArtifacts(turns))).toBe('3.0KB');
     expect(artifactTotalLabel([])).toBe('');
-    expect(artifactTotalLabel(collectArtifacts([turns[1]]))).toBe('');
   });
 });
 
 describe('collapsing an artifact into its versions', () => {
   const cut = (name: string, version: number): SessionArtifact => ({
     key: `${name}:${version}`,
+    attachmentId: `att-${version}`,
     kind: 'image',
     name,
     media: 'PNG',
@@ -297,17 +299,17 @@ describe('collapsing an artifact into its versions', () => {
           {
             id: 'i1',
             attachments: [
-              { index: 0, filename: 'chart.png', media_type: 'image/png' },
-              {
+              iterationAttachment({ index: 0, filename: 'chart.png', media_type: 'image/png' }),
+              iterationAttachment({
                 index: 1,
                 filename: 'chart.png',
                 media_type: 'image/png',
                 version: 4,
-              },
+              }),
             ],
           },
         ]),
-      } as unknown as TranscriptTurn,
+      } as unknown as HeldTurn,
     ]);
     expect(list.map((entry) => entry.version)).toEqual([4, 1]);
   });
@@ -340,13 +342,13 @@ describe('collapseAttachmentVersions', () => {
     version: number,
     index: number,
     size = 100,
-  ): IterationAttachment => ({
+  ): IterationAttachment => (iterationAttachment({
     filename,
     version,
     index,
     size,
     iteration_id: 'i1',
-  });
+  }));
 
   it('keeps ONE thread per name, newest cut first', () => {
     const threads = collapseAttachmentVersions([
@@ -364,7 +366,7 @@ describe('collapseAttachmentVersions', () => {
 
   it('threads a descriptor that carries no version at all', () => {
     const threads = collapseAttachmentVersions([
-      { filename: 'notes.md', index: 0 },
+      iterationAttachment({ filename: 'notes.md', index: 0 }),
       cut('notes.md', 2, 1),
     ]);
     expect(threads).toHaveLength(1);
@@ -426,22 +428,21 @@ describe('pageBySize', () => {
 // opened on an almost empty gallery and artifacts appeared one page at a time
 // as the reader scrolled upward.
 describe('the session-wide artifact index', () => {
+  const row = (fields: Partial<IterationAttachment>): SessionArtifactRow => ({ ...iterationAttachment(fields), turn: 3, turn_id: 't3' });
   const rows = [
-    {
+    row({
       index: 0,
       iteration_id: 'i1',
       filename: 'revenue.png',
       media_type: 'image/png',
       size: 2048,
-      turn: 3,
-    },
-    {
+    }),
+    row({
       index: 0,
       iteration_id: 'i9',
       filename: 'report.pdf',
       media_type: 'application/pdf',
-      turn: 3,
-    },
+    }),
   ];
 
   it('reads the whole session, newest first, with the turn that made it', () => {
@@ -466,6 +467,18 @@ describe('the session-wide artifact index', () => {
     // back to is the one the index adds.
     expect(merged.map((entry) => entry.iterationId)).toEqual(['i3', 'i1', 'i1', 'i9']);
     expect(merged.map((entry) => entry.turn)).toEqual([42, 41, 41, 3]);
+  });
+
+  // Regression: a step got the id `<turn>:<position>`, and the gallery used it as the model
+  // call of the file. The file did not open and stood in the list twice.
+  it('names a held file by its model call, not by its step', () => {
+    const file = iterationAttachment({ iteration_id: 'call-1', filename: 'revenue.png', media_type: 'image/png' });
+    const held = collectArtifacts([{
+      turn_id: 't1',
+      ...storyTrace([{ id: 't1:1', attachments: [file] }]),
+    }]);
+    expect(held.map((entry) => entry.iterationId)).toEqual(['call-1']);
+    expect(mergeArtifacts(held, artifactsFromIndex([{ ...file, turn: 1, turn_id: 't1' }]))).toHaveLength(1);
   });
 });
 

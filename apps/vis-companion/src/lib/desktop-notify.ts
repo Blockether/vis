@@ -17,7 +17,8 @@ import { GatewayClient, normalizeBase } from './gateway';
 import { currentLiveVoice, isLiveVoiceOf } from './live-voice-owner';
 import type { PushPermission } from './push';
 import { getGatewayNotify } from './storage';
-import type { GatewayConn, Session, SessionAlert } from './types';
+import type { Session, SessionAlert } from './wire.generated';
+import type { GatewayConn } from './types';
 
 /** Whether this window raises its own alerts: true only inside the desktop app. */
 export function isDesktopNotificationsPlatform(): boolean {

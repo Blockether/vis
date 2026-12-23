@@ -1,7 +1,7 @@
 /** How the transcript reads a code block. There is one way to show a trace. */
-import type { TranscriptBlock } from './types';
+import type { HeldBlock } from './types';
 
-type CodeBlock = Pick<TranscriptBlock, 'block_kind' | 'display_language' | 'tag'>;
+type CodeBlock = Pick<HeldBlock, 'block_kind' | 'display_language' | 'tag'>;
 
 /** Only blocks stored without a `block_kind` have an implicit language. */
 export function formCodeLanguage(block: CodeBlock): string {

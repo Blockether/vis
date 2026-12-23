@@ -3,8 +3,9 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient, SESSION_CACHE_LIMIT } from '../../lib/gateway';
-import type { Session } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
 import { MachineSpaces, ProjectGroup } from './SessionProjectGroups';
+import { sessionRow } from '../../test-wire';
 
 const ROOT = '/project';
 const GROUP = 'ready-group';
@@ -52,11 +53,11 @@ afterEach(() => {
 
 async function project(name: string) {
   const client = new GatewayClient({ url: `${conn.url}/${name}` });
-  const row = (id: string, space: string | null): Session => ({
+  const row = (id: string, space: string | null): Session => sessionRow({
     id, title: id, live: false, turn_count: 1, answer_count: 1,
-    is_unread: true, unread_answers: 1, modified_at: 'ready', group_ids: space === null ? [] : [space],
+    is_unread: true, unread_answers: 1, modified_at: 1, group_ids: space === null ? [] : [space],
     root: ROOT,
-  } as Session);
+  });
   const loose = Array.from({ length: SESSION_CACHE_LIMIT }, (_, i) => row(`loose-${i}`, null));
   const grouped = Array.from({ length: 14 }, (_, i) => row(`grouped-${i}`, GROUP));
   const bodies: string[] = [];

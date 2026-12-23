@@ -47,8 +47,8 @@ describe('opening a prefetched answer', () => {
     'adopts a warm that finishes %s revalidation',
     async (timing) => {
       const client = new GatewayClient({ url: `http://gateway.example.com/prefetch-${timing}` });
-      const previous = sessionFixture({ live: false, turn_count: 1, modified_at: 'before' });
-      const next = { ...previous, turn_count: 2, modified_at: 'after' };
+      const previous = sessionFixture({ live: false, turn_count: 1, modified_at: 1 });
+      const next = { ...previous, turn_count: 2, modified_at: 2 };
       let release!: (response: Response) => void;
       const pending = new Promise<Response>((resolve) => { release = resolve; });
       const fetched = vi.fn().mockResolvedValueOnce(body([first])).mockReturnValue(pending);
@@ -77,7 +77,7 @@ describe('opening a prefetched answer', () => {
 
   it('paints NEW from the first frame without waiting for session revalidation', async () => {
     const row = sessionFixture({
-      live: false, turn_count: 1, modified_at: 'ready', is_unread: true, unread_answers: 1,
+      live: false, turn_count: 1, modified_at: 1, is_unread: true, unread_answers: 1,
     });
     const client = new GatewayClient({ url: 'http://gateway.example.com/prefetch-ready' });
     const fetched = vi.fn(async (input: string) =>

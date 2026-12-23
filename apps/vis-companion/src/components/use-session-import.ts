@@ -2,7 +2,7 @@ import { useCallback, useRef, type RefObject } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
 import { importFailure, type ImportTarget } from '../lib/session-import';
-import type { Session } from '../lib/types';
+import type { Session } from '../lib/wire.generated';
 import type { Notices } from '../lib/use-notices';
 
 function importedName(session: Session): string {

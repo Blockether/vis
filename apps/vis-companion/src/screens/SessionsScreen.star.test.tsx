@@ -22,12 +22,12 @@ describe('starring a session', () => {
         listSession({
           id: 'older',
           title: 'Older session',
-          modified_at: '2024-05-01T09:00:00Z',
+          modified_at: Date.parse('2024-05-01T09:00:00Z'),
         }),
         listSession({
           id: 'newer',
           title: 'Newer session',
-          modified_at: '2024-05-01T11:00:00Z',
+          modified_at: Date.parse('2024-05-01T11:00:00Z'),
         }),
       ],
     },

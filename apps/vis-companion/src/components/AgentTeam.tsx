@@ -7,7 +7,7 @@ import { TeamArrows, TeamView } from './team-view';
 import { stageGraph, stageLayout, useTeamStages, type StageControl } from './team-stages';
 import { Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Workflow, Wrench } from 'lucide-react';
 import { type ComponentType, type CSSProperties, type ReactNode, useContext, useId, useState, useLayoutEffect, useRef, useMemo } from 'react';
-import type { Subagent, TeamClock } from '../lib/types';
+import type { AgentsAgent, AgentsTeamClock } from '@/lib/wire.generated';
 import { councilMarkdown } from '../lib/council-markdown';
 import { useChunkDisclosure } from '../lib/chunk-hold';
 import { useClock } from '../lib/clock';
@@ -68,7 +68,7 @@ const MAX_DOTS = 3;
  * A dot has no text, so its bottom stands on the baseline; it rises by half a cap less half its size, so it
  * centers on `TEAM` and the time. Centering on the line box put it low. An even size keeps a whole pixel.
  */
-function StatusDots({ agents }: { agents: readonly Subagent[] }) {
+function StatusDots({ agents }: { agents: readonly AgentsAgent[] }) {
   if (agents.length === 0) return null;
   const rows = spawnOrder(agents);
   // An ended team needs no dots: each row shows its own status (user decision). Only a failure is
@@ -90,7 +90,7 @@ function StatusDots({ agents }: { agents: readonly Subagent[] }) {
   );
 }
 
-function TeamProgress({ agents }: { agents: readonly Subagent[] }) {
+function TeamProgress({ agents }: { agents: readonly AgentsAgent[] }) {
   const states = spawnOrder(agents).map(agent => agentStatus(agent).text);
   const done = states.filter(state => state === 'done').length;
   return <span className="flex items-center gap-(--layout-gap) text-dialog-hint">
@@ -111,7 +111,7 @@ function StateIcon({ state }: { state: string }) {
   return <Icon aria-hidden="true" className={state === 'running' ? 'size-3.5 motion-safe:animate-spin' : 'size-3.5'} />;
 }
 
-function MixProgress({ agents }: { agents: readonly Subagent[] }) {
+function MixProgress({ agents }: { agents: readonly AgentsAgent[] }) {
   const states = agents.map(agentStatus);
   return (
     <span className="flex items-center gap-(--layout-md) figures-table">
@@ -128,9 +128,9 @@ function MixProgress({ agents }: { agents: readonly Subagent[] }) {
 
 export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }: {
   stages: StageControl;
-  clock?: TeamClock;
+  clock?: AgentsTeamClock;
   dock?: boolean;
-  agents: readonly Subagent[];
+  agents: readonly AgentsAgent[];
   open: boolean;
   body: string;
   onToggle: () => void;
@@ -174,7 +174,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
   );
 }
 
-export function TeamLine({ agents, clock, action, labelId }: { agents: readonly Subagent[]; clock?: TeamClock; action?: ReactNode; labelId?: string }) {
+export function TeamLine({ agents, clock, action, labelId }: { agents: readonly AgentsAgent[]; clock?: AgentsTeamClock; action?: ReactNode; labelId?: string }) {
   const now = useClock(clock?.busy_started_at !== undefined);
   const view = useContext(TeamView);
   const time = teamClockTime(clock, now);
@@ -243,7 +243,7 @@ const WIDE_ROW = 'grid w-full min-w-0 grid-cols-[var(--role)_min(var(--title),32
 // The widths of the columns, in `ch` of the monospace font. ROLE is the same for every team. TITLE
 // fits the team: its heading is the least width, and the bold title gets one more `ch`. TIME fits
 // `59m 59s (waited 59m 59s)` when a leader row shows, so it keeps one width while its clock ticks.
-function columnWidths(rows: readonly Subagent[], leader?: LeaderLane): CSSProperties {
+function columnWidths(rows: readonly AgentsAgent[], leader?: LeaderLane): CSSProperties {
   const widest = (least: string, words: string[]) => Math.max(least.length, ...words.map((word) => word.length));
   return {
     '--role': `${Math.max(leader ? LEADER_ROLE.length : 0, ROLE_WIDTH)}ch`,
@@ -305,7 +305,7 @@ function taskNote(task: string): ReactNode {
 interface TableProps {
   stageControl: StageControl;
   dock?: boolean;
-  rows: readonly Subagent[];
+  rows: readonly AgentsAgent[];
   now: number;
   onSelect: (sid: string) => void;
   /** Show the time bars of the team instead of the notes. */
@@ -401,7 +401,7 @@ function ActivityRows({ rows, leader, onSelect, now, tree }: TableProps & { tree
   );
 }
 
-function dependencyTracks(rows: readonly Subagent[], fork: boolean) {
+function dependencyTracks(rows: readonly AgentsAgent[], fork: boolean) {
   const ends: number[] = [];
   return rows.flatMap((agent, target) => {
     const sources = rows.flatMap((source, i) =>
@@ -430,7 +430,7 @@ function dependencyTracks(rows: readonly Subagent[], fork: boolean) {
 function DependencyLines({ tracks, index, rows }: {
   tracks: ReturnType<typeof dependencyTracks>;
   index: number;
-  rows: readonly Subagent[];
+  rows: readonly AgentsAgent[];
 }) {
   const mode = useContext(TeamArrows);
   const fork = mode === 'fork';
@@ -467,7 +467,7 @@ function DependencyLines({ tracks, index, rows }: {
   });
 }
 
-function dependencyLayout(rows: readonly Subagent[], tracks: ReturnType<typeof dependencyTracks>, vertical: boolean) {
+function dependencyLayout(rows: readonly AgentsAgent[], tracks: ReturnType<typeof dependencyTracks>, vertical: boolean) {
   // Rank from prerequisites so appending a dependent never moves earlier columns.
   const levels = rows.map(() => 0);
   for (let pass = 0; pass < rows.length; pass++) {
@@ -502,7 +502,7 @@ function dependencyLayout(rows: readonly Subagent[], tracks: ReturnType<typeof d
 }
 
 function DependencyMap({ rows, tracks, vertical }: {
-  rows: readonly Subagent[];
+  rows: readonly AgentsAgent[];
   tracks: ReturnType<typeof dependencyTracks>;
   vertical: boolean;
 }) {
@@ -552,8 +552,8 @@ function TeamProse({ text, className }: { text: string; className: string }) {
 
 function TeamStages({ graph, highlight, active, sources }: {
   graph: ReturnType<typeof stageGraph>;
-  highlight: (agent?: Subagent) => void;
-  active?: Subagent;
+  highlight: (agent?: AgentsAgent) => void;
+  active?: AgentsAgent;
   sources?: ReadonlySet<string>;
 }) {
   const frame = useRef<HTMLDivElement>(null);
@@ -569,7 +569,7 @@ function TeamStages({ graph, highlight, active, sources }: {
   }, []);
   const { width, height, point, path } = stageLayout(graph, available);
   const nodes = graph.levels.flat();
-  const upstream = (row: Subagent | undefined) =>
+  const upstream = (row: AgentsAgent | undefined) =>
     active && row?.parent_id === active.parent_id && row.id && sources?.has(row.id);
   return (
     <div ref={frame} role="group" aria-label="Team stages" className="min-w-0 overflow-x-auto border-b border-edge-strong py-(--layout-sm) text-dialog-hint">
@@ -612,7 +612,7 @@ function TeamStages({ graph, highlight, active, sources }: {
 
 function AgentReply({ agent, label, onSelect, dock, children }: {
   dock?: boolean;
-  agent: Subagent;
+  agent: AgentsAgent;
   label: string;
   onSelect: TableProps['onSelect'];
   children: ReactNode;
@@ -635,7 +635,7 @@ const ROLE_ICONS = new Map([
   ['verify', <Eye key="verify" aria-hidden="true" className="size-3" />],
 ]);
 
-function AgentRoleIcon({ agent }: { agent: Subagent }) {
+function AgentRoleIcon({ agent }: { agent: AgentsAgent }) {
   const role = agentRole(agent);
   if (role.text === NO_ROLE) return null;
   return <>
@@ -646,7 +646,7 @@ function AgentRoleIcon({ agent }: { agent: Subagent }) {
   </>;
 }
 
-function stageSources(rows: readonly Subagent[], active: Subagent) {
+function stageSources(rows: readonly AgentsAgent[], active: AgentsAgent) {
   const siblings = new Map(rows.filter(row => row.parent_id === active.parent_id).map(row => [row.id, row]));
   const sources = new Set(active.after);
   // Set iteration visits newly added IDs once, even when paths overlap.
@@ -978,12 +978,12 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
 
 /** The props of a team block. */
 export interface TeamProps {
-  agents: readonly Subagent[];
+  agents: readonly AgentsAgent[];
   onOpen: (sid: string) => void;
   /** The leader turn of the team, for the first row of its table and the first lane of its chart. */
   leader?: LeaderLane;
   /** The stored clock of the team, for the time of its team line. */
-  clock?: TeamClock;
+  clock?: AgentsTeamClock;
 }
 
 /**

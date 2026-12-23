@@ -3,7 +3,8 @@ import runCases from './run-cases.json';
 import { AssistantMessage, StepTrace, UserMessage } from '../components/ChatContent';
 import type { GatewayClient } from '../lib/gateway';
 import { storySteps, storyTrace } from '../dev/story-steps';
-import type { TranscriptStep } from '../lib/types';
+import type { Step } from '../lib/wire.generated';
+import { iterationAttachment } from '../test-wire';
 
 const preview = 'data:text/html,' + encodeURIComponent('<p>Preview</p>');
 const client = {
@@ -17,7 +18,7 @@ const previews = storySteps(['Here is the first draft.', '', 'Now the last one.'
   run: { head: index + 1, kind: 'steps' },
   assistant_prose: note,
   blocks: [{ code: 'await visualize(html)', duration_ms: 20 }],
-  attachments: [{ index: 0, iteration_id: `preview-${index}`, filename: `draft-${index}.visualize.html`, media_type: 'text/html', size: 20 }],
+  attachments: [iterationAttachment({ iteration_id: `preview-${index}`, filename: `draft-${index}.visualize.html`, media_type: 'text/html', size: 20 })],
 })));
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -64,7 +65,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
     );
   }
   const live = state === 'live';
-  const steps = (live ? runCases.live : runCases.settled) as unknown as TranscriptStep[];
+  const steps = (live ? runCases.live : runCases.settled) as unknown as Step[];
   return (
     <div className="mx-auto max-w-3xl p-(--layout-lg)">
       <StepTrace whole live={live} steps={steps} />

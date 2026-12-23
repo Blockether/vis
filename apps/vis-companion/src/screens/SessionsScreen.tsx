@@ -80,7 +80,8 @@ import {
 import { SearchSessions } from './sessions/SearchSessions';
 import type { TranscriptSearchTarget } from '../lib/gateway';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
-import type { GatewayConn, Session } from '../lib/types';
+import type { Session } from '../lib/wire.generated';
+import type { GatewayConn } from '../lib/types';
 
 /**
  * Derive project page size from measured screen geometry. Touch retains useful row

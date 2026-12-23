@@ -7,13 +7,12 @@ import { renderSessionScreen, subscriptionHub } from './session-screen-harness';
 // Regression: session 388aa964-07cf-498a-a6d7-71c49c86b491 reopened with a
 // playable recording but no transcription, even after the gateway finished it.
 describe('persisted recording transcriptions', () => {
-  it.each([undefined, 'pending'])('refreshes a completed turn with status %s', async (status) => {
+  it('refreshes a completed turn that has no words yet', async () => {
     const attachment = {
       id: 'recording',
       filename: 'meeting.m4a',
       media_type: 'audio/mp4',
       base64: 'AAAAIGZ0eXBNNEEg',
-      transcription_status: status,
     };
     const turn = {
       turn_id: 'recorded-turn',
@@ -24,7 +23,7 @@ describe('persisted recording transcriptions', () => {
     };
     const fetchTurnAttachments = vi
       .fn()
-      .mockResolvedValueOnce([{ ...attachment, transcription_status: 'pending' }])
+      .mockResolvedValueOnce([attachment])
       .mockResolvedValue([{ ...attachment, transcription: 'We agreed to meet on Friday.' }]);
     const view = renderSessionScreen({
       client: {
@@ -34,7 +33,6 @@ describe('persisted recording transcriptions', () => {
       },
     });
     const player = view.container.querySelector('audio');
-    await screen.findByText('TRANSCRIBING…');
     const disclosure = await screen.findByText('TRANSCRIPTION', {}, { timeout: 2500 });
     act(() => disclosure.click());
     expect(screen.getByText(/We agreed to meet on Friday/)).toBeInTheDocument();
@@ -60,7 +58,7 @@ describe('persisted recording transcriptions', () => {
           media_type: 'audio/wav',
           base64: 'AAAA',
           transcription_status: 'unavailable',
-          duration: 3,
+          duration_ms: 3000,
         },
       ],
     };
@@ -86,7 +84,7 @@ describe('persisted recording transcriptions', () => {
     const fetchTurnAttachments = vi
       .fn()
       .mockResolvedValueOnce([attachment])
-      .mockResolvedValue([{ ...attachment, size: 8_000_000, duration: 2745, peaks: [10, 90] }]);
+      .mockResolvedValue([{ ...attachment, size: 8_000_000, duration_ms: 2745000, peaks: [10, 90] }]);
     renderSessionScreen({
       client: { cachedTranscript: () => [turn], transcript: async () => [turn], fetchTurnAttachments },
     });
@@ -110,7 +108,7 @@ describe('pending recording reads', () => {
     status: 'completed',
     steps: [], revisions: [],
     attachments: [
-      { id: 'r', filename: 'm.m4a', media_type: 'audio/mp4', base64: 'AAAA', transcription_status: 'pending' },
+      { id: 'r', filename: 'm.m4a', media_type: 'audio/mp4', base64: 'AAAA' },
     ],
   };
 
@@ -157,7 +155,7 @@ describe('pending recording reads', () => {
     const [attachment] = pendingTurn.attachments;
     const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [attachment], steps: [], revisions: [] };
     const fetchTurnAttachments = vi.fn().mockResolvedValue([
-      { ...attachment, duration: 12, transcription_status: undefined, transcription: 'Words at insert.' },
+      { ...attachment, duration_ms: 12000, transcription_status: undefined, transcription: 'Words at insert.' },
     ]);
     renderSessionScreen({
       client: {
@@ -194,7 +192,7 @@ describe('pending recording reads', () => {
     });
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(fetchTurnAttachments).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('TRANSCRIBING…')).toBeInTheDocument();
+    expect(screen.queryByText('TRANSCRIPTION')).toBeNull();
     await act(async () => {
       hub.emit({ type: 'turn.attachment_updated', session_id: 's1', seq: 100, turn_id: turn.id, attachment_id: 'r', change: 'words' });
       await vi.advanceTimersByTimeAsync(1);
@@ -222,7 +220,7 @@ describe('pending recording reads', () => {
     });
     await act(() => vi.advanceTimersByTimeAsync(20_000));
     expect(fetchTurnAttachments).toHaveBeenCalledTimes(1);
-    fetchTurnAttachments.mockResolvedValue([{ ...attachment, duration: 12, transcription_status: 'silent' }]);
+    fetchTurnAttachments.mockResolvedValue([{ ...attachment, duration_ms: 12000, transcription_status: 'silent' }]);
     await act(async () => {
       hub.emit({ type: 'turn.attachment_updated', session_id: 's1', seq: 100, turn_id: turn.id, attachment_id: 'r', change: 'words' });
       await vi.advanceTimersByTimeAsync(1);
@@ -249,7 +247,7 @@ describe('pending recording reads', () => {
     expect(fetchTurnAttachments).toHaveBeenCalledTimes(1);
     const player = view.container.querySelector('audio');
     fetchTurnAttachments.mockResolvedValue([
-      { ...pendingTurn.attachments[0], duration: 12, transcription_status: undefined, transcription: 'New words.' },
+      { ...pendingTurn.attachments[0], duration_ms: 12000, transcription_status: undefined, transcription: 'New words.' },
     ]);
     await act(async () => {
       hub.emit({ type: 'turn.attachment_updated', session_id: 's1', seq: 100, turn_id: 'recorded-turn', attachment_id: 'r', change: 'words' });
@@ -267,7 +265,7 @@ describe('pending recording reads', () => {
     let reads = 0;
     const fetchTurnAttachments = vi.fn(async () =>
       ++reads <= turns.length
-        ? [{ ...pendingTurn.attachments[0], duration: 12, transcription_status: 'silent' }]
+        ? [{ ...pendingTurn.attachments[0], duration_ms: 12000, transcription_status: 'silent' }]
         : pendingTurn.attachments,
     );
     renderSessionScreen({
@@ -292,13 +290,13 @@ describe('pending recording reads', () => {
     const turns = Array.from({ length: 10 }, (_, index) => ({
       ...pendingTurn,
       turn_id: `t${index}`,
-      attachments: [{ ...pendingTurn.attachments[0], id: `a${index}`, duration: 10,
+      attachments: [{ ...pendingTurn.attachments[0], id: `a${index}`, duration_ms: 10000,
         transcription_status: index === 3 ? 'unavailable' : 'silent',
       }],
     }));
     const fetchTurnAttachments = vi.fn().mockImplementation(async (_sid: string, tid: string) => {
       const turn = turns.find((row) => row.turn_id === tid)!;
-      return [{ ...turn.attachments[0], duration: 123, peaks: [10, 90], transcription_status: 'silent',
+      return [{ ...turn.attachments[0], duration_ms: 123000, peaks: [10, 90], transcription_status: 'silent',
         ...(tid === 't2' ? { transcription: 'Words that must stay.', transcription_status: undefined } : {}),
       }];
     });

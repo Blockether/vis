@@ -2,14 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import fixture from '../../../../contract/fixtures/transcript-steps.json';
 import { SessionTranscript, type TurnStepsRead } from './session-transcript';
-import type { SseEvent, StepRevision, TranscriptStep, TranscriptTurn, TurnSteps } from './types';
+import type { Step, StepRevision, TurnSteps } from './wire.generated';
+import type { SseEvent, HeldTurn } from './types';
 
-const step = (position: number, revision = 1): TranscriptStep =>
+const step = (position: number, revision = 1): Step =>
   ({ id: `t:${position}`, position, revision, status: 'done', blocks: [] });
-const head = ({ id, position, revision, status }: TranscriptStep) => ({ id, position, revision, status });
-const answer = (steps: TranscriptStep[]): TurnSteps => ({ turn_id: 't', revisions: steps.map(head), steps });
+const head = ({ id, position, revision, status }: Step) => ({ id, position, revision, status });
+const answer = (steps: Step[]): TurnSteps => ({ turn_id: 't', revisions: steps.map(head), steps });
 /** An attach that lists steps the store does not hold. */
-const attach = (store: SessionTranscript, ...steps: TranscriptStep[]) =>
+const attach = (store: SessionTranscript, ...steps: Step[]) =>
   store.dispatch({ type: 'attach', turnId: 't', steps: steps.map(head) });
 
 const text = (store: SessionTranscript, revision: number, base_revision: number, offset: number, value: string) =>
@@ -174,10 +175,10 @@ describe('the reads of stale steps', () => {
 });
 
 describe('the turns of a session', () => {
-  const named = (turn: string, position: number, status: TranscriptStep['status'] = 'done'): TranscriptStep =>
+  const named = (turn: string, position: number, status: Step['status'] = 'done'): Step =>
     ({ id: `${turn}:${position}`, position, revision: 1, status, blocks: [] });
-  const row = (turn_id: string, all: TranscriptStep[], sent = all): TranscriptTurn =>
-    ({ turn_id, status: 'completed', revisions: all.map(head), steps: sent, content: [] }) as unknown as TranscriptTurn;
+  const row = (turn_id: string, all: Step[], sent = all): HeldTurn =>
+    ({ turn_id, status: 'completed', revisions: all.map(head), steps: sent, content: [] }) as unknown as HeldTurn;
 
   it('drops the steps of the oldest turns, never those of the running turn', () => {
     const store = new SessionTranscript(vi.fn());
@@ -206,13 +207,13 @@ describe('the turns of a session', () => {
   });
 });
 
-type Case = { name: string; log: SseEvent[]; states: TranscriptStep[][]; stored: TranscriptStep[]; restart?: number };
+type Case = { name: string; log: SseEvent[]; states: Step[][]; stored: Step[]; restart?: number };
 
 describe.each(fixture.cases as unknown as Case[])('the contract log: $name', ({ log, states, stored, restart }) => {
   const turnId = log[0]!.turn_id as string;
   const last = log.length - 1;
   const served = (at: number) => (at >= last ? stored : (states[at] ?? []));
-  const heads = (steps: TranscriptStep[]): StepRevision[] => steps.map(head);
+  const heads = (steps: Step[]): StepRevision[] => steps.map(head);
   /** A store that reads from a gateway which is at event `now`. */
   const session = () => {
     let now = 0;
@@ -281,7 +282,7 @@ describe.each(fixture.cases as unknown as Case[])('the contract log: $name', ({ 
       held.at(last);
       const reads = held.read.mock.calls.length;
       const since = held.store.state.seq;
-      held.store.page([{ turn_id: turnId, revisions: heads(stored), steps: stored } as unknown as TranscriptTurn], since);
+      held.store.page([{ turn_id: turnId, revisions: heads(stored), steps: stored } as unknown as HeldTurn], since);
       await settled();
       expect(held.store.steps(turnId), `saw ${seen}`).toEqual(stored);
       expect(held.read.mock.calls.length).toBe(reads);

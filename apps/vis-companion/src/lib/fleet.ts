@@ -1,6 +1,7 @@
 import { hostOf } from './endpoints';
 import { homeifyPath } from './path';
-import type { GatewayConn, GatewayHealth, GatewayOverview, Session } from './types';
+import type { Health, ProjectOverview, Session } from './wire.generated';
+import type { GatewayConn } from './types';
 
 /**
  * Fleet rows belong to one paired machine; projects with the same path on different
@@ -48,7 +49,7 @@ export interface FleetMachine {
    * re-tallied, so switching gateways repainted the projects and then their
    * counts, page by page.
    */
-  overview?: GatewayOverview | null;
+  overview?: ProjectOverview | null;
   /**
    * The rows of the answer that carried `overview` which the gateway served as NEW: the
    * ones its `unread_count` includes. A visit mutes a held row's NEW long before the
@@ -105,7 +106,7 @@ export function machineLabel(conn: GatewayConn): string {
  */
 export function identityPatch(
   conn: GatewayConn,
-  health: GatewayHealth | null | undefined,
+  health: Partial<Health> | null | undefined,
 ): Partial<Pick<GatewayConn, 'id' | 'name'>> | null {
   if (!health) return null;
   const patch: Partial<Pick<GatewayConn, 'id' | 'name'>> = {};
@@ -468,12 +469,9 @@ export function sessionNeedsInput(session: Session): boolean {
  *
  * The flag alone cannot say that answering one of two moved anything, which is
  * exactly the report: the badge stayed lit and nothing named the second request.
- * Older gateways send no count, so a parked row without one still counts as 1.
  */
 export function sessionInputCount(session: Session): number {
-  const open = session.awaiting_input_count;
-  if (typeof open === 'number' && Number.isFinite(open)) return Math.max(0, Math.trunc(open));
-  return sessionNeedsInput(session) ? 1 : 0;
+  return session.awaiting_input_count;
 }
 
 /** Did the newest turn end early? The gateway owns both persisted verdicts. */
@@ -491,12 +489,6 @@ export function sessionOrder(sessions: Session[]): Session[] {
   return ordered.every((row, index) => row === sessions[index]) ? sessions : ordered;
 }
 
-function dateMillis(value?: string | number): number {
-  if (!value) return 0;
-  const millis = new Date(value).getTime();
-  return Number.isFinite(millis) ? millis : 0;
-}
-
 /**
  * When a row last moved, for ORDERING: content time only, so the newest message wins.
  *
@@ -505,7 +497,7 @@ function dateMillis(value?: string | number): number {
  * itself, because ranking by it made merely opening a session the freshest thing.
  */
 export function sessionMillis(session: Session): number {
-  return dateMillis(session.modified_at ?? session.created_at);
+  return session.modified_at ?? session.created_at;
 }
 
 // Building an `Intl` formatter resolves locale data, which costs far more than
@@ -536,7 +528,7 @@ function stampFormat(sameYear: boolean): Intl.DateTimeFormat {
  * live in a `title` tooltip — invisible on a touch screen.
  */
 export function timeLabel(value?: string | number, now: number = Date.now()): string {
-  const millis = dateMillis(value);
+  const millis = value ? new Date(value).getTime() : 0;
   if (!millis) return '-';
   const seconds = Math.round((millis - now) / 1000);
   const absolute = Math.abs(seconds);
@@ -556,7 +548,7 @@ export function timeLabel(value?: string | number, now: number = Date.now()): st
 export function machineLastActivity(machine: FleetMachine): number | null {
   let newest = 0;
   for (const project of machine.overview?.projects ?? []) {
-    newest = Math.max(newest, project.last_activity_ms ?? 0);
+    newest = Math.max(newest, project.last_activity_ms);
   }
   for (const row of machine.sessions ?? []) newest = Math.max(newest, sessionMillis(row));
   return newest > 0 ? newest : null;
@@ -641,8 +633,8 @@ function groupByRoot(
  * overview re-ran the grouping and the sort under a reader who was only reading
  * (the same rule the session poll keeps).
  */
-export function sameOverview(left: GatewayOverview, right: GatewayOverview): boolean {
-  const stable = ({ server_time_ms: _clock, ...rest }: GatewayOverview) => JSON.stringify(rest);
+export function sameOverview(left: ProjectOverview, right: ProjectOverview): boolean {
+  const stable = ({ server_time_ms: _clock, ...rest }: ProjectOverview) => JSON.stringify(rest);
   return stable(left) === stable(right);
 }
 
@@ -669,7 +661,7 @@ export interface Tally {
  * what is shown.
  */
 export function machineTally(
-  overview: GatewayOverview | null | undefined,
+  overview: ProjectOverview | null | undefined,
   groups: ProjectGroupView[],
 ): Tally {
   if (overview && typeof overview.session_count === 'number')
@@ -720,7 +712,7 @@ export interface ProjectGroupView {
  * (`stoppedReadSinceCounted`).
  */
 export function projectGroups(
-  overview: GatewayOverview | null | undefined,
+  overview: ProjectOverview | null | undefined,
   rows: Session[],
   isUnread: (session: Session) => boolean = () => false,
   isReadSince: (session: Session) => boolean = () => false,
@@ -865,7 +857,7 @@ export function machineProject(machine: FleetMachine | null): MachineProject | n
   let counted: { root: string; whenMs: number } | null = null;
   for (const project of machine?.overview?.projects ?? []) {
     if (!project.root) continue;
-    const whenMs = project.last_activity_ms ?? 0;
+    const whenMs = project.last_activity_ms;
     if (!counted || whenMs > counted.whenMs) counted = { root: project.root, whenMs };
   }
   if (counted)
@@ -884,7 +876,7 @@ export function machineProject(machine: FleetMachine | null): MachineProject | n
       best = {
         path,
         whenMs,
-        when: session.modified_at ?? session.created_at ?? null,
+        when: whenMs > 0 ? new Date(whenMs).toISOString() : null,
       };
   }
   if (!best) return null;

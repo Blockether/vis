@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from './types';
+import type { Session } from './wire.generated';
 import './gateway';
+import { sessionRow } from '../test-wire';
 
-const row = {
+const row = sessionRow({
   id: 'news-session',
   title: 'Ready answer',
   live: false,
@@ -12,8 +13,8 @@ const row = {
   answer_count: 1,
   is_unread: true,
   unread_answers: 1,
-  modified_at: '2026-08-15T12:00:00Z',
-} as Session;
+  modified_at: Date.parse('2026-08-15T12:00:00Z'),
+}) as Session;
 const turns = [{
   turn_id: 'turn-1',
   request: 'A new question',

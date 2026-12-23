@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { captionsFor, parseSubtitles, subtitleSeconds } from './subtitles';
-import type { IterationAttachment } from './types';
+import type { IterationAttachment } from './wire.generated';
 
 const VTT = `WEBVTT
 

@@ -80,6 +80,7 @@ it('keeps corners square across Companion', () => {
       if (line.trimStart().startsWith('//')) return;
       // The canvas wire vocabulary includes a user-authored shape called rounded.
       if (file === 'src/lib/canvas-vocabulary.ts' && line.trim() === "| 'rounded'") return;
+      if (file === 'src/lib/wire.generated.ts' && line.includes("| 'rounded'")) return;
       const match = cornerStyle(line);
       if (match) local.push(`${file}:${index + 1} ${match[0]}`);
     });

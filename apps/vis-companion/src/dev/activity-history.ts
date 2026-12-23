@@ -1,4 +1,4 @@
-import type { ActivityProjection } from '../lib/activity';
+import type { ActivityProjection } from '../lib/wire.generated';
 
 /** Deterministic paged transport fixture: 160 records with more than 64 KiB of safe detail. */
 export function activityHistoryPage(after = 0, q = ''): ActivityProjection {

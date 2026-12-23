@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { renderApp } from './app-harness';
 import { listSession } from './screens/sessions-screen-harness';
+import { sessionAgent } from './test-wire';
 
 let restore = () => {};
 afterEach(() => {
@@ -37,7 +38,7 @@ const fleet = () => [
         id: 'one',
         title: 'Alpha one',
         root: '/Users/dev/alpha',
-        modified_at: '2024-05-01T11:00:00Z',
+        modified_at: Date.parse('2024-05-01T11:00:00Z'),
       }),
     ],
   },
@@ -100,7 +101,7 @@ describe('a desk keeps the list beside the conversation', () => {
     const child = listSession({
       id: 'child',
       title: 'Child task',
-      agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' },
+      agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }),
     });
     window.location.hash = '#/s/child';
     const view = renderApp({
@@ -252,7 +253,7 @@ describe('a desk keeps the list beside the conversation', () => {
               id: 'one',
               title: 'Alpha one',
               root: '/Users/dev/alpha',
-              modified_at: '2024-05-01T11:00:00Z',
+              modified_at: Date.parse('2024-05-01T11:00:00Z'),
               turn_count: 6,
               answer_count: 3,
               is_unread: true,

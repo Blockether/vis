@@ -16,6 +16,7 @@ import {
 import { digestCaption } from '../lib/digest-caption';
 import { dismissTopLayer } from '../lib/edge-back';
 import { VIEW_AGENT_NOTE_MAX } from '../lib/view';
+import { iterationAttachment } from '../test-wire';
 
 /** Visible text of a rendered chunk: tags out, entities back. */
 const text = (html: string) =>
@@ -337,7 +338,7 @@ describe('DocPreview', () => {
     vi.stubGlobal('fetch', fetch);
     const tile = (name: string, agent = true, mime = 'text/html; charset=utf-8') => (
       <DocPreview name={name} mime={mime} url="blob:chart" failed={false}
-        versions={agent ? [{ iteration_id: 'step', index: 0 }] : undefined}
+        versions={agent ? [iterationAttachment({ iteration_id: 'step' })] : undefined}
         onNeeded={() => undefined} />
     );
     const name = 'chart.visualize.html';
@@ -365,7 +366,7 @@ describe('DocPreview', () => {
     expect(document.body.textContent).not.toContain(name);
     expect(document.body.textContent).not.toContain('HTML');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Close Visualization' }));
-    expect(digestCaption('', [], [], [{ index: 0, filename: name, media_type: 'text/html' }]).title)
+    expect(digestCaption('', [], [], [iterationAttachment({ index: 0, filename: name, media_type: 'text/html' })]).title)
       .toBe('Visualization');
   });
 
@@ -535,20 +536,20 @@ describe('an opened document', () => {
 // the document it opens, never from a second row in the transcript.
 describe('a revised document', () => {
   const cuts = [
-    {
+    iterationAttachment({
       filename: 'PLAN.md',
       index: 1,
       iteration_id: 'i1',
       version: 2,
       size: 12_700,
-    },
-    {
+    }),
+    iterationAttachment({
       filename: 'PLAN.md',
       index: 0,
       iteration_id: 'i1',
       version: 1,
       size: 13_000,
-    },
+    }),
   ];
 
   it('says the version moved in the row the document already had', () => {

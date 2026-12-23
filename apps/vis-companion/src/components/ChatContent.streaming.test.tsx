@@ -2,7 +2,7 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { IterationAttachment, TranscriptStep } from '../lib/types';
+import type { IterationAttachment, Step } from '../lib/wire.generated';
 import { storyStep } from '../dev/story-steps';
 
 // Regression, user report ("scrolling a big live session hangs on iOS"): one
@@ -55,7 +55,7 @@ function attachment(position: number): IterationAttachment {
   } as unknown as IterationAttachment;
 }
 
-function iteration(position: number, thinking: string): TranscriptStep {
+function iteration(position: number, thinking: string): Step {
   return storyStep({
     position,
     id: `i${position}`,
@@ -70,7 +70,7 @@ function iteration(position: number, thinking: string): TranscriptStep {
 const settled = [iteration(0, 'first'), iteration(1, 'second')];
 
 /** What the transcript store hands the screen for one `step.text`. */
-function streamed(tick: number): TranscriptStep[] {
+function streamed(tick: number): Step[] {
   return [...settled, iteration(2, `thinking${'.'.repeat(tick)}`)];
 }
 

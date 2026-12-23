@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
 import type { GatewayClient } from '../../lib/gateway';
-import type { Session, SessionGroup } from '../../lib/types';
+import type { Session, SessionGroup } from '../../lib/wire.generated';
 import { MachineSpaces, ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
+import { sessionGroup } from '../../test-wire';
 
 const renders = vi.hoisted(() => new Map<string, number>());
 
@@ -34,10 +35,10 @@ function row(id: string): Session {
 
 function mount({ carried = false } = {}) {
   const server = { rows: Array.from({ length: 12 }, (_, index) => row(`filed-${index}`)) };
-  const group: SessionGroup = {
-    id: GROUP, owner_id: 'local', name: 'Busy work', color: 'blue',
+  const group: SessionGroup = sessionGroup({
+    id: GROUP, name: 'Busy work', color: 'blue',
     session_count: server.rows.length,
-  };
+  });
   const wall = () => ({
     groups: [structuredClone(group)], total: 1,
     session_total: server.rows.length, offset: 0, limit: null, has_more: false,

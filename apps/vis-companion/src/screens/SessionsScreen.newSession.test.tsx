@@ -4,8 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient, GatewayError } from '../lib/gateway';
-import type { GatewayOverview } from '../lib/types';
+import type { ProjectOverview } from '../lib/wire.generated';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { projectTally } from '../test-wire';
 
 let restore = () => {};
 afterEach(() => restore());
@@ -90,7 +91,7 @@ describe('where "New session" lives', () => {
       listSession({
         id: opened[0]!,
         title: 'Just made',
-        modified_at: new Date('2024-05-01T11:00:00Z').toISOString(),
+        modified_at: Date.parse('2024-05-01T11:00:00Z'),
       }),
       listSession({ id: 'a1', title: 'First' }),
     ]);
@@ -175,15 +176,7 @@ describe('where "New session" lives', () => {
   // Regression, user report, Vis session 2692dc5c-b2fd-4502-b7fa-5fe440a16c1d (paraphrased:
   // with two projects added, a new session took its prompt to the first project).
   it('starts the session in the project it was asked on, not the first one', async () => {
-    const added = (root: string, id: string) => ({
-      root,
-      project_id: id,
-      name: '',
-      session_count: 0,
-      live_count: 0,
-      awaiting_count: 0,
-      last_activity_ms: 0,
-    });
+    const added = (root: string, id: string) => projectTally({ root, project_id: id, name: '' });
     const view = renderSessionsScreen({
       machines: [
         {
@@ -283,7 +276,7 @@ describe('where "New session" lives', () => {
     const saved = await client.ensureProject(root);
     expect(client.cachedProjectsOverview()?.projects.map((p) => p.root)).toEqual(['/Users/dev/project']);
     const response = await fetch(new URL('/v1/projects/overview', conn.url));
-    const { projects }: GatewayOverview = await response.json();
+    const { projects }: ProjectOverview = await response.json();
     expect(projects).toContainEqual(expect.objectContaining({ root, project_id: saved.id }));
     first.restore();
 
@@ -438,10 +431,10 @@ it('names the unavailable folder and offers a way to change it', async () => {
   restore = renderSessionsScreen({
     machines: [{
       ...alpha()[0]!,
-      projects: [{
+      projects: [projectTally({
         root: '/Users/dev/project', project_id: 'p1', name: 'project',
         session_count: 1, live_count: 0, awaiting_count: 0, last_activity_ms: 0,
-      }],
+      })],
     }],
   }).restore;
   const create = vi.spyOn(GatewayClient.prototype, 'createSession').mockRejectedValueOnce(

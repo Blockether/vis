@@ -26,12 +26,12 @@ describe('opening a session keeps the recency order', () => {
     const newer = listSession({
       id: 'newer',
       title: 'Newer conversation',
-      modified_at: '2026-01-02T00:00:00Z',
+      modified_at: Date.parse('2026-01-02T00:00:00Z'),
     });
     const older = listSession({
       id: 'older',
       title: 'Older conversation',
-      modified_at: '2026-01-01T00:00:00Z',
+      modified_at: Date.parse('2026-01-01T00:00:00Z'),
     });
     const view = renderApp({ machines: [{ sessions: [newer, older] }] });
     restore = () => {

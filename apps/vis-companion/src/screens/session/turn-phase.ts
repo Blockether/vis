@@ -1,5 +1,5 @@
 import { rootRelativePath } from '../../lib/path';
-import type { TranscriptStep } from '../../lib/types';
+import type { HeldStep } from '../../lib/types';
 import type { RunningTurn } from './live-turn';
 
 function compactLabel(value: string, fallback: string): string {
@@ -24,7 +24,7 @@ function commandPhase(request: string, agentName: string): string | null {
 
 export function runningTurnPhase(
   turn: RunningTurn,
-  steps: readonly TranscriptStep[],
+  steps: readonly HeldStep[],
   connected: boolean,
   sessionRoots: readonly (string | null | undefined)[],
   watching: string | null,

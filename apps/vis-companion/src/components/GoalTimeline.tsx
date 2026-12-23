@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Check, CircleAlert, CircleX, Pause, Play, TimerOff } from 'lucide-react';
-import type { GoalTransition, SessionGoal } from '../lib/types';
+import type { GoalTransition, SessionGoal } from '../lib/wire.generated';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import { TraceRow, traceGrid } from './TraceRow';
 import { Button } from './ui/button';

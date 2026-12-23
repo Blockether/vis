@@ -9,10 +9,7 @@ import { ObjectUrl } from './object-url';
 import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
 import { privateLinkRoute, type PrivateLinkRoute, type ProxyAnswer } from './private-links';
-import {
-  activityProjectionFromWire,
-  type ActivityProjection,
-} from './activity';
+import { activityProjectionFromWire } from './activity';
 import taskSchema from '../../../../contract/schema/task.json';
 import type gatewaySchema from '../../../../contract/schema/gateway.json';
 import {
@@ -51,22 +48,49 @@ import { approxBytes, registerMemoryOwner, registerMemorySource, type MemoryCell
 import { flattenSettings, replaceSetting } from './setting-tree';
 import { randomUuid } from './uuid';
 import type {
+  ActivityProjection,
+  AgentsAgent,
+  AgentsTeamClock,
+  AttachmentLink,
+  FileOpeners,
+  FilePreview,
+  FsEntry,
+  FsListing,
+  GenerationModels,
+  Health,
+  Project,
+  ProjectOverview,
+  QueuePausedMarker,
+  RequestKind,
+  Session,
+  SessionAlert,
+  SessionArtifactRow,
+  SessionCreated,
+  SessionForkTurns,
+  SessionGoal,
+  SessionGroup,
+  SessionGroupPage,
+  SessionModel,
+  SessionModelPair,
+  SessionModelUpdatedPayload,
+  SessionTeam,
+  SessionVc,
+  Turn,
+  TurnComment,
+  TurnCouncil,
+  TurnQueuedPayload,
+  TurnSteps,
+} from './wire.generated';
+import type {
   ArchiveView,
-  CouncilRequest,
   DecisionAnswer,
   DecisionModel,
-  GenerationCatalog,
-  RequestKind,
-  AttachmentLink,
   AuthFlow,
   AuthPurpose,
   AuthVerdict,
   BandWindow,
-  ModelPref,
   QueuedAttachment,
   QueuedTurn,
-  QueuedTurnDeliver,
-  QueuePausedInfo,
   ProviderAccount,
   ProviderLimits,
   ProviderResetOutcome,
@@ -76,35 +100,18 @@ import type {
   RouterProvider,
   GatewayAttachment,
   GatewayCapabilities,
-  GatewayHealth,
-  GatewayOverview,
   GatewayConn,
   FileSuggestion,
   GatewayStatus,
-  SessionArtifactRow,
-  Session,
-  SessionCreated,
-  SessionGoal,
-  SessionGroup,
-  SessionTeam,
-  SessionGroupPage,
-  Project,
   SessionUsage,
-  SessionVc,
-  Subagent,
-  TeamClock,
   SettingsResponse,
   SettingsTarget,
   SlashCommand,
   SseEvent,
-  SubmittedTurn,
   Toggle,
-  TurnComment,
-  TranscriptAttachment,
-  TranscriptStep,
-  TurnSteps,
-  TranscriptTurn,
-  ForkPoint,
+  HeldAttachment,
+  HeldStep,
+  HeldTurn,
   PushDevice,
   PushDeviceInput,
   PushStatus,
@@ -122,13 +129,9 @@ import type {
   McpServerInput,
   McpServersResponse,
   McpTestResult,
-  BrowseEntry,
-  BrowseListing,
-  SessionAlert,
   ExtensionReload,
   SettingPreviewResult,
-  SessionFile,
-  FileOpener,
+  SettingValue,
 } from './types';
 import { PROTOCOL_HEADERS } from './compat';
 import { SessionTranscript } from './session-transcript';
@@ -275,7 +278,7 @@ interface UploadedAttachment {
   filename: string;
   media_type: string;
   size: number;
-  reference?: string;
+  reference?: string | null;
 }
 
 type AttachmentUploadResult = Pick<UploadedAttachment, 'upload_id' | 'size'>;
@@ -323,7 +326,7 @@ export interface SessionMatchHit {
   part?: string;
   side: 'request' | 'reply' | 'thinking';
   requestKind?: RequestKind;
-  council?: CouncilRequest;
+  council?: TurnCouncil;
   snippet: string;
   at: number | null;
 }
@@ -364,7 +367,7 @@ interface RawSessionMatch {
     snippet?: string | null;
     at?: number | null;
     request_kind?: RequestKind;
-    council?: CouncilRequest;
+    council?: TurnCouncil;
   }[];
 }
 
@@ -938,7 +941,7 @@ function withEngine(path: string, engine?: string | null): string {
 
 /** Router rows per gateway base URL, shared by every screen and client instance. */
 /** The openers of each gateway host, by gateway address. */
-const openersCache = new Map<string, FileOpener[]>();
+const openersCache = new Map<string, FileOpeners['openers'][number][]>();
 const routerCache = new Map<string, { at: number; rows: RouterProvider[]; live: boolean }>();
 
 /** The router reads in flight that ask every provider live. */
@@ -1112,9 +1115,9 @@ const deviceFlights = new Map<string, Promise<DevicesState>>();
 /** Background transcript reads already in flight, shared by every client instance. */
 const transcriptPrefetches = new Map<string, Promise<boolean>>();
 /** Shared reads finish into the cache even when one reader leaves. */
-const transcriptReads = new Map<string, Promise<TranscriptTurn[]>>();
-const healthReads = new Map<string, { work: Promise<GatewayHealth>; controller: AbortController; readers: number }>();
-const healthAnswers = new Map<string, { at: number; answer: GatewayHealth }>();
+const transcriptReads = new Map<string, Promise<HeldTurn[]>>();
+const healthReads = new Map<string, { work: Promise<Health>; controller: AbortController; readers: number }>();
+const healthAnswers = new Map<string, { at: number; answer: Health }>();
 const asrReads = new Map<string, Promise<VoiceModelState>>();
 const asrAnswers = new Map<string, { at: number; state?: VoiceModelState }>();
 const ASR_SHARE_MS = 2_000;
@@ -1127,10 +1130,6 @@ interface CreationControls {
 // A short handoff across clients, not a second persistent settings cache.
 const creationControls = new Map<string, CreationControls>();
 
-interface SessionModelAnswer {
-  model?: ModelPref | null;
-  default?: ModelPref | null;
-}
 export type AttachFloor = { epoch: string; cursor: number };
 
 interface SessionViewsAnswer {
@@ -1141,13 +1140,13 @@ interface SessionViewsAnswer {
 interface SessionOpenSnapshot {
   session: Session;
   attach: AttachFloor;
-  transcript: TranscriptTurn[];
+  transcript: HeldTurn[];
   liveViews: LiveView[];
   inputViews: HumanInputRequest[];
-  model: SessionModelAnswer;
+  model: SessionModel;
 }
 
-const sessionModelReads = new Map<string, Promise<SessionModelAnswer | null>>();
+const sessionModelReads = new Map<string, Promise<SessionModel | null>>();
 
 /** Join a read without letting one caller cancel another. */
 function sharedRead<T>(reads: Map<string, Promise<T>>, key: string, start: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -1192,11 +1191,11 @@ export const FIRST_PAINT_TURNS = 2;
 export const TRANSCRIPT_PAGE = 24;
 
 /** The row of a finished turn that stands in until the stored row is read. */
-export type SettledTurn = TranscriptTurn & { provisional?: true };
+export type SettledTurn = HeldTurn & { provisional?: true };
 
 /** One windowed transcript response. */
 export interface TranscriptPage {
-  turns: TranscriptTurn[];
+  turns: HeldTurn[];
   /** Turns in the session, not in this page. */
   total: number;
   /** 0-based start of this window in the oldest-first list. */
@@ -1223,7 +1222,7 @@ function transcriptStamp(row: Session | null | undefined): string {
 }
 
 /** Does the session row still name this cached running turn as its live turn? */
-function turnStillLive(row: Session | null, turn: TranscriptTurn): boolean {
+function turnStillLive(row: Session | null, turn: HeldTurn): boolean {
   return !!row?.live && !!turn.turn_id && row.current_turn_id === turn.turn_id;
 }
 
@@ -1309,9 +1308,9 @@ export const ALL_SPACES = '\u0000spaces';
 type SavedGroupWall = { key: string; etag?: string; page: SessionGroupPage };
 
 export function filterProjects(
-  overview: GatewayOverview,
-  keep: (project: GatewayOverview['projects'][number]) => boolean,
-): GatewayOverview {
+  overview: ProjectOverview,
+  keep: (project: ProjectOverview['projects'][number]) => boolean,
+): ProjectOverview {
   const projects = overview.projects.filter(keep);
   if (projects.length === overview.projects.length) return overview;
   return {
@@ -1337,7 +1336,7 @@ export function filterProjects(
  * totals with the same digest. Else a 304 could confirm rows that the ETag does not
  * describe, and the list would stay stale.
  */
-function listDigest(rows: Session[], overview: GatewayOverview | null): string {
+function listDigest(rows: Session[], overview: ProjectOverview | null): string {
   const text = JSON.stringify([rows, overview]);
   let first = 0x811c9dc5;
   let second = 0x9747b28c;
@@ -1571,7 +1570,7 @@ type SessionsWindow = {
   /** The gateway's own count of the WHOLE list this window is the head of. */
   total: number;
   /** Stable project and fleet totals, present on the head window only. */
-  overview: GatewayOverview | null;
+  overview: ProjectOverview | null;
   /** The live Spaces, on the head window only; `null` when not known. */
   sessionGroups: SessionGroup[] | null;
 };
@@ -1746,7 +1745,7 @@ export function taskFromWire(raw: unknown): BackgroundTask | null {
 }
 
 /** The agent rows of `session.detail` or `session.team_updated`, or null when they are not usable. */
-export function teamRowsFromWire(raw: unknown): Subagent[] | null {
+export function teamRowsFromWire(raw: unknown): AgentsAgent[] | null {
   if (!Array.isArray(raw)) return null;
   const text = (value: unknown) => typeof value === 'string' && value.length > 0;
   const isRow = (row: unknown) => {
@@ -1754,13 +1753,13 @@ export function teamRowsFromWire(raw: unknown): Subagent[] | null {
     const { session_id, team_id, status } = row as Record<string, unknown>;
     return text(session_id) && text(team_id) && text(status);
   };
-  return raw.every(isRow) ? (raw as Subagent[]) : null;
+  return raw.every(isRow) ? (raw as AgentsAgent[]) : null;
 }
 
 /** The team clocks of `session.detail` or `session.team_updated`; an item that is not a clock is left out. */
-export function teamClocksFromWire(raw: unknown): TeamClock[] {
+export function teamClocksFromWire(raw: unknown): AgentsTeamClock[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter((item): item is TeamClock => {
+  return raw.filter((item): item is AgentsTeamClock => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
     const { turn_id, worked_ms, busy_started_at } = item as Record<string, unknown>;
     return typeof turn_id === 'string' && turn_id.length > 0 && typeof worked_ms === 'number'
@@ -1772,7 +1771,7 @@ export function teamClocksFromWire(raw: unknown): TeamClock[] {
  * Apply changed agent rows to a team. A row with a known `session_id` replaces that row
  * in place; a row with a new `session_id` goes at the end. A repeated change gives the same rows.
  */
-export function mergeAgents(rows: readonly Subagent[], changed: readonly Subagent[]): Subagent[] {
+export function mergeAgents(rows: readonly AgentsAgent[], changed: readonly AgentsAgent[]): AgentsAgent[] {
   const next = [...rows];
   for (const row of changed) {
     const at = next.findIndex((one) => one.session_id === row.session_id);
@@ -1801,7 +1800,7 @@ export function teamChangesFromWire(raw: unknown): AgentChange[] | null {
  * of an unknown row changes nothing: the next ready frame has the whole row. A repeated change
  * gives the same rows.
  */
-export function applyAgentChanges(rows: readonly Subagent[], changes: readonly AgentChange[]): Subagent[] {
+export function applyAgentChanges(rows: readonly AgentsAgent[], changes: readonly AgentChange[]): AgentsAgent[] {
   const next = [...rows];
   for (const change of changes) {
     const at = next.findIndex((one) => one.session_id === change.session_id);
@@ -1811,7 +1810,7 @@ export function applyAgentChanges(rows: readonly Subagent[], changes: readonly A
       if (value === null) delete row[key];
       else row[key] = value;
     }
-    next[at] = row as unknown as Subagent;
+    next[at] = row as unknown as AgentsAgent;
   }
   return next;
 }
@@ -1867,9 +1866,12 @@ function withHeldListFacts(previous: Session | null, next: Session): Session {
   if (!previous) return next;
   const held = LIST_ONLY_SESSION_KEYS.filter((key) => !(key in next) && key in previous);
   if (held.length === 0) return next;
-  const merged: Record<string, unknown> = { ...next };
-  for (const key of held) merged[key] = (previous as Record<string, unknown>)[key];
-  return merged as Session;
+  return {
+    ...next,
+    root: next.root ?? previous.root,
+    is_unread: next.is_unread ?? previous.is_unread,
+    unread_answers: next.unread_answers ?? previous.unread_answers,
+  };
 }
 
 function reconcileSession(
@@ -2141,7 +2143,7 @@ export function isCommandRequest(request: string): boolean {
 }
 
 /** The gateway-owned hold paired with a queued backlog, or no hold at all. */
-function queuePausedFromWire(value: unknown): QueuePausedInfo | null {
+function queuePausedFromWire(value: unknown): QueuePausedMarker | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   return {
@@ -2227,7 +2229,7 @@ export class GatewayClient {
   private static readonly deletedSessions = new Set<string>();
   private static readonly deletedProjects = new Set<string>();
   /** Last canonical queue hold read with this session's backlog. */
-  private readonly queuePaused = new Map<string, QueuePausedInfo | null>();
+  private readonly queuePaused = new Map<string, QueuePausedMarker | null>();
   // (session, iteration, index) → the produced artifact's downloaded Blob and its
   // object URL. Text readers consume the Blob directly; media elements consume the
   // URL. One source owns both so neither path downloads or re-reads the other.
@@ -2258,7 +2260,7 @@ export class GatewayClient {
     { etag: string; page: SessionGroupPage }
   >();
   /** Backing store refreshed by the head of every list read. */
-  private overview: GatewayOverview | null;
+  private overview: ProjectOverview | null;
   /** The live groups of every project from the last head read, or `null`. */
   private headGroups: SessionGroup[] | null = null;
   /** The walls cut from `headGroups`, by root, so one head answers one page object. */
@@ -2464,7 +2466,7 @@ export class GatewayClient {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
   }
 
-  generationModels(signal?: AbortSignal): Promise<GenerationCatalog> {
+  generationModels(signal?: AbortSignal): Promise<GenerationModels> {
     return this.request('GET', '/v1/generate/models', undefined, signal);
   }
 
@@ -2594,7 +2596,7 @@ export class GatewayClient {
    * is how the app learns WHY it was refused — and how it detects the reverse
    * case, a gateway too old to know it is too old.
    */
-  health(signal?: AbortSignal, maxAgeMs = 0): Promise<GatewayHealth> {
+  health(signal?: AbortSignal, maxAgeMs = 0): Promise<Health> {
     const key = `${this.base}\u0000${this.token ?? ''}`;
     const held = healthAnswers.get(key);
     if (held && Date.now() - held.at < maxAgeMs && !signal?.aborted) return Promise.resolve(held.answer);
@@ -2602,7 +2604,7 @@ export class GatewayClient {
     let read = healthReads.get(key);
     if (!read) {
       const controller = new AbortController();
-      const work = this.request<GatewayHealth>('GET', '/healthz', undefined, controller.signal).then((answer) => {
+      const work = this.request<Health>('GET', '/healthz', undefined, controller.signal).then((answer) => {
         if (answer && !controller.signal.aborted) healthAnswers.set(key, { answer, at: Date.now() });
         return answer;
       }).finally(() => {
@@ -2698,7 +2700,7 @@ export class GatewayClient {
 
   // A read started before DELETE can arrive afterwards. A new project in the
   // same folder gets its own id and must remain visible.
-  private withoutDeletedProjects(overview: GatewayOverview | null): GatewayOverview | null {
+  private withoutDeletedProjects(overview: ProjectOverview | null): ProjectOverview | null {
     if (!overview || GatewayClient.deletedProjects.size === 0) return overview;
     return filterProjects(overview, (entry) =>
       !entry.project_id || !GatewayClient.deletedProjects.has(this.snapshotKey('project', entry.project_id)),
@@ -2706,12 +2708,12 @@ export class GatewayClient {
   }
 
   /** Last project totals seen for THIS gateway — paint them before revalidation. */
-  cachedProjectsOverview(): GatewayOverview | null {
-    return readSnapshot<GatewayOverview>(this.snapshotKey('projects-overview'));
+  cachedProjectsOverview(): ProjectOverview | null {
+    return readSnapshot<ProjectOverview>(this.snapshotKey('projects-overview'));
   }
 
   /** Project totals carried by the most recent session-list head. */
-  projectsOverview(): GatewayOverview | null {
+  projectsOverview(): ProjectOverview | null {
     return this.withoutDeletedProjects(this.overview);
   }
 
@@ -3530,7 +3532,7 @@ export class GatewayClient {
   async setSetting(
     id: string,
     action: 'toggle' | 'cycle' | 'value' | 'inherit',
-    value?: import('./types').SettingValue,
+    value?: SettingValue,
     target?: SettingsTarget,
   ): Promise<Toggle> {
     const updated = await this.request<Toggle>('POST', '/v1/settings', {
@@ -4048,8 +4050,8 @@ export class GatewayClient {
    * fills this before a session is ever opened; the cached list is the fallback
    * for a seed evicted from the snapshot store.
    */
-  cachedSessionModel(sid: string): ModelPref | null {
-    const seeded = readSnapshot<ModelPref>(this.snapshotKey('model', sid));
+  cachedSessionModel(sid: string): SessionModelPair {
+    const seeded = readSnapshot<NonNullable<SessionModelPair>>(this.snapshotKey('model', sid));
     if (seeded) return seeded;
     return this.cachedSessions()?.find((row) => row.id === sid)?.model_pref ?? null;
   }
@@ -4064,7 +4066,7 @@ export class GatewayClient {
       if (!row?.id) continue;
       const key = this.snapshotKey('model', row.id);
       const pref = row.model_pref ?? null;
-      if (pref || readSnapshot<ModelPref>(key)) writeSnapshot(key, pref);
+      if (pref || readSnapshot<NonNullable<SessionModelPair>>(key)) writeSnapshot(key, pref);
     }
   }
 
@@ -4076,9 +4078,9 @@ export class GatewayClient {
     return creationControls.get(this.sessionModelReadKey(sid)) ?? null;
   }
 
-  private readSessionModel(sid: string, signal?: AbortSignal): Promise<SessionModelAnswer | null> {
+  private readSessionModel(sid: string, signal?: AbortSignal): Promise<SessionModel | null> {
     const key = this.sessionModelReadKey(sid);
-    return sharedRead(sessionModelReads, key, () => this.request<{ model_settings: SessionModelAnswer }>(
+    return sharedRead(sessionModelReads, key, () => this.request<{ model_settings: SessionModel }>(
       'GET', `/v1/sessions/${encodeURIComponent(sid)}?include=model`,
     ).then(({ model_settings }) => {
       this.noteSessionDefaultModel(sid, model_settings.default ?? null);
@@ -4086,14 +4088,14 @@ export class GatewayClient {
     }), signal);
   }
 
-  noteSessionDefaultModel(sid: string, pref: ModelPref | null): ModelPref | null {
+  noteSessionDefaultModel(sid: string, pref: SessionModelPair): SessionModelPair {
     const key = this.snapshotKey('model-default', sid);
     const fallback = pref?.model ? pref : null;
-    if (fallback || readSnapshot<ModelPref>(key)) writeSnapshot(key, fallback);
+    if (fallback || readSnapshot<NonNullable<SessionModelPair>>(key)) writeSnapshot(key, fallback);
     return fallback ?? this.cachedDefaultModel();
   }
 
-  async sessionModel(sid: string, signal?: AbortSignal): Promise<ModelPref | null> {
+  async sessionModel(sid: string, signal?: AbortSignal): Promise<SessionModelPair> {
     return (await this.readSessionModel(sid, signal))?.model ?? null;
   }
 
@@ -4110,18 +4112,18 @@ export class GatewayClient {
    * cleared pref as empty strings), so store `null` — the chip then falls back
    * to the gateway default instead of rendering an empty pin.
    */
-  noteSessionModel(sid: string, pref: ModelPref | null): ModelPref | null {
-    const provider = pref?.provider?.trim() || undefined;
-    const model = pref?.model?.trim() || undefined;
-    const account = pref?.account?.trim() || undefined;
-    const next = provider || model ? { provider, model, ...(account ? { account } : {}) } : null;
+  noteSessionModel(sid: string, pref: SessionModelUpdatedPayload | null): SessionModelPair {
+    const provider = pref?.provider?.trim();
+    const model = pref?.model?.trim();
+    const account = pref?.account?.trim();
+    const next = provider && model ? { provider, model, ...(account ? { account } : {}) } : null;
     writeSnapshot(this.snapshotKey('model', sid), next);
     return next;
   }
 
   // A new session may have a project route. Never flash the gateway route while it loads.
-  cachedDefaultModel(sid?: string): ModelPref | null {
-    return readSnapshot<ModelPref>(this.snapshotKey('model-default', sid));
+  cachedDefaultModel(sid?: string): SessionModelPair {
+    return readSnapshot<NonNullable<SessionModelPair>>(this.snapshotKey('model-default', sid));
   }
 
   /**
@@ -4138,7 +4140,7 @@ export class GatewayClient {
    * provider on a cold daemon — seconds. Hence the snapshot: the chip names the
    * model at once and this answer only ever corrects it.
    */
-  async defaultModel(signal?: AbortSignal, sid?: string): Promise<ModelPref | null> {
+  async defaultModel(signal?: AbortSignal, sid?: string): Promise<SessionModelPair> {
     if (sid) {
       const own = await this.readSessionModel(sid, signal).then(
         (response) => response?.default,
@@ -4162,8 +4164,8 @@ export class GatewayClient {
     provider: string,
     model: string,
     account?: string,
-  ): Promise<ModelPref | null> {
-    const response = await this.request<{ model?: ModelPref }>(
+  ): Promise<SessionModelPair> {
+    const response = await this.request<{ model?: NonNullable<SessionModelPair> }>(
       'PATCH',
       `/v1/sessions/${encodeURIComponent(sid)}/model`,
       account ? { provider, model, account } : { provider, model },
@@ -4536,10 +4538,10 @@ export class GatewayClient {
   // GET /v1/sessions/:sid/fs/openers — the file manager, editors and terminals
   // installed on the gateway host. They do not change while the app runs, so one
   // answer serves each gateway.
-  async fileOpeners(sid: string, signal?: AbortSignal): Promise<FileOpener[]> {
+  async fileOpeners(sid: string, signal?: AbortSignal): Promise<FileOpeners['openers'][number][]> {
     const held = openersCache.get(this.base);
     if (held) return held;
-    const answer = await this.request<{ openers: FileOpener[] }>(
+    const answer = await this.request<{ openers: FileOpeners['openers'][number][] }>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/fs/openers`,
       undefined,
@@ -4559,9 +4561,9 @@ export class GatewayClient {
     path: string,
     line?: number,
     signal?: AbortSignal,
-  ): Promise<SessionFile> {
+  ): Promise<FilePreview> {
     const at = line === undefined ? '' : `&line=${encodeURIComponent(String(line))}`;
-    return await this.request<SessionFile>(
+    return await this.request<FilePreview>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/fs/file?path=${encodeURIComponent(path)}${at}`,
       undefined,
@@ -4611,10 +4613,10 @@ export class GatewayClient {
   }
 
   /** Last transcript seen for ONE session. Reading it renews its LRU position. */
-  cachedTranscript(sid: string): TranscriptTurn[] | null {
+  cachedTranscript(sid: string): HeldTurn[] | null {
     return this.isSessionDeleted(sid)
       ? null
-      : readSnapshot<TranscriptTurn[]>(this.snapshotKey('transcript', sid));
+      : readSnapshot<HeldTurn[]>(this.snapshotKey('transcript', sid));
   }
 
   /**
@@ -4733,7 +4735,7 @@ export class GatewayClient {
   }
 
   /** Last queue hold paired with `cachedQueuedTurns`, including an explicit clear. */
-  cachedQueuePaused(sid: string): QueuePausedInfo | null {
+  cachedQueuePaused(sid: string): QueuePausedMarker | null {
     return this.queuePaused.get(sid) ?? null;
   }
 
@@ -4767,10 +4769,10 @@ export class GatewayClient {
    * business in `localStorage`, and a turn this far back is settled anyway —
    * from then on the persisted row owns its images.
    */
-  private readonly sentAttachments = new Map<string, TranscriptAttachment[]>();
+  private readonly sentAttachments = new Map<string, HeldAttachment[]>();
   private static readonly SENT_ATTACHMENT_CACHE = 8;
 
-  rememberSentAttachments(sid: string, tid: string | undefined, sent: TranscriptAttachment[]): void {
+  rememberSentAttachments(sid: string, tid: string | undefined, sent: HeldAttachment[]): void {
     if (!tid || !sent.length) return;
     const key = `${sid}\u0000${tid}`;
     // Re-insert so the newest turn is always last in iteration order.
@@ -4783,7 +4785,7 @@ export class GatewayClient {
     }
   }
 
-  cachedSentAttachments(sid: string, tid: string | undefined): TranscriptAttachment[] | undefined {
+  cachedSentAttachments(sid: string, tid: string | undefined): HeldAttachment[] | undefined {
     if (!tid) return undefined;
     return this.sentAttachments.get(`${sid}\u0000${tid}`);
   }
@@ -4802,7 +4804,7 @@ export class GatewayClient {
     metadataOnly = false,
     afterPending = false,
     includeUnstoredMedia = false,
-  ): Promise<TranscriptAttachment[]> {
+  ): Promise<HeldAttachment[]> {
     if (!tid) return [];
     const cached = this.cachedSentAttachments(sid, tid);
     if (!metadataOnly && cached?.length && cached.every((row) => !!row.base64)) return cached;
@@ -4817,12 +4819,12 @@ export class GatewayClient {
     const pending = (async () => {
       const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments`;
       const read = async (url: string) =>
-        (await this.request<{ attachments?: TranscriptAttachment[] }>('GET', url, undefined, signal)).attachments ?? [];
+        (await this.request<{ attachments?: HeldAttachment[] }>('GET', url, undefined, signal)).attachments ?? [];
       const received = await read(metadataOnly ? `${path}?transcription_only=true` : path);
       const latest = this.cachedSentAttachments(sid, tid) ?? [];
-      const sameSlot = (row: TranscriptAttachment, at: TranscriptAttachment | undefined) =>
+      const sameSlot = (row: HeldAttachment, at: HeldAttachment | undefined) =>
         at && (!row.id || !at.id) && at.filename === row.filename && at.media_type === row.media_type;
-      let rows: TranscriptAttachment[];
+      let rows: HeldAttachment[];
       if (!metadataOnly) {
         rows = received.filter((row) => !!row?.base64);
       } else {
@@ -4839,7 +4841,7 @@ export class GatewayClient {
           : latest;
         // A row without an id has no byte route. Read unstored clips and
         // recordings once to restore a cut start, not on each metadata poll.
-        const needsBytes = (row: TranscriptAttachment) =>
+        const needsBytes = (row: HeldAttachment) =>
           !row.id && !row.base64 && (includeUnstoredMedia || !/^(audio|video)\//.test(row.media_type ?? ''));
         if (rows.some(needsBytes)) {
           const inline = await read(path);
@@ -4860,7 +4862,7 @@ export class GatewayClient {
     return pending;
   }
 
-  private readonly attachmentFetches = new Map<string, Promise<TranscriptAttachment[]>>();
+  private readonly attachmentFetches = new Map<string, Promise<HeldAttachment[]>>();
 
   /** One stored attachment as base64, for callers that need an inline payload. */
   async fetchAttachmentBytes(
@@ -4921,7 +4923,7 @@ export class GatewayClient {
     }
     // An older gateway returns the bytes as base64 in JSON.
     const res = (
-      await this.requestFull<{ attachments?: TranscriptAttachment[] }>(
+      await this.requestFull<{ attachments?: HeldAttachment[] }>(
         'GET',
         `${turn}?id=${encodeURIComponent(id)}`,
         undefined,
@@ -5107,7 +5109,7 @@ export class GatewayClient {
       const res = await this.requestFull<{
         sessions?: Session[];
         total?: number;
-        overview?: GatewayOverview;
+        overview?: ProjectOverview;
         session_groups?: SessionGroup[];
       }>(
         'GET',
@@ -5498,7 +5500,7 @@ export class GatewayClient {
     idempotencyKey?: string;
   }): Promise<SessionCreated> {
     const session = await this.request<SessionCreated & {
-      model_settings: SessionModelAnswer;
+      model_settings: SessionModel;
       response_controls?: CreationControls;
     }>('POST', '/v1/sessions?include=model', {
       title: opts.title,
@@ -5539,14 +5541,14 @@ export class GatewayClient {
    * `path` is optional (the machine's own home answers) and understands a leading
    * `~`, so the app never has to know where a machine keeps its home.
    */
-  browse(path?: string, signal?: AbortSignal): Promise<BrowseListing> {
+  browse(path?: string, signal?: AbortSignal): Promise<FsListing> {
     const query = path ? `?path=${encodeURIComponent(path)}` : '';
-    return this.request<BrowseListing>('GET', `/v1/fs${query}`, undefined, signal);
+    return this.request<FsListing>('GET', `/v1/fs${query}`, undefined, signal);
   }
 
   /** Create ONE folder inside `path`, and answer with the folder itself. */
-  createDirectory(path: string, name: string): Promise<BrowseEntry> {
-    return this.request<BrowseEntry>('POST', '/v1/fs/actions/mkdir', {
+  createDirectory(path: string, name: string): Promise<FsEntry> {
+    return this.request<FsEntry>('POST', '/v1/fs/actions/mkdir', {
       path,
       name,
     });
@@ -5571,8 +5573,8 @@ export class GatewayClient {
    * carry no answers, so a long session's turns can be listed without paging the
    * whole transcript.
    */
-  async forkPoints(sid: string, signal?: AbortSignal): Promise<ForkPoint[]> {
-    const res = await this.request<{ turns?: ForkPoint[] }>(
+  async forkPoints(sid: string, signal?: AbortSignal): Promise<SessionForkTurns['turns'][number][]> {
+    const res = await this.request<{ turns?: SessionForkTurns['turns'][number][] }>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/forks`,
       undefined,
@@ -5582,15 +5584,15 @@ export class GatewayClient {
   }
 
   /** The last team that this device knew for `sid`, or null when it knows none. */
-  cachedAgents(sid: string): Subagent[] | null {
-    return this.isSessionDeleted(sid) ? null : readSnapshot<Subagent[]>(this.snapshotKey('agents', sid));
+  cachedAgents(sid: string): AgentsAgent[] | null {
+    return this.isSessionDeleted(sid) ? null : readSnapshot<AgentsAgent[]>(this.snapshotKey('agents', sid));
   }
 
   /**
    * Keep the team of `sid` for the next app start. Only the session hub writes it, from the
    * ready frame and the pushes of its stream. An empty team keeps no row.
    */
-  rememberAgents(sid: string, rows: readonly Subagent[]): void {
+  rememberAgents(sid: string, rows: readonly AgentsAgent[]): void {
     if (this.isSessionDeleted(sid)) return;
     const key = this.snapshotKey('agents', sid);
     if (rows.length) writeSnapshot(key, rows);
@@ -5598,12 +5600,12 @@ export class GatewayClient {
   }
 
   /** The last team clocks that this device knew for `sid`, or null when it knows none. */
-  cachedTeamClocks(sid: string): TeamClock[] | null {
-    return this.isSessionDeleted(sid) ? null : readSnapshot<TeamClock[]>(this.snapshotKey('team-clocks', sid));
+  cachedTeamClocks(sid: string): AgentsTeamClock[] | null {
+    return this.isSessionDeleted(sid) ? null : readSnapshot<AgentsTeamClock[]>(this.snapshotKey('team-clocks', sid));
   }
 
   /** Keep the team clocks of `sid` beside its team, so a visit shows the time at once. */
-  rememberTeamClocks(sid: string, clocks: readonly TeamClock[]): void {
+  rememberTeamClocks(sid: string, clocks: readonly AgentsTeamClock[]): void {
     if (this.isSessionDeleted(sid)) return;
     const key = this.snapshotKey('team-clocks', sid);
     if (clocks.length) writeSnapshot(key, clocks);
@@ -5611,9 +5613,7 @@ export class GatewayClient {
   }
 
   async session(sid: string, signal?: AbortSignal, includeQueued = false): Promise<Session> {
-    const response = await this.request<
-      Session & { queued_turns?: unknown; queue_paused?: unknown }
-    >(
+    const response = await this.request<Session>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}${includeQueued ? '?include=queued' : ''}`,
       undefined,
@@ -5624,8 +5624,8 @@ export class GatewayClient {
       throw new Error('Gateway response omitted queued_turns');
     }
     const merged = this.storeSessionDetail(sid, row);
-    if (includeQueued) {
-      this.storeQueuedTurns(sid, queuedTurns as SubmittedTurn[]);
+    if (queuedTurns) {
+      this.storeQueuedTurns(sid, queuedTurns);
       this.queuePaused.set(sid, queuePausedFromWire(queuePaused));
     }
     return merged;
@@ -5672,9 +5672,9 @@ export class GatewayClient {
     const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=8&attachments=descriptors&summary=true`;
     const since = this.sessionTranscript(sid).state.seq;
     const answer = await this.request<Session & SessionViewsAnswer & {
-      attach: AttachFloor; queued_turns: SubmittedTurn[]; queue_paused: unknown;
-      transcript: { turns: TranscriptTurn[]; total: number; offset: number; has_more: boolean };
-      model_settings: SessionModelAnswer;
+      attach: AttachFloor; queued_turns: Turn[]; queue_paused: unknown;
+      transcript: { turns: HeldTurn[]; total: number; offset: number; has_more: boolean };
+      model_settings: SessionModel;
     }>('GET', path, undefined, signal, true);
     signal.throwIfAborted();
     const { attach, queued_turns, queue_paused, transcript, live_views, input_views, model_settings, ...row } = answer;
@@ -5686,7 +5686,7 @@ export class GatewayClient {
     if (typeof epoch === 'string' && attach.epoch !== epoch) throw new Error('Gateway event epoch changed during attach');
     const currentArchive = this.cachedSession(sid)?.archived_at;
     // Keep an archive change already confirmed while the read was in flight.
-    const session = this.storeSessionDetail(sid, currentArchive === archivedAt ? row : { ...row, archived_at: currentArchive });
+    const session = this.storeSessionDetail(sid, currentArchive === archivedAt ? row : { ...row, archived_at: currentArchive ?? null });
     const history = await this.storeTranscriptPage(sid, {
       turns: transcript.turns, offset: transcript.offset, total: transcript.total, hasMore: transcript.has_more,
     }, since, true, signal);
@@ -6149,10 +6149,10 @@ export class GatewayClient {
    * itself, which is what makes the memoised usage fold and `memo`'d rows hit.
    */
   private mergeTurns(
-    previous: TranscriptTurn[] | null,
-    incoming: TranscriptTurn[],
+    previous: HeldTurn[] | null,
+    incoming: HeldTurn[],
     where: 'tail' | 'head',
-  ): TranscriptTurn[] {
+  ): HeldTurn[] {
     if (!previous?.length) return incoming;
     if (!incoming.length) return previous;
     // Refreshing the same page needs neither a full history index nor a copy.
@@ -6160,7 +6160,7 @@ export class GatewayClient {
     const aligned = start >= 0 && incoming.every((turn, i) => previous[start + i]?.turn_id === turn.turn_id);
     const index = aligned ? null : new Map(previous.map((turn, at) => [turn.turn_id, at]));
     let merged = previous;
-    const fresh: TranscriptTurn[] = [];
+    const fresh: HeldTurn[] = [];
     for (let i = 0; i < incoming.length; i++) {
       const turn = incoming[i];
       const at = index ? index.get(turn.turn_id) : start + i;
@@ -6201,7 +6201,7 @@ export class GatewayClient {
     search.set('attachments', 'descriptors');
     const suffix = search.toString();
     const response = await this.request<{
-      turns?: TranscriptTurn[];
+      turns?: HeldTurn[];
       total?: number;
       offset?: number;
       has_more?: boolean;
@@ -6346,7 +6346,7 @@ export class GatewayClient {
     signal?: AbortSignal,
     limit: number = FIRST_PAINT_TURNS,
     urgent = false,
-  ): Promise<TranscriptTurn[]> {
+  ): Promise<HeldTurn[]> {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const key = `${this.snapshotKey('transcript', sid)}:${limit}`;
     const pending = transcriptReads.get(key);
@@ -6362,14 +6362,14 @@ export class GatewayClient {
     sid: string,
     limit: number,
     urgent: boolean,
-  ): Promise<TranscriptTurn[]> {
+  ): Promise<HeldTurn[]> {
     const since = this.sessionTranscript(sid).state.seq;
     const page = await this.fetchTranscriptPage(sid, { limit }, undefined, urgent);
     return this.storeTranscriptPage(sid, page, since, urgent);
   }
 
   /** Put the steps of read turns in the store and take from it the steps of each turn. */
-  private holdSteps(sid: string, turns: TranscriptTurn[], since: number): TranscriptTurn[] {
+  private holdSteps(sid: string, turns: HeldTurn[], since: number): HeldTurn[] {
     const store = this.sessionTranscript(sid);
     store.page(turns, since);
     return store.wholeRows(turns);
@@ -6381,7 +6381,7 @@ export class GatewayClient {
     since: number,
     urgent: boolean,
     signal?: AbortSignal,
-  ): Promise<TranscriptTurn[]> {
+  ): Promise<HeldTurn[]> {
     const key = this.snapshotKey('transcript', sid);
     const compose = () => {
       const cached = this.cachedTranscript(sid);
@@ -6470,7 +6470,7 @@ export class GatewayClient {
    * when the reader reaches for its row — so the click costs no second request.
    * Without one, it reads the page ahead of queued polls.
    */
-  async openingTranscript(sid: string, signal?: AbortSignal): Promise<TranscriptTurn[]> {
+  async openingTranscript(sid: string, signal?: AbortSignal): Promise<HeldTurn[]> {
     const warming = transcriptPrefetches.get(this.snapshotKey('transcript', sid));
     if (warming && (await warming)) {
       const rows = this.cachedTranscript(sid);
@@ -6489,7 +6489,7 @@ export class GatewayClient {
     signal?: AbortSignal,
     limit: number = TRANSCRIPT_PAGE,
     urgent = false,
-  ): Promise<TranscriptTurn[] | null> {
+  ): Promise<HeldTurn[] | null> {
     const key = this.snapshotKey('transcript', sid);
     const window = this.transcriptWindow(sid);
     if (window.offset <= 0) return null;
@@ -6549,7 +6549,7 @@ export class GatewayClient {
     row: Session | null,
     signal?: AbortSignal,
     urgent = false,
-  ): Promise<TranscriptTurn[] | null> {
+  ): Promise<HeldTurn[] | null> {
     const key = this.snapshotKey('transcript', sid);
     const warming = transcriptPrefetches.get(key);
     if (warming) {
@@ -6878,7 +6878,7 @@ export class GatewayClient {
       /** Percent of all attachment bytes sent. Given, the uploads report their progress. */
       onUploadProgress?: (percent: number) => void;
     } = {},
-  ): Promise<SubmittedTurn> {
+  ): Promise<Turn> {
     const clientId = options.idempotencyKey ?? `companion:${randomUuid()}`;
     const key = draftMessageKey(this.base, sid);
     // Send clears the draft at once, but the gateway may not count the turn until
@@ -7153,9 +7153,9 @@ export class GatewayClient {
     options: Parameters<GatewayClient['submitTurn']>[2] & object,
     clientId: string,
     attachments: UploadedAttachment[],
-  ): Promise<SubmittedTurn> {
+  ): Promise<Turn> {
     const path = `/v1/sessions/${encodeURIComponent(sid)}/turns`;
-    const submitted = await this.request<SubmittedTurn>('POST', path, {
+    const submitted = await this.request<Turn>('POST', path, {
       request,
       display_request: options.displayRequest,
       model: options.model,
@@ -7265,7 +7265,7 @@ export class GatewayClient {
    * its next step, `turn_end` keeps it for the turn end. The gateway mirrors the
    * change to every channel with `turn.queued.updated`.
    */
-  markQueuedTurn(sid: string, tid: string, deliver: QueuedTurnDeliver): Promise<unknown> {
+  markQueuedTurn(sid: string, tid: string, deliver: TurnQueuedPayload['deliver']): Promise<unknown> {
     return this.request(
       'PATCH',
       `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}`,
@@ -7312,9 +7312,9 @@ export class GatewayClient {
   async queuedTurns(
     sid: string,
     signal?: AbortSignal,
-  ): Promise<{ turns: QueuedTurn[]; paused: QueuePausedInfo | null }> {
+  ): Promise<{ turns: QueuedTurn[]; paused: QueuePausedMarker | null }> {
     const response = await this.request<{
-      turns: SubmittedTurn[];
+      turns: Turn[];
       queue_paused?: Record<string, unknown> | null;
     }>('GET', `/v1/sessions/${encodeURIComponent(sid)}/turns?status=queued`, undefined, signal);
     const paused = queuePausedFromWire(response.queue_paused);
@@ -7487,16 +7487,16 @@ export class GatewayClient {
     sid: string,
     tid: string,
     signal?: AbortSignal,
-  ): Promise<Pick<TranscriptTurn, 'status' | 'content' | 'request' | 'request_kind' | 'council'> | null> {
+  ): Promise<Pick<HeldTurn, 'status' | 'content' | 'request' | 'request_kind' | 'council'> | null> {
     try {
-      const row = await this.request<Record<string, unknown>>(
+      const row = await this.request<Partial<Turn>>(
         'GET',
         `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}`,
         undefined,
         signal,
       );
-      const status = String(row.status ?? '');
-      if (status === '' || (typeof row.turn_id === 'string' && row.turn_id !== tid)) return null;
+      const status = row.status;
+      if (!status || (typeof row.turn_id === 'string' && row.turn_id !== tid)) return null;
       if (isTerminalTurnStatus(status) && !this.isSessionDeleted(sid)) {
         // This read can finish after its screen unmounts. Keep the verdict here,
         // and retire only the bubble that belongs to the same turn.
@@ -7513,10 +7513,8 @@ export class GatewayClient {
         request: typeof row.display_request === 'string' ? row.display_request
           : typeof row.request === 'string' ? row.request : undefined,
         ...(row.request_kind === 'user' || row.request_kind === 'council' ? { request_kind: row.request_kind } : {}),
-        ...(row.council && typeof row.council === 'object' ? { council: row.council as TranscriptTurn['council'] } : {}),
-        content: Array.isArray(row.content)
-          ? (row.content as TranscriptTurn['content'])
-          : undefined,
+        ...(row.council && typeof row.council === 'object' ? { council: row.council } : {}),
+        content: Array.isArray(row.content) ? row.content : undefined,
       };
     } catch (error) {
       if (error instanceof GatewayError && error.status === 404) return null;
@@ -7528,7 +7526,7 @@ export class GatewayClient {
    * Put the row of a finished turn in the cached window and keep its verdict. It replaces
    * the row of its turn, or follows the last row when the positions meet.
    */
-  settleTurn(sid: string, row: SettledTurn): TranscriptTurn[] | null {
+  settleTurn(sid: string, row: SettledTurn): HeldTurn[] | null {
     if (this.isSessionDeleted(sid)) return null;
     const verdict = terminalTurnKey(this.base, sid, row.turn_id);
     snapshots.delete(verdict);
@@ -7597,13 +7595,13 @@ export class GatewayClient {
   }
 
   /** Every step of a turn. Only the missing and stale ones are read. */
-  turnSteps(sid: string, tid: string, signal?: AbortSignal, urgent = false): Promise<TranscriptStep[]> {
+  turnSteps(sid: string, tid: string, signal?: AbortSignal, urgent = false): Promise<HeldStep[]> {
     const row = this.cachedTranscript(sid)?.find((turn) => turn.turn_id === tid);
     return this.sessionTranscript(sid).complete(row ?? { turn_id: tid, revisions: [] }, signal, urgent);
   }
 
   /** Every step of `turn`, or null when the store does not hold them all. */
-  heldTurnSteps(sid: string, turn: TranscriptTurn): TranscriptStep[] | null {
+  heldTurnSteps(sid: string, turn: HeldTurn): HeldStep[] | null {
     return this.sessionTranscript(sid).heldSteps(turn);
   }
 

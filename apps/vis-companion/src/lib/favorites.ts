@@ -18,7 +18,7 @@
 // deterministic however many favorites I add" dies. Ranks are only ever compared,
 // never displayed, so gaps left by unstarring are fine.
 
-import type { Session } from './types';
+import type { Session } from './wire.generated';
 
 /**
  * Where this session sits in the starred band, or null when it carries no star.

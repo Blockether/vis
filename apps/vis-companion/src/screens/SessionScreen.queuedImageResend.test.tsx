@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { GatewayClient, type TurnCancelOutcome } from "../lib/gateway";
 import { attached } from "../lib/attach-test-fixture";
-import type { Session } from "../lib/types";
+import type { Session } from '../lib/wire.generated';
 import { clearDraftMessage, draftMessageKey } from "../lib/draft-messages";
 import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub, turnRow } from "./session-screen-harness";
 

@@ -6,7 +6,7 @@ import { storySteps } from '../dev/story-steps';
 const steps = storySteps([
   {
     position: 1,
-    user_input: [{ request: 'Check that the gateway marks the session archived after a sync.' }],
+    user_input: [{ queued_turn_id: 'q1', request: 'Check that the gateway marks the session archived after a sync.' }],
   },
 ]);
 

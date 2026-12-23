@@ -3,7 +3,7 @@ import { blockBusyDetail, providerWaitDetail, type BlockBusy, type ProviderWait 
 import { TimeLabel } from './ui/time-label';
 import { useClock } from '../lib/clock';
 import { useCommands } from '../lib/command-registry';
-import type { Subagent, TeamClock } from '../lib/types';
+import type { AgentsAgent, AgentsTeamClock } from '../lib/wire.generated';
 import { TeamView } from './team-view';
 import { TeamDigest, TeamLine, TurnAgents, type TeamProps } from './AgentTeam';
 import { useTeamStages } from './team-stages';
@@ -44,11 +44,11 @@ export function TeamPhase({ phase, startedAt, wait, busy }: {
  * transcript.
  */
 export function AgentDock({ agents, sid, runningTurnId, leader, clocks, renderPhase, ...team }: Omit<TeamProps, 'agents' | 'clock'> & {
-  agents: readonly Subagent[];
+  agents: readonly AgentsAgent[];
   sid: string;
   renderPhase?: (joined: boolean) => ReactNode;
   runningTurnId?: string | null;
-  clocks?: ReadonlyMap<string, TeamClock>;
+  clocks?: ReadonlyMap<string, AgentsTeamClock>;
 }) {
   const stages = useTeamStages();
   const mix = useContext(TeamView) === 'mix';

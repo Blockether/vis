@@ -1,26 +1,26 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { GenerationCatalog } from '../../lib/types';
+import type { GenerationModels } from '../../lib/wire.generated';
 import { searchMachine } from './machine-settings-model';
 import { GenerationModelsPanel } from './GenerationModelsPanel';
 import { SettingsSection } from './SettingsLayout';
 
 afterEach(cleanup);
 
-const llama: GenerationCatalog['backends'][number] = { id: 'llama.cpp', available: true, media: true, devices: ['cpu', 'metal'], reason: null };
+const llama: GenerationModels['backends'][number] = { id: 'llama.cpp', available: true, media: true, devices: ['cpu', 'metal'], reason: null };
 const vision = { id: 'vision', backend: 'llama.cpp', projector: true, available: true } as const;
 
-function openPanel(generationModels: () => Promise<GenerationCatalog>) {
+function openPanel(generationModels: () => Promise<GenerationModels>) {
   render(<SettingsSection title="Engines" defaultOpen>
     <GenerationModelsPanel defaultOpen client={{ generationModels }} />
   </SettingsSection>);
 }
 
 it('finishes the same catalog probe when returning to Generation before it resolves', async () => {
-  let finish!: (catalog: GenerationCatalog) => void;
+  let finish!: (catalog: GenerationModels) => void;
   const generationModels = vi.fn()
-    .mockImplementationOnce(() => new Promise<GenerationCatalog>((resolve) => { finish = resolve; }))
+    .mockImplementationOnce(() => new Promise<GenerationModels>((resolve) => { finish = resolve; }))
     .mockRejectedValue(new Error('Generation catalog busy'));
   const client = { generationModels };
   const view = render(<GenerationModelsPanel defaultOpen client={client} />);

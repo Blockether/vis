@@ -6,7 +6,7 @@ import { OpenSessionContext } from '../lib/open-session';
 import type { GatewayClient } from '../lib/gateway';
 import { SessionEventsContext } from '../lib/session-events';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
-import type { SseEvent, TranscriptTurn } from '../lib/types';
+import type { SseEvent, HeldTurn } from '../lib/types';
 import { AssistantMessage } from './ChatContent';
 import { StoredTurnRow } from './TranscriptRows';
 import { storyTrace } from '../dev/story-steps';
@@ -17,7 +17,7 @@ const turn = {
   request: 'Keep target/injection-bench.',
   council: { entry_id: 1, thread_id: 1, content: 'Keep target/injection-bench.', author_session_id: 'anti', author_title: 'Anti injection' },
   content: [{ id: 'answer', type: 'prose', markdown: 'Kept.' }],
-} as unknown as TranscriptTurn;
+} as unknown as HeldTurn;
 
 describe('Council reply', () => {
   it('justifies each authored Council line independently', () => {

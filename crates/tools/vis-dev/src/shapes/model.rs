@@ -6,8 +6,8 @@ use serde_json::{Map, Value};
 use super::Shape;
 use crate::vocab::VOCABULARIES;
 
-const NOTES: &[&str] = &["$comment", "description", "title"];
-const BOUNDS: &[&str] = &[
+pub(super) const NOTES: &[&str] = &["$comment", "description", "title"];
+pub(super) const BOUNDS: &[&str] = &[
     "format",
     "maxItems",
     "maxLength",
@@ -19,7 +19,7 @@ const BOUNDS: &[&str] = &[
     "uniqueItems",
 ];
 
-type Result<T> = std::result::Result<T, String>;
+pub(super) type Result<T> = std::result::Result<T, String>;
 
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct Documents(BTreeMap<String, Value>);
@@ -38,6 +38,21 @@ impl Documents {
         Ok(Self(documents))
     }
 
+    pub(super) fn value(&self, at: &At) -> Result<&Value> {
+        let file = self.0.get(&at.file);
+        file.and_then(|file| file.pointer(&at.pointer))
+            .map_or_else(|| at.refuse("no schema is here"), Ok)
+    }
+
+    /// The places of the definitions in one file.
+    pub(super) fn definitions(&self, file: &str) -> Vec<At> {
+        let at = At::new(file, "").child("$defs");
+        let rows = self.value(&at).ok().and_then(Value::as_object);
+        rows.map_or_else(Vec::new, |rows| {
+            rows.keys().map(|name| at.child(name)).collect()
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn file(&mut self, name: &str) -> &mut Value {
         self.0.get_mut(name).unwrap()
@@ -45,27 +60,38 @@ impl Documents {
 }
 
 /// A place in the contract, as `agents.json/$defs/role`.
-#[derive(Clone, Eq, PartialEq)]
-struct At {
-    file: String,
-    pointer: String,
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct At {
+    pub file: String,
+    pub pointer: String,
+}
+
+impl fmt::Display for At {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{}.json{}", self.file, self.pointer)
+    }
 }
 
 impl At {
-    fn new(file: &str, pointer: &str) -> Self {
+    pub(super) fn new(file: &str, pointer: &str) -> Self {
         Self {
             file: file.to_owned(),
             pointer: pointer.to_owned(),
         }
     }
 
-    fn child(&self, key: &str) -> Self {
+    pub(super) fn child(&self, key: &str) -> Self {
         let key = key.replace('~', "~0").replace('/', "~1");
         Self::new(&self.file, &format!("{}/{key}", self.pointer))
     }
 
-    fn refuse<T>(&self, why: impl fmt::Display) -> Result<T> {
-        Err(format!("{}.json{}: {why}", self.file, self.pointer))
+    pub(super) fn is_in(&self, outer: &Self) -> bool {
+        let rest = self.pointer.strip_prefix(outer.pointer.as_str());
+        self.file == outer.file && rest.is_some_and(|rest| rest.starts_with('/'))
+    }
+
+    pub(super) fn refuse<T>(&self, why: impl fmt::Display) -> Result<T> {
+        Err(format!("{self}: {why}"))
     }
 }
 
@@ -382,15 +408,9 @@ impl Model<'_> {
     }
 
     fn object(&self, at: &At) -> Result<&Map<String, Value>> {
-        let schema = self
-            .documents
-            .0
-            .get(&at.file)
-            .and_then(|file| file.pointer(&at.pointer));
-        match schema {
-            Some(Value::Object(schema)) => Ok(schema),
-            Some(_) => at.refuse("this is not a schema with a type"),
-            None => at.refuse("no schema is here"),
+        match self.documents.value(at)? {
+            Value::Object(schema) => Ok(schema),
+            _ => at.refuse("this is not a schema with a type"),
         }
     }
 }
@@ -405,7 +425,7 @@ fn only(at: &At, schema: &Map<String, Value>, known: &[&str], has_bounds: bool) 
     })
 }
 
-fn required<'a>(at: &At, schema: &'a Map<String, Value>) -> Result<Vec<&'a str>> {
+pub(super) fn required<'a>(at: &At, schema: &'a Map<String, Value>) -> Result<Vec<&'a str>> {
     let Some(rows) = schema.get("required") else {
         return Ok(Vec::new());
     };
@@ -431,7 +451,7 @@ fn has_null(schema: &Map<String, Value>) -> bool {
     rows.is_some_and(|rows| rows.iter().any(|row| row == "null"))
 }
 
-fn note(schema: &Map<String, Value>) -> Option<String> {
+pub(super) fn note(schema: &Map<String, Value>) -> Option<String> {
     let text = schema
         .get("description")
         .or_else(|| schema.get("$comment"))?;

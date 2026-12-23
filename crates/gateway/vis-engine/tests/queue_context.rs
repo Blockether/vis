@@ -187,18 +187,16 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
         "display_request":"Alpha","attachments":[{"filename":"a.txt"}]
     }))
     .unwrap();
+    let chip = json!({"filename":"a.txt","media_type":"text/plain","size":5,"size_label":"5B"});
     save.previews = Previews {
         request: Some("alpha edited".into()),
-        attachments: vec![json!({"filename":"a.txt"})],
+        attachments: vec![chip.clone()],
     };
     let saved = q.edit("a", save, 240).unwrap();
     saved.iter().for_each(wire_event);
     assert_eq!(saved[0].payload["request"], "alpha edited");
     assert_eq!(saved[0].payload["display_request"], "Alpha");
-    assert_eq!(
-        saved[0].payload["attachment_previews"],
-        json!([{"filename":"a.txt"}])
-    );
+    assert_eq!(saved[0].payload["attachment_previews"], json!([chip]));
     assert!(saved[0].payload.get("edit").is_none());
     let row = q.get("a").unwrap();
     assert_eq!(row.turn_id, "a");

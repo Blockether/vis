@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetListScroll, parkedListScroll, rememberListScroll } from '../lib/list-scroll';
 import { revealSpace } from '../lib/space-changes';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { projectTally, sessionGroup } from '../test-wire';
 
 // One machine, two projects: `alpha` moved last, so the list's own order puts it on
 // top; `beta` is the history under it.
@@ -16,7 +17,7 @@ const rows = [
       id: `a${index}`,
       title: `alpha ${index}`,
       root: '/Users/dev/alpha',
-      modified_at: at(4 - index),
+      modified_at: Date.parse(at(4 - index)),
     }),
   ),
   ...Array.from({ length: 2 }, (_, index) =>
@@ -24,7 +25,7 @@ const rows = [
       id: `b${index}`,
       title: `beta ${index}`,
       root: '/Users/dev/beta',
-      modified_at: at(2 - index),
+      modified_at: Date.parse(at(2 - index)),
     }),
   ),
 ];
@@ -130,7 +131,7 @@ describe('folding a project', () => {
         {
           sessions: [],
           projects: [
-            {
+            projectTally({
               root: '/Users/dev/vis',
               project_id: 'p-vis',
               name: 'vis',
@@ -138,7 +139,7 @@ describe('folding a project', () => {
               live_count: 0,
               awaiting_count: 0,
               last_activity_ms: 0,
-            },
+            }),
           ],
         },
       ],
@@ -169,7 +170,7 @@ it('keeps a colored Space above Projects when its project is folded', async () =
     onOpen: (_, id) => { opened.push(id); },
     machines: [{
       sessions: [{ ...rows[0]!, group_ids: ['brief'] }],
-      groups: [{ id: 'brief', name: 'Brief', color: 'blue', owner_id: 'local', session_count: 1 }],
+      groups: [sessionGroup({ id: 'brief', name: 'Brief', color: 'blue', session_count: 1 })],
     }],
   });
   try {
@@ -198,7 +199,7 @@ it('opens folded Spaces and scrolls to the Space a session asks for', async () =
   const view = renderSessionsScreen({
     machines: [{
       sessions: [{ ...rows[0]!, group_ids: ['brief'] }],
-      groups: [{ id: 'brief', name: 'Brief', color: 'blue', owner_id: 'local', session_count: 1 }],
+      groups: [sessionGroup({ id: 'brief', name: 'Brief', color: 'blue', session_count: 1 })],
     }],
   });
   const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
@@ -238,8 +239,8 @@ it('loads linked sessions and empty Spaces on a cold start with a folded project
   const machine = {
     sessions: [{ ...rows[0]!, group_ids: ['brief'] }],
     groups: [
-      { id: 'brief', name: 'Brief', color: 'blue', owner_id: 'local', session_count: 1 },
-      { id: 'ideas', name: 'Ideas', color: 'green', owner_id: 'local', session_count: 0 },
+      sessionGroup({ id: 'brief', name: 'Brief', color: 'blue', session_count: 1 }),
+      sessionGroup({ id: 'ideas', name: 'Ideas', color: 'green' }),
     ],
   };
   const first = renderSessionsScreen({ machines: [machine] });

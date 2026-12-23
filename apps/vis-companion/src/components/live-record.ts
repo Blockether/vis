@@ -73,7 +73,7 @@ export async function readLiveRecord(url: string, signal?: AbortSignal): Promise
  * names the record after the view's title (`release.live.ndjson`), so the row
  * says what ran rather than what the file is called.
  */
-export function liveRunName(filename?: string): string {
+export function liveRunName(filename?: string | null): string {
   const name = filename ?? '';
   return name.replace(/\.live\.ndjson$/i, '') || 'run';
 }

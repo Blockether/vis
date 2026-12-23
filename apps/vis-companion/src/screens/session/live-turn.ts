@@ -4,9 +4,14 @@
  */
 import { progressFromEvent, type TurnProgress } from '../../lib/turn-progress';
 import { eventString } from '../../lib/session-stream';
+import type { AttachTranscript, RequestKind, TurnCouncil } from '../../lib/wire.generated';
 import type {
-  AttachedTurn, CouncilRequest, GatewayAttachment, RequestKind, SseEvent, StepRevision,
-  TranscriptAttachment, TranscriptStep, TranscriptTurn,
+  GatewayAttachment,
+  SseEvent,
+  HeldAttachment,
+  HeldRevision,
+  HeldStep,
+  HeldTurn,
 } from '../../lib/types';
 
 export interface RunningTurn {
@@ -16,7 +21,7 @@ export interface RunningTurn {
   createdAt?: number;
   request: string;
   requestKind?: RequestKind;
-  council?: CouncilRequest;
+  council?: TurnCouncil;
   /** The gateway cut the start, and the whole request was not read yet. */
   isStartCut?: true;
   progress?: TurnProgress;
@@ -26,7 +31,7 @@ export interface RunningTurn {
   /** Bytes sent by this device; the running-turn wire carries descriptors only. */
   attachments?: GatewayAttachment[];
   /** Paint chips while the separate read gets stored IDs and bytes. */
-  imagePreviews?: TranscriptAttachment[];
+  imagePreviews?: HeldAttachment[];
   /** Percent of the attachment bytes uploaded, until the gateway accepts the turn. */
   upload?: { percent: number };
   /** A gateway restart continued this turn. Set until its first progress frame. */
@@ -38,9 +43,9 @@ const BLOCK_PROGRESS = new Set([
   'code', 'running-block', 'tool', 'tool-call', 'bash-run', 'bash-bg', 'slash',
 ]);
 
-function imagePreviews(rows: unknown): TranscriptAttachment[] | undefined {
+function imagePreviews(rows: unknown): HeldAttachment[] | undefined {
   return Array.isArray(rows)
-    ? (rows as TranscriptAttachment[]).filter((row) => typeof row?.filename === 'string' &&
+    ? (rows as HeldAttachment[]).filter((row) => typeof row?.filename === 'string' &&
         typeof row.media_type === 'string' && row.media_type.startsWith('image/'))
     : undefined;
 }
@@ -112,7 +117,7 @@ export function reduceLiveTurn(turn: RunningTurn | null, event: SseEvent): Runni
 /** The bubble of the turn that `session.attached` reports. `held` is the painted bubble. */
 export function attachedLiveTurn(
   held: RunningTurn | null,
-  attached: AttachedTurn,
+  attached: AttachTranscript,
   serverTimeMs: number | undefined,
 ): RunningTurn {
   const start = attached.start;
@@ -145,7 +150,7 @@ export function attachedLiveTurn(
 }
 
 /** The bubble with the whole request of its turn, in place of a cut start. */
-export function withWholeRequest(turn: RunningTurn, row: Pick<TranscriptTurn, 'request' | 'request_kind' | 'council'>): RunningTurn {
+export function withWholeRequest(turn: RunningTurn, row: Pick<HeldTurn, 'request' | 'request_kind' | 'council'>): RunningTurn {
   return {
     ...turn,
     request: row.request ?? turn.request,
@@ -158,8 +163,8 @@ export function withWholeRequest(turn: RunningTurn, row: Pick<TranscriptTurn, 'r
 /** The transcript shape of the running turn, for the message that paints it. */
 export function liveTranscriptTurn(
   turn: RunningTurn,
-  steps: readonly TranscriptStep[],
-): TranscriptTurn {
+  steps: readonly HeldStep[],
+): HeldTurn {
   return {
     turn_id: turn.id ?? 'live',
     position: turn.position,
@@ -168,8 +173,8 @@ export function liveTranscriptTurn(
     request_kind: turn.requestKind,
     council: turn.council,
     status: turn.status,
-    steps: steps as TranscriptStep[],
-    revisions: steps.map(({ id, position, revision, status }): StepRevision =>
+    steps: steps as HeldStep[],
+    revisions: steps.map(({ id, position, revision, status }): HeldRevision =>
       ({ id, position, revision, status })),
     content: [],
   };

@@ -2,7 +2,7 @@
 import userEvent from '@testing-library/user-event';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ActivityProjection, ActivityRow } from '../lib/activity';
+import type { ActivityProjection, ActivityRow } from '../lib/wire.generated';
 import { OpenPathContext } from '../lib/open-path';
 import { ActivityPanel } from './ActivityPanel';
 

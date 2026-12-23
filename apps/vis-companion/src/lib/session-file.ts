@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayClient } from './gateway';
-import type { FileMedia, SessionFile } from './types';
+import type { FilePreview } from './wire.generated';
 
 /** The last part of a path. */
 export function fileName(path: string): string {
@@ -10,16 +10,16 @@ export function fileName(path: string): string {
 
 /** A file of the session as the gateway reads it, and what went wrong. */
 export type SessionFileRead = {
-  file: SessionFile | null;
+  file: FilePreview | null;
   /** A `data:` URL of a picture. `<img src>` cannot carry the bearer header. */
   picture: string | null;
   failure: string | null;
   setFailure: (failure: string | null) => void;
   /** Read a media file again once for a new stream ticket. */
-  mediaFailed: (media: FileMedia) => void;
+  mediaFailed: (media: Extract<FilePreview, { kind: 'media' }>) => void;
 };
 
-type Answer = { key: string; file: SessionFile | null; failure: string | null };
+type Answer = { key: string; file: FilePreview | null; failure: string | null };
 
 /** Read `path` from the session, around `line`. A new path or line starts a new read. */
 export function useSessionFile(client: GatewayClient, sid: string, path: string, line?: number): SessionFileRead {
@@ -52,7 +52,7 @@ export function useSessionFile(client: GatewayClient, sid: string, path: string,
 
   // The ticket in the stream address has an expiry. A player that seeks after it gets
   // an error, so the file is read again once for a new address. Another error is final.
-  const mediaFailed = (media: FileMedia) => {
+  const mediaFailed = (media: Extract<FilePreview, { kind: 'media' }>) => {
     if (isRenewed.current || Date.now() < media.expires_at) {
       setFailure(`Vis cannot play ${fileName(path)}.`);
       return;

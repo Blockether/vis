@@ -84,7 +84,7 @@ describe('outlineEntry', () => {
         attachments: [{}],
         status: 'done',
         content: [
-          { id: '1', type: 'tool' },
+          { id: '1', type: 'tool', tool: 'read', status: 'completed' },
           { id: '2', type: 'prose', markdown: '**Because** it is.' },
           { id: '3', type: 'speech', text: 'Because it is.' },
         ],

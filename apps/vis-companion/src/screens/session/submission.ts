@@ -6,16 +6,15 @@ import { projectPath } from '../../lib/fleet';
 import { GatewayError, cachedTerminalTurn } from '../../lib/gateway';
 import { collapsePastePlaceholders, expandPastePlaceholders } from '../../lib/paste';
 import { isAtBottom } from '../../lib/reading-position';
-import type { GatewayAttachment, QueuedTurn, SubmittedTurn } from '../../lib/types';
+import type { Turn } from '../../lib/wire.generated';
+import type { GatewayAttachment, QueuedTurn } from '../../lib/types';
 import { randomUuid } from '../../lib/uuid';
 import type { SessionParts } from './model';
 import { settledTurnRow } from './turn-data';
 import type { RunningTurn } from './live-turn';
 
-function isQueuedSubmission(turn: SubmittedTurn): boolean {
-  const status = String(turn.status ?? '');
-  if (status) return status === 'queued';
-  return turn.queued_at != null && turn.started_at == null;
+function isQueuedSubmission(turn: Turn): boolean {
+  return turn.status === 'queued';
 }
 
 /** Whether the gateway refused a turn because the session, or its group, is archived. */

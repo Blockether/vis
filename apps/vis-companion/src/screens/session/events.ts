@@ -7,9 +7,13 @@ import {
 } from '../../lib/gateway';
 import { eventString, sessionEventBatch } from '../../lib/session-stream';
 import { staleSteps } from '../../lib/transcript-store';
+import type { QueuePausedMarker, Session } from '../../lib/wire.generated';
 import type {
-  GatewayAttachment, QueuePausedInfo, QueuedTurn, Session, SessionAttached, SseEvent,
-  TranscriptTurn,
+  GatewayAttachment,
+  QueuedTurn,
+  SessionAttached,
+  SseEvent,
+  HeldTurn,
 } from '../../lib/types';
 import { isViewportRotating } from '../../lib/viewport';
 import { attachedLiveTurn, reduceLiveTurn, withWholeRequest } from './live-turn';
@@ -100,7 +104,7 @@ export function useSessionEvents({
       }
       setDetailLabels(labels);
     };
-    const applyQueue = (rows: QueuedTurn[], paused: QueuePausedInfo | null, startedAt: number, pauseRevision: number) => {
+    const applyQueue = (rows: QueuedTurn[], paused: QueuePausedMarker | null, startedAt: number, pauseRevision: number) => {
       flushEvents(true);
       const merged = acceptQueueBacklog(rows, startedAt);
       if (queuePausedRevisionRef.current === pauseRevision) setQueuePaused(paused);
@@ -137,7 +141,7 @@ export function useSessionEvents({
           recovery?.proveQueueRead(ids, covered, bound);
           reportSessionParent(opened.session);
           const archiveMoved = archiveRevision !== archiveRevisionRef.current;
-          setSession((current) => archiveMoved ? { ...opened.session, archived_at: current?.archived_at } : opened.session);
+          setSession((current) => archiveMoved ? { ...opened.session, archived_at: current?.archived_at ?? null } : opened.session);
           if (!archiveMoved) setRefusedDraft(null);
           if (modelRevision === modelPrefRevisionRef.current) {
             const pref = opened.model.model ?? null;
@@ -222,7 +226,7 @@ export function useSessionEvents({
     // Take the row of a turn that is a guess off the screen.
     const dropGuess = (tid: string) => {
       if (!guessed.delete(tid) || storedTurnRow(turnsRef.current, tid)) return;
-      const without = (rows: TranscriptTurn[]) => rows.filter((turn) => turn.turn_id !== tid);
+      const without = (rows: HeldTurn[]) => rows.filter((turn) => turn.turn_id !== tid);
       turnsRef.current = without(turnsRef.current);
       setTurns(without);
     };

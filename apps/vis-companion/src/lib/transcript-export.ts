@@ -1,5 +1,6 @@
 import { inflateSync, strFromU8 } from 'fflate';
-import type { Session, SessionUsage, Subagent, TranscriptAttachment, TranscriptStep, TranscriptTurn } from './types';
+import type { AgentsAgent, Session } from './wire.generated';
+import type { SessionUsage, HeldAttachment, HeldStep, HeldTurn } from './types';
 
 /**
  * WHAT AN HTML EXPORT CARRIES FOR ONE SESSION.
@@ -18,7 +19,7 @@ export interface SessionExport {
   usage: SessionUsage | null;
   turns: ExportTurn[];
   child_session_ids: string[];
-  agents: Subagent[];
+  agents: AgentsAgent[];
   attachments: Record<string, ExportAttachment>;
   failed_tools?: WireFailedToolCall[];
 }
@@ -35,10 +36,10 @@ type KnownOmit<T, K extends PropertyKey> = { [P in keyof T as P extends K ? neve
  * only when the reader comes near the turn. A turn with `steps` holds them inline. The bytes
  * of a request image are in the chunk element that its `chunk` names, else in its `base64`.
  */
-export type ExportTurn = KnownOmit<TranscriptTurn, 'attachments' | 'steps'> & {
-  steps?: TranscriptStep[];
+export type ExportTurn = KnownOmit<HeldTurn, 'attachments' | 'steps'> & {
+  steps?: HeldStep[];
   steps_chunk?: string;
-  attachments?: (TranscriptAttachment & { chunk?: string })[];
+  attachments?: (HeldAttachment & { chunk?: string })[];
 };
 
 /** One row of `failed_tools`, as the engine writes it. */
@@ -124,13 +125,13 @@ function base64Bytes(text: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-const heldSteps = new Map<string, TranscriptStep[]>();
+const heldSteps = new Map<string, HeldStep[]>();
 
 /**
  * The steps of `turn` when they are inline or already read, else `undefined`. A turn that the
  * reader saw draws whole at once when its transcript opens again, so a kept offset still holds.
  */
-export function heldTurnSteps(turn: ExportTurn): TranscriptStep[] | undefined {
+export function heldTurnSteps(turn: ExportTurn): HeldStep[] | undefined {
   return turn.steps_chunk ? heldSteps.get(turn.steps_chunk) : (turn.steps ?? []);
 }
 
@@ -139,12 +140,12 @@ export function heldTurnSteps(turn: ExportTurn): TranscriptStep[] | undefined {
  * DEFLATE in base64. The read is synchronous, so a turn that comes into view draws before the
  * next frame shows it. A chunk is read one time; each later call gets the same answer.
  */
-export function turnSteps(turn: ExportTurn): TranscriptStep[] {
+export function turnSteps(turn: ExportTurn): HeldStep[] {
   const id = turn.steps_chunk;
   if (!id) return turn.steps ?? [];
   let steps = heldSteps.get(id);
   if (!steps) {
-    steps = JSON.parse(strFromU8(inflateSync(base64Bytes(chunkText(id))))) as TranscriptStep[];
+    steps = JSON.parse(strFromU8(inflateSync(base64Bytes(chunkText(id))))) as HeldStep[];
     heldSteps.set(id, steps);
   }
   return steps;
@@ -165,7 +166,7 @@ export function readTurnSteps(turn: ExportTurn): Promise<void> {
     reading = (async () => {
       const inflated = new Response(base64Bytes(chunkText(id))).body!.pipeThrough(new DecompressionStream('deflate-raw'));
       const text = await new Response(inflated).text();
-      if (!heldSteps.has(id)) heldSteps.set(id, JSON.parse(text) as TranscriptStep[]);
+      if (!heldSteps.has(id)) heldSteps.set(id, JSON.parse(text) as HeldStep[]);
     })().catch(() => {});
     readingSteps.set(id, reading);
   }
@@ -173,7 +174,7 @@ export function readTurnSteps(turn: ExportTurn): Promise<void> {
 }
 
 /** The request images of `turn`, each with its bytes in `base64`, as the session screen draws them. */
-export function turnAttachments(turn: ExportTurn): TranscriptAttachment[] | undefined {
+export function turnAttachments(turn: ExportTurn): HeldAttachment[] | undefined {
   return turn.attachments?.map(({ chunk, ...attachment }) =>
     chunk && !attachment.base64 ? { ...attachment, base64: chunkText(chunk) } : attachment,
   );

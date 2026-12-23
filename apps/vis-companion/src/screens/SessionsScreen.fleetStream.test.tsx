@@ -6,6 +6,7 @@ import type { SseEvent } from '../lib/types';
 import { STORY_GOAL } from '../dev/story-data';
 import { GatewayClient } from '../lib/gateway';
 import { listSession, renderSessionsScreen, sessionsWindow } from './sessions-screen-harness';
+import { sessionGroup } from '../test-wire';
 
 /** Let every poll, repaint and effect that fits inside `ms` happen. */
 const settle = async (ms = 0) => {
@@ -229,10 +230,10 @@ describe('a session list carried by the fleet stream', () => {
   it('refreshes live status without overriding recency order', async () => {
     const fleet = fleetHub();
     const recent = listSession({
-      id: 'recent', title: 'Recent', modified_at: new Date(6000).toISOString(),
+      id: 'recent', title: 'Recent', modified_at: 6000,
     });
     const older = listSession({
-      id: 'older', title: 'Older', modified_at: new Date(1000).toISOString(),
+      id: 'older', title: 'Older', modified_at: 1000,
     });
     const rowOrder = () => Array.from(
       document.querySelectorAll<HTMLElement>('[data-session-id]'),
@@ -281,10 +282,10 @@ describe('a session list carried by the fleet stream', () => {
   it('reorders a hidden list when a run ends', async () => {
     const fleet = fleetHub();
     const recent = listSession({
-      id: 'recent', title: 'Recent', modified_at: new Date(6000).toISOString(),
+      id: 'recent', title: 'Recent', modified_at: 6000,
     });
     const older = listSession({
-      id: 'older', title: 'Older', modified_at: new Date(1000).toISOString(),
+      id: 'older', title: 'Older', modified_at: 1000,
     });
     const rowOrder = () => Array.from(
       document.querySelectorAll<HTMLElement>('[data-session-id]'),
@@ -308,7 +309,7 @@ describe('a session list carried by the fleet stream', () => {
     await settle(200);
     expect(listReads(view.requests)).toBe(read);
 
-    view.setRows(0, [{ ...older, modified_at: new Date(9000).toISOString() }, recent]);
+    view.setRows(0, [{ ...older, modified_at: 9000 }, recent]);
     await fleet.emit({ type: 'session.status', session_id: 'older', is_live: false });
     await settle(200);
     expect(listReads(view.requests)).toBe(read + 1);
@@ -415,7 +416,7 @@ describe('a session list carried by the fleet stream', () => {
         {
           sessions: [parked],
           groups: [
-            { id: 'g1', owner_id: 'local', name: 'Waiting work', color: 'blue', session_count: 1 },
+            sessionGroup({ id: 'g1', name: 'Waiting work', color: 'blue', session_count: 1 }),
           ],
         },
       ],
@@ -523,7 +524,7 @@ describe('a session list carried by the fleet stream', () => {
       id: 'arriving',
       title: 'Arriving session',
       live: true,
-      modified_at: new Date('2025-05-01T10:00:00Z').toISOString(),
+      modified_at: Date.parse('2025-05-01T10:00:00Z'),
     });
     view.setRows(0, [arriving, { ...first, title: 'First revised' }]);
     await fleet.emit({
@@ -545,14 +546,7 @@ describe('a session list carried by the fleet stream', () => {
 
   it('refreshes remote groups with an unchanged session window', async () => {
     const fleet = fleetHub();
-    const original = {
-      id: 'g1',
-      owner_id: 'local',
-      name: 'Original group',
-      color: 'blue',
-      position: 0,
-      session_count: 0,
-    };
+    const original = { id: 'g1', name: 'Original group', color: 'blue' } as const;
     const view = renderSessionsScreen({
       machines: [{
         sessions: [listSession({ id: 's1', title: 'First' })],
@@ -564,12 +558,12 @@ describe('a session list carried by the fleet stream', () => {
     fleet.hub.gatewayUrl = view.conns[0]!.url;
     await settle(200);
 
-    view.setGroups(0, [{ ...original, name: 'Arriving group' }]);
+    view.setGroups(0, [sessionGroup({ ...original, name: 'Arriving group' })]);
     await settle(30_000);
     expect(screen.getByText('Arriving group')).toBeVisible();
     expect(screen.getByText('First')).toBeVisible();
 
-    view.setGroups(0, [{ ...original, name: 'Renamed group' }]);
+    view.setGroups(0, [sessionGroup({ ...original, name: 'Renamed group' })]);
     await settle(30_000);
     expect(screen.getByText('Renamed group')).toBeVisible();
     expect(screen.queryByText('Arriving group')).not.toBeInTheDocument();

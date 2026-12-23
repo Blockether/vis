@@ -6,14 +6,14 @@ import { Capacitor } from '@capacitor/core';
 import { ProjectFolderSheet } from './ProjectFolderSheet';
 import { isFolderName, isPathQuery, projectPlaces, startingDir } from './project-folders';
 import type { GatewayClient } from '../lib/gateway';
-import type { BrowseEntry, BrowseListing } from '../lib/types';
+import type { FsEntry, FsListing } from '../lib/wire.generated';
 
 const HOME = '/Users/me';
 const CODE = `${HOME}/code`;
 const VIS = `${CODE}/vis`;
 const DEMO = `${CODE}/demo`;
 
-function entry(name: string, at: string, extra: Partial<BrowseEntry> = {}): BrowseEntry {
+function entry(name: string, at: string, extra: Partial<FsEntry> = {}): FsEntry {
   return {
     name,
     path: `${at}/${name}`,
@@ -23,7 +23,7 @@ function entry(name: string, at: string, extra: Partial<BrowseEntry> = {}): Brow
   };
 }
 
-const TREE: Record<string, BrowseEntry[]> = {
+const TREE: Record<string, FsEntry[]> = {
   [HOME]: [entry('code', HOME)],
   [CODE]: [
     entry('vis', CODE, { is_repo: true, branch: 'main' }),
@@ -36,7 +36,7 @@ const TREE: Record<string, BrowseEntry[]> = {
 };
 
 /** The gateway's own answer for a path, `~` included, so the sheet can browse. */
-function listing(asked: string): BrowseListing {
+function listing(asked: string): FsListing {
   const trimmed = asked.replace(/\/+$/, '') || '/';
   const path = trimmed.startsWith('~') ? `${HOME}${trimmed.slice(1)}` : trimmed;
   const cut = path.lastIndexOf('/');
@@ -344,7 +344,7 @@ describe('folder listings belong to one open sheet and client', () => {
     await screen.findByRole('button', { name: /tools/ });
     first.unmount();
 
-    let answer: (rows: BrowseListing) => void = () => {};
+    let answer: (rows: FsListing) => void = () => {};
     client.browse.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
     render(<ProjectFolderSheet {...props} />);
     expect(screen.queryByRole('button', { name: /tools/ })).toBeNull();
@@ -380,7 +380,7 @@ describe('folder listings belong to one open sheet and client', () => {
     );
     const view = render(panel(first));
     await screen.findByRole('button', { name: /tools/ });
-    let answer!: (rows: BrowseListing) => void;
+    let answer!: (rows: FsListing) => void;
     first.browse.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
     await userEvent.type(screen.getByLabelText('Filter folders or type a path'), '~/private/');
     await waitFor(() => expect(first.browse).toHaveBeenCalledTimes(2));

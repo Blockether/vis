@@ -16,7 +16,7 @@ import {
   isDiffMedia,
 } from '../lib/artifacts';
 import { openExternalUrl } from '../lib/desktop';
-import type { IterationAttachment } from '../lib/types';
+import type { IterationAttachment } from '../lib/wire.generated';
 import { type DocumentChrome, MarkdownArtifact } from './MarkdownArtifact';
 import { DiffArtifact } from './DiffArtifact';
 import { CodeArtifact } from './CodeArtifact';

@@ -2,9 +2,9 @@ import { StoredTurnRow } from '@/components/TranscriptRows';
 import { transcriptColumnClass } from '@/components/transcript-column';
 import { TRANSCRIPT_SCROLLER_CLASS } from '@/components/transcript-layout';
 import { storyTrace } from '@/dev/story-steps';
-import type { TranscriptTurn } from '@/lib/types';
+import type { HeldTurn } from '@/lib/types';
 
-const turn: TranscriptTurn = {
+const turn: HeldTurn = {
   turn_id: 'font-preview',
   position: 1,
   status: 'completed',

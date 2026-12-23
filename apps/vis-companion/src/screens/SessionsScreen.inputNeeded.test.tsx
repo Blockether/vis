@@ -81,7 +81,7 @@ describe('a session waiting on a human', () => {
         id: `s${index}`,
         title: `alpha ${String(index).padStart(2, '0')}`,
         root: '/Users/dev/alpha',
-        modified_at: at(40 - index),
+        modified_at: Date.parse(at(40 - index)),
         ...(index === 39 ? { live: true, is_awaiting_input: true } : {}),
       }),
     );

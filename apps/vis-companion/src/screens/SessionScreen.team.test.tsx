@@ -2,20 +2,21 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 
-import type { Subagent } from '../lib/types';
+import type { AgentsAgent } from '../lib/wire.generated';
 import { renderSessionScreen, sessionFixture, turnRow } from './session-screen-harness';
+import { sessionAgent } from '../test-wire';
 
 const NOW = Date.now();
 
-function child(session: string, change: Partial<Subagent> = {}): Subagent {
+function child(session: string, change: Partial<AgentsAgent> = {}): AgentsAgent {
   return {
     session_id: 'child', parent_id: session, leader_id: session, team_id: 'turn-with-team',
     title: 'Contract review', task: 'Review the contract', status: 'completed',
     created_at: NOW - 50_000, finished_at: NOW - 40_000, ...change,
-  } as Subagent;
+  } as AgentsAgent;
 }
 
-function turn(agents: Subagent[]) {
+function turn(agents: AgentsAgent[]) {
   return turnRow({
     turn_id: 'turn-with-team',
     request: 'review the contract',
@@ -95,7 +96,7 @@ describe('the team of a stored turn', () => {
 // ("What's next?") and did not say which task it waited for.
 describe('a subagent that did not start', () => {
   it('names the task it waits for at the foot of its transcript', async () => {
-    const session = sessionFixture({ agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } });
+    const session = sessionFixture({ agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }) });
     const self = child('lead', { session_id: session.id, id: 'a8', status: 'waiting', after: ['a7'], finished_at: undefined });
     const earlier = child('lead', { session_id: 'implementer', id: 'a7', status: 'running', finished_at: undefined });
     renderSessionScreen({
@@ -126,7 +127,7 @@ describe('the Tasks tab', () => {
   });
 
   it('does not show in a subagent session', async () => {
-    const session = sessionFixture({ agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } });
+    const session = sessionFixture({ agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }) });
     renderSessionScreen({ session, subscriptions: { tasks: () => rows } });
     fireEvent.click(await screen.findByRole('button', { name: 'Right sidebar' }));
     expect(screen.queryByRole('tab', processes)).not.toBeInTheDocument();

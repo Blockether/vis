@@ -9,12 +9,12 @@ import {
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import activityFixture from '../../../../contract/fixtures/activity.json';
 import { stepRevisions } from '../dev/story-steps';
-import type { ActivityProjection } from '../lib/activity';
-import type { CouncilRequest, SseEvent, TranscriptTurn } from '../lib/types';
+import type { ActivityProjection, TurnCouncil } from '../lib/wire.generated';
+import type { SseEvent, HeldTurn } from '../lib/types';
 
 const activity = activityFixture as unknown as ActivityProjection;
 const councilTurns = councilWake.turns.map((turn) =>
-  turnRow({ ...turn, council: turn.council as CouncilRequest, request_kind: 'council', status: 'done' }));
+  turnRow({ ...turn, council: turn.council as TurnCouncil, request_kind: 'council', status: 'done' }));
 
 describe('turn header metadata', () => {
   it.each([false, true])('keeps the canonical position and datetime when live=%s', async (live) => {
@@ -132,6 +132,7 @@ describe('Council transcript requests', () => {
       content: 'Actual peer request',
       author_session_id: '51872f3f-aaaa',
       author_title: 'Analiza padających workerów sesji',
+      source: 'agent',
     };
     renderSessionScreen({
       session: sessionFixture({
@@ -167,7 +168,7 @@ describe('a running transcript row without canonical session state', () => {
   const runningRow = {
     turn_id: 't1',
     request: 'check the logs',
-    status: 'running',
+    status: 'running' as const,
     created_at: Date.now(),
     steps: [], revisions: [],
   };
@@ -267,7 +268,7 @@ describe('a running transcript row without canonical session state', () => {
 
   it('streams a cold-restored recording on Play in the live and finished rows', async () => {
     const turnId = 'cold-audio';
-    const row = { id: 'stored-audio', filename: 'remote.m4a', media_type: 'audio/mp4', size: 4_000_000, duration: 2745, peaks: [40, 100] };
+    const row = { id: 'stored-audio', filename: 'remote.m4a', media_type: 'audio/mp4', size: 4_000_000, duration_ms: 2_745_000, peaks: [40, 100] };
     const url = 'http://gateway.test/v1/sessions/s1/turns/cold-audio/attachments/stored-audio?expires=123&ticket=abc';
     const turnAttachmentStreamUrl = vi.fn().mockResolvedValue(url);
     const fetchAttachmentBlob = vi.fn();
@@ -855,7 +856,7 @@ describe('a queued turn that starts before the finished row lands', () => {
   // reader at the end of the page was thrown up to the turn before it.
   it('keeps the finished turn on screen until its row replaces it', async () => {
     const listeners = new Set<(event: Record<string, unknown>) => void>();
-    let persisted: TranscriptTurn[] = [];
+    let persisted: HeldTurn[] = [];
     const step = turnStep('t-done', 1, { assistant_prose: 'The first answer.' });
     const closed = { ...step, status: 'done' as const, revision: 2 };
     const finished = {
@@ -919,7 +920,6 @@ describe('a queued turn that starts before the finished row lands', () => {
         position: 1,
         request: 'the first question, as stored',
         created_at: Date.now(),
-        completed_at: Date.now(),
         content: [{ id: 'answer', type: 'prose', markdown: 'The first answer.' }],
         steps: [closed],
       }),
@@ -951,11 +951,10 @@ describe('gateway recovery while a turn is visible', () => {
       ended = true;
       return { accepted: false, reason: 'not_running', turn_status: 'completed' };
     });
-    const complete: TranscriptTurn = {
+    const complete: HeldTurn = {
       turn_id: 't-live',
       request: 'keep working',
       status: 'done',
-      completed_at: Date.now(),
       content: [{ id: 'answer', type: 'prose', markdown: 'The real answer.' }],
       steps: [], revisions: [],
     };

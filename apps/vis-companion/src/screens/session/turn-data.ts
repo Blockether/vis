@@ -1,5 +1,6 @@
 import { cachedTerminalTurn, type GatewayClient, type SettledTurn } from '../../lib/gateway';
-import type { ContentBlock, SseEvent, TranscriptTurn } from '../../lib/types';
+import type { ContentBlock } from '../../lib/wire.generated';
+import type { SseEvent, HeldTurn } from '../../lib/types';
 import type { RunningTurn } from './live-turn';
 
 // A transcript row is a PLACEHOLDER while its turn runs. The engine stores it at submit
@@ -7,23 +8,23 @@ import type { RunningTurn } from './live-turn';
 // the answer, so neither may stand in for the running bubble that the user watches.
 const IN_FLIGHT_ROW_STATUSES = new Set(['running', 'streaming', 'queued', 'pending']);
 
-export function isRunningRow(turn: TranscriptTurn): boolean {
+export function isRunningRow(turn: HeldTurn): boolean {
   const status = String(turn.status ?? '');
   return status === 'running' || status === 'streaming';
 }
 
-export function isSettledRow(turn: TranscriptTurn): boolean {
+export function isSettledRow(turn: HeldTurn): boolean {
   return !IN_FLIGHT_ROW_STATUSES.has(String(turn.status ?? ''));
 }
 
-export function rowId(turn: TranscriptTurn): string {
+export function rowId(turn: HeldTurn): string {
   return turn.turn_id;
 }
 
 /** Whether the transcript or the live bubble shows this turn: it has left the queue. */
 export function turnHasStarted(
   turnId: string,
-  turns: readonly TranscriptTurn[],
+  turns: readonly HeldTurn[],
   liveTurnId: string | undefined,
 ): boolean {
   if (!turnId) return false;
@@ -35,9 +36,9 @@ export function turnHasStarted(
 
 /** The settled durable row for this exact canonical turn id. */
 export function settledTurnRow(
-  turns: readonly TranscriptTurn[] | null,
+  turns: readonly HeldTurn[] | null,
   turnId: string,
-): TranscriptTurn | null {
+): HeldTurn | null {
   if (!turnId || !turns?.length) return null;
   const row = turns.find((turn) => rowId(turn) === turnId);
   return row && isSettledRow(row) ? row : null;
@@ -45,9 +46,9 @@ export function settledTurnRow(
 
 /** The stored row of this turn, not the copy that stands in for it until it is read. */
 export function storedTurnRow(
-  turns: readonly TranscriptTurn[] | null,
+  turns: readonly HeldTurn[] | null,
   turnId: string,
-): TranscriptTurn | null {
+): HeldTurn | null {
   const row = settledTurnRow(turns, turnId);
   return row && !(row as SettledTurn).provisional ? row : null;
 }
@@ -66,7 +67,7 @@ export function terminalStatus(type: string): 'completed' | 'failed' | 'cancelle
  */
 export function provisionalTurnRow(
   turn: RunningTurn | null,
-  held: TranscriptTurn | undefined,
+  held: HeldTurn | undefined,
   terminal: SseEvent,
 ): SettledTurn | null {
   const tid = String(terminal.turn_id ?? '');
@@ -87,17 +88,17 @@ export function provisionalTurnRow(
     council: own?.council ?? held?.council,
     status: terminalStatus(terminal.type),
     content: content ?? [],
-    attachments: (held?.attachments?.length ? held.attachments : attachments) as TranscriptTurn['attachments'],
+    attachments: (held?.attachments?.length ? held.attachments : attachments) as HeldTurn['attachments'],
     steps: held?.steps ?? [],
     revisions: Array.isArray(terminal.steps)
-      ? (terminal.steps as TranscriptTurn['revisions'])
+      ? (terminal.steps as HeldTurn['revisions'])
       : held?.revisions ?? [],
     provisional: true,
   };
 }
 
 /** Put `row` in place of the row of its turn, or after the last row. */
-export function upsertTurn(turns: TranscriptTurn[], row: TranscriptTurn): TranscriptTurn[] {
+export function upsertTurn(turns: HeldTurn[], row: HeldTurn): HeldTurn[] {
   const index = turns.findIndex((turn) => turn.turn_id === row.turn_id);
   return index < 0 ? [...turns, row] : turns.map((turn, at) => at === index ? row : turn);
 }

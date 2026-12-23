@@ -129,6 +129,6 @@ export function canOpenApp(view: Pick<LiveView, 'is_disconnected' | 'is_reconnec
 }
 
 /** The name of an app before its view arrives: the filename without `.app.json`. */
-export function appFallbackTitle(filename?: string): string {
+export function appFallbackTitle(filename?: string | null): string {
   return (filename ?? '').replace(/\.app\.json$/i, '') || 'app';
 }

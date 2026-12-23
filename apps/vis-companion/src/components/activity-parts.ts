@@ -1,5 +1,5 @@
 import { createContext, type ReactNode } from 'react';
-import type { ActivityProjection } from '../lib/activity';
+import type { ActivityProjection } from '../lib/wire.generated';
 
 /** One counter in the margin: the words, and the tone that repeats them. */
 export interface ActivityCostPart {

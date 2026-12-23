@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { digestCaption } from '../lib/digest-caption';
 import { afterEach, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
-import type { ActivityProjection, ActivityRow } from '../lib/activity';
+import type { ActivityProjection, ActivityRow } from '../lib/wire.generated';
 import { ACTIVITY_RESULTS } from '../dev/story-data';
 
 afterEach(cleanup);

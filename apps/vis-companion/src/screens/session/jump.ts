@@ -10,7 +10,7 @@ import {
 } from '../../lib/transcript-hit';
 import { JUMP_MARGIN, transcriptRows as rowsOfColumn } from '../../lib/transcript-outline';
 import { placeLine } from '../../lib/transcript-place';
-import type { TranscriptTurn } from '../../lib/types';
+import type { HeldTurn } from '../../lib/types';
 import { seatScroller } from '../../lib/viewport';
 import type { SessionParts } from './model';
 import { INITIAL_VISIBLE_TURNS, OPENING_RAMP_MAX_MS } from './reading';
@@ -111,7 +111,7 @@ export function useTranscriptJump({
     const paging = jumpPagingRef.current;
     const signal = transcriptProofSignal.current;
     void (async () => {
-      let older: TranscriptTurn[] | null = null;
+      let older: HeldTurn[] | null = null;
       // Ask for one page that reaches the turn. The byte cap of the gateway can send
       // fewer turns, so ask again until the turn is held or no page moves the window.
       for (let remaining = earlierRemaining; remaining > 0; ) {

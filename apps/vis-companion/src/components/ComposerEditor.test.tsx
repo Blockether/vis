@@ -8,6 +8,7 @@ import { OpenPathContext } from '../lib/open-path';
 import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
 import type { ComposerMark } from './ComposerMarks';
+import { sessionRow } from '../test-wire';
 
 const commands = { openPaste: () => {}, removePaste: () => {}, editAttachment: () => {}, removeAttachment: () => {} };
 const image: ComposerMark = { token: '[IMAGE #1]', name: 'image.png', kind: 'image', id: 'a', src: 'blob:image' };
@@ -466,7 +467,7 @@ describe('ComposerEditor', () => {
     const marker = `vis_session_id#${sid}`;
     const open = vi.fn();
     const client = {
-      cachedSession: () => ({ id: sid, title: 'Session links', live: false, current_turn_id: null, server_time_ms: 0, turn_count: 0 }),
+      cachedSession: () => sessionRow({ id: sid, title: 'Session links' }),
       cachedSessions: () => null,
       session: vi.fn(),
     };

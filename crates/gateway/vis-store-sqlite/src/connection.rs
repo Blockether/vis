@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 53 stores the length of a recording in milliseconds.
 /// Generation 52 gives a Space an owner and lets a session be in many Spaces.
 /// Generation 51 drops the step limit and the file grant of agents.
 /// Generation 50 stores the steps of a turn.
@@ -26,7 +27,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 52;
+pub const GENERATION: i64 = 53;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -582,7 +583,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=51 => (),
+        32..=52 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     if stored < 43 {
@@ -683,7 +684,7 @@ fn migrate_attachment_metadata(db: &Connection) -> Result<()> {
     if db.table_exists(None, "session_attachment_audio")? {
         db.execute_batch(
             "INSERT INTO session_attachment_meta(attachment_id,key,value)
-                 SELECT attachment_id,'audio',json_object('duration',duration,'peaks',json(peaks))
+                 SELECT attachment_id,'audio',json_object('duration_ms',CAST(round(duration*1000) AS INTEGER),'peaks',json(peaks))
                  FROM session_attachment_audio WHERE true ON CONFLICT(attachment_id,key) DO NOTHING;
                  DROP TABLE session_attachment_audio;",
         )?;
@@ -743,7 +744,10 @@ fn migrate_attachment_metadata(db: &Connection) -> Result<()> {
          FROM session_attachment_meta WHERE key='transcription_status'
          ON CONFLICT(attachment_id,key) DO UPDATE SET value=json_patch(value,excluded.value)
          WHERE trim(coalesce(json_extract(value,'$.text'),''))='';
-         DELETE FROM session_attachment_meta WHERE key='transcription_status';",
+         DELETE FROM session_attachment_meta WHERE key='transcription_status';
+         UPDATE session_attachment_meta SET value=json_set(json_remove(value,'$.duration'),
+           '$.duration_ms',CAST(round(json_extract(value,'$.duration')*1000) AS INTEGER))
+         WHERE key='audio' AND json_extract(value,'$.duration') IS NOT NULL;",
     )?;
     Ok(())
 }

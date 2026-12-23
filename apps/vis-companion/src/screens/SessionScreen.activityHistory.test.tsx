@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // #212: removing the toolbar must not lose independently retained histories.
-import type { ActivityProjection } from '../lib/activity';
+import type { ActivityProjection } from '../lib/wire.generated';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderSessionScreen, sessionFixture, turnStep } from './session-screen-harness';

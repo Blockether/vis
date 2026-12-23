@@ -10,7 +10,7 @@ import {
   type McpAppDisplayMode,
   type McpAppEnvelope,
 } from '../lib/mcp-app';
-import type { IterationAttachment } from '../lib/types';
+import type { IterationAttachment } from '../lib/wire.generated';
 import { OverlayScreen } from './DocArtifact';
 import { FullScreenIcon } from './icons';
 import { Item } from '@/components/ui/item';

@@ -1,4 +1,4 @@
-import type { Session } from './types';
+import type { Session } from './wire.generated';
 
 type Receiver = (base: string, row: Session) => void;
 

@@ -1,17 +1,17 @@
 import { useId } from 'react';
 import { useChunkDisclosure } from '../lib/chunk-hold';
-import type { Subagent } from '../lib/types';
+import type { AgentsAgent } from '../lib/wire.generated';
 
 type Stage = {
   key: string;
   label: string;
-  agent?: Subagent;
+  agent?: AgentsAgent;
   inputs: Stage[];
   level: number;
   slot: number;
 };
 
-export function stageGraph(rows: readonly Subagent[]) {
+export function stageGraph(rows: readonly AgentsAgent[]) {
   const nodes = new Map<string, Stage>();
   function get(parent: string, id: string) {
     const key = JSON.stringify([parent, id]);

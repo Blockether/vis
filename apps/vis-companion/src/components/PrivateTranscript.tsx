@@ -1,4 +1,4 @@
-import type { TranscriptTurn } from '../lib/types';
+import type { HeldTurn } from '../lib/types';
 import { StoredTurnRow } from './TranscriptRows';
 
 export type History = {
@@ -12,7 +12,7 @@ export function PrivateTranscript({ messages }: Pick<History, 'messages'>) {
 
 function messageRows(messages: History['messages']) {
   return messages.map(({ turn_id, question, answer }) => {
-    const turn: TranscriptTurn = {
+    const turn: HeldTurn = {
       turn_id,
       request: question,
       status: 'completed',

@@ -13,7 +13,7 @@ import {
   referencePlan,
   referenceRange,
 } from '../lib/reference-open';
-import type { FileMedia, IterationAttachment } from '../lib/types';
+import type { FilePreview, IterationAttachment } from '../lib/wire.generated';
 import { OverlayScreen } from './DocArtifact';
 import { MediaPreview } from './FileView';
 import { PdfReader } from './PdfArtifact';
@@ -24,7 +24,7 @@ import { overlayLayer } from '@/components/ui/layers';
 /** What the gateway said about the file of a reference, read once for its stream address. */
 type ReferenceRead =
   | { state: 'reading' }
-  | { state: 'media'; file: FileMedia }
+  | { state: 'media'; file: Extract<FilePreview, { kind: 'media' }> }
   | { state: 'card'; note?: string };
 
 /**
@@ -43,6 +43,13 @@ type ReferenceRead =
  * the desktop, in the browser of a phone, or as a download. A press on the path opens the
  * file preview, which opens the editor on the gateway machine.
  */
+/** The fields of a file that this card or player reads. */
+type ReferenceFile = Pick<
+  IterationAttachment,
+  | 'index' | 'iteration_id' | 'filename' | 'media_type' | 'size' | 'storage' | 'path'
+  | 'transcription' | 'transcription_status' | 'transcription_segments'
+>;
+
 export function ReferenceAttachment({
   client,
   sid,
@@ -51,7 +58,7 @@ export function ReferenceAttachment({
 }: {
   client: GatewayClient;
   sid: string;
-  attachment: IterationAttachment;
+  attachment: ReferenceFile;
   /** What a press on the path does. The default is the file preview of the screen. */
   onOpenPath?: ((path: string) => void) | null;
 }) {
@@ -63,7 +70,7 @@ export function ReferenceAttachment({
 }
 
 /** The display name of a reference: its file name, else the last part of its path. */
-function referenceName(attachment: IterationAttachment): string {
+function referenceName(attachment: ReferenceFile): string {
   const path = attachment.path ?? '';
   return attachment.filename || path.slice(path.lastIndexOf('/') + 1) || 'attachment';
 }
@@ -80,7 +87,7 @@ function ReferenceFile({
 }: {
   client: GatewayClient;
   sid: string;
-  attachment: IterationAttachment;
+  attachment: ReferenceFile;
   onOpenPath?: ((path: string) => void) | null;
 }) {
   const name = referenceName(attachment);
@@ -198,7 +205,7 @@ function ReferenceStream({
 }: {
   client: GatewayClient;
   sid: string;
-  attachment: IterationAttachment;
+  attachment: ReferenceFile;
   onOpenPath?: ((path: string) => void) | null;
 }) {
   const path = attachment.path ?? '';
@@ -231,7 +238,7 @@ function ReferenceStream({
   // The ticket in the stream address has an expiry. A player that seeks after it gets an
   // error, so the row reads the preview again once for a new address, as the file
   // preview does. Another error is a real failure.
-  const failed = (file: FileMedia) => {
+  const failed = (file: Extract<FilePreview, { kind: 'media' }>) => {
     if (isRenewed.current || Date.now() < file.expires_at) {
       setRead({ state: 'card', note: `Vis cannot play ${name}.` });
       return;
@@ -285,7 +292,7 @@ export function ReferenceCard({
   onOpenPath,
   note,
 }: {
-  attachment: IterationAttachment;
+  attachment: ReferenceFile;
   /** What a press on the name does. */
   onOpen?: () => void;
   onOpenPath?: ((path: string) => void) | null;

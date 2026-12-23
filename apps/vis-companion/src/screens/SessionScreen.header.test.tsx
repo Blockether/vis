@@ -4,6 +4,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import { sessionAgent } from '../test-wire';
 
 // Regression, user report (a tablet showed a full band of composer chrome under
 // the open artifacts sheet): the sheet covered the transcript and left the
@@ -107,7 +108,7 @@ describe('the composer under an open artifacts sheet', () => {
 describe('a subagent session', () => {
   it('has no composer, and its header shows only the session title', async () => {
     renderSessionScreen({
-      session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
+      session: sessionFixture({ title: 'Fix the parser', agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }) }),
       client: {},
     });
     expect(await screen.findByRole('heading', { name: 'Fix the parser' })).toBeInTheDocument();
@@ -116,7 +117,7 @@ describe('a subagent session', () => {
   });
 
   it('keeps roles out of the session title and opens actions from it', async () => {
-    const session = sessionFixture({ title: 'Review', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } });
+    const session = sessionFixture({ title: 'Review', agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }) });
     renderSessionScreen({
       session,
       client: { cachedAgents: () => [{ session_id: session.id, parent_id: 'lead', leader_id: 'lead',
@@ -132,7 +133,7 @@ describe('a subagent session', () => {
   it('opens the parent with ←', async () => {
     const opened: string[] = [];
     renderSessionScreen({
-      session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
+      session: sessionFixture({ title: 'Fix the parser', agent: sessionAgent({ role: 'subagent', parent_id: 'lead', leader_id: 'lead' }) }),
       client: {},
       onOpenSession: (sid) => void opened.push(sid),
     });

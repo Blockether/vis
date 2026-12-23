@@ -10,9 +10,11 @@ import { render } from '@testing-library/react';
 
 import { projectPath, sessionIsArchived, sessionIsLive, sessionWasStopped } from '../lib/fleet';
 import { SessionsScreen } from './SessionsScreen';
-import type { GatewayConn, ProjectOverview, Session, SessionGroup } from '../lib/types';
+import type { ProjectOverview, Session, SessionGroup } from '../lib/wire.generated';
+import type { GatewayConn } from '../lib/types';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SharedPayload } from '../lib/share-intake';
+import { projectTally, sessionRow } from '../test-wire';
 
 export interface MachineFixture {
   /** Shown as the machine's name; the URL is assigned by the harness. */
@@ -59,7 +61,7 @@ export interface MachineFixture {
    */
   holdsList?: boolean;
   /** Persisted projects, including roots that do not have a session yet. */
-  projects?: ProjectOverview[];
+  projects?: ProjectOverview['projects'][number][];
   /** Gateway-owned bands, whose rows ride beside a project page. */
   groups?: SessionGroup[];
   routes?: Record<string, unknown>;
@@ -92,15 +94,13 @@ const blackhole = (signal?: AbortSignal | null) =>
 
 /** A session row, filled in enough for the list to group and sort it. */
 export function listSession(overrides: Partial<Session> = {}): Session {
-  return {
-    id: 's1',
+  return sessionRow({
     title: 'A session',
-    status: 'idle',
     turn_count: 1,
-    modified_at: new Date('2024-05-01T10:00:00Z').toISOString(),
+    modified_at: Date.parse('2024-05-01T10:00:00Z'),
     root: '/Users/dev/project',
     ...overrides,
-  } as Session;
+  });
 }
 
 /** Bands of the list order the GATEWAY owns, best first (`state/session-ranking`). */
@@ -116,8 +116,7 @@ function bandOf(row: Session, dirty: ReadonlySet<string>): number {
 /** Where a row sits inside its band: the rank it was starred with, else its recency. */
 function sortKey(row: Session, band: number): number {
   if (band === FAVORITE_BAND) return row.favorite_rank ?? 0;
-  const stamp = Date.parse(row.modified_at ?? row.created_at ?? '');
-  return -(Number.isFinite(stamp) ? stamp : 0);
+  return -(row.modified_at ?? row.created_at);
 }
 
 /**
@@ -159,7 +158,7 @@ function listCursor(row: Session, dirty: ReadonlySet<string>, recent = false): s
  * watermarks decide it for the whole store. STOPPED is the part of NEW whose newest
  * turn stopped.
  */
-function overviewFor(rows: Session[], saved: ProjectOverview[] = []) {
+function overviewFor(rows: Session[], saved: ProjectOverview['projects'][number][] = []) {
   const byRoot = new Map<string, Session[]>();
   for (const row of rows)
     byRoot.set(projectPath(row), [...(byRoot.get(projectPath(row)) ?? []), row]);
@@ -201,7 +200,7 @@ function overviewFor(rows: Session[], saved: ProjectOverview[] = []) {
 export function sessionsWindow(
   rows: Session[],
   url: URL,
-  projects: ProjectOverview[] = [],
+  projects: ProjectOverview['projects'][number][] = [],
   groups: SessionGroup[] = [],
 ) {
   // The device sends the ONE fact this gateway cannot know: which of its sessions
@@ -437,15 +436,7 @@ export function renderSessionsScreen({
       const root = typeof body.root === 'string' ? body.root : '';
       let project = machine.projects?.find((entry) => entry.root === root);
       if (!project) {
-        project = {
-          root,
-          project_id: `project-${++created}`,
-          name: '',
-          session_count: 0,
-          live_count: 0,
-          awaiting_count: 0,
-          last_activity_ms: 0,
-        };
+        project = projectTally({ root, project_id: `project-${++created}`, name: '' });
         machine.projects = [...(machine.projects ?? []), project];
       }
       return answer({ id: project.project_id });

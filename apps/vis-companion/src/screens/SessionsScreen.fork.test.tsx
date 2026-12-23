@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient } from '../lib/gateway';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { sessionGroup } from '../test-wire';
 
 let restore = () => {};
 afterEach(() => {
@@ -17,8 +18,8 @@ afterEach(() => {
 describe('forking a session from its list row', () => {
   it('forks a grouped session on one press with a short menu label', async () => {
     const groupId = 'group-forks';
-    const source = listSession({ id: 's1', title: 'A session', group_id: groupId });
-    const copy = listSession({ id: 'forked', title: 'A session (fork)', group_id: groupId });
+    const source = listSession({ id: 's1', title: 'A session', group_ids: [groupId] });
+    const copy = listSession({ id: 'forked', title: 'A session (fork)', group_ids: [groupId] });
     const opened: Array<[string, boolean | undefined]> = [];
     let view: ReturnType<typeof renderSessionsScreen>;
     view = renderSessionsScreen({
@@ -26,13 +27,7 @@ describe('forking a session from its list row', () => {
         {
           sessions: [source],
           groups: [
-            {
-              id: groupId,
-              owner_id: 'local',
-              name: 'Forks',
-              color: 'blue',
-              session_count: 1,
-            },
+            sessionGroup({ id: groupId, name: 'Forks', color: 'blue', session_count: 1 }),
           ],
           routes: { '/v1/sessions/s1/forks': { session: copy } },
         },

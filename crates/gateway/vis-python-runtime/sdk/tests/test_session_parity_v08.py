@@ -19,25 +19,35 @@ from blockether.vis import (
     types,
 )
 from blockether.vis.activity import Activity
-from jsonschema import validate
-from sdk_paths import CONTRACT
 from test_client import compatible, endpoint
 
 _SNAPSHOT = b"VISSNAP\0\xff\x04\x00"
 _SESSION_PATH = "/v1/sessions"
-_SCHEMA = json.loads((CONTRACT / "schema/gateway.json").read_text(encoding="utf-8"))[
-    "$defs"
-]
 _TURN = {
     "turn_id": "turn",
     "session_id": "one",
     "status": "completed",
-    "request_kind": "prompt",
+    "request_kind": "user",
     "created_at": 1,
     "content": [
-        {"type": "conversation", "phase": "progress", "text": "Not an answer"},
-        {"type": "conversation", "phase": "answer", "text": "First paragraph"},
-        {"type": "conversation", "phase": "answer", "text": "Second paragraph"},
+        {
+            "id": "1",
+            "type": "conversation",
+            "phase": "progress",
+            "text": "Not an answer",
+        },
+        {
+            "id": "2",
+            "type": "conversation",
+            "phase": "answer",
+            "text": "First paragraph",
+        },
+        {
+            "id": "3",
+            "type": "conversation",
+            "phase": "answer",
+            "text": "Second paragraph",
+        },
     ],
 }
 _CREATE_OPTIONS = {
@@ -70,7 +80,7 @@ def _respond(method, path, body):
         rows = [{"id": "empty"}] if query.get("include_empty") == ["true"] else []
         return 200, {"sessions": rows}
     if method == "GET" and target.path == f"{_SESSION_PATH}/one/turns/turn":
-        validate(_TURN, {**_SCHEMA["turn"], "$defs": _SCHEMA})
+        _contracts.validate("gateway", "turn", _TURN)
         return 200, _TURN
     if method == "GET" and target.path == f"{_SESSION_PATH}/one/snapshot":
         return 200, _SNAPSHOT, "application/octet-stream"

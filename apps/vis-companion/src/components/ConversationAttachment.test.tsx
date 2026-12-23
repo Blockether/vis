@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TranscriptAttachment } from '../lib/types';
+import type { HeldAttachment } from '../lib/types';
 import { ConversationAttachment, UserMessage } from './ChatContent';
 
 afterEach(() => {
@@ -11,7 +11,7 @@ afterEach(() => {
 
 describe('inline file', () => {
   function show(filename: string, media_type: string, content: string) {
-    const attachment: TranscriptAttachment = { filename, media_type, base64: btoa(content), source: 'tool' };
+    const attachment: HeldAttachment = { filename, media_type, base64: btoa(content), source: 'tool' };
     const { container } = render(<ConversationAttachment attachment={attachment} />);
     expect(screen.queryByText('You')).toBeNull();
     return container;
@@ -73,7 +73,7 @@ describe('inline file', () => {
 });
 
 it('does not resolve a stored id or show tool files on the user side of a turn', () => {
-  const attachment = { id: 'stored', filename: 'report.txt', media_type: 'text/plain', source: 'tool' };
+  const attachment = { id: 'stored', filename: 'report.txt', media_type: 'text/plain', source: 'tool' as const };
   const fetch = vi.spyOn(globalThis, 'fetch');
   render(<ConversationAttachment attachment={attachment} />);
   render(<UserMessage attachments={[{ ...attachment, base64: btoa('hidden') }]}>Question</UserMessage>);

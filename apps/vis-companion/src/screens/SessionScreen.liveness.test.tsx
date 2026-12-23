@@ -9,7 +9,7 @@ import gatewaySchema from '../../../../contract/schema/gateway.json';
 import { attached, attachTransport } from '../lib/attach-test-fixture';
 import { GatewayClient, GatewayError, type AttachControl } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
-import type { TranscriptTurn } from '../lib/types';
+import type { HeldTurn } from '../lib/types';
 import { stepRevisions } from '../dev/story-steps';
 import { attachedTurn, renderSessionScreen, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep } from './session-screen-harness';
 
@@ -40,7 +40,7 @@ describe('a cached turn with no terminal frame', () => {
       return () => {};
     },
   };
-  const completed: TranscriptTurn = {
+  const completed: HeldTurn = {
     turn_id: tid,
     request: 'Wait for the result',
     status: 'completed',
@@ -68,7 +68,7 @@ describe('a cached turn with no terminal frame', () => {
 
   it('shows the persisted answer on the first open and the next open', async () => {
     const previous = { ...completed, turn_id: 'previous', request: 'Earlier turn', content: [] };
-    let rows: TranscriptTurn[] = [previous];
+    let rows: HeldTurn[] = [previous];
     const client = {
       ...cachedTurn(),
       cachedTranscript: () => rows,
@@ -97,7 +97,7 @@ describe('a cached turn with no terminal frame', () => {
 
   it('uses a completed row from a warm read when the cold read finds no change', async () => {
     const previous = { ...completed, turn_id: 'previous', request: 'Earlier turn', content: [] };
-    let rows: TranscriptTurn[] = [previous];
+    let rows: HeldTurn[] = [previous];
     const client = {
       ...cachedTurn(),
       cachedTranscript: () => rows,
@@ -118,8 +118,8 @@ describe('a cached turn with no terminal frame', () => {
   });
 
   it('does not apply an outgoing session status read to the next session', async () => {
-    let answerStatus: (row: TranscriptTurn) => void = () => {};
-    const turnStatus = vi.fn(() => new Promise<TranscriptTurn>((resolve) => { answerStatus = resolve; }));
+    let answerStatus: (row: HeldTurn) => void = () => {};
+    const turnStatus = vi.fn(() => new Promise<HeldTurn>((resolve) => { answerStatus = resolve; }));
     const transcript = vi.fn(async () => []);
     const stream = subscriptionHub();
     const view = renderSessionScreen({ client: { ...cachedTurn(), turnStatus, transcript },
@@ -217,7 +217,7 @@ it.each(['completed', 'cancelled'] as const)('settles a %s turn on return with n
   const tid = 'while-hidden';
   const t = attachTransport();
   hub = new SessionSubscriptionHub(t.client);
-  const row: TranscriptTurn = { turn_id: tid, status, request: 'Wait for the result', steps: [], revisions: [],
+  const row: HeldTurn = { turn_id: tid, status, request: 'Wait for the result', steps: [], revisions: [],
     content: [{ id: 'answer', type: 'prose', markdown: `Result: ${status}` }] };
   let ended = false;
   const turnStatus = vi.fn(async () => ended ? row : null);
@@ -496,7 +496,7 @@ it.each(['matching', 'matching late', 'idle', 'idle with stored row', 'unproven'
     hub = new SessionSubscriptionHub(t.client);
     const { submitTurn, accept } = delayedSubmit();
     const request = 'Long running message';
-    const row: TranscriptTurn = { turn_id: 'b', status: 'completed', request, steps: [], revisions: [],
+    const row: HeldTurn = { turn_id: 'b', status: 'completed', request, steps: [], revisions: [],
       content: [{ id: 'answer', type: 'prose', markdown: 'Stored answer.' }] };
     let stored = snapshot === 'idle with stored row';
     const turnStatus = vi.fn(async () => stored ? row : null);
@@ -543,7 +543,7 @@ const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 const stub = (id: string, seq: number, event_type = 'turn.started') => ({
   type: 'event.elided', session_id: 's1', turn_id: id, event_type, reason: 'frame_size', seq,
 });
-const stored = (id: string, request: string): TranscriptTurn => ({
+const stored = (id: string, request: string): HeldTurn => ({
   turn_id: id, status: 'completed', request, steps: [], revisions: [],
   content: [{ id: 'answer', type: 'prose', markdown: `Stored answer ${id}.` }],
 });
@@ -591,7 +591,7 @@ it('does not resume past an elided start when neither snapshot nor row proves it
 
 it('cancels the 8 second fallback when independent cold history proves the turn', async () => {
   const row = stored('b', 'Large completed prompt');
-  let history: TranscriptTurn[] = [];
+  let history: HeldTurn[] = [];
   const turnStatus = vi.fn(() => new Promise(() => {}));
   const t = setup({ turnStatus, openingTranscript: async () => history, transcriptIfMoved: async () => history });
   await tick();
@@ -614,7 +614,7 @@ it('does not render a duplicate prompt before the direct receipt when history wi
   const { submitTurn, accept } = delayedSubmit();
   const prompt = 'Large direct prompt while the reply is pending';
   const row = stored('b', prompt);
-  let rows: TranscriptTurn[] = [];
+  let rows: HeldTurn[] = [];
   const t = setup({ submitTurn, cachedTranscript: () => rows, openingTranscript: async () => rows,
     transcriptIfMoved: async () => rows, turnStatus: async () => null });
   await tick();
@@ -657,7 +657,7 @@ it('does not post a deferred receipt recovery after the already pending snapshot
 it('does not use a sibling row with the same prompt as proof of the local send', async () => {
   const { submitTurn, accept } = delayedSubmit();
   const prompt = 'Send the same prompt';
-  let history: TranscriptTurn[] = [];
+  let history: HeldTurn[] = [];
   const t = setup({ submitTurn, openingTranscript: async () => history, turnStatus: async () => null });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10 })));
@@ -888,7 +888,7 @@ it.each([...byIdStatuses, gatewaySchema.$defs.turn_open_status.enum[2]])(
 it('clears an elided terminal from its stored turn', async () => {
   const row = stored('a', 'Request a');
   const turnStatus = vi.fn(async () => row);
-  let history: TranscriptTurn[] = [];
+  let history: HeldTurn[] = [];
   const t = setup({ turnStatus, transcript: async () => history });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
@@ -1041,7 +1041,7 @@ it('puts the stored row of an earlier page in the place of the turn that ended w
   const old = { ...stored('a', 'Request a'), position: 1,
     steps: [turnStep('a', 1, { status: 'done', assistant_prose: 'Recovered old step' })] };
   const row = turnRow(old);
-  let history: TranscriptTurn[] = [];
+  let history: HeldTurn[] = [];
   let offset = 1;
   const transcriptEarlier = vi.fn(async () => {
     offset = 0;
@@ -1097,7 +1097,7 @@ it.each([false, true])('does not use a queued reply after deletion that never bo
 });
 
 it.each([true, false])('does not read an old gap by ID outside a cold page: other reads succeed=%s', async (ok) => {
-  let history: TranscriptTurn[] = [];
+  let history: HeldTurn[] = [];
   const turnStatus = vi.fn(async () => null);
   const liveViews = vi.fn().mockResolvedValueOnce([]).mockImplementationOnce(async () => {
     if (!ok) throw new Error('View read failed');
@@ -1131,7 +1131,7 @@ it.each([true, false])('does not read an old gap by ID outside a cold page: othe
 
 it('keeps an elided end that no read proves, and applies its row in place after the cold read', async () => {
   const row = stored('ended', 'Request ended');
-  let history: TranscriptTurn[] = [{ ...row, status: 'running', content: [] }, stored('later', 'Later request')];
+  let history: HeldTurn[] = [{ ...row, status: 'running', content: [] }, stored('later', 'Later request')];
   const turnStatus = vi.fn(async () => { throw new Error('Turn read failed'); });
   const t = setup({ openingTranscript: async () => history, turnStatus });
   await tick();

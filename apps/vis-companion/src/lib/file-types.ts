@@ -7,14 +7,14 @@ export type FileType = { media: string; language?: string };
 const TYPES: Readonly<Record<string, FileType>> = table['x-vis-extensions'];
 
 /** The lower-case extension of a name, without the dot; '' when it has none. */
-export function extensionOf(filename: string | undefined): string {
+export function extensionOf(filename: string | null | undefined): string {
   const name = (filename ?? '').trim().toLowerCase();
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(dot + 1) : '';
 }
 
 /** The row of the table for a name, or undefined for an unknown extension. */
-export function fileTypeOf(filename: string | undefined): FileType | undefined {
+export function fileTypeOf(filename: string | null | undefined): FileType | undefined {
   const extension = extensionOf(filename);
   return Object.hasOwn(TYPES, extension) ? TYPES[extension] : undefined;
 }

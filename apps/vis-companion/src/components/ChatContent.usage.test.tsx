@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TranscriptTurn } from '../lib/types';
+import type { HeldTurn } from '../lib/types';
 import { AssistantMessage } from './ChatContent';
 import { storyTrace } from '../dev/story-steps';
 
-const goalTurn: TranscriptTurn = {
+const goalTurn: HeldTurn = {
   turn_id: 'goal-usage', ...storyTrace(),
   request: '/goal Verify the usage footer',
   status: 'completed',
@@ -129,7 +129,7 @@ describe('goal usage footer', () => {
     },
   );
 
-  it.each(['cancelled', 'error'])('keeps spent usage on a %s goal turn', (status) => {
+  it.each(['cancelled', 'error'] as const)('keeps spent usage on a %s goal turn', (status) => {
     const view = render(<AssistantMessage turn={{ ...goalTurn, status }} />);
     expect(view.container.querySelector('footer')).toHaveTextContent('100→20 ↺ 70');
     expect(view.container.querySelector('footer')).toHaveTextContent('~$0.0123');
@@ -170,7 +170,7 @@ describe('goal usage footer', () => {
     },
   );
 
-  it.each(['running', 'queued', ])(
+  it.each(['running', 'queued'] as const)(
     'does not show a finished summary while a goal is %s',
     (status) => {
       const view = render(<AssistantMessage turn={{ ...goalTurn, status }} />);

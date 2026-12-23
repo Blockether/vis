@@ -10,7 +10,7 @@ import type { GatewayClient } from '../../lib/gateway';
 import { livePlacement, type LiveView } from '../../lib/live-view';
 import { useVisitState } from '../../lib/review-memory';
 import { useSessionViews } from '../../lib/session-views';
-import type { TranscriptStep } from '../../lib/types';
+import type { HeldStep } from '../../lib/types';
 import { transcriptShowsRecord } from './filed-views';
 import type { SessionParts } from './model';
 import { rowId } from './turn-data';
@@ -27,7 +27,7 @@ export function useSessionSurfaces({
     async (viewId: string, turnId: string | undefined, signal: AbortSignal, seq = -1) => {
       if (!turnId) return transcriptShowsRecord(turnsRef.current, viewId)
         || transcriptShowsRecord(await loadTranscript(undefined, signal), viewId);
-      const findRecord = (steps: TranscriptStep[] | undefined) =>
+      const findRecord = (steps: HeldStep[] | undefined) =>
         steps?.find((step) => step.attachments?.some((entry) => entry.view_id === viewId));
       const shown = findRecord(turnsRef.current.find((row) => rowId(row) === turnId)?.steps);
       // Read after the close commit, not the steps held before it.

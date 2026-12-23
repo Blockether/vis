@@ -4,7 +4,7 @@ import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TurnAgents } from './AgentTeam';
 import { AssistantMessage, TranscriptChunk } from './ChatContent';
-import type { TranscriptTurn } from '../lib/types';
+import type { HeldTurn } from '../lib/types';
 import { storyTrace } from '../dev/story-steps';
 
 // Regression, reported as "scrolling a big session is slow, and it flickers":
@@ -140,11 +140,11 @@ function layout(box: HTMLElement, width: number, height: number): void {
     ({ width, height, top: 0, left: 0, right: width, bottom: height }) as DOMRect;
 }
 
-const turn: TranscriptTurn = {
+const turn: HeldTurn = {
   turn_id: 'turn-1',
   status: 'completed',
   ...storyTrace([{ id: 'iteration-1', blocks: [{ op: 'bash', stdout: 'ok\n' }] }]),
-} as TranscriptTurn;
+} as HeldTurn;
 
 function mount(streaming = false) {
   const view = render(<AssistantMessage turn={turn} streaming={streaming} />);

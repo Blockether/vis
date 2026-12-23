@@ -4,7 +4,7 @@
  */
 import { councilRequestContent } from './council-request';
 import { parseUserMessage } from './paste';
-import type { ContentBlock, CouncilRequest, RequestKind } from './types';
+import type { ContentBlock, RequestKind, TurnCouncil } from './wire.generated';
 
 /** One turn in the outline. */
 export interface OutlineEntry {
@@ -206,7 +206,7 @@ export function outlineEntry(turn: {
   request?: string;
   display_request?: string;
   request_kind?: RequestKind;
-  council?: CouncilRequest;
+  council?: TurnCouncil;
   attachments?: readonly unknown[];
   answer?: string;
   content?: readonly ContentBlock[];

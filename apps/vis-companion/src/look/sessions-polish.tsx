@@ -1,18 +1,19 @@
 import { useEffect, useRef } from 'react';
-import { renderSessionsScreen, listSession } from '../screens/sessions-screen-harness';
-import type { Session, SessionGroup } from '../lib/types';
+import { renderSessionsScreen } from '../screens/sessions-screen-harness';
+import type { Session, SessionGroup } from '../lib/wire.generated';
+import { projectTally, sessionGroup, sessionRow } from '../test-wire';
 
 /**
  * The Sessions list as it stands (`now`) and a proposed polish (`polish`) on the same components.
  * The polish is a style layer only, so both states paint the real DOM.
  */
 const ROOT = '/Users/dev/vis';
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const ago = (minutes: number) => Date.now() - minutes * 60_000;
 const GROUPS: SessionGroup[] = [
-  { id: 'g-ui', owner_id: 'local', name: 'Refactor UI', color: 'blue', session_count: 3 },
-  { id: 'g-gw', owner_id: 'local', name: 'Gateway', color: 'amber', session_count: 2 },
-] as SessionGroup[];
-const ROWS: Session[] = [
+  sessionGroup({ id: 'g-ui', name: 'Refactor UI', color: 'blue', session_count: 3 }),
+  sessionGroup({ id: 'g-gw', name: 'Gateway', color: 'amber', session_count: 2 }),
+];
+const ROWS: Session[] = ([
   ['1fa3f991', 'Usuwanie napisów z interfejsu', 4, 3, 'g-ui'],
   ['06fe95b7', 'Delete or Not Provider Decision', 1, 55, 'g-ui'],
   ['215644cb', 'Casual Polish Greeting Chat', 7, 60, 'g-ui'],
@@ -20,12 +21,12 @@ const ROWS: Session[] = [
   ['4e77d210', 'Gateway IPv6 bind', 3, 1500, 'g-gw'],
   ['b81f0c3e', 'Release notes v0.5.36', 2, 2900, null],
   ['c3d2e1f0', 'Fix flaky TUI test', 5, 4000, null],
-].map(([id, title, turns, minutes, group]) =>
-  listSession({ id: `${id}-0000-4000-8000-000000000000`, title, turn_count: turns, modified_at: ago(minutes as number), root: ROOT, project_id: 'p-vis', group_ids: group ? [group] : [] } as Partial<Session>),
+] satisfies [string, string, number, number, string | null][]).map(([id, title, turns, minutes, group]) =>
+  sessionRow({ id: `${id}-0000-4000-8000-000000000000`, title, turn_count: turns, modified_at: ago(minutes), root: ROOT, project_id: 'p-vis', group_ids: group ? [group] : [] }),
 );
 
 const TOWER: Session[] = ['Bench nightly', 'Index rebuild', 'Disk alert'].map((title, i) =>
-  listSession({ id: `7${i}aa0000-0000-4000-8000-000000000000`, title, turn_count: 2, modified_at: ago(10 + i), root: '/home/dev/infra', is_unread: true } as Partial<Session>),
+  sessionRow({ id: `7${i}aa0000-0000-4000-8000-000000000000`, title, turn_count: 2, modified_at: ago(10 + i), root: '/home/dev/infra', is_unread: true }),
 );
 
 const POLISH = `
@@ -164,14 +165,14 @@ export function SessionsPolishScene({ state: asked, ready }: { state: string; re
       }
       // The chip state has answers nobody read, so the machine tabs show their count.
       const rows = ['line', 'tight', 'rail', 'plain', 'ink', 'mark'].includes(state)
-        ? ROWS.map((row, i) =>
+        ? ROWS.map((row, i): Session =>
             i === 1 ? { ...row, live: true, current_turn_id: 't-1', status: 'running' }
             : i === 3 || i === 5 ? { ...row, is_unread: true, unread_answers: 1 }
             : row)
         : state === 'chip' || state === 'real' || state === 'line' || state.startsWith('rows') ? ROWS.map((row, i) => (i === 0 || i === 3 ? { ...row, is_unread: true } : row)) : ROWS;
       const view = renderSessionsScreen({
         machines: [
-          { label: 'mac', sessions: rows, groups: GROUPS, projects: [{ root: ROOT, project_id: 'p-vis', name: 'vis', session_count: rows.length, live_count: 0, awaiting_count: 0, last_activity_ms: Date.now() }] },
+          { label: 'mac', sessions: rows, groups: GROUPS, projects: [projectTally({ root: ROOT, project_id: 'p-vis', name: 'vis', session_count: rows.length, live_count: 0, awaiting_count: 0, last_activity_ms: Date.now() })] },
           ...(state === 'chip' || state === 'mark' || state === 'real' || state === 'line' || state.startsWith('rows') ? [{ label: 'tower', sessions: TOWER }] : []),
         ],
       });
@@ -190,7 +191,7 @@ export function SessionsPolishScene({ state: asked, ready }: { state: string; re
           const m = Math.round(ms / 60_000);
           return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
         };
-        const byTitle = new Map(ROWS.map((row) => [row.title, Date.parse(row.modified_at!)]));
+        const byTitle = new Map(ROWS.map((row) => [row.title, row.modified_at ?? row.created_at]));
         for (const time of document.querySelectorAll<HTMLElement>('section[data-project-root] span.col-start-2.row-start-2')) {
           let row: HTMLElement | null = time;
           let at: number | undefined;

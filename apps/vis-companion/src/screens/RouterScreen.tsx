@@ -2,7 +2,8 @@ import { useAbortableLoad } from '../lib/use-abortable-load';
 import { hasHardwarePointer } from '../lib/pointer';
 import { useCallback, useEffect, useLayoutEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { GatewayClient } from '../lib/gateway';
-import type { ModelPref, RouterProvider } from '../lib/types';
+import type { SessionModelPair } from '../lib/wire.generated';
+import type { RouterProvider } from '../lib/types';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Popover, PopoverContent } from '@/components/ui/popover';
@@ -32,13 +33,13 @@ interface Props {
   sid?: string;
   onClose: () => void;
   /** The model the person picked. */
-  onPicked?: (pref: ModelPref | null) => void;
+  onPicked?: (pref: SessionModelPair) => void;
   /**
    * Choose mode, for a models setting: a pick goes here instead of the session pin.
    * Resolves true when the choice is saved.
    */
-  onChoose?: (pref: ModelPref) => Promise<boolean>;
-  pin?: ModelPref | null;
+  onChoose?: (pref: NonNullable<SessionModelPair>) => Promise<boolean>;
+  pin?: SessionModelPair;
   /** The model button. With it the picker opens as a panel standing on that button. */
   anchor?: HTMLElement | null;
   /** The levels of the current model, first in the panel's foot. */
@@ -479,7 +480,7 @@ function useModelSelection({ client, sid, pin, onChoose, onPicked, onClose }: Pi
   'client' | 'sid' | 'pin' | 'onChoose' | 'onPicked' | 'onClose'>) {
   // The session's project decides the providers that only projects register (#410).
   const fleet = useProviderFleet(client, sid);
-  const [pinned, setPref] = useState<ModelPref | null>(null);
+  const [pinned, setPref] = useState<SessionModelPair>(null);
   const pref = onChoose ? null : pin === undefined ? pinned : pin;
   const [picking, setPicking] = useState<string | null>(null);
   const loadPref = useCallback(
@@ -511,7 +512,7 @@ function useModelSelection({ client, sid, pin, onChoose, onPicked, onClose }: Pi
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  async function choose(next: ModelPref, key: string) {
+  async function choose(next: NonNullable<SessionModelPair>, key: string) {
     setPicking(key);
     await (async () => {
       if (await onChoose!(next)) onClose();

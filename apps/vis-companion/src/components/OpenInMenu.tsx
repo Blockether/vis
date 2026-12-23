@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import type { GatewayClient } from "../lib/gateway";
 import { canOpenOnHost } from "../lib/host";
-import type { FileOpener } from "../lib/types";
+import type { FileOpeners } from '../lib/wire.generated';
 import { AppMark } from "./AppMark";
 import { ChevronIcon } from "./icons";
 import { Button } from "@/components/ui/button";
@@ -37,8 +37,8 @@ function saveChoice(id: string): void {
 }
 
 /** The openers of the session's gateway host, or `null` while they load. */
-function useOpeners(client: GatewayClient, sid: string): FileOpener[] | null {
-  const [openers, setOpeners] = useState<FileOpener[] | null>(null);
+function useOpeners(client: GatewayClient, sid: string): FileOpeners['openers'][number][] | null {
+  const [openers, setOpeners] = useState<FileOpeners['openers'][number][] | null>(null);
   useEffect(() => {
     const abort = new AbortController();
     client
@@ -79,7 +79,7 @@ export function OpenInMenu({
   if (!isHost || !openers || openers.length === 0) return null;
   const chosen = openers.find((opener) => opener.id === choice) ?? openers[0];
 
-  const open = (opener: FileOpener) => {
+  const open = (opener: FileOpeners['openers'][number]) => {
     setIsOpening(true);
     onFailure(null);
     void client

@@ -22,12 +22,8 @@ import { candidateMediaType, isVideoMediaType } from './attachments';
 import { fileTypeOf } from './file-types';
 import { APP_ATTACHMENT_MEDIA } from './live-view';
 import { MCP_APP_MEDIA } from './mcp-app';
-import type {
-  IterationAttachment,
-  SessionArtifactRow,
-  TranscriptionSegment,
-  TranscriptTurn,
-} from './types';
+import type { IterationAttachment, SessionArtifactRow, TranscriptionSegment } from './wire.generated';
+import type { HeldTurn } from './types';
 
 /** Media types that ride the transcript as a document, never as model input. */
 const FRAME_MEDIA = new Set(['application/pdf', 'text/html', 'application/xhtml+xml']);
@@ -59,14 +55,14 @@ function baseMedia(mime: string | undefined): string {
   return (mime ?? '').split(';')[0].trim().toLowerCase();
 }
 
-function extensionOf(filename: string | undefined): string {
+function extensionOf(filename: string | null | undefined): string {
   const name = (filename ?? '').trim().toLowerCase();
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(dot + 1) : '';
 }
 
 /** Workbooks leave the app as files, never as an iframe or a text table. */
-export function isXlsxMedia(mime: string | undefined, filename?: string): boolean {
+export function isXlsxMedia(mime: string | undefined, filename?: string | null): boolean {
   return baseMedia(mime) === XLSX_MEDIA || extensionOf(filename) === 'xlsx';
 }
 
@@ -85,7 +81,7 @@ const ARCHIVE_EXTENSIONS = new Set(['zip', 'gz', 'tgz', 'tar', '7z', 'rar']);
 const ZIP_CONTAINER_EXTENSIONS = new Set(['xlsx', 'docx', 'pptx', 'odt', 'ods', 'odp', 'epub', 'jar', 'apk']);
 
 /** A ZIP archive: the app lists and opens its entries itself. */
-export function isZipMedia(mime: string | undefined, filename?: string): boolean {
+export function isZipMedia(mime: string | undefined, filename?: string | null): boolean {
   const extension = extensionOf(filename);
   if (extension === 'zip') return true;
   if (ZIP_CONTAINER_EXTENSIONS.has(extension)) return false;
@@ -93,7 +89,7 @@ export function isZipMedia(mime: string | undefined, filename?: string): boolean
 }
 
 /** Any archive: it leaves the app as a file that the file manager shows. */
-export function isArchiveMedia(mime: string | undefined, filename?: string): boolean {
+export function isArchiveMedia(mime: string | undefined, filename?: string | null): boolean {
   const extension = extensionOf(filename);
   if (ARCHIVE_EXTENSIONS.has(extension)) return true;
   if (ZIP_CONTAINER_EXTENSIONS.has(extension)) return false;
@@ -101,7 +97,7 @@ export function isArchiveMedia(mime: string | undefined, filename?: string): boo
 }
 
 /** Markdown: rendered as prose, not shown as source. */
-export function isMarkdownMedia(mime: string | undefined, filename?: string): boolean {
+export function isMarkdownMedia(mime: string | undefined, filename?: string | null): boolean {
   const media = baseMedia(mime);
   if (media === 'text/markdown' || media === 'text/x-markdown') return true;
   if (media && media !== 'text/plain' && media !== 'application/octet-stream') return false;
@@ -109,7 +105,7 @@ export function isMarkdownMedia(mime: string | undefined, filename?: string): bo
 }
 
 /** Tabular text the app renders as a sortable data grid. */
-export function isTableMedia(mime: string | undefined, filename?: string): boolean {
+export function isTableMedia(mime: string | undefined, filename?: string | null): boolean {
   const media = baseMedia(mime);
   if (TABLE_MEDIA.has(media)) return true;
   if (media && media !== 'application/octet-stream' && media !== 'text/plain') return false;
@@ -117,7 +113,7 @@ export function isTableMedia(mime: string | undefined, filename?: string): boole
 }
 
 /** Subtitles (WebVTT or SRT): the app shows them as a timed transcript. */
-export function isSubtitleMedia(mime: string | undefined, filename?: string): boolean {
+export function isSubtitleMedia(mime: string | undefined, filename?: string | null): boolean {
   const media = baseMedia(mime);
   if (SUBTITLE_MEDIA.has(media)) return true;
   if (media && media !== 'application/octet-stream' && media !== 'text/plain') return false;
@@ -131,7 +127,7 @@ const VAGUE_MEDIA = new Set(['', 'application/octet-stream', 'binary/octet-strea
  * Source code: a name whose extension `contract/schema/media.json` gives a Prism
  * language. Markdown, a page, a table and subtitles keep their own readers.
  */
-export function isCodeMedia(mime: string | undefined, filename?: string): boolean {
+export function isCodeMedia(mime: string | undefined, filename?: string | null): boolean {
   const type = fileTypeOf(filename);
   if (!type?.language || type.language === 'markdown') return false;
   if (FRAME_MEDIA.has(type.media) || type.media.startsWith('image/')) return false;
@@ -140,7 +136,7 @@ export function isCodeMedia(mime: string | undefined, filename?: string): boolea
 }
 
 /** Text the app renders itself — markdown as prose, anything else verbatim. */
-export function isTextMedia(mime: string | undefined, filename?: string): boolean {
+export function isTextMedia(mime: string | undefined, filename?: string | null): boolean {
   if (isSubtitleMedia(mime, filename)) return false;
   if (TEXT_MEDIA.has(baseMedia(mime))) return true;
   if (isMarkdownMedia(mime, filename)) return true;
@@ -149,7 +145,7 @@ export function isTextMedia(mime: string | undefined, filename?: string): boolea
   return TEXT_EXTENSIONS.has(extensionOf(filename));
 }
 
-export function isDocMedia(mime: string | undefined, filename?: string): boolean {
+export function isDocMedia(mime: string | undefined, filename?: string | null): boolean {
   if (isXlsxMedia(mime, filename)) return false;
   return (
     isDiffMedia(mime) ||
@@ -171,7 +167,7 @@ export function isPdfMedia(mime: string | undefined): boolean {
   return baseMedia(mime) === 'application/pdf';
 }
 
-export function isVisualization(name: string | undefined, mime: string | undefined): boolean {
+export function isVisualization(name: string | null | undefined, mime: string | undefined): boolean {
   return !!name?.endsWith('.visualize.html') && baseMedia(mime) === 'text/html';
 }
 
@@ -198,12 +194,15 @@ export function docKindLabel(mime: string | undefined, filename?: string): strin
   return 'DOC';
 }
 
-export function attachmentIsImage(attachment: IterationAttachment): boolean {
+/** What names the kind of a file: a descriptor of the gateway, or a file that the app itself holds. */
+export type FileFacts = Partial<Pick<IterationAttachment, 'filename' | 'media_type' | 'kind' | 'storage' | 'path'>>;
+
+export function attachmentIsImage(attachment: FileFacts): boolean {
   const media = attachment.media_type ?? '';
   return media ? media.startsWith('image/') : attachment.kind === 'image';
 }
 
-export function attachmentIsVideo(attachment: IterationAttachment): boolean {
+export function attachmentIsVideo(attachment: FileFacts): boolean {
   // `attach` can store a clip as generic bytes. Use the same fallback as the picker.
   const name = attachment.filename?.trim() ?? '';
   return isVideoMediaType(candidateMediaType(extensionOf(name) ? name : '', attachment.media_type));
@@ -211,7 +210,7 @@ export function attachmentIsVideo(attachment: IterationAttachment): boolean {
 
 // A RECORDING is what the human asked to HEAR — a voice memo, a dictation, a clip
 // of a call. It has no frame to paint, so nothing here tries to give it one.
-export function attachmentIsAudio(attachment: IterationAttachment): boolean {
+export function attachmentIsAudio(attachment: FileFacts): boolean {
   const media = baseMedia(attachment.media_type);
   return media.startsWith('audio/') ||
     ((!media || media === 'application/octet-stream') && extensionOf(attachment.filename) === 'wav');
@@ -219,7 +218,7 @@ export function attachmentIsAudio(attachment: IterationAttachment): boolean {
 // A PDF, an HTML page or a written note is a DOCUMENT: `attach` clamps it to
 // `audience: "user"`, so its bytes never reach the model and the app owes the
 // human a reader for them instead of one more line in the recorded-files row.
-export function attachmentIsDoc(attachment: IterationAttachment): boolean {
+export function attachmentIsDoc(attachment: FileFacts): boolean {
   if (attachmentIsApp(attachment) || attachmentIsMcpApp(attachment)) return false;
   if (isXlsxMedia(attachment.media_type, attachment.filename)) return false;
   return (
@@ -236,7 +235,7 @@ export function attachmentIsDoc(attachment: IterationAttachment): boolean {
  * a clip streams from the gateway with seek, and another file shows a card that opens
  * the file preview.
  */
-export function attachmentIsReference(attachment: Partial<IterationAttachment>): boolean {
+export function attachmentIsReference(attachment: FileFacts): boolean {
   return (
     attachment.storage === 'reference' && typeof attachment.path === 'string' && attachment.path !== ''
   );
@@ -246,7 +245,7 @@ export function attachmentIsReference(attachment: Partial<IterationAttachment>):
  * How a reference shows: `stream` plays in a media element that reads the file from the
  * gateway with Range requests, and `card` names the file and opens its preview on a press.
  */
-export function referenceShape(attachment: IterationAttachment): 'stream' | 'card' {
+export function referenceShape(attachment: FileFacts): 'stream' | 'card' {
   return attachmentIsAudio(attachment) || attachmentIsVideo(attachment) ? 'stream' : 'card';
 }
 
@@ -258,7 +257,7 @@ export function referenceShape(attachment: IterationAttachment): 'stream' | 'car
  */
 export const LIVE_ARTIFACT_MEDIA = 'application/vnd.vis.live+ndjson';
 
-export function attachmentIsLive(attachment: Partial<IterationAttachment>): boolean {
+export function attachmentIsLive(attachment: FileFacts): boolean {
   return baseMedia(attachment.media_type) === LIVE_ARTIFACT_MEDIA;
 }
 
@@ -271,24 +270,24 @@ export function attachmentIsLive(attachment: Partial<IterationAttachment>): bool
  * sealed it with rather than the name of the run. The rail carries what a turn
  * PRODUCED; what the turn DID stays in the transcript.
  */
-export function attachmentIsArtifact(attachment: Partial<IterationAttachment>): boolean {
+export function attachmentIsArtifact(attachment: FileFacts): boolean {
   return !attachmentIsLive(attachment) && !attachmentIsApp(attachment) && !attachmentIsMcpApp(attachment);
 }
 
 /** An app attachment: its row opens the live app, not a file (`APP_ATTACHMENT_MEDIA`). */
-export function attachmentIsApp(attachment: Partial<IterationAttachment>): boolean {
+export function attachmentIsApp(attachment: FileFacts): boolean {
   return baseMedia(attachment.media_type) === APP_ATTACHMENT_MEDIA;
 }
 
 /** An MCP App that a tool call opened: it renders in place (`MCP_APP_MEDIA`). */
-export function attachmentIsMcpApp(attachment: Partial<IterationAttachment>): boolean {
+export function attachmentIsMcpApp(attachment: FileFacts): boolean {
   return baseMedia(attachment.media_type) === MCP_APP_MEDIA;
 }
 
 // A still, a clip and a recording belong to the SAME rail: each is something the
 // user asked to SEE or HEAR, so each plays where it was made. Everything else is
 // a recorded file.
-export function attachmentIsPlayable(attachment: IterationAttachment): boolean {
+export function attachmentIsPlayable(attachment: FileFacts): boolean {
   return (
     attachmentIsImage(attachment) || attachmentIsVideo(attachment) || attachmentIsAudio(attachment)
   );
@@ -310,7 +309,7 @@ export function attachmentBytes(bytes?: number): string {
  */
 export type ArtifactKind = 'image' | 'video' | 'audio' | 'doc' | 'file';
 
-export function artifactKind(attachment: IterationAttachment): ArtifactKind {
+export function artifactKind(attachment: FileFacts): ArtifactKind {
   if (isXlsxMedia(attachment.media_type, attachment.filename)) return 'file';
   if (attachmentIsImage(attachment)) return 'image';
   if (attachmentIsVideo(attachment)) return 'video';
@@ -326,7 +325,7 @@ export function artifactKind(attachment: IterationAttachment): ArtifactKind {
  * than as its subtype, and a generic `application/octet-stream` carries no word
  * at all.
  */
-export function artifactMedia(attachment: Partial<IterationAttachment>): string {
+export function artifactMedia(attachment: FileFacts): string {
   if (isXlsxMedia(attachment.media_type, attachment.filename)) return 'XLSX';
   const extension = (attachment.filename ?? '').split('.').pop() ?? '';
   if (extension && /^[a-z0-9]{1,5}$/i.test(extension)) return extension.toUpperCase();
@@ -339,12 +338,12 @@ export interface SessionArtifact {
   /** Stable across re-renders: the iteration owns the index. */
   key: string;
   /** Stable wire id named by an assistant's `attachment://…` link. */
-  attachmentId?: string;
+  attachmentId: string;
   kind: ArtifactKind;
   name: string;
   media: string;
   mediaType: string;
-  size?: number;
+  size: number;
   sizeLabel: string;
   /** Which turn produced it, counted from the start of the session. */
   turn: number;
@@ -363,7 +362,7 @@ export interface SessionArtifact {
    * `transcription_status`. The sheet says "transcribing…" rather than showing a
    * player with nothing under it.
    */
-  transcriptionStatus?: string;
+  transcriptionStatus?: IterationAttachment['transcription_status'];
   /**
    * The same words as TIMED LINES, when the engine could place them — what lets the
    * sheet's player light the line being spoken and seek to a line that is pressed.
@@ -390,24 +389,20 @@ export interface SessionArtifact {
  * the gateway before the window we hold. A turn has no ordinal of its own, so
  * the count only means "turn 6" when the pages before it are added back.
  */
-function toArtifact(
-  attachment: IterationAttachment,
-  where: { turn: number; iterationId: string },
-): SessionArtifact {
-  const index = attachment.index ?? 0;
+function toArtifact(attachment: IterationAttachment, turn: number): SessionArtifact {
   return {
-    key: `${where.iterationId}:${index}`,
+    key: `${attachment.iteration_id}:${attachment.index}`,
     attachmentId: attachment.attachment_id,
     kind: artifactKind(attachment),
     name: attachment.filename || 'attachment',
     media: artifactMedia(attachment),
-    mediaType: attachment.media_type ?? '',
+    mediaType: attachment.media_type,
     size: attachment.size,
     sizeLabel: attachmentBytes(attachment.size),
-    turn: where.turn,
-    iterationId: where.iterationId,
-    index,
-    version: attachment.version ?? 1,
+    turn,
+    iterationId: attachment.iteration_id,
+    index: attachment.index,
+    version: attachment.version,
     transcription: attachment.transcription,
     transcriptionStatus: attachment.transcription_status,
     transcriptionSegments: attachment.transcription_segments,
@@ -415,14 +410,14 @@ function toArtifact(
   };
 }
 
-export function collectArtifacts(turns: TranscriptTurn[], earlier = 0): SessionArtifact[] {
+export function collectArtifacts(turns: HeldTurn[], earlier = 0): SessionArtifact[] {
   const list: SessionArtifact[] = [];
   turns.forEach((turn, position) => {
     const ordinal = earlier + position + 1;
     for (const step of turn.steps) {
       for (const attachment of step.attachments ?? []) {
         if (!attachmentIsArtifact(attachment)) continue;
-        list.push(toArtifact(attachment, { turn: ordinal, iterationId: step.id }));
+        list.push(toArtifact(attachment, ordinal));
       }
     }
   });
@@ -444,12 +439,7 @@ export function collectArtifacts(turns: TranscriptTurn[], earlier = 0): SessionA
 export function artifactsFromIndex(rows: SessionArtifactRow[]): SessionArtifact[] {
   return rows
     .filter(attachmentIsArtifact)
-    .map((row) =>
-      toArtifact(row, {
-        turn: row.turn ?? 0,
-        iterationId: row.iteration_id ?? '',
-      }),
-    )
+    .map((row) => toArtifact(row, row.turn))
     .reverse();
 }
 
@@ -547,11 +537,9 @@ export const ARTIFACT_FILTERS: { label: string; kinds: ArtifactKind[] }[] = [
   { label: 'Files', kinds: ['file'] },
 ];
 
-/** How much of it there is, added up. Empty when nothing declared a size. */
+/** How much of it there is, added up. Empty for an empty list. */
 export function artifactTotalLabel(list: SessionArtifact[]): string {
-  const known = list.filter((entry) => typeof entry.size === 'number');
-  if (!known.length) return '';
-  return attachmentBytes(known.reduce((sum, entry) => sum + (entry.size ?? 0), 0));
+  return list.length ? attachmentBytes(list.reduce((sum, entry) => sum + entry.size, 0)) : '';
 }
 
 /**

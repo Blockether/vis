@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient, GatewayError } from '../lib/gateway';
-import type { Session } from '../lib/types';
+import type { Session } from '../lib/wire.generated';
 import { useNotices } from '../lib/use-notices';
 import { NoticeToast } from './NoticeToast';
 import { useSessionImport } from './use-session-import';

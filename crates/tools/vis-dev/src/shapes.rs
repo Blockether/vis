@@ -1,12 +1,15 @@
-//! The listed object shapes of the contract as Rust structs, for `vis-contract`.
+//! The shapes of the contract as types: Rust structs for `vis-contract` and TypeScript types for
+//! the Companion.
 //!
 //! `model` reads the schema and refuses each form that it does not know. `rust` prints the model.
-//! `list` names the shapes. Add a shape there when code uses it.
+//! `list` names the shapes for Rust. Add a shape there when code uses it. `typescript` prints
+//! every definition of the wire schemas.
 use std::{io, path::Path};
 
 mod list;
 mod model;
 mod rust;
+mod typescript;
 
 use model::{Documents, Model};
 
@@ -29,6 +32,11 @@ struct Shape {
 pub(crate) fn generate(root: &Path) -> io::Result<Vec<(String, String)>> {
     let mut documents = Documents::read(root)?;
     render(&mut documents, list::AGENTS).map_err(io::Error::other)
+}
+
+/// The source of the wire types of the Companion.
+pub(crate) fn typescript(root: &Path) -> io::Result<String> {
+    typescript::print(&Documents::read(root)?).map_err(io::Error::other)
 }
 
 fn render(documents: &mut Documents, shapes: &[Shape]) -> Result<Vec<(String, String)>, String> {

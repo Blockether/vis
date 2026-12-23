@@ -9475,7 +9475,10 @@
           "type": "string"
         },
         "result_detail": {},
-        "tag": {},
+        "tag": {
+          "type": "string",
+          "description": "user-slash for a slash command, user-bash for a command of the user, else observation."
+        },
         "tool_call_id": {
           "type": "string"
         },
@@ -9563,7 +9566,7 @@
               "attachment_previews": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "$ref": "#/$defs/attachment_preview"
                 }
               }
             },
@@ -9576,11 +9579,11 @@
         "attachments": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/iteration_attachment"
           }
         },
         "error": {
-          "type": "object"
+          "$ref": "#/$defs/step_error"
         },
         "llm_model": {
           "type": "string"
@@ -9602,6 +9605,21 @@
         "status",
         "blocks"
       ]
+    },
+    "step_error": {
+      "type": "object",
+      "description": "Why a step failed.",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object"
+        }
+      }
     },
     "step_revision": {
       "type": "object",
@@ -11564,7 +11582,7 @@
         "comments": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/turn_comment"
           }
         },
         "display_request": {
@@ -11572,6 +11590,34 @@
           "$ref": "#/$defs/turn_started_payload/properties/display_request"
         }
       }
+    },
+    "turn_comment": {
+      "type": "object",
+      "description": "A saved app draft that a turn adds.",
+      "properties": {
+        "view_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "node_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thread_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The marker of the comment in the request, when the request holds it."
+        }
+      },
+      "required": [
+        "view_id",
+        "node_id",
+        "thread_id"
+      ]
     },
     "turn_queue_edit": {
       "type": "object",
@@ -12564,7 +12610,7 @@
           "minLength": 1
         },
         "protocol": {
-          "$ref": "#/$defs/handshake"
+          "$ref": "#/$defs/protocol_info"
         },
         "machine_name": {
           "$ref": "config.json#/$defs/machineName"
@@ -12849,10 +12895,7 @@
           "minLength": 1
         },
         "channel": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "agent_name": {
           "type": "string",
@@ -12883,10 +12926,7 @@
           ]
         },
         "created_at": {
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": "integer"
         },
         "project_id": {
           "type": [
@@ -12901,10 +12941,7 @@
           ]
         },
         "project_position": {
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": "integer"
         },
         "group_ids": {
           "type": "array",
@@ -13015,8 +13052,7 @@
           "type": "string"
         },
         "running_request_kind": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/request_kind"
         },
         "running_council": {
           "anyOf": [
@@ -13099,10 +13135,7 @@
                     "type": "integer"
                   },
                   "request_kind": {
-                    "enum": [
-                      "user",
-                      "council"
-                    ]
+                    "$ref": "#/$defs/request_kind"
                   },
                   "council": {
                     "$ref": "#/$defs/turn_council"
@@ -15829,6 +15862,377 @@
         }
       }
     },
+    "transcription_segment": {
+      "type": "object",
+      "description": "One line of the words in a recording, with its place in the recording.",
+      "properties": {
+        "start": {
+          "type": "number",
+          "description": "Seconds from the start of the recording to the start of the line."
+        },
+        "end": {
+          "type": "number",
+          "description": "Seconds from the start of the recording to the end of the line."
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "text"
+      ]
+    },
+    "iteration_attachment": {
+      "type": "object",
+      "description": "A file that a tool call saved, without its bytes. Read them by iteration_id and index.",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Place among the files of the model call."
+        },
+        "attachment_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The id in an attachment:// link."
+        },
+        "iteration_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model call that made the file. It is not the id of the step."
+        },
+        "tool_call_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "media_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Which cut of this file name it is. A file saved again under its name is the next version."
+        },
+        "audience": {
+          "$ref": "#/$defs/attachment_audience"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "storage": {
+          "const": "reference",
+          "description": "Only on a file that stays on the gateway machine, see attachment_reference."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only with storage: the absolute path of the file on the gateway machine."
+        },
+        "transcription": {
+          "type": "string",
+          "description": "The words of a recording."
+        },
+        "transcription_status": {
+          "enum": [
+            "silent",
+            "unavailable"
+          ],
+          "description": "Why a recording has no words: silent when nobody spoke, unavailable when the gateway could not read it."
+        },
+        "transcription_segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/transcription_segment"
+          },
+          "description": "The words of a recording as lines with their times."
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Length of an audio file."
+        },
+        "peaks": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Waveform of an audio file as peaks from 0 to 100."
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The settled live view that this file records."
+        },
+        "owner": {
+          "$ref": "view.json#/$defs/live_owner"
+        }
+      },
+      "required": [
+        "index",
+        "attachment_id",
+        "iteration_id",
+        "tool_call_id",
+        "kind",
+        "media_type",
+        "filename",
+        "version",
+        "audience",
+        "size"
+      ]
+    },
+    "attachment_origin": {
+      "description": "Where a copied Council file came from. The sending client supplies it: a label, never proof of authorship.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "delivery": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "author",
+        "delivery",
+        "version"
+      ]
+    },
+    "turn_attachment": {
+      "type": "object",
+      "description": "A file of a turn. A large one leaves base64 out: read its bytes from the attachment route.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "enum": [
+            "user",
+            "tool"
+          ]
+        },
+        "tool_call_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string"
+        },
+        "media_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The marker of the file in the request, when it has one."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "audience": {
+          "$ref": "#/$defs/attachment_audience"
+        },
+        "storage_uri": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queued_turn_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The queued message that brought the file into a running turn."
+        },
+        "base64": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bytes. Null when they are not in the session database."
+        },
+        "transcription": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "The words of a recording."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transcription_status": {
+          "enum": [
+            "silent",
+            "unavailable"
+          ],
+          "description": "Why a recording has no words: silent when nobody spoke, unavailable when the gateway could not read it."
+        },
+        "transcription_segments": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/transcription_segment"
+              },
+              "description": "The words of a recording as lines with their times."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Length of an audio file."
+        },
+        "peaks": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Waveform of an audio file as peaks from 0 to 100."
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The settled live view that this file records."
+        },
+        "owner": {
+          "$ref": "view.json#/$defs/live_owner"
+        },
+        "origin": {
+          "$ref": "#/$defs/attachment_origin"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "tool_call_id",
+        "position",
+        "kind",
+        "media_type",
+        "filename",
+        "reference",
+        "version",
+        "audience",
+        "transcription",
+        "transcription_segments",
+        "storage_uri",
+        "size"
+      ]
+    },
+    "attachment_preview": {
+      "type": "object",
+      "description": "A file of a message without its bytes, for a queue row or a chip.",
+      "properties": {
+        "filename": {
+          "type": "string",
+          "minLength": 1
+        },
+        "media_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size_label": {
+          "type": "string",
+          "description": "The size for display."
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The marker of the file in the message."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only on a file that the message names by its path."
+        }
+      },
+      "required": [
+        "filename",
+        "media_type",
+        "size",
+        "size_label"
+      ]
+    },
     "attachment_link": {
       "type": "object",
       "description": "The answer of GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link for an attachment that keeps a reference to a file on the gateway machine. A frame, a download link or another app cannot send the gateway token, so they open content_url. The route answers 409 attachment-not-reference for an attachment that has its bytes in the session database, 404 attachment-not-found for an unknown attachment and 404 attachment-file-missing when the file is gone.",
@@ -16514,17 +16918,13 @@
           ]
         },
         "request_kind": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/request_kind"
         },
         "role": {
           "type": "string"
         },
         "content": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
+          "$ref": "content.json#/$defs/content"
         },
         "created_at": {
           "type": "integer"
@@ -16623,6 +17023,19 @@
           "type": "integer",
           "minimum": 0,
           "description": "On submission, replay session events after this cursor."
+        },
+        "display_request": {
+          "type": "string",
+          "description": "Paste-folded text to show instead of the request."
+        },
+        "error": {
+          "type": "string"
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/turn_attachment"
+          }
         }
       },
       "required": [
@@ -16832,7 +17245,7 @@
           "description": "error: the steps have only an error, of one type and message."
         },
         "error": {
-          "type": "object",
+          "$ref": "#/$defs/step_error",
           "description": "Only on kind error: the error that the run shows."
         }
       },
@@ -16842,50 +17255,257 @@
       ],
       "additionalProperties": false
     },
+    "model_route": {
+      "type": "object",
+      "description": "The provider and the model of a call.",
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ]
+    },
+    "transcript_turn": {
+      "type": "object",
+      "description": "One turn of a session with its steps. A turn that runs sends the steps that it has so far.",
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "turn"
+        },
+        "session_state_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "position": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "done",
+            "error",
+            "interrupted",
+            "cancelled"
+          ]
+        },
+        "prior_outcome": {
+          "type": "string",
+          "description": "Why a stopped turn ended."
+        },
+        "request": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display_request": {
+          "type": "string",
+          "description": "Paste-folded text to show instead of the request. Absent when it is the same."
+        },
+        "request_kind": {
+          "$ref": "#/$defs/request_kind"
+        },
+        "council": {
+          "$ref": "#/$defs/turn_council"
+        },
+        "content": {
+          "$ref": "content.json#/$defs/content"
+        },
+        "error": {
+          "description": "The error of a failed turn: its text or an object with its message.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/step_error"
+            }
+          ]
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/turn_attachment"
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "agents.json#/$defs/agent"
+          },
+          "description": "The subagents that worked in this turn. Absent without subagents."
+        },
+        "team_clock": {
+          "$ref": "agents.json#/$defs/team_clock"
+        },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step_revision"
+          },
+          "description": "Every step of the turn, also steps that a window omits."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        },
+        "iteration_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "input_regular_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "input_cache_write_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "input_cache_read_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_reasoning_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_cost": {
+          "type": "number"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "llm_selected": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model_route"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "llm_actual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model_route"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "is_llm_fallback": {
+          "type": "boolean"
+        },
+        "llm_routing_trace": {
+          "description": "The routing events of a fallback call.",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tokens_per_second": {
+          "type": "number"
+        },
+        "meta_summary": {
+          "type": "string",
+          "description": "The footer of an ended turn: model, time, tokens and cost."
+        },
+        "meta_fallback_note": {
+          "type": "string",
+          "description": "The model that the turn fell back from."
+        }
+      },
+      "required": [
+        "turn_id",
+        "type",
+        "session_state_id",
+        "position",
+        "created_at",
+        "status",
+        "request",
+        "request_kind",
+        "content",
+        "revisions",
+        "steps",
+        "iteration_count",
+        "duration_ms",
+        "input_tokens",
+        "input_regular_tokens",
+        "input_cache_write_tokens",
+        "input_cache_read_tokens",
+        "output_tokens",
+        "output_reasoning_tokens",
+        "total_cost",
+        "llm_selected",
+        "llm_actual",
+        "is_llm_fallback",
+        "llm_routing_trace"
+      ]
+    },
     "transcript": {
       "type": "object",
       "properties": {
         "turns": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "turn_id": {
-                "type": "string"
-              },
-              "revisions": {
-                "type": "array",
-                "description": "Every step of the turn, also steps that a window omits.",
-                "items": {
-                  "$ref": "#/$defs/step_revision"
-                }
-              },
-              "steps": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/step"
-                }
-              },
-              "display_request": {
-                "type": "string",
-                "description": "Paste-folded text to show instead of the request. Absent when it is the same."
-              },
-              "council": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/turn_council"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "turn_id",
-              "revisions",
-              "steps"
-            ]
+            "$ref": "#/$defs/transcript_turn"
           }
         },
         "total": {
@@ -16911,7 +17531,7 @@
         "attachments": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/turn_attachment"
           }
         }
       },
@@ -17316,7 +17936,7 @@
         "artifacts": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/session_artifact_row"
           }
         }
       },
@@ -17347,8 +17967,7 @@
                 ]
               },
               "request_kind": {
-                "type": "string",
-                "minLength": 1
+                "$ref": "#/$defs/request_kind"
               },
               "council": {
                 "anyOf": [
@@ -17938,7 +18557,13 @@
       "required": [
         "id",
         "name",
-        "created_at"
+        "created_at",
+        "owner_id",
+        "color",
+        "position",
+        "session_count",
+        "archived_at",
+        "root"
       ]
     },
     "project_list": {
@@ -18037,7 +18662,14 @@
         }
       },
       "required": [
-        "projects"
+        "projects",
+        "project_count",
+        "session_count",
+        "live_count",
+        "awaiting_count",
+        "unread_count",
+        "stopped_count",
+        "server_time_ms"
       ]
     },
     "project_delete_result": {
@@ -18136,24 +18768,10 @@
           "type": "string"
         },
         "color": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/session_group_color"
         },
         "active_at": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "integer"
         },
         "session_count": {
           "type": "integer"
@@ -18175,7 +18793,12 @@
       "required": [
         "id",
         "owner_id",
-        "name"
+        "name",
+        "color",
+        "active_at",
+        "session_count",
+        "created_at",
+        "archived_at"
       ],
       "description": "A Space. It has its own Council log and holds sessions of any project."
     },
@@ -18212,7 +18835,12 @@
         }
       },
       "required": [
-        "groups"
+        "groups",
+        "total",
+        "session_total",
+        "limit",
+        "offset",
+        "has_more"
       ]
     },
     "session_group_deleted": {
@@ -19062,7 +19690,9 @@
       },
       "required": [
         "name",
-        "path"
+        "path",
+        "entry_count",
+        "is_repo"
       ]
     },
     "fs_listing": {
@@ -19097,7 +19727,10 @@
       },
       "required": [
         "path",
-        "entries"
+        "entries",
+        "parent",
+        "home",
+        "is_truncated"
       ]
     },
     "mcp_servers": {
@@ -21512,8 +22145,7 @@
           "$ref": "#/$defs/turn_settled_status"
         },
         "request_kind": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/request_kind"
         },
         "subagent": {
           "type": "boolean"
@@ -21731,7 +22363,7 @@
         "attachment_previews": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/attachment_preview"
           }
         },
         "display_request": {
@@ -21896,7 +22528,7 @@
         "attachment_previews": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/attachment_preview"
           }
         },
         "edit": {
@@ -21975,9 +22607,7 @@
           ]
         },
         "request_kind": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
+          "$ref": "#/$defs/request_kind"
         },
         "council": {
           "anyOf": [
@@ -22007,11 +22637,35 @@
           "maxLength": 1024
         },
         "attachments": {
-          "description": "A file copied from Council has origin {author, delivery, version}. The sending client supplies it: a label, never proof of authorship.",
           "type": "array",
           "items": {
             "type": "object",
-            "$ref": "#/$defs/turn_start_data"
+            "$ref": "#/$defs/turn_start_data",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "media_type": {
+                "type": "string"
+              },
+              "reference": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "native_input": {
+                "type": "boolean",
+                "description": "The model gets the recording itself."
+              },
+              "origin": {
+                "$ref": "#/$defs/attachment_origin"
+              }
+            }
           }
         }
       },
@@ -24493,10 +25147,7 @@
           "minLength": 1
         },
         "channel": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "title": {
           "type": [
@@ -24547,6 +25198,39 @@
         "external_id",
         "group_ids",
         "origin"
+      ]
+    },
+    "request_kind": {
+      "description": "Who started the turn: the person, or an entry of the Council.",
+      "enum": [
+        "user",
+        "council"
+      ]
+    },
+    "session_artifact_row": {
+      "description": "One file of a session with the turn that made it.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/iteration_attachment"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "turn": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of the turn from the start of the session, from 1."
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "turn",
+            "turn_id"
+          ]
+        }
       ]
     }
   },

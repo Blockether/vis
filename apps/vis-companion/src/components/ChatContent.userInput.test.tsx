@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StepTrace, UserMessage } from './ChatContent';
 import type { GatewayClient } from '../lib/gateway';
 import { storySteps, type StoryStep } from '../dev/story-steps';
+import { attachmentPreview } from '../test-wire';
 
 
 it('renders a leading command beside a paste without changing the text', () => {
@@ -85,9 +86,10 @@ describe('a queued message delivered into the turn', () => {
             position: 2,
             user_input: [
               {
+                queued_turn_id: 'q1',
                 request: 'Compare with this\n```\nraw paste\n```',
                 display_request: 'Compare with this [paste 3 lines]',
-                attachment_previews: [{ filename: 'shot.png', media_type: 'image/png' }],
+                attachment_previews: [attachmentPreview({ filename: 'shot.png', media_type: 'image/png' })],
               },
             ],
           },
@@ -114,6 +116,7 @@ describe('a queued message delivered into the turn', () => {
             position: 39,
             user_input: [
               {
+                queued_turn_id: 'q1',
                 request: `${paste}\n PIN THE SDK!`,
                 display_request: ['', '````vis-paste', '[Pasted #1: 1 line, 40B]', paste, '````', ' PIN THE SDK!'].join('\n'),
               },
@@ -145,6 +148,7 @@ describe('a queued message delivered into the turn', () => {
             position: 4,
             user_input: [
               {
+                queued_turn_id: 'q1',
                 request: `See ${paste} then fix it`,
                 display_request: ['See ', '````vis-paste', '[Pasted #1: 2 lines, 36B]', paste, '````', ' then fix it'].join('\n'),
               },
@@ -183,6 +187,7 @@ describe('a queued message delivered into the turn', () => {
             position: 39,
             user_input: [
               {
+                queued_turn_id: 'q1',
                 request: `Look:${paste} PIN THE SDK!`,
                 display_request: ['Look:', '````vis-paste', '[Pasted #1: 2 lines, 53B]', paste, '````', ' PIN THE SDK!'].join('\n'),
               },
@@ -215,6 +220,7 @@ describe('a queued message delivered into the turn', () => {
             position: 3,
             user_input: [
               {
+                queued_turn_id: 'q1',
                 request: paste,
                 display_request: ['````vis-paste', '[Pasted #1: 2 lines, 22B]', paste, '````'].join('\n'),
               },
@@ -249,7 +255,7 @@ describe('a queued message delivered into the turn', () => {
           {
             queued_turn_id: 'q-1',
             request: 'Compare with this.',
-            attachment_previews: [{ filename: 'shot.png', media_type: 'image/png' }],
+            attachment_previews: [attachmentPreview({ filename: 'shot.png', media_type: 'image/png' })],
           },
         ],
       },
@@ -278,7 +284,7 @@ describe('a queued message delivered into the turn', () => {
             {
               queued_turn_id: 'q-2',
               request: '[IMAGE #1] look',
-              attachment_previews: [{ filename: 'shot.png', media_type: 'image/png', reference: '[IMAGE #1]' }],
+              attachment_previews: [attachmentPreview({ filename: 'shot.png', media_type: 'image/png', reference: '[IMAGE #1]' })],
             },
           ],
         },
