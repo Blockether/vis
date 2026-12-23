@@ -23,7 +23,7 @@ describe('PhaseStatus above the queue', () => {
     expect(band([{}])).toHaveClass('border', 'border-b-0', 'border-edge', 'px-(--layout-gutter)');
   });
 
-  it('keeps the inset without a visible frame when nothing is queued', () => {
-    expect(band([])).toHaveClass('border-transparent', 'px-(--layout-gutter)');
+  it('joins the composer with the same frame when nothing is queued', () => {
+    expect(band([])).toHaveClass('border', 'border-b-0', 'border-edge', 'py-(--layout-sm)', 'px-(--layout-gutter)');
   });
 });

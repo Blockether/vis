@@ -36,14 +36,8 @@ export function PhaseStatus({ model, joined }: { model: SessionViewModel; joined
   };
   if (joined) return <TeamPhase {...props} />;
   return (
-    // The same inset as the queue and the composer. A queue frames the line as the top of its card.
-    <div
-      data-live-phase
-      className={cn(
-        'w-full min-w-0 border border-b-0 px-(--layout-gutter)',
-        model.turnQueue.visibleQueue.length > 0 ? 'border-edge py-(--layout-sm)' : 'border-transparent pb-(--layout-sm)',
-      )}
-    >
+    // The queue or composer supplies the shared bottom edge.
+    <div data-live-phase className="w-full min-w-0 border border-b-0 border-edge px-(--layout-gutter) py-(--layout-sm)">
       <TurnPhaseLine docked {...props} />
     </div>
   );
