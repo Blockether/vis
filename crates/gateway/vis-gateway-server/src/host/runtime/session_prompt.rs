@@ -68,6 +68,7 @@ fn first_system_message_teaches_bound_verbs_before_worker_start() {
             let prefix = format!("- `{verb}`: ");
             assert_eq!(body.matches(&prefix).count(), 1, "{verb}: {body}");
         }
+        assert!(body.contains("Prefer the project language tools over the shell"));
         assert!(body.contains("`show`: Read numbered lines"));
         assert!(body.contains("`edit`: Edit an existing file"));
         assert!(body.contains("Do not reuse tool names"));

@@ -19,8 +19,9 @@ pub(in crate::host) fn with_session_services(
 pub(super) fn core_rules(runtime: &str) -> String {
     static GUIDE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let mut guide = String::from(
-            "## Built-in tools\nUse built-ins for files and the project language tools for tests, lint and formatting when available. \
-             Use the shell for commands those tools do not cover. Report only failing checks and relevant lines. Do not reuse tool names for variables or helpers. \
+            "## Built-in tools\nUse built-ins for files. Prefer the project language tools over the shell for tests, checks, lint, formatting, builds and REPLs, \
+             even if earlier turns used shell commands. They run the project's own toolchain and return typed results. \
+             Use the shell for git, for commands that no tool covers, when a language tool cannot start, or when the user or the project rules ask for it. Report only failing checks and relevant lines. Do not reuse tool names for variables or helpers. \
              Match your runtime's spelling for multiword names. Use `doc` for full arguments.",
         );
         for binding in with_session_services(Vec::new(), false) {

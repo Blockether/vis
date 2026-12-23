@@ -2,7 +2,5 @@
 
 mod changes;
 pub mod presentation;
-mod prompt;
 
 pub use changes::line_changes;
-pub use prompt::{RoutingError, ToolSignature, VERBS, routing};
