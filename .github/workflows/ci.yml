@@ -239,6 +239,8 @@ jobs:
         run: python3 tools/release/license_ci.py record
       - name: Type check the Companion
         run: npm run typecheck
+      - name: Lint the Companion
+        run: npm run lint
   license-tests:
     outputs:
       license: ${{ steps.license.outputs.license }}
