@@ -577,6 +577,54 @@ fn state_stage_error_rolls_back_the_fork_and_its_root() {
 }
 
 #[test]
+fn attachment_origin_survives_storage_and_a_fork() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "origin");
+    let origin = AttachmentOrigin {
+        author: "Bob".into(),
+        delivery: "delivery-1".into(),
+        version: 2,
+    };
+    let make = |filename: &str, origin: Option<AttachmentOrigin>| NewAttachment {
+        media_type: "text/plain".into(),
+        filename: Some(filename.into()),
+        base64: Some("eA==".into()),
+        origin,
+        ..Default::default()
+    };
+    let source = db
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            user_request: Some("compare".into()),
+            attachments: vec![
+                make("council.txt", Some(origin.clone())),
+                make("own.txt", None),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+    let origins = |turn: &str| {
+        db.turn_attachments(turn)
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.info.filename.unwrap(), row.info.origin))
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        ("council.txt".to_owned(), Some(origin)),
+        ("own.txt".to_owned(), None),
+    ];
+    assert_eq!(origins(&source), expected);
+    let fork = db
+        .session_fork_with_state(&sid, &source, "/fork", &mut |_, _| Ok(()))
+        .unwrap()
+        .unwrap();
+    let copied = db.session_turns(&fork).unwrap()[0].meta.id.clone();
+    assert_ne!(copied, source);
+    assert_eq!(origins(&copied), expected);
+}
+
+#[test]
 fn batched_turn_attachments_preserve_rows_without_over_limit_payloads() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db, "attachments");

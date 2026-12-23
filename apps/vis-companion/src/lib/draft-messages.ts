@@ -8,7 +8,8 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import type { ComposerPaste } from './paste';
-import type { AttachmentOrigin, PendingAttachment } from './attachments';
+import type { PendingAttachment } from './attachments';
+import type { AttachmentOrigin } from './types';
 import { insertImageReferences } from './composer-images';
 
 const DRAFT_MESSAGES_KEY = 'vis.draftMessages';

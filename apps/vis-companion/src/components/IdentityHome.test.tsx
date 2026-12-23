@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+const client = vi.hoisted(() => ({
+  claimGateway: vi.fn(), joinGateway: vi.fn(), pinnedGateway: vi.fn(), signIn: vi.fn(),
+  Refused: class Refused extends Error {},
+}));
+vi.mock('../lib/identity-client', () => client);
+vi.mock('./OwnerHome', () => ({ OwnerHome: () => <p>Owner page</p> }));
+vi.mock('./MemberHome', () => ({ MemberHome: () => <p>Member page</p> }));
+import { IdentityHome } from './IdentityHome';
+
+const signer = vi.fn(async () => ({}) as WebAssembly.Module);
+const attach = vi.fn(async () => 'added' as const);
+const call = vi.fn(async (operation: string, _body: object): Promise<unknown> =>
+  operation === 'people' ? { people: [] } : {});
+const show = () => render(<IdentityHome signer={signer} attach={attach} />);
+const link = `vis://owner/${'ab'.repeat(32)}#${'cd'.repeat(32)}`;
+
+beforeEach(() => {
+  client.pinnedGateway.mockReturnValue(new Uint8Array(32));
+  client.signIn.mockResolvedValue(call);
+});
+afterEach(() => { cleanup(); vi.resetAllMocks(); call.mockImplementation(async operation => operation === 'people' ? { people: [] } : {}); });
+
+it('opens the owner page only when the gateway lists people', async () => {
+  show();
+  expect(await screen.findByText('Owner page')).toBeVisible();
+  expect(screen.queryByText('Member page')).toBeNull();
+});
+
+it('opens the member page after a refusal with a live login', async () => {
+  call.mockImplementation(async operation => {
+    if (operation === 'people') throw new client.Refused();
+    return {};
+  });
+  show();
+  expect(await screen.findByText('Member page')).toBeVisible();
+  expect(call).toHaveBeenCalledWith('session', {});
+});
+
+it.each([
+  ['a lost connection', () => new TypeError('offline')],
+  ['a dead login', () => new client.Refused()],
+])('opens no page after %s and signs in again on request', async (_name, error) => {
+  call.mockImplementation(async () => { throw error(); });
+  show();
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  expect(screen.queryByText('Member page')).toBeNull();
+  call.mockImplementation(async () => ({ people: [] }));
+  fireEvent.click(retry);
+  expect(await screen.findByText('Owner page')).toBeVisible();
+});
+
+it('claims with a pasted link and clears it from the page', async () => {
+  client.pinnedGateway.mockReturnValueOnce(null);
+  show();
+  const field = await screen.findByLabelText('Owner link or invitation');
+  expect(field).toHaveAttribute('type', 'password');
+  expect(client.signIn).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: ` ${link} ` } });
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(await screen.findByText('Owner page')).toBeVisible();
+  expect(client.claimGateway.mock.calls[0][1]).toBe(link);
+  expect(client.joinGateway).not.toHaveBeenCalled();
+});
+
+it('keeps the cause of a failed link private', async () => {
+  client.pinnedGateway.mockReturnValue(null);
+  client.claimGateway.mockRejectedValue(new Error('/private/path'));
+  show();
+  const field = await screen.findByLabelText('Owner link or invitation');
+  fireEvent.change(field, { target: { value: link } });
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(await screen.findByText('Could not use this link. Ask for a new one.')).toBeVisible();
+  expect(screen.queryByText(/private/)).toBeNull();
+  expect(screen.getByLabelText('Owner link or invitation')).toHaveValue('');
+});

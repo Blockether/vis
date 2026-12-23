@@ -1,5 +1,4 @@
 mod preflight;
-mod private;
 mod prompt_cache;
 mod replay;
 #[cfg(any(test, feature = "websocket"))]
@@ -276,7 +275,6 @@ impl core::fmt::Debug for ModelDriver {
 
 struct Driver {
     config: RefCell<Configured>,
-    revision: RefCell<Rc<()>>,
     live: RefCell<BTreeMap<String, Vec<Model>>>,
     /// Provider rows without accounts. Every change of `config` or `live` clears them.
     rows: RefCell<Option<Vec<router::Provider>>>,
@@ -427,7 +425,6 @@ impl ModelDriver {
     ) -> ModelDriverBuilder {
         ModelDriverBuilder(Driver {
             config: config.without_duplicate_ids().into(),
-            revision: RefCell::default(),
             live: RefCell::default(),
             rows: RefCell::default(),
             health: Rc::default(),
@@ -514,7 +511,6 @@ impl ModelDriver {
         self.0.config.borrow().clone()
     }
     pub fn configure(&self, config: Configured) {
-        self.0.revision.replace(Rc::new(()));
         self.0.config.replace(config.without_duplicate_ids());
         self.0.rows.replace(None);
     }
@@ -667,7 +663,6 @@ impl ModelDriver {
         self.0.rows.replace(None);
     }
     pub fn invalidate(&self, id: &str) {
-        self.0.revision.replace(Rc::new(()));
         self.0.image_prefixes.borrow_mut().clear();
         let mut health = self.health(id).borrow_mut();
         health.forget(id);
@@ -741,7 +736,6 @@ impl Credentials for ScopedCredentials {
 
 #[derive(Default)]
 struct Slot {
-    private: Option<private::Secrets>,
     traffic: Option<RefCell<traffic::Traffic>>,
     frame: RefCell<Option<ProviderFrame>>,
     observer: std::cell::OnceCell<InputObserver>,
@@ -1617,9 +1611,6 @@ impl ModelDriver {
         admitted();
         let timeouts = self.timeouts(def);
         let mut resolved = self.resolve(id, account, None, timeouts.headers).await?;
-        if let Some(secrets) = &slot.private {
-            secrets.record(&resolved, account_id.as_deref());
-        }
         let style_for = |resolved: &Resolved| {
             if def.project {
                 model
@@ -1896,9 +1887,6 @@ impl ModelDriver {
                 return Err(failed);
             }
             if let Some(next) = fresh {
-                if let Some(secrets) = &slot.private {
-                    secrets.record(&next, account_id.as_deref());
-                }
                 resolved = next;
                 style = style_for(&resolved);
                 facts = facts_for(style, &resolved);

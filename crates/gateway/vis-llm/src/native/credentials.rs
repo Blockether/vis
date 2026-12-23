@@ -1196,14 +1196,6 @@ impl NativeCredentials {
     }
 }
 impl Credentials for NativeCredentials {
-    fn permits_private_provider(&self, provider: &crate::Definition) -> bool {
-        let config = self.config.borrow();
-        let mut matches = config.providers.iter().filter(|p| p.id == provider.id);
-        !config.suppressed.contains(&provider.id)
-            && matches.next().is_some_and(|p| &p.definition() == provider)
-            && matches.next().is_none()
-    }
-
     fn resolve<'a>(
         &'a self,
         id: &'a str,

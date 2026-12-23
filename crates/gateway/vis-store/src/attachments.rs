@@ -25,6 +25,16 @@ pub struct NewAttachment {
     pub transcription_status: Option<String>,
     pub view_id: Option<String>,
     pub owner: Option<AttachmentOwner>,
+    pub origin: Option<AttachmentOrigin>,
+}
+
+/// Where a copied Council file came from. The sending client supplies it, so
+/// it is a label for the reader and never proof of authorship.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AttachmentOrigin {
+    pub author: String,
+    pub delivery: String,
+    pub version: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -62,6 +72,8 @@ pub struct AttachmentInfo {
     pub peaks: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcription_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AttachmentOrigin>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

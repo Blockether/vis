@@ -10,6 +10,7 @@ import { loadHost, stampShellHost } from './lib/host';
 import { perfActive } from './lib/perf';
 import { getAppearance, watchAppearance, watchThemePref } from './lib/storage';
 import { followSystemTheme, paintAppearance, paintStoredTheme, paintThemePref } from './lib/theme';
+import { attachToSession, IDENTITY_HASH, loadSigner } from './lib/identity-attach';
 import { takeWebLaunch } from './lib/web-launch';
 import './index.css';
 
@@ -47,13 +48,16 @@ void loadHost();
 // A `vis-agent web` launch rides in the fragment. Take it out before the hash router
 // reads the address, so the used code never stays in the address bar or the history.
 const launch = typeof window === 'undefined' ? null : takeWebLaunch();
+// Chosen once per page load. The two roots never replace each other.
+const signedIn = typeof window !== 'undefined' && location.hash === IDENTITY_HASH;
+const identity = { signer: loadSigner, attach: attachToSession };
 
 const root = createRoot(document.getElementById('root')!);
 
 root.render(
   <StrictMode>
     <ErrorBoundary>
-      <App launch={launch} />
+      {signedIn ? <App identity={identity} /> : <App launch={launch} />}
     </ErrorBoundary>
   </StrictMode>,
 );

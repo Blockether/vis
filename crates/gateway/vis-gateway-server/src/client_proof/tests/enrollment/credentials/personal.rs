@@ -13,7 +13,7 @@ mod managed;
 mod removal;
 
 #[derive(Clone, Copy)]
-struct Limits {
+pub(crate) struct Limits {
     role: Role,
     serial: u8,
     quota: bool,
@@ -36,7 +36,7 @@ impl Policy for Limits {
         self.isolated.then_some(()).ok_or(Invalid)
     }
 }
-const LIVE: Limits = Limits {
+pub(crate) const LIVE: Limits = Limits {
     role: Role::Member,
     serial: 1,
     quota: true,

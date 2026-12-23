@@ -1447,7 +1447,12 @@ impl Store for NativeStore {
                         row.retain(|key, _| {
                             matches!(
                                 key.as_str(),
-                                "filename" | "media_type" | "size" | "reference" | "native_input"
+                                "filename"
+                                    | "media_type"
+                                    | "size"
+                                    | "reference"
+                                    | "native_input"
+                                    | "origin"
                             ) || (!descriptors && key == "base64")
                         });
                         Value::Object(row)

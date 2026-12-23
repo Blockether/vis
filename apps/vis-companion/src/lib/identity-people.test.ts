@@ -1,0 +1,71 @@
+import { expect, it, vi } from 'vitest';
+
+import {
+  createPersonalSession, invitations, people, personal, personalHistory, projectHistory, projects,
+  projectSessions, projectShare, removePerson,
+} from './identity-people';
+
+const bob = 'b'.repeat(64);
+const answers = (...replies: unknown[]) => {
+  const call = vi.fn(async (_operation: string, _body: unknown): Promise<unknown> => replies.shift());
+  return call;
+};
+
+it('lists and removes people', async () => {
+  const call = answers({ people: [{ human: bob, name: 'Bob', role: 'Member' }] }, { removed: true }, {});
+  expect(await people(call)).toEqual([{ human: bob, name: 'Bob', role: 'Member' }]);
+  expect(await removePerson(call, bob)).toBe(true);
+  expect(call).toHaveBeenLastCalledWith('people/remove', { human: bob });
+  expect(await removePerson(call, bob)).toBe(false);
+});
+
+it('issues, scans and decides one invitation', async () => {
+  const review = { name: 'Bob', human: bob, client: 'c'.repeat(64), request: 'd'.repeat(64), role: 'Member', surface: 'Browser' };
+  const call = answers({ link: 'vis://invite', modules: [true, false], expires_at: 7 }, review, { decided: true });
+  const access = invitations(call, 'studio');
+  expect(await access.issue()).toEqual({ modules: [true, false], expiresAt: 7 });
+  expect(await access.scan('vis://applicant#1')).toEqual(review);
+  expect(await access.decide(review.request, false)).toBe(true);
+  expect(call).toHaveBeenLastCalledWith('invite/decide', { request: review.request, allow: false });
+});
+
+it('shares a project and reads it as a member', async () => {
+  const call = answers(
+    { projects: [{ id: 'p', name: 'Growth' }], shares: [{ human: bob, project: 'p' }] },
+    { projects: [{ id: 'p', name: 'Growth' }] }, { shared: true }, { withdrawn: true }, {},
+    { sessions: [{ id: 's', title: null }] }, { messages: [{ turn_id: 't', question: 'Q', answer: null }] },
+  );
+  expect((await projects(call)).shares).toEqual([{ human: bob, project: 'p' }]);
+  expect((await projects(call)).shares).toEqual([]);
+  const access = projectShare(call, bob, 'p');
+  await access.share();
+  expect(call).toHaveBeenLastCalledWith('projects/share', { human: bob, project: 'p' });
+  await access.withdraw();
+  await expect(access.share()).rejects.toThrow('Invalid reply');
+  expect(await projectSessions(call, 'p')).toEqual([{ id: 's', title: null }]);
+  expect(await projectHistory(call, 'p', 's')).toEqual([{ turn_id: 't', question: 'Q', answer: null }]);
+});
+
+it('reads every page of Personal and refuses a list that changed', async () => {
+  const page = (id: string, ...ids: string[]) => ({ id, total: 3, sessions: ids.map(s => ({ id: s, title: s })) });
+  const call = answers(page('p', 'a', 'b'), page('p', 'c'));
+  expect((await personal(call)).sessions.map(row => row.id)).toEqual(['a', 'b', 'c']);
+  expect(call.mock.calls).toEqual([['personal', { offset: 0 }], ['personal', { offset: 2 }]]);
+  for (const second of [page('p', 'b'), page('p'), page('other', 'c'), page('p', 'c', 'd')]) {
+    await expect(personal(answers(page('p', 'a', 'b'), second))).rejects.toThrow('Invalid reply');
+  }
+});
+
+it('creates and opens a Personal session', async () => {
+  const call = answers({ session: 's' }, { title: 'Report review', messages: [] });
+  expect(await createPersonalSession(call, 'p')).toBe('s');
+  expect(await personalHistory(call, 'p', 's')).toEqual({ title: 'Report review', messages: [] });
+  expect(call).toHaveBeenLastCalledWith('personal/history', { project: 'p', session: 's' });
+});
+
+it('refuses malformed replies', async () => {
+  await expect(people(answers({ people: [{ human: 'short', name: 'Bob', role: 'Member' }] }))).rejects.toThrow();
+  await expect(people(answers(null))).rejects.toThrow();
+  await expect(invitations(answers({ modules: ['yes'], expires_at: 1 }), 'm').issue()).rejects.toThrow();
+  await expect(projects(answers({ projects: [{ id: 'p' }] }))).rejects.toThrow();
+});

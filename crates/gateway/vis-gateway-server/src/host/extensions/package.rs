@@ -27,12 +27,6 @@ use crate::compat::fs::{DirBuilderExt, symlink};
 use crate::{config::NativeConfigFiles, discovery};
 use serde_json::{Value, json};
 pub(crate) use session::built_in;
-#[cfg(all(
-    test,
-    feature = "identity-bootstrap",
-    any(target_os = "linux", target_os = "macos")
-))]
-pub(crate) use session::report;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::{

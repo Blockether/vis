@@ -1,0 +1,138 @@
+// People, project shares and Personal over one signed-in connection. The
+// gateway checks every call again. These checks only refuse malformed replies.
+import type { Call } from './identity-client';
+
+export type Person = { human: string; name: string | null; role: string };
+type Row = { id: string; title: string | null };
+type Message = { turn_id: string; question: string; answer: string | null };
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid reply');
+  return value as Record<string, unknown>;
+}
+
+function list(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) throw new Error('Invalid reply');
+  return value.map(record);
+}
+
+function text(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error('Invalid reply');
+  return value;
+}
+
+function optional(value: unknown): string | null {
+  if (value === null || typeof value === 'string') return value;
+  throw new Error('Invalid reply');
+}
+
+function key(value: unknown): string {
+  const id = text(value);
+  if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid reply');
+  return id;
+}
+
+function count(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid reply');
+  return value;
+}
+
+function rows(value: unknown): Row[] {
+  return list(value).map(({ id, title }) => ({ id: text(id), title: optional(title) }));
+}
+
+function messages(value: unknown): Message[] {
+  return list(value).map(({ turn_id, question, answer }) => {
+    if (typeof question !== 'string') throw new Error('Invalid reply');
+    return { turn_id: text(turn_id), question, answer: optional(answer) };
+  });
+}
+
+export async function people(call: Call): Promise<Person[]> {
+  return list(record(await call('people', {})).people)
+    .map(({ human, name, role }) => ({ human: key(human), name: optional(name), role: text(role) }));
+}
+
+export function invitations(call: Call, machine: string) {
+  return {
+    machine,
+    async issue() {
+      const { modules, expires_at } = record(await call('invite', {}));
+      if (!Array.isArray(modules) || !modules.length || !modules.every(dark => typeof dark === 'boolean')) {
+        throw new Error('Invalid reply');
+      }
+      return { modules: modules as boolean[], expiresAt: count(expires_at) };
+    },
+    async scan(code: string) {
+      const { name, human, client, request, role, surface } = record(await call('invite/scan', { scan: code }));
+      return {
+        name: optional(name), human: key(human), client: key(client), request: key(request),
+        role: text(role), surface: text(surface),
+      };
+    },
+    async decide(request: string, allow: boolean) {
+      return record(await call('invite/decide', { request, allow })).decided === true;
+    },
+  };
+}
+
+export async function removePerson(call: Call, human: string): Promise<boolean> {
+  return record(await call('people/remove', { human })).removed === true;
+}
+
+/** A member receives only the projects shared with them, and no shares. */
+export async function projects(call: Call) {
+  const reply = record(await call('projects', {}));
+  return {
+    projects: list(reply.projects).map(({ id, name }) => ({ id: text(id), name: text(name) })),
+    shares: reply.shares === undefined ? []
+      : list(reply.shares).map(({ human, project }) => ({ human: key(human), project: text(project) })),
+  };
+}
+
+export function projectShare(call: Call, human: string, project: string) {
+  async function send(operation: string, done: string) {
+    if (record(await call(operation, { human, project }))[done] !== true) throw new Error('Invalid reply');
+  }
+  return {
+    share: () => send('projects/share', 'shared'),
+    withdraw: () => send('projects/withdraw', 'withdrawn'),
+  };
+}
+
+export async function projectSessions(call: Call, project: string): Promise<Row[]> {
+  return rows(record(await call('projects/sessions', { project })).sessions);
+}
+
+export async function projectHistory(call: Call, project: string, session: string): Promise<Message[]> {
+  return messages(record(await call('projects/history', { project, session })).messages);
+}
+
+/** Every page of the Personal list. A list that changes meanwhile must be read again. */
+export async function personal(call: Call): Promise<{ id: string; sessions: Row[] }> {
+  let id: string | undefined;
+  const sessions = new Map<string, Row>();
+  for (;;) {
+    const reply = record(await call('personal', { offset: sessions.size }));
+    const project = text(reply.id);
+    const page = rows(reply.sessions);
+    const total = count(reply.total);
+    const before = sessions.size;
+    if (id !== undefined && id !== project) throw new Error('Invalid reply');
+    id = project;
+    for (const row of page) sessions.set(row.id, row);
+    if (sessions.size !== before + page.length || sessions.size > total || (!page.length && before < total)) {
+      throw new Error('Invalid reply');
+    }
+    if (sessions.size === total) return { id, sessions: [...sessions.values()] };
+  }
+}
+
+export async function createPersonalSession(call: Call, project: string): Promise<string> {
+  return text(record(await call('personal/session', { project })).session);
+}
+
+export async function personalHistory(call: Call, project: string, session: string) {
+  const reply = record(await call('personal/history', { project, session }));
+  return { title: optional(reply.title), messages: messages(reply.messages) };
+}

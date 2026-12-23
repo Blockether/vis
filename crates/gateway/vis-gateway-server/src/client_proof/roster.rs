@@ -12,7 +12,7 @@ use super::{
     },
 };
 use crate::identity_files::bootstrap::Evidence;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use vis_crypto::genesis::history::{Head, Record};
 use vis_gateway_core::membership::Role;
 use vis_store_sqlite::{
@@ -38,11 +38,11 @@ pub struct Roster {
 }
 
 /// Verified histories for callers of the authority. Not a grant.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Histories {
-    gateway: History,
-    humans: HashMap<IdentityId, History>,
-    clients: HashMap<IdentityId, History>,
+    gateway: Arc<History>,
+    humans: HashMap<IdentityId, Arc<History>>,
+    clients: HashMap<IdentityId, Arc<History>>,
 }
 
 impl Histories {
@@ -59,7 +59,7 @@ impl Histories {
     }
 
     pub fn human(&self, id: IdentityId) -> Option<&History> {
-        self.humans.get(&id)
+        self.humans.get(&id).map(Arc::as_ref)
     }
 
     pub fn client(&self, id: &[u8; 32]) -> Result<IdentityId, Invalid> {
@@ -71,8 +71,8 @@ impl Histories {
     }
 
     pub fn insert(&mut self, human: History, client: History) {
-        self.humans.insert(human.id(), human);
-        self.clients.insert(client.id(), client);
+        self.humans.insert(human.id(), Arc::new(human));
+        self.clients.insert(client.id(), Arc::new(client));
     }
 }
 
@@ -121,8 +121,8 @@ impl Roster {
     ) -> Result<(Self, Histories), Invalid> {
         let mut roster = Self::new(&gateway, &owner)?;
         let mut all = Histories {
-            gateway,
-            humans: HashMap::from([(owner.id(), owner)]),
+            gateway: Arc::new(gateway),
+            humans: HashMap::from([(owner.id(), Arc::new(owner))]),
             clients: HashMap::new(),
         };
         let decisions = ledger.registrations().map_err(|_| Invalid)?;
@@ -140,7 +140,7 @@ impl Roster {
             let client = History::restore(client, [], &roster)?;
             roster.reserve(&client)?;
             let id = client.id();
-            all.clients.insert(id, client);
+            all.clients.insert(id, Arc::new(client));
             let target = Target {
                 gateway: roster.gateway,
                 human: roster.owner,

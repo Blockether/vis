@@ -9,14 +9,6 @@ export interface PendingAttachment extends GatewayAttachment {
   id: string;
   size: number;
   previewUrl: string;
-  /** Set on a copy taken from Council. Local only: who shared it and which version. */
-  origin?: AttachmentOrigin;
-}
-
-export interface AttachmentOrigin {
-  author: string;
-  delivery: string;
-  version: number;
 }
 
 export interface PickAttachmentResult {
@@ -104,6 +96,7 @@ export function pendingFromGateway(attachment: GatewayAttachment): PendingAttach
     previewUrl: base64,
     size: attachment.size ?? Math.floor((payload.length * 3) / 4) - padding,
     ...(attachment.reference ? { reference: attachment.reference } : {}),
+    ...(attachment.origin ? { origin: attachment.origin } : {}),
     ...(attachment.native_input !== undefined ? { native_input: attachment.native_input } : {}),
   };
 }
@@ -439,4 +432,9 @@ export async function editedAttachment(
     media_type: mediaType,
     ...await attachmentBytes(edited, maxBytes),
   };
+}
+
+/** Who shared this copy and which version it is. The sender supplies it, so it proves nothing. */
+export function originLabel(file: Pick<GatewayAttachment, 'origin'>): string {
+  return file.origin ? `From ${file.origin.author} · version ${file.origin.version}` : '';
 }

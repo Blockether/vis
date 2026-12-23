@@ -7,12 +7,13 @@ import { DropdownMenu } from './ui/dropdown-menu';
 type Access = {
   project: string;
   person: string;
-  accept: () => Promise<void>;
+  /** The gateway already reports this share. */
+  shared: boolean;
   share: () => Promise<void>;
   withdraw: () => Promise<void>;
 };
 
-type Step = 'manage' | 'closed' | 'review' | 'shared' | 'confirm';
+type Step = 'closed' | 'review' | 'shared' | 'confirm';
 
 export function ProjectSharing({ access }: { access: Access }) {
   const [scope, setScope] = useState({ access, key: 0 });
@@ -25,7 +26,7 @@ export function ProjectSharing({ access }: { access: Access }) {
 
 function SharingControls({ access }: { access: Access }) {
   const { project, person } = access;
-  const [step, setStep] = useState<Step>('manage');
+  const [step, setStep] = useState<Step>(access.shared ? 'shared' : 'closed');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const flight = useRef(false);
@@ -41,10 +42,7 @@ function SharingControls({ access }: { access: Access }) {
     setBusy(true);
     setMessage('');
     try {
-      if (step === 'manage') {
-        await access.accept();
-        move('review');
-      } else if (step === 'review') {
+      if (step === 'review') {
         await access.share();
         move('shared', `Shared read-only with ${person}`);
       } else if (step === 'confirm') {
@@ -61,7 +59,7 @@ function SharingControls({ access }: { access: Access }) {
   return (
     <section aria-label="Project sharing" className="flex flex-col gap-(--layout-gap)">
       <SectionHeader>
-        <HeaderTitle name={<bdi>{project}</bdi>} mark={<FolderIcon open={step !== 'manage'} />} />
+        <HeaderTitle name={<bdi>{project}</bdi>} mark={<FolderIcon open={step !== 'closed'} />} />
         <DropdownMenu
           label={`Actions for ${project}`}
           variant="band" align="end" icon={<DotsIcon className="size-3.5" />}
@@ -70,13 +68,12 @@ function SharingControls({ access }: { access: Access }) {
           onSelect={() => {
             if (step === 'shared') move('confirm');
             else if (step === 'closed') move('review');
-            else if (step === 'manage') void submit();
           }}
         />
       </SectionHeader>
       {step === 'review' && (
         <>
-          <p>{person} can read files in {project} if you share it. No write access, execution, history or sharing.</p>
+          <p>{person} can read the sessions and their history in {project} if you share it. No files, write access, execution or sharing.</p>
           <Button disabled={busy} onClick={() => void submit()}>Share read-only with {person}</Button>
           <Button variant="outline" disabled={busy} onClick={() => move('closed')}>Cancel</Button>
         </>

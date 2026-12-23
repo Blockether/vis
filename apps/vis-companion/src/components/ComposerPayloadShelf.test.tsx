@@ -38,6 +38,20 @@ it('previews the selected local document and drops it on removal even with dupli
   expect(commands.editAttachment).not.toHaveBeenCalled();
 });
 
+it('shows the author and version only for a file copied from Council', async () => {
+  const commands = { editAttachment: vi.fn(), removeAttachment: vi.fn() };
+  const url = 'data:text/markdown;base64,' + btoa('Account activations: 42');
+  const own = { id: 'own', filename: 'own.md', media_type: 'text/markdown', size: 23, base64: url, previewUrl: url };
+  const copy = { ...own, id: 'copy', filename: 'shared.md', origin: { author: 'Bob', delivery: 'delivery-id', version: 2 } };
+  const view = render(<ComposerPayloadShelf attachments={[own, copy]} commands={commands} />);
+  expect(view.getAllByText('From Bob · version 2')).toHaveLength(1);
+  expect(view.getByRole('button', { name: 'Preview shared.md' })).toHaveTextContent('From Bob · version 2');
+  expect(view.getByRole('button', { name: 'Preview own.md' })).not.toHaveTextContent('From');
+  expect(view.queryByText(/delivery-id/)).toBeNull();
+  fireEvent.click(view.getByRole('button', { name: 'Preview shared.md' }));
+  expect(await view.findByText('Account activations: 42')).toBeVisible();
+});
+
 it('does not open active documents or remote sources in a draft', () => {
   const commands = { editAttachment: vi.fn(), removeAttachment: vi.fn() };
   const html = { ...image, filename: 'active.html', media_type: 'text/html' };

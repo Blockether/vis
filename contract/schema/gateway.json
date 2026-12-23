@@ -9422,6 +9422,32 @@
     "unknown_header": "x-vis-client-lease-unknown"
   },
   "$defs": {
+    "attachment_origin": {
+      "description": "Where a copied Council file came from. The sending client supplies it. It is a label, never proof of authorship.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "delivery": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "author",
+        "delivery",
+        "version"
+      ]
+    },
     "step_status": {
       "description": "The state of a step or a block. The gateway sets it. A client never infers it. running is the only open state. interrupted: the gateway stopped before the work ended.",
       "enum": [
@@ -9580,7 +9606,12 @@
         "attachments": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "origin": {
+                "$ref": "#/$defs/attachment_origin"
+              }
+            }
           }
         },
         "error": {

@@ -1,8 +1,10 @@
-import type { Workspace } from '../lib/personal-workspace';
 import type { TranscriptTurn } from '../lib/types';
 import { StoredTurnRow } from './TranscriptRows';
 
-export type History = Awaited<ReturnType<NonNullable<Workspace['open']>>>;
+export type History = {
+  title: string | null;
+  messages: { turn_id: string; question: string; answer: string | null }[];
+};
 
 export function PrivateTranscript({ messages }: Pick<History, 'messages'>) {
   return <ol className="flex flex-col gap-(--layout-gap)">{messageRows(messages)}</ol>;

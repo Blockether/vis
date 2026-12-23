@@ -102,6 +102,36 @@ impl<I: Installation> Site<I> {
         })
     }
 
+    /// Personal of a member for one Council operation.
+    pub(crate) fn council_entry(
+        &self,
+        target: Target,
+        credential: &Credential,
+    ) -> Result<super::council::Entered, Invalid> {
+        let entry = self.entry(target, credential)?;
+        let (state, policy) = (entry.state, &entry.policy);
+        let files = Personal::enter_files(
+            &state.authority,
+            credential,
+            target,
+            &entry.parties,
+            policy.base,
+            policy,
+        )?;
+        let person = state
+            .evidence
+            .load(super::Kind::Human, target.human.as_bytes())
+            .map_err(|_| Invalid)?;
+        Ok(super::council::Entered {
+            person: person.human_id()?,
+            files,
+            place: policy
+                .base
+                .join(session::label(target.gateway, target.human)),
+            base: policy.base.to_owned(),
+        })
+    }
+
     /// The first entry creates Personal. Later entries return the same one.
     pub(crate) fn personal(
         &self,

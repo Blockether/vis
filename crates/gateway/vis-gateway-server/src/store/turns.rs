@@ -269,6 +269,9 @@ fn tokens(step: &Step) -> Option<db::Tokens> {
 }
 
 fn user_attachment(mut row: serde_json::Map<String, Value>) -> Option<db::NewAttachment> {
+    let origin = row
+        .remove("origin")
+        .and_then(|value| serde_json::from_value(value).ok());
     let mut field = |key: &str| {
         let Value::String(value) = row.remove(key)? else {
             return None;
@@ -282,6 +285,7 @@ fn user_attachment(mut row: serde_json::Map<String, Value>) -> Option<db::NewAtt
         filename: field("filename"),
         reference: field("reference"),
         base64: Some(field("base64")?),
+        origin,
         ..db::NewAttachment::default()
     })
 }

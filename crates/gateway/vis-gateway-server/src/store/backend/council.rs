@@ -10,7 +10,7 @@ use vis_crypto::{
     genesis::{Genesis, HostedSession, HumanId, Kind, Participant},
 };
 use vis_store::{Error, Result};
-use vis_store_sqlite::ownership::session::{CouncilPin, CouncilProject, Pinned, SessionStorePins};
+use vis_store_sqlite::ownership::session::{CouncilPin, CouncilProject, SessionStorePins};
 use vis_store_sqlite::spaces::{Spaces, membership::Address};
 
 /// Local host assignments only. Resolve by hosted session, never by a message
@@ -127,7 +127,7 @@ pub(in crate::store) fn with_roster<T>(
     host: &Genesis,
     spaces: &mut Spaces,
     owners: &[Ownership<'_>],
-    operation: impl FnOnce(Locked<'_>, &Pinned<'_, '_>) -> Result<T>,
+    operation: impl FnOnce(Locked<'_>) -> Result<T>,
 ) -> Result<T> {
     let gateway = identity(host.id());
     if host.kind() != Kind::Gateway {
@@ -199,8 +199,7 @@ pub(in crate::store) fn with_roster<T>(
         }
     }
     spaces.with_session_roster(&gateway, host, &selected, || {
-        vis_store_sqlite::ownership::session::with_pinned_writer(&pins, |pinned| {
-            operation(Locked(host, owners), pinned)
-        })
+        let run = || operation(Locked(host, owners));
+        vis_store_sqlite::ownership::session::with_pinned(&pins, run)
     })?
 }

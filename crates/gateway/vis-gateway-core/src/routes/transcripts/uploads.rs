@@ -86,6 +86,7 @@ impl Uploads {
                 .get("reference")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let origin = entry.get("origin").and_then(origin);
             let media = &row.media;
             let kind = if media.starts_with("image/") {
                 "image"
@@ -104,9 +105,22 @@ impl Uploads {
             if let Some(reference) = reference {
                 entry["reference"] = reference.into();
             }
+            if let Some(origin) = origin {
+                entry["origin"] = origin;
+            }
         }
         Ok(())
     }
+}
+
+/// The client's label for a copied Council file, or nothing when it is malformed.
+fn origin(value: &Value) -> Option<Value> {
+    let text = |key: &str| {
+        let text = value.get(key)?.as_str()?;
+        (!text.trim().is_empty() && text.len() <= 256).then_some(text)
+    };
+    let version = value.get("version")?.as_u64().filter(|v| *v > 0)?;
+    Some(json!({"author": text("author")?, "delivery": text("delivery")?, "version": version}))
 }
 
 pub(super) fn stage<'a>(
@@ -206,6 +220,25 @@ mod tests {
         native["attachments"][0]["native_input"] = true.into();
         uploads.resolve("one", 5, &mut native).unwrap();
         assert_eq!(native["attachments"][0]["native_input"], true);
+        let origin = json!({"author":"Bob","delivery":"d1","version":1});
+        for (sent, kept) in [
+            (origin.clone(), Some(&origin)),
+            (
+                json!({"author":"Bob","delivery":"d1","version":1,"extra":true}),
+                Some(&origin),
+            ),
+            (json!({"author":" ","delivery":"d1","version":1}), None),
+            (
+                json!({"author":"x".repeat(257),"delivery":"d1","version":1}),
+                None,
+            ),
+            (json!({"author":"Bob","delivery":"d1","version":0}), None),
+        ] {
+            let mut input = request.clone();
+            input["attachments"][0]["origin"] = sent;
+            uploads.resolve("one", 5, &mut input).unwrap();
+            assert_eq!(input["attachments"][0].get("origin"), kept);
+        }
         for now in [5, TTL_MS + 5] {
             let mut input = request.clone();
             uploads.resolve("one", now, &mut input).unwrap();

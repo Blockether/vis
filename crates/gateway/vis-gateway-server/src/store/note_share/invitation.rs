@@ -25,6 +25,8 @@ pub(in crate::store) struct Projects(pub std::collections::BTreeMap<String, Appr
 pub(in crate::store) struct Approval {
     pub project: String,
     pub root: String,
+    /// The project is in the main store. Only for the gateway owner.
+    pub main: bool,
     pub generation: std::num::NonZeroU64,
 }
 
@@ -35,10 +37,12 @@ impl Projects {
 }
 
 impl Approval {
-    fn pin(&self) -> CouncilProject<'_> {
-        CouncilProject::Owned {
-            project: &self.project,
-            root: &self.root,
+    pub fn pin(&self) -> CouncilProject<'_> {
+        let (project, root) = (self.project.as_str(), self.root.as_str());
+        if self.main {
+            CouncilProject::Main { project, root }
+        } else {
+            CouncilProject::Owned { project, root }
         }
     }
 }
@@ -118,10 +122,11 @@ impl Connection {
         {
             return None;
         }
-        let Some(CouncilProject::Personal(_)) = reader.project else {
+        let (None | Some(CouncilProject::Personal(_))) = reader.project else {
             return None;
         };
-        reader.project = projects.get(id).or(reader.project);
+        // Without a Personal project only an approved session is a target.
+        reader.project = Some(projects.get(id).or(reader.project)?);
         Some(reader)
     }
 
@@ -221,20 +226,22 @@ impl Participants<'_> {
                     }],
                 };
                 let owner = pin(b)?;
-                let Some(CouncilProject::Personal(personal)) = b.project else {
-                    return Err(Error::Closed);
+                let personal = match b.project {
+                    Some(CouncilProject::Personal(pin)) => Some(pin),
+                    None => None,
+                    Some(_) => return Err(Error::Closed),
                 };
                 let mut choices = Vec::new();
                 if matches!(action, Action::Check | Action::Manage(_)) {
-                    let mut rows = if matches!(action, Action::Manage(_)) {
-                        owner.personal_link_choices(
-                            b.store,
-                            personal.project,
-                            personal.root,
-                            &selected,
-                        )?
-                    } else {
-                        owner.personal_choices(b.store, personal.project, personal.root)?
+                    let linked: &[String] = match action {
+                        Action::Manage(_) => &selected,
+                        _ => &[],
+                    };
+                    let mut rows = match personal {
+                        Some(pin) => {
+                            owner.personal_link_choices(b.store, pin.project, pin.root, linked)?
+                        }
+                        None => Vec::new(),
                     };
                     rows.retain(|(id, _)| !stale.contains_key(id));
                     for id in self.projects.0.keys().filter(|id| !stale.contains_key(*id)) {
@@ -267,7 +274,7 @@ impl Participants<'_> {
                         sessions.push(CouncilPin {
                             owner: pin(b)?,
                             id,
-                            project: project.or(b.project),
+                            project: Some(project.or(b.project).ok_or(Error::Closed)?),
                         });
                     }
                     pins.push(SessionStorePins {

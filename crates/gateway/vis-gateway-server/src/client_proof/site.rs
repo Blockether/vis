@@ -1,7 +1,9 @@
 //! One activated gateway: its owner, people and devices. The host builds it from
 //! protected state at startup. Nothing here runs in an ordinary installation.
+pub(crate) mod council;
 pub(crate) mod people;
 pub(crate) mod personal;
+pub(crate) mod projects;
 use super::{
     History, IdentityId, Invalid, Journal, Kind,
     authority::Authority,
@@ -17,6 +19,7 @@ use std::{
     fs,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use vis_codec::etag::sha256_hex;
 use vis_crypto::genesis::{
@@ -60,7 +63,8 @@ fn original(genesis: Genesis) -> Result<History, Invalid> {
 }
 
 pub(crate) struct State {
-    pub authority: Authority<Roster>,
+    /// Shared with the store thread, which checks every project request again.
+    pub authority: Arc<Authority<Roster>>,
     pub people: Histories,
     pub ledger: Ledger,
     pub evidence: Evidence,
@@ -90,9 +94,12 @@ pub(crate) struct Site<I> {
     gateway: IdentityId,
     root: PathBuf,
     pending: Option<Pending>,
-    state: Option<State>,
+    pub(super) state: Option<State>,
     logins: VecDeque<Login>,
     desk: Option<people::Desk>,
+    /// Present once the main store is open.
+    pub(super) projects: Option<projects::Projects>,
+    pub(super) council: Option<council::Council>,
 }
 
 /// One unfinished login. It grants nothing and expires with its challenge.
@@ -132,11 +139,13 @@ impl<I: Installation> Site<I> {
             state: None,
             logins: VecDeque::new(),
             desk: None,
+            projects: None,
+            council: None,
         };
         if let Some(owner) = site.installation.owner()? {
             let (roster, people, ledger, db, evidence) = site.read(&owner)?;
             site.state = Some(State {
-                authority: Authority::new(db, roster),
+                authority: Arc::new(Authority::new(db, roster)),
                 people,
                 ledger,
                 evidence,
@@ -314,7 +323,7 @@ impl<I: Installation> Site<I> {
             .claim(&pending.secret, &pending.human, &Original, owner)?;
         people.insert(pending.human, pending.client);
         self.state = Some(State {
-            authority: Authority::new(db, roster),
+            authority: Arc::new(Authority::new(db, roster)),
             people,
             ledger,
             evidence,

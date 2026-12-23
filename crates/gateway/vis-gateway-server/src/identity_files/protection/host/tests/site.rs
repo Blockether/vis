@@ -235,6 +235,33 @@ async fn post(
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn the_signer_is_served_only_by_an_activated_gateway_that_embeds_it() {
+    use http_body_util::Full;
+    let path = "/v1/identity/signer";
+    assert!(!crate::server::identity::accepts(path));
+    let (host, _, _) = remote("site-signer");
+    restart(&host);
+    assert!(crate::server::identity::accepts(path));
+    let request = |path: &str| {
+        hyper::Request::get(path)
+            .header("host", "vis.test")
+            .body(Full::new(hyper::body::Bytes::new()))
+            .unwrap()
+    };
+    let (status, headers, body) = crate::server::identity::probe(request(path)).await;
+    if cfg!(vis_identity_signer) {
+        assert_eq!((status, &body[..4]), (200, b"\0asm".as_slice()));
+        assert_eq!(headers["content-type"], "application/wasm");
+    } else {
+        assert_eq!((status, body.len()), (403, 0));
+    }
+    let query = format!("{path}?x=1");
+    let (status, _, body) = crate::server::identity::probe(request(&query)).await;
+    assert_eq!((status, body.len()), (403, 0));
+    crate::server::identity::close();
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn the_owner_claims_logs_in_and_logs_out_over_http() {
     use serde_json::json;
     let (host, secret, gateway) = remote("site-http");
@@ -409,6 +436,25 @@ fn restart(host: &Host) {
     crate::server::identity::install(Box::new(Site::open(installed, &host.root).unwrap()));
 }
 
+/// Start the portal again from disk, now with the main store.
+fn serve(host: &Host, projects: crate::client_proof::site::projects::Projects) {
+    use crate::client_proof::{portal::Portal, site::council::Places};
+    crate::server::identity::close();
+    let items = host.vault.0.borrow();
+    let items = items.iter().map(|(k, v)| (*k, v.clone())).collect();
+    let vault: &'static Memory = Box::leak(Box::new(Memory(std::cell::RefCell::new(items))));
+    let installed = Installed::new(&host.root, &host.home, move |_: &str| Ok(vault));
+    let mut site = Site::open(installed, &host.root).unwrap();
+    site.attach(
+        projects,
+        Places {
+            main: host.home.join("main"),
+            council: host.home.join("council"),
+        },
+    );
+    crate::server::identity::install(Box::new(site));
+}
+
 /// Log in with the device key. Returns the authorization header.
 async fn login(device: &Key) -> Option<String> {
     use serde_json::json;
@@ -430,6 +476,17 @@ async fn login(device: &Key) -> Option<String> {
 
 /// Everything the invited browser does. Returns the code it shows.
 async fn join(link: &str, person: &Key, device: &Key, name: Option<&str>) -> Option<String> {
+    join_changed(link, person, device, name, |_| ()).await
+}
+
+/// Join, but let `change` alter the signed reply before it is sent.
+async fn join_changed(
+    link: &str,
+    person: &Key,
+    device: &Key,
+    name: Option<&str>,
+    change: impl FnOnce(&mut serde_json::Value),
+) -> Option<String> {
     use crate::client_proof::invitation::admission::return_qr;
     use serde_json::json;
     let begin = json!({"scan": link, "human": text(person.raw.clone()),
@@ -449,8 +506,9 @@ async fn join(link: &str, person: &Key, device: &Key, name: Option<&str>) -> Opt
     }
     .sign(&genesis, &Fixed, &pair(person.seed))
     .unwrap();
-    let finish = json!({"attempt": reply["attempt"], "human": text(human),
+    let mut finish = json!({"attempt": reply["attempt"], "human": text(human),
         "client": text(client), "name": name, "profile": text(profile)});
+    change(&mut finish);
     let reply = post("join/finish", &[], finish.clone()).await?;
     assert_eq!(reply, json!({"receipt": receipt}));
     assert!(post("join/finish", &[], finish).await.is_none());
@@ -770,4 +828,413 @@ async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
         assert!(login(&tablet).await.is_none());
         assert!(store().is_file());
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
+    use crate::client_proof::site::projects::Projects;
+    use crate::store::{backend::Backend, project_admin::ProjectAdmin};
+    use serde_json::json;
+    use vis_store::{FinishTurn, NewProject, NewSession, NewTurn, ProjectPatch, TurnStatus};
+    let (host, secret, gateway) = remote("site-projects");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    }
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(host.home.join("council"))
+        .unwrap();
+    let (store, admin, worker) =
+        ProjectAdmin::fixture(Backend::SqliteMemory, host.home.clone(), gateway)
+            .await
+            .unwrap();
+    // Two projects. The first has a normal session, a subagent and an audit.
+    let (shared, private, chat, child, audit, other) = store
+        .call(|mut requests| {
+            let db = requests.db();
+            let project = |name: &str| {
+                db.project_create(&NewProject {
+                    name: name.into(),
+                    ..Default::default()
+                })
+                .map(|row| row.id)
+            };
+            let (shared, private) = (project("Analytics")?, project("Payroll")?);
+            let session = |pid: &str, title: &str, external: Option<&str>| {
+                let id = db.session_create(&NewSession {
+                    root: "/tmp".into(),
+                    title: Some(title.into()),
+                    external_id: external.map(str::to_owned),
+                    ..Default::default()
+                })?;
+                db.session_set_project(&id, Some(pid))?;
+                Ok::<_, vis_store::Error>(id)
+            };
+            let chat = session(&shared, "Report review", None)?;
+            let audit = session(&shared, "Audit", Some("prompt-audit:x"))?;
+            let other = session(&private, "Salaries", None)?;
+            let turn = db.turn_create(&NewTurn {
+                session_id: chat.clone(),
+                user_request: Some("RAW".into()),
+                display_request: Some("Compare weekly activations".into()),
+                ..Default::default()
+            })?;
+            let content =
+                json!([{"id": "answer", "type": "prose", "markdown": "Previous week: 35."}]);
+            db.turn_finish(
+                &turn,
+                &FinishTurn {
+                    status: Some(TurnStatus::Done),
+                    content: Some(content),
+                    ..Default::default()
+                },
+            )?;
+            let child = "99999999-2222-4333-8444-555555555555".to_owned();
+            db.agent_create(&serde_json::from_value(json!({
+                "id": child, "state_id": "99999999-2222-4333-8444-555555555556",
+                "parent": chat, "turn": turn, "task": "Check", "session_title": "Child",
+                "title": null, "role": "research", "status": "running", "model": "m",
+                "provider": "p", "inherited_turns": 0, "key": "k", "fingerprint": "f",
+                "checkpoint": {}, "created_at": 1, "after": null,
+            }))?)?;
+            db.session_set_project(&child, Some(&shared))?;
+            Ok((shared, private, chat, child, audit, other))
+        })
+        .await
+        .unwrap();
+    restart(&host);
+    serve(&host, Projects::new(store.clone(), admin));
+
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    let allow = json!({"request": shown["request"], "allow": true});
+    post("invite/decide", &auth, allow).await.unwrap();
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+
+    let to =
+        |key: &Key, project: &str| json!({"human": hex(key.id.as_bytes()), "project": project});
+    let page = json!({"project": shared});
+    let read = |session: &str| json!({"project": shared, "session": session});
+    let all = post("projects", &auth, json!({})).await.unwrap();
+    assert_eq!(all["projects"].as_array().unwrap().len(), 2);
+    assert_eq!(all["shares"], json!([]));
+    assert!(post("projects", &[], json!({})).await.is_none());
+    let none = post("projects", &bob_auth, json!({})).await.unwrap();
+    assert_eq!(none, json!({"projects": []}));
+    assert!(
+        post("projects/sessions", &bob_auth, page.clone())
+            .await
+            .is_none()
+    );
+    // A member shares nothing. The owner cannot share with the owner, with a
+    // stranger or a project that does not exist.
+    let stranger = Key::new(Kind::Human, 70);
+    assert!(
+        post("projects/share", &bob_auth, to(&bob, &shared))
+            .await
+            .is_none()
+    );
+    for refused in [
+        to(&alice, &shared),
+        to(&stranger, &shared),
+        to(&bob, &child),
+    ] {
+        assert!(post("projects/share", &auth, refused).await.is_none());
+    }
+
+    post("projects/share", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    let list = post("projects", &bob_auth, json!({})).await.unwrap();
+    assert_eq!(
+        list,
+        json!({"projects": [{"id": shared, "name": "Analytics"}]})
+    );
+    let sessions = post("projects/sessions", &bob_auth, page.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        sessions,
+        json!({"sessions": [{"id": chat, "title": "Report review"}]})
+    );
+    let history = post("projects/history", &bob_auth, read(&chat))
+        .await
+        .unwrap();
+    let messages = history["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["question"], json!("Compare weekly activations"));
+    assert_eq!(messages[0]["answer"], json!("Previous week: 35."));
+    for hidden in [&child, &audit, &other] {
+        assert!(
+            post("projects/history", &bob_auth, read(hidden))
+                .await
+                .is_none()
+        );
+    }
+    let elsewhere = json!({"project": private, "session": other});
+    assert!(
+        post("projects/history", &bob_auth, elsewhere)
+            .await
+            .is_none()
+    );
+
+    // An archived project is closed even while the share exists.
+    for archived in [true, false] {
+        let id = shared.clone();
+        store
+            .call(move |mut requests| {
+                let patch = ProjectPatch {
+                    archived: Some(archived),
+                    ..Default::default()
+                };
+                requests.db().project_update(&id, &patch).map(drop)
+            })
+            .await
+            .unwrap();
+        let open = post("projects/history", &bob_auth, read(&chat)).await;
+        assert_eq!(open.is_none(), archived);
+    }
+
+    assert!(
+        post("projects/withdraw", &bob_auth, to(&bob, &shared))
+            .await
+            .is_none()
+    );
+    post("projects/withdraw", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    assert!(
+        post("projects/history", &bob_auth, read(&chat))
+            .await
+            .is_none()
+    );
+    assert_eq!(post("projects", &bob_auth, json!({})).await.unwrap(), none);
+
+    // Removal ends the login and the share.
+    post("projects/share", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    let gone = json!({"human": hex(bob.id.as_bytes())});
+    post("people/remove", &auth, gone).await.unwrap();
+    assert!(
+        post("projects/history", &bob_auth, read(&chat))
+            .await
+            .is_none()
+    );
+    let all = post("projects", &auth, json!({})).await.unwrap();
+    assert_eq!(all["shares"], json!([]));
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
+    use crate::client_proof::site::projects::Projects;
+    use crate::store::{backend::Backend, project_admin::ProjectAdmin};
+    use serde_json::json;
+    use vis_store::{NewProject, NewSession};
+    let (host, secret, gateway) = remote("site-council");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    }
+    for name in ["council", "main"] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(host.home.join(name))
+            .unwrap();
+    }
+    let main = Backend::Sqlite(host.home.join("main").to_str().unwrap().into());
+    let (store, admin, worker) = ProjectAdmin::fixture(main, host.home.clone(), gateway)
+        .await
+        .unwrap();
+    let (chat, audit) = store
+        .call(|mut requests| {
+            let db = requests.db();
+            let project = db.project_create(&NewProject {
+                name: "Growth".into(),
+                root: Some("/growth".into()),
+                ..Default::default()
+            })?;
+            let session = |title: &str, external: Option<&str>| {
+                let id = db.session_create(&NewSession {
+                    root: "/growth".into(),
+                    title: Some(title.into()),
+                    external_id: external.map(str::to_owned),
+                    claimed: Some(true),
+                    ..Default::default()
+                })?;
+                db.session_set_project(&id, Some(&project.id))?;
+                Ok::<_, vis_store::Error>(id)
+            };
+            Ok((
+                session("Report review", None)?,
+                session("Audit", Some("prompt-audit:x"))?,
+            ))
+        })
+        .await
+        .unwrap();
+    serve(&host, Projects::new(store.clone(), admin));
+
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, Some("Bob"))
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    let allow = json!({"request": shown["request"], "allow": true});
+    post("invite/decide", &auth, allow).await.unwrap();
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    let home = post("personal", &bob_auth, json!({"offset": 0}))
+        .await
+        .unwrap();
+    let made = post(
+        "personal/session",
+        &bob_auth,
+        json!({"project": home["id"]}),
+    )
+    .await
+    .unwrap();
+    let one = json!({"session": made["session"]});
+
+    // Bob invites. Only Alice can answer, and nobody reads without a login.
+    assert!(post("council", &[], json!({})).await.is_none());
+    assert!(post("council/check", &auth, one.clone()).await.is_none());
+    assert!(post("council/invite", &auth, one.clone()).await.is_none());
+    let foreign = json!({"session": chat});
+    assert!(post("council/invite", &bob_auth, foreign).await.is_none());
+    let state = post("council/invite", &bob_auth, one.clone())
+        .await
+        .unwrap();
+    assert_eq!(state, json!({"state": "pending"}));
+    assert!(
+        post("council/check", &bob_auth, one.clone())
+            .await
+            .is_none()
+    );
+    let links = post("council", &auth, json!({})).await.unwrap();
+    let bob_id = hex(bob.id.as_bytes());
+    assert_eq!(
+        links,
+        json!({"links": [{"session": made["session"], "human": bob_id}]})
+    );
+    let asked = post("council/check", &auth, one.clone()).await.unwrap();
+    assert_eq!(
+        asked["sessions"],
+        json!([{"id": chat, "title": "Report review"}])
+    );
+    let decide = |ticket: &serde_json::Value, id: &str| json!({"session": made["session"], "ticket": ticket, "sessions": [id]});
+    let yes = decide(&asked["ticket"], &chat);
+    assert!(
+        post("council/decide", &bob_auth, yes.clone())
+            .await
+            .is_none()
+    );
+    assert!(
+        post("council/decide", &auth, decide(&asked["ticket"], &audit))
+            .await
+            .is_none()
+    );
+    let asked = post("council/check", &auth, one.clone()).await.unwrap();
+    let yes = decide(&asked["ticket"], &chat);
+    let joined = post("council/decide", &auth, yes.clone()).await.unwrap();
+    assert_eq!(joined, json!({"state": "joined"}));
+    assert!(post("council/decide", &auth, yes).await.is_none());
+    let state = post("council/status", &bob_auth, one.clone())
+        .await
+        .unwrap();
+    assert_eq!(state, json!({"state": "joined"}));
+
+    // Bob saves, reviews and sends. Nothing is readable before Send.
+    let words = "Account activations: 42 (35 + 7)";
+    let saved = post("council/save", &bob_auth, json!({"text": words}))
+        .await
+        .unwrap();
+    let copy = json!({"session": made["session"], "path": saved["path"]});
+    assert!(post("council/review", &auth, copy.clone()).await.is_none());
+    let review = post("council/review", &bob_auth, copy).await.unwrap();
+    assert_eq!(review["file"]["text"], json!(words));
+    assert!(post("council/open", &auth, one.clone()).await.is_none());
+    let send = json!({"session": made["session"], "ticket": review["ticket"]});
+    assert!(post("council/send", &auth, send.clone()).await.is_none());
+    let sent = post("council/send", &bob_auth, send.clone()).await.unwrap();
+    assert_eq!(sent, json!({"sent": true}));
+    assert!(post("council/send", &bob_auth, send).await.is_none());
+
+    // Alice reads the exact text with its author. Bob learns nothing about it.
+    assert!(post("council/open", &bob_auth, one.clone()).await.is_none());
+    let opened = post("council/open", &auth, one.clone()).await.unwrap();
+    assert_eq!(opened["file"]["text"], json!(words));
+    assert_eq!(opened["author"], json!({"human": bob_id, "name": "Bob"}));
+    assert_eq!(opened["sessions"], json!([chat]));
+    let mine = post("council", &bob_auth, json!({})).await.unwrap();
+    assert_eq!(mine, json!({"links": [{"session": made["session"]}]}));
+
+    // Removal ends the link, the file and the login.
+    post("people/remove", &auth, json!({"human": bob_id}))
+        .await
+        .unwrap();
+    assert!(post("council/open", &auth, one.clone()).await.is_none());
+    assert!(post("council/status", &bob_auth, one).await.is_none());
+    let links = post("council", &auth, json!({})).await.unwrap();
+    assert_eq!(links, json!({"links": []}));
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_join_with_a_wrong_proof_or_an_unsigned_name_admits_nobody() {
+    use serde_json::json;
+    let (host, secret, gateway) = remote("site-join-proof");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    }
+    restart(&host);
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let changes: [fn(&mut serde_json::Value); 4] = [
+        |reply| reply["human"] = reply["client"].clone(),
+        |reply| reply["client"] = reply["human"].clone(),
+        |reply| reply["name"] = json!("Alice"),
+        |reply| reply["name"] = json!(null),
+    ];
+    for change in changes {
+        let issued = post("invite", &auth, json!({})).await.unwrap();
+        let link = issued["link"].as_str().unwrap();
+        assert!(
+            join_changed(link, &bob, &laptop, Some("Bob"), change)
+                .await
+                .is_none()
+        );
+        assert!(login(&laptop).await.is_none());
+    }
+    // The same person can still join with a correct reply, and waits for approval.
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let link = issued["link"].as_str().unwrap();
+    assert!(join(link, &bob, &laptop, Some("Bob")).await.is_some());
+    assert!(login(&laptop).await.is_none());
+    let people = post("people", &auth, json!({})).await.unwrap();
+    assert_eq!(people["people"].as_array().unwrap().len(), 1);
 }

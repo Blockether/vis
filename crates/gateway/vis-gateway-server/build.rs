@@ -17,7 +17,27 @@ fn watch_git_path(name: &str) {
     }
 }
 
+/// Embed the browser signer of an activated build. It is a build input, so an
+/// ordinary build has none.
+fn identity_signer() {
+    println!("cargo:rerun-if-env-changed=VIS_BUILD_IDENTITY_SIGNER");
+    println!("cargo:rustc-check-cfg=cfg(vis_identity_signer)");
+    let Some(path) = env::var_os("VIS_BUILD_IDENTITY_SIGNER") else {
+        return;
+    };
+    let path = Path::new(&path)
+        .canonicalize()
+        .expect("VIS_BUILD_IDENTITY_SIGNER must name the browser signer");
+    println!("cargo:rerun-if-changed={}", path.display());
+    println!(
+        "cargo:rustc-env=VIS_IDENTITY_SIGNER_FILE={}",
+        path.display()
+    );
+    println!("cargo:rustc-cfg=vis_identity_signer");
+}
+
 fn main() {
+    identity_signer();
     println!("cargo:rerun-if-env-changed=VIS_BUILD_ID");
     println!("cargo:rerun-if-env-changed=VIS_SMALL_STD");
     println!("cargo:rustc-check-cfg=cfg(vis_small_std)");

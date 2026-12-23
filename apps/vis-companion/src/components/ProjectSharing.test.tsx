@@ -9,7 +9,7 @@ function access() {
   return {
     project: 'Analytics',
     person: 'Bob',
-    accept: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    shared: false,
     share: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     withdraw: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
   };
@@ -26,14 +26,12 @@ function action(name: string) {
 it('requires separate actions to manage, grant read access and confirm removal', async () => {
   const host = access();
   render(<ProjectSharing access={host} />);
-  expect(host.accept).not.toHaveBeenCalled();
   expect(screen.queryByText('Share read-only with Bob')).toBeNull();
   action('Manage sharing');
   await screen.findByText('Share read-only with Bob');
-  expect(host.accept).toHaveBeenCalledTimes(1);
   expect(host.share).not.toHaveBeenCalled();
-  expect(screen.getByText(/Bob can read files in Analytics/).textContent)
-    .toContain('No write access, execution, history or sharing.');
+  expect(screen.getByText(/Bob can read the sessions and their history in Analytics/).textContent)
+    .toContain('No files, write access, execution or sharing.');
   click('Share read-only with Bob');
   await screen.findByText('Shared read-only with Bob');
   expect(host.share).toHaveBeenCalledTimes(1);
@@ -51,13 +49,9 @@ it('requires separate actions to manage, grant read access and confirm removal',
 it('hides private errors and never reports an unconfirmed change', async () => {
   const host = access();
   const refused = new Error('/private/path');
-  host.accept.mockRejectedValueOnce(refused);
   host.share.mockRejectedValueOnce(refused);
   host.withdraw.mockRejectedValueOnce(refused);
   render(<ProjectSharing access={host} />);
-  action('Manage sharing');
-  await screen.findByText('Sharing unavailable');
-  expect(screen.queryByText('Share read-only with Bob')).toBeNull();
   action('Manage sharing');
   await screen.findByText('Share read-only with Bob');
   click('Share read-only with Bob');
@@ -91,7 +85,7 @@ it('blocks duplicate submissions and discards late results after a new login', a
   expect(button('Actions for Analytics')).toBeTruthy();
 });
 
-it('closes the sharing review and reopens it without accepting the same mandate twice', async () => {
+it('closes the sharing review and reopens it without sharing', async () => {
   const host = access();
   render(<ProjectSharing access={host} />);
   action('Manage sharing');
@@ -100,6 +94,16 @@ it('closes the sharing review and reopens it without accepting the same mandate 
   expect(screen.queryByText('Share read-only with Bob')).toBeNull();
   action('Manage sharing');
   expect(button('Share read-only with Bob')).toBeEnabled();
-  expect(host.accept).toHaveBeenCalledOnce();
+  expect(host.share).not.toHaveBeenCalled();
+});
+
+it('starts from an existing share and offers only its removal', async () => {
+  const host = { ...access(), shared: true };
+  render(<ProjectSharing access={host} />);
+  expect(screen.getByText('Analytics · Read-only')).toBeVisible();
+  action('Stop sharing with Bob');
+  click('Confirm stop sharing');
+  await screen.findByText('Stopped sharing with Bob');
+  expect(host.withdraw).toHaveBeenCalledOnce();
   expect(host.share).not.toHaveBeenCalled();
 });

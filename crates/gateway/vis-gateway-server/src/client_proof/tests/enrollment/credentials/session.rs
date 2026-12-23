@@ -1,5 +1,4 @@
 mod events;
-mod models;
 mod settings;
 use super::*;
 use crate::client_proof::{

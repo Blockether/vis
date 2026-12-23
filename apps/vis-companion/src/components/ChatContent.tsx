@@ -148,7 +148,7 @@ import type {
   CouncilRequest,
 } from '../lib/types';
 import type { GatewayClient } from '../lib/gateway';
-import { candidateMediaType, hasAttachmentBytes } from '../lib/attachments';
+import { candidateMediaType, hasAttachmentBytes, originLabel } from '../lib/attachments';
 import {
   providerWaitDetail,
   blockBusyDetail,
@@ -6034,6 +6034,7 @@ function UserFileAttachment({
   const media = attachment.media_type;
   const url = fileAttachmentUrl(attachment, asset);
   const size = attachmentBytes(attachment.size);
+  const origin = originLabel(attachment);
   const needed = useCallback(() => {
     if (!url && onLoad) void onLoad(attachment).catch(() => {});
   }, [url, onLoad, attachment]);
@@ -6042,7 +6043,7 @@ function UserFileAttachment({
       <DocPreview
         name={name}
         mime={media}
-        sizeLabel={size}
+        sizeLabel={[size, origin].filter(Boolean).join(' · ')}
         url={url}
         failed={!url && (!onLoad || isLoadFailed)}
         onNeeded={needed}
@@ -6080,7 +6081,7 @@ function UserFileAttachment({
             {name}
           </span>
           <span className="block face-app type-trace-detail text-dialog-hint">
-            {[artifactMedia(attachment), size].filter(Boolean).join(' · ')}
+            {[artifactMedia(attachment), size, origin].filter(Boolean).join(' · ')}
           </span>
         </span>
         <span className="face-app type-trace-detail text-accent-ink">{busy ? 'Preparing…' : verb}</span>

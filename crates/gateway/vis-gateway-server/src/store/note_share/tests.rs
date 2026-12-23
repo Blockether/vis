@@ -9,10 +9,7 @@ use std::path::Path;
 use vis_crypto::{IdentityId, genesis::Kind, jws::Invalid};
 use vis_store::{NavigationStore, NewProject, NewSession, SessionStore};
 use vis_store_sqlite::ownership::session::Binding;
-use vis_store_sqlite::{
-    ownership::session::PersonalPin,
-    spaces::membership::{Address, Change, Role},
-};
+use vis_store_sqlite::ownership::session::PersonalPin;
 
 pub(crate) const PUBLICATION: &str = "77777777-2222-4333-8444-555555555555";
 
@@ -24,6 +21,8 @@ struct Member {
     project: String,
     root: String,
     session: String,
+    /// The gateway owner on the main store, without a Personal project.
+    main: bool,
 }
 
 impl Members for Member {
@@ -44,7 +43,7 @@ impl Member {
             owner: self.person,
             members: self,
             store: &self.store,
-            project: Some(CouncilProject::Personal(PersonalPin {
+            project: (!self.main).then_some(CouncilProject::Personal(PersonalPin {
                 project: &self.project,
                 root: &self.root,
             })),
@@ -60,17 +59,12 @@ pub(crate) struct Reader {
 }
 
 pub(crate) struct Pair {
-    home: std::path::PathBuf,
     host: Genesis,
     author: Member,
     reader: Member,
     spaces: Spaces,
-    messages: SqliteStore,
     projects: Projects,
     connection: Option<Connection>,
-    publication: Pin,
-    pending: Option<Pending>,
-    delivery: Option<Delivery>,
 }
 
 impl Pair {
@@ -80,7 +74,6 @@ impl Pair {
         owner: String,
         project: String,
         session: String,
-        publication: Pin,
         reader: Reader,
     ) -> Self {
         let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
@@ -97,6 +90,7 @@ impl Pair {
                 project,
                 root: base.join("files").to_str().unwrap().into(),
                 session,
+                main: false,
             }
         };
         let author = open(person, owner, project, session);
@@ -134,7 +128,6 @@ impl Pair {
         let dir = home.join("shared/council");
         let spaces = Spaces::open(&dir, &identity(gateway)).unwrap();
         Self {
-            home: home.to_owned(),
             host,
             author,
             reader,
@@ -144,6 +137,7 @@ impl Pair {
                     invitation::Approval {
                         project: project.id,
                         root: root.into(),
+                        main: false,
                         generation: std::num::NonZeroU64::MIN,
                     },
                 )]
@@ -151,11 +145,62 @@ impl Pair {
             ),
             connection: None,
             spaces,
-            messages: SqliteStore::memory().unwrap(),
-            publication,
-            pending: None,
-            delivery: None,
         }
+    }
+
+    /// Make the reader the gateway owner on a main store. Every titled session
+    /// is approved. Returns an audit session and one that nobody approved.
+    fn use_main_store(&mut self, titles: &[&str]) -> [String; 2] {
+        let store = SqliteStore::memory().unwrap();
+        let root = "/growth";
+        let project = store
+            .project_create(&NewProject {
+                name: "Growth".into(),
+                root: Some(root.into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .id;
+        let session = |title: &str, external: Option<&str>| {
+            let id = store
+                .session_create(&NewSession {
+                    root: root.into(),
+                    title: Some(title.into()),
+                    external_id: external.map(Into::into),
+                    claimed: Some(true),
+                    ..Default::default()
+                })
+                .unwrap();
+            store.session_set_project(&id, Some(&project)).unwrap();
+            id
+        };
+        let approval = || invitation::Approval {
+            project: project.clone(),
+            root: root.into(),
+            main: true,
+            generation: std::num::NonZeroU64::MIN,
+        };
+        self.projects = Projects(
+            titles
+                .iter()
+                .map(|t| (session(t, None), approval()))
+                .collect(),
+        );
+        let hidden = [
+            session("Audit", Some("prompt-audit:1")),
+            session("Not approved", None),
+        ];
+        self.reader = Member {
+            person: self.reader.person,
+            gateway: self.reader.gateway,
+            store,
+            owner: vis_store_sqlite::ownership::session::MAIN_OWNER.into(),
+            project: String::new(),
+            root: String::new(),
+            session: String::new(),
+            main: true,
+        };
+        hidden
     }
 
     pub(crate) fn invitation(
@@ -171,125 +216,17 @@ impl Pair {
         }
         .request(&mut self.spaces, &mut self.connection, client, action)?;
         if matches!(result, Reply::Updated) {
-            self.pending = None;
             let link = self.connection.as_ref().unwrap();
             self.reader.session = link
                 .destinations()
                 .first()
                 .map(|(id, _)| id.clone())
                 .unwrap_or_default();
-            if let Some(delivery) = &mut self.delivery {
-                delivery.opened = None;
-                if !link.destinations().iter().any(|(id, g)| {
-                    id == &delivery.route.recipient && *g == delivery.route.generations[3]
-                }) {
-                    self.delivery = None;
-                }
-            }
         }
         if matches!(result, Reply::Joined) {
             self.reader.session = self.connection.as_ref().unwrap().recipient()?.to_owned();
         }
         Ok(result)
-    }
-
-    pub(crate) fn primary_session(&self) -> &str {
-        &self.reader.session
-    }
-
-    /// Saved question and answer text of one reader session, oldest first.
-    pub(crate) fn saved(&self, session: &str) -> Vec<String> {
-        self.reader
-            .store
-            .session_transcript(session)
-            .unwrap()
-            .into_iter()
-            .map(|row| serde_json::to_string(&row.turn).unwrap())
-            .collect()
-    }
-
-    /// Keep one turn running in a reader session during `operation`.
-    pub(crate) fn while_busy(&mut self, session: &str, operation: impl FnOnce(&mut Self)) {
-        use vis_store::{FinishTurn, NewTurn, TurnStatus, TurnStore};
-        let turn = self
-            .reader
-            .store
-            .turn_create(&NewTurn {
-                session_id: session.into(),
-                user_request: Some("busy".into()),
-                status: Some(TurnStatus::Running),
-                ..Default::default()
-            })
-            .unwrap();
-        operation(self);
-        let done = FinishTurn {
-            status: Some(TurnStatus::Done),
-            ..Default::default()
-        };
-        assert!(self.reader.store.turn_finish(&turn, &done).unwrap());
-    }
-
-    /// Start a turn from a separate connection, as another device would.
-    pub(crate) fn start_turn(&self, session: &str) -> impl FnOnce() + use<> {
-        use vis_store::{NewTurn, TurnStatus, TurnStore};
-        let sessions = self
-            .home
-            .join("projects")
-            .join(session::label(self.reader.gateway, self.reader.person.id()))
-            .join("sessions");
-        let session = session.to_owned();
-        move || {
-            SqliteStore::open(sessions)
-                .unwrap()
-                .turn_create(&NewTurn {
-                    session_id: session,
-                    user_request: Some("newer turn".into()),
-                    status: Some(TurnStatus::Running),
-                    ..Default::default()
-                })
-                .unwrap();
-        }
-    }
-
-    /// Finish the turn from `start_turn`.
-    pub(crate) fn finish_newest(&self, session: &str) {
-        use vis_store::{FinishTurn, TurnStatus, TurnStore};
-        let turns = self.reader.store.session_turns(session).unwrap();
-        let done = FinishTurn {
-            status: Some(TurnStatus::Done),
-            ..Default::default()
-        };
-        assert!(
-            self.reader
-                .store
-                .turn_finish(&turns.last().unwrap().meta.id, &done)
-                .unwrap()
-        );
-    }
-
-    /// Remove the reader from the Space through a separate connection.
-    pub(crate) fn reader_removal(&self) -> impl FnOnce() + use<> {
-        let dir = self.home.join("shared/council");
-        let gateway = identity(self.reader.gateway);
-        let space = self
-            .connection
-            .as_ref()
-            .unwrap()
-            .joined()
-            .unwrap()
-            .0
-            .clone();
-        let (author, reader) = (self.author.person, self.reader.person);
-        move || {
-            let mut spaces = Spaces::open(&dir, &gateway).unwrap();
-            let admin = spaces
-                .membership(&space, &Address::person(author))
-                .unwrap()
-                .unwrap();
-            spaces
-                .change(&admin, Change::Remove(&Address::person(reader)))
-                .unwrap();
-        }
     }
 
     pub(crate) fn joined_space(&self) -> &str {
@@ -436,9 +373,15 @@ impl Pair {
                 .project_id
                 .unwrap()
         };
-        assert_eq!(project(selected), self.reader.project);
+        // On the main store the host approves every target.
+        let base = if self.reader.main {
+            &self.projects.0[selected].project
+        } else {
+            assert_ne!(project(second), self.reader.project);
+            &self.reader.project
+        };
+        assert_eq!(&project(selected), base);
         assert_eq!(project(second), self.projects.0[second].project);
-        assert_ne!(project(second), self.reader.project);
         let link = self.connection.as_ref().unwrap();
         let mut reissued = self.projects.clone();
         reissued.0.get_mut(second).unwrap().generation = std::num::NonZeroU64::new(2).unwrap();
@@ -467,255 +410,592 @@ impl Pair {
         assert!(rows.iter().any(|(_, id)| id == selected));
         assert!(!rows.iter().any(|(_, id)| id == other));
     }
+}
 
-    pub(crate) fn review(
-        &mut self,
-        requests: &mut Requests<'_>,
-        client: Client<'_, impl Approved>,
-        project: &str,
-        path: &str,
-        show: impl FnOnce(&str, &Snapshot, u64),
-    ) -> Result<()> {
-        self.pending = None;
-        if project != self.author.project {
-            return Err(Error::Closed);
-        }
-        if !matches!(
-            self.invitation(&client, InviteAction::Status)?,
-            Reply::Joined
-        ) {
-            return Err(Error::Closed);
-        }
-        let (space, generations) = self.connection.as_ref().ok_or(Error::Closed)?.joined()?;
-        let route = Conversation {
-            space: space.clone(),
-            author: self.author.session.clone(),
-            recipient: self.reader.session.clone(),
-            destinations: self.connection.as_ref().unwrap().destinations().to_vec(),
-            reader: self.reader.person,
-            publication: PUBLICATION.into(),
-            pin: self.publication.clone(),
-            expires_at: crate::server::wall_ms() + 60000,
-            generations,
-        };
-        let expires = route.expires_at;
-        self.pending =
-            Some(
-                requests.review_note(client, project, path, route, |ticket, snapshot| {
-                    show(ticket, snapshot, expires)
-                })?,
-            );
-        Ok(())
+/// A person with an own store and a Personal project with these sessions.
+fn personal(home: &Path, person: HumanId, titles: &[&str]) -> (Reader, Vec<String>) {
+    use std::os::unix::fs::DirBuilderExt;
+    let gateway = verified_genesis(Kind::Gateway, pair(1), pair(2)).id();
+    let label = session::label(gateway, person.id());
+    let base = home.join("projects").join(&label);
+    for area in ["sessions", "files"] {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(base.join(area))
+            .unwrap();
     }
+    let store = SqliteStore::open(base.join("sessions")).unwrap();
+    let files = base.join("files");
+    let root = files.to_str().unwrap();
+    let owner = vis_store_sqlite::ownership::session::provision(&store, &label).unwrap();
+    let project = store
+        .project_create(&NewProject {
+            owner_id: Some(owner.clone()),
+            name: "Personal".into(),
+            root: Some(root.into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .id;
+    let binding = Binding {
+        row: owner.clone(),
+        subject: label,
+    };
+    let sessions = titles
+        .iter()
+        .map(|title| {
+            let id = binding
+                .create_personal(&store, &project, root, || true)
+                .unwrap();
+            assert!(store.session_update_title(&id, Some(title)).unwrap());
+            id
+        })
+        .collect();
+    let reader = Reader {
+        person,
+        owner,
+        project,
+    };
+    (reader, sessions)
+}
 
-    pub(crate) fn cancel(&mut self, ticket: &str) -> Result<()> {
-        self.pending.take().ok_or(Error::Closed)?.cancel(ticket)
-    }
+#[test]
+fn only_the_invited_reader_decides_and_each_ticket_works_once() {
+    invite_and_edit(false);
+}
 
-    pub(crate) fn expire_source(&mut self) {
-        self.pending.as_mut().unwrap().read_until = 1;
-    }
+#[test]
+fn the_gateway_owner_links_only_approved_sessions_of_the_main_store() {
+    invite_and_edit(true);
+}
 
-    pub(crate) fn send(
-        &mut self,
-        requests: &mut Requests<'_>,
-        client: Client<'_, impl Approved>,
-        project: &str,
-        ticket: &str,
-        allow: bool,
-    ) -> Result<()> {
-        let pending = self.pending.take().ok_or(Error::Closed)?;
-        let (route, delivery) = self.route();
-        *delivery = Some(pending.send(requests, client, project, (ticket, allow), route)?);
-        council::with_clients(|clients| {
+fn invite_and_edit(main: bool) {
+    use std::os::unix::fs::DirBuilderExt;
+    council::with_people(|clients, [bob, alice]| {
+        let (_, home) = crate::host::runtime::scratch::create("vis-invite-").unwrap();
+        let home = home.canonicalize().unwrap();
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(home.join("shared/council"))
+            .unwrap();
+        let (own, sessions) = personal(&home, bob, &["Activation notes"]);
+        let titles = ["Report review", "Private plans", "Budget"];
+        let (reads, _) = personal(&home, alice, &titles);
+        let mut pair = Pair::new(
+            &home,
+            bob,
+            own.owner,
+            own.project,
+            sessions[0].clone(),
+            reads,
+        );
+        let hidden = main.then(|| {
+            pair.use_main_store(&[
+                "Report review",
+                "Private plans",
+                "Budget",
+                "User activation analysis",
+            ])
+        });
+        let (author, reader) = (clients.client(0), clients.client(1));
+        assert!(pair.invitation(&reader, InviteAction::Invite).is_err());
+        let declined = decide_once(&mut pair, &author, &reader, None);
+        let (chosen, second, other) = decide_once(&mut pair, &author, &reader, Some(&declined.0));
+        edit_links(&mut pair, &author, &reader, [&chosen, &second]);
+        let space = pair.joined_space().to_owned();
+        for id in hidden.iter().flatten() {
+            let Ok(Reply::Editing { ticket, .. }) =
+                pair.invitation(&reader, InviteAction::Manage(&space))
+            else {
+                panic!("missing editor");
+            };
+            let ids = [chosen.clone(), id.clone()];
             assert!(
-                self.read(requests, clients.client(0), |_| panic!("outsider"))
+                pair.invitation(&reader, InviteAction::Replace(&ticket, &ids))
                     .is_err()
             );
-        });
-        Ok(())
-    }
+        }
+        pair.assert_selected(&chosen, &second, &other);
+        pair.check_archived(&reader, &second);
+        pair.check_withdrawal(&reader, &second);
+        drop(pair);
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
 
-    pub(crate) fn relink_destination(&mut self, id: &str) {
-        assert_ne!(self.reader.session, id);
-        let space = self.connection.as_ref().unwrap().joined().unwrap().0;
-        let address = Address::verified(
-            vis_crypto::genesis::Participant::Session(self.host.session(id).unwrap()),
-            &self.host,
-        )
+/// Without `declined` the reader declines; the first value is that used ticket.
+/// With it the reader joins; returns the chosen, second and unselected session.
+fn decide_once(
+    pair: &mut Pair,
+    author: &Client<'_, impl Approved>,
+    reader: &Client<'_, impl Approved>,
+    declined: Option<&str>,
+) -> (String, String, String) {
+    assert!(matches!(
+        pair.invitation(author, InviteAction::Invite),
+        Ok(Reply::Pending)
+    ));
+    assert!(pair.invitation(author, InviteAction::Invite).is_err());
+    assert!(pair.invitation(author, InviteAction::Check).is_err());
+    assert!(matches!(
+        pair.invitation(author, InviteAction::Status),
+        Ok(Reply::Pending)
+    ));
+    let mut check = || match pair.invitation(reader, InviteAction::Check).unwrap() {
+        Reply::Ticket(ticket, choices) => (ticket, choices),
+        _ => panic!("missing invitation"),
+    };
+    let (stale, _) = check();
+    let (ticket, choices) = check();
+    assert_eq!(choices.len(), 4);
+    let id = |name: &str| choices.iter().find(|(_, t)| t == name).unwrap().0.clone();
+    let (chosen, second) = (id("Report review"), id("User activation analysis"));
+    let ids = [chosen.clone(), second.clone()];
+    let mut decide = |client, ticket: &str, ids: Option<&[String]>| {
+        pair.invitation(client, InviteAction::Decide(ticket, ids))
+    };
+    assert!(decide(reader, &stale, Some(&ids)).is_err());
+    assert!(decide(reader, &ticket, Some(&["unknown".into()])).is_err());
+    if let Some(old) = declined {
+        assert!(decide(reader, old, Some(&ids)).is_err());
+    }
+    assert!(
+        pair.invitation(author, InviteAction::Decide(&ticket, Some(&ids)))
+            .is_err()
+    );
+    let selected = declined.is_some().then_some(ids.as_slice());
+    let reply = pair
+        .invitation(reader, InviteAction::Decide(&ticket, selected))
         .unwrap();
-        for change in [
-            Change::Remove(&address),
-            Change::Join(&address, Role::Member),
-        ] {
-            let admin = self
-                .spaces
-                .membership(space, &Address::person(self.author.person))
-                .unwrap()
-                .unwrap();
-            self.spaces.change(&admin, change).unwrap();
+    assert!(
+        pair.invitation(reader, InviteAction::Decide(&ticket, Some(&ids)))
+            .is_err()
+    );
+    let status = pair.invitation(author, InviteAction::Status).unwrap();
+    if declined.is_none() {
+        assert!(matches!(
+            (reply, status),
+            (Reply::Declined, Reply::Declined)
+        ));
+        return (ticket, second, id("Private plans"));
+    }
+    assert!(matches!((reply, status), (Reply::Joined, Reply::Joined)));
+    (chosen, second, id("Private plans"))
+}
+
+/// Unlink every session, then link both again. Each edit ticket works once.
+fn edit_links(
+    pair: &mut Pair,
+    author: &Client<'_, impl Approved>,
+    reader: &Client<'_, impl Approved>,
+    both: [&String; 2],
+) {
+    let space = pair.joined_space().to_owned();
+    assert!(
+        pair.invitation(author, InviteAction::Manage(&space))
+            .is_err()
+    );
+    assert!(
+        pair.invitation(reader, InviteAction::Manage("unknown"))
+            .is_err()
+    );
+    for after in [Vec::new(), both.map(String::clone).to_vec()] {
+        let mut manage = || match pair
+            .invitation(reader, InviteAction::Manage(&space))
+            .unwrap()
+        {
+            Reply::Editing { ticket, .. } => ticket,
+            _ => panic!("missing editor"),
+        };
+        let (stale, ticket) = (manage(), manage());
+        let unknown = ["unknown".to_owned()];
+        assert!(
+            pair.invitation(reader, InviteAction::Replace(&stale, &after))
+                .is_err()
+        );
+        assert!(
+            pair.invitation(author, InviteAction::Replace(&ticket, &after))
+                .is_err()
+        );
+        assert!(
+            pair.invitation(reader, InviteAction::Replace(&ticket, &unknown))
+                .is_err()
+        );
+        assert!(matches!(
+            pair.invitation(reader, InviteAction::Replace(&ticket, &after)),
+            Ok(Reply::Updated)
+        ));
+        assert!(
+            pair.invitation(reader, InviteAction::Replace(&ticket, &after))
+                .is_err()
+        );
+        if after.is_empty() {
+            assert!(
+                pair.invitation(reader, InviteAction::Visit(&space, both[0]))
+                    .is_err()
+            );
+            assert!(pair.invitation(author, InviteAction::Status).is_err());
         }
     }
+}
 
-    pub(crate) fn rejoin_reader(&mut self) {
-        let space = self.connection.as_ref().unwrap().joined().unwrap().0;
-        let admin = self
-            .spaces
-            .membership(space, &Address::person(self.author.person))
+#[test]
+fn the_desk_links_a_member_session_only_to_ordinary_sessions_of_the_owner() {
+    use super::desk::{Desk, Seat};
+    use std::os::unix::fs::DirBuilderExt;
+    council::with_people(|clients, [bob, alice]| {
+        let (_, home) = crate::host::runtime::scratch::create("vis-desk-").unwrap();
+        let home = home.canonicalize().unwrap();
+        for area in ["main", "council"] {
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(home.join(area))
+                .unwrap();
+        }
+        let (own, sessions) = personal(&home, bob, &["Activation notes"]);
+        let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
+        let base = home
+            .join("projects")
+            .join(session::label(host.id(), bob.id()));
+        let seat = |person| Seat {
+            person,
+            store: SqliteStore::open(base.join("sessions")).unwrap(),
+            owner: own.owner.clone(),
+            project: own.project.clone(),
+            root: base.join("files").to_str().unwrap().into(),
+            session: sessions[0].clone(),
+        };
+        let main = SqliteStore::open(home.join("main")).unwrap();
+        let growth = main
+            .project_create(&NewProject {
+                name: "Growth".into(),
+                root: Some("/growth".into()),
+                ..Default::default()
+            })
             .unwrap()
-            .unwrap();
-        self.spaces
-            .change(
-                &admin,
-                Change::Join(&Address::person(self.reader.person), Role::Member),
-            )
-            .unwrap();
-    }
-    pub(crate) fn read(
-        &mut self,
-        requests: &mut Requests<'_>,
-        client: Client<'_, impl Approved>,
-        deliver: impl FnOnce(Vec<u8>),
-    ) -> Result<()> {
-        let selected = self.reader.session.clone();
-        self.read_as(requests, client, &selected, deliver)
-    }
-    pub(crate) fn open_note(
-        &mut self,
-        requests: &mut Requests<'_>,
-        client: Client<'_, impl Approved>,
-        show: impl FnOnce(Vec<u8>, Vec<String>, &str, &str, &Descriptor),
-    ) -> Result<()> {
-        let (route, delivery) = self.route();
-        delivery
-            .as_mut()
-            .ok_or(Error::Closed)?
-            .open(requests, client, route, show)
-    }
-
-    pub(crate) fn check_expiry(&self) -> Option<u64> {
-        self.delivery.as_ref()?.check_expiry()
-    }
-
-    pub(crate) fn revoke_check(
-        &mut self,
-        client: Client<'_, impl Approved>,
-        project: &str,
-        ticket: &str,
-    ) -> Result<()> {
-        self.delivery
-            .as_mut()
-            .ok_or(Error::Closed)?
-            .revoke_check(client, project, ticket)
-    }
-
-    pub(crate) async fn check_report(
-        &mut self,
-        requests: &mut Requests<'_>,
-        client: Client<'_, impl Approved>,
-        home: &Path,
-        (delivery, open): (&str, &str),
-        send: impl FnOnce(u64),
-    ) -> Result<()> {
-        use crate::host::extensions::package::report;
-        let Client {
-            authority,
-            credential,
-            target,
-            parties,
-        } = client;
-        let caller = || Client {
-            authority,
-            credential,
-            target,
-            parties,
+            .id;
+        let add = |title: &str, external: Option<&str>| {
+            let id = main
+                .session_create(&NewSession {
+                    root: "/growth".into(),
+                    title: Some(title.into()),
+                    external_id: external.map(Into::into),
+                    claimed: Some(true),
+                    ..Default::default()
+                })
+                .unwrap();
+            main.session_set_project(&id, Some(&growth)).unwrap();
+            id
         };
-        let check = report::Check {
-            home,
-            gateway: identity(self.host.id()),
-            subject: identity(self.reader.person.id()),
-            owner: identity(self.author.person.id()),
-            space: self.joined_space().into(),
-            expires_at: self.check_expiry().ok_or(Error::Closed)?,
-            member: authority
-                .watch_member(target.human)
-                .map_err(|_| Error::Closed)?,
+        let review = add("Report review", None);
+        let audit = add("Audit", Some("prompt-audit:1"));
+        let spaces = Spaces::open(&home.join("council"), &identity(host.id())).unwrap();
+        let mut desk = Desk::new(
+            host,
+            alice,
+            (
+                SqliteStore::open(home.join("main")).unwrap(),
+                SqliteStore::open(home.join("shared/council")).unwrap(),
+            ),
+            spaces,
+        );
+        let (author, reader) = (clients.client(0), clients.client(1));
+        let link = sessions[0].as_str();
+
+        // Each person has one role, and nobody can use the seat of another person.
+        assert!(
+            desk.author(&reader, seat(alice), InviteAction::Invite)
+                .is_err()
+        );
+        assert!(
+            desk.author(&reader, seat(bob), InviteAction::Invite)
+                .is_err()
+        );
+        assert!(
+            desk.author(&author, seat(bob), InviteAction::Check)
+                .is_err()
+        );
+        assert!(
+            desk.author(&author, seat(bob), InviteAction::Status)
+                .is_err()
+        );
+        assert!(desk.reader(&reader, link, InviteAction::Check).is_err());
+        assert_eq!(desk.links().count(), 0);
+
+        assert!(matches!(
+            desk.author(&author, seat(bob), InviteAction::Invite),
+            Ok(Reply::Pending)
+        ));
+        assert_eq!(desk.links().collect::<Vec<_>>(), [(link, bob)]);
+        assert!(desk.reader(&author, link, InviteAction::Check).is_err());
+        assert!(
+            desk.reader(&reader, "unknown", InviteAction::Check)
+                .is_err()
+        );
+        let Ok(Reply::Ticket(ticket, choices)) = desk.reader(&reader, link, InviteAction::Check)
+        else {
+            panic!("missing invitation");
         };
-        let mut bytes = None;
-        self.read(requests, caller(), |data| bytes = Some(data))?;
-        let bytes = bytes.ok_or(Error::Closed)?;
-        self.delivery
-            .as_mut()
-            .ok_or(Error::Closed)?
-            .claim_check(&caller(), delivery, open)?;
-        let count = report::run(check, &bytes)
+        assert_eq!(choices, [(review.clone(), "Report review".to_owned())]);
+        for hidden in [&audit, &sessions[0]] {
+            let ids = [hidden.clone()];
+            assert!(
+                desk.reader(&reader, link, InviteAction::Decide(&ticket, Some(&ids)))
+                    .is_err()
+            );
+        }
+        // A session made after the check needs a new check only to be offered.
+        add("Budget", None);
+        let ids = [review.clone()];
+        assert!(matches!(
+            desk.reader(&reader, link, InviteAction::Decide(&ticket, Some(&ids))),
+            Ok(Reply::Joined)
+        ));
+        assert!(matches!(
+            desk.author(&author, seat(bob), InviteAction::Status),
+            Ok(Reply::Joined)
+        ));
+
+        desk.forget(alice.id());
+        assert_eq!(desk.links().count(), 1);
+        desk.forget(bob.id());
+        assert_eq!(desk.links().count(), 0);
+        assert!(
+            desk.author(&author, seat(bob), InviteAction::Status)
+                .is_err()
+        );
+        drop(desk);
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
+#[tokio::test]
+async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
+    use super::desk::{Desk, Seat};
+    use crate::{
+        client_proof::tests::enrollment::credentials::personal::LIVE,
+        identity_files::bootstrap::personal::Personal,
+        store::{
+            backend::Backend,
+            project_admin::{ProjectAdmin, Right, picker::TextFormat},
+        },
+    };
+    use std::os::unix::fs::DirBuilderExt;
+
+    let (_, home) = crate::host::runtime::scratch::create("vis-desk-send-").unwrap();
+    let home = home.canonicalize().unwrap();
+    let base = home.join("projects");
+    for area in ["main", "council", "projects"] {
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(home.join(area))
+            .unwrap();
+    }
+    let mut setup = None;
+    council::with_people(|clients, people| {
+        let c = clients.client(0);
+        let files =
+            Personal::enter_files(c.authority, c.credential, c.target, c.parties, &base, &LIVE)
+                .unwrap();
+        setup = Some((c.target.gateway, people, files));
+    });
+    let (gateway, [bob, alice], files) = setup.unwrap();
+    let row = files.owner_pin();
+    let label = session::label(gateway, bob.id());
+    let place = base.join(&label);
+    let root = place.join("files").to_str().unwrap().to_owned();
+    let (store, mut admin, worker) =
+        ProjectAdmin::fixture(Backend::SqliteMemory, home.clone(), gateway)
             .await
-            .map_err(|_| Error::Closed)?;
-        let mut delivered = false;
-        self.read(requests, caller(), |current| {
-            if current == bytes {
-                send(count);
-                delivered = true;
-            }
-        })?;
-        delivered.then_some(()).ok_or(Error::Closed)
-    }
-
-    pub(crate) async fn ask(
-        &mut self,
-        requests: &mut Requests<'_>,
-        client: Client<'_, impl Approved>,
-        input: (&str, &str, &str, &str),
-        model: (
-            &crate::client_proof::session::models::Access,
-            &vis_gateway_core::store::ModelPin,
-        ),
-        send: impl FnOnce(String),
-    ) -> Result<()> {
-        let (route, delivery) = self.route();
-        delivery
-            .as_mut()
-            .ok_or(Error::Closed)?
-            .ask(requests, client, input, route, model, send)
-            .await
-    }
-
-    pub(crate) fn read_as(
-        &mut self,
-        requests: &mut Requests<'_>,
-        client: Client<'_, impl Approved>,
-        selected: &str,
-        deliver: impl FnOnce(Vec<u8>),
-    ) -> Result<()> {
-        let (route, delivery) = self.route();
-        delivery
-            .as_ref()
-            .ok_or(Error::Closed)?
-            .read(requests, client, selected, route, deliver)
-    }
-
-    fn route<'a>(
-        &'a mut self,
-    ) -> (
-        Council<'a, impl Fn(&str) -> Option<Assigned<'a>>>,
-        &'a mut Option<Delivery>,
-    ) {
-        let author = &self.author;
-        let reader = &self.reader;
-        let connection = self.connection.as_ref().unwrap();
-        let projects = &self.projects;
-        let council = Council {
-            host: &self.host,
-            spaces: &mut self.spaces,
-            messages: &self.messages,
-            assigned: move |id: &str| {
-                if author.session == id {
-                    Some(author.assigned())
-                } else {
-                    connection.destination(projects, reader.assigned(), id)
+            .unwrap();
+    admin
+        .protect_personal(std::fs::File::open(&base).unwrap())
+        .await
+        .unwrap();
+    let project = admin.bind_personal(files).await.unwrap();
+    let own = admin
+        .grant(
+            bob,
+            &project,
+            vec![(Right::Read, u64::MAX), (Right::Write, u64::MAX)],
+        )
+        .await
+        .unwrap();
+    let publish = admin
+        .grant(
+            bob,
+            PUBLICATION,
+            vec![(Right::Read, u64::MAX), (Right::Share, u64::MAX)],
+        )
+        .await
+        .unwrap();
+    let area = home.clone();
+    store
+        .call(move |mut requests| {
+            council::with_clients(|clients| {
+                let (author, reader) = (|| clients.client(0), || clients.client(1));
+                let sessions = || SqliteStore::open(place.join("sessions")).unwrap();
+                let link = vis_store_sqlite::ownership::session::Binding {
+                    row: row.clone(),
+                    subject: label.clone(),
                 }
-            },
-        };
-        (council, &mut self.delivery)
-    }
+                .create_personal(&sessions(), &project, &root, || true)
+                .unwrap();
+                let seat = || Seat {
+                    person: bob,
+                    store: sessions(),
+                    owner: row.clone(),
+                    project: project.clone(),
+                    root: root.clone(),
+                    session: link.clone(),
+                };
+                let main = SqliteStore::open(area.join("main")).unwrap();
+                let growth = main
+                    .project_create(&NewProject {
+                        name: "Growth".into(),
+                        root: Some("/growth".into()),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                    .id;
+                let target = main
+                    .session_create(&NewSession {
+                        root: "/growth".into(),
+                        title: Some("Report review".into()),
+                        claimed: Some(true),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                main.session_set_project(&target, Some(&growth)).unwrap();
+                let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
+                let spaces = Spaces::open(&area.join("council"), &identity(host.id())).unwrap();
+                let messages = SqliteStore::open(area.join("council")).unwrap();
+                let mut desk = Desk::new(host, alice, (main, messages), spaces);
+
+                let text = "Account activations: 42";
+                let path = requests
+                    .save_attachment(TextFormat::Markdown, author(), &project, &own, text)
+                    .unwrap();
+                let source = (link.as_str(), path.as_str());
+                let route = (PUBLICATION, &publish);
+                // Nothing can be prepared before the owner joined.
+                desk.author(&author(), seat(), InviteAction::Invite)
+                    .unwrap();
+                assert!(
+                    desk.review(&mut requests, &author(), source, route, |_, _| panic!(
+                        "not joined"
+                    ))
+                    .is_err()
+                );
+                let Ok(Reply::Ticket(ticket, _)) =
+                    desk.reader(&reader(), &link, InviteAction::Check)
+                else {
+                    panic!("missing invitation");
+                };
+                let ids = [target.clone()];
+                desk.reader(&reader(), &link, InviteAction::Decide(&ticket, Some(&ids)))
+                    .unwrap();
+
+                assert!(
+                    desk.review(&mut requests, &reader(), source, route, |_, _| panic!(
+                        "owner reviewed a member file"
+                    ))
+                    .is_err()
+                );
+                let review = |desk: &mut Desk, requests: &mut Requests<'_>| {
+                    let mut ticket = None;
+                    desk.review(requests, &author(), source, route, |id, _| {
+                        ticket = Some(id.to_owned());
+                    })
+                    .unwrap();
+                    ticket.unwrap()
+                };
+                let closed = |desk: &mut Desk, requests: &mut Requests<'_>| {
+                    assert!(
+                        desk.open(requests, &reader(), &link, |_, _, _, _, _, _| panic!(
+                            "opened"
+                        ))
+                        .is_err()
+                    );
+                };
+                // A cancelled, wrong or foreign ticket sends nothing.
+                let ticket = review(&mut desk, &mut requests);
+                desk.cancel(&author(), &link, &ticket).unwrap();
+                assert!(desk.send(&mut requests, &author(), &link, &ticket).is_err());
+                review(&mut desk, &mut requests);
+                assert!(desk.send(&mut requests, &author(), &link, "wrong").is_err());
+                let ticket = review(&mut desk, &mut requests);
+                desk.expire_review(&link);
+                assert!(desk.send(&mut requests, &author(), &link, &ticket).is_err());
+                let ticket = review(&mut desk, &mut requests);
+                assert!(desk.send(&mut requests, &reader(), &link, &ticket).is_err());
+                closed(&mut desk, &mut requests);
+
+                desk.send(&mut requests, &author(), &link, &ticket).unwrap();
+                assert!(desk.send(&mut requests, &author(), &link, &ticket).is_err());
+                assert!(
+                    desk.open(&mut requests, &author(), &link, |_, _, _, _, _, _| panic!(
+                        "member opened"
+                    ))
+                    .is_err()
+                );
+                let mut seen = None;
+                desk.open(
+                    &mut requests,
+                    &reader(),
+                    &link,
+                    |from, bytes, ids, _, _, _| {
+                        seen = Some((from, bytes, ids));
+                    },
+                )
+                .unwrap();
+                assert_eq!(seen, Some((bob, text.as_bytes().to_vec(), ids.to_vec())));
+
+                let resend = |desk: &mut Desk, requests: &mut Requests<'_>| {
+                    let ticket = review(desk, requests);
+                    desk.send(requests, &author(), &link, &ticket).unwrap();
+                    let mut opened = false;
+                    desk.open(requests, &reader(), &link, |_, _, _, _, _, _| opened = true)
+                        .unwrap();
+                    assert!(opened);
+                };
+                // Unlinking the session closes the file. Linking it again does
+                // not open the old file, only a new one.
+                let space = desk.space(&link).unwrap();
+                for selected in [&[][..], &ids[..]] {
+                    let Ok(Reply::Editing { ticket, .. }) =
+                        desk.reader(&reader(), &link, InviteAction::Manage(&space))
+                    else {
+                        panic!("missing editor");
+                    };
+                    desk.reader(&reader(), &link, InviteAction::Replace(&ticket, selected))
+                        .unwrap();
+                    closed(&mut desk, &mut requests);
+                }
+                resend(&mut desk, &mut requests);
+
+                // A removed person who joins again starts without the old file.
+                desk.forget(bob.id());
+                closed(&mut desk, &mut requests);
+                desk.author(&author(), seat(), InviteAction::Invite)
+                    .unwrap();
+                let Ok(Reply::Ticket(ticket, _)) =
+                    desk.reader(&reader(), &link, InviteAction::Check)
+                else {
+                    panic!("missing second invitation");
+                };
+                desk.reader(&reader(), &link, InviteAction::Decide(&ticket, Some(&ids)))
+                    .unwrap();
+                closed(&mut desk, &mut requests);
+                resend(&mut desk, &mut requests);
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+    drop((store, admin));
+    worker.join().unwrap();
+    std::fs::remove_dir_all(home).unwrap();
 }

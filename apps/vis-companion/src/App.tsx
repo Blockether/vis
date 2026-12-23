@@ -208,39 +208,26 @@ function SessionPane({ className, isHeld, isBackground = false, children }: Sess
   );
 }
 
-const IdentityWorkspace = splitScreen(
-  async () => (await import('./components/PersonalWorkspace')).PersonalWorkspace,
-  <Splash />,
-).Screen;
-
-const OwnerPeople = splitScreen(
-  async () => (await import('./components/OwnerPeople')).OwnerPeople,
+const IdentityHome = splitScreen(
+  async () => (await import('./components/IdentityHome')).IdentityHome,
   <Splash />,
 ).Screen;
 
 interface AppProps {
-  people?: ComponentProps<typeof OwnerPeople> | null;
-  identity?: ComponentProps<typeof IdentityWorkspace> | null;
+  /** Present for the signed-in page. `null` means that its login is lost. */
+  identity?: ComponentProps<typeof IdentityHome> | null;
   onInvite?: import('./components/Machines').ReviewInvitation;
   launch?: WebLaunch | null;
 }
 
-function entry(props: AppProps) {
-  const identity = Object.hasOwn(props, 'identity');
-  if (Object.hasOwn(props, 'people')) return identity ? 'invalid' : 'people';
-  return identity ? 'identity' : 'paired';
-}
-
 export function App(props: AppProps = {}) {
   // A lost login must not mount the paired fleet. Changing the source requires a new root.
-  const source = entry(props);
-  const [initial] = useState(source);
-  if (initial !== source || source === 'invalid') return <output>Session unavailable</output>;
-  if (source !== 'paired') {
+  const signedIn = Object.hasOwn(props, 'identity');
+  const [initial] = useState(signedIn);
+  if (initial !== signedIn) return <output>Session unavailable</output>;
+  if (signedIn) {
     return <div className="h-full overflow-y-auto overscroll-contain bg-ink px-(--layout-gutter) py-(--layout-md) text-white">
-      {source === 'people' && props.people ? <OwnerPeople {...props.people} />
-        : source === 'identity' && props.identity ? <IdentityWorkspace {...props.identity} />
-        : <output>Session unavailable</output>}
+      {props.identity ? <IdentityHome {...props.identity} /> : <output>Session unavailable</output>}
     </div>;
   }
   return <PairedApp launch={props.launch} onInvite={props.onInvite} />;

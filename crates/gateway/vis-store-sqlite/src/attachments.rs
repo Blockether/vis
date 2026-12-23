@@ -24,10 +24,11 @@ const INFO:&str="a.id,a.session_turn_soul_id,a.session_turn_iteration_id,a.tool_
  json_extract(live.value,'$.activity_id') live_activity_id,
  json_extract(transcript.value,'$.text') transcription,json_extract(transcript.value,'$.segments') transcription_segments,
  json_extract(audio.value,'$.duration') duration,json_extract(audio.value,'$.peaks') peaks,
- json_extract(transcript.value,'$.status') transcription_status";
+ json_extract(transcript.value,'$.status') transcription_status,origin.value origin";
 pub(crate) const METADATA:&str="LEFT JOIN session_attachment_meta audio ON audio.attachment_id=a.id AND audio.key='audio' AND a.media_type GLOB 'audio/*'
  LEFT JOIN session_attachment_meta transcript ON transcript.attachment_id=a.id AND transcript.key='transcription'
- LEFT JOIN session_attachment_meta live ON live.attachment_id=a.id AND live.key='live'";
+ LEFT JOIN session_attachment_meta live ON live.attachment_id=a.id AND live.key='live'
+ LEFT JOIN session_attachment_meta origin ON origin.attachment_id=a.id AND origin.key='origin'";
 
 fn info(row: &Row<'_>) -> rusqlite::Result<AttachmentInfo> {
     let iteration: Option<String> = row.get("session_turn_iteration_id")?;
@@ -67,6 +68,10 @@ fn info(row: &Row<'_>) -> rusqlite::Result<AttachmentInfo> {
         duration: row.get("duration")?,
         peaks: json_col(row, "peaks")?,
         transcription_status,
+        origin: json_col(row, "origin")?
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| column_error(row, "origin", e))?,
     })
 }
 
@@ -136,6 +141,12 @@ fn transcription_value(
 }
 
 pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) -> Result<()> {
+    if let Some(origin) = &input.origin {
+        db.execute(
+            "INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'origin',?2)",
+            params![id, serde_json::to_string(origin)?],
+        )?;
+    }
     if input.view_id.is_some() || input.owner.is_some() {
         let mut live = match &input.owner {
             Some(owner) => serde_json::to_value(owner)?,

@@ -112,11 +112,6 @@ pub struct Account {
 }
 
 pub trait Credentials {
-    /// Check the original machine configuration before preset expansion or deduplication.
-    fn permits_private_provider(&self, _provider: &Definition) -> bool {
-        false
-    }
-
     /// A rejected lease is given only for a forced refresh. Do not refresh it
     /// twice if another caller already replaced it.
     fn resolve<'a>(

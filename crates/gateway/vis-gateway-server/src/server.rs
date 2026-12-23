@@ -862,6 +862,17 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     } else {
         None
     };
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let mut opening = {
+        let main = match &backend {
+            crate::store::backend::Backend::Sqlite(dir) => Some(dir.into()),
+            crate::store::backend::Backend::SqliteMemory => None,
+        };
+        identity::prepare(&options.home, main)?
+    };
     let (store, mut store_ready, worker) = NativeStore::open(backend, options.home.clone())?;
     let mut store_starting = true;
     let config = Config {
@@ -949,6 +960,13 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                 store_starting = false;
                 match ready {
                     Ok(Ok(())) => {
+                        #[cfg(all(
+                            feature = "identity-bootstrap",
+                            any(target_os = "macos", target_os = "linux")
+                        ))]
+                        if let Some(opening) = opening.take() {
+                            identity::attach(opening, &startup_store).await?;
+                        }
                         let owners = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
                         if !owners.is_empty() {
                             // An updated gateway can start while the old one still exits.
@@ -996,8 +1014,6 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         let fleet = events.clone();
                         event_tasks.spawn_local(async move { fleet.fleet_loop().await });
                         gateway.set_readiness(Readiness::Ready);
-                        #[cfg(test)]
-                        test_login::ready();
                         if gateway.services().automation_io.is_some() {
                             let callbacks=gateway.clone();
                             event_tasks.spawn_local(async move {
@@ -1089,6 +1105,11 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     // A detached task, such as an early worker start, can hold the store. The store worker
     // stops only after the last holder drops it.
     stop_detached().await;
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    identity::close();
     drop(startup_store);
     drop(events);
     drop(registry);
@@ -1184,9 +1205,6 @@ fn ambiguous_credentials(headers: &hyper::HeaderMap) -> bool {
         })
 }
 
-#[cfg(test)]
-pub(crate) mod test_login;
-
 #[cfg(all(
     feature = "identity-bootstrap",
     any(target_os = "macos", target_os = "linux")
@@ -1213,10 +1231,6 @@ async fn answer(
                 .closing()
                 .response(),
         ));
-    }
-    #[cfg(test)]
-    if peer.loopback && !peer.jailed && test_login::accepts(&raw) {
-        return Ok(test_login::answer(raw).await);
     }
     #[cfg(all(
         feature = "identity-bootstrap",

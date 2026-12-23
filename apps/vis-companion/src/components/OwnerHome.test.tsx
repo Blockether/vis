@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { OwnerHome } from './OwnerHome';
+
+afterEach(cleanup);
+const bob = 'b'.repeat(64);
+const eve = 'e'.repeat(64);
+
+function gateway(replies: Record<string, unknown> = {}) {
+  const all: Record<string, unknown> = {
+    people: { people: [
+      { human: 'a'.repeat(64), name: 'Alice', role: 'Owner' },
+      { human: bob, name: 'Bob', role: 'Member' }, { human: eve, name: null, role: 'Member' },
+    ] },
+    projects: { projects: [{ id: 'p1', name: 'Growth' }], shares: [{ human: bob, project: 'p1' }] },
+    council: { links: [{ session: 's1', human: bob }] },
+    'people/remove': { removed: true },
+    ...replies,
+  };
+  return vi.fn(async (operation: string, _body: object) => {
+    if (!(operation in all)) throw new Error('refused');
+    return all[operation];
+  });
+}
+
+it('shows shares and Council links only at the member they belong to', async () => {
+  const call = gateway();
+  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} />);
+  const first = within(await screen.findByRole('region', { name: 'Bob' }));
+  const second = within(screen.getByRole('region', { name: `Member ${eve.slice(0, 8)}` }));
+  expect(first.getByText('Growth · Read-only')).toBeVisible();
+  expect(second.queryByText('Growth · Read-only')).toBeNull();
+  expect(first.getByRole('region', { name: 'Council' })).toBeVisible();
+  expect(second.queryByRole('region', { name: 'Council' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Alice' })).toBeNull();
+  expect(new Set(call.mock.calls.map(([operation]) => operation))).toEqual(new Set(['people', 'projects', 'council']));
+});
+
+it('removes exactly the confirmed person', async () => {
+  const call = gateway();
+  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} />);
+  const row = within(await screen.findByRole('region', { name: 'Bob' }));
+  fireEvent.click(row.getByRole('button', { name: 'Remove access' }));
+  expect(call).not.toHaveBeenCalledWith('people/remove', expect.anything());
+  fireEvent.click(row.getByRole('button', { name: 'Confirm removal' }));
+  await screen.findByText('Bob removed');
+  expect(call).toHaveBeenCalledWith('people/remove', { human: bob });
+});
+
+it('shows no people after a refused load and can try again', async () => {
+  const call = gateway();
+  call.mockRejectedValueOnce(new Error('/private/path'));
+  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} />);
+  await screen.findByText('Could not load people. Try Refresh.');
+  expect(screen.queryByText(/private/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  await screen.findByRole('region', { name: 'Bob' });
+});

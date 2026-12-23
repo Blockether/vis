@@ -1,7 +1,7 @@
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod migration;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-mod personal;
+pub(crate) mod personal;
 mod picker;
 mod purpose;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

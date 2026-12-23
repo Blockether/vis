@@ -2,23 +2,13 @@
 //! gateway sees only `dyn vis_store::Store`.
 
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "artifact access stays private until Council publication is wired"
-    )
+    not(any(test, feature = "identity-bootstrap")),
+    expect(dead_code, reason = "only an activated gateway serves Council files")
 )]
 pub(super) mod artifacts;
 pub(crate) use artifacts::Handle;
 
 #[cfg(all(unix, feature = "identity-bootstrap"))]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Council membership stays private until authenticated routing is active"
-    )
-)]
 pub(super) mod council;
 
 #[cfg(all(unix, feature = "identity-bootstrap"))]

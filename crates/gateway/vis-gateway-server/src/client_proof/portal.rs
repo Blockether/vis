@@ -1,13 +1,20 @@
 //! JSON operations of one activated gateway. The HTTP layer checks the origin
 //! and hides the reason of every refusal.
+mod council;
 use super::{
-    Invalid,
+    Invalid, Kind,
     credentials::Credential,
     enrollment::Target,
-    site::{Installation, Site, people::Person},
+    site::{
+        Installation, Site,
+        council::{Council, Places},
+        people::Person,
+        projects::{Caller, Projects},
+    },
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use vis_crypto::genesis::HumanId;
 use vis_gateway_core::membership::Role;
 use vis_store_sqlite::ownership::session::browse::Item;
 use zeroize::Zeroizing;
@@ -52,13 +59,45 @@ impl Bearer {
     }
 }
 
+/// Work that waits for the store thread. It owns its data and checks access
+/// again there, because the portal is free for other requests meanwhile.
+pub(crate) type Later = std::pin::Pin<Box<dyn Future<Output = Result<Value, Invalid>>>>;
+
+pub(crate) enum Reply {
+    Ready(Value),
+    Later(Later),
+}
+
 pub(crate) trait Portal {
     fn call(
         &mut self,
         operation: &str,
         bearer: Option<Bearer>,
         body: &[u8],
-    ) -> Result<Value, Invalid>;
+    ) -> Result<Reply, Invalid>;
+
+    /// Give the portal the project shares and Council once the main store is open.
+    fn attach(&mut self, projects: Projects, places: Places);
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Share {
+    human: String,
+    project: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenProject {
+    project: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenShared {
+    project: String,
+    session: String,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +211,147 @@ fn text(document: Vec<u8>) -> Result<String, Invalid> {
 
 impl<I: Installation> Portal for Site<I> {
     fn call(
+        &mut self,
+        operation: &str,
+        bearer: Option<Bearer>,
+        body: &[u8],
+    ) -> Result<Reply, Invalid> {
+        if let (Some(action), Some(bearer)) = (operation.strip_prefix("council"), &bearer) {
+            return self.council_call(action, bearer, body).map(Reply::Later);
+        }
+        match (operation.strip_prefix("projects"), bearer) {
+            (Some(action), Some(bearer)) => self.project(action, &bearer, body).map(Reply::Later),
+            (None, Some(bearer)) if operation == "people/remove" => {
+                self.remove_person(&bearer, body).map(Reply::Later)
+            }
+            (_, bearer) => self.answer(operation, bearer, body).map(Reply::Ready),
+        }
+    }
+
+    fn attach(&mut self, projects: Projects, places: Places) {
+        self.council = Some(Council::new(projects.clone(), places));
+        self.projects = Some(projects);
+    }
+}
+
+impl<I: Installation> Site<I> {
+    fn human(&self, id: &str) -> Result<HumanId, Invalid> {
+        let id: [u8; 32] = unhex(id).ok_or(Invalid)?;
+        let state = self.state.as_ref().ok_or(Invalid)?;
+        let genesis = state.evidence.load(Kind::Human, &id).map_err(|_| Invalid)?;
+        genesis.human_id()
+    }
+
+    /// Remove first. A failed withdrawal cannot keep access: the login is gone.
+    fn remove_person(&mut self, bearer: &Bearer, body: &[u8]) -> Result<Later, Invalid> {
+        let Remove { human } = read(body)?;
+        let (_, target, credential) = self.resume(&bearer.client, &bearer.ticket)?;
+        self.people(target, &credential)?;
+        let person = self.human(&human)?;
+        self.remove(target, &credential, &unhex(&human).ok_or(Invalid)?)?;
+        let (projects, council) = (self.projects.clone(), self.council.clone());
+        Ok(Box::pin(async move {
+            // Try both. One failure must not keep the other access.
+            let links = match council {
+                Some(council) => council.forget(person).await,
+                None => Ok(()),
+            };
+            if let Some(projects) = projects {
+                projects.forget(person).await?;
+            }
+            links?;
+            Ok(json!({"removed": true}))
+        }))
+    }
+
+    fn project(&mut self, action: &str, bearer: &Bearer, body: &[u8]) -> Result<Later, Invalid> {
+        let projects = self.projects.clone().ok_or(Invalid)?;
+        let (state, target, credential) = self.resume(&bearer.client, &bearer.ticket)?;
+        let caller = Caller {
+            authority: state.authority.clone(),
+            people: state.people.clone(),
+            target,
+            credential,
+        };
+        // Lists the people only for the live owner.
+        let people = self.people(target, &caller.credential).ok();
+        let rows = |list: Vec<(String, String)>| -> Vec<Value> {
+            list.into_iter()
+                .map(|(id, name)| json!({"id": id, "name": name}))
+                .collect()
+        };
+        match action {
+            "" => {
+                empty(body)?;
+                Ok(Box::pin(async move {
+                    if people.is_none() {
+                        return Ok(json!({"projects": rows(projects.shared(caller).await?)}));
+                    }
+                    let list = rows(projects.all().await?);
+                    let shares: Vec<_> = projects
+                        .shares()
+                        .into_iter()
+                        .map(|(id, project)| json!({"human": hex(id.as_bytes()), "project": project}))
+                        .collect();
+                    Ok(json!({"projects": list, "shares": shares}))
+                }))
+            }
+            "/share" => {
+                let Share { human, project } = read(body)?;
+                let person = self.human(&human)?;
+                // Only a current member, never the owner.
+                people
+                    .ok_or(Invalid)?
+                    .iter()
+                    .find(|p| p.id == person.id() && p.id != target.human)
+                    .ok_or(Invalid)?;
+                Ok(Box::pin(async move {
+                    projects.share(person, project).await?;
+                    Ok(json!({"shared": true}))
+                }))
+            }
+            "/withdraw" => {
+                let Share { human, project } = read(body)?;
+                people.ok_or(Invalid)?;
+                let person = self.human(&human)?;
+                Ok(Box::pin(async move {
+                    projects.withdraw(person, project).await?;
+                    Ok(json!({"withdrawn": true}))
+                }))
+            }
+            "/sessions" => {
+                let OpenProject { project } = read(body)?;
+                Ok(Box::pin(async move {
+                    let list = projects
+                        .read(caller, project, |requests, id| {
+                            requests.project_sessions(id)
+                        })
+                        .await?;
+                    let list: Vec<_> = list
+                        .into_iter()
+                        .map(|(id, title)| json!({"id": id, "title": title}))
+                        .collect();
+                    Ok(json!({"sessions": list}))
+                }))
+            }
+            "/history" => {
+                let OpenShared { project, session } = read(body)?;
+                Ok(Box::pin(async move {
+                    let list = projects
+                        .read(caller, project, move |requests, id| {
+                            requests.project_history(id, &session)
+                        })
+                        .await?;
+                    Ok(json!({"messages": list}))
+                }))
+            }
+            _ => Err(Invalid),
+        }
+    }
+}
+
+impl<I: Installation> Site<I> {
+    fn answer(
         &mut self,
         operation: &str,
         bearer: Option<Bearer>,
@@ -294,11 +474,6 @@ impl<I: Installation> Site<I> {
                 let rows = self.people(target, credential)?;
                 let row = |p: Person| json!({"human": hex(p.id.as_bytes()), "name": p.name, "role": role(p.role)});
                 Ok(json!({"people": rows.into_iter().map(row).collect::<Vec<_>>()}))
-            }
-            "people/remove" => {
-                let Remove { human } = read(body)?;
-                self.remove(target, credential, &unhex(&human).ok_or(Invalid)?)?;
-                Ok(json!({"removed": true}))
             }
             "invite" => {
                 empty(body)?;

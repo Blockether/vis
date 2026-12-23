@@ -42,7 +42,116 @@ impl ProjectStore {
     }
 }
 
+/// One exchange as a recipient sees it.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct SharedMessage {
+    turn_id: String,
+    question: String,
+    answer: Option<String>,
+}
+
+impl SharedMessage {
+    fn from_turn(turn: vis_store::Turn) -> Option<Self> {
+        if turn.meta.request_kind != vis_store::RequestKind::User || turn.council.is_some() {
+            return None;
+        }
+        let clip = |text: &str| text.chars().take(4096).collect::<String>();
+        let question = turn.display_request.or(turn.user_request)?;
+        let answer = match turn.content.as_array().map(Vec::as_slice) {
+            Some([part])
+                if turn.meta.status == vis_store::TurnStatus::Done
+                    && part["id"] == "answer"
+                    && part["type"] == "prose" =>
+            {
+                part["markdown"].as_str().filter(|s| !s.trim().is_empty())
+            }
+            _ => None,
+        };
+        Some(Self {
+            turn_id: turn.meta.id,
+            question: clip(&question),
+            answer: answer.map(clip),
+        })
+    }
+}
+
 impl Requests<'_> {
+    /// Only an active project of the main store can be shared.
+    pub(crate) fn shareable(&self, project: &str) -> vis_store::Result<()> {
+        self.0
+            .db
+            .project_get(project)?
+            .filter(|row| row.id == project && row.archived_at.is_none())
+            .map(|_| ())
+            .ok_or(vis_store::Error::Closed)
+    }
+
+    /// Active projects of the main store: id and name.
+    pub(crate) fn projects(&self) -> vis_store::Result<Vec<(String, String)>> {
+        let rows = self
+            .0
+            .db
+            .project_list(None, vis_store::ArchiveFilter::Exclude)?;
+        Ok(rows.into_iter().map(|row| (row.id, row.name)).collect())
+    }
+
+    /// Seed the main store in a test.
+    #[cfg(test)]
+    pub(crate) fn db(&mut self) -> &mut dyn vis_store::Store {
+        &mut *self.0.db
+    }
+
+    /// A subagent or a prompt audit is internal work, not a shared session.
+    fn internal(&self, session: &str, external: Option<&str>) -> vis_store::Result<bool> {
+        Ok(external.is_some_and(|id| id.starts_with("prompt-audit:"))
+            || self.0.db.agent_info(session)?.is_some())
+    }
+
+    /// Active sessions of one project: id and title. Check access around it.
+    pub(crate) fn project_sessions(
+        &self,
+        project: &str,
+    ) -> vis_store::Result<Vec<(String, Option<String>)>> {
+        self.shareable(project)?;
+        let mut sessions = Vec::new();
+        for row in self.0.db.session_list(None)? {
+            if row.project_id.as_deref() == Some(project)
+                && row.archived_at.is_none()
+                && !self.internal(&row.id, row.external_id.as_deref())?
+            {
+                sessions.push((row.id, row.title));
+            }
+        }
+        Ok(sessions)
+    }
+
+    /// The newest questions and final answers. Never tool calls, code,
+    /// reasoning, raw pastes or Council turns.
+    pub(crate) fn project_history(
+        &self,
+        project: &str,
+        session: &str,
+    ) -> vis_store::Result<Vec<SharedMessage>> {
+        self.shareable(project)?;
+        let row = self
+            .0
+            .db
+            .session_get(session)?
+            .filter(|row| row.project_id.as_deref() == Some(project) && row.archived_at.is_none())
+            .ok_or(vis_store::Error::Closed)?;
+        if self.internal(&row.id, row.external_id.as_deref())? {
+            return Err(vis_store::Error::Closed);
+        }
+        let window = self.0.db.session_turn_window(session, 20, None)?;
+        let ids: Vec<_> = window.turns.into_iter().map(|turn| turn.id).collect();
+        let mut turns = self.0.db.session_read_turns(session, &ids)?;
+        Ok(ids
+            .iter()
+            .filter_map(|id| turns.remove(id))
+            .filter_map(SharedMessage::from_turn)
+            .collect())
+    }
+
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn execution(
         &mut self,
@@ -240,33 +349,29 @@ impl Worker {
     }
 }
 
-impl ProjectAdmin {
-    #[cfg(test)]
-    pub(crate) fn shutdown_blocked(&self) -> impl Fn() -> bool + 'static {
-        let live = self.live.clone();
-        move || matches!(live.try_write(), Err(std::sync::TryLockError::WouldBlock))
-    }
+/// The locked Council directory and pinned gateway of one start. Take it before
+/// the store opens, so a second gateway stops before it touches the store.
+pub(crate) struct Prepared {
+    private: PathBuf,
+    lock: File,
+    gateway: vis_crypto::IdentityId,
+}
 
-    /// A running store cannot be upgraded to an administrator. The installer
-    /// prepares the private Council directory under the pinned gateway home.
+impl Prepared {
+    /// Only an existing installation of this build has a gateway to pin.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(crate) async fn open(
-        backend: Backend,
-        home: PathBuf,
-    ) -> StoreResult<(ProjectStore, Self, JoinHandle<()>)> {
-        Self::start(backend, home, |home| {
+    pub(crate) fn installed(home: &std::path::Path) -> StoreResult<Self> {
+        Self::new(home, |home| {
             crate::identity_files::protection::host::project_gateway(home)
                 .map_err(|_| StoreError::Failed)
         })
-        .await
     }
 
-    async fn start(
-        backend: Backend,
-        home: PathBuf,
+    fn new(
+        home: &std::path::Path,
         bind: impl FnOnce(&std::path::Path) -> StoreResult<vis_crypto::IdentityId>,
-    ) -> StoreResult<(ProjectStore, Self, JoinHandle<()>)> {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    ) -> StoreResult<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
         let private = home.join("council");
         let lock = File::options()
             .read(true)
@@ -276,17 +381,33 @@ impl ProjectAdmin {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         crate::identity_files::private(&lock, true).map_err(|_| StoreError::Failed)?;
         lock.try_lock().map_err(|_| StoreError::Conflict)?;
-        let gateway = bind(&home)?;
-        let (store, opened, worker) =
-            NativeStore::open(backend, home).map_err(|_| StoreError::Unavailable)?;
-        opened
-            .await
-            .map_err(|_| StoreError::Unavailable)?
-            .map_err(|_| StoreError::Failed)?;
+        let gateway = bind(home)?;
+        Ok(Self {
+            private,
+            lock,
+            gateway,
+        })
+    }
+
+    /// Call once, right after the store opened and before it serves a request.
+    /// A store that already has an administrator refuses a second one.
+    pub(crate) async fn finish(
+        self,
+        store: NativeStore,
+    ) -> StoreResult<(ProjectStore, ProjectAdmin)> {
+        use std::os::unix::fs::MetadataExt;
+        let Self {
+            private,
+            lock,
+            gateway,
+        } = self;
         let owner = Arc::new(RwLock::new(true));
         let live = owner.clone();
         store
             .call(move |w| {
+                if w.hosted.is_some() {
+                    return Err(vis_store::Error::Closed);
+                }
                 let pinned = lock.metadata()?;
                 let same_directory = || -> vis_store::Result<()> {
                     let current = private.symlink_metadata()?;
@@ -313,7 +434,45 @@ impl ProjectAdmin {
             store: store.clone(),
             live: owner,
         };
-        Ok((ProjectStore(store), admin, worker))
+        Ok((ProjectStore(store), admin))
+    }
+}
+
+impl ProjectAdmin {
+    #[cfg(test)]
+    pub(crate) fn shutdown_blocked(&self) -> impl Fn() -> bool + 'static {
+        let live = self.live.clone();
+        move || matches!(live.try_write(), Err(std::sync::TryLockError::WouldBlock))
+    }
+
+    /// A running store cannot be upgraded to an administrator. The installer
+    /// prepares the private Council directory under the pinned gateway home.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) async fn open(
+        backend: Backend,
+        home: PathBuf,
+    ) -> StoreResult<(ProjectStore, Self, JoinHandle<()>)> {
+        Self::start(backend, home, |home| {
+            crate::identity_files::protection::host::project_gateway(home)
+                .map_err(|_| StoreError::Failed)
+        })
+        .await
+    }
+
+    async fn start(
+        backend: Backend,
+        home: PathBuf,
+        bind: impl FnOnce(&std::path::Path) -> StoreResult<vis_crypto::IdentityId>,
+    ) -> StoreResult<(ProjectStore, Self, JoinHandle<()>)> {
+        let prepared = Prepared::new(&home, bind)?;
+        let (store, opened, worker) =
+            NativeStore::open(backend, home).map_err(|_| StoreError::Unavailable)?;
+        opened
+            .await
+            .map_err(|_| StoreError::Unavailable)?
+            .map_err(|_| StoreError::Failed)?;
+        let (store, admin) = prepared.finish(store).await?;
+        Ok((store, admin, worker))
     }
 
     #[cfg(test)]

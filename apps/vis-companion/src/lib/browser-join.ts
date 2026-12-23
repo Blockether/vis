@@ -1,6 +1,6 @@
 // Private, fresh browser enrollment only. The host supplies the audited local
 // module and a pinned channel. Neither comes from the invitation or the peer.
-import { localPair, signLocalView, storedClientProof, type LocalSigner } from './browser-identity';
+import { loadClient, localPair, signLocalView, storedClientProof, type LocalSigner } from './browser-identity';
 import { prepareEnrollment, type VerifiedOffer } from './enrollment';
 
 type Evidence = { client: Uint8Array; human: Uint8Array; clientNonce: Uint8Array };
@@ -57,6 +57,12 @@ function signer(module: WebAssembly.Module, human: boolean, view?: LocalView): L
     verify(seeds, evidence) { call(seeds, evidence); return true; },
     sign: (seeds, evidence, document) => call(seeds, evidence, new Uint8Array(document))!,
   };
+}
+
+/** The public id of the client key in this browser, or null without one. */
+export async function localClientId(module: WebAssembly.Module): Promise<number[] | null> {
+  const evidence = await loadClient(signer(module, false));
+  return evidence && identity(evidence);
 }
 
 export function signApplicationProfile(module: WebAssembly.Module, human: Uint8Array, request: Uint8Array, name: string | null) {

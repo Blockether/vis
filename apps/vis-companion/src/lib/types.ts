@@ -1080,7 +1080,16 @@ export interface TranscriptionSegment {
   /** The words of that stretch. */
   text: string;
 }
+/** The sender's label for a copied Council file. Never proof of authorship. */
+export interface AttachmentOrigin {
+  author: string;
+  delivery: string;
+  version: number;
+}
+
 export interface GatewayAttachment {
+  /** Set on a copy taken from Council: who shared it and which version. */
+  origin?: AttachmentOrigin;
   /** Send this recording to the model rather than storing a file only. */
   native_input?: boolean;
   id?: string;

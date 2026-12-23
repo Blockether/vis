@@ -7097,6 +7097,7 @@ export class GatewayClient {
             media_type: attachment.media_type,
             size: uploaded.size,
             reference: attachment.reference,
+            origin: attachment.origin,
           },
           upload,
         };

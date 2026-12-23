@@ -5,7 +5,7 @@ import { LocalAttachmentPreview } from './ChatContent';
 import { overlayLayer } from './ui/layers';
 import type { PendingAttachment } from '../lib/attachments';
 import type { ComposerComment } from '../lib/composer-comments';
-import { isAudioMediaType, isVideoMediaType } from '../lib/attachments';
+import { isAudioMediaType, isVideoMediaType, originLabel } from '../lib/attachments';
 import { artifactMedia, attachmentBytes } from '../lib/artifacts';
 import { keepKeyboard } from '../lib/keyboard';
 import { MicIcon } from './icons';
@@ -31,16 +31,21 @@ function canPreviewDraft(file: PendingAttachment) {
 
 function DraftDocument({ file }: { file: PendingAttachment }) {
   const [open, setOpen] = useState(false);
+  const origin = originLabel(file);
   return <>
-    <Button nativeClick variant="plain" aria-label={`Preview ${file.filename}`} title={file.filename}
+    <Button nativeClick variant="plain" aria-label={`Preview ${file.filename}`}
+      title={[file.filename, origin].filter(Boolean).join(' · ')}
       className="flex min-w-0 flex-1 items-center gap-(--layout-compact) pl-(--layout-xs) mouse:hover:text-accent"
       onClick={() => setOpen(true)}>
       <span className="text-dialog-hint">{artifactMedia(file)}</span>
-      <span className="truncate">{file.filename}</span>
+      <span className="flex min-w-0 flex-col text-left">
+        <span className="truncate">{file.filename}</span>
+        {origin && <span className="truncate text-dialog-hint">{origin}</span>}
+      </span>
     </Button>
     {open && createPortal(
       <LocalAttachmentPreview>
-        <DocOverlay name={file.filename} mime={file.media_type} sizeLabel={attachmentBytes(file.size)}
+        <DocOverlay name={file.filename} mime={file.media_type} sizeLabel={[attachmentBytes(file.size), origin].filter(Boolean).join(' · ')}
           url={file.previewUrl} failed={false} onClose={() => setOpen(false)} />
       </LocalAttachmentPreview>,
       overlayLayer().host,

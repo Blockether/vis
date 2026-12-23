@@ -246,6 +246,9 @@ fn descriptor(iteration: &str, index: usize, info: db::AttachmentInfo) -> Value 
     if let Some(owner) = info.owner {
         row["owner"] = json!(owner);
     }
+    if let Some(origin) = info.origin {
+        row["origin"] = json!(origin);
+    }
     if let Some(path) = info
         .storage_uri
         .as_deref()

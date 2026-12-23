@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
-import type { AttachmentOrigin, PendingAttachment } from '../lib/attachments';
+import type { PendingAttachment } from '../lib/attachments';
+import type { AttachmentOrigin } from '../lib/types';
 import { isTextAttachment, sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
 import { randomUuid } from '../lib/uuid';
-import { CheckResult, type ResultGrant } from './CheckResult';
 import { ConversationAttachment } from './ChatContent';
 import { RecentSpaces, SpaceShortcut, type SpaceEntry } from './RecentSpaces';
 import { MessageIcon } from './icons';
@@ -18,7 +18,7 @@ type Access = {
   manage?: (space: string) => Promise<Management>;
   replace?: (ticket: string, sessions: string[]) => Promise<boolean>;
   visit: (space: string, session: string) => Promise<boolean>;
-  open: () => Promise<{ attachment: SharedAttachment; sessions: string[]; author: string; delivery: string; openId: string; check?: ResultGrant }>;
+  open: () => Promise<{ attachment: SharedAttachment; sessions: string[]; author: string; delivery: string; openId: string }>;
   /** Add the copy to the session's draft and open that session. Never calls a model. */
   attach?: (session: string, file: PendingAttachment) => Promise<'added' | 'present' | 'full'>;
 };
@@ -233,9 +233,9 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
   </>;
 }
 
-type OpenedAttachment = { attachment: PendingAttachment; version: number; targets: Session[]; origin: AttachmentOrigin; check?: ResultGrant };
+type OpenedAttachment = { attachment: PendingAttachment; version: number; targets: Session[]; origin: AttachmentOrigin };
 
-function preview(sessions: Session[], { attachment, sessions: eligible, author, delivery, openId, check }: Awaited<ReturnType<Access['open']>>): OpenedAttachment | null {
+function preview(sessions: Session[], { attachment, sessions: eligible, author, delivery, openId }: Awaited<ReturnType<Access['open']>>): OpenedAttachment | null {
   const pending = sharedAttachment(attachment);
   if (!pending || !Array.isArray(eligible) || typeof delivery !== 'string' || !delivery.trim() ||
       typeof openId !== 'string' || !openId.trim() || typeof author !== 'string' || !author.trim()) return null;
@@ -244,7 +244,7 @@ function preview(sessions: Session[], { attachment, sessions: eligible, author, 
   if (targets.length !== eligible.length || ids.size !== eligible.length) return null;
   const text = isTextAttachment(attachment);
   return { attachment: pending, version: attachment.version, targets: text ? targets : [],
-    origin: { author, delivery, version: attachment.version }, check: text ? check : undefined };
+    origin: { author, delivery, version: attachment.version } };
 }
 
 function SharedFile({ sessions, space, access, back }: {
@@ -307,7 +307,6 @@ function SharedPreview({ opened, canAttach }: { opened: OpenedAttachment; canAtt
     {canAttach && !isTextAttachment(opened.attachment) && (
       <p>Preview only. This format cannot be attached.</p>
     )}
-    {opened.check && <CheckResult grant={opened.check} filename={opened.attachment.filename} />}
   </>;
 }
 

@@ -2215,6 +2215,20 @@ describe('steps between progress notes', () => {
 
 // Regression: the user transcript discarded every non-media attachment.
 describe('user log attachments', () => {
+  it('names the author and version of a file that came from Council', () => {
+    const file = { source: 'user' as const, media_type: 'text/markdown', base64: btoa('Activations'), size: 11 };
+    const { container } = render(
+      <UserMessage
+        attachments={[
+          { ...file, filename: 'result.md', origin: { author: 'Bob', delivery: 'delivery-1', version: 3 } },
+          { ...file, filename: 'own.md' },
+        ]}
+      >{''}</UserMessage>,
+    );
+    expect(container.textContent?.match(/From Bob · version 3/g)).toHaveLength(1);
+    expect(container.textContent).toContain('own.md');
+  });
+
   it('shows log files without prose, and never treats them as images', () => {
     const view = render(
       <UserMessage

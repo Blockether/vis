@@ -19,14 +19,12 @@ use vis_gateway_core::{
     membership::Actor,
 };
 use vis_store::{Error, NewCouncilEntry, Result};
-use vis_store_sqlite::{
-    SqliteStore,
-    ownership::session::{CouncilProject, Pinned},
-    spaces::Spaces,
-};
+use vis_store_sqlite::{SqliteStore, ownership::session::CouncilProject, spaces::Spaces};
 
 #[path = "note_share/agent.rs"]
 mod agent;
+#[path = "note_share/desk.rs"]
+pub(crate) mod desk;
 #[path = "note_share/invitation.rs"]
 pub(crate) mod invitation;
 #[cfg(test)]
@@ -60,19 +58,9 @@ pub(crate) struct Pending {
 pub(crate) struct Delivery {
     descriptor: Descriptor,
     delivery_id: String,
-    opened: Option<agent::Opened>,
-    check: Option<ReportConsent>,
     policy: Policy,
     route: Conversation,
     entry: i64,
-}
-
-struct ReportConsent {
-    sender: vis_crypto::IdentityId,
-    gateway: vis_crypto::IdentityId,
-    project: String,
-    ticket: String,
-    used: bool,
 }
 
 pub(crate) struct Council<'a, F> {
@@ -190,7 +178,7 @@ impl Pending {
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         project: &str,
-        (ticket, allow_check): (&str, bool),
+        ticket: &str,
         council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
     ) -> Result<Delivery> {
         if self.ticket != ticket || self.source != project || !self.current() {
@@ -337,14 +325,6 @@ impl Pending {
         Ok(Delivery {
             descriptor: copy.descriptor().clone(),
             delivery_id,
-            opened: None,
-            check: allow_check.then_some(ReportConsent {
-                sender: target.human,
-                gateway: target.gateway,
-                project: self.source,
-                ticket: self.ticket,
-                used: false,
-            }),
             policy,
             route,
             entry,
@@ -353,81 +333,13 @@ impl Pending {
 }
 
 impl Delivery {
-    pub(in crate::store) fn revoke_check(
-        &mut self,
-        client: Client<'_, impl Approved>,
-        project: &str,
-        ticket: &str,
-    ) -> Result<()> {
-        client
-            .authority
-            .interactive(client.credential, client.target, client.parties, |_| {
-                let grant = self.check.as_ref().ok_or(Error::Closed)?;
-                if client.target.human != grant.sender
-                    || client.target.gateway != grant.gateway
-                    || ticket != grant.ticket
-                    || project != grant.project
-                    || grant.used
-                {
-                    return Err(Error::Closed);
-                }
-                self.check = None;
-                Ok(())
-            })
-            .map_err(|_| Error::Closed)?
-    }
-
-    pub(in crate::store) fn check_expiry(&self) -> Option<u64> {
-        self.check
-            .as_ref()
-            .filter(|grant| !grant.used && crate::server::wall_ms() < self.route.expires_at)
-            .map(|_| self.route.expires_at)
-    }
-
-    pub(in crate::store) fn claim_check(
-        &mut self,
-        client: &Client<'_, impl Approved>,
-        delivery: &str,
-        open: &str,
-    ) -> Result<()> {
-        if self.check_expiry().is_none()
-            || self.delivery_id != delivery
-            || !matches!(self.descriptor.media_type(), "text/plain" | "text/markdown")
-            || self.route.reader.id() != client.target.human
-            || !self
-                .opened
-                .as_ref()
-                .is_some_and(|o| o.matches(open, client.credential))
-        {
-            return Err(Error::Closed);
-        }
-        self.check.as_mut().ok_or(Error::Closed)?.used = true;
-        Ok(())
-    }
-
-    pub(in crate::store) fn read<'a>(
-        &self,
-        requests: &mut Requests<'_>,
-        client: Client<'_, impl Approved>,
-        selected: &str,
-        council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
-        deliver: impl FnOnce(Vec<u8>),
-    ) -> Result<()> {
-        if self.route.recipient != selected {
-            return Err(Error::Closed);
-        }
-        self.read_for(requests, client, None, council, |bytes, _, _| {
-            deliver(bytes)
-        })
-    }
-
     fn read_for<'a>(
         &self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         destination: Option<&str>,
         council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
-        deliver: impl FnOnce(Vec<u8>, Vec<String>, &Pinned<'_, '_>),
+        deliver: impl FnOnce(Vec<u8>, Vec<String>),
     ) -> Result<()> {
         let Council {
             host,
@@ -483,12 +395,11 @@ impl Delivery {
                 if destination.is_some_and(|id| !eligible.iter().any(|session| session == id)) {
                     return Err(Error::Closed);
                 }
-                let pinned = attachments.pinned;
                 let mut verified = false;
                 attachments.read_attachment(messages, self.entry, |bytes| {
                     if self.descriptor.verifies(&bytes) {
                         verified = true;
-                        deliver(bytes, eligible, pinned);
+                        deliver(bytes, eligible);
                     }
                 })?;
                 verified.then_some(()).ok_or(Error::Closed)

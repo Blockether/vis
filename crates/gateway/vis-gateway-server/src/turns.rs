@@ -757,7 +757,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 for row in &mut turn.input.attachments {
                     mark_audio(row, &*execution.accepts_audio);
                     attach_input(user, row);
-                    let descriptor = ["filename", "media_type", "reference", "kind", "size", "native_input"]
+                    let descriptor = ["filename", "media_type", "reference", "kind", "size", "native_input", "origin"]
                         .into_iter()
                         .filter_map(|k| row.get(k).map(|v| (k.to_owned(), v.clone())))
                         .collect();

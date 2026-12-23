@@ -149,7 +149,7 @@ pub(crate) struct Files {
 }
 
 impl Files {
-    #[cfg(test)]
+    /// The row of this person in the own store.
     pub(crate) fn owner_pin(&self) -> String {
         self.owner.clone()
     }

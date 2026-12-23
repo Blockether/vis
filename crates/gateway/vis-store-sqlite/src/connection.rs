@@ -174,33 +174,6 @@ struct Pool {
 #[derive(Debug)]
 pub struct SqliteStore(Option<Arc<Pool>>);
 
-/// Reserved writers, in store order. A taken transaction must be committed or dropped.
-#[cfg(feature = "authority")]
-pub(crate) struct Held<'a>(Vec<std::cell::RefCell<Option<rusqlite::Transaction<'a>>>>);
-
-#[cfg(feature = "authority")]
-impl<'a> Held<'a> {
-    pub(crate) fn take(&self, index: usize) -> Option<rusqlite::Transaction<'a>> {
-        self.0.get(index)?.borrow_mut().take()
-    }
-
-    pub(crate) fn with<T>(
-        &self,
-        index: usize,
-        read: impl FnOnce(&Connection) -> Result<T>,
-    ) -> Result<T> {
-        let held = self
-            .0
-            .get(index)
-            .ok_or(Error::Invalid("store not reserved"))?;
-        let tx = held.borrow();
-        read(
-            tx.as_ref()
-                .ok_or(Error::Invalid("session already written"))?,
-        )
-    }
-}
-
 impl SqliteStore {
     /// A store specification is a directory, not the database filename.
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
@@ -273,14 +246,13 @@ impl SqliteStore {
         Ok(std::ptr::eq(a, b) || (a.identity.is_some() && a.identity == b.identity))
     }
 
-    /// Reserve each session writer without waiting. Every transaction rolls back
-    /// on drop unless the callback takes and commits it. Never retry a callback
-    /// that may have delivered bytes.
+    /// Reserve each session writer without waiting. These read-only checks
+    /// roll back on drop. Never retry a callback that may have delivered bytes.
     #[cfg(feature = "authority")]
     pub(crate) fn hold_sessions<T>(
         stores: &[&Self],
         check: impl Fn(usize, &Connection) -> Result<()>,
-        operation: impl FnOnce(&Held<'_>) -> vis_store::Result<T>,
+        operation: impl FnOnce() -> vis_store::Result<T>,
     ) -> vis_store::Result<T> {
         let mut guards = Vec::with_capacity(stores.len());
         for store in stores {
@@ -303,12 +275,7 @@ impl SqliteStore {
         for (index, tx) in locks.iter().enumerate() {
             check(index, tx)?;
         }
-        operation(&Held(
-            locks
-                .into_iter()
-                .map(|tx| std::cell::RefCell::new(Some(tx)))
-                .collect(),
-        ))
+        operation()
     }
 
     pub fn store_version(&self) -> Result<Option<StoreVersion>> {

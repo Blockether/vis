@@ -31,6 +31,10 @@ fn revision<'a>(scope: &'a str, descriptor: &'a Descriptor) -> Revision<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::store) enum Action {
     Publish,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the desk dispatches by session")
+    )]
     List,
     Fetch,
 }
@@ -169,6 +173,10 @@ impl Archive {
             .ok_or_else(denied)
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the desk dispatches by session")
+    )]
     pub(in crate::store) fn publish(
         &mut self,
         request: Request,
@@ -182,6 +190,10 @@ impl Archive {
         )?)
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the desk dispatches by session")
+    )]
     pub(in crate::store) fn list(
         &self,
         request: Request,
@@ -273,6 +285,10 @@ impl Archive {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the desk dispatches by session")
+    )]
     pub(in crate::store) fn handle(
         &self,
         caller: Request,
