@@ -21,10 +21,7 @@ impl PackedJson {
     }
 
     pub fn from_text(text: String) -> Self {
-        match Self::frame(text.as_bytes()) {
-            Some(frame) => Self::Zstd(frame),
-            None => Self::Text(text),
-        }
+        Self::frame(text.as_bytes()).map_or(Self::Text(text), Self::Zstd)
     }
 
     /// The frame of `text`, when it is worth it.
@@ -62,6 +59,22 @@ impl PackedStep {
     }
 }
 
+fn is_call(form: &Value) -> bool {
+    form.get("vis/tool-name")
+        .or_else(|| form.get("tool_name"))
+        .and_then(Value::as_str)
+        .is_some_and(|name| !name.trim().is_empty())
+}
+
+fn has_failed(form: &Value) -> bool {
+    form.get("error")
+        .is_some_and(|error| !error.is_null() && error != &Value::Bool(false))
+        || ["timeout?", "is_timeout"]
+            .iter()
+            .any(|key| form.get(key) == Some(&Value::Bool(true)))
+        || form.get("success?") == Some(&Value::Bool(false))
+}
+
 /// The code and the tool calls of a model call, with the counts of the calls.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackedForms {
@@ -75,32 +88,14 @@ pub struct PackedForms {
 impl PackedForms {
     pub fn new(input: &NewIteration) -> Result<Self> {
         let (code, forms) = stored_forms(input);
-        let (mut calls, mut failures, mut folds) = (0, 0, 0);
-        for form in &forms {
-            if form
-                .get("vis/tool-name")
-                .or_else(|| form.get("tool_name"))
-                .and_then(Value::as_str)
-                .is_some_and(|name| !name.trim().is_empty())
-            {
-                calls += 1;
-                if form
-                    .get("error")
-                    .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
-                    || ["timeout?", "is_timeout"]
-                        .iter()
-                        .any(|key| form.get(key) == Some(&Value::Bool(true)))
-                    || form.get("success?") == Some(&Value::Bool(false))
-                {
-                    failures += 1;
-                }
-            }
-            folds += form
-                .get("vis/fold-count")
-                .and_then(Value::as_i64)
-                .unwrap_or_default()
-                .max(0);
-        }
+        let count = |rows: usize| i64::try_from(rows).unwrap_or(i64::MAX);
+        let calls = count(forms.iter().filter(|form| is_call(form)).count());
+        let failed = |form: &&Value| is_call(form) && has_failed(form);
+        let failures = count(forms.iter().filter(failed).count());
+        let folds = forms
+            .iter()
+            .filter_map(|form| form.get("vis/fold-count")?.as_i64())
+            .fold(0_i64, |sum, folds| sum.saturating_add(folds.max(0)));
         Ok(Self {
             code,
             forms: (!forms.is_empty())
