@@ -1,0 +1,44 @@
+{
+  "com.google.android.gms:play-services-base:18.5.0": {
+    "file": "play-services-base-18.5.0.aar",
+    "sha256": "59a5c0c2da12311d75d965ce1f419498536b1a167fb28ff7dfc2dfd9cefa4157",
+    "terms": "https://developer.android.com/studio/terms.html",
+    "acceptedAt": "2026-12-23"
+  },
+  "com.google.android.gms:play-services-basement:18.4.0": {
+    "file": "play-services-basement-18.4.0.aar",
+    "sha256": "ce5c936fd66814b3602f5c6a5e929911ff973d4b05f6de9996da596bef97cad2",
+    "terms": "https://developer.android.com/studio/terms.html",
+    "acceptedAt": "2026-12-23"
+  },
+  "com.google.android.gms:play-services-cloud-messaging:17.2.0": {
+    "file": "play-services-cloud-messaging-17.2.0.aar",
+    "sha256": "27255e7fe9706483816b158db25cf319f6a26a0566feff41597ce8807a350e37",
+    "terms": "https://developer.android.com/studio/terms.html",
+    "acceptedAt": "2026-12-23"
+  },
+  "com.google.android.gms:play-services-stats:17.0.2": {
+    "file": "play-services-stats-17.0.2.aar",
+    "sha256": "dd4314a53f49a378ec146103d36232b96c75454d29526336ccbdf132941764d3",
+    "terms": "https://developer.android.com/studio/terms.html",
+    "acceptedAt": "2026-12-23"
+  },
+  "com.google.android.gms:play-services-tasks:18.2.0": {
+    "file": "play-services-tasks-18.2.0.aar",
+    "sha256": "7f2aaa8f502068eaf54356ca92aec04271d6e7c416c52c45c0d23440fcbd1654",
+    "terms": "https://developer.android.com/studio/terms.html",
+    "acceptedAt": "2026-12-23"
+  },
+  "com.google.firebase:firebase-iid-interop:17.1.0": {
+    "file": "firebase-iid-interop-17.1.0.aar",
+    "sha256": "0b7c3721c84b62e70415307239ed4a7f998989084bf2833f90b9f5bea3095a05",
+    "terms": "https://developer.android.com/studio/terms.html",
+    "acceptedAt": "2026-12-23"
+  },
+  "com.google.firebase:firebase-measurement-connector:19.0.0": {
+    "file": "firebase-measurement-connector-19.0.0.aar",
+    "sha256": "dba74d6bf94647ee397bf7afb2ab07f6fe8d13157e56785fa540a2a13ed82c99",
+    "terms": "https://developer.android.com/studio/terms.html",
+    "acceptedAt": "2026-12-23"
+  }
+}

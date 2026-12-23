@@ -16,6 +16,9 @@ import { PAKE_VERSION, RFD_DEPENDENCY } from './desktop-package.mjs';
 // license, embedded: { [memberPath]: {sha256, license} }} from archive review.
 // Capacitor projects are built from npm packages. Their evidence is keyed by
 // project path, with {package, integrity, license} from the npm lock.
+// native/android/accepted-terms.json lists proprietary files whose terms the user
+// accepted: {[componentID]: {file, sha256, terms, acceptedAt}}. Only the user adds
+// an entry. A new version has a new ID and digest, so the check asks again.
 // iOS: use the App workspace's Package.resolved and the checkouts from its locked
 // package resolution. Evidence is keyed by pin identity: {location, revision,
 // file, sha256, license, binaries?}. Binary evidence is keyed by target name
@@ -289,11 +292,26 @@ export function projectPackage(root, { id, dir }) {
 
 const nativeLibrary = /\.(aar|jar|zip|apk|so(\.[\w.-]+)?|dex|a|o|dll|dylib|wasm)$/i;
 
-export function checkAndroid(graph, root, packages, evidence = {}) {
+function termsAccepted(entry, { id, licenses }, artifacts) {
+  const mine = artifacts.filter((artifact) => artifact.id === id);
+  return mine.length === 1 && licenses?.length === 1
+    && entry.file === mine[0].name
+    && /^[a-f0-9]{64}$/.test(entry.sha256 ?? '') && entry.sha256 === mine[0].sha256
+    && text(entry.terms) && entry.terms === licenses[0].url
+    && /^\d{4}-\d{2}-\d{2}$/.test(entry.acceptedAt ?? '');
+}
+
+export function checkAndroid(graph, root, packages, evidence = {}, accepted = {}) {
   const issues = [];
   if (!Array.isArray(graph.modules) || !graph.modules.length || !Array.isArray(graph.projects) || !Array.isArray(graph.artifacts)) throw new Error('Expected a nonempty Android release runtime graph');
+  const terms = new Set();
+  for (const [id, entry] of Object.entries(accepted)) {
+    const module = graph.modules.find((candidate) => candidate.id === id);
+    if (module && termsAccepted(entry, module, graph.artifacts)) terms.add(id);
+    else issues.push(`${id}: accepted terms do not match a resolved Android artifact`);
+  }
   for (const { id, licenses } of graph.modules) {
-    product(issues, id, pomLicense(id, licenses));
+    if (!terms.has(id)) product(issues, id, pomLicense(id, licenses));
   }
   const components = new Set([...graph.modules, ...graph.projects].map(({ id }) => id));
   const artifacts = new Map();
@@ -310,7 +328,7 @@ export function checkAndroid(graph, root, packages, evidence = {}) {
     artifacts.set(id, names);
     const component = own(evidence, id) ? evidence[id] : {};
     const item = own(component, name) ? component[name] : undefined;
-    binary(`${id}/${name}`, sha256, item);
+    if (!terms.has(id)) binary(`${id}/${name}`, sha256, item);
     for (const [member, hash] of Object.entries(embedded)) {
       binary(`${id}/${name}!/${member}`, hash, own(item?.embedded ?? {}, member) ? item.embedded[member] : undefined);
     }
@@ -561,7 +579,7 @@ function main([profile, ...args]) {
     )) throw new Error('Missing base or export web build evidence');
     issues.push(...checkWeb(app, resolve(args[0]), packages, records));
   } else if (profile === 'android') {
-    issues.push(...checkAndroid(readJson(args[0]), app, packages, readJson(args[1])));
+    issues.push(...checkAndroid(readJson(args[0]), app, packages, readJson(args[1]), readJson(join(app, 'native/android/accepted-terms.json'))));
   } else if (profile === 'ios') {
     issues.push(...checkSwift(readJson(args[0]), readJson(args[1]), resolve(args[2]), { root: app, packages }));
   } else if (profile === 'desktop') {

@@ -117,6 +117,34 @@ test('Android reads a vague POM license only for the exact group, name and URL',
   }
 });
 
+test('Android admits proprietary terms only for the exact accepted file', () => {
+  const { root, write } = fixture();
+  const name = 'google.aar';
+  const path = join(root, name);
+  write(name, 'fixture artifact');
+  const sha256 = digest(path);
+  const id = 'g:google:1';
+  const terms = 'https://example.com/terms';
+  const entry = { file: name, sha256, terms, acceptedAt: '2026-12-23' };
+  const check = (accepted, { version = id, url = terms, embedded = {} } = {}) => checkAndroid({
+    modules: [{ id: version, licenses: [{ name: 'Vendor Terms', url }] }],
+    projects: [], artifacts: [{ id: version, name, path, sha256, embedded }],
+  }, root, {}, {}, accepted).join('\n');
+  assert.equal(check({ [id]: entry }), '');
+  assert.match(check({}), /not permitted.*Vendor Terms/);
+  for (const change of [{ file: 'other.aar' }, { sha256: 'a'.repeat(64) }, { terms: `${terms}2` }, { acceptedAt: undefined }]) {
+    const issues = check({ [id]: { ...entry, ...change } });
+    assert.match(issues, /g:google:1: license not permitted/);
+    assert.match(issues, /g:google:1: accepted terms do not match/);
+  }
+  const updated = check({ [id]: entry }, { version: 'g:google:2' });
+  assert.match(updated, /g:google:2: license not permitted/);
+  assert.match(updated, /g:google:1: accepted terms do not match/);
+  assert.match(check({ [id]: entry }, { url: `${terms}2` }), /license not permitted/);
+  assert.match(check({ [id]: entry, 'g:unused:1': entry }), /^g:unused:1: accepted terms do not match/);
+  assert.match(check({ [id]: entry }, { embedded: { 'jni/x.so': 'b'.repeat(64) } }), /x\.so: missing digest-bound/);
+});
+
 test('Android accepts a module without a file only when its metadata explains it', () => {
   const { root, write } = fixture();
   write('real.jar', 'fixture artifact');
