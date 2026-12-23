@@ -366,7 +366,7 @@ impl Projection {
             let running = native["counts"]["running"].as_u64().unwrap_or_default();
             if running > 0 {
                 let cancelled = native["counts"]["cancelled"].as_u64().unwrap_or_default();
-                native["counts"]["cancelled"] = json!(cancelled + running);
+                native["counts"]["cancelled"] = json!(cancelled.saturating_add(running));
                 native["counts"]["running"] = json!(0);
                 if native["counts"]["failed"] == 0 {
                     native["state"] = json!("cancelled");

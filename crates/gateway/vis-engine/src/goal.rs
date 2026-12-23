@@ -96,7 +96,12 @@ impl Transition {
         let actor = match reason {
             Reason::ModelBlocked | Reason::ModelComplete => Actor::Model,
             Reason::IterationLimit | Reason::TurnFailed | Reason::TurnCancelled => Actor::Gateway,
-            _ => Actor::User,
+            Reason::GoalSet
+            | Reason::PauseCommand
+            | Reason::ResumeCommand
+            | Reason::CancelCommand
+            | Reason::ClearCommand
+            | Reason::NewMessage => Actor::User,
         };
         Self {
             status,

@@ -340,11 +340,7 @@ fn production<'a>(path: &str, text: &'a str) -> Vec<(usize, &'a str)> {
         if module.is_some() {
             // rustfmt puts the closing brace at the indent of the attribute.
             let indent = line.strip_suffix(line.trim_start()).unwrap_or_default();
-            for (_, line) in lines.by_ref() {
-                if line.strip_prefix(indent) == Some("}") {
-                    break;
-                }
-            }
+            lines.find(|(_, line)| line.strip_prefix(indent) == Some("}"));
         }
     }
     kept
@@ -356,30 +352,29 @@ fn words(text: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let mut start = 0;
     for at in 0..=bytes.len() {
-        let inside = bytes.get(at).is_some_and(u8::is_ascii_alphanumeric);
-        let camel = inside
-            && at > start
-            && bytes[at].is_ascii_uppercase()
-            && (!bytes[at - 1].is_ascii_uppercase()
-                || bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase));
-        let version = inside
-            && at > start
-            && bytes[at].is_ascii_digit()
-            && bytes[at - 1].is_ascii_alphabetic()
+        let (before, rest) = bytes.split_at(at);
+        let word = before.get(start..).unwrap_or_default();
+        let next = rest.first();
+        let inside = next.is_some_and(u8::is_ascii_alphanumeric);
+        // A word goes on when it has a last byte and another one follows.
+        let last = word.last().filter(|_| inside);
+        let camel = next.is_some_and(u8::is_ascii_uppercase)
+            && last.is_some_and(|last| {
+                !last.is_ascii_uppercase() || rest.get(1).is_some_and(u8::is_ascii_lowercase)
+            });
+        let version = next.is_some_and(u8::is_ascii_digit)
+            && last.is_some_and(u8::is_ascii_alphabetic)
             // Avoid splitting a revision or digest that starts with a short token.
-            && !(bytes[start..at].iter().all(u8::is_ascii_hexdigit)
-                && bytes.get(at..at + 7).is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit)));
-        let escape = start > 0
-            && at == start + 1
-            && bytes[start - 1] == b'\\'
-            && matches!(bytes[start], b'n' | b'r' | b't');
+            && !(word.iter().all(u8::is_ascii_hexdigit)
+                && rest.get(..7).is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit)));
+        let escape = word.len() == 1 && matches!(before, [.., b'\\', b'n' | b'r' | b't']);
         if inside && !camel && !version && !escape {
             continue;
         }
         if at > start {
             found.push((start, at));
         }
-        start = if inside { at } else { at + 1 };
+        start = at.saturating_add(usize::from(!inside));
     }
     found
 }
@@ -393,14 +388,13 @@ fn count_id(text: &str, id: &str) -> usize {
     }
     let words = words(text);
     let mut n = 0;
-    let mut first = 0;
-    while first < words.len() {
-        if let Some(used) = id_words(text, &words[first..], key.as_bytes(), separated) {
+    let mut rest = words.as_slice();
+    while !rest.is_empty() {
+        let used = id_words(text, rest, key.as_bytes(), separated);
+        if used.is_some() {
             n += 1;
-            first += used;
-        } else {
-            first += 1;
         }
+        rest = rest.get(used.unwrap_or(1)..).unwrap_or_default();
     }
     n
 }
@@ -409,20 +403,21 @@ fn count_id(text: &str, id: &str) -> usize {
 fn id_words(text: &str, words: &[(usize, usize)], key: &[u8], separated: bool) -> Option<usize> {
     let mut rest = key;
     let mut last = None;
-    for (index, &(start, end)) in words.iter().enumerate() {
+    for (used, &(start, end)) in (1..).zip(words) {
         if let Some(last) = last {
             let gap = text.get(last..start)?;
             if !gap.is_empty() && !(separated && matches!(gap, "-" | "_" | ".")) {
                 return None;
             }
         }
-        let word = &text.as_bytes()[start..end];
-        if rest.len() < word.len() || !rest[..word.len()].eq_ignore_ascii_case(word) {
+        let word = text.get(start..end)?.as_bytes();
+        let (head, tail) = rest.split_at_checked(word.len())?;
+        if !head.eq_ignore_ascii_case(word) {
             return None;
         }
-        rest = &rest[word.len()..];
+        rest = tail;
         if rest.is_empty() {
-            return Some(index + 1);
+            return Some(used);
         }
         last = Some(end);
     }

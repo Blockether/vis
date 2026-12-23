@@ -148,7 +148,7 @@ impl StepViews {
         if !held.is_empty() {
             let offset = utf16(held);
             let text = format!("{held}{delta}");
-            return self.set_text(field, text, offset, delta.to_owned());
+            return self.set_text(field, text, offset, delta);
         }
         let open = self.open.as_mut()?;
         let start = open
@@ -162,7 +162,7 @@ impl StepViews {
             return None;
         }
         open.blank.shift_remove(field);
-        self.set_text(field, text.clone(), 0, text)
+        self.set_text(field, text.clone(), 0, &text)
     }
 
     /// Replace the text of a field. The event has the text after the common start.
@@ -178,7 +178,7 @@ impl StepViews {
             .map(|(a, _)| a.len_utf8())
             .sum();
         let offset = utf16(text.get(..common)?);
-        let tail = text.get(common..)?.to_owned();
+        let tail = text.get(common..)?;
         self.set_text(field, text.to_owned(), offset, tail)
     }
 
@@ -195,16 +195,16 @@ impl StepViews {
         field: &'static str,
         text: String,
         offset: usize,
-        tail: String,
+        tail: &str,
     ) -> Option<Change> {
         self.open
             .as_mut()?
             .step
             .insert(field.into(), Value::String(text));
         let (base, revision) = self.bump();
-        let mut payload = json!({"turn_id":self.turn_id,"step_id":self.step_id(),
-            "base_revision":base,"revision":revision,"field":field,"offset":offset,"text":tail});
-        payload["run"] = self.run();
+        let payload = json!({"turn_id":self.turn_id,"step_id":self.step_id(),
+            "base_revision":base,"revision":revision,"field":field,"offset":offset,"text":tail,
+            "run":self.run()});
         Some(Change {
             event: Event::new("step.text", payload),
             store: None,
@@ -243,9 +243,8 @@ impl StepViews {
             None => blocks.push(block.clone()),
         }
         let (base, revision) = self.bump();
-        let mut payload = json!({"turn_id":self.turn_id,"step_id":self.step_id(),
-            "base_revision":base,"revision":revision,"block":block});
-        payload["run"] = self.run();
+        let payload = json!({"turn_id":self.turn_id,"step_id":self.step_id(),
+            "base_revision":base,"revision":revision,"block":block,"run":self.run()});
         Some(Change {
             event: Event::new("block.updated", payload),
             store: is_stored.then(|| self.stored()).flatten(),
@@ -396,44 +395,52 @@ impl StepViews {
     }
 }
 
+/// Set each field that has a value. A later field wins over an equal key.
+pub(crate) fn put<const N: usize>(row: &mut Value, fields: [(&str, Option<Value>); N]) {
+    if let Some(row) = row.as_object_mut() {
+        for (key, value) in fields {
+            if let Some(value) = value {
+                row.insert(key.into(), value);
+            }
+        }
+    }
+}
+
 /// The block fields of a settled tool call.
 pub fn form_block(form: &Form, scope: Option<String>, model: Option<&str>) -> Value {
     let mut block =
         crate::reducer::form_payload(&form.call.id, &form.code, form.display_language.as_deref());
     form.result.display_fields(&mut block);
-    let stdout = form.result.display_stdout();
+    let result = &form.result;
+    let stdout = result.display_stdout();
     // Clients hide a silent block. An error, a stop or Activity is something to show.
-    block["silent"] = json!(
-        stdout.is_none()
-            && form.result.error.is_none()
-            && form.result.unfinished.is_none()
-            && form.result.activity.is_none()
+    let is_silent = stdout.is_none()
+        && result.error.is_none()
+        && result.unfinished.is_none()
+        && result.activity.is_none();
+    let status = match (&result.error, result.unfinished) {
+        (Some(_), _) => "failed",
+        (None, None) => "done",
+        (None, Some(Unfinished::Interrupted)) => "interrupted",
+        (None, Some(Unfinished::NotRun)) => "cancelled",
+    };
+    let duration = form
+        .started_at
+        .map(|started| form.finished_at.saturating_sub(started));
+    put(
+        &mut block,
+        [
+            ("silent", Some(json!(is_silent))),
+            ("stdout", stdout.map(|text| json!(text))),
+            ("status", Some(json!(status))),
+            ("error", result.error.as_deref().map(|e| json!(bounded(e)))),
+            ("started_at", form.started_at.map(Value::from)),
+            ("duration_ms", duration.map(Value::from)),
+            ("activity", result.activity.clone()),
+            ("scope", scope.map(Value::from)),
+            ("llm_model", model.map(Value::from)),
+        ],
     );
-    if let Some(stdout) = stdout {
-        block["stdout"] = json!(stdout);
-    }
-    block["status"] = json!(match form.result.unfinished {
-        None => "done",
-        Some(Unfinished::Interrupted) => "interrupted",
-        Some(Unfinished::NotRun) => "cancelled",
-    });
-    if let Some(error) = &form.result.error {
-        block["status"] = json!("failed");
-        block["error"] = json!(bounded(error));
-    }
-    if let Some(started) = form.started_at {
-        block["started_at"] = json!(started);
-        block["duration_ms"] = json!(form.finished_at.saturating_sub(started));
-    }
-    if let Some(activity) = &form.result.activity {
-        block["activity"] = activity.clone();
-    }
-    if let Some(scope) = scope {
-        block["scope"] = json!(scope);
-    }
-    if let Some(model) = model {
-        block["llm_model"] = json!(model);
-    }
     block
 }
 
@@ -465,31 +472,32 @@ pub fn from_step(turn_id: &str, step: &Step) -> Value {
         .collect();
     let mut view = json!({"id":id,"position":step.position,"revision":1,
         "status":if step.error.is_some() { "failed" } else { "done" },"blocks":blocks});
-    if let Some(thinking) = step.thinking() {
-        view["thinking"] = json!(thinking);
-    }
-    if let Some(prose) = &step.assistant_prose {
-        view["assistant_prose"] = json!(prose);
-    }
-    if let Some(content) = &step.presentation {
-        view["presentation_content"] = json!(content);
-    }
-    if let Some(error) = &step.error {
-        view["error"] = json!({"message":bounded(error)});
-    }
-    if let Some(model) = model {
-        view["llm_model"] = json!(model);
-    }
-    if let Some(duration) = step.duration_ms {
-        view["duration_ms"] = json!(duration);
-    }
     let attachments: Vec<_> = step
         .forms
         .iter()
         .flat_map(|form| form.result.attachments.iter())
         .collect();
-    if !attachments.is_empty() {
-        view["attachments"] = json!(attachments);
-    }
+    let error = step.error.as_deref();
+    put(
+        &mut view,
+        [
+            ("thinking", step.thinking().map(Value::from)),
+            (
+                "assistant_prose",
+                step.assistant_prose.as_ref().map(|prose| json!(prose)),
+            ),
+            (
+                "presentation_content",
+                step.presentation.as_ref().map(|content| json!(content)),
+            ),
+            ("error", error.map(|e| json!({"message":bounded(e)}))),
+            ("llm_model", model.map(Value::from)),
+            ("duration_ms", step.duration_ms.map(Value::from)),
+            (
+                "attachments",
+                (!attachments.is_empty()).then(|| json!(attachments)),
+            ),
+        ],
+    );
     view
 }

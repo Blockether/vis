@@ -419,7 +419,7 @@ impl TurnPolicy {
         limit: Option<u64>,
     ) -> Result<bool, RunError> {
         let budget = self.context_budget(request, request.route.as_ref());
-        let cap = limit.map_or(u64::MAX, |limit| limit - limit / 10);
+        let cap = limit.map_or(u64::MAX, |limit| limit.saturating_sub(limit / 10));
         let cap = cap.min(budget.auto_compress_above);
         let reason = TransportReason::Overflow;
         self.compact(provider, request, reason, cap, None).await
@@ -437,7 +437,9 @@ impl TurnPolicy {
         // 2.5 bytes for each token, as before the first measurement of a route.
         let bytes = usize::try_from(window.saturating_mul(5) / 2).unwrap_or(usize::MAX);
         let size = bytes
-            .saturating_sub(SUMMARY_SYSTEM.len() + SUMMARY_PROMPT.len() + 200)
+            .saturating_sub(SUMMARY_SYSTEM.len())
+            .saturating_sub(SUMMARY_PROMPT.len())
+            .saturating_sub(200)
             .max(MIN_PART_BYTES);
         let mut gist: Option<String> = None;
         let mut rest = conversation;
@@ -488,7 +490,9 @@ impl TurnPolicy {
         let found = match reason {
             // A summary has a price. Pay it only when a quarter of the room becomes free, or
             // the next steps would each pay for a new one.
-            TransportReason::OperatingBudget => found.filter(|cut| after(cut) <= room - room / 4),
+            TransportReason::OperatingBudget => {
+                found.filter(|cut| after(cut) <= room.saturating_sub(room / 4))
+            }
             // Without a smaller request the turn fails. When nothing else is left to fold, an
             // unread step folds too.
             TransportReason::Overflow => {

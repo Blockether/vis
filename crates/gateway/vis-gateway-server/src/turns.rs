@@ -2726,7 +2726,8 @@ fn project_fold_history(
         let end = cache.history_end;
         (prior.start.checked_add(prior.count)? <= end
             && unchanged(messages.get(..end)?, cache.base.messages.get(..end)?))
-        .then(|| messages.len() - end)
+        .then(|| messages.len().checked_sub(end))
+        .flatten()
     });
     prior.project(&mut call.request_mut().messages, &folds.visibility());
     let mut pending = pending?.clone();
@@ -3363,10 +3364,7 @@ impl driver::Policy for TurnPolicy {
         state.queue = queue;
         state.keep_committed_receipts();
         // Save the same ordered, byte-free rows that the live step shows.
-        let rows: Vec<Value> = delivery
-            .iter()
-            .map(vis_engine::queue::Delivery::user_input)
-            .collect();
+        let rows: Vec<Value> = delivery.iter().map(queue::Delivery::user_input).collect();
         state
             .observations
             .entry(run.turn_id.clone())

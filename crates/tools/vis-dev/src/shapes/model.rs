@@ -154,7 +154,7 @@ impl Model<'_> {
         if without_null(kind) != Some("object") {
             return at.refuse("this listed shape is not an object");
         }
-        self.openness(&at, schema, shape.is_open)?;
+        openness(&at, schema, shape.is_open)?;
         let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
             return at.refuse("this object has no properties");
         };
@@ -195,25 +195,6 @@ impl Model<'_> {
         })
     }
 
-    fn openness(&self, at: &At, schema: &Map<String, Value>, is_listed_open: bool) -> Result<()> {
-        let is_open = match schema.get("additionalProperties") {
-            None | Some(Value::Bool(true)) => true,
-            Some(Value::Bool(false)) => false,
-            Some(_) => {
-                return at
-                    .child("additionalProperties")
-                    .refuse("a map beside fields is not supported");
-            }
-        };
-        match (is_open, is_listed_open) {
-            (true, false) => {
-                at.refuse("this object allows other keys, but the list does not say `is_open`")
-            }
-            (false, true) => at.refuse("this object is closed, but the list says `is_open`"),
-            _ => Ok(()),
-        }
-    }
-
     fn field(&self, shape_at: &At, shape: &Shape, name: &str, is_required: bool) -> Result<Field> {
         let at = shape_at.child("properties").child(name);
         let is_plain = name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -225,9 +206,10 @@ impl Model<'_> {
         }
         let mut read = self.value(&at, &mut Vec::new())?;
         if let Some((_, id)) = shape.ids.iter().find(|(field, _)| *field == name) {
-            let text = match &mut read.kind {
-                Kind::List { item, .. } => &mut **item,
-                kind => kind,
+            let text = if let Kind::List { item, .. } = &mut read.kind {
+                &mut **item
+            } else {
+                &mut read.kind
             };
             if !matches!(text, Kind::Text) {
                 return at.refuse(format_args!(
@@ -253,7 +235,7 @@ impl Model<'_> {
             return self.reference(at, schema, seen);
         }
         if let Some(kind) = self.listed(at) {
-            return self.named(at, schema, kind);
+            return named(at, schema, kind);
         }
         for union in ["anyOf", "oneOf"] {
             if schema.contains_key(union) {
@@ -262,10 +244,10 @@ impl Model<'_> {
         }
         let Some(kind) = schema.get("type") else {
             let form = schema.keys().find(|key| !NOTES.contains(&key.as_str()));
-            return at.refuse(match form {
-                Some(form) => format!("{form:?} without a listed type is not supported"),
-                None => "this value has no type".to_owned(),
-            });
+            return at.refuse(form.map_or_else(
+                || "this value has no type".to_owned(),
+                |form| format!("{form:?} without a listed type is not supported"),
+            ));
         };
         let Some(word) = without_null(kind) else {
             return at.refuse(format_args!("the type {kind} is not supported"));
@@ -351,8 +333,10 @@ impl Model<'_> {
                 row.len() == 1 && row.get("type").is_some_and(|kind| kind == "null")
             })
         };
-        let values: Vec<usize> = (0..rows.len())
-            .filter(|index| !is_null(&rows[*index]))
+        let values: Vec<usize> = (0..)
+            .zip(rows)
+            .filter(|(_, row)| !is_null(row))
+            .map(|(index, _)| index)
             .collect();
         let (&[value], 2) = (values.as_slice(), rows.len()) else {
             return here.refuse("only a union of one value and null is supported");
@@ -361,30 +345,6 @@ impl Model<'_> {
         read.is_nullable = true;
         read.doc = note(schema).or(read.doc);
         Ok(read)
-    }
-
-    fn named(&self, at: &At, schema: &Map<String, Value>, kind: Kind) -> Result<Read> {
-        // `structure` checks a shape. A word list has no other check.
-        if self.is_word_list(at) {
-            only(at, schema, &["enum", "oneOf", "type"], false)?;
-            if schema.get("type").is_some_and(|kind| kind != "string") {
-                return at
-                    .child("type")
-                    .refuse("a word list has the type \"string\"");
-            }
-        }
-        Ok(Read {
-            kind,
-            is_nullable: has_null(schema),
-            doc: note(schema),
-            bounds: Vec::new(),
-        })
-    }
-
-    fn is_word_list(&self, at: &At) -> bool {
-        VOCABULARIES
-            .iter()
-            .any(|(_, file, pointer)| at.file == *file && at.pointer == *pointer)
     }
 
     fn listed(&self, at: &At) -> Option<Kind> {
@@ -408,11 +368,54 @@ impl Model<'_> {
     }
 
     fn object(&self, at: &At) -> Result<&Map<String, Value>> {
-        match self.documents.value(at)? {
-            Value::Object(schema) => Ok(schema),
-            _ => at.refuse("this is not a schema with a type"),
+        let Some(schema) = self.documents.value(at)?.as_object() else {
+            return at.refuse("this is not a schema with a type");
+        };
+        Ok(schema)
+    }
+}
+
+fn named(at: &At, schema: &Map<String, Value>, kind: Kind) -> Result<Read> {
+    // `structure` checks a shape. A word list has no other check.
+    if is_word_list(at) {
+        only(at, schema, &["enum", "oneOf", "type"], false)?;
+        if schema.get("type").is_some_and(|kind| kind != "string") {
+            return at
+                .child("type")
+                .refuse("a word list has the type \"string\"");
         }
     }
+    Ok(Read {
+        kind,
+        is_nullable: has_null(schema),
+        doc: note(schema),
+        bounds: Vec::new(),
+    })
+}
+
+fn openness(at: &At, schema: &Map<String, Value>, is_listed_open: bool) -> Result<()> {
+    let is_open = match schema.get("additionalProperties") {
+        None | Some(Value::Bool(true)) => true,
+        Some(Value::Bool(false)) => false,
+        Some(_) => {
+            return at
+                .child("additionalProperties")
+                .refuse("a map beside fields is not supported");
+        }
+    };
+    match (is_open, is_listed_open) {
+        (true, false) => {
+            at.refuse("this object allows other keys, but the list does not say `is_open`")
+        }
+        (false, true) => at.refuse("this object is closed, but the list says `is_open`"),
+        _ => Ok(()),
+    }
+}
+
+fn is_word_list(at: &At) -> bool {
+    VOCABULARIES
+        .iter()
+        .any(|(_, file, pointer)| at.file == *file && at.pointer == *pointer)
 }
 
 /// Refuse each key that is not in `known`, a note, or a bound where bounds are allowed.
@@ -462,9 +465,11 @@ fn bounds(schema: &Map<String, Value>) -> Vec<String> {
     let rows = BOUNDS
         .iter()
         .filter_map(|key| Some((key, schema.get(*key)?)));
-    rows.map(|(key, value)| match value.as_str() {
-        Some(text) => format!("`{key}` `{text}`"),
-        None => format!("`{key}` {value}"),
+    rows.map(|(key, value)| {
+        value.as_str().map_or_else(
+            || format!("`{key}` {value}"),
+            |text| format!("`{key}` `{text}`"),
+        )
     })
     .collect()
 }

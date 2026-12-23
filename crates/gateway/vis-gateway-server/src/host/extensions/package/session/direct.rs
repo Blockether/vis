@@ -18,9 +18,16 @@ use vis_guest::native::{LaunchStdio, Launcher as NativeLauncher, WorkerProcess};
 
 fn denied() -> io::Error {
     io::Error::new(
-        io::ErrorKind::PermissionDenied,
+        ErrorKind::PermissionDenied,
         "Direct worker confinement refused",
     )
+}
+
+/// What a second call with the same input does.
+#[derive(PartialEq, Eq)]
+struct Repeats {
+    deterministic: bool,
+    idempotent: bool,
 }
 
 /// Mint from current trusted rows, not worker metadata. No broader profile is
@@ -40,8 +47,7 @@ pub(super) struct Permit {
     output: Object,
     limits: Limits,
     effects: Effects,
-    deterministic: bool,
-    idempotent: bool,
+    repeats: Repeats,
     require_jail: bool,
     version: String,
     host_permissions: BTreeSet<String>,
@@ -93,8 +99,10 @@ impl Permit {
             output: active.output_schema.clone(),
             limits: active.limits,
             effects: active.effects,
-            deterministic: active.deterministic,
-            idempotent: active.idempotent,
+            repeats: Repeats {
+                deterministic: active.deterministic,
+                idempotent: active.idempotent,
+            },
             require_jail: delegation.require_jail,
             version: manifest.version.into(),
             host_permissions: installation.approved_host_permissions.clone(),

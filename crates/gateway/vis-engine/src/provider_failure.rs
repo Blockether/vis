@@ -4,7 +4,7 @@ use crate::reducer::bounded;
 use serde_json::{Value, json};
 use vis_llm_providers::{
     canonical::{ModelFallback, Route, StreamFailure, Usage},
-    error::{self, Category, Classification, Evidence},
+    error::{self, Category, Classification, Evidence, FilterEvidence},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -172,17 +172,7 @@ impl Failure {
                 "Retry; if it persists, switch provider/model.",
             ),
         };
-        let mut explanation = bounded(message);
-        if let Some(f) = filter {
-            if !f.categories.is_empty() {
-                explanation.push_str(&format!(" Categories: {}.", f.categories.join(", ")));
-            }
-            if let Some(text) = &f.explanation {
-                explanation.push(' ');
-                explanation.push_str(text);
-            }
-        }
-        let explanation = bounded(&explanation);
+        let explanation = explain(message, filter);
         let content = json!({"id":id,"type":"error","code":format!("provider_{}",kind.replace('-',"_")),"kind":kind,"title":title,"explanation":explanation,"next_step":next_step,
             "retryable":c.retryable && kind!="refusal","message":bounded(&format!("{title}\n\nWHAT HAPPENED: {explanation}\n\nNEXT STEP: {next_step}"))});
         let mut content = content;
@@ -197,4 +187,19 @@ impl Failure {
         }
         content
     }
+}
+
+/// The message of the provider with what its content filter says.
+fn explain(message: &str, filter: Option<&FilterEvidence>) -> String {
+    let mut explanation = bounded(message);
+    if let Some(f) = filter {
+        if !f.categories.is_empty() {
+            explanation.push_str(&format!(" Categories: {}.", f.categories.join(", ")));
+        }
+        if let Some(text) = &f.explanation {
+            explanation.push(' ');
+            explanation.push_str(text);
+        }
+    }
+    bounded(&explanation)
 }

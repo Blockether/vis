@@ -822,8 +822,9 @@ impl<P: Policy> Driver<'_, P> {
                     .rposition(|message| message.role != Role::User)
                     .map_or(0, |i| i + 1);
                 input.extend(
-                    messages[start..]
+                    messages
                         .iter()
+                        .skip(start)
                         .filter(|message| message.parts.kind() == Some(MessageKind::PressureHint))
                         .cloned(),
                 );
@@ -892,12 +893,10 @@ impl<P: Policy> Driver<'_, P> {
         };
         self.ports.policy.replay_spans(&call, spans);
         // The fold estimate needs original literals when a later gist replaces an earlier one.
-        if !ledger.is_empty() {
-            crate::transcript::project_mixed_folds(
-                &mut call.request_mut().messages[current..],
-                &ledger.visibility(),
-                &shown,
-            );
+        if !ledger.is_empty()
+            && let Some(messages) = call.request_mut().messages.get_mut(current..)
+        {
+            crate::transcript::project_mixed_folds(messages, &ledger.visibility(), &shown);
         }
         self.ports.policy.project(&mut call);
         if !self.plan.attachment_descriptors.is_empty() {
@@ -1468,6 +1467,67 @@ impl<P: Policy> Driver<'_, P> {
         }
     }
 
+    /// Why a call cannot run, if it cannot.
+    fn refusal(
+        &self,
+        call: &Invocation,
+        tools: &[vis_llm_providers::canonical::ToolDefinition],
+    ) -> Option<String> {
+        if let Some(error) = self.broken_calls.get(&call.call.id) {
+            return Some(error.clone());
+        }
+        if tools.iter().any(|d| d.name == call.call.name) {
+            return if crate::queue::blank(&call.source) {
+                Some(format!("{} requires non-blank code.", call.call.name))
+            } else {
+                self.ports.tools.preflight(call)
+            };
+        }
+        Some(tools.first().map_or_else(
+            || "No tools are enabled for this request.".into(),
+            |d| format!("Use the session tool {}.", d.name),
+        ))
+    }
+
+    /// Compare a settled call with the earlier ones. `true` ends the turn.
+    fn is_repeat_stop(&mut self, form: &mut Form) -> bool {
+        match self.repeat.observe(form) {
+            crate::limits::Verdict::Keep => false,
+            crate::limits::Verdict::Repeat(text) => {
+                form.result.model_text = Some(text);
+                false
+            }
+            crate::limits::Verdict::Stop { result, reason } => {
+                form.result.model_text = Some(result);
+                self.repeat_stop = Some(reason);
+                true
+            }
+        }
+    }
+
+    /// The block of a call that starts now. After a gateway crash only this block tells that
+    /// the call ran.
+    fn starting_block(
+        &self,
+        call: &Invocation,
+        started: u64,
+        display_code: Option<&str>,
+        model: Option<&str>,
+    ) -> Value {
+        let language = self.plan.display_language.as_deref();
+        let mut block = form_payload(&call.call.id, &call.source, language);
+        crate::step_view::put(
+            &mut block,
+            [
+                ("started_at", Some(json!(started))),
+                ("display_code", display_code.map(Value::from)),
+                ("scope", Some(json!(self.scope(call.index)))),
+                ("llm_model", model.map(Value::from)),
+            ],
+        );
+        block
+    }
+
     /// `cut` gets the start and the output so far of the call that a stop interrupted.
     async fn run_calls(
         &mut self,
@@ -1476,26 +1536,10 @@ impl<P: Policy> Driver<'_, P> {
         step: &mut Step,
         cut: &mut Option<(u64, Option<String>)>,
     ) -> Result<bool, RunError> {
-        let admitted = |call: &Invocation| {
-            if let Some(error) = self.broken_calls.get(&call.call.id) {
-                return Some(error.clone());
-            }
-            if tools.iter().any(|d| d.name == call.call.name) {
-                return if crate::queue::blank(&call.source) {
-                    Some(format!("{} requires non-blank code.", call.call.name))
-                } else {
-                    self.ports.tools.preflight(call)
-                };
-            }
-            Some(tools.first().map_or_else(
-                || "No tools are enabled for this request.".into(),
-                |d| format!("Use the session tool {}.", d.name),
-            ))
-        };
         let calls: Vec<_> = calls
             .into_iter()
             .map(|call| {
-                let err = admitted(&call);
+                let err = self.refusal(&call, tools);
                 (call, err)
             })
             .collect();
@@ -1529,16 +1573,12 @@ impl<P: Policy> Driver<'_, P> {
                 };
                 let started = self.ports.clock.wall_ms();
                 started_at = Some(started);
-                // After a gateway crash only this block tells that the call ran.
-                let mut block = form_payload(&identity.id, &source, language);
-                block["started_at"] = json!(started_at);
-                if let Some(code) = &formatted {
-                    block["display_code"] = json!(code);
-                }
-                block["scope"] = json!(self.scope(index));
-                if let Some(route) = &step.assistant.origin {
-                    block["llm_model"] = json!(route.model);
-                }
+                let model = step
+                    .assistant
+                    .origin
+                    .as_ref()
+                    .map(|route| route.model.as_str());
+                let block = self.starting_block(&call, started, formatted.as_deref(), model);
                 let change = self.steps.borrow_mut().block(index, block, true);
                 self.step(change).await?;
                 let mut progress = json!({"progress":"running-block"});
@@ -1583,18 +1623,7 @@ impl<P: Policy> Driver<'_, P> {
                 finished_at: self.ports.clock.wall_ms(),
                 result,
             };
-            let stop = match self.repeat.observe(&form) {
-                crate::limits::Verdict::Keep => false,
-                crate::limits::Verdict::Repeat(text) => {
-                    form.result.model_text = Some(text);
-                    false
-                }
-                crate::limits::Verdict::Stop { result, reason } => {
-                    form.result.model_text = Some(result);
-                    self.repeat_stop = Some(reason);
-                    true
-                }
-            };
+            let stop = self.is_repeat_stop(&mut form);
             let block = form_block(
                 &form,
                 Some(self.scope(index)),
@@ -1645,8 +1674,18 @@ impl<P: Policy> Driver<'_, P> {
         let status = match outcome.status {
             Status::Cancelled => "cancelled",
             Status::Interrupted => "interrupted",
-            _ if self.has_step_error() => "failed",
-            _ => "done",
+            Status::Streaming
+            | Status::Queued
+            | Status::Completed
+            | Status::Failed
+            | Status::Suspended
+            | Status::Sent => {
+                if self.has_step_error() {
+                    "failed"
+                } else {
+                    "done"
+                }
+            }
         };
         let change = self
             .steps

@@ -123,7 +123,7 @@ impl ImageReplay {
             groups.insert(at);
             tokens = tokens.saturating_add(vis_engine::request_health::replay_tokens(part));
         });
-        tokens.saturating_add(4 * groups.len() as u64)
+        tokens.saturating_add((groups.len() as u64).saturating_mul(4))
     }
 
     pub(crate) fn project(&self, request: &mut vis_engine::driver::CallRequest) {

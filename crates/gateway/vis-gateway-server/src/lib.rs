@@ -244,7 +244,7 @@ fn build_id() -> Option<String> {
 
 /// Run the Rust REPL driver before either CLI reads configuration or starts threads.
 pub fn rust_driver() -> Option<io::Result<()>> {
-    (std::env::args_os().nth(1)? == "--rust-driver")
+    (env::args_os().nth(1)? == "--rust-driver")
         .then(|| vis_lang_rust::driver().map_err(io::Error::other))
 }
 

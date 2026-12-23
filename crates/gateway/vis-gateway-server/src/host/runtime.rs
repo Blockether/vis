@@ -838,7 +838,7 @@ fn package_tool(
     let session = desc.session.as_ref()?;
     let tool = &session.tool;
     let core = bindings::core_rules(&session.prompts.core);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = env::var_os("HOME").map(PathBuf::from);
     let session_root = root.map_or_else(String::new, |root| {
         crate::store::context::home_relative(Path::new(root), home.as_deref())
     });
@@ -1399,7 +1399,7 @@ impl LazyWorker {
         config: Config,
         shell_on: bool,
     ) -> io::Result<retained::Worker> {
-        let begun = std::time::Instant::now();
+        let begun = Instant::now();
         let started = self.start(config, shell_on).await;
         let took = begun.elapsed().as_millis();
         if took >= 500 {

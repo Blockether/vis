@@ -19,25 +19,26 @@ fn watch_git_path(name: &str) {
 
 /// Embed the browser signer of an activated build. It is a build input, so an
 /// ordinary build has none.
-fn identity_signer() {
+fn identity_signer() -> Result<(), String> {
     println!("cargo:rerun-if-env-changed=VIS_BUILD_IDENTITY_SIGNER");
     println!("cargo:rustc-check-cfg=cfg(vis_identity_signer)");
     let Some(path) = env::var_os("VIS_BUILD_IDENTITY_SIGNER") else {
-        return;
+        return Ok(());
     };
-    let path = Path::new(&path)
-        .canonicalize()
-        .expect("VIS_BUILD_IDENTITY_SIGNER must name the browser signer");
+    let path = Path::new(&path).canonicalize().map_err(|error| {
+        format!("VIS_BUILD_IDENTITY_SIGNER must name the browser signer: {error}")
+    })?;
     println!("cargo:rerun-if-changed={}", path.display());
     println!(
         "cargo:rustc-env=VIS_IDENTITY_SIGNER_FILE={}",
         path.display()
     );
     println!("cargo:rustc-cfg=vis_identity_signer");
+    Ok(())
 }
 
-fn main() {
-    identity_signer();
+fn main() -> Result<(), String> {
+    identity_signer()?;
     println!("cargo:rerun-if-env-changed=VIS_BUILD_ID");
     println!("cargo:rerun-if-env-changed=VIS_SMALL_STD");
     println!("cargo:rustc-check-cfg=cfg(vis_small_std)");
@@ -45,14 +46,14 @@ fn main() {
         println!("cargo:rustc-cfg=vis_small_std");
     }
     if env::var_os("VIS_BUILD_ID").is_some() {
-        return;
+        return Ok(());
     }
     println!("cargo:rerun-if-env-changed=CI");
     // Local checks share a checkout whose HEAD moves between builds.
     // Installed dev binaries use the release profile.
     if env::var("PROFILE").as_deref() == Ok("debug") && env::var_os("CI").is_none() {
         println!("cargo:rustc-env=VIS_BUILD_ID=");
-        return;
+        return Ok(());
     }
     // Watch HEAD and its ref, including the linked-worktree layout.
     watch_git_path("HEAD");
@@ -67,4 +68,5 @@ fn main() {
         // unstamped for good. A path that never exists reruns it on every build.
         println!("cargo:rerun-if-changed=.vis-build-id-needs-git");
     }
+    Ok(())
 }

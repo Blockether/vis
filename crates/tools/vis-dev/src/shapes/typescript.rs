@@ -4,7 +4,7 @@
 //! bundle. A form of the schema without a rule here is an error with its place.
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
 };
 
 use serde_json::{Map, Value};
@@ -164,12 +164,12 @@ pub(super) fn print(documents: &Documents) -> Result<String> {
 
 /// The names of `ROOT` and of each schema file that it leads to.
 fn reached(documents: &Documents) -> Result<Vec<String>> {
-    fn references(value: &Value, found: &mut Vec<String>) {
+    fn references(value: &Value, found: &mut VecDeque<String>) {
         match value {
             Value::Object(rows) => {
                 for (key, row) in rows {
                     match row.as_str().and_then(|text| text.split_once(".json")) {
-                        Some((file, _)) if key == "$ref" => found.push(file.to_owned()),
+                        Some((file, _)) if key == "$ref" => found.push_back(file.to_owned()),
                         _ => references(row, found),
                     }
                 }
@@ -178,20 +178,16 @@ fn reached(documents: &Documents) -> Result<Vec<String>> {
             _ => {}
         }
     }
-    let mut files = vec![ROOT.to_owned()];
-    let mut next = 0;
-    while let Some(file) = files.get(next) {
-        let mut found = Vec::new();
-        references(documents.value(&At::new(file, ""))?, &mut found);
-        for file in found {
-            if !files.contains(&file) {
-                files.push(file);
-            }
+    let mut others = BTreeSet::new();
+    let mut found = VecDeque::new();
+    references(documents.value(&At::new(ROOT, ""))?, &mut found);
+    while let Some(file) = found.pop_front() {
+        if file != ROOT && !others.contains(&file) {
+            references(documents.value(&At::new(&file, ""))?, &mut found);
+            others.insert(file);
         }
-        next += 1;
     }
-    files[1..].sort();
-    Ok(files)
+    Ok(std::iter::once(ROOT.to_owned()).chain(others).collect())
 }
 
 /// `gateway.json/$defs/turn_view` is `TurnView`. Each other file puts its name before it.
@@ -254,9 +250,6 @@ fn has_shape(schema: &Value) -> bool {
 
 /// The fields that `not` keeps out of an object.
 fn absent(schema: &Map<String, Value>) -> Vec<&str> {
-    let Some(rule) = schema.get("not").and_then(Value::as_object) else {
-        return Vec::new();
-    };
     fn one(rule: &Value) -> Option<&str> {
         let rule = rule.as_object().filter(|rule| rule.len() == 1)?;
         match rule.get("required")?.as_array()?.as_slice() {
@@ -264,6 +257,9 @@ fn absent(schema: &Map<String, Value>) -> Vec<&str> {
             _ => None,
         }
     }
+    let Some(rule) = schema.get("not").and_then(Value::as_object) else {
+        return Vec::new();
+    };
     let names: Option<Vec<&str>> = match rule.get("anyOf").and_then(Value::as_array) {
         Some(rows) if rule.len() == 1 => rows.iter().map(one).collect(),
         _ => return one(&schema["not"]).into_iter().collect(),
@@ -276,13 +272,12 @@ impl Printer<'_> {
         let schema = self.documents.value(at)?;
         let kind = self.value(at, &[])?;
         doc(out, "", schema.as_object().and_then(note).as_deref());
-        match kind {
-            Type::Object(fields) => {
-                out.push_str(&format!("export interface {name} "));
-                object(out, &fields, "");
-                out.push('\n');
-            }
-            kind => alias(out, name, &kind),
+        if let Type::Object(fields) = kind {
+            out.push_str(&format!("export interface {name} "));
+            object(out, &fields, "");
+            out.push('\n');
+        } else {
+            alias(out, name, &kind);
         }
         Ok(())
     }
@@ -331,9 +326,10 @@ impl Printer<'_> {
         let own = self.own(at, schema, &around, !parts.is_empty())?;
         let mut kinds: Vec<Type> = Vec::new();
         for part in own.into_iter().chain(parts) {
-            match part {
-                Type::Both(rows) => kinds.extend(rows),
-                part => kinds.push(part),
+            if let Type::Both(rows) = part {
+                kinds.extend(rows);
+            } else {
+                kinds.push(part);
             }
         }
         kinds.dedup();
@@ -395,9 +391,10 @@ impl Printer<'_> {
                     }
                 }
             }
-            match kind {
-                Type::Union(rows) => kinds.extend(rows),
-                kind => kinds.push(kind),
+            if let Type::Union(rows) = kind {
+                kinds.extend(rows);
+            } else {
+                kinds.push(kind);
             }
         }
         Ok(Some(one_of(kinds)))
@@ -441,32 +438,19 @@ impl Printer<'_> {
             "propertyNames",
             "required",
         ]) || !absent(schema).is_empty();
+        let is_array = has(&["items", "prefixItems"]);
         if types.is_empty() {
             let is_part = has_parts || around.len() > 1;
-            if is_object && !is_part {
-                return at.refuse("fields without the type \"object\"");
-            }
-            if is_object {
-                return self.object(at, schema, around, true);
-            }
-            if has(&["items", "prefixItems"]) {
-                return if is_part {
-                    self.array(at, schema, around).map(Some)
-                } else {
-                    at.refuse("items without the type \"array\"")
-                };
-            }
-            if let Some(kind) = schema.get("not").and_then(|not| not.get("type")) {
-                let kinds = ["string", "number", "boolean", "null", "array", "object"];
-                let kinds = kinds.iter().filter(|word| *kind != **word);
-                let kinds = kinds.map(|kind| self.typed(at, schema, around, kind, false));
-                let kinds = kinds.collect::<Result<Vec<_>>>()?;
-                return Ok(Some(one_of(kinds.into_iter().flatten().collect())));
-            }
-            return Ok(None);
+            return match (is_object, is_array) {
+                (true, _) if is_part => self.object(at, schema, around, true),
+                (true, _) => at.refuse("fields without the type \"object\""),
+                (false, true) if is_part => self.array(at, schema, around).map(Some),
+                (false, true) => at.refuse("items without the type \"array\""),
+                (false, false) => self.other_types(at, schema, around),
+            };
         }
         // `type` beside a more exact part says nothing new.
-        if has_parts && types.len() == 1 && !is_object && !has(&["items", "prefixItems"]) {
+        if has_parts && types.len() == 1 && !is_object && !is_array {
             return Ok(None);
         }
         let kinds = types
@@ -475,6 +459,23 @@ impl Printer<'_> {
             .collect::<Result<Vec<_>>>()?;
         let kinds: Vec<Type> = kinds.into_iter().flatten().collect();
         Ok((!kinds.is_empty()).then(|| one_of(kinds)))
+    }
+
+    /// The types that `not` leaves for a value.
+    fn other_types(
+        &self,
+        at: &At,
+        schema: &Map<String, Value>,
+        around: &[At],
+    ) -> Result<Option<Type>> {
+        let Some(kind) = schema.get("not").and_then(|not| not.get("type")) else {
+            return Ok(None);
+        };
+        let kinds = ["string", "number", "boolean", "null", "array", "object"];
+        let kinds = kinds.iter().filter(|word| *kind != **word);
+        let kinds = kinds.map(|kind| self.typed(at, schema, around, kind, false));
+        let kinds = kinds.collect::<Result<Vec<_>>>()?;
+        Ok(Some(one_of(kinds.into_iter().flatten().collect())))
     }
 
     fn typed(
@@ -500,34 +501,7 @@ impl Printer<'_> {
 
     fn array(&self, at: &At, schema: &Map<String, Value>, around: &[At]) -> Result<Type> {
         if let Some(rows) = schema.get("prefixItems") {
-            let here = at.child("prefixItems");
-            let rows = list(&here, rows)?;
-            let bound = |key| schema.get(key).and_then(Value::as_u64);
-            let mut kinds = Vec::new();
-            for (index, count) in (0..rows.len()).zip(1..) {
-                kinds.push(Item {
-                    kind: self.value(&here.child(&index.to_string()), &[])?,
-                    mark: if bound("minItems").is_some_and(|least| least >= count) {
-                        Mark::Required
-                    } else {
-                        Mark::Optional
-                    },
-                });
-            }
-            let is_exact = schema.get("items") == Some(&Value::Bool(false))
-                || bound("maxItems") == u64::try_from(rows.len()).ok();
-            if !is_exact {
-                let kind = if schema.contains_key("items") {
-                    self.value(&at.child("items"), &[])?
-                } else {
-                    self.open(&here)
-                };
-                kinds.push(Item {
-                    kind,
-                    mark: Mark::Rest,
-                });
-            }
-            return Ok(Type::Tuple(kinds));
+            return self.tuple(at, schema, rows);
         }
         let base = self.base(at, around, &["items"])?;
         let told = if schema.contains_key("items") {
@@ -541,6 +515,38 @@ impl Printer<'_> {
             (None, None) => self.open(&at.child("items")),
         };
         Ok(Type::List(Box::new(item)))
+    }
+
+    fn tuple(&self, at: &At, schema: &Map<String, Value>, rows: &Value) -> Result<Type> {
+        let here = at.child("prefixItems");
+        let rows = list(&here, rows)?;
+        let bound = |key| schema.get(key).and_then(Value::as_u64);
+        let mut kinds = Vec::new();
+        for (index, count) in (0..rows.len()).zip(1..) {
+            let mark = if bound("minItems").is_some_and(|least| least >= count) {
+                Mark::Required
+            } else {
+                Mark::Optional
+            };
+            kinds.push(Item {
+                kind: self.value(&here.child(&index.to_string()), &[])?,
+                mark,
+            });
+        }
+        let is_exact = schema.get("items") == Some(&Value::Bool(false))
+            || bound("maxItems") == u64::try_from(rows.len()).ok();
+        if !is_exact {
+            let kind = if schema.contains_key("items") {
+                self.value(&at.child("items"), &[])?
+            } else {
+                self.open(&here)
+            };
+            kinds.push(Item {
+                kind,
+                mark: Mark::Rest,
+            });
+        }
+        Ok(Type::Tuple(kinds))
     }
 
     /// `is_part` is true when other schemas tell more about the same value.
@@ -593,30 +599,46 @@ impl Printer<'_> {
             fields.retain(|field: &Field| field.name != name);
             fields.push(never(name));
         }
+        let is_closed = schema.get("additionalProperties") == Some(&Value::Bool(false));
+        let has_patterns = schema
+            .get("patternProperties")
+            .is_some_and(Value::is_object);
+        if fields.is_empty() && (has_patterns || !is_closed) {
+            return self.map(at, schema, is_part);
+        }
+        if has_patterns {
+            return at.refuse("patterns beside fields");
+        }
+        self.with_extra(at, schema, fields).map(Some)
+    }
+
+    /// An object with `fields` and the other keys that `additionalProperties` gives a type.
+    fn with_extra(&self, at: &At, schema: &Map<String, Value>, fields: Vec<Field>) -> Result<Type> {
+        if !schema
+            .get("additionalProperties")
+            .is_some_and(Value::is_object)
+        {
+            return Ok(Type::Object(fields));
+        }
+        let extra = self.value(&at.child("additionalProperties"), &[])?;
+        // Extra keys with any JSON say no more than an open object.
+        if self.is(&extra, "JsonValue") {
+            return Ok(Type::Object(fields));
+        }
+        if fields.iter().any(|field| field.kind != extra) {
+            return at.refuse("extra keys with another type than the fields");
+        }
+        let extra = Type::Map {
+            key: None,
+            value: Box::new(extra),
+        };
+        Ok(Type::Both(vec![Type::Object(fields), extra]))
+    }
+
+    /// An object that lists no field.
+    fn map(&self, at: &At, schema: &Map<String, Value>, is_part: bool) -> Result<Option<Type>> {
         let extra = schema.get("additionalProperties");
         let patterns = schema.get("patternProperties").and_then(Value::as_object);
-        let is_typed_map = patterns.is_some() || extra.is_some_and(Value::is_object);
-        if !fields.is_empty() || (extra == Some(&Value::Bool(false)) && patterns.is_none()) {
-            if patterns.is_some() {
-                return at.refuse("patterns beside fields");
-            }
-            if !is_typed_map {
-                return Ok(Some(Type::Object(fields)));
-            }
-            let extra = self.value(&at.child("additionalProperties"), &[])?;
-            // Extra keys with any JSON say no more than an open object.
-            if self.is(&extra, "JsonValue") {
-                return Ok(Some(Type::Object(fields)));
-            }
-            if fields.iter().any(|field| field.kind != extra) {
-                return at.refuse("extra keys with another type than the fields");
-            }
-            let extra = Type::Map {
-                key: None,
-                value: Box::new(extra),
-            };
-            return Ok(Some(Type::Both(vec![Type::Object(fields), extra])));
-        }
         let mut kinds = Vec::new();
         for name in patterns.into_iter().flatten().map(|(name, _)| name) {
             kinds.push(self.value(&at.child("patternProperties").child(name), &[])?);
@@ -759,9 +781,10 @@ fn list<'a>(at: &At, value: &'a Value) -> Result<&'a [Value]> {
 fn one_of(kinds: Vec<Type>) -> Type {
     let mut rows: Vec<Type> = Vec::new();
     for kind in kinds {
-        let inner = match kind {
-            Type::Union(inner) => inner,
-            kind => vec![kind],
+        let inner = if let Type::Union(inner) = kind {
+            inner
+        } else {
+            vec![kind]
         };
         for kind in inner {
             if !rows.contains(&kind) {
@@ -865,6 +888,28 @@ fn grouped(out: &mut String, kind: &Type, indent: &str) {
     }
 }
 
+/// One line, or a line for each member when that is too long.
+fn union(out: &mut String, kinds: &[Type], indent: &str) {
+    let line: Vec<String> = kinds
+        .iter()
+        .map(|kind| {
+            let mut text = String::new();
+            write(&mut text, kind, indent);
+            text
+        })
+        .collect();
+    let line = line.join(" | ");
+    if !line.contains('\n') && indent.len() + line.len() < 80 {
+        out.push_str(&line);
+        return;
+    }
+    let inner = format!("{indent}  ");
+    for kind in kinds {
+        out.push_str(&format!("\n{inner}| "));
+        write(out, kind, &format!("{inner}  "));
+    }
+}
+
 fn write(out: &mut String, kind: &Type, indent: &str) {
     match kind {
         Type::Word(text) => out.push_str(text),
@@ -905,26 +950,7 @@ fn write(out: &mut String, kind: &Type, indent: &str) {
             out.push_str(" }");
         }
         Type::Object(fields) => object(out, fields, indent),
-        Type::Union(kinds) => {
-            let line: Vec<String> = kinds
-                .iter()
-                .map(|kind| {
-                    let mut text = String::new();
-                    write(&mut text, kind, indent);
-                    text
-                })
-                .collect();
-            let line = line.join(" | ");
-            if !line.contains('\n') && indent.len() + line.len() < 80 {
-                out.push_str(&line);
-                return;
-            }
-            let inner = format!("{indent}  ");
-            for kind in kinds {
-                out.push_str(&format!("\n{inner}| "));
-                write(out, kind, &format!("{inner}  "));
-            }
-        }
+        Type::Union(kinds) => union(out, kinds, indent),
         Type::Both(kinds) => {
             for (index, kind) in kinds.iter().enumerate() {
                 out.push_str(if index == 0 { "" } else { " & " });
@@ -938,16 +964,16 @@ fn write(out: &mut String, kind: &Type, indent: &str) {
 fn doc(out: &mut String, indent: &str, text: Option<&str>) {
     let text = text.unwrap_or_default().split_whitespace();
     let text = text.collect::<Vec<_>>().join(" ").replace("*/", "* /");
-    let mut end = text.len();
-    for (index, _) in text.match_indices(". ") {
-        let before = text.get(..index).unwrap_or_default();
-        let word = before.rsplit(' ').next().unwrap_or_default();
-        if !matches!(word, "e.g" | "i.e" | "etc" | "vs") {
-            end = index + 1;
-            break;
-        }
-    }
-    if let Some(first) = text.get(..end).filter(|first| !first.is_empty()) {
+    let end = text
+        .match_indices(". ")
+        .map(|(index, _)| index)
+        .find(|index| {
+            let before = text.get(..*index).unwrap_or_default();
+            let word = before.rsplit(' ').next().unwrap_or_default();
+            !matches!(word, "e.g" | "i.e" | "etc" | "vs")
+        });
+    let first = end.map_or(Some(text.as_str()), |end| text.get(..=end));
+    if let Some(first) = first.filter(|first| !first.is_empty()) {
         out.push_str(&format!("{indent}/** {first} */\n"));
     }
 }

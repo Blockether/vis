@@ -81,23 +81,22 @@ impl Cache {
             let Ok(_slot) = slots.acquire().await else {
                 return;
             };
-            let mut entry = match cached {
-                Some(e) => e,
-                None => {
-                    let file = path.clone();
-                    tokio::task::spawn_blocking(move || {
-                        let bytes = std::fs::read(file).ok()?;
-                        serde_json::from_slice::<Entry>(&bytes).ok()
-                    })
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default()
-                }
+            let mut entry = if let Some(entry) = cached {
+                entry
+            } else {
+                let file = path.clone();
+                tokio::task::spawn_blocking(move || {
+                    let bytes = std::fs::read(file).ok()?;
+                    serde_json::from_slice::<Entry>(&bytes).ok()
+                })
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default()
             };
             if entry.next_at <= now {
                 // A failed refresh keeps the last good icon and also starts a cooldown.
-                entry.next_at = now + DAY_MS;
+                entry.next_at = now.saturating_add(DAY_MS);
                 let _ =
                     tokio::time::timeout(Duration::from_secs(6), entry.refresh(&http, &host, now))
                         .await;
@@ -163,7 +162,7 @@ impl Entry {
             return;
         }
         *self = Self {
-            next_at: now + DAY_MS,
+            next_at: now.saturating_add(DAY_MS),
             ..Self::default()
         };
     }
@@ -177,7 +176,7 @@ impl Entry {
             let key = directive.trim().to_ascii_lowercase();
             if key == "no-store" {
                 *self = Self {
-                    next_at: now + DAY_MS,
+                    next_at: now.saturating_add(DAY_MS),
                     ..Self::default()
                 };
                 return;
@@ -189,7 +188,7 @@ impl Entry {
                 ttl = age.saturating_mul(1000).clamp(DAY_MS, 7 * DAY_MS);
             }
         }
-        self.next_at = now + ttl;
+        self.next_at = now.saturating_add(ttl);
         for (name, slot) in [
             ("etag", &mut self.etag),
             ("last-modified", &mut self.modified),

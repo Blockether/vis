@@ -476,7 +476,7 @@ impl Write for Stage<'_> {
         if let Some((_, file)) = &mut self.output {
             return file.write(data);
         }
-        if data.len() <= BUFFER_BYTES - self.bytes.len() {
+        if data.len() <= BUFFER_BYTES.saturating_sub(self.bytes.len()) {
             self.bytes.extend_from_slice(data);
             return Ok(data.len());
         }

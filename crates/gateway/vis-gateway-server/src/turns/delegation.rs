@@ -217,28 +217,28 @@ fn parent_entry(message: &Message) -> Option<(&'static str, &str)> {
 
 fn parent_tail(history: &[Message]) -> Option<String> {
     let entries = history.iter().rev().filter_map(parent_entry);
-    let mut remaining = 7600;
+    let mut remaining = 7600_usize;
     let dialogue = entries
         .clone()
         .filter(|(prefix, _)| *prefix != PARENT_MEMORY)
         .take(8)
         .map(|(prefix, text)| {
-            if text.len() > remaining {
-                (prefix, "[Omitted: this text is too long for the tail.]")
-            } else {
-                remaining -= text.len();
-                (prefix, text)
-            }
+            let Some(left) = remaining.checked_sub(text.len()) else {
+                return (prefix, "[Omitted: this text is too long for the tail.]");
+            };
+            remaining = left;
+            (prefix, text)
         })
         .collect::<Vec<_>>();
     // Memory uses only the space left by the dialogue, newest first.
     let memory = entries
         .filter(|(prefix, text)| {
-            if *prefix != PARENT_MEMORY || text.len() > remaining {
+            if *prefix != PARENT_MEMORY {
                 return false;
             }
-            remaining -= text.len();
-            true
+            let left = remaining.checked_sub(text.len());
+            remaining = left.unwrap_or(remaining);
+            left.is_some()
         })
         .take(8)
         .collect::<Vec<_>>();

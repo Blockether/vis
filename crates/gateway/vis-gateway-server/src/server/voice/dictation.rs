@@ -28,7 +28,7 @@ impl Phrase {
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         if bytes.is_empty()
             || !bytes.len().is_multiple_of(2)
-            || self.pcm.len() + bytes.len() / 2 > LIMIT
+            || bytes.len() / 2 > LIMIT.saturating_sub(self.pcm.len())
         {
             return Err(io::ErrorKind::InvalidData.into());
         }

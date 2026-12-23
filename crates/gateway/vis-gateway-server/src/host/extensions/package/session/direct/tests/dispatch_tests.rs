@@ -57,8 +57,8 @@ fn controlled(
         };
         // The probe writes markers. Do not rely on idempotence for cleanup.
         current.effects = Effects::MayWrite;
-        current.deterministic = false;
-        current.idempotent = false;
+        current.repeats.deterministic = false;
+        current.repeats.idempotent = false;
         let mut authority = approval::authority(&current, origin, subject);
         authority.epoch = active.clone();
         if let Some(layer) = layer

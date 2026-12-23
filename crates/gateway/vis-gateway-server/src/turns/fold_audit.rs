@@ -198,7 +198,8 @@ impl FoldAudit {
         if let Some((before, after)) = prices {
             event["estimated_before_input_tokens"] = json!(before);
             event["estimated_after_input_tokens"] = json!(after);
-            event["estimated_reduction_tokens"] = json!(i128::from(before) - i128::from(after));
+            event["estimated_reduction_tokens"] =
+                json!(i128::from(before).saturating_sub(i128::from(after)));
         } else {
             event["estimate_unavailable"] = json!(match outcome {
                 "rejected" => "selection rejected",
@@ -262,8 +263,8 @@ impl FoldAudit {
         self.record("manual", "applied", after, prices);
         if let Some((old, new)) = prices {
             let delta = match old.cmp(&new) {
-                Ordering::Greater => format!("reduction {}", old - new),
-                Ordering::Less => format!("growth {}", new - old),
+                Ordering::Greater => format!("reduction {}", old.abs_diff(new)),
+                Ordering::Less => format!("growth {}", new.abs_diff(old)),
                 Ordering::Equal => "no reduction".into(),
             };
             receipt.push_str(&format!(
@@ -297,7 +298,8 @@ impl FoldAudit {
         for event in &mut events {
             event["after_input_tokens"] = json!(measured);
             if let Some((before, after)) = event["before_input_tokens"].as_u64().zip(measured) {
-                event["measured_delta_tokens"] = json!(i128::from(after) - i128::from(before));
+                event["measured_delta_tokens"] =
+                    json!(i128::from(after).saturating_sub(i128::from(before)));
             }
             event["hint_after"] = json!(pressure(measured, cap));
             event["hint_emitted"] = json!(self.hint.get());

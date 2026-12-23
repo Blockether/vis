@@ -32,8 +32,8 @@ fn review(case: Case, frozen: &Snapshot, pid: u32, member: bool) -> Review {
             Argument::Fixed(json!(pid)),
         )?;
         current.effects = Effects::MayWrite;
-        current.deterministic = false;
-        current.idempotent = false;
+        current.repeats.deterministic = false;
+        current.repeats.idempotent = false;
         let mut authority = approval::authority(&current, "gateway", case.caller);
         if !member {
             authority.grants.remove(&Layer::Council);

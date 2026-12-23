@@ -101,7 +101,7 @@ const STALL_LIMIT: Duration = Duration::from_millis(250);
 /// Log each time the shared gateway thread could not run tasks for too long.
 async fn watch_stalls() {
     loop {
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         tokio::time::sleep(STALL_CHECK).await;
         let late = start.elapsed().saturating_sub(STALL_CHECK);
         if late >= STALL_LIMIT {

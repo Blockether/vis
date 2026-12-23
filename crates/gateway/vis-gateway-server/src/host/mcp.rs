@@ -153,7 +153,7 @@ impl Host {
                 paths.root = self.project_root(id).await?;
                 Tier::Overlay
             }
-            _ => return Err(config_error()),
+            SettingOwner::Session(_) => return Err(config_error()),
         };
         let config = Config::read(
             self.configuration.files.clone(),
@@ -383,7 +383,7 @@ impl mcp::Host for Host {
                     SettingOwner::Session(id) => {
                         self.store.session_get(id).await?.and_then(|f| f.root)
                     }
-                    _ => None,
+                    SettingOwner::Global => None,
                 };
                 let config = Config::read(
                     self.configuration.files.clone(),

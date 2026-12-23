@@ -21,7 +21,10 @@ pub fn project_mixed_folds(messages: &mut [Message], visible: &Visibility<'_>, s
     }
     for i in 1..messages.len() {
         let (before, tail) = messages.split_at_mut(i);
-        let result = &tail[0].parts;
+        let (Some(prior), Some(result)) = (before.last_mut(), tail.first()) else {
+            continue;
+        };
+        let result = &result.parts;
         let Some(span) = result.fold_span() else {
             continue;
         };
@@ -39,14 +42,14 @@ pub fn project_mixed_folds(messages: &mut [Message], visible: &Visibility<'_>, s
         else {
             continue;
         };
-        let call = &mut before[i - 1].parts;
+        let call = &mut prior.parts;
         let Some(index) = call
             .iter()
             .position(|part| matches!(&part.content, Content::ToolCall(c) if c.id == *id))
         else {
             continue;
         };
-        if let Content::ToolCall(c) = &mut call[index].content
+        if let Some(Content::ToolCall(c)) = call.get_mut(index).map(|part| &mut part.content)
             && let Some(code) = source(&mut c.input)
         {
             omit_literal(code, span, gist);
@@ -61,7 +64,8 @@ fn omit_literal(code: &mut String, span: Range<usize>, gist: &str) {
         return;
     }
     let bytes = code.as_bytes();
-    if let Some(quote @ (b'\'' | b'"')) = bytes[..span.start].last()
+    let before = bytes.get(..span.start).and_then(<[u8]>::last);
+    if let Some(quote @ (b'\'' | b'"')) = before
         && bytes.get(span.end) == Some(quote)
     {
         code.replace_range(span, OMITTED_GIST);

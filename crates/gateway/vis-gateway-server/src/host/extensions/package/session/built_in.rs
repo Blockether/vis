@@ -83,7 +83,7 @@ impl Authority for Fixed<'_> {
 fn refused(error: files::Error) -> io::Error {
     match error {
         files::Error::Io(error) => error,
-        other => io::Error::new(io::ErrorKind::PermissionDenied, other.to_string()),
+        other => io::Error::new(ErrorKind::PermissionDenied, other.to_string()),
     }
 }
 
@@ -117,7 +117,7 @@ impl Door {
                 crate::host_build().to_string().into(),
             ),
         ]);
-        if let Some(path) = std::env::var_os("PATH") {
+        if let Some(path) = env::var_os("PATH") {
             env.insert("PATH".to_owned(), path);
         }
         Ok(Self {
@@ -175,7 +175,7 @@ pub(super) fn local(name: &str, make: Make, door: Door) -> vis_guest::native::Lo
     Arc::new(move || {
         let door = door.clone();
         let local = vis_extension::serve_local(&name, move || {
-            vis_lang::fs::enter(std::rc::Rc::new(door));
+            vis_lang::fs::enter(Rc::new(door));
             make()
         })?;
         Ok(vis_guest::native::ControlPipes::new(
@@ -204,7 +204,11 @@ pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
             continue;
         }
         match (snapshot(source, name, declaration(), make), position) {
-            (Ok(row), Ok(index)) => review.snapshots[index] = row,
+            (Ok(row), Ok(index)) => {
+                if let Some(old) = review.snapshots.get_mut(index) {
+                    *old = row;
+                }
+            }
             (Ok(row), Err(index)) => review.snapshots.insert(index, row),
             (Err(error), _) => {
                 review

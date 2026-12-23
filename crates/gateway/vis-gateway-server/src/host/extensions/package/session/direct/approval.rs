@@ -353,7 +353,7 @@ impl Queued {
             tokio::select! {
                 _ = grants.wait_for(|retired| *retired) => return,
                 _ = signal.wait_for(|revoked| *revoked) => return,
-                () = tokio::time::sleep(std::time::Duration::from_millis(100)) => {
+                () = tokio::time::sleep(Duration::from_millis(100)) => {
                     if self.check().is_err() {return;}
                 }
             }

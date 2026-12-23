@@ -91,7 +91,7 @@ impl Reservation {
             return Err(denied());
         }
         *slot = Slot::Started;
-        state.spent += 1;
+        state.spent = state.spent.saturating_add(1);
         Ok(())
     }
 }

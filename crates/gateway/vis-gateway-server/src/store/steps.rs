@@ -240,8 +240,8 @@ fn from_call(
         ("assistant_prose", call.assistant_prose.as_deref()),
         ("llm_model", call.llm_actual_model.as_deref()),
     ] {
-        if let Some(value) = text(value) {
-            step[key] = value.into();
+        if let (Some(value), Some(step)) = (text(value), step.as_object_mut()) {
+            step.insert(key.into(), value.into());
         }
     }
     let input: Vec<_> = call
@@ -299,8 +299,10 @@ fn block(
     };
     let mut block = json!({"id":format!("{step}:{index}"),"index":index,"status":status});
     for key in BLOCK_FIELDS {
-        if let Some(value) = form.get(key).filter(|value| !value.is_null()) {
-            block[key] = value.clone();
+        if let Some(value) = form.get(key).filter(|value| !value.is_null())
+            && let Some(block) = block.as_object_mut()
+        {
+            block.insert(key.into(), value.clone());
         }
     }
     if block.get("code").is_none()

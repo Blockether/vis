@@ -140,8 +140,11 @@ pub(super) fn load(
             fields["request"] = json!(turn_request(&turn));
             // The turn has the route of its last call. A step names only its model.
             let last = found.calls.last();
-            for key in ["llm_selected", "llm_actual", "llm_routing_trace"] {
-                fields[key] = last.map_or(Value::Null, |call| call[key].clone());
+            if let Some(fields) = fields.as_object_mut() {
+                for key in ["llm_selected", "llm_actual", "llm_routing_trace"] {
+                    let value = last.map_or(Value::Null, |call| call[key].clone());
+                    fields.insert(key.into(), value);
+                }
             }
             fields["is_llm_fallback"] =
                 json!(last.is_some_and(|call| call["is_llm_fallback"] == true));

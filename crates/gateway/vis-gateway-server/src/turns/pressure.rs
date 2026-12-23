@@ -69,14 +69,19 @@ impl Measurement {
         } else {
             self.revision.is_some() && !manual && tokens >= cap
         };
-        if self.stale || self.budget != Some(budget) || cap == 0 || tokens < cap - cap / 4 {
+        if self.stale
+            || self.budget != Some(budget)
+            || cap == 0
+            || tokens < cap.saturating_sub(cap / 4)
+        {
             return next;
         }
         if self.revision == revision {
             next.low_yield = self.low_yield;
         } else if manual
             && self.tokens.is_some_and(|before| {
-                before >= cap - cap / 4 && before.saturating_sub(tokens) < cap.div_ceil(100)
+                before >= cap.saturating_sub(cap / 4)
+                    && before.saturating_sub(tokens) < cap.div_ceil(100)
             })
         {
             next.low_yield = self.low_yield.saturating_add(1);
@@ -324,7 +329,7 @@ fn fold_key(
         let best = candidates
             .filter_map(|t| Some((t, span(t)?)))
             .filter(|(_, (a, b))| b > a)
-            .max_by_key(|(_, (a, b))| b - a);
+            .max_by_key(|(_, (a, b))| b.saturating_sub(*a));
         if let Some((t, range)) = best {
             return Some(step_key(t, range));
         }
@@ -345,7 +350,7 @@ fn fold_key(
             .range(Scope { turn, iteration: a }..=Scope { turn, iteration: b })
             .map(|(_, n)| n)
             .sum();
-        recent >= bytes - bytes / 5
+        recent >= bytes.saturating_sub(bytes / 5)
     };
     if broaden {
         // A whole turn with one small result is still a microfold.
@@ -379,7 +384,7 @@ fn widest_range(mut ascending: impl Iterator<Item = u64>) -> Option<(u64, u64)> 
         } else {
             run = (next, next);
         }
-        if run.1 - run.0 >= best.1 - best.0 {
+        if run.1.saturating_sub(run.0) >= best.1.saturating_sub(best.0) {
             best = run;
         }
     }

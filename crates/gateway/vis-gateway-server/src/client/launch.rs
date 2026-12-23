@@ -10,7 +10,7 @@ pub(crate) fn advertise(args: &Arguments) -> Option<String> {
 
 // A checkout must never select the recipient of a pairing link.
 pub(crate) fn host_address(home: &Path) -> io::Result<Option<String>> {
-    let (_, config) = super::set::read_at(home, None)?;
+    let (_, config) = set::read_at(home, None)?;
     let Some(value) = config.layer(vis_config::Tier::GlobalYaml)["gateway"].get("advertise") else {
         return Ok(None);
     };

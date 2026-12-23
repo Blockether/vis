@@ -2072,7 +2072,8 @@ impl Extensions {
                 || self
                     .tools
                     .values()
-                    .any(|e| self.workers[e.worker].owner == row.text.name)
+                    .filter_map(|e| self.workers.get(e.worker))
+                    .any(|worker| worker.owner == row.text.name)
         });
     }
 
@@ -2476,7 +2477,7 @@ fn project_guide<'a>(
     let mut signatures = BTreeMap::<_, BTreeSet<_>>::new();
     let mut exceptions = Vec::new();
     let mut example = None;
-    let mut count = 0;
+    let mut count = 0_usize;
     for (language, tool) in tools {
         let Some((alias, method)) = tool.tool.split_once(['.', '/']) else {
             continue;
@@ -2515,7 +2516,7 @@ fn project_guide<'a>(
         text.push_str(&g.usage);
     }
     text.push_str("\nOptional text. ! required, + text/list, [] list, ~ bool=false, # int. Timeouts numeric seconds except _ms.");
-    let shared = exceptions.len() * 2 < count;
+    let shared = exceptions.len() < count.div_ceil(2);
     if shared {
         text.push_str(" cwd everywhere");
         if !exceptions.is_empty() {
