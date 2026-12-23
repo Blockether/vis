@@ -313,7 +313,7 @@
     },
     "host_call_request": {
       "$ref": "#/$defs/host_call_frame",
-      "description": "For a Python worker call, encode the arguments as a JSON string.",
+      "description": "For a worker call, encode the arguments as a JSON string.",
       "properties": {
         "payload": {
           "type": "string",
@@ -626,7 +626,7 @@
       ]
     },
     "host_call": {
-      "description": "Send a Python host-call request or its matching reply.",
+      "description": "Send a host-call request or its matching reply.",
       "oneOf": [{"$ref": "#/$defs/host_call_request"}, {"$ref": "#/$defs/host_call_reply"}]
     },
     "block_stdout_event": {

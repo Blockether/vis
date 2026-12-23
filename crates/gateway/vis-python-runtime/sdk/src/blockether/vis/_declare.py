@@ -1192,7 +1192,7 @@ def _local_setting_declaration(spec: Mapping[str, object]) -> dict[str, object]:
     storage = {key: spec.pop(key) for key in ("read", "write") if key in spec}
     for rule, value in (
         ("setting_storage_callbacks", storage),
-        ("python_setting_choices", spec),
+        ("sdk_setting_choices", spec),
     ):
         if problems := _contracts.problems("toggle", rule, value):
             raise ValueError(f"Invalid setting {spec.get('id')}: {' '.join(problems)}")

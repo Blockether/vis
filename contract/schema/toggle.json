@@ -51,7 +51,7 @@
         "write": ["read"]
       }
     },
-    "python_setting_choices": {
+    "sdk_setting_choices": {
       "type": "object",
       "if": {"properties": {"type": {"const": "enum"}}, "required": ["type"]},
       "then": {"properties": {"choices": {"items": {"type": "string"}}}}

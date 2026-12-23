@@ -104,7 +104,7 @@
 //   toggle.json/$defs/contribution/properties/preview_fn
 //   toggle.json/$defs/contribution/properties/validate_fn
 //   toggle.json/$defs/contribution/properties/visible_fn
-//   toggle.json/$defs/python_setting_choices
+//   toggle.json/$defs/sdk_setting_choices
 //   view.json/$defs/action/oneOf/0/properties/$set/items
 //   view.json/$defs/action/oneOf/2/properties/$sort/items
 //   view.json/$defs/component/oneOf/17/properties/default
@@ -6403,7 +6403,7 @@ export interface RuntimeHostCallFrame {
   payload: JsonValue;
 }
 
-/** For a Python worker call, encode the arguments as a JSON string. */
+/** For a worker call, encode the arguments as a JSON string. */
 export type RuntimeHostCallRequest = {
   payload?: string;
 } & RuntimeHostCallFrame;
@@ -6498,7 +6498,7 @@ export type RuntimeHostCallResult =
       cancelled?: true;
     };
 
-/** Send a Python host-call request or its matching reply. */
+/** Send a host-call request or its matching reply. */
 export type RuntimeHostCall = RuntimeHostCallRequest | RuntimeHostCallReply;
 
 /** Send one chunk of block output, at most 4096 bytes before base64 encoding. */
@@ -6925,7 +6925,7 @@ export interface SymbolParameter {
   required: boolean;
   has_default: boolean;
   default_is_none: boolean;
-  /** Inert Python source for a representable declared default; null for required parameters or defaults that cannot be rendered within the inspection budget. */
+  /** Inert source text for a representable declared default; null for required parameters or defaults that cannot be rendered within the inspection budget. */
   default_source: string | null;
   kind:
     | 'positional_only'
@@ -7024,7 +7024,7 @@ export interface ToggleSettingStorageCallbacks {
   write?: true;
 }
 
-export type TogglePythonSettingChoices = { [key: string]: JsonValue };
+export type ToggleSdkSettingChoices = { [key: string]: JsonValue };
 
 export interface ToggleContribution {
   id: string;
