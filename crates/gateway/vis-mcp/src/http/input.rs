@@ -5,31 +5,36 @@ use super::*;
 use vis_gateway_core::mcp::CallInput;
 
 #[derive(Default)]
-pub(super) struct Inbox {
-    messages: Lock<VecDeque<(String, Value)>>,
-    wake: Lock<Option<Waker>>,
+pub(super) struct Inbox(Lock<Mail>);
+
+#[derive(Default)]
+struct Mail {
+    messages: VecDeque<(String, Value)>,
+    reader: Option<Waker>,
 }
 
 impl Inbox {
     pub(super) fn send(&self, endpoint: &str, frame: &Value) -> bool {
-        let mut messages = self.messages.lock();
-        if messages.len() == 16 {
+        let mut mail = self.0.lock();
+        if mail.messages.len() == 16 {
             return false;
         }
-        messages.push_back((endpoint.into(), frame.clone()));
-        drop(messages);
-        if let Some(waker) = self.wake.lock().take() {
-            waker.wake();
+        mail.messages.push_back((endpoint.into(), frame.clone()));
+        let reader = mail.reader.take();
+        drop(mail);
+        if let Some(reader) = reader {
+            reader.wake();
         }
         true
     }
 
     async fn next(&self) -> (String, Value) {
         poll_fn(|cx| {
-            if let Some(message) = self.messages.lock().pop_front() {
+            let mut mail = self.0.lock();
+            if let Some(message) = mail.messages.pop_front() {
                 return Poll::Ready(message);
             }
-            *self.wake.lock() = Some(cx.waker().clone());
+            mail.reader = Some(cx.waker().clone());
             Poll::Pending
         })
         .await
@@ -52,11 +57,12 @@ impl Active {
         }
         let mut callers = self.0.lock();
         callers.retain(|entry| entry.strong_count() > 0);
-        callers.len() == 1
-            && callers
-                .first()
-                .and_then(std::sync::Weak::upgrade)
-                .is_some_and(|inbox| inbox.send(endpoint, frame))
+        let only = match callers.as_slice() {
+            [caller] => caller.upgrade(),
+            _ => None,
+        };
+        drop(callers);
+        only.is_some_and(|inbox| inbox.send(endpoint, frame))
     }
 }
 

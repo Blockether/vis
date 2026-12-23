@@ -24,7 +24,7 @@ use std::{
     future::poll_fn,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     task::Poll,
 };
@@ -167,7 +167,7 @@ impl Connected {
     /// so it hears that the list changed. A stateless server asks in the call.
     async fn use_roots(&self, roots: Vec<Value>) {
         let features = self.rpc.features();
-        let Some(asked) = features.set_roots(roots) else {
+        let Some(reads) = features.set_roots(roots) else {
             return;
         };
         if self.rpc.stateless().is_none() {
@@ -177,8 +177,8 @@ impl Connected {
                 .rpc
                 .send("notifications/roots/list_changed", Value::Null, false)
                 .await;
-            if asked && changed.is_ok() {
-                features.await_read().await;
+            if reads > 0 && changed.is_ok() {
+                features.await_read(reads).await;
             }
         }
     }
@@ -303,19 +303,6 @@ async fn read_catalog(rpc: &dyn Rpc, info: &Value) -> Result<Catalog, ApiError> 
         }
     }
     Ok(catalog)
-}
-
-struct Busy<'a>(&'a AtomicBool);
-impl<'a> Busy<'a> {
-    fn mark(flag: &'a AtomicBool) -> Self {
-        flag.store(true, Ordering::SeqCst);
-        Self(flag)
-    }
-}
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
 }
 
 fn limit() -> ApiError {

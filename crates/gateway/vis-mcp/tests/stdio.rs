@@ -13,7 +13,7 @@ use vis_gateway_core::{
     mcp::Definition,
     ports::{LocalBoxFuture, Spawner},
     services::ApiFuture,
-    testing::{InlineSpawner, ManualClock, ready},
+    testing::{InlineSpawner, ManualClock, block_on, ready},
 };
 use vis_mcp::stdio::{ChildPipe, Jail, StdioMcp};
 
@@ -128,6 +128,7 @@ fn main() {
     }
     drop_during_poll();
     unsolicited_idle();
+    calls_and_the_listener_share_the_pipe_on_two_threads();
     roots_answer_the_roots_of_the_calling_session();
     roots_off_offers_no_roots();
     sampling_goes_to_the_calling_turn();
@@ -364,6 +365,78 @@ fn unsolicited_idle() {
     assert!(tasks.step().is_pending());
     drop(connection);
     assert!(tasks.step().is_ready());
+}
+
+/// A legacy server that answers at once and wakes its reader.
+#[derive(Default)]
+struct Echo {
+    replies: VecDeque<Value>,
+    reader: Option<Waker>,
+}
+
+struct EchoPipe(Arc<Lock<Echo>>);
+impl Jail for EchoPipe {
+    fn open(&self, _: Definition) -> ApiFuture<'_, Box<dyn ChildPipe>> {
+        Box::pin(async { Ok(Box::new(Self(self.0.clone())) as Box<dyn ChildPipe>) })
+    }
+}
+
+impl ChildPipe for EchoPipe {
+    fn write(&mut self, data: Vec<u8>) -> ApiFuture<'_, ()> {
+        Box::pin(async move {
+            let frame: Value = serde_json::from_slice(&data).unwrap();
+            let mut reply = match frame["method"].as_str() {
+                Some("server/discover") => {
+                    json!({"error":{"code":-32601,"message":"Method not found"}})
+                }
+                Some("notifications/initialized") => return Ok(()),
+                _ => json!({"result":{"capabilities":{}}}),
+            };
+            let mut echo = self.0.lock();
+            reply["jsonrpc"] = json!("2.0");
+            reply["id"] = frame["id"].clone();
+            echo.replies.push_back(reply);
+            let reader = echo.reader.take();
+            drop(echo);
+            if let Some(reader) = reader {
+                reader.wake();
+            }
+            Ok(())
+        })
+    }
+
+    fn read(&mut self) -> ApiFuture<'_, Option<Vec<u8>>> {
+        Box::pin(std::future::poll_fn(|cx| {
+            let mut echo = self.0.lock();
+            let Some(frame) = echo.replies.pop_front() else {
+                echo.reader = Some(cx.waker().clone());
+                return Poll::Pending;
+            };
+            Poll::Ready(Ok(Some(format!("{frame}\n").into_bytes())))
+        }))
+    }
+}
+
+fn calls_and_the_listener_share_the_pipe_on_two_threads() {
+    let host = StdioMcp::new(
+        Arc::new(EchoPipe(Arc::default())),
+        Arc::new(ManualClock::default()),
+    )
+    .with_spawner(Arc::new(LocalTask));
+    let connection = ready(host.connect(Definition {
+        name: "echo".into(),
+        managed: true,
+        spec: json!({"transport":"stdio","command":"fixture"}),
+    }))
+    .unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            for _ in 0..20_000 {
+                block_on(connection.call("tools/call", json!({"name":"echo"}))).unwrap();
+            }
+        });
+        block_on(TASK.take().expect("listener task"));
+    });
 }
 
 /// A legacy stdio server that asks `roots/list` in the middle of each call.

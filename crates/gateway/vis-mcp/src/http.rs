@@ -3,7 +3,7 @@
 mod input;
 
 use super::{
-    Busy, Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request,
+    Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request,
     initialize, invalid, limit,
     params::{Parameters, header_value},
     read_catalog,
@@ -139,7 +139,6 @@ impl HttpMcp {
             session: Lock::new(None),
             resource_metadata: Lock::new(None),
             legacy: None,
-            busy: AtomicBool::new(false),
             expired: AtomicBool::new(false),
             listen_stopped: AtomicBool::new(false),
             listen_waker: Lock::new(None),
@@ -273,8 +272,7 @@ struct HttpRpc {
     parameters: Lock<Parameters>,
     session: Lock<Option<String>>,
     resource_metadata: Lock<Option<String>>,
-    legacy: Option<Lock<Option<Legacy>>>,
-    busy: AtomicBool,
+    legacy: Option<Lock<Pipe>>,
     expired: AtomicBool,
     listen_stopped: AtomicBool,
     listen_waker: Lock<Option<Waker>>,
@@ -289,6 +287,13 @@ struct Legacy {
     events: Events,
 }
 
+/// The older SSE transport carries one call at a time.
+enum Pipe {
+    Free(Box<Legacy>),
+    Busy,
+    Closed,
+}
+
 impl Rpc for HttpRpc {
     fn features(&self) -> &Features {
         &self.features
@@ -298,8 +303,10 @@ impl Rpc for HttpRpc {
     }
     fn is_closed(&self) -> bool {
         self.expired.load(Ordering::SeqCst)
-            || (!self.busy.load(Ordering::SeqCst)
-                && self.legacy.as_ref().is_some_and(|s| s.lock().is_none()))
+            || self
+                .legacy
+                .as_ref()
+                .is_some_and(|pipe| matches!(*pipe.lock(), Pipe::Closed))
     }
     fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value> {
         self.request(method, params, answer, self.ms, None)
@@ -394,7 +401,7 @@ impl HttpRpc {
 
     async fn connect_legacy(mut self) -> Result<Arc<dyn Connection>, ApiError> {
         match deadline(&*self.host.clock, self.ms, Box::pin(self.open_legacy())).await {
-            Ok(legacy) => self.legacy = Some(Lock::new(Some(legacy))),
+            Ok(legacy) => self.legacy = Some(Lock::new(Pipe::Free(Box::new(legacy)))),
             Err(e) if e.status == 401 => {
                 return Ok(Arc::new(AuthNeeded::new(
                     self.resource_metadata.into_inner(),
@@ -582,10 +589,11 @@ impl HttpRpc {
     async fn listen(&self) {
         let mut work = std::pin::pin!(self.listen_events());
         poll_fn(|cx| {
+            // Register first: a stop after the check then wakes this task.
+            *self.listen_waker.lock() = Some(cx.waker().clone());
             if self.listen_stopped.load(Ordering::SeqCst) {
                 return Poll::Ready(());
             }
-            *self.listen_waker.lock() = Some(cx.waker().clone());
             work.as_mut().poll(cx).map(|_| ())
         })
         .await;
@@ -694,22 +702,9 @@ impl HttpRpc {
         frame: Value,
         inbox: Option<&input::Inbox>,
     ) -> Result<Value, ApiError> {
-        if let Some(old) = &self.legacy {
-            let legacy = old.lock().take().ok_or_else(|| {
-                fault(
-                    503,
-                    "mcp/unavailable",
-                    "MCP SSE transport is busy or closed",
-                )
-            })?;
-            let _busy = Busy::mark(&self.busy);
-            let mut slot = LegacySlot {
-                slot: old,
-                peer: Some(legacy),
-                restore: false,
-            };
-            // The slot holds the peer that was set just above.
-            let Some(peer) = slot.peer.as_mut() else {
+        if let Some(pipe) = &self.legacy {
+            let mut lease = PipeLease::take(pipe)?;
+            let Some(peer) = lease.peer.as_mut() else {
                 return Err(invalid());
             };
             let response = self
@@ -727,7 +722,7 @@ impl HttpRpc {
             } else {
                 Ok(Value::Null)
             };
-            slot.restore = result.is_ok()
+            lease.is_reusable = result.is_ok()
                 || result
                     .as_ref()
                     .is_err_and(|e| e.envelope()["error"]["rpc_code"].is_number());
@@ -773,16 +768,39 @@ impl HttpRpc {
     }
 }
 
-struct LegacySlot<'a> {
-    slot: &'a Lock<Option<Legacy>>,
-    peer: Option<Legacy>,
-    restore: bool,
+struct PipeLease<'a> {
+    pipe: &'a Lock<Pipe>,
+    peer: Option<Box<Legacy>>,
+    is_reusable: bool,
 }
-impl Drop for LegacySlot<'_> {
-    fn drop(&mut self) {
-        if self.restore {
-            *self.slot.lock() = self.peer.take();
+
+impl<'a> PipeLease<'a> {
+    fn take(pipe: &'a Lock<Pipe>) -> Result<Self, ApiError> {
+        let mut state = pipe.lock();
+        match std::mem::replace(&mut *state, Pipe::Busy) {
+            Pipe::Free(peer) => Ok(Self {
+                pipe,
+                peer: Some(peer),
+                is_reusable: false,
+            }),
+            other => {
+                *state = other;
+                Err(fault(
+                    503,
+                    "mcp/unavailable",
+                    "MCP SSE transport is busy or closed",
+                ))
+            }
         }
+    }
+}
+
+impl Drop for PipeLease<'_> {
+    fn drop(&mut self) {
+        self.pipe.set(match self.peer.take() {
+            Some(peer) if self.is_reusable => Pipe::Free(peer),
+            _ => Pipe::Closed,
+        });
     }
 }
 

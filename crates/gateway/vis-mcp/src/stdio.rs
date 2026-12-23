@@ -7,10 +7,7 @@ use super::{
 use serde_json::Value;
 use std::{
     future::poll_fn,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+    sync::{Arc, atomic::AtomicU64},
     task::{Poll, Waker},
 };
 use vis_codec::lock::Lock;
@@ -89,7 +86,12 @@ impl StdioMcp {
             modern,
             features,
             id: AtomicU64::new(2),
-            slot: Arc::new(Slot::new(wire)),
+            slot: Arc::new(Slot(Lock::new(State {
+                pipe: Pipe::Free(wire),
+                is_calling: false,
+                listener: None,
+                caller: None,
+            }))),
         });
         let connection = if modern {
             let catalog = read_catalog(&*client, &info).await;
@@ -121,39 +123,58 @@ impl Drop for StdioRpc {
     }
 }
 
-struct Slot {
-    wire: Lock<Option<Wire>>,
-    calling: AtomicBool,
-    listening: AtomicBool,
-    closed: AtomicBool,
-    listener: Lock<Option<Waker>>,
-    caller: Lock<Option<Waker>>,
+/// The pipe has one owner at a time: the idle listener or one call.
+struct Slot(Lock<State>);
+
+struct State {
+    pipe: Pipe,
+    /// A call owns the pipe or waits until the listener gives it back.
+    is_calling: bool,
+    listener: Option<Waker>,
+    caller: Option<Waker>,
 }
 
-impl Slot {
-    fn new(wire: Wire) -> Self {
-        Self {
-            wire: Lock::new(Some(wire)),
-            calling: AtomicBool::new(false),
-            listening: AtomicBool::new(false),
-            closed: AtomicBool::new(false),
-            listener: Lock::new(None),
-            caller: Lock::new(None),
+enum Pipe {
+    Free(Wire),
+    Taken,
+    Closed,
+}
+
+impl State {
+    fn is_closed(&self) -> bool {
+        matches!(self.pipe, Pipe::Closed)
+    }
+
+    fn take(&mut self) -> Option<Wire> {
+        match std::mem::replace(&mut self.pipe, Pipe::Taken) {
+            Pipe::Free(wire) => Some(wire),
+            other => {
+                self.pipe = other;
+                None
+            }
         }
     }
 
-    fn close(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.wire.lock().take();
-        wake(&self.listener);
-        wake(&self.caller);
+    /// Give the pipe back, or `None` to close it. A closed pipe stays closed.
+    /// Drop the returned values after the lock is open: a wire can stop a process.
+    #[must_use]
+    fn give(&mut self, wire: Option<Wire>) -> (Pipe, Option<Wire>) {
+        if self.is_closed() {
+            return (Pipe::Closed, wire);
+        }
+        let next = wire.map_or(Pipe::Closed, Pipe::Free);
+        (std::mem::replace(&mut self.pipe, next), None)
     }
 }
 
-fn wake(waker: &Lock<Option<Waker>>) {
-    let waker = waker.lock().take();
-    if let Some(waker) = waker {
-        waker.wake();
+impl Slot {
+    fn close(&self) {
+        let mut state = self.0.lock();
+        let old = state.give(None);
+        let wakers = [state.listener.take(), state.caller.take()];
+        drop(state);
+        drop(old);
+        wakers.into_iter().flatten().for_each(Waker::wake);
     }
 }
 
@@ -161,16 +182,16 @@ fn wake(waker: &Lock<Option<Waker>>) {
 // before it writes, so that the idle reader cannot take its reply.
 async fn listen(slot: Arc<Slot>, clock: Arc<dyn Clock>, timeout: u64) {
     while let Some(mut wire) = poll_fn(|cx| {
-        if slot.closed.load(Ordering::SeqCst) {
+        let mut state = slot.0.lock();
+        if state.is_closed() {
             return Poll::Ready(None);
         }
-        if !slot.calling.load(Ordering::SeqCst)
-            && let Some(wire) = slot.wire.lock().take()
+        if !state.is_calling
+            && let Some(wire) = state.take()
         {
-            slot.listening.store(true, Ordering::SeqCst);
             return Poll::Ready(Some(wire));
         }
-        *slot.listener.lock() = Some(cx.waker().clone());
+        state.listener = Some(cx.waker().clone());
         Poll::Pending
     })
     .await
@@ -178,15 +199,17 @@ async fn listen(slot: Arc<Slot>, clock: Arc<dyn Clock>, timeout: u64) {
         let frame = {
             let mut input = std::pin::pin!(wire.frame());
             poll_fn(|cx| {
-                if slot.calling.load(Ordering::SeqCst) || slot.closed.load(Ordering::SeqCst) {
+                let mut state = slot.0.lock();
+                if state.is_calling || state.is_closed() {
                     return Poll::Ready(None);
                 }
-                *slot.listener.lock() = Some(cx.waker().clone());
+                state.listener = Some(cx.waker().clone());
+                drop(state);
                 input.as_mut().poll(cx).map(Some)
             })
             .await
         };
-        let ok = match frame {
+        let is_ok = match frame {
             Some(Ok(frame)) => match unsolicited(&frame, &wire.features) {
                 Some(reply) => deadline(&*clock, timeout, Box::pin(wire.write(&reply)))
                     .await
@@ -196,13 +219,17 @@ async fn listen(slot: Arc<Slot>, clock: Arc<dyn Clock>, timeout: u64) {
             Some(Err(_)) => false,
             None => true,
         };
-        slot.listening.store(false, Ordering::SeqCst);
-        if ok && !slot.closed.load(Ordering::SeqCst) {
-            *slot.wire.lock() = Some(wire);
-            wake(&slot.caller);
+        if is_ok {
+            let mut state = slot.0.lock();
+            let old = state.give(Some(wire));
+            let caller = state.caller.take();
+            drop(state);
+            drop(old);
+            if let Some(caller) = caller {
+                caller.wake();
+            }
         } else {
             slot.close();
-            break;
         }
     }
 }
@@ -356,7 +383,7 @@ impl Rpc for StdioRpc {
         &self.features
     }
     fn is_closed(&self) -> bool {
-        self.slot.closed.load(Ordering::SeqCst)
+        self.slot.0.lock().is_closed()
     }
     fn close(&self) -> ApiFuture<'_, ()> {
         Box::pin(async move {
@@ -403,30 +430,37 @@ impl StdioRpc {
                     "MCP stdio transport is busy or closed",
                 )
             };
-            if self.slot.calling.load(Ordering::SeqCst) || self.slot.closed.load(Ordering::SeqCst) {
-                return Err(unavailable());
-            }
+            let listener = {
+                let mut state = self.slot.0.lock();
+                if state.is_calling || state.is_closed() {
+                    return Err(unavailable());
+                }
+                state.is_calling = true;
+                state.listener.take()
+            };
             let mut lease = Lease {
                 rpc: self,
                 wire: None,
                 reusable: true,
             };
-            self.slot.calling.store(true, Ordering::SeqCst);
-            wake(&self.slot.listener);
+            if let Some(listener) = listener {
+                listener.wake();
+            }
             let result = deadline(
                 &*self.clock,
                 self.timeout,
                 Box::pin(async {
                     lease.wire = Some(
                         poll_fn(|cx| {
-                            if self.slot.closed.load(Ordering::SeqCst) {
+                            let mut state = self.slot.0.lock();
+                            if state.is_closed() {
                                 return Poll::Ready(Err(unavailable()));
                             }
-                            if self.slot.listening.load(Ordering::SeqCst) {
-                                *self.slot.caller.lock() = Some(cx.waker().clone());
-                                return Poll::Pending;
+                            if let Some(wire) = state.take() {
+                                return Poll::Ready(Ok(wire));
                             }
-                            Poll::Ready(self.slot.wire.lock().take().ok_or_else(unavailable))
+                            state.caller = Some(cx.waker().clone());
+                            Poll::Pending
                         })
                         .await?,
                     );
@@ -460,16 +494,19 @@ struct Lease<'a> {
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        let slot = &self.rpc.slot;
-        slot.calling.store(false, Ordering::SeqCst);
-        slot.caller.lock().take();
-        if !self.reusable {
-            slot.close();
-        } else if !slot.closed.load(Ordering::SeqCst)
-            && let Some(wire) = self.wire.take()
-        {
-            *slot.wire.lock() = Some(wire);
+        let mut state = self.rpc.slot.0.lock();
+        state.is_calling = false;
+        state.caller = None;
+        // Without a wire the listener still has it and gives it back itself.
+        let old = self
+            .wire
+            .take()
+            .map(|wire| state.give(self.reusable.then_some(wire)));
+        let listener = state.listener.take();
+        drop(state);
+        drop(old);
+        if let Some(listener) = listener {
+            listener.wake();
         }
-        wake(&slot.listener);
     }
 }
