@@ -435,6 +435,18 @@ pub(super) fn exercise(
             }
             let mut first = None;
             for index in 0..2 {
+                // Alice opens her Personal session, then resumes it after using the linked project.
+                personal::show_history(
+                    post.recv_timeout(WAIT).unwrap(),
+                    Client {
+                        authority: browser.operator.authority(),
+                        credential: &alice,
+                        target: owner.target,
+                        parties: &owner.parties(&browser.gateway),
+                    },
+                    &owner.policy(),
+                    &tickets[64 + index],
+                );
                 let alternate = unlinked.clone();
                 let reply_key = tickets[34 + index].clone();
                 let clock = clock.clone();

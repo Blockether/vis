@@ -123,7 +123,9 @@ it('shows who invited this session and waits for both consent and a read request
 });
 
 function typeQuestion(value: string) {
-  fireEvent.change(screen.getByRole('textbox', { name: 'Message to agent' }), { target: { value } });
+  const editor = screen.getByRole('textbox', { name: 'Message to agent' });
+  editor.textContent = value;
+  fireEvent.input(editor);
 }
 
 async function reopen() {
@@ -156,14 +158,14 @@ it('keeps independent drafts and replies only for the same delivery and eligible
   await reopen();
   await screen.findByText('Resume Second session');
   click('Resume First session');
-  expect(screen.getByDisplayValue('First draft')).toBeTruthy();
+  expect(screen.getByText('First draft')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /^Remove .*\.txt$/ }));
   click('Attach to First session');
-  expect(screen.queryByDisplayValue('First draft')).toBeNull();
+  expect(screen.queryByText('First draft')).toBeNull();
   typeQuestion('Replacement');
   click('Back to attachment');
   click('Resume Second session');
-  expect(screen.getByDisplayValue('Second draft')).toBeTruthy();
+  expect(screen.getByText('Second draft')).toBeTruthy();
   expect(access.ask).not.toHaveBeenCalled();
   click('Send to agent');
   await screen.findByText('Answer');
@@ -199,7 +201,7 @@ it('drops pending submissions and late answers when reopening from the session l
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   await act(async () => resolve('Late answer'));
   click('Attach to Second session');
-  expect(screen.queryByDisplayValue('Submitted')).toBeNull();
+  expect(screen.queryByText('Submitted')).toBeNull();
   expect(screen.queryByText('Late answer')).toBeNull();
   expect(ask).toHaveBeenCalledTimes(1);
 });
@@ -218,7 +220,7 @@ it('forgets drafts after a denied read', async () => {
   await reopen();
   await screen.findByText('Attach to Second session');
   click('Attach to Second session');
-  expect(screen.queryByDisplayValue('Private draft')).toBeNull();
+  expect(screen.queryByText('Private draft')).toBeNull();
 });
 
 it('links both sessions but sends only to the explicitly chosen destination', async () => {
@@ -247,7 +249,7 @@ it('links both sessions but sends only to the explicitly chosen destination', as
   typeQuestion('Second draft');
   fireEvent.click(screen.getByRole('button', { name: /^Remove .*\.txt$/ }));
   click('Attach to First session');
-  expect(screen.queryByDisplayValue('Second draft')).toBeNull();
+  expect(screen.queryByText('Second draft')).toBeNull();
   expect(access.ask).not.toHaveBeenCalled();
   typeQuestion('For the first session');
   click('Send to agent');
@@ -283,9 +285,9 @@ it('discards local drafts on attachment removal and login changes without infere
   typeQuestion('Private draft');
   fireEvent.click(screen.getByRole('button', { name: /^Remove .*\.txt$/ }));
   expect(screen.queryByRole('textbox')).toBeNull();
-  expect(screen.queryByText('Send to agent')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Send to agent' })).toBeNull();
   click('Attach to Second session');
-  expect(screen.queryByDisplayValue('Private draft')).toBeNull();
+  expect(screen.queryByText('Private draft')).toBeNull();
   typeQuestion('New draft');
   view.rerender(<CouncilAttachments access={{ ...login(), ask }} />);
   expect(screen.queryByRole('textbox')).toBeNull();
@@ -544,7 +546,7 @@ it('keeps unchanged drafts, checks note eligibility and forgets detached drafts 
   await screen.findByText('Resume Second session');
   expect(screen.queryByText('Attach to First session')).toBeNull();
   click('Resume Second session');
-  expect(screen.getByDisplayValue('Kept')).toBeTruthy();
+  expect(screen.getByText('Kept')).toBeTruthy();
   click('Back to sessions');
   access.manage.mockResolvedValueOnce({ ticket: 'drop', sessions: invitation.sessions, linked: ['first', 'second'] });
   await manage();
@@ -736,7 +738,7 @@ it('checks only the open attachment on demand and keeps the private draft separa
   expect(screen.getByText('0 model calls')).toBeVisible();
   click('Activity');
   expect(screen.queryByText('42 activations')).toBeNull();
-  expect(screen.getByDisplayValue('Private draft')).toBeVisible();
+  expect(screen.getByText('Private draft')).toBeVisible();
   expect(access.ask).not.toHaveBeenCalled();
 });
 
@@ -836,4 +838,40 @@ it('does not claim that a failed revoke succeeded or keep the stale action', asy
   expect(screen.queryByText('Access revoked')).toBeNull();
   expect(screen.queryByText('Check result')).toBeNull();
   expect(check.run).not.toHaveBeenCalled();
+});
+
+it('opens the chosen private transcript alongside the protected composer only after selection', async () => {
+  const history = vi.fn(async () => ({ title: 'Second session', messages: [
+    { turn_id: 'turn1', question: 'Private question', answer: 'Earlier answer' },
+  ] }));
+  const access = { ...login(), history, ask: vi.fn(async () => 'New answer') };
+  render(<CouncilAttachments access={access} />);
+  await join();
+  click('Open shared attachment');
+  await screen.findByText('Attach to Second session');
+  expect(history).not.toHaveBeenCalled();
+  expect(screen.getByRole('list', { name: 'Your linked sessions' })).toBeVisible();
+  click('Attach to Second session');
+  const pane = await screen.findByRole('region', { name: 'Second session' });
+  expect(await within(pane).findByText('Earlier answer')).toBeVisible();
+  expect(history).toHaveBeenCalledExactlyOnceWith('second');
+  expect(within(pane).getByRole('textbox')).toHaveAttribute('contenteditable');
+  typeQuestion('Check now');
+  expect(access.ask).not.toHaveBeenCalled();
+  click('Send to agent');
+  const answer = await within(pane).findByText('New answer');
+  expect(answer.closest('[data-turn-id]')).toHaveTextContent('Check now');
+  click('Back to attachment');
+  expect(screen.queryByText('Private question')).toBeNull();
+});
+
+it('does not present a composer when the selected private session has disappeared', async () => {
+  const access = { ...login(), history: async () => { throw new Error('private'); }, ask: vi.fn() };
+  render(<CouncilAttachments access={access} />);
+  await join();
+  click('Open shared attachment');
+  fireEvent.click(await screen.findByText('Attach to Second session'));
+  await screen.findByText('Session unavailable');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(access.ask).not.toHaveBeenCalled();
 });

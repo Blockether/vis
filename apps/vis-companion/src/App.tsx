@@ -206,12 +206,30 @@ function SessionPane({ className, isHeld, isBackground = false, children }: Sess
   );
 }
 
+const IdentityWorkspace = splitScreen(
+  async () => (await import('./components/PersonalWorkspace')).PersonalWorkspace,
+  <Splash />,
+).Screen;
+
 interface AppProps {
+  identity?: ComponentProps<typeof IdentityWorkspace> | null;
   onInvite?: import('./components/Machines').ReviewInvitation;
   launch?: WebLaunch | null;
 }
 
-export function App({ launch = null, onInvite }: AppProps = {}) {
+export function App(props: AppProps = {}) {
+  // A lost login must not mount the paired fleet. Changing the source requires a new root.
+  const [privateLogin] = useState(() => Object.hasOwn(props, 'identity'));
+  if (privateLogin || Object.hasOwn(props, 'identity')) {
+    if (!privateLogin || !props.identity) return <output>Session unavailable</output>;
+    return <div className="h-full overflow-y-auto overscroll-contain bg-ink px-(--layout-gutter) py-(--layout-md) text-white">
+      <IdentityWorkspace {...props.identity} />
+    </div>;
+  }
+  return <PairedApp launch={props.launch} onInvite={props.onInvite} />;
+}
+
+function PairedApp({ launch = null, onInvite }: AppProps) {
   // Warm the split screens once the shell is up — off the critical path, so the
   // launch frame stays the list and the first tap still opens instantly.
   useEffect(() => {

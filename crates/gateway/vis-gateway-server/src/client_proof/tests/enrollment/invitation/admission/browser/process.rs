@@ -518,9 +518,9 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let tickets:Vec<_>=(0..67).map(|_|transport::ticket()).collect();
+        let tickets:Vec<_>=(0..69).map(|_|transport::ticket()).collect();
         // Probe Personal after saving and Analytics after discovery.
-        let order = [0..3, 65..66, 3..5, 58..62, 5..6, 62..65, 6..9, 53..58, 50..53, 9..39, 66..67, 39..50]
+        let order = [0..3, 65..66, 3..5, 58..62, 5..6, 62..65, 6..9, 53..58, 50..53, 9..37, 67..68, 37..38, 68..69, 38..39, 66..67, 39..50]
             .into_iter().flatten().map(|i| tickets[i].clone()).collect();
         let host=format!("127.0.0.1:{port}");
         let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),order);

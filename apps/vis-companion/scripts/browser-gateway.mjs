@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright';
 import { build } from 'vite';
+import tailwindcss from '@tailwindcss/vite';
 import { companionBuildInfo } from './build-info.ts';
 import { decode } from './decode-invitation.mjs';
 
@@ -19,8 +20,9 @@ const wasm = readFileSync(new URL('../../../target/wasm32-unknown-unknown/releas
 const decoder = readFileSync(new URL('../node_modules/jsqr/dist/jsQR.js', import.meta.url), 'utf8');
 const privateLabel = 'local-only-machine-label';
 const entry = `
+import './src/index.css';
 import { personalWorkspace } from './src/lib/personal-workspace';
-import { PersonalWorkspace } from './src/components/PersonalWorkspace';
+import { App } from './src/App';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { InvitePerson } from './src/components/InvitePerson';
@@ -170,7 +172,7 @@ window.login = async function({ id, epoch, doc, key, owner, guest }) {
   const workspace = access(project);
   const onChange = page => { window.sessionIds = page?.sessions.map(session => session.id) ?? []; };
   onChange(workspace);
-  root.render(createElement(PersonalWorkspace, { workspace, onChange }));
+  root.render(createElement(App, { identity: { workspace, onChange } }));
   return workspace.id;
 };
 window.people = function(ticket) {
@@ -259,11 +261,15 @@ const bundle = await build({
   },
   root, configFile: false, logLevel: 'silent', publicDir: false, envFile: false,
   resolve: { alias: { '@': root + 'src' } },
-  plugins: [{ name: 'private-test', resolveId: id => id === input ? id : null, load: id => id === input ? entry : null }],
+  plugins: [tailwindcss(), { name: 'private-test', resolveId: id => id === input ? id : null, load: id => id === input ? entry : null }],
   build: { write: false, rolldownOptions: { input, output: { codeSplitting: false } } },
 });
 const script = bundle.output.find(item => item.isEntry)?.code;
 assert.ok(script);
+const styles = bundle.output.find(item => item.fileName.endsWith('.css'))?.source;
+assert.ok(styles);
+const fonts = new Map(bundle.output.filter(item => item.type === 'asset' && item.fileName.endsWith('.woff2'))
+  .map(item => [new URL(item.fileName, origin).href, item.source]));
 
 // Feed the other phone's rendered QR pixels through the web camera path.
 async function pointAt(target, image) {
@@ -313,7 +319,8 @@ async function run(engine) {
       assert.deepEqual(await page.evaluate(() => window.saved()), saved);
       assert.deepEqual(await page.evaluate(() => window.selection()), saved.length ? saved.map(c => c.url) : [null, null]);
     };
-    const load = async (target = page) => {
+    const load = async (target = page, identity = false) => {
+      if (identity) await target.addStyleTag({ content: styles });
       await target.addScriptTag({ content: script, type: 'module' });
       await target.waitForFunction(() => typeof window.saved === 'function');
     };
@@ -326,7 +333,10 @@ async function run(engine) {
     let ownerCalls = 0;
     for (const target of [page, alice]) await target.route('**/*', route => {
       const url = route.request().url();
-      if (url === origin) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width"><main></main>' });
+      if (url === origin) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width"><main id="root"></main>' });
+      if (route.request().resourceType() === 'font' && fonts.has(url)) {
+        return route.fulfill({ contentType: 'font/woff2', body: Buffer.from(fonts.get(url)) });
+      }
       if (url === origin + 'join.wasm') return route.fulfill({ contentType: 'application/wasm', body: wasm });
       if (url === origin + 'exchange' && route.request().method() === 'POST') {
         const request = route.request();
@@ -338,6 +348,7 @@ async function run(engine) {
         else calls++;
         return route.continue();
       }
+      console.error('Unexpected browser resource', route.request().resourceType());
       unexpected = true;
       return route.abort();
     });
@@ -442,7 +453,7 @@ async function run(engine) {
       if (name === 'guest') {
         const [doc, key] = await receive();
         await page.goto(origin);
-        await load();
+        await load(page, true);
         assert.equal(await page.evaluate(data => window.login(data), { id, epoch, doc, key, guest: true }), null);
         const area = page.getByRole('region', { name: 'Shared attachments' });
         const discover = area.getByRole('button', { name: 'Check shared projects' });
@@ -494,7 +505,7 @@ async function run(engine) {
           const [doc, key, owner] = await receive();
           assert.equal(owner, true);
           await alice.goto(origin);
-          await load(alice);
+          await load(alice, true);
           const project = await alice.evaluate(data => window.login(data), { id, epoch, doc, key, owner });
           await alice.getByText(/^3 sessions$/i).waitFor();
           assert.deepEqual(await alice.evaluate(() => window.saved()), []);
@@ -552,7 +563,7 @@ async function run(engine) {
           if (i === 2) await loginOwner();
           const [doc, key] = await receive();
           await page.goto(origin);
-          await load();
+          await load(page, true);
           const project = await page.evaluate(data => window.login(data), { id, epoch, doc, key });
           await checkSaved();
           if (i < 2) {
@@ -722,14 +733,22 @@ async function run(engine) {
               const attach = council.getByRole('button', { name: 'Attach to Report review', exact: true });
               const ask = council.getByRole('button', { name: 'Send to agent', exact: true });
               await attach.click();
+              assert.equal(await alice.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+              const selected = council.getByRole('region', { name: 'Report review' });
+              await selected.getByText('Previous week: 35 activations.', { exact: true }).waitFor();
               assert.equal(await ask.isEnabled(), false);
               const editor = council.getByRole('textbox', { name: 'Message to agent' });
               await editor.fill('Summarize the activation count.');
+              assert.equal(await editor.getAttribute('contenteditable'), 'true');
+              await selected.getByRole('button', { name: 'Preview ' + renewed }).click();
+              await alice.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
+              await alice.getByRole('button', { name: /^Close result-.*\.md$/ }).click();
               const back = council.getByRole('button', { name: 'Back to attachment' });
               await back.click();
               assert.equal(await council.getByRole('button',{ name: 'Attach to Private plans' }).count(),0);
               await council.getByRole('button',{ name: 'Attach to User activation analysis' }).click();
-              assert.equal(await editor.inputValue(), '');
+              assert.equal(await editor.evaluate(node => node.value), '');
+              assert.equal(await council.getByText('Previous week: 35 activations.', { exact: true }).count(), 0);
               await editor.fill('How many accounts were activated?');
               assert.equal(await council.getByLabel('Agent reply').count(), 0);
               await ask.click();
@@ -737,7 +756,8 @@ async function run(engine) {
               assert.equal(await ask.count(), 0);
               await back.click();
               await council.getByRole('button', { name: 'Resume Report review' }).click();
-              assert.equal(await editor.inputValue(), 'Summarize the activation count.');
+              await selected.getByText('Compare weekly activations', { exact: true }).waitFor();
+              assert.equal(await editor.evaluate(node => node.value), 'Summarize the activation count.');
               assert.equal(await council.getByLabel('Agent reply').count(), 0);
               await ask.click();
               await council.getByText('The report shows 42 activations.', { exact: true }).waitFor();
@@ -801,7 +821,8 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
-        assert.equal(ownerCalls, 43);
+        // Two additional reads open and resume the selected Personal transcript.
+        assert.equal(ownerCalls, 45);
         assert.equal(calls, 47);
       }
       await checkSaved();

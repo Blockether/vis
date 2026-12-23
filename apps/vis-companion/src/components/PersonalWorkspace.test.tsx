@@ -19,7 +19,8 @@ function login(data: unknown, owner = false, exchange = vi.fn(), signal = new Ab
 
 it('lists only the current private session titles in gateway order without exposing IDs', () => {
   const view = render(<PersonalWorkspace workspace={login(base, true)} />);
-  const list = () => screen.getByRole('list', { name: 'Personal sessions' });
+  const rail = () => screen.getByRole('navigation', { name: 'Sessions' });
+  const list = () => within(rail()).getByRole('list', { name: 'Personal sessions' });
   const titles = () => within(list()).getAllByRole('listitem').map(row => row.textContent);
   expect(titles()).toEqual(['Private plans', 'Untitled session']);
   for (const { id } of base.sessions) expect(list().outerHTML).not.toContain(id);

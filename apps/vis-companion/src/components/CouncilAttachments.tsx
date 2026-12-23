@@ -3,11 +3,12 @@ import type { PendingAttachment } from '../lib/attachments';
 import { isTextAttachment, sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
 import { CheckResult, type ResultGrant } from './CheckResult';
 import { ConversationAttachment } from './ChatContent';
-import { ComposerPayloadShelf } from './ComposerPayloadShelf';
+import { LinkedSessionComposer } from '../screens/session/LinkedSessionComposer';
+import { PrivateTranscript, type History } from './PrivateTranscript';
 import { RecentSpaces, SpaceShortcut, type SpaceEntry } from './RecentSpaces';
+import { MessageIcon } from './icons';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
-import { Textarea } from './ui/textarea';
 
 type Options = { ticket: string; sessions: { id: string; name: string }[] };
 type Invitation = Options & { space: string; from: string };
@@ -19,6 +20,7 @@ type Access = {
   replace?: (ticket: string, sessions: string[]) => Promise<boolean>;
   visit: (space: string, session: string) => Promise<boolean>;
   open: () => Promise<{ attachment: SharedAttachment; sessions: string[]; delivery: string; openId: string; check?: ResultGrant }>;
+  history?: (session: string) => Promise<History> | undefined;
   ask?: (session: string, question: string, delivery: string, openId: string) => Promise<string>;
 };
 
@@ -248,7 +250,7 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
   </>;
 }
 
-type Entry = { draft: string } | { reply: string };
+type Entry = { draft: string } | { question: string; reply: string };
 type Saved = { delivery: string; version: number; entries: Map<string, Entry> };
 type OpenedAttachment = { attachment: PendingAttachment; version: number; targets: Session[]; delivery: string; openId: string; check?: ResultGrant };
 
@@ -267,7 +269,8 @@ function SharedFile({ sessions, space, access, saved, clear, back }: {
   sessions: Session[]; space: SpaceEntry; access: Access; saved?: Saved; clear: () => void; back: (saved?: Saved) => void;
 }) {
   const [opened, setOpened] = useState<OpenedAttachment | null>();
-  const [destination, select] = useState<Session>();
+  const [destination, select] = useState<{ session: Session; history?: History }>();
+  const [unavailable, setUnavailable] = useState(false);
   const [entries, setEntries] = useState(new Map<string, Entry>());
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
@@ -300,6 +303,24 @@ function SharedFile({ sessions, space, access, saved, clear, back }: {
     });
   }
 
+  function choose(session: Session) {
+    if (busy) return;
+    setUnavailable(false);
+    const enter = (history?: History) => {
+      if (!entries.has(session.value)) update(session.value, { draft: '' });
+      select({ session, history });
+      setBusy(false);
+    };
+    const pending = access.history?.(session.value);
+    if (!pending) return enter();
+    setBusy(true);
+    void pending.then(enter, () => {
+      update(session.value);
+      setUnavailable(true);
+      setBusy(false);
+    });
+  }
+
   function leave() {
     if (opened) back({ delivery: opened.delivery, version: opened.version, entries });
     else back(opened === undefined && !busy ? saved : undefined);
@@ -310,25 +331,17 @@ function SharedFile({ sessions, space, access, saved, clear, back }: {
     <bdi>{space.name}</bdi>
     {opened === null && <output>Attachment unavailable</output>}
     {opened === undefined && <Button disabled={busy} onClick={() => void open()}>Open shared attachment</Button>}
-    {opened && <>
-      <span>Version {opened.version}</span>
-      <ConversationAttachment attachment={opened.attachment} />
-      {access.ask && !isTextAttachment(opened.attachment) && (
-        <p>Preview only. This format cannot be sent to the agent.</p>
-      )}
-      {opened.check && <CheckResult grant={opened.check} filename={opened.attachment.filename} />}
-    </>}
-    {opened && access.ask && !destination && opened.targets.map(session => {
-      const entry = entries.get(session.value);
-      const action = !entry ? 'Attach to' : 'reply' in entry ? 'View reply in' : 'Resume';
-      return <Button key={session.value} onClick={() => {
-        if (!entry) update(session.value, { draft: '' });
-        select(session);
-      }}>{action} {session.label}</Button>;
-    })}
+    {opened && <SharedPreview opened={opened} canAsk={!!access.ask} />}
+    {opened && access.ask && !destination && isTextAttachment(opened.attachment) &&
+      <Destinations sessions={opened.targets} entries={entries} busy={busy} choose={choose} />}
+    {unavailable && <output>Session unavailable</output>}
     {opened && access.ask && destination && (
-      <Attachment session={destination} opened={opened} ask={access.ask} entry={entries.get(destination.value)}
-        update={entry => update(destination.value, entry)} back={() => select(undefined)} />
+      <section aria-label={destination.session.label} className="flex min-w-0 flex-col gap-(--layout-gap)">
+        <h2 className="type-navigation-title wrap-anywhere"><bdi>{destination.session.label}</bdi></h2>
+        {destination.history && <PrivateTranscript messages={destination.history.messages} />}
+        <Attachment session={destination.session} opened={opened} ask={access.ask} entry={entries.get(destination.session.value)}
+          update={entry => update(destination.session.value, entry)} back={() => select(undefined)} />
+      </section>
     )}
   </>;
 }
@@ -353,22 +366,56 @@ function Attachment({ session, opened, ask, entry, update, back }: {
     } catch {
       answer = '';
     }
-    if (answer.trim()) update({ reply: answer });
+    if (answer.trim()) update({ question: draft, reply: answer });
     setBusy(false);
   }
 
   return <>
     <Button variant="link" disabled={busy} onClick={back}>Back to attachment</Button>
     {!entry && !busy && <output>Agent unavailable</output>}
-    {entry && 'reply' in entry && <output aria-label="Agent reply" className="whitespace-pre-wrap break-all">{entry.reply}</output>}
+    {entry && 'reply' in entry && <div aria-label="Agent reply">
+      <PrivateTranscript messages={[{ turn_id: 'current', question: entry.question, answer: entry.reply }]} />
+    </div>}
     {(busy || (entry && 'draft' in entry)) && <>
       <p>Sending shares this attachment and your message with the model in <bdi>{session.label}</bdi>.</p>
-      <div inert={busy}>
-        <ComposerPayloadShelf attachments={[opened.attachment]} commands={{ removeAttachment: () => { update(); back(); } }} />
-      </div>
-      <Textarea aria-label="Message to agent" disabled={busy} maxLength={maxQuestion}
-        value={draft} onChange={event => update({ draft: event.target.value })} />
-      <Button disabled={busy || !canSend} onClick={() => void send()}>Send to agent</Button>
+      <LinkedSessionComposer attachment={opened.attachment} draft={draft} busy={busy}
+        remove={() => { update(); back(); }} update={text => update({ draft: text })} send={() => void send()} />
     </>}
   </>;
+}
+
+function SharedPreview({ opened, canAsk }: { opened: OpenedAttachment; canAsk: boolean }) {
+  return <>
+    <span>Version {opened.version}</span>
+    <ConversationAttachment attachment={opened.attachment} />
+    {canAsk && !isTextAttachment(opened.attachment) && (
+      <p>Preview only. This format cannot be sent to the agent.</p>
+    )}
+    {opened.check && <CheckResult grant={opened.check} filename={opened.attachment.filename} />}
+  </>;
+}
+
+function Destinations({ sessions, entries, busy, choose }: {
+  sessions: Session[];
+  entries: Map<string, Entry>;
+  busy: boolean;
+  choose: (session: Session) => void;
+}) {
+  if (!sessions.length) return <p>No eligible sessions available.</p>;
+  return <div className="border-t border-edge pt-(--layout-md)">
+    <h3 className="type-navigation-title">Your linked sessions</h3>
+    <ul aria-label="Your linked sessions" aria-busy={busy}>
+      {sessions.map(session => {
+        const entry = entries.get(session.value);
+        const action = !entry ? 'Attach to' : 'reply' in entry ? 'View reply in' : 'Resume';
+        return <li key={session.value}>
+          <Button variant="plain" className="flex min-h-11 w-full items-center gap-(--layout-gap) text-left mouse:min-h-8 mouse:hover:bg-hover"
+            disabled={busy} onClick={() => choose(session)}>
+            <MessageIcon className="size-4 shrink-0" />
+            <bdi className="truncate">{action} {session.label}</bdi>
+          </Button>
+        </li>;
+      })}
+    </ul>
+  </div>;
 }

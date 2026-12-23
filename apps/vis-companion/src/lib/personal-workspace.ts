@@ -102,7 +102,10 @@ export function personalWorkspace(input: unknown, login: Login): Workspace {
   }
   if (extra.length === 1) {
     if (owner && extra[0] === 'management') {
-      return { ...page, management: ownerProjects(data.management, exchange, signal) };
+      const management = ownerProjects(data.management, exchange, signal);
+      // A linked project session can accept an attachment without granting Personal history.
+      management.council.history = session => seen.has(session) ? page.open!(session) : undefined;
+      return { ...page, management };
     }
     if (!owner && extra[0] === 'recipient' && typeof data.recipient === 'string') {
       return { ...page, personal: personalProjects({ id, recipient: data.recipient }, exchange, signal) };
