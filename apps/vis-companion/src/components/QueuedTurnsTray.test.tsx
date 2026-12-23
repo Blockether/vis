@@ -158,7 +158,7 @@ describe('queued turns tray', () => {
       />,
     );
 
-    for (const name of ['Remove queued message 1', 'Edit queued message 1', 'Send queued message 1 now']) {
+    for (const name of ['Remove queued message 1', 'Edit queued message 1']) {
       const action = screen.getByRole('button', { name });
       expect(action).toHaveClass('text-white');
       expect(action).not.toHaveClass('text-dialog-hint');
@@ -203,7 +203,7 @@ describe('queued turns tray', () => {
   });
 });
 
-describe('send now', () => {
+describe('steer now', () => {
   it('marks one row through the gateway and keeps the row until the mirror arrives', async () => {
     const client = gateway();
     render(
@@ -219,19 +219,24 @@ describe('send now', () => {
       />,
     );
 
-    const send = screen.getByRole('button', { name: 'Send queued message 2 now' });
+    const send = screen.getByRole('button', { name: 'Steer now, queued message 2' });
     // The label names the press, so the button is no aria-pressed toggle.
     expect(send).not.toHaveAttribute('aria-pressed');
-    expect(send).toHaveTextContent('Send now');
+    expect(send).toHaveTextContent('Steer now');
+    expect(send).toHaveClass('bg-accent', 'type-control-caption');
+    for (const direction of ['up', 'down']) {
+      const move = screen.getByRole('button', { name: `Move ${direction} queued message 2` });
+      expect(move.querySelector('svg')).toHaveClass('lucide-chevron-right');
+    }
     fireEvent.click(send);
     expect(client.markQueuedTurn).toHaveBeenCalledTimes(1);
     expect(client.markQueuedTurn).toHaveBeenCalledWith('session-1', 'turn-3', 'next_iteration');
     // Busy, not rewritten: the gateway's `turn.queued.updated` paints the mark.
     expect(screen.getByText('Summarize the failed checks')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Send queued message 1 now' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Steer now, queued message 1' })).toBeEnabled();
     expect(screen.queryByText('next iter')).not.toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Send queued message 2 now' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Steer now, queued message 2' })).toBeEnabled(),
     );
   });
 
@@ -253,7 +258,7 @@ describe('send now', () => {
     expect(screen.getByText('next iter')).toBeVisible();
     // The number takes the message's size and line height, so both share one baseline.
     // User report: a marked row still said Send it now. Its button now names the undo.
-    const unsend = screen.getByRole('button', { name: 'Unsend queued message 2' });
+    const unsend = screen.getByRole('button', { name: 'Undo steering, queued message 2' });
     fireEvent.click(unsend);
     expect(client.markQueuedTurn).toHaveBeenCalledWith('session-1', 'turn-3', 'turn_end');
   });
@@ -346,9 +351,9 @@ describe('send now', () => {
       />,
     );
     expect(
-      screen.queryByRole('button', { name: 'Send queued message 1 now' }),
+      screen.queryByRole('button', { name: 'Steer now, queued message 1' }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send queued message 2 now' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Steer now, queued message 2' })).toBeEnabled();
     // One markable row: its own button is enough, the header offers no Send all.
     expect(
       screen.queryByRole('button', { name: 'Steer all now' }),
@@ -371,7 +376,7 @@ describe('send now', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: 'Send queued message 1 now' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Steer now, queued message 1' })).toBeEnabled();
     expect(
       screen.queryByRole('button', { name: 'Steer all now' }),
     ).not.toBeInTheDocument();

@@ -7,7 +7,7 @@ import { useCommands } from '../lib/command-registry';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
 import { CollapsibleTrigger } from './ui/collapsible';
-import { ArrowDownIcon, CircleDashedIcon, ChevronIcon, CloseIcon } from './icons';
+import { CircleDashedIcon, ChevronIcon, CloseIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -19,7 +19,7 @@ type QueuedTurnsTrayProps = {
   paused: QueuePausedInfo | null;
   /**
    * A turn is running, so a queued message has a next step to go into. Without one
-   * the Send now buttons stay hidden: an unmarked row waits for the turn end as before.
+   * the Steer now buttons stay hidden: an unmarked row waits for the turn end as before.
    */
   running: boolean;
   moving?: boolean;
@@ -29,13 +29,13 @@ type QueuedTurnsTrayProps = {
   onError: (message: string) => void;
 };
 
-/** Send now applies to plain messages only; a slash or bang command runs as its own turn. */
+/** Steer now applies to plain messages only; a slash or bang command runs as its own turn. */
 function canSendNow(item: QueuedTurn): boolean {
   return !isCommandRequest(item.request);
 }
 
 /**
- * Gateway-owned queued turns, including in-place edit, remove, Send now (send into
+ * Gateway-owned queued turns, including in-place edit, remove, Steer now (send into
  * the running turn at its next step) and paused-queue recovery.
  */
 export function QueuedTurnsTray({
@@ -166,7 +166,7 @@ export function QueuedTurnsTray({
                           disabled={moving || busyIds.size > 0 || !!item.sending || index === 0}
                           onClick={() => onMove(item, index)}
                         >
-                          <ArrowDownIcon className="size-3.5 rotate-180" />
+                          <ChevronIcon className="size-3.5 -rotate-90" />
                         </Button>
                         <Button
                           size="icon"
@@ -177,7 +177,7 @@ export function QueuedTurnsTray({
                           disabled={moving || busyIds.size > 0 || !!item.sending || index === queued.length - 1}
                           onClick={() => onMove(item, index + 2)}
                         >
-                          <ArrowDownIcon className="size-3.5" />
+                          <ChevronIcon open className="size-3.5" />
                         </Button>
                       </div>
                     )}
@@ -215,14 +215,15 @@ export function QueuedTurnsTray({
                     <div className="ml-auto flex shrink-0 items-center gap-(--layout-xl)">
                       {sendNow ? (
                         <Button
-                          variant="plain"
+                          variant={isMarked ? 'outline' : 'default'}
+                          size="inline"
                           aria-label={
                             isMarked
-                              ? `Unsend queued message ${index + 1}`
-                              : `Send queued message ${index + 1} now`
+                              ? `Undo steering, queued message ${index + 1}`
+                              : `Steer now, queued message ${index + 1}`
                           }
-                          title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
-                          className="whitespace-nowrap type-control-detail text-white enabled:hover:text-accent-ink disabled:opacity-50"
+                          title={isMarked ? 'Keep for the turn end' : 'Add this message to the running turn at its next step'}
+                          className="whitespace-nowrap"
                           disabled={actionsDisabled}
                           onClick={() => {
                             const deliver = isMarked ? 'turn_end' : 'next_iteration';
@@ -233,7 +234,7 @@ export function QueuedTurnsTray({
                               .finally(() => markBusy(item.turnId, false));
                           }}
                         >
-                          {nextStep || 'Send now'}
+                          {nextStep || 'Steer now'}
                         </Button>
                       ) : nextStep}
                       <Button
