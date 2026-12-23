@@ -382,7 +382,7 @@ fn form_markdown(out: &mut String, form: &Value) {
         fenced(
             out,
             src.trim_end(),
-            nonblank(&form["display_language"]).unwrap_or("python"),
+            nonblank(&form["display_language"]).unwrap_or("text"),
         );
     }
     let rows = array(&form["activity"]["rows"]);
@@ -626,6 +626,18 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_without_a_language_label_is_plain_text() {
+        let mut out = String::new();
+        form_markdown(&mut out, &json!({"src": "show()"}));
+        form_markdown(
+            &mut out,
+            &json!({"src": "show()", "display_language": "echo"}),
+        );
+        assert!(out.contains("```text\nshow()"), "{out}");
+        assert!(out.contains("```echo\nshow()"), "{out}");
+    }
 
     #[test]
     fn a_quiet_activity_row_reads_verb_and_object() {

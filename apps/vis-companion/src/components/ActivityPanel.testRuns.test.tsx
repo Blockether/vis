@@ -128,7 +128,7 @@ it('names concurrent test tools and shows the language marks beside the results'
 
 it.each([
   ['rs.check', 'lint', 'Linting Rust'],
-  ['py.format', 'format', 'Formatting Python'],
+  ['js.format', 'format', 'Formatting JavaScript'],
 ] as const)('names %s by its work in the digest and in Activity', (operation, presenter, title) => {
   const row = check('a', operation, presenter, 'no findings', true, 1);
   expect(digestCaption('', [row], [], []).title).toBe(title);

@@ -273,7 +273,7 @@ fn failed_tools(turns: &[Value]) -> Vec<Value> {
                     .unwrap_or_default();
                 let scope =
                     nonblank(&form["scope"]).map_or_else(|| format!("t{}", i + 1), str::to_owned);
-                let language = nonblank(&form["display_language"]).unwrap_or("python");
+                let language = nonblank(&form["display_language"]).unwrap_or("text");
                 failed.push(json!({"turn_id":turn["turn_id"],"scope":scope,"message":message,"code":form_code(form),"language":language}));
             }
         }
@@ -299,14 +299,14 @@ mod tests {
                 {"scope":"t1/i3","error":"not a call of the model"},
             ]}]},
             {"turn_id":"b","steps":[{"blocks":[
-                {"tool_call_id":"c3","code":"sleep(9)","display_language":"rust","error":"timed out"},
+                {"tool_call_id":"c3","code":"sleep(9)","display_language":"echo","error":"timed out"},
             ]}]},
         ]);
         assert_eq!(
             json!(failed_tools(turns.as_array().unwrap())),
             json!([
-                {"turn_id":"a","scope":"t1/i2","message":"patch refused","code":"patch(path, edits)","language":"python"},
-                {"turn_id":"b","scope":"t2","message":"timed out","code":"sleep(9)","language":"rust"},
+                {"turn_id":"a","scope":"t1/i2","message":"patch refused","code":"patch(path, edits)","language":"text"},
+                {"turn_id":"b","scope":"t2","message":"timed out","code":"sleep(9)","language":"echo"},
             ])
         );
     }

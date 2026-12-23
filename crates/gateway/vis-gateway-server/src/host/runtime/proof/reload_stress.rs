@@ -1,7 +1,7 @@
 //! Reload the extensions at each awkward moment of a running turn.
 //!
 //! Run `tools/test-env stage` first. `tools/test-env stage --paths` prints the package stage and
-//! the jail resources. Set `VIS_TEST_SESSION_PACKAGE` to the staged Python package directory and
+//! the jail resources. Set `VIS_TEST_SESSION_PACKAGE` to the staged runtime package directory and
 //! `VIS_GATEWAY_RESOURCES` to the jail resources. Then run
 //! `cargo test -p vis-gateway-server --lib reload_stress -- --ignored --test-threads=1`.
 

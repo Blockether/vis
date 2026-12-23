@@ -177,12 +177,6 @@
     "crates/gateway/vis-gateway-core/src/routes/manual.rs": {
       "dc43b40f0d7dd6b509c3e979d5f4dbcc801aeefcaebd2986e864dae1c64edd64": 1
     },
-    "crates/gateway/vis-gateway-core/src/routes/transcripts/export.rs": {
-      "6cb6b05b86ba6c335e3ba4bbb5d31652ba3e21511dd4110e647af3b1ac6e0fb1": 1
-    },
-    "crates/gateway/vis-gateway-core/src/routes/transcripts/export/markdown.rs": {
-      "776648746476eece7b9743fa828d7ab19134611d3e6d092e1f053c0dfa808067": 1
-    },
     "crates/gateway/vis-gateway-core/tests/extensions.rs": {
       "f3124d6581d1bb6edc3d755bb25518f9ac6c5b010d8573dffa648e91177d3c24": 1
     },
@@ -290,6 +284,7 @@
     ".github/workflows/release.yml": 1,
     ".github/workflows/runtime-tla.yml": 8,
     ".github/workflows/session-home.yml": 1,
+    ".github/workflows/windows-jail.yml": 2,
     "AGENTS.md": 4,
     "Cargo.lock": 4,
     "SECURITY.md": 1,
@@ -319,7 +314,8 @@
     "apps/vis-companion/src/lib/syntax.ts": 2,
     "apps/vis-companion/src/lib/transcript-display.ts": 2,
     "apps/vis-companion/src/lib/transcript-export.test.ts": 1,
-    "apps/vis-companion/src/look/team-preview.tsx": 8,
+    "apps/vis-companion/src/look/team-example.ts": 5,
+    "apps/vis-companion/src/look/team-preview.tsx": 3,
     "apps/vis-companion/src/prototypes/navigation/navigation-data.ts": 2,
     "apps/vis-companion/src/screens/SessionScreen.fileMentions.test.tsx": 1,
     "apps/vis-companion/src/screens/SessionScreen.switchBack.test.tsx": 1,
@@ -361,6 +357,7 @@
     "crates/gateway/vis-gateway-server/src/host/extensions/package/sdk_greeter.rs": 4,
     "crates/gateway/vis-gateway-server/src/host/extensions/package/session.rs": 6,
     "crates/gateway/vis-gateway-server/src/host/extensions/package/session/built_in.rs": 4,
+    "crates/gateway/vis-gateway-server/src/host/extensions/package/session/loose/tests.rs": 1,
     "crates/gateway/vis-gateway-server/src/host/extensions/package/session/native_packages/tests.rs": 2,
     "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/activity.rs": 1,
     "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec/tests.rs": 2,
@@ -430,7 +427,7 @@
     "crates/lang/vis-lang-python/src/repl.rs": 22,
     "crates/lang/vis-lang-python/src/repl_driver.py": 2,
     "crates/lang/vis-lang-python/src/ruff.rs": 10,
-    "crates/lang/vis-lang-python/src/scanner.rs": 3,
+    "crates/lang/vis-lang-python/src/scanner.rs": 4,
     "crates/lang/vis-lang-python/src/tools.rs": 26,
     "crates/lang/vis-lang-python/src/typecheck.rs": 20,
     "crates/lang/vis-lang-python/tests/declaration.rs": 4,
@@ -488,7 +485,7 @@
     "resources/vis-docs/quickstart.md": 5,
     "resources/vis-docs/rationale.md": 6,
     "resources/vis-docs/reporting-bugs.md": 1,
-    "resources/vis-docs/sessions-api.md": 48,
+    "resources/vis-docs/sessions-api.md": 49,
     "resources/vis-docs/sessions.md": 1,
     "resources/vis-docs/shortcuts.md": 2,
     "resources/vis-docs/site.json": 21,

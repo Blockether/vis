@@ -160,9 +160,8 @@ function retryFromEvent(event: SseEvent): ProviderRetry {
 
 /** The progress that one `turn.progress` frame reports, if any. */
 export function progressFromEvent(event: SseEvent): TurnProgress | undefined {
-  const phase = eventString(event, 'progress');
-  const kind = phase === 'python' ? 'running-block' : phase;
-  const displayLanguage = eventString(event, 'display_language') || (phase === 'python' ? 'Python' : undefined);
+  const kind = eventString(event, 'progress');
+  const displayLanguage = eventString(event, 'display_language') || undefined;
   const wait = kind === 'extension-readiness' ? event.extension_wait : undefined;
   const extensionWait =
     wait &&

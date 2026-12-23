@@ -1127,7 +1127,7 @@ mod evaluation_tests {
         let done = Cell::new(false);
         let evaluation = std::future::poll_fn(|_| {
             if done.get() {
-                Poll::Ready("python output")
+                Poll::Ready("block output")
             } else {
                 Poll::Pending
             }
@@ -1160,7 +1160,7 @@ mod evaluation_tests {
         let Poll::Ready((output, Some(receipt))) = run.as_mut().poll(&mut cx) else {
             panic!("missing block result");
         };
-        assert_eq!(output, "python output");
+        assert_eq!(output, "block output");
         let views = views.borrow();
         assert_eq!(views.len(), 4);
         assert_eq!(receipt, views[3]);

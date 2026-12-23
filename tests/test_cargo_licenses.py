@@ -75,8 +75,10 @@ class CargoLicenses(unittest.TestCase):
         for version, expected in [
             ("8.2.2", None),
             ("8.2.3", "rejected"),
-            ("9.0.0-rc.8", None),
-            ("9.0.0-rc.9", "rejected"),
+            ("9.0.0-rc.8", "rejected"),
+            ("9.0.0", "rejected"),
+            ("9.0.1", None),
+            ("9.0.2", "rejected"),
         ]:
             with self.subTest(version=version):
                 self.check_leaf("notify", version, "CC0-1.0", expected)

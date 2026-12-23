@@ -58,7 +58,7 @@ describe('the provider wait notice', () => {
 
 });
 
-// A Python block can run for minutes without a tool call. The ticker said only
+// A code block can run for minutes without a tool call. The ticker said only
 // "running", so a busy block looked like a hung session.
 describe('the busy code block notice', () => {
   const notice = (extra: Record<string, unknown> = {}) =>
@@ -91,7 +91,7 @@ describe('the busy code block notice', () => {
     );
   });
 
-  // Regression, user report: a block that sleeps showed "Python CPU 0%", which
+  // Regression, user report: a block that sleeps showed "CPU 0%", which
   // looked like a stopped process.
   it('says that the runtime waits when the block uses no CPU', () => {
     const busy = progressOf(notice({ cpu_percent: 0 }))?.busy;
@@ -101,10 +101,11 @@ describe('the busy code block notice', () => {
     );
   });
 
-  it('reads the legacy phase and its language', () => {
-    const turn = progressOf(notice({ progress: 'python', display_language: undefined }));
-    expect(turn).toMatchObject({ kind: 'running-block', displayLanguage: 'Python' });
-    expect(turn?.busy?.displayLanguage).toBe('Python');
+  it('takes the language only from the notice', () => {
+    const turn = progressOf(notice({ display_language: undefined }));
+    expect(turn?.kind).toBe('running-block');
+    expect(turn?.displayLanguage).toBeUndefined();
+    expect(turn?.busy && blockBusyDetail(turn.busy, turn.busy.receivedAt)).toContain('Runtime CPU 99%');
   });
 
   it('ends the notice when the block ends', () => {

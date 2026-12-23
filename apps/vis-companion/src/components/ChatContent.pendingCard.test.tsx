@@ -9,14 +9,14 @@ afterEach(cleanup);
 
 it('draws no empty result frame for a step that has no code and no output yet', () => {
   renderOpenSteps(<StepTrace whole live steps={storySteps([{
-    id: 'step', status: 'running', thinking: 'Testing.', blocks: [{ status: 'running', scope: 'python' }],
+    id: 'step', status: 'running', thinking: 'Testing.', blocks: [{ status: 'running', scope: 'block' }],
   }])} />);
   expect(screen.queryByLabelText('1 result')).toBeNull();
 });
 
 it('keeps the result frame once the step has an outcome', () => {
   renderOpenSteps(<StepTrace whole steps={storySteps([{
-    id: 'step', thinking: 'Testing.', blocks: [{ scope: 'python', duration_ms: 100 }],
+    id: 'step', thinking: 'Testing.', blocks: [{ scope: 'block', duration_ms: 100 }],
   }])} />);
   expect(screen.getByLabelText('1 result')).toBeInTheDocument();
 });
