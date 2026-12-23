@@ -121,7 +121,7 @@ describe('a subagent session', () => {
       session,
       client: { cachedAgents: () => [{ session_id: session.id, parent_id: 'lead', leader_id: 'lead',
         team_id: 't', title: 'Review', role: 'research', task: 'Review', status: 'completed',
-        iteration_budget: 4, iterations_used: 1 }] },
+        iterations_used: 1 }] },
     });
     const title = await screen.findByRole('button', { name: 'Review' });
     expect(title).toHaveTextContent(/^Review$/);

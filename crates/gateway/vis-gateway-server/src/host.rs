@@ -237,14 +237,6 @@ pub(crate) async fn join(
             ),
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
-        council: files.clone(),
-        #[cfg(any(
-            all(
-                any(target_os = "macos", target_os = "linux"),
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            ),
-            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-        ))]
         shell: runtime.clone(),
         #[cfg(any(
             all(

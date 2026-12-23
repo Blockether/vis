@@ -167,7 +167,6 @@ class Council(Entity):
         idempotency_key: str | None = None,
         reply_required: bool = False,
         reply_to: int | None = None,
-        files: dict[str, list[str]] | None = None,
     ) -> CouncilEntry:
         """Send a message. Set ping to a list of session IDs or "all"."""
         ...
@@ -214,8 +213,6 @@ class Council(Entity):
             "task",
             "title",
             "role",
-            "iteration_budget",
-            "files",
             "key",
         ),
     )
@@ -225,8 +222,6 @@ class Council(Entity):
         *,
         title: str | None = None,
         role: str | None = None,
-        iteration_budget: int | None = None,
-        files: dict[str, list[str]] | None = None,
         key: str | None = None,
     ) -> Subagent:
         """Start one subagent for this task."""
@@ -259,26 +254,6 @@ class Council(Entity):
         ...
 
     @operation(
-        "Council.extend",
-        kind="method",
-        result=_record,
-        validate=_request("extend", "session_id", "iterations"),
-    )
-    def extend(self, session_id: str, iterations: int) -> SubagentRecord:
-        """Add iterations to the subagent's budget."""
-        ...
-
-    @operation(
-        "Council.deny",
-        kind="method",
-        result=_record,
-        validate=_request("deny", "session_id", "reason"),
-    )
-    def deny(self, session_id: str, reason: str) -> SubagentRecord:
-        """Deny a request for more iterations."""
-        ...
-
-    @operation(
         "Council.answer",
         kind="method",
         result=_record,
@@ -286,14 +261,4 @@ class Council(Entity):
     )
     def answer(self, session_id: str, text: str) -> SubagentRecord:
         """Send an answer to a subagent question."""
-        ...
-
-    @operation(
-        "Council.grant",
-        kind="method",
-        result=_record,
-        validate=_request("grant", "session_id", "files"),
-    )
-    def grant(self, session_id: str, files: dict[str, list[str]]) -> SubagentRecord:
-        """Give a subagent access to the specified files."""
         ...

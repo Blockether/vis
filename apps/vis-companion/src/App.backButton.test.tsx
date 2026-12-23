@@ -177,7 +177,7 @@ describe("the phone's back button", () => {
     });
     const agent = {
       session_id: 'child', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1', task: 'Check',
-      title: 'Child task', role: 'verify', status: 'completed', iteration_budget: 4, iterations_used: 2,
+      title: 'Child task', role: 'verify', status: 'completed', iterations_used: 2,
       created_at: Date.now(),
     };
     window.location.hash = '#/s/lead';

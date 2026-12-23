@@ -1583,12 +1583,10 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         "team_id": "task",
         "task": "Check the contract",
         "status": "running",
-        "iteration_budget": 4,
         "iterations_used": 1,
         "provider": "fixture",
         "model": "small",
         "pending_input": False,
-        "usage": None,
     }
     record = {"session_id": "child", "status": "completed", "answer": "Done"}
 
@@ -1644,15 +1642,8 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         assert not task.cancel()
         assert task.record().session_id == "child"
         assert council.changed().result()["cursor"] == "next"
-        council.publish(
-            "Check again",
-            ping=["child"],
-            files={"write": ["out.txt"]},
-        )
-        council.extend("child", 5)
-        council.deny("child", "Not now")
+        council.publish("Check again", ping=["child"])
         council.answer("child", "Use the fixture")
-        council.grant("child", {"read_only": ["/tmp/x"]})
         assert council.timeline("child")["items"][0]["kind"] == "finished"
         client.close()
         seen.update(
@@ -1670,7 +1661,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         )
     assert seen == expected
     follow_up = [call for call in calls if call[1].endswith("/council/entries")][-1]
-    assert "out.txt" in str(follow_up[3])
+    assert json.loads(follow_up[3])["ping"] == ["child"]
 
 
 @pytest.mark.parametrize(

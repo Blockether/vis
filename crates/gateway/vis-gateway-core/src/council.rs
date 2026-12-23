@@ -53,41 +53,8 @@ pub trait Host {
         Vec::new()
     }
 
-    fn check_files<'a>(
-        &'a self,
-        _actor: &'a str,
-        _child: Option<&'a str>,
-        files: Option<&'a Value>,
-    ) -> ApiFuture<'a, ()> {
-        Box::pin(async move {
-            if files.is_some_and(|files| {
-                files.as_object().is_some_and(|rules| {
-                    rules
-                        .values()
-                        .any(|rules| rules.as_array().is_some_and(|rules| !rules.is_empty()))
-                })
-            }) {
-                return Err(ApiError::new(
-                    409,
-                    "unavailable",
-                    "Subagent file grants require the gateway policy runtime",
-                ));
-            }
-            Ok(())
-        })
-    }
-
     fn source(&self, _session: &str) -> Option<Value> {
         None
-    }
-
-    fn before_publish<'a>(
-        &'a self,
-        _session: &'a str,
-        _recipients: &'a [Recipient],
-        _files: Option<&'a Value>,
-    ) -> ApiFuture<'a, ()> {
-        Box::pin(async { Ok(()) })
     }
 
     fn inserted<'a>(&'a self, _entry: &'a Value) -> ApiFuture<'a, ()> {
@@ -454,12 +421,7 @@ fn dispatch_refused() -> ApiError {
     )
 }
 
-async fn dispatched(
-    gw: &Gateway,
-    entry: &Value,
-    files: Option<&Value>,
-    task: bool,
-) -> Result<Vec<Value>, ApiError> {
+async fn dispatched(gw: &Gateway, entry: &Value, task: bool) -> Result<Vec<Value>, ApiError> {
     let snapshot = snapshot(gw);
     let mut tasks = Vec::new();
     let store = &gw.services().store;
@@ -479,15 +441,8 @@ async fn dispatched(
         let reply = entry.get("reply_to").is_some_and(|reply| !reply.is_null());
         let (allowed, resumed) =
             prepare_recipient(gw, author, author_row.as_ref(), recipient, reply).await?;
-        let files = files.filter(|_| {
-            resumed
-                .as_ref()
-                .and_then(|row| row.get("parent_id"))
-                .and_then(Value::as_str)
-                == Some(author)
-        });
         let admission = if allowed {
-            admit_recipient(gw, recipient, entry, files).await
+            crate::agents::start_council_turn(gw, recipient, entry).await
         } else {
             Ok(false)
         };
@@ -558,21 +513,6 @@ async fn prepare_recipient(
     let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
     let resumed = store.agent_resume(recipient.into(), turns, at).await?;
     Ok((resumed.is_some(), resumed))
-}
-
-async fn admit_recipient(
-    gw: &Gateway,
-    recipient: &str,
-    entry: &Value,
-    files: Option<&Value>,
-) -> Result<bool, ApiError> {
-    if let Some(files) = files {
-        gw.services()
-            .store
-            .agent_patch(recipient.into(), json!({"files":files}))
-            .await?;
-    }
-    crate::agents::start_council_turn(gw, recipient, entry).await
 }
 
 async fn fail_resumed_recipient(
@@ -681,7 +621,6 @@ async fn publish_inner(
     const PUBLISH: &[&str] = &[
         "activation_id",
         "content",
-        "files",
         "group_id",
         "idempotency_key",
         "ping",
@@ -877,37 +816,6 @@ async fn publish_inner(
         recipients.push(Recipient { session_id, active });
     }
     let host = &gw.services().council;
-    if let Some(files) = opts.get("files") {
-        crate::agents::valid_files(files)?;
-        let [recipient] = recipients.as_slice() else {
-            return Err(invalid(
-                "files needs exactly one recipient: an idle subagent of this session, in ping or as the author of the reply_to entry",
-            ));
-        };
-        let child = store
-            .agent_get(recipient.session_id.clone())
-            .await?
-            .filter(|r| r["parent_id"] == sid);
-        let Some(child) = child else {
-            return Err(invalid(
-                "files needs exactly one recipient: an idle subagent of this session, in ping or as the author of the reply_to entry",
-            ));
-        };
-        if recipient.active
-            || matches!(
-                child.get("status").and_then(Value::as_str),
-                Some("queued" | "running")
-            )
-        {
-            return Err(invalid(
-                "The subagent still runs. Give it more files with council.grant.",
-            ));
-        }
-        host.check_files(sid, Some(&recipient.session_id), Some(files))
-            .await?;
-    }
-    host.before_publish(sid, &recipients, opts.get("files"))
-        .await?;
     root(gw, &gid, thread).await?;
     let title = if thread.is_none() {
         Some(
@@ -960,7 +868,7 @@ async fn publish_inner(
     if inserted {
         gw.team().published(&entry);
         host.inserted(&entry).await?;
-        tasks = dispatched(gw, &entry, opts.get("files"), task).await?;
+        tasks = dispatched(gw, &entry, task).await?;
     } else if task {
         return Err(dispatch_refused());
     }
@@ -982,7 +890,7 @@ mod tests {
 
     #[test]
     fn idle_wake_respects_the_managed_team() {
-        let mut child = json!({"status":"completed","parent_id":"leader","leader_id":"leader","team_id":"first","iterations_used":3,"iteration_budget":3});
+        let mut child = json!({"status":"completed","parent_id":"leader","leader_id":"leader","team_id":"first","iterations_used":3});
         assert!(can_wake("leader", None, "child", Some(&child), true, false));
         assert!(!can_wake("peer", None, "child", Some(&child), false, false));
         assert!(can_wake(

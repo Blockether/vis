@@ -1105,7 +1105,7 @@ pub(super) struct LazyWorker {
     package: Arc<Package>,
     resources: PathBuf,
     tool_name: String,
-    worker: Mutex<Option<(retained::Worker, Value)>>,
+    worker: Mutex<Option<retained::Worker>>,
     lease: retained::Lease,
     prior: RefCell<Option<retained::Entry>>,
     gateway: Weak<vis_gateway_core::Gateway>,
@@ -1127,7 +1127,7 @@ pub(super) struct LazyWorker {
 
 impl Drop for LazyWorker {
     fn drop(&mut self) {
-        let entry = if let Some((mut worker, _)) = self.worker.get_mut().take() {
+        let entry = if let Some(mut worker) = self.worker.get_mut().take() {
             if let Some(saved) = &mut worker.continuity {
                 saved.capabilities.clone_from(&self.live.borrow());
             }
@@ -1316,7 +1316,7 @@ impl LazyWorker {
     /// Old hooks, tools and workers go as one unit. The load checks each approval
     /// again. The session worker keeps its values and shells and gets the new tools.
     /// Returns false when the turn has no live scope.
-    async fn renew_scope(&self, slot: &mut Option<(retained::Worker, Value)>) -> bool {
+    async fn renew_scope(&self, slot: &mut Option<retained::Worker>) -> bool {
         if !self.is_scope_closed() {
             return true;
         }
@@ -1348,7 +1348,7 @@ impl LazyWorker {
         if notice.is_some() {
             self.notice.replace(notice);
         }
-        if let Some((worker, _)) = slot {
+        if let Some(worker) = slot {
             let link = worker.link.clone();
             bindings.handles = link.handles;
             bindings.mcp_roots = link.mcp_roots;
@@ -1372,7 +1372,7 @@ impl LazyWorker {
     /// Start the session worker while the model writes its first reply, so the
     /// first tool call does not wait for the start. The tool call takes the same
     /// slot: it waits for a start in progress, and it starts the worker again
-    /// when this start failed or the file grants changed.
+    /// when this start failed.
     fn prestart(self: &Rc<Self>) {
         let lazy = Rc::downgrade(self);
         crate::server::spawn_local(Box::pin(async move {
@@ -1381,13 +1381,12 @@ impl LazyWorker {
             if slot.is_some() {
                 return;
             }
-            let Ok((inputs, config, shell_on)) = lazy.block_inputs().await else {
+            let Ok((_, config, shell_on)) = lazy.block_inputs().await else {
                 return;
             };
             lazy.live.replace(None);
-            let files = inputs.files();
-            match lazy.timed_start("prestart", &files, config, shell_on).await {
-                Ok(worker) => *slot = Some((worker, files)),
+            match lazy.timed_start("prestart", config, shell_on).await {
+                Ok(worker) => *slot = Some(worker),
                 Err(error) => lazy.log_start_failure("prestart", &error),
             }
         }));
@@ -1397,12 +1396,11 @@ impl LazyWorker {
     async fn timed_start(
         &self,
         phase: &str,
-        files: &Value,
         config: Config,
         shell_on: bool,
     ) -> io::Result<retained::Worker> {
         let begun = std::time::Instant::now();
-        let started = self.start(files, config, shell_on).await;
+        let started = self.start(config, shell_on).await;
         let took = begun.elapsed().as_millis();
         if took >= 500 {
             glog!(session = self.facts.session.id; "The worker start took {took} ms: phase={phase}");
@@ -1431,29 +1429,29 @@ impl LazyWorker {
 
     async fn evaluation_worker<'a>(
         &self,
-        slot: &'a mut Option<(retained::Worker, Value)>,
+        slot: &'a mut Option<retained::Worker>,
         call: &Invocation,
     ) -> Result<&'a mut retained::Worker, Box<ToolResult>> {
         let Ok((inputs, config, shell_on)) = self.block_inputs().await else {
             self.prior.replace(None);
             *slot = None;
-            return Err(Box::new(failed("Cannot load the session grants.".into())));
+            return Err(Box::new(failed("Cannot load the session settings.".into())));
         };
-        let files = inputs.files();
-        if slot.as_ref().is_none_or(|(worker, applied)| {
-            worker.is_stopped() || applied != &files || worker.link.shell != shell_on
-        }) {
+        if slot
+            .as_ref()
+            .is_none_or(|worker| worker.is_stopped() || worker.link.shell != shell_on)
+        {
             *slot = None;
             self.live.replace(None);
-            match self.timed_start("evaluate", &files, config, shell_on).await {
-                Ok(worker) => *slot = Some((worker, files)),
+            match self.timed_start("evaluate", config, shell_on).await {
+                Ok(worker) => *slot = Some(worker),
                 Err(error) => {
                     self.log_start_failure("evaluate", &error);
                     return Err(Box::new(worker_start_failure(&error)));
                 }
             }
         }
-        let (worker, _) = slot
+        let worker = slot
             .as_mut()
             .ok_or_else(|| Box::new(failed("Session worker is unavailable.".into())))?;
         worker.saved = false;
@@ -1467,7 +1465,6 @@ impl LazyWorker {
             return Err(Box::new(bind_failure(&error)));
         }
         slot.as_mut()
-            .map(|(worker, _)| worker)
             .ok_or_else(|| Box::new(failed("Session worker is unavailable.".into())))
     }
 
@@ -1476,7 +1473,7 @@ impl LazyWorker {
     /// so the block ends on the code it started with.
     async fn admit(
         &self,
-        slot: &mut Option<(retained::Worker, Value)>,
+        slot: &mut Option<retained::Worker>,
         call: &Invocation,
     ) -> Result<Admitted, Box<ToolResult>> {
         let op = call.call.name.clone();
@@ -1514,7 +1511,7 @@ impl LazyWorker {
 
     async fn prepare_evaluation(
         &self,
-        slot: &mut Option<(retained::Worker, Value)>,
+        slot: &mut Option<retained::Worker>,
         call: &mut Invocation,
     ) -> Result<Admitted, Box<ToolResult>> {
         let admitted = self.admit(slot, call).await?;
@@ -1574,7 +1571,7 @@ impl LazyWorker {
                     Ok(prepared) => prepared,
                     Err(result) => return *result,
                 };
-            let Some((worker, _)) = slot.as_mut() else {
+            let Some(worker) = slot.as_mut() else {
                 return failed("Session worker is unavailable.".into());
             };
             let attachments = self.attachment_owner();
@@ -2196,12 +2193,7 @@ impl LazyWorker {
         bindings
     }
 
-    async fn start(
-        &self,
-        files: &Value,
-        config: Config,
-        shell_on: bool,
-    ) -> io::Result<retained::Worker> {
+    async fn start(&self, config: Config, shell_on: bool) -> io::Result<retained::Worker> {
         let global = config.global_raw();
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
@@ -2210,17 +2202,15 @@ impl LazyWorker {
         let home = self.home.clone();
         let root_dir = self.facts.root.as_ref().map(PathBuf::from);
         let sid = self.facts.session.id.clone();
-        let files = files.clone();
         let reviewed = self.package.clone();
         let store = self.home.join("runtimes");
         let review = crate::host::spawn_blocking(move || session_peer::review(&reviewed, &store));
         let scope = self.scope.borrow().clone();
         let mut bindings = self.bindings(&scope).await;
         review.await.map_err(io::Error::other)??;
-        let reusable = files.is_null()
-            && interpreter
-                .as_ref()
-                .is_none_or(interpreter::WorkerIdentity::reusable);
+        let reusable = interpreter
+            .as_ref()
+            .is_none_or(interpreter::WorkerIdentity::reusable);
         let prior = self.prior.take();
         let saved = prior
             .as_ref()
@@ -2276,14 +2266,10 @@ impl LazyWorker {
         }
         let (jail, scope, authority, scratch, named_roots) =
             crate::host::spawn_blocking(move || {
-                let (jail, scope, mut authority, scratch) =
+                let (jail, scope, authority, scratch) =
                     prepare(&home, root_dir, sid, &resources, &global, &raw)?;
                 super::files::search_settings(&home, &scope.root, &raw);
                 vis_tools::native::index::prewarm(scope.root.clone());
-                if !files.is_null() {
-                    let grants = super::files::grants(&files, &scope.root, &scope.home)?;
-                    authority.policy = authority.policy.restrict(grants, &scope.root);
-                }
                 let named_roots = (
                     named_roots(&raw, &scope, &authority.policy)?,
                     policy_settings::builtin_roots(&authority.policy, &scope.home),

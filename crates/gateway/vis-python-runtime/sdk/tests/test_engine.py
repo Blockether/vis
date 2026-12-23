@@ -1060,7 +1060,7 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch):
         tool_code=(
             "if session['agent']['role'] == 'leader':\n"
             "    if '_fixture_child' not in globals():\n"
-            "        [_fixture_child] = await council.run([{'task': 'Report fixture evidence', 'iteration_budget': 8}])\n"
+            "        [_fixture_child] = await council.run([{'task': 'Report fixture evidence'}])\n"
             "        _fixture_result = await _fixture_child\n"
             "        print('Fixture child: ' + _fixture_result['session_id'])\n"
             "else:\n"

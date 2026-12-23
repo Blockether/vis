@@ -592,12 +592,9 @@ def reason(value):
 
 def record_lines(value):
     spent = ""
-    used, budget = (
-        count(value.get("iterations_used")),
-        count(value.get("iteration_budget")),
-    )
-    if used is not None and budget:
-        spent = f"{used}/{budget} iterations"
+    used = count(value.get("iterations_used"))
+    if used is not None:
+        spent = f"{used} iterations"
     head = line_of(
         text_of(value.get("session_id")), text_of(value.get("status")), spent
     )

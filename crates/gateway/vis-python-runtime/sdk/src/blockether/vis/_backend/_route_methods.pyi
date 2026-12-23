@@ -977,30 +977,6 @@ class Routes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _types.AgentRecords: ...
-    def post_session_agents_deny(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.AgentRecords: ...
-    def post_session_agents_extend(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.AgentRecords: ...
-    def post_session_agents_grant(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.AgentRecords: ...
     def post_session_agents_run(
         self,
         session_id: str,
@@ -2473,30 +2449,6 @@ class AsyncRoutes:
         timeout: float | None = ...,
     ) -> _types.AgentSpawned: ...
     async def post_session_agents_answer(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.AgentRecords: ...
-    async def post_session_agents_deny(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.AgentRecords: ...
-    async def post_session_agents_extend(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.AgentRecords: ...
-    async def post_session_agents_grant(
         self,
         session_id: str,
         *,

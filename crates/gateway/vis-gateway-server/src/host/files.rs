@@ -11,8 +11,7 @@ use vis_gateway_core::{
     store::Store,
 };
 use vis_guest::Namespace;
-use vis_guest::jail::files::resolve_rule;
-use vis_policy::{Access, Grants, Policy, Rule};
+use vis_policy::{Policy, Rule};
 use vis_tools::native::index;
 use vis_tools::native::{FileGrant, Scope};
 
@@ -62,10 +61,6 @@ pub(super) async fn grant(
         .await?
         .ok_or_else(|| ApiError::new(404, "session-not-found", "No such session."))?;
     let root_dir = facts.root.ok_or_else(unavailable)?;
-    let files = store
-        .agent_get(sid.clone())
-        .await?
-        .map(|mut row| row["files"].take());
     let mut paths = configuration.paths.clone();
     paths.root = Some(root_dir.clone());
     let config = Config::read(configuration.files.clone(), paths, ConfigSources::default())
@@ -81,10 +76,7 @@ pub(super) async fn grant(
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         search_settings(&state, &root_dir, &raw);
-        let mut policy = runtime::filesystem_policy(&state, &home, &root_dir, &global, &raw)?;
-        if let Some(files) = &files {
-            policy = policy.restrict(grants(files, &root_dir, &home)?, &root_dir);
-        }
+        let policy = runtime::filesystem_policy(&state, &home, &root_dir, &global, &raw)?;
         file_grant(sid, root_dir, home, state, policy)
     })
     .await
@@ -123,80 +115,6 @@ fn file_grant(
         },
         live: Arc::new(runtime::WorkerAuthority::new(policy, None)),
     })
-}
-
-pub(super) fn grants(
-    files: &Value,
-    root: &std::path::Path,
-    home: &std::path::Path,
-) -> io::Result<Grants> {
-    let rules = |key| {
-        files[key]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(|rule| resolve_rule(rule, root, home))
-            .collect::<io::Result<Vec<_>>>()
-    };
-    Ok(Grants {
-        write: rules("write")?,
-        read_only: rules("read_only")?,
-        deny: rules("deny")?,
-    })
-}
-
-impl vis_gateway_core::council::Host for SessionFiles {
-    fn check_files<'a>(
-        &'a self,
-        actor: &'a str,
-        _child: Option<&'a str>,
-        files: Option<&'a Value>,
-    ) -> ApiFuture<'a, ()> {
-        Box::pin(async move {
-            let Some(files) = files.filter(|files| {
-                files.as_object().is_some_and(|fields| {
-                    fields
-                        .values()
-                        .any(|rules| rules.as_array().is_some_and(|rules| !rules.is_empty()))
-                })
-            }) else {
-                return Ok(());
-            };
-            let grant = self.grant(actor.to_owned()).await?;
-            let files = files.clone();
-            crate::host::spawn_blocking(move || {
-                let root = &grant.scope.root;
-                let invalid = |message| ApiError::new(400, "invalid-request", message);
-                let grants = grants(&files, root, &grant.scope.home)
-                    .map_err(|_| invalid("Invalid subagent file rule."))?;
-                let policy = grant.live.policy();
-                let scope = vis_policy::Scope {
-                    root,
-                    scratch: None,
-                };
-                // The native jail opens literal writable roots. It cannot narrow
-                // a root to a write glob, so do not open it for that request.
-                if grants.write.iter().any(Rule::is_glob) {
-                    return Err(invalid(
-                        "The native jail requires literal child write rules.",
-                    ));
-                }
-                if grants.write.iter().any(|rule| {
-                    policy
-                        .file_refusal(scope, rule.root(), Access::Write, false)
-                        .is_some()
-                }) {
-                    return Err(invalid(
-                        "files.write cannot grant a rule outside the parent's write access.",
-                    ));
-                }
-                Ok(())
-            })
-            .await
-            .map_err(|_| unavailable())?
-        })
-    }
 }
 
 fn unavailable() -> ApiError {

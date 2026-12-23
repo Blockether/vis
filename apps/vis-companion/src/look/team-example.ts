@@ -18,7 +18,7 @@ function exampleAgents(turn: string, live: boolean, issues: boolean) {
       parent_id: 'leader', leader_id: 'leader', team_id: turn, session_id: turn + i,
       after: i === 2 ? (issues ? ['a1'] : ['a1', 'a2']) : [],
       id: 'a' + (i + 1), role: 'implement', task: detail, title: ['Integracja Pythona', 'Integracja JavaScriptu', 'Weryfikacja zmian'][i], created_at: created,
-      iteration_budget: 40, iterations_used: 12, provider: 'p', model: 'm',
+      iterations_used: 12, provider: 'p', model: 'm',
       ...(issues && i === 0 ? {status: 'completed', outcome: 'failed', result: detail, worked_ms: duration, finished_at: created + duration} :
         issues && i === 1 ? {status: 'cancelled', worked_ms: duration, finished_at: created + duration} :
         running ? {status: 'running', busy_started_at: created, note: text} :

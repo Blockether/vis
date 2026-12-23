@@ -9,7 +9,6 @@ vocabulary! {
         Completed => "completed",
         Failed => "failed",
         Cancelled => "cancelled",
-        BudgetLimited => "budget_limited",
         Blocked => "blocked",
     }
     /// `agents.json` `/$defs/agent/properties/runs/items/properties/status`.
@@ -17,7 +16,6 @@ vocabulary! {
         Completed => "completed",
         Failed => "failed",
         Cancelled => "cancelled",
-        BudgetLimited => "budget_limited",
     }
     /// `agents.json` `/$defs/role`.
     AgentRole {
@@ -36,13 +34,10 @@ vocabulary! {
         Queued => "queued",
         Running => "running",
         Asking => "asking",
-        Held => "held",
         Completed => "completed",
         Failed => "failed",
         Cancelled => "cancelled",
-        BudgetLimited => "budget_limited",
         Blocked => "blocked",
-        Unknown => "unknown",
     }
     /// `agents.json` `/$defs/record/properties/error/properties/code`.
     RecordErrorCode {

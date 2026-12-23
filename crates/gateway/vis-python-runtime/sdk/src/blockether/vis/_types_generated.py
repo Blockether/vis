@@ -2532,7 +2532,6 @@ class SessionAgent(TypedDict):
     task: NotRequired[str]
     task_id: NotRequired[str]
     task_entry_id: NotRequired[CouncilEntryId]
-    iteration_budget: NotRequired[int]
     iterations_used: NotRequired[int]
     status: NotRequired[
         Literal[
@@ -2542,12 +2541,9 @@ class SessionAgent(TypedDict):
             "completed",
             "failed",
             "cancelled",
-            "budget_limited",
             "blocked",
         ]
     ]
-    files: NotRequired[dict[str, list[str]]]
-    budget_notice: NotRequired[str]
 
 
 class AgentsModelPair(TypedDict):
@@ -3876,29 +3872,10 @@ class CouncilBinding(TypedDict):
 AgentsRole: TypeAlias = Literal["research", "implement", "verify"]
 
 
-class AgentsAgentBudgetRequest(TypedDict):
-    iterations: NotRequired[int]
-    reason: NotRequired[str]
-
-
-AgentsFileRules: TypeAlias = list[str]
-
-
-class AgentsFiles(TypedDict):
-    write: NotRequired[AgentsFileRules]
-    read_only: NotRequired[AgentsFileRules]
-    deny: NotRequired[AgentsFileRules]
-
-
-class AgentsAgentFilesRequest(TypedDict):
-    files: NotRequired[AgentsFiles]
-    reason: NotRequired[str]
-
-
 class AgentsAgentRunsItem(TypedDict):
     start: int
     end: int
-    status: Literal["completed", "failed", "cancelled", "budget_limited"]
+    status: Literal["completed", "failed", "cancelled"]
     outcome: NotRequired[Literal["passed", "failed"]]
 
 
@@ -3918,26 +3895,20 @@ class AgentsAgent(TypedDict):
         "completed",
         "failed",
         "cancelled",
-        "budget_limited",
         "blocked",
     ]
     after: NotRequired[list[str]]
-    iteration_budget: int
     iterations_used: int
-    provider: NotRequired[str | None]
-    model: NotRequired[str | None]
+    provider: NotRequired[str]
+    model: NotRequired[str]
     pending_input: NotRequired[bool]
     pending_input_count: NotRequired[int]
     question: NotRequired[str]
     question_entry_id: NotRequired[int]
-    budget_request: NotRequired[AgentsAgentBudgetRequest]
-    files_request: NotRequired[AgentsAgentFilesRequest]
     activity: NotRequired[str]
     note: NotRequired[str]
     result: NotRequired[str]
     outcome: NotRequired[Literal["passed", "failed"]]
-    usage: NotRequired[dict[str, JSONValue] | None]
-    files: NotRequired[AgentsFiles]
     created_at: NotRequired[int]
     resumed_at: NotRequired[int | None]
     finished_at: NotRequired[int]
@@ -3949,16 +3920,6 @@ class AgentsAgent(TypedDict):
 
 
 AgentSpawned: TypeAlias = AgentsAgent
-
-
-class AgentsRecordBudgetRequest(TypedDict):
-    iterations: int
-    reason: NotRequired[str]
-
-
-class AgentsRecordFilesRequest(TypedDict):
-    files: AgentsFiles
-    reason: NotRequired[str]
 
 
 class AgentsRecordMessagesItem(TypedDict):
@@ -3994,13 +3955,10 @@ class AgentsRecord(TypedDict):
         "queued",
         "running",
         "asking",
-        "held",
         "completed",
         "failed",
         "cancelled",
-        "budget_limited",
         "blocked",
-        "unknown",
     ]
     after: NotRequired[list[str] | None]
     result: NotRequired[str | None]
@@ -4008,18 +3966,12 @@ class AgentsRecord(TypedDict):
     answer: NotRequired[str | None]
     question: NotRequired[str | None]
     question_entry_id: NotRequired[int | None]
-    budget_request: NotRequired[AgentsRecordBudgetRequest | None]
-    files_request: NotRequired[AgentsRecordFilesRequest | None]
-    files: NotRequired[AgentsFiles | None]
-    iteration_budget: NotRequired[int | None]
     iterations_used: NotRequired[int | None]
     notes: NotRequired[list[str] | None]
     messages: NotRequired[list[AgentsRecordMessagesItem] | None]
     step_ms: NotRequired[int | None]
     elapsed_ms: NotRequired[int | None]
-    alerts: NotRequired[
-        list[Literal["slow_step", "errors", "budget", "awaits_person"]] | None
-    ]
+    alerts: NotRequired[list[Literal["slow_step", "errors", "awaits_person"]] | None]
     warning: NotRequired[str | None]
     error: NotRequired[AgentsRecordError | None]
 
@@ -4132,7 +4084,6 @@ class AgentsTimelineItemsItem(TypedDict):
             "completed",
             "failed",
             "cancelled",
-            "budget_limited",
             "blocked",
         ]
     ]
@@ -6003,51 +5954,8 @@ class TeamChange(TypedDict):
     """
 
     session_id: str
-    id: NotRequired[str | None]
-    parent_id: NotRequired[str | None]
-    leader_id: NotRequired[str | None]
-    team_id: NotRequired[str | None]
-    task: NotRequired[str | None]
-    title: NotRequired[str | None]
-    role: NotRequired[AgentsRole | None]
-    status: NotRequired[
-        Literal[
-            "waiting",
-            "queued",
-            "running",
-            "completed",
-            "failed",
-            "cancelled",
-            "budget_limited",
-            "blocked",
-        ]
-        | None
-    ]
-    after: NotRequired[list[str] | None]
-    iteration_budget: NotRequired[int | None]
-    iterations_used: NotRequired[int | None]
-    provider: NotRequired[str | None]
-    model: NotRequired[str | None]
-    pending_input: NotRequired[bool | None]
-    pending_input_count: NotRequired[int | None]
-    question: NotRequired[str | None]
-    question_entry_id: NotRequired[int | None]
-    budget_request: NotRequired[AgentsAgentBudgetRequest | None]
-    files_request: NotRequired[AgentsAgentFilesRequest | None]
     activity: NotRequired[str | None]
     note: NotRequired[str | None]
-    result: NotRequired[str | None]
-    outcome: NotRequired[Literal["passed", "failed"] | None]
-    usage: NotRequired[dict[str, JSONValue] | None]
-    files: NotRequired[AgentsFiles | None]
-    created_at: NotRequired[int | None]
-    resumed_at: NotRequired[int | None]
-    finished_at: NotRequired[int | None]
-    turn_ids: NotRequired[list[str] | None]
-    runs: NotRequired[list[AgentsAgentRunsItem] | None]
-    worked_ms: NotRequired[int | None]
-    busy_started_at: NotRequired[int | None]
-    elapsed_ms: NotRequired[int | None]
 
 
 class SessionTeamUpdatedData(TypedDict):
@@ -6706,9 +6614,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions": "SessionCreated",
     "POST /v1/sessions/:sid/agents": "AgentSpawned",
     "POST /v1/sessions/:sid/agents/answer": "AgentRecords",
-    "POST /v1/sessions/:sid/agents/deny": "AgentRecords",
-    "POST /v1/sessions/:sid/agents/extend": "AgentRecords",
-    "POST /v1/sessions/:sid/agents/grant": "AgentRecords",
     "POST /v1/sessions/:sid/agents/run": "SubagentTasks",
     "POST /v1/sessions/:sid/app-launchers": "SessionAppLaunched",
     "POST /v1/sessions/:sid/apps": "AppDoorAnswer",

@@ -56,7 +56,7 @@ impl fmt::Display for Refusal<'_> {
                 rule.as_str()
             ),
             Self::WriteGrant => {
-                out.write_str("Subagent file grant: ask your parent with council.ask_files.")
+                out.write_str("This session can write only to the paths of its write rules.")
             }
         }
     }

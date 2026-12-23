@@ -480,7 +480,6 @@ async fn agent_context(g: &Gateway, payload: &mut Value) -> Result<(), ApiError>
         "leader_id",
         "team_id",
         "task",
-        "iteration_budget",
         "iterations_used",
         "status",
     ] {
@@ -1791,7 +1790,7 @@ mod usage_tests {
         fn agent_get(&self, id: String) -> crate::store::StoreFuture<'_, Option<Value>> {
             let row = (id == "child").then(|| {
                 json!({"session_id":"child","parent_id":"lead","leader_id":"lead",
-                       "team_id":"t1","status":"completed","iteration_budget":8,"files":null})
+                       "team_id":"t1","status":"completed"})
             });
             Box::pin(async move { Ok(row) })
         }
@@ -1830,7 +1829,6 @@ mod usage_tests {
         assert_eq!(child["agent"]["parent_id"], "lead");
         assert_eq!(child["agent"]["leader_id"], "lead");
         assert_eq!(child["agent"]["team_id"], "t1");
-        assert!(child["agent"].get("files").is_none());
         let mut leader =
             json!({"id":"lead","agent":{"role":"leader","session_id":"lead","leader_id":"lead"}});
         crate::testing::ready(agent_context(&g, &mut leader)).unwrap();

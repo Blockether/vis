@@ -84,10 +84,9 @@ export interface Subagent {
   /** The task id under its parent, such as `a2`. Absent for a child from before task ids. */
   id?: string;
   /** waiting and blocked tasks did not start: a task in `after` did not complete yet, or never will. */
-  status: 'waiting' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'budget_limited' | 'blocked';
+  status: 'waiting' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'blocked';
   /** The task ids that must complete before this task starts. */
   after?: string[];
-  iteration_budget: number;
   iterations_used: number;
   provider?: string | null;
   model?: string | null;
@@ -98,15 +97,10 @@ export interface Subagent {
   question?: string;
   /** The Council entry of the open question. It grows with time, so it orders questions. */
   question_entry_id?: number;
-  /** An open request for more iterations. The parent answers it with extend or deny. */
-  budget_request?: { iterations?: number; reason?: string };
-  /** An open request for file access. The parent answers it with grant or deny. */
-  files_request?: { files?: AgentFiles; reason?: string };
   /** The latest Activity line of a queued or running agent, such as `Patched ~/src/a.rs`. */
   activity?: string;
   /** The newest progress note of a queued or running agent, as its leader reads it. */
   note?: string;
-  usage?: SessionUsage | null;
   /** A one-line label from `council.run`, 1-60 characters. Without it, people see `#N`. */
   title?: string;
   /** The one-line result of the finished task. */
@@ -148,15 +142,8 @@ export interface TeamClock {
 export interface AgentRun {
   start: number;
   end: number;
-  status: 'completed' | 'failed' | 'cancelled' | 'budget_limited';
+  status: 'completed' | 'failed' | 'cancelled';
   outcome?: 'passed' | 'failed';
-}
-
-/** A subagent file grant: paths or globs. Deny wins over read_only, read_only over write. */
-export interface AgentFiles {
-  write?: string[];
-  read_only?: string[];
-  deny?: string[];
 }
 
 /** The team summary of a leader session (`$defs.session_team` in the gateway schema). */

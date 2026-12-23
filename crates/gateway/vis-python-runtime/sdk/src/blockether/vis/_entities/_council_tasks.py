@@ -191,7 +191,7 @@ class CouncilWatch(_SessionTask[CouncilReadiness]):
 
 @dataclass(frozen=True, slots=True)
 class Subagent:
-    """One subagent session: its task, status, budget and route."""
+    """One subagent session: its task, status and route."""
 
     session_id: str
     parent_id: str
@@ -199,7 +199,6 @@ class Subagent:
     team_id: str
     task: str
     status: str
-    iteration_budget: int
     iterations_used: int
     role: str | None = None
     provider: str | None = None
@@ -207,12 +206,8 @@ class Subagent:
     pending_input: bool = False
     question: str | None = None
     question_entry_id: int | None = None
-    budget_request: dict[str, Any] | None = None
-    files_request: dict[str, Any] | None = None
     activity: str | None = None
     note: str | None = None
-    usage: dict[str, Any] | None = None
-    files: dict[str, list[str]] | None = None
     title: str | None = None
     result: str | None = None
     outcome: str | None = None
@@ -234,13 +229,12 @@ class Subagent:
 
 @dataclass(frozen=True, slots=True)
 class SubagentRecord:
-    """The state of one subagent after a control: answer, open question or request.
+    """The state of one subagent after a control: answer or open question.
 
-    ``status`` is ``asking`` when the child waits for its parent. Then ``question``,
-    ``budget_request`` or ``files_request`` tells what it needs. ``held`` means that a
-    human holds the queue of the child; only a person can release it. ``unknown`` names a
-    session that is not a subagent of the caller. ``warning`` reports a file overlap. A child
-    that a 429 stopped is ``failed`` with ``error`` (code ``rate_limited``). Another provider
+    ``status`` is ``asking`` when the child waits for its parent. Then ``question``
+    tells what it needs. ``held`` means that a human holds the queue of the child; only a
+    person can release it. ``unknown`` names a session that is not a subagent of the
+    caller. ``warning`` tells that a verifier gave no outcome. A child that a 429 stopped is ``failed`` with ``error`` (code ``rate_limited``). Another provider
     failure gives code ``provider_failed``. A turn that ended with another error, such as an engine fault, gives
     code ``turn_failed`` and that error as its ``message``. Every record has the same keys
     for each status; a key without a value is ``None``. A running child has values in
@@ -254,10 +248,6 @@ class SubagentRecord:
     answer: str | None = None
     question: str | None = None
     question_entry_id: int | None = None
-    budget_request: dict[str, Any] | None = None
-    files_request: dict[str, Any] | None = None
-    files: dict[str, list[str]] | None = None
-    iteration_budget: int | None = None
     iterations_used: int | None = None
     warning: str | None = None
     error: dict[str, Any] | None = None
@@ -278,12 +268,7 @@ class SubagentRecord:
                 f"{self.id or self.session_id} verify: {self.status} [{self.outcome}]"
             )
         if self.status == "asking":
-            kind = (
-                "budget"
-                if self.budget_request is not None
-                else ("files" if self.files_request is not None else "question")
-            )
-            return f"{label} #{self.question_entry_id}; kind: {kind}"
+            return f"{label} #{self.question_entry_id}"
         if self.error and self.error.get("code"):
             message = " ".join(str(self.error.get("message") or "").split())
             code = self.error["code"]

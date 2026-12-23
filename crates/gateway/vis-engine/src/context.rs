@@ -49,11 +49,8 @@ facts!(Agent {
     parent_id: String,
     leader_id: String,
     team_id: String,
-    iteration_budget: i64,
     iterations_used: i64,
     status: String,
-    files: Value,
-    budget_notice: String,
 });
 facts!(Shell {
     command: String, shell: String, started_at: i64, uptime_ms: u64,

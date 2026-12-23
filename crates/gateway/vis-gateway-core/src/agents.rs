@@ -32,9 +32,7 @@ pub struct NewAgent {
     pub status: String,
     pub model: String,
     pub provider: String,
-    pub budget: i64,
     pub inherited_turns: i64,
-    pub files: Option<Value>,
     pub key: String,
     pub fingerprint: String,
     pub checkpoint: Value,
@@ -76,8 +74,7 @@ struct OpenRequest {
     parent: String,
     entry: i64,
     sequence: i64,
-    kind: &'static str,
-    details: Value,
+    question: String,
 }
 
 #[derive(Clone, Debug)]
@@ -173,9 +170,10 @@ impl Team {
     }
 
     pub fn has_open_question(&self, parent: &str, through: i64) -> bool {
-        self.requests.borrow().values().any(|request| {
-            request.parent == parent && request.kind == "question" && request.entry <= through
-        })
+        self.requests
+            .borrow()
+            .values()
+            .any(|request| request.parent == parent && request.entry <= through)
     }
 
     fn epoch(&self, gw: &Gateway) -> Result<String, ApiError> {
@@ -254,7 +252,7 @@ impl Team {
         Ok(Ref::Watch(n).to_string())
     }
 
-    pub fn open(&self, parent: &str, child: &str, entry: i64, kind: &'static str, details: Value) {
+    pub fn open(&self, parent: &str, child: &str, entry: i64, question: &str) {
         let sequence = self.sequence.get().saturating_add(1);
         self.sequence.set(sequence);
         self.requests.borrow_mut().insert(
@@ -263,8 +261,7 @@ impl Team {
                 parent: parent.into(),
                 entry,
                 sequence,
-                kind,
-                details,
+                question: question.into(),
             },
         );
         self.settle_watches(parent, false);
@@ -334,9 +331,6 @@ pub enum Command {
     Run,
     Timeline,
     Answer,
-    Deny,
-    Extend,
-    Grant,
     Cancel,
     Record,
 }
@@ -344,7 +338,7 @@ pub enum Command {
 pub fn terminal(status: &Value) -> bool {
     matches!(
         status.as_str(),
-        Some("completed" | "failed" | "cancelled" | "budget_limited" | "blocked")
+        Some("completed" | "failed" | "cancelled" | "blocked")
     )
 }
 
@@ -392,24 +386,11 @@ fn allowed_fields(body: &Value, fields: &[&str]) -> Result<(), ApiError> {
     let obj = body
         .as_object()
         .ok_or_else(|| invalid("Expected an agents JSON object"))?;
-    if obj.keys().any(|key| !fields.contains(&key.as_str())) {
-        return Err(invalid("Invalid subagent request fields"));
-    }
-    Ok(())
-}
-
-pub fn valid_files(files: &Value) -> Result<(), ApiError> {
-    allowed_fields(files, &["write", "read_only", "deny"])?;
-    for list in files.as_object().into_iter().flat_map(Map::values) {
-        if !list.as_array().is_some_and(|rules| {
-            rules.len() <= 256
-                && rules.iter().all(|r| {
-                    r.as_str()
-                        .is_some_and(|s| !s.trim().is_empty() && s.len() <= 4096)
-                })
-        }) {
-            return Err(invalid("Invalid subagent file rules"));
-        }
+    if let Some(key) = obj.keys().find(|key| !fields.contains(&key.as_str())) {
+        return Err(invalid(format!(
+            "Unknown subagent field {key:?}. Use {}.",
+            fields.join(", ")
+        )));
     }
     Ok(())
 }
@@ -502,35 +483,19 @@ fn fit_title(args: &mut Value) -> Result<(), ApiError> {
 }
 
 fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
-    const FIELDS: &[&str] = &[
-        "task",
-        "title",
-        "role",
-        "iteration_budget",
-        "files",
-        "after",
-        "key",
-    ];
+    const FIELDS: &[&str] = &["task", "title", "role", "after", "key"];
     allowed_fields(
         args,
         if batch {
-            FIELDS.get(..6).unwrap_or(FIELDS)
+            FIELDS.get(..4).unwrap_or(FIELDS)
         } else {
             FIELDS
         },
     )?;
     council::safe_text(needed(args, "task")?, 65_536)?;
-    if let Some(files) = args.get("files") {
-        valid_files(files)?;
-    }
     fit_title(args)?;
     if args.get("key").is_some() {
         bounded(args, "key", 256, false)?;
-    }
-    if args.get("iteration_budget").is_some()
-        && args["iteration_budget"].as_i64().is_none_or(|n| n < 1)
-    {
-        return Err(invalid("Invalid subagent iteration_budget"));
     }
     if let Some(after) = args.get("after")
         && !after.as_array().is_some_and(|refs| {
@@ -683,10 +648,6 @@ async fn spawn(
         status = "waiting";
     }
     let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
-    gw.services()
-        .council
-        .check_files(sid, None, args.get("files"))
-        .await?;
     let task = needed(&args, "task")?;
     let child = council::call_id(gw)?;
     let row = store
@@ -704,9 +665,7 @@ async fn spawn(
             status: status.into(),
             model: pair.model,
             provider: pair.provider,
-            budget: args["iteration_budget"].as_i64().unwrap_or(120),
             inherited_turns: 0,
-            files: args.get("files").cloned(),
             key: key.unwrap_or_default(),
             fingerprint: fingerprint.clone(),
             checkpoint,
@@ -724,19 +683,14 @@ async fn spawn(
         return Ok(row);
     }
     if row["status"] == "queued" {
-        return dispatch(gw, row, task, None).await;
+        return dispatch(gw, row, task).await;
     }
     changed_row(gw, &row).await?;
     Ok(row)
 }
 
-async fn dispatch(
-    gw: &Gateway,
-    row: Value,
-    task: &str,
-    files: Option<&Value>,
-) -> Result<Value, ApiError> {
-    if let Err(error) = delegate(gw, &row, task, files).await {
+async fn dispatch(gw: &Gateway, row: Value, task: &str) -> Result<Value, ApiError> {
+    if let Err(error) = delegate(gw, &row, task).await {
         let failed = fail_dispatch(gw, &row, error.message()).await?;
         advance_waiting(gw, needed(&failed, "leader_id")?).await?;
         return Ok(failed);
@@ -772,12 +726,7 @@ fn delegation_key(child: &str, row: &Value) -> String {
     format!("agent-task:{child}:{resumed}")
 }
 
-async fn delegate(
-    gw: &Gateway,
-    row: &Value,
-    task: &str,
-    files: Option<&Value>,
-) -> Result<(), ApiError> {
+async fn delegate(gw: &Gateway, row: &Value, task: &str) -> Result<(), ApiError> {
     let sid = needed(row, "parent_id")?;
     let child = needed(row, "session_id")?;
     let context = gw.services().turns.parent_context(sid).ok_or_else(|| {
@@ -786,12 +735,6 @@ async fn delegate(
             "Spawn requires an active parent with Council enabled",
         )
     })?;
-    if let Some(files) = files {
-        gw.services()
-            .store
-            .agent_patch(child.into(), json!({"files":files}))
-            .await?;
-    }
     council::publish_task(
         gw,
         sid,
@@ -1372,8 +1315,6 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
         "answer",
         "question",
         "question_entry_id",
-        "budget_request",
-        "files_request",
         "notes",
         "messages",
         "step_ms",
@@ -1391,8 +1332,6 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
         "after",
         "result",
         "outcome",
-        "files",
-        "iteration_budget",
         "iterations_used",
     ] {
         result.insert(key.into(), row[key].clone());
@@ -1427,12 +1366,7 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
     if let Some(open) = gw.team().requests.borrow().get(sid) {
         result.insert("status".into(), "asking".into());
         result.insert("question_entry_id".into(), open.entry.into());
-        result.insert("question".into(), open.details["question"].clone());
-        for (kind, key) in [("files", "files_request"), ("budget", "budget_request")] {
-            if open.kind == kind {
-                result.insert(key.into(), open.details[kind].clone());
-            }
-        }
+        result.insert("question".into(), open.question.clone().into());
     }
     if row["status"] == "blocked" {
         result.insert("error".into(),json!({"code":"dependency_failed","message":"This task never started: a task in its after did not complete."}));
@@ -1497,16 +1431,9 @@ async fn reply_request(
     gw: &Gateway,
     actor: &str,
     child: &str,
-    kind: Option<&str>,
     text: &str,
 ) -> Result<bool, ApiError> {
-    let open = gw
-        .team()
-        .requests
-        .borrow()
-        .get(child)
-        .cloned()
-        .filter(|r| kind.is_none_or(|kind| r.kind == kind));
+    let open = gw.team().requests.borrow().get(child).cloned();
     let Some(open) = open else { return Ok(false) };
     let activation = gw
         .services()
@@ -1603,146 +1530,17 @@ async fn control(
 ) -> Result<Value, ApiError> {
     let fields: &[&str] = match operation {
         Command::Answer => &["session_id", "text"],
-        Command::Deny => &["session_id", "reason"],
-        Command::Extend => &["session_id", "iterations"],
-        Command::Grant => &["session_id", "files"],
         _ => &["session_id"],
     };
     allowed_fields(&args, fields)?;
     let (id, row) = controlled(gw, actor, needed(&args, "session_id")?, false).await?;
-    let mut row = row.ok_or_else(|| unknown("Unknown subagent of this session"))?;
-    let store = &gw.services().store;
+    let row = row.ok_or_else(|| unknown("Unknown subagent of this session"))?;
     match operation {
         Command::Answer => {
             let text = bounded(&args, "text", 8192, false)?;
-            if !reply_request(gw, actor, &id, None, text).await? {
+            if !reply_request(gw, actor, &id, text).await? {
                 return Err(invalid("That subagent has no open question"));
             }
-        }
-        Command::Deny => {
-            let reason = bounded(&args, "reason", 2000, false)?.trim();
-            let reason = if reason.ends_with(['.', '!', '?']) {
-                reason.into()
-            } else {
-                format!("{reason}.")
-            };
-            let budget = format!(
-                "Denied: {reason} Finish with the iterations that you have and report your state."
-            );
-            let files = format!("Denied: {reason} Continue without these files.");
-            if !reply_request(gw, actor, &id, Some("budget"), &budget).await?
-                && !reply_request(gw, actor, &id, Some("files"), &files).await?
-            {
-                return Err(invalid("That subagent has no open budget or file request"));
-            }
-        }
-        Command::Extend => {
-            let n = args["iterations"]
-                .as_i64()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| invalid("Invalid subagent iterations"))?;
-            row = store
-                .agent_extend(id.clone(), n)
-                .await?
-                .ok_or_else(|| conflict("budget-exceeded", "The subagent budget did not change"))?;
-            changed_row(gw, &row).await?;
-            reply_request(
-                gw,
-                actor,
-                &id,
-                Some("budget"),
-                &format!(
-                    "Granted {n} more iterations. New budget: {}.",
-                    row["iteration_budget"]
-                ),
-            )
-            .await?;
-        }
-        Command::Grant => {
-            if row["parent_id"] != actor || gw.services().turns.parent_context(actor).is_none() {
-                return Err(conflict(
-                    "inactive-session",
-                    "A file grant needs the parent's live session",
-                ));
-            }
-            let files = &args["files"];
-            valid_files(files)?;
-            if !files
-                .as_object()
-                .into_iter()
-                .flat_map(Map::values)
-                .any(|v| v.as_array().is_some_and(|v| !v.is_empty()))
-            {
-                return Err(invalid(
-                    "Give at least one write, read_only or deny rule in files.",
-                ));
-            }
-            gw.services()
-                .council
-                .check_files(actor, Some(&id), Some(files))
-                .await?;
-            let mut merged = row["files"].as_object().cloned().unwrap_or_default();
-            // With no write rules the child already has its parent's write access.
-            let scoped = row["files"]["write"]
-                .as_array()
-                .is_some_and(|rules| !rules.is_empty());
-            let mut added = Map::new();
-            for key in ["write", "read_only", "deny"] {
-                if key == "write" && !scoped {
-                    continue;
-                }
-                let mut rules = merged
-                    .get(key)
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                let extra: Vec<_> = files[key]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|rule| !rules.contains(rule))
-                    .cloned()
-                    .collect();
-                if !extra.is_empty() {
-                    rules.extend_from_slice(&extra);
-                    merged.insert(key.into(), Value::Array(rules));
-                    added.insert(key.into(), Value::Array(extra));
-                }
-            }
-            if !added.is_empty() {
-                row = store
-                    .agent_patch(id.clone(), json!({"files":merged}))
-                    .await?
-                    .unwrap_or(row);
-            }
-            let delta = ["write", "read_only", "deny"]
-                .into_iter()
-                .filter_map(|k| {
-                    Some(format!(
-                        "{k} {}",
-                        files[k]
-                            .as_array()?
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ))
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
-            reply_request(
-                gw,
-                actor,
-                &id,
-                Some("files"),
-                &if added.is_empty() {
-                    format!("Already granted: {delta}.")
-                } else {
-                    format!("Granted: {delta}. Your sandbox restarts before your next block.")
-                },
-            )
-            .await?;
-            changed_row(gw, &row).await?;
         }
         Command::Cancel => return cancel_child(gw, id, row).await,
         _ => (),
@@ -1807,7 +1605,7 @@ pub fn role_guide(child: bool) -> &'static str {
         "## Council: child
 - Do only your task, solo. Parent history gives context, not permission.
 - For gaps, read the parent's requests and answers by turn or keywords.
-- Ask only the parent, once: council.ask for decisions, council.ask_budget for iterations, council.ask_files for access. Report unanswered blockers.
+- Ask only the parent, once: council.ask(question). Report unanswered blockers.
 - Lead with the result. Follow the requested format or give checks and evidence."
     } else {
         "## Council: lead
@@ -2047,7 +1845,7 @@ async fn promote_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
 async fn settle_promotion(gw: &Gateway, next: Value) -> Result<Value, ApiError> {
     match str_field(&next, "status") {
         Some("queued") => {
-            let admission = async { delegate(gw, &next, needed(&next, "task")?, None).await }.await;
+            let admission = async { delegate(gw, &next, needed(&next, "task")?).await }.await;
             if let Err(error) = admission {
                 return fail_dispatch(gw, &next, error.message()).await;
             }
@@ -2129,9 +1927,6 @@ pub async fn host_call_observed(
     let command = match name {
         "council.run" => Some(Command::Run),
         "council.answer" => Some(Command::Answer),
-        "council.extend" => Some(Command::Extend),
-        "council.grant" => Some(Command::Grant),
-        "council.deny" => Some(Command::Deny),
         "council.record" => Some(Command::Record),
         _ => None,
     };
@@ -2152,9 +1947,7 @@ pub async fn host_call_observed(
             allowed_fields(&args, &["after"])?;
             gw.team().changed(gw, sid, args.get("after")).await
         }
-        "council.ask" | "council.ask_budget" | "council.ask_files" => {
-            ask(gw, sid, activation, name, args, waiting).await
-        }
+        "council.ask" => ask(gw, sid, activation, args, waiting).await,
         "council.result" => report_result(gw, sid, &args).await,
         _ => Err(invalid("Unknown Council host call")),
     }
@@ -2224,7 +2017,6 @@ async fn ask(
     gw: &Gateway,
     sid: &str,
     activation: &str,
-    name: &str,
     args: Value,
     waiting: &dyn Fn(bool),
 ) -> Result<Value, ApiError> {
@@ -2243,39 +2035,8 @@ async fn ask(
         ));
     }
     let seconds = timeout(&args, "reply_timeout", 600)?;
-    let (kind, question, details) = match name {
-        "council.ask_budget" => {
-            allowed_fields(&args, &["iterations", "reason", "reply_timeout"])?;
-            let n = args["iterations"]
-                .as_i64()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| invalid("iterations must be a positive integer"))?;
-            let why = bounded(&args, "reason", 2000, false)?;
-            (
-                "budget",
-                format!("Request for {n} more iterations: {why}"),
-                json!({"budget":{"iterations":n,"reason":why}}),
-            )
-        }
-        "council.ask_files" => {
-            allowed_fields(&args, &["files", "reason", "reply_timeout"])?;
-            valid_files(&args["files"])?;
-            let why = bounded(&args, "reason", 2000, false)?;
-            (
-                "files",
-                format!("Request for file access: {why}"),
-                json!({"files":{"files":args["files"],"reason":why}}),
-            )
-        }
-        _ => {
-            allowed_fields(&args, &["question", "reply_timeout"])?;
-            (
-                "question",
-                bounded(&args, "question", 8192, false)?.into(),
-                json!({}),
-            )
-        }
-    };
+    allowed_fields(&args, &["question", "reply_timeout"])?;
+    let question = bounded(&args, "question", 8192, false)?;
     let entry = council::publish(
         gw,
         sid,
@@ -2292,9 +2053,7 @@ async fn ask(
     let id = entry["entry_id"]
         .as_i64()
         .ok_or_else(|| invalid("Missing Council entry ID"))?;
-    let mut details = details;
-    details["question"] = question.into();
-    gw.team().open(parent, sid, id, kind, details);
+    gw.team().open(parent, sid, id, question);
     struct Close<'a>(&'a Team, &'a str, i64);
     impl Drop for Close<'_> {
         fn drop(&mut self) {
@@ -2338,36 +2097,7 @@ async fn ask(
         clock.sleep(50).await;
         waiting(false);
     };
-    if kind == "budget" {
-        let before = child["iteration_budget"].as_i64().unwrap_or_default();
-        let budget = store
-            .agent_get(sid.into())
-            .await?
-            .and_then(|v| v["iteration_budget"].as_i64())
-            .unwrap_or(before);
-        Ok(json!({"granted":budget.saturating_sub(before),"iteration_budget":budget,"reply":reply}))
-    } else if kind == "files" {
-        let saved = store.agent_get(sid.into()).await?;
-        let files = saved
-            .as_ref()
-            .map(|row| &row["files"])
-            .unwrap_or(&Value::Null);
-        let missing: Vec<_> = args["files"]["write"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|rule| {
-                !files["write"]
-                    .as_array()
-                    .is_some_and(|granted| granted.contains(rule))
-            })
-            .collect();
-        Ok(
-            json!({"granted":!reply.is_null() && &child["files"] != files && missing.is_empty(),"files":files,"missing":missing,"reply":reply}),
-        )
-    } else {
-        Ok(reply)
-    }
+    Ok(reply)
 }
 
 fn attempt_task(id: &str, a: &Attempt) -> Value {
@@ -2794,8 +2524,7 @@ mod tests {
     #[test]
     fn only_a_delivered_and_unanswered_child_question_can_suspend_the_leader() {
         let team = Team::default();
-        team.open("leader", "child", 7, "question", json!({}));
-        team.open("leader", "sibling", 6, "budget", json!({}));
+        team.open("leader", "child", 7, "May I?");
         assert!(!team.has_open_question("leader", 6));
         assert!(!team.has_open_question("other", 8));
         assert!(team.has_open_question("leader", 7));
@@ -2831,7 +2560,7 @@ mod tests {
                 },
             );
         }
-        team.open("leader", "child", 7, "question", json!({}));
+        team.open("leader", "child", 7, "May I?");
         team.published(&json!({"reply_to":7}));
         let watches = team.watches.borrow();
         assert_eq!(
@@ -3142,7 +2871,7 @@ mod tests {
         use crate::testing::ready;
         let row = |id: &str, team: &str, turns: Value| {
             json!({"session_id":id,"parent_id":"leader","leader_id":"leader","team_id":team,
-                "task":"check","status":"completed","iteration_budget":4,"iterations_used":1,
+                "task":"check","status":"completed","iterations_used":1,
                 "spawn_key":"k","spawn_fingerprint":"f","turn_ids":turns})
         };
         let store = Rc::new(Rows(RefCell::new(vec![
@@ -3193,13 +2922,7 @@ mod tests {
                 Box::pin(async { Ok(json!({})) })
             }
         }
-        for status in [
-            "completed",
-            "failed",
-            "cancelled",
-            "budget_limited",
-            "blocked",
-        ] {
+        for status in ["completed", "failed", "cancelled", "blocked"] {
             let store = Rc::new(Rows(RefCell::new(vec![json!({
                 "session_id":"a","leader_id":"leader","status":"running"
             })])));

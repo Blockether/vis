@@ -686,7 +686,7 @@ describe('the turn beside the one being read is never skipped', () => {
   it('restores the team timeline when its turn scrolls back into view', () => {
     const member = {
       session_id: 'a', team_id: 'turn', task: 'Task', status: 'completed' as const,
-      parent_id: 'p', leader_id: 'p', iteration_budget: 4, iterations_used: 1,
+      parent_id: 'p', leader_id: 'p', iterations_used: 1,
       created_at: 1_700_000_000_000, finished_at: 1_700_000_005_000,
     };
     const { container, getByRole } = render(

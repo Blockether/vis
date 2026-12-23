@@ -41,9 +41,6 @@ pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
         subagents,
     ),
     (Method::Post, "/v1/sessions/:sid/agents/answer", subagents),
-    (Method::Post, "/v1/sessions/:sid/agents/deny", subagents),
-    (Method::Post, "/v1/sessions/:sid/agents/extend", subagents),
-    (Method::Post, "/v1/sessions/:sid/agents/grant", subagents),
     (Method::Post, "/v1/sessions/:sid/agents/run", subagents),
 ];
 
@@ -193,9 +190,6 @@ fn subagents<'a>(
         let command = match request.path.rsplit('/').next().unwrap_or_default() {
             "timeline" => Command::Timeline,
             "answer" => Command::Answer,
-            "deny" => Command::Deny,
-            "grant" => Command::Grant,
-            "extend" => Command::Extend,
             "run" => Command::Run,
             _ => Command::Spawn,
         };

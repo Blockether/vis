@@ -5356,7 +5356,7 @@
           "request_schema": "agents.json#/$defs/spawn",
           "tag": "mutation",
           "summary": "Start a subagent",
-          "description": "Start a managed subagent from the parent session’s active model checkpoint. The gateway checks that the session allows subagents and that the requested access is permitted.",
+          "description": "Start a managed subagent from the parent session’s active model checkpoint. The gateway checks that the session allows subagents. The subagent has the access of its leader and no step limit.",
           "section": "Subagents",
           "statuses": {
             "200": {
@@ -5388,72 +5388,6 @@
         }
       },
       "path": "/v1/sessions/:sid/agents/answer"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "extension": "background",
-          "response_schema": "agent_records",
-          "request_schema": "agents.json#/$defs/deny",
-          "tag": "mutation",
-          "summary": "Deny a subagent request",
-          "description": "Deny the named subagent’s pending request and send the reason as a Council reply.",
-          "section": "Subagents",
-          "statuses": {
-            "200": {
-              "description": "The subagent records."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/agents/deny"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "extension": "background",
-          "response_schema": "agent_records",
-          "request_schema": "agents.json#/$defs/extend",
-          "tag": "mutation",
-          "summary": "Extend a subagent budget",
-          "description": "Grant the named subagent more model iterations. If the subagent has an open budget request, this also answers it in Council.",
-          "section": "Subagents",
-          "statuses": {
-            "200": {
-              "description": "The subagent records."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/agents/extend"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "extension": "callback",
-          "response_schema": "agent_records",
-          "request_schema": "agents.json#/$defs/grant",
-          "tag": "mutation",
-          "summary": "Grant subagent file access",
-          "description": "Grant the named subagent access to the specified files. The parent’s access policy controls what the subagent can receive.",
-          "section": "Subagents",
-          "statuses": {
-            "200": {
-              "description": "The subagent records."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/agents/grant"
     },
     {
       "audience": "sdk",
@@ -13434,196 +13368,6 @@
         "session_id": {
           "$ref": "agents.json#/$defs/agent/properties/session_id"
         },
-        "id": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/id"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "parent_id": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/parent_id"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "leader_id": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/leader_id"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "team_id": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/team_id"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "task": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/task"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "title": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/title"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "role": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/role"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "status": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/status"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "after": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/after"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "iteration_budget": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/iteration_budget"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "iterations_used": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/iterations_used"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "provider": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/provider"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "model": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/model"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pending_input": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/pending_input"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pending_input_count": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/pending_input_count"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "question": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/question"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "question_entry_id": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/question_entry_id"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "budget_request": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/budget_request"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "files_request": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/files_request"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "activity": {
           "anyOf": [
             {
@@ -13643,132 +13387,12 @@
               "type": "null"
             }
           ]
-        },
-        "result": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/result"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "outcome": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/outcome"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "usage": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/usage"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "files": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/files"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "created_at": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/created_at"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "resumed_at": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/resumed_at"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "finished_at": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/finished_at"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "turn_ids": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/turn_ids"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "runs": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/runs"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "worked_ms": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/worked_ms"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "busy_started_at": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/busy_started_at"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "elapsed_ms": {
-          "anyOf": [
-            {
-              "$ref": "agents.json#/$defs/agent/properties/elapsed_ms"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
         "session_id"
       ],
-      "additionalProperties": true
+      "additionalProperties": false
     },
     "session_group_color": {
       "type": "string",
@@ -22801,29 +22425,12 @@
         "task_entry_id": {
           "$ref": "council.json#/$defs/entry_id"
         },
-        "iteration_budget": {
-          "type": "integer",
-          "minimum": 1
-        },
         "iterations_used": {
           "type": "integer",
           "minimum": 0
         },
         "status": {
           "$ref": "agents.json#/$defs/agent/properties/status"
-        },
-        "files": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "budget_notice": {
-          "type": "string",
-          "minLength": 1
         }
       },
       "required": [

@@ -110,7 +110,7 @@ describe('Escape over a running turn', () => {
   // leader turn also stops its subagents, so a subagent session has no stop of its own.
   it('has no stop in a working subagent session, and Escape leaves its turn running', async () => {
     const cancelTurn = vi.fn(() => Promise.resolve(null));
-    const row = { session_id: 's1', parent_id: 'lead', leader_id: 'lead', team_id: 't1', task: 'Fix', status: 'running', iteration_budget: 4, iterations_used: 1 };
+    const row = { session_id: 's1', parent_id: 'lead', leader_id: 'lead', team_id: 't1', task: 'Fix', status: 'running', iterations_used: 1 };
     renderSessionScreen({
       session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
       client: { cachedRunningTurn: runningTurn, cancelTurn, cachedAgents: () => [row] },

@@ -554,20 +554,12 @@ impl vis_inference::DictationLanguageStore for NativeStore {
     }
 }
 
-/// One store read supplies the agent grants and the setting owners for a block.
+/// One store read supplies the agent row and the setting owners for a block.
 pub(crate) struct BlockInputs {
     pub agent: Option<Value>,
     pub root: Option<String>,
     pub group: Option<Settings>,
     pub session: Settings,
-}
-
-impl BlockInputs {
-    pub(crate) fn files(&self) -> Value {
-        self.agent
-            .as_ref()
-            .map_or(Value::Null, |row| row["files"].clone())
-    }
 }
 
 impl NativeStore {
@@ -775,9 +767,6 @@ impl Store for NativeStore {
     }
     fn agent_create(&self, input: vis_gateway_core::agents::NewAgent) -> StoreFuture<'_, Value> {
         agents::create(self, input)
-    }
-    fn agent_extend(&self, id: String, iterations: i64) -> StoreFuture<'_, Option<Value>> {
-        agents::extend(self, id, iterations)
     }
     fn agent_patch(&self, id: String, patch: Value) -> StoreFuture<'_, Option<Value>> {
         agents::patch(self, id, patch)

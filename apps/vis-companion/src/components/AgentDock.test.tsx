@@ -8,7 +8,7 @@ import { AgentDock, TeamPhase } from './AgentDock';
 import { TurnPhaseLine } from './ChatContent';
 
 const base: Subagent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',
-  task: 'Read the logs', role: 'research', status: 'running', iteration_budget: 30, iterations_used: 12 };
+  task: 'Read the logs', role: 'research', status: 'running', iterations_used: 12 };
 // A subagent that asks its leader. The leader answers it; the person never sees the question.
 const asking: Subagent = { ...base, session_id: 'a2', task: 'Fix the bug', role: 'implement',
   question: 'Keep the old API?', question_entry_id: 40 };

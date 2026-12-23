@@ -621,13 +621,12 @@ class ToolSummaryTest(unittest.TestCase):
             repr(session_bindings.result("council.members", value)).splitlines(),
         )
 
-    def test_a_record_shows_status_budget_and_answer(self):
+    def test_a_record_shows_status_iterations_and_answer(self):
         value = [
             {
                 "session_id": "a1",
                 "status": "completed",
                 "iterations_used": 42,
-                "iteration_budget": 100,
                 "result": "Implemented compact prints.",
                 "answer": "Done.",
                 "error": None,
@@ -636,7 +635,7 @@ class ToolSummaryTest(unittest.TestCase):
         ]
         self.assertEqual(
             [
-                "a1 · completed · 42/100 iterations",
+                "a1 · completed · 42 iterations",
                 "result: Implemented compact prints.",
                 "answer: Done.",
                 "a2 · failed",

@@ -216,6 +216,7 @@ child session that ran it.
 | `reply_required` | The request becomes `interrupted` when the turn that saw it ends without an answer. The requester gets a message about it. |
 | Saved message | Confirms logging only. |
 
+A subagent runs until it is done and can use the same files as its leader.
 Managed subagents follow these rules.
 
 | When | What Vis does |
@@ -223,10 +224,9 @@ Managed subagents follow these rules.
 | You stop the leader's turn | Cancels every active child Task, including those the leader is not waiting for. |
 | The leader's turn fails | Cancels every active child Task. A gateway restart keeps them. |
 | The leader answers while a child runs | Refuses the answer until each child ends or the leader cancels it. A child question for you still ends the turn. |
-| A child uses all its iterations | Keeps the child idle until the leader adds iterations and starts a follow-up. |
 | A child stops | Accepts a follow-up only during the leader's active turn. |
-| The leader cancels a child | Clears the need to answer its open question, budget request, or file request, even if the child restarts. Only requests from the new task need a reply. |
-| The leader pings a finished, failed or stopped child | Starts a new Task in the same child session, with its context. In a session block, the receipt's `tasks` holds that Task; await it for the answer. `files` grants file access for that Task only. By default, the child gets its original spawn grant. |
+| The leader cancels a child | Clears the need to answer its open question, even if the child restarts. Only questions from the new task need a reply. |
+| The leader pings a finished, failed or stopped child | Starts a new Task in the same child session, with its context. In a session block, the receipt's `tasks` holds that Task; await it for the answer. |
 | The leader starts waiting while the child has an open question | Returns at once. |
 
 ### Automatic replies

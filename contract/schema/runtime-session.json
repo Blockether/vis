@@ -93,11 +93,8 @@
         "agent": {"type": "object", "additionalProperties": false, "properties": {
           "role": {"type": "string"}, "interactive": {"type": "boolean"},
           "parent_id": {"type": "string"}, "leader_id": {"type": "string"}, "team_id": {"type": "string"},
-          "iteration_budget": {"$ref": "#/$defs/count"}, "iterations_used": {"$ref": "#/$defs/count"},
-          "status": {"type": "string"}, "budget_notice": {"type": "string"},
-          "files": {"type": "object", "additionalProperties": false, "properties": {
-            "write": {"$ref": "#/$defs/strings"}, "read_only": {"$ref": "#/$defs/strings"}, "deny": {"$ref": "#/$defs/strings"}
-          }}
+          "iterations_used": {"$ref": "#/$defs/count"},
+          "status": {"type": "string"}
         }},
         "environment": {"type": "object", "additionalProperties": false, "properties": {
           "os": {"type": "string"}, "shell": {"type": "string"}, "clock": {"type": "string"}

@@ -153,6 +153,7 @@ CREATE TABLE session_soul (
 );
 
 -- Managed delegation metadata. Context is a model-message snapshot, never runtime handles.
+-- BEGIN SESSION AGENT
 CREATE TABLE session_agent (
   session_id       TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   parent_id        TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
@@ -167,13 +168,10 @@ CREATE TABLE session_agent (
   -- waiting = a task in after did not end yet; blocked = a task in after did not complete.
   status           TEXT NOT NULL DEFAULT 'queued'
                    CHECK (status IN ('waiting', 'queued', 'running', 'completed', 'failed', 'cancelled',
-                                     'budget_limited', 'blocked')),
+                                     'blocked')),
   depth            INTEGER NOT NULL CHECK (depth BETWEEN 1 AND 2),
-  iteration_budget INTEGER NOT NULL DEFAULT 64 CHECK (iteration_budget >= 1),
   iterations_used  INTEGER NOT NULL DEFAULT 0 CHECK (iterations_used >= 0),
   inherited_turns  INTEGER NOT NULL,
-  -- Subagent file grant: {"write", "read_only", "deny"} rules, also for future files.
-  files            TEXT CHECK (files IS NULL OR json_valid(files)),
   spawn_key        TEXT NOT NULL,
   spawn_fingerprint TEXT NOT NULL,
   checkpoint       TEXT NOT NULL,
@@ -210,6 +208,13 @@ CREATE TABLE session_agent (
   CHECK (session_id <> parent_id AND session_id <> leader_id)
 );
 
+CREATE INDEX idx_session_agent_team ON session_agent(team_id, created_at);
+CREATE INDEX idx_session_agent_parent ON session_agent(parent_id, created_at);
+CREATE INDEX idx_session_agent_leader_status ON session_agent(leader_id, status);
+CREATE UNIQUE INDEX idx_session_agent_ordinal ON session_agent(parent_id, ordinal)
+  WHERE ordinal IS NOT NULL;
+-- END SESSION AGENT
+
 -- The clock of each team: the agents that worked in one turn of a leader. The write of an agent
 -- row stores it in the same transaction, so no reader adds
 -- the tasks of the agents again.
@@ -223,12 +228,6 @@ CREATE TABLE session_team (
   busy_started_at INTEGER,
   PRIMARY KEY (leader_id, turn_id)
 );
-
-CREATE INDEX idx_session_agent_team ON session_agent(team_id, created_at);
-CREATE INDEX idx_session_agent_parent ON session_agent(parent_id, created_at);
-CREATE INDEX idx_session_agent_leader_status ON session_agent(leader_id, status);
-CREATE UNIQUE INDEX idx_session_agent_ordinal ON session_agent(parent_id, ordinal)
-  WHERE ordinal IS NOT NULL;
 
 CREATE INDEX idx_session_soul_parent ON session_soul(parent_state_id)
   WHERE parent_state_id IS NOT NULL;

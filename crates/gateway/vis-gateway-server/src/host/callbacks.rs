@@ -54,34 +54,9 @@ const CALLS: &[(&str, &[&str], &str)] = &[
         "Ask the leader a question and wait for the answer.",
     ),
     (
-        "council.ask_budget",
-        &["iterations", "reason"],
-        "Ask the leader for more iterations.",
-    ),
-    (
-        "council.ask_files",
-        &["files", "reason"],
-        "Ask the leader for access to files.",
-    ),
-    (
         "council.answer",
         &["session_id", "text"],
         "Answer the open question of a child.",
-    ),
-    (
-        "council.extend",
-        &["session_id", "iterations"],
-        "Add iterations to the budget of a child.",
-    ),
-    (
-        "council.grant",
-        &["session_id", "files"],
-        "Grant a child access to files.",
-    ),
-    (
-        "council.deny",
-        &["session_id", "reason"],
-        "Refuse the open request of a child.",
     ),
     (
         "council.result",
@@ -114,6 +89,15 @@ const CALLS: &[(&str, &[&str], &str)] = &[
         &[],
         "List the active sessions of the group.",
     ),
+];
+
+/// Calls that managed a limit. The error tells an old block that no limit exists.
+const LIMIT_CALLS: &[&str] = &[
+    "council.ask_budget",
+    "council.ask_files",
+    "council.extend",
+    "council.grant",
+    "council.deny",
 ];
 
 /// List the secrets of the session. No value comes back.
@@ -172,7 +156,7 @@ fn council_call(name: &str, council: bool, subagents: bool) -> bool {
 
 fn council_options(tool: &str) -> &'static [&'static str] {
     match tool {
-        "council.ask" | "council.ask_budget" | "council.ask_files" => &["reply_timeout"],
+        "council.ask" => &["reply_timeout"],
         "council.result" => &["outcome"],
         "council.changed" => &["after"],
         "council.publish" => &[
@@ -183,7 +167,6 @@ fn council_options(tool: &str) -> &'static [&'static str] {
             "idempotency_key",
             "reply_required",
             "reply_to",
-            "files",
         ],
         _ => vis_guest::runtime::services::council_read_options(tool).unwrap_or_default(),
     }
@@ -429,6 +412,13 @@ fn task(id: &Value) -> Option<&str> {
 }
 
 fn arguments(name: &str, args: HostArguments) -> Result<Value, ApiError> {
+    if LIMIT_CALLS.contains(&name) {
+        return Err(ApiError::new(
+            400,
+            "invalid-request",
+            "There is no limit. Continue the task.",
+        ));
+    }
     let positions = CALLS
         .iter()
         .chain(SECRET_CALLS)
@@ -488,24 +478,6 @@ const COUNCIL_IDS: &[(&str, &[&str], &str, &str)] = &[
         &["session_id"],
         "text",
         "council.answer takes the session ID string of a child; council.members lists them",
-    ),
-    (
-        "council.extend",
-        &["session_id"],
-        "text",
-        "council.extend takes the session ID string of a child; council.members lists them",
-    ),
-    (
-        "council.grant",
-        &["session_id"],
-        "text",
-        "council.grant takes the session ID string of a child; council.members lists them",
-    ),
-    (
-        "council.deny",
-        &["session_id"],
-        "text",
-        "council.deny takes the session ID string of a child; council.members lists them",
     ),
     (
         "council.publish",
@@ -1067,6 +1039,20 @@ mod tests {
             text.contains("\"entry_id\"") && text.contains("an integer entry ID"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_removed_limit_call_says_that_no_limit_exists() {
+        let bindings = Bindings {
+            council: true,
+            subagents: true,
+            ..Default::default()
+        };
+        for name in LIMIT_CALLS {
+            let text = message(call(name, json!({"reason": "more"})).unwrap_err());
+            assert_eq!(text, "There is no limit. Continue the task.", "{name}");
+            assert!(bindings.declarations().iter().all(|row| row.tool != *name));
+        }
     }
 
     #[test]

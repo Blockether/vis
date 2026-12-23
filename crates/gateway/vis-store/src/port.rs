@@ -318,7 +318,6 @@ pub trait AgentStore {
     fn agent_update(&self, sid: &str, patch: &AgentPatch) -> Result<Option<Agent>>;
     /// Count one more step and mark the child as running, unless its leader cancelled it.
     fn agent_claim_iteration(&self, sid: &str) -> Result<AgentClaim>;
-    fn agent_extend_budget(&self, sid: &str, iterations: i64) -> Result<Option<Agent>>;
     fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> Result<Option<Agent>>;
     fn agent_create(&self, input: &AgentCreate) -> Result<Agent>;
     fn agent_timeline(&self, sid: &str, since: i64) -> Result<Vec<Value>>;

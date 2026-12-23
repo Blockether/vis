@@ -7,7 +7,7 @@ SQLite uses `session_root` for session roots. Routing logs live at `logs/<date>/
 - At startup the gateway picks a backend behind `vis_store::Store`, which combines domain traits such as `SessionStore`, `TurnStore` and `CouncilStore`. The native store thread maps typed commands to these traits. Keep SQL and synchronous reads outside `vis-gateway-core`. The caller supplies process identity for pending turns, Tasks and Activity.
 - The Activity presenter validates events and builds durable rows for `activity_apply`. It groups rows and bounds wire pages by rows, bytes and search. Iteration and trace assembly load the Activity history reference. Storage skips guesses from operation names and legacy inline views.
 - The host resolves external attachment URIs. SQLite saves goals and compares revisions in one write. Callers handle transitions and events.
-- The host scheduler and delivery worker alone use private automation fields. They run work, send callbacks and manage credentials. Serialize public fields for clients. For agent follow-up, the host checks authorization, leader activation and process ownership. The store enforces budget and durable status.
+- The host scheduler and delivery worker alone use private automation fields. They run work, send callbacks and manage credentials. Serialize public fields for clients. For agent follow-up, the host checks authorization, leader activation and process ownership. The store enforces durable status.
 - Devices and APNs credentials use `devices.json`. Pairing, Web Push keys and MCP JSON, tokens and secrets use separate host files. The gateway owns routing and leases. Extension API records use generic aggregates.
 
 ## Session context
@@ -205,7 +205,6 @@ The host reads them as steps with revision 1 and the status of the row.
 | delete pending turn | `delete_pending_turn` |
 | list pending turns | `list_pending_turns` |
 | list session parked turns | `list_session_parked_turns` — Caller supplies an owner check. This operation does not inspect process state. |
-| agent extend budget | `agent_extend_budget` |
 | agent resume | `agent_resume` |
 | agent team counts | `agent_team_counts` |
 | agent end orphan | `agent_end_orphan` |

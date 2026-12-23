@@ -308,7 +308,7 @@ def council_call(ident, name, args):
 
 
 def council_result(text):
-    """Read the JSON value between the iteration header and any budget notice."""
+    """Read the JSON value between the iteration header and any notice."""
     return json.JSONDecoder().raw_decode(text.split("\n", 1)[1])[0]
 
 
@@ -330,8 +330,8 @@ def council_script(messages):
         return reply("Second child completed.")
     if "run" not in results:
         return council_call("run", "council.run", {"tasks": [
-            {"task": "Council fixture child asks", "role": "implement", "iteration_budget": 6},
-            {"task": "Council fixture child works", "role": "research", "iteration_budget": 6}]})
+            {"task": "Council fixture child asks", "role": "implement"},
+            {"task": "Council fixture child works", "role": "research"}]})
     if "changed" not in results:
         return council_call("changed", "council.changed", {})
     first, second = council_result(results["run"])

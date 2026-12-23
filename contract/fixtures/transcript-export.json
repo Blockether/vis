@@ -31,7 +31,6 @@
             "title": "Fix the parser",
             "task": "Fix the parser",
             "status": "completed",
-            "iteration_budget": 4,
             "iterations_used": 1,
             "created_at": 1794819600000,
             "finished_at": 1794819601000
@@ -60,7 +59,6 @@
         "title": "Fix the parser",
         "task": "Fix the parser",
         "status": "completed",
-        "iteration_budget": 4,
         "iterations_used": 1,
         "created_at": 1794819600000,
         "finished_at": 1794819601000
@@ -90,7 +88,6 @@
                 "title": "Read the logs",
                 "task": "Read the logs",
                 "status": "completed",
-                "iteration_budget": 4,
                 "iterations_used": 1,
                 "created_at": 1794819600000,
                 "finished_at": 1794819601000
@@ -119,7 +116,6 @@
             "title": "Read the logs",
             "task": "Read the logs",
             "status": "completed",
-            "iteration_budget": 4,
             "iterations_used": 1,
             "created_at": 1794819600000,
             "finished_at": 1794819601000

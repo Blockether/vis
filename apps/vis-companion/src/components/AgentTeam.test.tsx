@@ -42,8 +42,8 @@ function waitActivity(operation: string, duration_ms?: number): NonNullable<impo
   };
 }
 const child: Subagent = { session_id: 'child', parent_id: 'leader', leader_id: 'leader', team_id: 'turn-1',
-  task: 'Verify the contract', status: 'running', iteration_budget: 4, iterations_used: 2,
-  provider: 'p', model: 'small', usage: { cost_usd: 0.0123 }, created_at: T0 };
+  task: 'Verify the contract', status: 'running', iterations_used: 2,
+  provider: 'p', model: 'small', created_at: T0 };
 const props = { onOpen: vi.fn() };
 
 // The transcript folds a team to its line (user decision), so a test of its table opens it first.
@@ -285,19 +285,19 @@ it('shows the live leader note and leaves the final answer to the transcript', (
 });
 
 describe('agent rows', () => {
-  // A subagent asks only its leader. Its question or request is no status for a person.
-  // A passed verdict is done; a failed verdict and a spent budget are failed; a cancel is cancelled.
+  // A subagent asks only its leader. Its question is no status for a person.
+  // A passed verdict is done; a failed verdict is failed; a cancel is cancelled.
   // Council run dependencies: a task that waits for earlier tasks is waiting, not failed.
   it('reads every status as one word, and a question to the leader as running', () => {
     const words = [
-      { status: 'queued' }, { status: 'running' }, { question: 'Which branch?' }, { budget_request: { iterations: 8 } },
-      { files_request: { reason: 'Docs' } }, { pending_input: true }, { status: 'completed' },
+      { status: 'queued' }, { status: 'running' }, { question: 'Which branch?' },
+      { pending_input: true }, { status: 'completed' },
       { status: 'completed', outcome: 'passed' }, { status: 'completed', outcome: 'failed' }, { status: 'failed' },
-      { status: 'cancelled' }, { status: 'budget_limited' }, { status: 'waiting' }, { status: 'blocked' },
+      { status: 'cancelled' }, { status: 'waiting' }, { status: 'blocked' },
     ].map((change) => agentStatus({ ...child, ...change } as Subagent).text);
     expect(words).toEqual([
-      'queued', 'running', 'running', 'running', 'running', 'running', 'done',
-      'done', 'failed', 'failed', 'cancelled', 'failed', 'waiting', 'blocked',
+      'queued', 'running', 'running', 'running', 'done',
+      'done', 'failed', 'failed', 'cancelled', 'waiting', 'blocked',
     ]);
   });
 
@@ -520,7 +520,7 @@ describe('agent rows', () => {
   });
 
   it('shows what a working agent does now: its newest note or its task, then its result', () => {
-    const asks = { question: 'Keep the old API?', budget_request: { iterations: 8, reason: 'Slow tests' } };
+    const asks = { question: 'Keep the old API?' };
     expect(agentUpdate({ ...child, ...asks, note: 'The bug is in tokenize', activity: 'Read ~/a.rs' })).toBe('The bug is in tokenize');
     // User report 2026-12-22: a raw command stood where the note belongs. Activity is never a note.
     expect(agentUpdate({ ...child, task: 'Check the links.', activity: 'head -60 a.rs' })).toBe('Check the links.');
@@ -529,12 +529,11 @@ describe('agent rows', () => {
     // Without a result, the update gives the end that `failed` hides.
     // STATUS already says CANCELLED: the update does not say it again.
     expect(agentUpdate({ ...child, status: 'cancelled', note: 'Old note' })).toBeUndefined();
-    expect(agentUpdate({ ...child, status: 'budget_limited' })).toBe('out of budget');
-    expect(agentUpdate({ ...child, status: 'budget_limited', result: 'Read 41 of 60 files' })).toBe('Read 41 of 60 files');
+    expect(agentUpdate({ ...child, status: 'failed', result: 'Read 41 of 60 files' })).toBe('Read 41 of 60 files');
     expect(agentUpdate({ ...child, status: 'failed' })).toBeUndefined();
     renderOpen(<TurnAgents {...props} agents={[{ ...child, ...asks, note: 'The bug is in tokenize' }]} />);
     expect(rowTexts()[0]).toMatch(/^—A1The bug is in tokenize/);
-    expect(screen.queryByText(/old API|Slow tests/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/old API/)).not.toBeInTheDocument();
   });
 
   it('shows no command under an agent that has no note yet', () => {
@@ -559,14 +558,14 @@ describe('agent rows', () => {
 
   // A form of a subagent opens in the form prompt of the leader session, like any
   // other form. Its row has no control for it.
-  it('shows an agent with an open form as running, with no control for its requests', () => {
+  it('shows an agent with an open form as running, with no control for its question', () => {
     const onOpen = vi.fn();
     renderOpen(<TurnAgents {...props} onOpen={onOpen} agents={[
       { ...child, pending_input: true },
-      { ...child, session_id: 'asks', question: 'Keep the old API?', budget_request: { iterations: 8 } },
+      { ...child, session_id: 'asks', question: 'Keep the old API?' },
     ]} />);
     expect(screen.queryByText('needs you')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^(Answer|Grant|Deny|Later)/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Answer|Later)/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Keep the old API?')).not.toBeInTheDocument();
   });
 

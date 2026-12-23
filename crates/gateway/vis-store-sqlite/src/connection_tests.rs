@@ -753,6 +753,309 @@ fn upgrades_generation_49_with_the_turn_steps_and_no_rewrite() {
     assert_eq!(store.turns_steps(&ids).unwrap()[&turn][0].step, step);
 }
 
+/// The agent table of generations 47 to 50, with the step limit and the file grant.
+const LIMITED_AGENTS: &str = "DROP TABLE session_agent;
+CREATE TABLE session_agent (
+  session_id       TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
+  parent_id        TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
+  leader_id        TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
+  team_id          TEXT NOT NULL,
+  task             TEXT NOT NULL CHECK (trim(task) <> ''),
+  role             TEXT,
+  title            TEXT CHECK (title IS NULL OR trim(title) <> ''),
+  status           TEXT NOT NULL DEFAULT 'queued'
+                   CHECK (status IN ('waiting', 'queued', 'running', 'completed', 'failed', 'cancelled',
+                                     'budget_limited', 'blocked')),
+  depth            INTEGER NOT NULL CHECK (depth BETWEEN 1 AND 2),
+  iteration_budget INTEGER NOT NULL DEFAULT 64 CHECK (iteration_budget >= 1),
+  iterations_used  INTEGER NOT NULL DEFAULT 0 CHECK (iterations_used >= 0),
+  inherited_turns  INTEGER NOT NULL,
+  files            TEXT CHECK (files IS NULL OR json_valid(files)),
+  spawn_key        TEXT NOT NULL,
+  spawn_fingerprint TEXT NOT NULL,
+  checkpoint       TEXT NOT NULL,
+  created_at       INTEGER NOT NULL,
+  resumed_turns    INTEGER NOT NULL DEFAULT 0 CHECK (resumed_turns >= 0),
+  resumed_at       INTEGER,
+  result           TEXT,
+  outcome          TEXT CHECK (outcome IS NULL OR outcome IN ('passed', 'failed')),
+  finished_at      INTEGER,
+  ordinal          INTEGER CHECK (ordinal IS NULL OR ordinal >= 1),
+  after            TEXT CHECK (after IS NULL OR json_valid(after)),
+  runs             TEXT CHECK (runs IS NULL OR json_valid(runs)),
+  worked_ms        INTEGER NOT NULL DEFAULT 0 CHECK (worked_ms >= 0),
+  turn_ids         TEXT CHECK (turn_ids IS NULL OR json_valid(turn_ids)),
+  claimed_at       INTEGER,
+  started_at       INTEGER,
+  UNIQUE (parent_id, spawn_key),
+  CHECK (session_id <> parent_id AND session_id <> leader_id)
+);
+CREATE INDEX idx_session_agent_team ON session_agent(team_id, created_at);
+CREATE INDEX idx_session_agent_parent ON session_agent(parent_id, created_at);
+CREATE INDEX idx_session_agent_leader_status ON session_agent(leader_id, status);
+CREATE UNIQUE INDEX idx_session_agent_ordinal ON session_agent(parent_id, ordinal)
+  WHERE ordinal IS NOT NULL;";
+
+const LIMITED_ROWS: &str = r#"
+INSERT INTO session_soul(id,created_at)
+  VALUES('leader',0),('stopped',1),('bare',2),('busy',3),('ended',4),('nulls',5);
+INSERT INTO session_agent VALUES
+ ('stopped','leader','leader','team','check','research','Look','budget_limited',1,4,4,2,
+  '{"write":["src/**"]}','k1','f1',x'0102',10,1,11,'Half done.','failed',30,1,NULL,NULL,20,
+  '["team","later"]',29,12),
+ ('bare','leader','leader','team','check',NULL,NULL,'budget_limited',1,4,4,0,
+  NULL,'k2','f2','[]',10,0,NULL,NULL,NULL,30,2,NULL,NULL,20,NULL,29,12),
+ ('busy','leader','leader','team','check','verify',NULL,'running',1,4,4,0,
+  NULL,'k3','f3','[]',10,0,NULL,NULL,NULL,NULL,3,NULL,NULL,0,NULL,29,12),
+ ('ended','leader','leader','team','check',NULL,NULL,'completed',2,64,9,0,
+  '{"deny":["secret"]}','k4','f4','[]',10,2,15,'Done.','passed',40,4,'[1,2]',
+  '[{"start":1,"end":2,"status":"failed"},{"start":3,"end":4,"status":"budget_limited","outcome":"failed"},{"start":5,"end":6,"status":"completed"}]',
+  20,NULL,29,12),
+ ('nulls','leader','leader','team','check',NULL,NULL,'waiting',1,64,0,0,
+  NULL,'k5','f5','',10,0,NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL);
+INSERT INTO council_entry(id,group_id,author_sid,activation_id,reply_required,title,content,created_at,idempotency_key,fingerprint) VALUES
+ (1,'g','stopped','t',1,'a','Request for 20 more iterations: tests remain',1,'a','a'),
+ (2,'g','stopped','t',1,'b','Request for file access: src/b.rs',2,'b','b'),
+ (3,'g','ended','t',1,'c','Request for 5 more iterations: one more file',3,'c','c'),
+ (4,'g','busy','t',1,'d','Which name do you want?',4,'d','d');
+INSERT INTO council_entry(id,group_id,author_sid,activation_id,thread_id,reply_to,content,created_at,idempotency_key,fingerprint)
+ VALUES(5,'g','leader','t',3,3,'Yes.',5,'e','e');
+INSERT INTO council_ping VALUES
+ ('leader','g',1,'pending',NULL,NULL,NULL),
+ ('leader','g',2,'delivered',NULL,'turn',7),
+ ('leader','g',3,'replied',5,'turn',7),
+ ('leader','g',4,'pending',NULL,NULL,NULL);
+"#;
+
+/// A closed store of `generation` whose agents have limits.
+fn limited_store(temp: &Temp, generation: i64) -> Connection {
+    SqliteStore::open(&temp.0).unwrap().close();
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    db.execute_batch(LIMITED_AGENTS).unwrap();
+    db.execute_batch(LIMITED_ROWS).unwrap();
+    if generation < 50 {
+        db.execute_batch("DROP TABLE session_turn_step;").unwrap();
+    }
+    db.execute("UPDATE vis_schema SET generation=?1", [generation])
+        .unwrap();
+    db
+}
+
+/// Every value of `table` with its column name, in the order of the rows.
+fn dump(db: &Connection, table: &str) -> Vec<Vec<(String, rusqlite::types::Value)>> {
+    let mut query = db
+        .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
+        .unwrap();
+    let names: Vec<String> = query.column_names().map(Into::into).collect();
+    query
+        .query_map([], |row| {
+            names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| Ok((name.clone(), row.get(index)?)))
+                .collect()
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn generation(db: &Connection) -> i64 {
+    db.query_row(GENERATION_READ, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn upgrades_generations_49_and_50_without_agent_limits() {
+    use rusqlite::types::Value::Text;
+    use vis_store::{AgentClaim, AgentStore as _};
+    for from in [49, 50] {
+        let temp = Temp::new();
+        let db = limited_store(&temp, from);
+        let mut expected = dump(&db, "session_agent");
+        let mut pings = dump(&db, "council_ping");
+        let entries = dump(&db, "council_entry");
+        drop(db);
+        for row in &mut expected {
+            row.retain(|(name, _)| name != "iteration_budget" && name != "files");
+        }
+        let mut set = |row: usize, column: &str, text: &str| {
+            let cell = expected[row].iter_mut().find(|(name, _)| name == column);
+            cell.unwrap().1 = Text(text.into());
+        };
+        set(0, "status", "failed");
+        set(
+            0,
+            "result",
+            "Half done. (Stopped at the former step limit.)",
+        );
+        set(1, "status", "failed");
+        set(1, "result", "(Stopped at the former step limit.)");
+        set(
+            3,
+            "runs",
+            r#"[{"start":1,"end":2,"status":"failed"},{"start":3,"end":4,"status":"failed","outcome":"failed"},{"start":5,"end":6,"status":"completed"}]"#,
+        );
+        for row in &mut pings[..2] {
+            let state = row.iter_mut().find(|(name, _)| name == "state");
+            state.unwrap().1 = Text("interrupted".into());
+        }
+
+        let store = SqliteStore::open(&temp.0).unwrap();
+        store
+            .read(|db| {
+                assert_eq!(generation(db), GENERATION, "from {from}");
+                assert_eq!(dump(db, "session_agent"), expected);
+                assert_eq!(dump(db, "council_ping"), pings);
+                assert_eq!(dump(db, "council_entry"), entries);
+                Ok(())
+            })
+            .unwrap();
+        // An agent at its former limit continues, and a stopped one can start again.
+        for (id, used) in [("busy", 5), ("stopped", 5)] {
+            assert_eq!(
+                store.agent_claim_iteration(id).unwrap(),
+                AgentClaim::Granted
+            );
+            let agent = store.agent_info(id).unwrap().unwrap();
+            assert_eq!(
+                (agent.status.as_str(), agent.iterations_used),
+                ("running", used)
+            );
+        }
+    }
+}
+
+#[test]
+fn reopening_an_upgraded_store_changes_nothing() {
+    let temp = Temp::new();
+    drop(limited_store(&temp, 50));
+    let read = || {
+        let store = SqliteStore::open(&temp.0).unwrap();
+        let facts = store
+            .read(|db| {
+                Ok((
+                    generation(db),
+                    dump(db, "session_agent"),
+                    dump(db, "vis_schema"),
+                ))
+            })
+            .unwrap();
+        drop(store);
+        facts
+    };
+    let first = read();
+    assert_eq!(first.0, GENERATION);
+    assert_eq!(read(), first);
+    assert_eq!(read(), first);
+}
+
+#[test]
+fn an_upgraded_store_has_the_schema_of_a_fresh_one() {
+    let objects = |store: &SqliteStore| {
+        store
+            .read(|db| {
+                rows(
+                    db,
+                    "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY 1,2",
+                    [],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                        ))
+                    },
+                )
+            })
+            .unwrap()
+    };
+    let fresh = Temp::new();
+    let fresh = objects(&SqliteStore::open(&fresh.0).unwrap());
+    for from in [49, 50] {
+        let temp = Temp::new();
+        drop(limited_store(&temp, from));
+        assert_eq!(
+            objects(&SqliteStore::open(&temp.0).unwrap()),
+            fresh,
+            "from {from}"
+        );
+    }
+}
+
+/// Everything that the upgrade to generation 51 changes, before it ran.
+fn limited_facts(db: &Connection) -> impl PartialEq + std::fmt::Debug + use<> {
+    let leftover = db.table_exists(None, "old_session_agent").unwrap();
+    let tables = ["session_agent", "council_ping", "council_entry"].map(|name| dump(db, name));
+    let check: String = db
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap();
+    let ddl = rows(
+        db,
+        "SELECT sql FROM sqlite_schema WHERE tbl_name='session_agent' ORDER BY name",
+        [],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .unwrap();
+    (generation(db), leftover, tables, check, ddl)
+}
+
+#[test]
+fn a_failed_agent_upgrade_keeps_the_old_store() {
+    for from in [49, 50] {
+        let temp = Temp::new();
+        let db = limited_store(&temp, from);
+        // The new table refuses the last row, after the copy of the rows before it.
+        db.execute_batch(
+            "PRAGMA ignore_check_constraints=1;
+             UPDATE session_agent SET depth=9 WHERE session_id='nulls';
+             PRAGMA ignore_check_constraints=0;",
+        )
+        .unwrap();
+        let steps = |db: &Connection| db.table_exists(None, "session_turn_step").unwrap();
+        let before = (limited_facts(&db), steps(&db));
+        drop(db);
+        assert!(SqliteStore::open(&temp.0).is_err());
+        let db = Connection::open(temp.0.join("store.db")).unwrap();
+        assert_eq!((limited_facts(&db), steps(&db)), before);
+        // The cause is gone, so the same store upgrades.
+        db.execute_batch("UPDATE session_agent SET depth=1 WHERE session_id='nulls';")
+            .unwrap();
+        drop(db);
+        SqliteStore::open(&temp.0).unwrap();
+    }
+}
+
+#[test]
+fn a_crash_during_the_agent_upgrade_keeps_the_old_store() {
+    let (temp, copy) = (Temp::new(), Temp::new());
+    let db = limited_store(&temp, 50);
+    let before = limited_facts(&db);
+    // A small cache writes pages of the open transaction to the file before the end.
+    db.execute_batch("PRAGMA cache_size=1; BEGIN IMMEDIATE;")
+        .unwrap();
+    upgrade(&db, 50).unwrap();
+    assert_eq!(generation(&db), GENERATION);
+    // These files are what a killed process leaves. The other process makes its own `-shm`.
+    let written = fs::copy(temp.0.join("store.db-wal"), copy.0.join("store.db-wal")).unwrap();
+    assert!(written > 0);
+    fs::copy(temp.0.join("store.db"), copy.0.join("store.db")).unwrap();
+    db.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(limited_facts(&db), before);
+
+    let left = Connection::open(copy.0.join("store.db")).unwrap();
+    assert_eq!(limited_facts(&left), before);
+    drop(left);
+    let store = SqliteStore::open(&copy.0).unwrap();
+    store
+        .read(|db| {
+            assert_eq!(generation(db), GENERATION);
+            assert_eq!(dump(db, "session_agent").len(), 5);
+            Ok(())
+        })
+        .unwrap();
+}
+
 #[test]
 fn upgrades_generation_44_with_the_pinned_account() {
     let temp = Temp::new();

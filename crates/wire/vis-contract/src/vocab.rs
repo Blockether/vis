@@ -2,9 +2,6 @@
 //!
 //! `vis-gen` writes the lists from `contract/schema`. Match the enum. Never compare its
 //! word, so there is no `Display` and no `PartialEq<str>`.
-//!
-//! The Council cutover removes `budget_limited`, `held` and `unknown` from the schema.
-//! Do not use the variants of these words.
 
 use serde::{Deserialize, Serialize};
 

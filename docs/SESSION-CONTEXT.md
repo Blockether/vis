@@ -35,7 +35,7 @@ schema into each SDK. Keep one public spelling, no fallback reads or dual writes
 | `session.goal_status`, `session.goal_objective` | `goal.{status,objective}`; no goal means no key |
 | Free extension keys, `session.env.extensions` | `extensions[extension_id]` for declared facts; derive counts from the registry |
 
-Inventory `symbols`, `omitted_images`, child budgets, app notes and every other
+Inventory `symbols`, `omitted_images`, app notes and every other
 reader before changing the wire. Assign each a typed owner or document its
 removal. Keep message-specific notices with the message. Reject duplicate IDs,
 dangling grants, empty paths, unknown modes and repeated name/mode in a root.
@@ -326,7 +326,7 @@ that production uses it. Start every visible bug with a failing regression.
   applier. Save failing seeds and minimized fixtures. Check raw null separately.
 - [ ] **Real path:** capture final requests at a fake provider through the real
   gateway and both runtimes. Replay the t307 trace, active goal, extension unload,
-  child budget and Council reply. Inspect final bytes, not just internal structs.
+  and Council reply. Inspect final bytes, not just internal structs.
   Confirm unchanged iterations emit zero context bytes. Test fold before/after
   add and delete, nested folds, compression, provider switch, turn resume,
   corrupt checkpoint, retry, cancellation before send and failed transport.

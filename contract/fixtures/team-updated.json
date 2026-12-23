@@ -1,5 +1,5 @@
 {
-  "description": "The rows of one leader's agent team. `base` is the `agents` of the subscription.ready frame. Each `events` item is a session.team_updated payload (team_update shape). `merged` is the row list after a client applies the events in order. A client applies `agents` first: a row with a known session_id replaces that row in place, and a row with an unknown session_id goes at the end. Then it applies `changes`: each key goes into the row with the same session_id, and a null value removes the key. The gateway sends a step or Activity change as a change, and a lifecycle or request change as a whole row. child-a gets a step change, then a question and its answer as whole rows, then a change that clears its Activity line. child-b completes and then resumes after a ping: the whole running row replaces the completed row, so its result goes away. child-c failed once and resumed, so its earlier run is in `runs`. A change with an unknown session_id (child-z) changes nothing. The last event repeats earlier rows and changes and changes nothing.",
+  "description": "The rows of one leader's agent team. `base` is the `agents` of the subscription.ready frame. Each `events` item is a session.team_updated payload (team_update shape). `merged` is the row list after a client applies the events in order. A client applies `agents` first: a row with a known session_id replaces that row in place, and a row with an unknown session_id goes at the end. Then it applies `changes`: each key goes into the row with the same session_id, and a null value removes the key. The gateway sends a step or Activity change as a change, and a lifecycle or request change as a whole row. child-a gets a progress change, then a question and its answer as whole rows, then a change that clears its Activity line. child-b completes and then resumes after a ping: the whole running row replaces the completed row, so its result goes away. child-c failed once and resumed, so its earlier run is in `runs`. A change with an unknown session_id (child-z) changes nothing. The last event repeats earlier rows and changes and changes nothing.",
   "base": [
     {
       "session_id": "child-a",
@@ -8,7 +8,6 @@
       "team_id": "team-1",
       "task": "Task of child-a",
       "status": "running",
-      "iteration_budget": 20,
       "iterations_used": 2,
       "created_at": 1000,
       "note": "Reading the gateway routes.",
@@ -21,7 +20,6 @@
       "team_id": "team-1",
       "task": "Task of child-b",
       "status": "queued",
-      "iteration_budget": 20,
       "iterations_used": 0,
       "created_at": 2000
     }
@@ -37,7 +35,6 @@
       "changes": [
         {
           "session_id": "child-a",
-          "iterations_used": 3,
           "note": "Patching the poll.",
           "activity": "Patched ~/vis/src/a.lua"
         }
@@ -57,7 +54,6 @@
           "team_id": "team-1",
           "task": "Task of child-a",
           "status": "running",
-          "iteration_budget": 20,
           "iterations_used": 3,
           "created_at": 1000,
           "note": "Patching the poll.",
@@ -81,7 +77,6 @@
           "team_id": "team-1",
           "task": "Task of child-c",
           "status": "running",
-          "iteration_budget": 20,
           "iterations_used": 0,
           "created_at": 3000,
           "resumed_at": 6000,
@@ -110,7 +105,6 @@
           "team_id": "team-1",
           "task": "Task of child-b",
           "status": "completed",
-          "iteration_budget": 20,
           "iterations_used": 4,
           "created_at": 2000,
           "finished_at": 9000,
@@ -133,7 +127,6 @@
           "team_id": "team-1",
           "task": "Task of child-a",
           "status": "running",
-          "iteration_budget": 20,
           "iterations_used": 3,
           "created_at": 1000,
           "note": "Patching the poll.",
@@ -169,7 +162,6 @@
           "team_id": "team-1",
           "task": "Task of child-b",
           "status": "running",
-          "iteration_budget": 20,
           "iterations_used": 4,
           "created_at": 2000,
           "resumed_at": 12000,
@@ -193,7 +185,7 @@
       "changes": [
         {
           "session_id": "child-z",
-          "status": "running"
+          "note": "Reading a file."
         }
       ]
     },
@@ -210,7 +202,6 @@
           "team_id": "team-1",
           "task": "Task of child-b",
           "status": "running",
-          "iteration_budget": 20,
           "iterations_used": 4,
           "created_at": 2000,
           "resumed_at": 12000,
@@ -240,7 +231,6 @@
       "team_id": "team-1",
       "task": "Task of child-a",
       "status": "running",
-      "iteration_budget": 20,
       "iterations_used": 3,
       "created_at": 1000,
       "note": "Patching the poll."
@@ -252,7 +242,6 @@
       "team_id": "team-1",
       "task": "Task of child-b",
       "status": "running",
-      "iteration_budget": 20,
       "iterations_used": 4,
       "created_at": 2000,
       "resumed_at": 12000,
@@ -272,7 +261,6 @@
       "team_id": "team-1",
       "task": "Task of child-c",
       "status": "running",
-      "iteration_budget": 20,
       "iterations_used": 0,
       "created_at": 3000,
       "resumed_at": 6000,

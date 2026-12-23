@@ -112,7 +112,7 @@ The receipt omits the Task handle and child's final answer. [Subagent rules](cou
 
 | Call or field | What it does |
 |---|---|
-| `watch = council.changed()` | Returns a `CouncilWatch` Task. Any session in a Council group can call it. Open questions, requests for iterations or file access, and pings that wait for this session can resolve it immediately. |
+| `watch = council.changed()` | Returns a `CouncilWatch` Task. Any session in a Council group can call it. Open questions and pings that wait for this session can resolve it immediately. |
 | `requests` | Batch items carry `session_id` and `entry_id`. Read the entry and reply. The child Task and views can continue while you answer. |
 | `pings` | Pings to this session that the watch took: `entry_id`, `author_session_id`, `created_at`. Read each with `council.get(entry_id)`. The next model call does not show them again. A ping that requires a reply still needs one before the final answer. |
 | `council.changed(after=cursor)` | Waits for later requests using the batch's `cursor`. |
@@ -140,9 +140,6 @@ are left to watch. A watch without children waits for a ping. A Task handle for 
 | `Council.changed` | Watch requests after a cursor. |
 | `Council.timeline` | Read a child's activity. |
 | `Council.answer` | Answer a child's question. |
-| `Council.extend` | Add iterations to a child's budget. |
-| `Council.deny` | Refuse more iterations. |
-| `Council.grant` | Grant file access. |
 
 ## HTTP routes
 
@@ -155,7 +152,7 @@ are left to watch. A watch without children waits for a ping. A Task handle for 
 | `GET /v1/sessions/:sid/council/threads` | `after`, `limit`, `group_id` | Thread roots without content. |
 | `GET /v1/sessions/:sid/council/entries` | `after`, `limit`, `thread_id`, `group_id` | A page of entries. `after` is the last entry ID. `limit` is 1 to 50. |
 | `GET /v1/sessions/:sid/council/entries/:entry-id` | `group_id` | One entry with its replies. |
-| `POST /v1/sessions/:sid/council/entries` | `content`, `activation_id`, `title`, `thread_id`, `reply_to`, `ping`, `reply_required`, `idempotency_key`, `files`, `group_id` | Publishes as `:sid`. `activation_id` must be the running turn of `:sid`, else `409 inactive-session`. |
+| `POST /v1/sessions/:sid/council/entries` | `content`, `activation_id`, `title`, `thread_id`, `reply_to`, `ping`, `reply_required`, `idempotency_key`, `group_id` | Publishes as `:sid`. `activation_id` must be the running turn of `:sid`, else `409 inactive-session`. |
 | `POST /v1/sessions/:sid/council/wake` | `content`, `title`, `thread_id`, `idempotency_key`, `group_id` | Pings `:sid` itself. Works after its turn ends. |
 | `POST /v1/sessions/:sid/council/changed` | `after` | A `CouncilWatch` task for requests from children of `:sid` and pings to `:sid`. |
 

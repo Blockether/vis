@@ -9,13 +9,10 @@ use vis_contract::agents::TeamCounts;
 use vis_store::Error as StoreError;
 
 fn terminal(status: &str) -> bool {
-    matches!(
-        status,
-        "completed" | "failed" | "cancelled" | "budget_limited"
-    )
+    matches!(status, "completed" | "failed" | "cancelled")
 }
 
-const COLUMNS: &str = "session_id,parent_id,leader_id,team_id,task,role,status,iteration_budget,iterations_used,inherited_turns,files,spawn_key,spawn_fingerprint,created_at,resumed_turns,resumed_at,title,result,outcome,finished_at,ordinal,after,runs,worked_ms,turn_ids,started_at";
+const COLUMNS: &str = "session_id,parent_id,leader_id,team_id,task,role,status,iterations_used,inherited_turns,spawn_key,spawn_fingerprint,created_at,resumed_turns,resumed_at,title,result,outcome,finished_at,ordinal,after,runs,worked_ms,turn_ids,started_at";
 
 fn read_json<T: serde::de::DeserializeOwned>(
     r: &Row<'_>,
@@ -84,9 +81,6 @@ fn busy_started_at(status: &str, start: Option<i64>, end: Option<i64>) -> Option
 }
 
 fn agent_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
-    let files = json_col(r, "files")?;
-    let mut files = files.and_then(|v| v.as_object().cloned());
-    let spawn_files = files.as_mut().and_then(|v| v.remove("spawn_files"));
     let started_at = r.get("started_at")?;
     let finished_at = r.get("finished_at")?;
     let status: String = r.get("status")?;
@@ -99,11 +93,8 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
         team_id: r.get("team_id")?,
         task: r.get("task")?,
         role: r.get("role")?,
-        iteration_budget: r.get("iteration_budget")?,
         iterations_used: r.get("iterations_used")?,
         inherited_turns: r.get("inherited_turns")?,
-        files: files.filter(|m| !m.is_empty()).map(Value::Object),
-        spawn_files,
         spawn_key: r.get("spawn_key")?,
         spawn_fingerprint: r.get("spawn_fingerprint")?,
         created_at: r.get("created_at")?,
@@ -367,17 +358,6 @@ impl AgentStore for SqliteStore {
             if patch.expected_status.as_ref().is_some_and(|status| status != &before.status) {
                 return Ok(Some(before));
             }
-            if let Some(attempt)= &patch.budget_attempt && (before.iterations_used<before.iteration_budget
-                || attempt.status!=before.status || attempt.resumed_at!=before.resumed_at || attempt.resumed_turns!=before.resumed_turns
-                || attempt.started_at!=before.started_at || attempt.iterations_used!=before.iterations_used) {
-                return Ok(Some(before));
-            }
-            let raw_files=patch.files.as_ref().map(|files|{
-                let mut m=files.clone().unwrap_or_default();
-                let spawn=before.spawn_files.clone().or_else(||before.files.clone()).unwrap_or(Value::Null);
-                m.insert("spawn_files".into(),spawn);
-                serde_json::to_string(&m)
-            }).transpose()?;
             let runs=patch.runs.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
             let turns=patch.turn_ids.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
             let end=if patch.worked_ms.is_none() {
@@ -387,9 +367,9 @@ impl AgentStore for SqliteStore {
             let finished_at=end.map(|end|before.finished_at.or(Some(end))).unwrap_or_else(||patch.finished_at.unwrap_or(before.finished_at));
             let worked_ms=patch.worked_ms.unwrap_or_else(||before.worked_ms.saturating_add(accrual));
             db.execute("UPDATE session_agent SET status=coalesce(?2,status),resumed_turns=coalesce(?3,resumed_turns),resumed_at=?4,started_at=?5,finished_at=?6,
-                result=?7,outcome=?8,files=coalesce(?9,files),runs=CASE WHEN ?10 THEN ?11 ELSE runs END,turn_ids=CASE WHEN ?12 THEN ?13 ELSE turn_ids END,worked_ms=?14
+                result=?7,outcome=?8,runs=CASE WHEN ?9 THEN ?10 ELSE runs END,turn_ids=CASE WHEN ?11 THEN ?12 ELSE turn_ids END,worked_ms=?13
                 WHERE session_id=?1",params![sid,patch.status,patch.resumed_turns,patch.resumed_at.unwrap_or(before.resumed_at),patch.started_at.unwrap_or(before.started_at),finished_at,
-                    patch.result.as_ref().unwrap_or(&before.result),patch.outcome.as_ref().unwrap_or(&before.outcome),raw_files,patch.runs.is_some(),runs,patch.turn_ids.is_some(),turns,worked_ms])?;
+                    patch.result.as_ref().unwrap_or(&before.result),patch.outcome.as_ref().unwrap_or(&before.outcome),patch.runs.is_some(),runs,patch.turn_ids.is_some(),turns,worked_ms])?;
             if patch.status.is_some()||patch.resumed_at.is_some()||patch.started_at.is_some()||patch.finished_at.is_some()||patch.runs.is_some()||patch.turn_ids.is_some(){refresh_teams(db,&before.leader_id)?;}
             agent_info(db,sid)
         })
@@ -408,16 +388,6 @@ impl AgentStore for SqliteStore {
                WHERE session_id=?1",params![sid,now_ms(),ended])?;
             if start.is_none() || ended { refresh_teams(db,&leader)?; }
             Ok(AgentClaim::Granted)
-        })
-    }
-
-    fn agent_extend_budget(&self, sid: &str, iterations: i64) -> vis_store::Result<Option<Agent>> {
-        self.write(|db| {
-            if db.execute(sql::AGENT_EXTEND, params![sid, iterations])? > 0 {
-                agent_info(db, sid)
-            } else {
-                Ok(None)
-            }
         })
     }
 
@@ -445,11 +415,6 @@ impl AgentStore for SqliteStore {
         let parent = &input.parent;
         let id = &input.id;
         let at = input.created_at;
-        let files = input
-            .files
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
         let after = input
             .after
             .as_ref()
@@ -493,9 +458,7 @@ impl AgentStore for SqliteStore {
                     input.role,
                     input.title,
                     input.status,
-                    input.budget,
                     input.inherited_turns,
-                    files,
                     input.key,
                     input.fingerprint,
                     checkpoint,
@@ -568,8 +531,8 @@ mod tests {
         let child = create("child", "tui");
         let other = create("other", "api");
         db.write(|sql| {
-            sql.execute("INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,depth,inherited_turns,files,spawn_key,spawn_fingerprint,checkpoint,created_at)
-            VALUES(?1,?2,?2,'team','check',1,0,?3,'k','f',X'',1)",params![child,leader,r#"{"write":["src/**"]}"#])?;
+            sql.execute("INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at)
+            VALUES(?1,?2,?2,'team','check',1,0,'k','f',X'',1)",params![child,leader])?;
             Ok(())
         }).unwrap();
         (db, leader, child, other)
@@ -647,10 +610,6 @@ mod tests {
                 active: 1,
                 total: 1
             }
-        );
-        assert_eq!(
-            facts[&child].agent.as_ref().unwrap().files,
-            Some(json!({"write":["src/**"]}))
         );
         assert_eq!(facts[&child].root.as_deref(), Some("/work"));
         assert!(db.session_page_facts(&[]).unwrap().is_empty());
@@ -764,7 +723,7 @@ mod tests {
             })
             .unwrap();
         db.write(|sql| {
-            sql.execute("UPDATE session_agent SET status='running',started_at=20,claimed_at=30,iterations_used=4,iteration_budget=4 WHERE session_id=?1",[&child])?;
+            sql.execute("UPDATE session_agent SET status='running',started_at=20,claimed_at=30,iterations_used=4 WHERE session_id=?1",[&child])?;
             Ok(())
         }).unwrap();
         let end = db.agent_end_orphan(&child).unwrap().unwrap();
@@ -790,15 +749,14 @@ mod tests {
         let set = |status: &str| {
             db.write(|sql| {
                 sql.execute(
-                    "UPDATE session_agent SET status=?2,iterations_used=4,iteration_budget=4 WHERE session_id=?1",
+                    "UPDATE session_agent SET status=?2,iterations_used=4 WHERE session_id=?1",
                     params![child, status],
                 )?;
                 Ok(())
             })
             .unwrap();
         };
-        // `budget_limited` is in old rows only.
-        for status in ["running", "failed", "budget_limited"] {
+        for status in ["running", "failed"] {
             set(status);
             assert_eq!(
                 db.agent_claim_iteration(&child).unwrap(),

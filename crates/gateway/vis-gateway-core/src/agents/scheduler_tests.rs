@@ -149,7 +149,7 @@ impl Store for Scheduler {
             let mut rows = self.rows.borrow_mut();
             let row = json!({"session_id":spec.id,"id":format!("a{}", rows.len()+1),
                 "leader_id":spec.parent,"parent_id":spec.parent,"team_id":spec.turn,"task":spec.task,
-                "status":spec.status,"iterations_used":0,"iteration_budget":spec.budget,
+                "status":spec.status,"iterations_used":0,
                 "spawn_fingerprint":spec.fingerprint});
             rows.push(row.clone());
             Ok(row)

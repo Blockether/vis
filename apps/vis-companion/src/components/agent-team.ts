@@ -70,9 +70,8 @@ export function agentLabel(agent: Subagent, agents: readonly Subagent[]): string
  * The status word of an agent, with the theme ink that agrees with it: `waiting`, `queued`,
  * `running`, `done`, `failed`, `cancelled` or `blocked`. The views write the word in capitals.
  * `waiting` and `blocked` tasks did not start: a task in their `after` did not complete yet, or
- * never will. A cancelled task is `cancelled`, in the warning ink. A failed verdict and a
- * spent budget are both `failed`; the update of the row tells which. A question to its leader
- * is no status: the leader answers it, not a person.
+ * never will. A cancelled task is `cancelled`, in the warning ink. A failed verdict is
+ * `failed`. A question to its leader is no status: the leader answers it, not a person.
  */
 export function agentStatus(agent: Subagent): { text: string; ink: string } {
   switch (agent.status) {
@@ -94,9 +93,8 @@ export function agentStatus(agent: Subagent): { text: string; ink: string } {
   }
 }
 
-// The end that `failed` hides, for an agent without a result.
+// Why a task did not start, for an agent without a result.
 const END_REASON: Partial<Record<Subagent['status'], string>> = {
-  budget_limited: 'out of budget',
   waiting: 'waits for earlier tasks',
   blocked: 'an earlier task did not complete',
 };

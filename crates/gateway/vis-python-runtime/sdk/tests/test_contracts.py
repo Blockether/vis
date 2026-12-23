@@ -1245,7 +1245,6 @@ _OPEN = {
         view.json#/$defs/component/oneOf/39/properties/validate/items
     """,
     "Schema gap: the gateway knows this shape, but the schema says only `object`.": """
-        agents.json#/$defs/agent/properties/usage
         gateway.json#/$defs/activity_page
         gateway.json#/$defs/app_list/properties/views/items
         gateway.json#/$defs/app_view/oneOf/0/properties/view

@@ -175,10 +175,8 @@ impl SessionContext {
             agent.parent_id = decode(child.get("parent_id"));
             agent.leader_id = decode(child.get("leader_id"));
             agent.team_id = decode(child.get("team_id"));
-            agent.iteration_budget = decode(child.get("iteration_budget"));
             agent.iterations_used = decode(child.get("iterations_used"));
             agent.status = decode(child.get("status"));
-            agent.files = child.get("files").cloned();
         }
     }
 

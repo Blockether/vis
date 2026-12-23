@@ -23,12 +23,10 @@ CHILD = {
     "task": "Check the contract",
     "role": "verify",
     "status": "running",
-    "iteration_budget": 4,
     "iterations_used": 1,
     "provider": "p",
     "model": "small",
     "pending_input": True,
-    "usage": {"cost_usd": 0.02},
 }
 
 
@@ -220,12 +218,10 @@ def test_managed_team_transport():
         child = team.spawn(
             "Check the contract",
             role="verify",
-            iteration_budget=4,
-            files={"write": ["src/owner/**"]},
             key="contract",
         )
         assert child.parent_id == "leader" and child.role == "verify"
-        assert child.pending_input and child.usage == {"cost_usd": 0.02}
+        assert child.pending_input
         requests = [
             (method, path, json.loads(body) if body else None)
             for method, path, _, body in calls
@@ -238,8 +234,6 @@ def test_managed_team_transport():
                 {
                     "task": "Check the contract",
                     "role": "verify",
-                    "iteration_budget": 4,
-                    "files": {"write": ["src/owner/**"]},
                     "key": "contract",
                 },
             ),
@@ -479,8 +473,6 @@ def test_child_controls_answer_records_without_settling_the_task():
         "status": "asking",
         "question": "May I write docs?",
         "question_entry_id": 7,
-        "files_request": {"files": {"write": ["docs/**"]}, "reason": "Docs"},
-        "iteration_budget": 4,
         "iterations_used": 2,
     }
     answered = threading.Event()
@@ -529,24 +521,22 @@ def test_child_controls_answer_records_without_settling_the_task():
         (task,) = team.run(["Check"])
         assert task.session_id
         assert (task.id, task.session_id, task.task_id) == ("a1", "child", "a1")
-        assert task.record().files_request["reason"] == "Docs"
+        assert task.record().question == "May I write docs?"
         assert task.record().question_entry_id == 7
         assert task.running() and not task.done()
         with pytest.raises(InvalidStateError):
             task.result()
         assert wait([task], timeout=0).not_done == {task}
         task.add_done_callback(lambda _: callback.set())
-        assert team.extend("child", 5).session_id == "child"
-        assert team.deny("child", "Not now").status == "asking"
-        assert team.grant("child", {"write": ["docs/**"]}).iterations_used == 2
-        assert team.answer("child", "Use docs/").session_id == "child"
+        answer = team.answer("child", "Use docs/")
+        assert (answer.session_id, answer.iterations_used) == ("child", 2)
         assert list(as_completed([task], timeout=3)) == [task]
         assert callback.wait(3)
         assert task.exception() is None and task.result().answer == "Checked"
         assert not task.cancel()
         followup, dependent = team.run(
             [
-                {"task": "Continue", "files": {"write": ["docs/**"]}},
+                {"task": "Continue", "role": "implement"},
                 {"task": "Verify", "after": [task, "a3"]},
             ]
         )
@@ -569,7 +559,7 @@ def test_child_controls_answer_records_without_settling_the_task():
             {"tasks": ["Check"]},
             {
                 "tasks": [
-                    {"task": "Continue", "files": {"write": ["docs/**"]}},
+                    {"task": "Continue", "role": "implement"},
                     {"task": "Verify", "after": ["child", "a3"]},
                 ]
             },
@@ -844,8 +834,7 @@ def test_group_members_are_not_the_managed_team():
     "opts",
     [
         {"task": " "},
-        {"task": "x", "iteration_budget": 0},
-        {"task": "x", "files": {"exec": ["a"]}},
+        {"task": "x", "role": " "},
     ],
 )
 def test_spawn_rejects_invalid_input_before_http(opts):
@@ -868,12 +857,6 @@ def test_child_progress_note_is_read_and_validated():
         _spawn({**CHILD, "note": ""})
 
 
-@pytest.mark.parametrize("usage", ["invalid", [], 1, True])
-def test_child_usage_response_is_validated(usage):
-    with pytest.raises(ValueError):
-        _spawn({**CHILD, "usage": usage})
-
-
 def test_team_and_child_fields_are_frozen():
     from dataclasses import FrozenInstanceError
 
@@ -890,8 +873,9 @@ def test_team_and_child_fields_are_frozen():
         ("run", {"tasks": []}),
         ("run", {"tasks": [{"task": "x", "key": "k"}]}),
         ("run", {"tasks": [{"task": "x", "child": "a1"}]}),
-        ("extend", {"session_id": "child", "iterations": 0}),
-        ("deny", {"session_id": "child", "reason": ""}),
+        ("run", {"tasks": [{"task": "x", "iteration_budget": 4}]}),
+        ("run", {"tasks": [{"task": "x", "files": {"write": ["a"]}}]}),
+        ("answer", {"session_id": "child", "text": ""}),
         ("run", {"tasks": [{"task": "x", "provider": "p", "model": "small"}]}),
         (
             "run",
@@ -904,7 +888,6 @@ def test_team_and_child_fields_are_frozen():
                 ]
             },
         ),
-        ("spawn", {"task": "x", "iteration_budget": True}),
         ("spawn", {"task": "x", "key": ""}),
     ],
 )
@@ -965,7 +948,7 @@ def test_empty_team_and_default_spawn():
 
 @pytest.mark.parametrize(
     "status",
-    ["queued", "running", "completed", "failed", "cancelled", "budget_limited"],
+    ["queued", "running", "completed", "failed", "cancelled"],
 )
 def test_all_lifecycle_states_and_optional_response_defaults(status):
     required = {
@@ -976,13 +959,12 @@ def test_all_lifecycle_states_and_optional_response_defaults(status):
             "leader_id",
             "team_id",
             "task",
-            "iteration_budget",
             "iterations_used",
         )
     }
     child = _spawn({**required, "status": status, "future_field": "ignored"})
     assert child.status == status
-    assert child.model is None and child.provider is None and child.usage is None
+    assert child.model is None and child.provider is None
     assert not child.pending_input
 
 
@@ -998,18 +980,16 @@ def test_managed_team_recipe(capsys):
         team = _team(client)
         child = team.spawn(
             "Check the SDK contract; report test evidence and remaining risks",
-            iteration_budget=16,
             key="sdk-contract",
         )
         assert child.session_id == CHILD["session_id"]
-        print(child.task, child.status, child.iterations_used, child.usage)
+        print(child.task, child.status, child.iterations_used)
         assert "Check the contract running 1" in capsys.readouterr().out
         spawn = next(
             json.loads(body)
             for method, path, _, body in calls
             if method == "POST" and path.endswith("/agents")
         )
-        assert spawn["iteration_budget"] == 16
         assert spawn["key"] == "sdk-contract"
 
 

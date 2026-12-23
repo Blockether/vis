@@ -11,7 +11,7 @@ function child(session: string, change: Partial<Subagent> = {}): Subagent {
   return {
     session_id: 'child', parent_id: session, leader_id: session, team_id: 'turn-with-team',
     title: 'Contract review', task: 'Review the contract', status: 'completed',
-    iteration_budget: 4, created_at: NOW - 50_000, finished_at: NOW - 40_000, ...change,
+    created_at: NOW - 50_000, finished_at: NOW - 40_000, ...change,
   } as Subagent;
 }
 

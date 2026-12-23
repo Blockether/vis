@@ -1,7 +1,7 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 50;
+pub(crate) const GENERATION: i64 = 51;
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
@@ -15,6 +15,35 @@ pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
 pub(crate) const DISPLAY_REQUEST_FROM: i64 = 31;
 pub(crate) const DISPLAY_REQUEST_UPGRADE: &str =
     "ALTER TABLE session_turn_soul ADD COLUMN display_request TEXT;";
+/// Generation 51 rebuilds `session_agent`: this runs before the new table exists.
+pub(crate) const AGENT_LIMITS_OPEN: &str = "DROP INDEX idx_session_agent_team;
+DROP INDEX idx_session_agent_parent;
+DROP INDEX idx_session_agent_leader_status;
+DROP INDEX idx_session_agent_ordinal;
+ALTER TABLE session_agent RENAME TO old_session_agent;";
+/// Copy the agents into the new table. An old agent at its limit failed. A request for more
+/// steps or files that nobody answered ends, because nobody can grant it.
+pub(crate) const AGENT_LIMITS_CLOSE: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,iterations_used,
+  inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at,resumed_turns,resumed_at,result,outcome,
+  finished_at,ordinal,after,runs,worked_ms,turn_ids,claimed_at,started_at)
+SELECT session_id,parent_id,leader_id,team_id,task,role,title,
+  CASE status WHEN 'budget_limited' THEN 'failed' ELSE status END,
+  depth,iterations_used,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at,resumed_turns,resumed_at,
+  CASE status WHEN 'budget_limited' THEN coalesce(nullif(result,'')||' ','')||'(Stopped at the former step limit.)' ELSE result END,
+  outcome,finished_at,ordinal,after,
+  CASE WHEN runs LIKE '%budget_limited%' THEN (
+    SELECT json_group_array(json(CASE WHEN json_extract(value,'$.status')='budget_limited'
+      THEN json_set(value,'$.status','failed') ELSE value END) ORDER BY key)
+    FROM json_each(old.runs)) ELSE runs END,
+  worked_ms,turn_ids,claimed_at,started_at
+FROM old_session_agent old ORDER BY old.rowid;
+DROP TABLE old_session_agent;
+UPDATE council_ping SET state='interrupted'
+WHERE state IN ('pending','delivered') AND reply_entry_id IS NULL AND entry_id IN (
+  SELECT e.id FROM council_entry e JOIN session_agent a ON a.session_id=e.author_sid
+  WHERE e.reply_required=1 AND council_ping.recipient_sid=a.parent_id
+    AND (CAST(e.content AS TEXT) LIKE 'Request for % more iterations: %'
+      OR CAST(e.content AS TEXT) LIKE 'Request for file access: %'));";
 pub const CHAIN: &str = "WITH RECURSIVE chain(id,parent_state_id,depth) AS (
     SELECT id,parent_state_id,0 FROM session_state WHERE id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
     UNION ALL SELECT s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id)";
@@ -154,16 +183,15 @@ pub const COUNCIL_SOURCE_TURN: &str = "SELECT t.id AS session_turn_soul_id,t.ses
 
 pub const AGENT_INFO: &str = "SELECT * FROM session_agent WHERE session_id=?1";
 pub const AGENT_LIST: &str = "SELECT * FROM session_agent WHERE ?1 IS NULL OR leader_id=?1 ORDER BY created_at,ordinal,session_id";
-pub const AGENT_EXTEND: &str = "UPDATE session_agent SET iteration_budget=iteration_budget+?2 WHERE session_id=?1 AND iteration_budget<=9223372036854775807-?2";
 pub const AGENT_ROOT: &str = "INSERT INTO session_root(id,root,created_at)
     SELECT ?2,r.root,?3 FROM session_root r JOIN session_state st ON st.root_id=r.id WHERE st.id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)";
 pub const AGENT_SOUL: &str = "INSERT INTO session_soul(id,channel,runtime_id,owner_id,created_at,claimed_at,project_id,group_id,project_position,parent_state_id,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model)
     SELECT ?2,s.channel,s.runtime_id,s.owner_id,?3,?3,s.project_id,s.group_id,
     coalesce((SELECT max(project_position)+1 FROM session_soul WHERE project_id=s.project_id),0),st.id,s.id,?4,?5,?6
     FROM session_soul s JOIN session_state st ON st.id=(SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1) WHERE s.id=?1";
-pub const AGENT_ADD: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,iteration_budget,inherited_turns,files,spawn_key,spawn_fingerprint,checkpoint,created_at,ordinal,after)
-    VALUES(?1,?2,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11,?12,?13,?14,
-    coalesce((SELECT max(ordinal)+1 FROM session_agent WHERE parent_id=?2),1),?15)";
+pub const AGENT_ADD: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at,ordinal,after)
+    VALUES(?1,?2,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11,?12,
+    coalesce((SELECT max(ordinal)+1 FROM session_agent WHERE parent_id=?2),1),?13)";
 pub const AGENT_TIMELINE: &str = "SELECT q.id AS turn_id,q.created_at,t.id AS state_id FROM session_soul s JOIN session_state st ON st.session_soul_id=s.id JOIN session_turn_soul q ON q.session_state_id=st.id JOIN session_turn_state t ON t.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1) WHERE s.id=?1 AND q.created_at>=?2 ORDER BY q.position,q.created_at";
 pub const AGENT_TIMELINE_STEPS: &str = "SELECT i.created_at,i.finished_at,i.llm_assistant_prose AS note,i.council_publications FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position";
 pub const AGENT_ANSWER: &str = "SELECT t.content_json AS answer FROM session_state st JOIN session_turn_soul q ON q.session_state_id=st.id JOIN session_turn_state t ON t.session_turn_soul_id=q.id WHERE st.session_soul_id=?1 AND q.position>?2 ORDER BY st.version DESC,q.position DESC,t.version DESC LIMIT 1";

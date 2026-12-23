@@ -183,48 +183,6 @@
         "host_mode": "background"
       },
       {
-        "id": "Council.deny",
-        "kind": "method",
-        "scope": "session",
-        "params": [
-          "session_id",
-          "reason"
-        ],
-        "returns": "SubagentRecord",
-        "stream": false,
-        "route": "POST /v1/sessions/:sid/agents/deny",
-        "path": {
-          "sid": "self.session_id"
-        },
-        "query": [],
-        "body": [
-          "session_id",
-          "reason"
-        ],
-        "host_mode": "background"
-      },
-      {
-        "id": "Council.extend",
-        "kind": "method",
-        "scope": "session",
-        "params": [
-          "session_id",
-          "iterations"
-        ],
-        "returns": "SubagentRecord",
-        "stream": false,
-        "route": "POST /v1/sessions/:sid/agents/extend",
-        "path": {
-          "sid": "self.session_id"
-        },
-        "query": [],
-        "body": [
-          "session_id",
-          "iterations"
-        ],
-        "host_mode": "background"
-      },
-      {
         "id": "Council.get",
         "kind": "method",
         "scope": "session",
@@ -246,27 +204,6 @@
           "group_id": []
         },
         "host_mode": "background"
-      },
-      {
-        "id": "Council.grant",
-        "kind": "method",
-        "scope": "session",
-        "params": [
-          "session_id",
-          "files"
-        ],
-        "returns": "SubagentRecord",
-        "stream": false,
-        "route": "POST /v1/sessions/:sid/agents/grant",
-        "path": {
-          "sid": "self.session_id"
-        },
-        "query": [],
-        "body": [
-          "session_id",
-          "files"
-        ],
-        "host_mode": "callback"
       },
       {
         "id": "Council.members",
@@ -299,8 +236,7 @@
           "ping",
           "idempotency_key",
           "reply_required",
-          "reply_to",
-          "files"
+          "reply_to"
         ],
         "returns": "CouncilEntry",
         "stream": false,
@@ -317,7 +253,6 @@
           "idempotency_key",
           "reply_required",
           "reply_to",
-          "files",
           "group_id",
           "activation_id"
         ],
@@ -384,8 +319,6 @@
           "task",
           "title",
           "role",
-          "iteration_budget",
-          "files",
           "key"
         ],
         "returns": "Subagent",
@@ -399,8 +332,6 @@
           "task",
           "title",
           "role",
-          "iteration_budget",
-          "files",
           "key"
         ],
         "host_mode": "callback"

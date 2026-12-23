@@ -10,11 +10,8 @@ pub struct Agent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     pub status: String,
-    pub iteration_budget: i64,
     pub iterations_used: i64,
     pub inherited_turns: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub files: Option<Value>,
     pub spawn_key: String,
     pub spawn_fingerprint: String,
     pub created_at: i64,
@@ -44,9 +41,6 @@ pub struct Agent {
     /// `worked_ms` plus the time of the work that runs now, read when the row was read.
     #[serde(default)]
     pub elapsed_ms: i64,
-    // Keep this as metadata, not on the wire.
-    #[serde(skip)]
-    pub spawn_files: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -89,21 +83,9 @@ pub struct AgentPatch {
     pub result: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub outcome: Option<Option<String>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub files: Option<Option<serde_json::Map<String, Value>>>,
     pub runs: Option<Vec<AgentRun>>,
     pub turn_ids: Option<Vec<String>>,
     pub worked_ms: Option<i64>,
-    pub budget_attempt: Option<BudgetAttempt>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct BudgetAttempt {
-    pub status: String,
-    pub resumed_at: Option<i64>,
-    pub resumed_turns: i64,
-    pub started_at: Option<i64>,
-    pub iterations_used: i64,
 }
 
 /// The answer to a child that wants to start its next step.
@@ -129,9 +111,7 @@ pub struct AgentCreate {
     pub status: String,
     pub model: String,
     pub provider: String,
-    pub budget: i64,
     pub inherited_turns: i64,
-    pub files: Option<Value>,
     pub key: String,
     pub fingerprint: String,
     pub checkpoint: Value,

@@ -368,7 +368,6 @@ pub trait Store {
         agent_list(leader: String) -> Vec<Value>;
         team_clocks(leader: String) -> Vec<Value>;
         agent_create(input: crate::agents::NewAgent) -> Value;
-        agent_extend(id: String, iterations: i64) -> Option<Value>;
         agent_patch(id: String, patch: Value) -> Option<Value>;
         agent_resume(id: String, turns: i64, at: i64) -> Option<Value>;
         agent_timeline(id: String, since: i64) -> Vec<Value>;

@@ -65,9 +65,7 @@ pub(super) fn create(store: &NativeStore, input: NewAgent) -> StoreFuture<'_, Va
             status: input.status,
             model: input.model,
             provider: input.provider,
-            budget: input.budget,
             inherited_turns: input.inherited_turns,
-            files: input.files,
             key: input.key,
             fingerprint: input.fingerprint,
             // Alternate turn owners may still submit the full canonical message array.
@@ -82,10 +80,6 @@ pub(super) fn create(store: &NativeStore, input: NewAgent) -> StoreFuture<'_, Va
         };
         Ok(serde_json::to_value(w.db.agent_create(&input)?)?)
     })
-}
-
-pub(super) fn extend(store: &NativeStore, id: String, n: i64) -> StoreFuture<'_, Option<Value>> {
-    store.call(move |w| optional(w.db.agent_extend_budget(&id, n)?))
 }
 
 pub(super) fn patch(

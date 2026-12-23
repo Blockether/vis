@@ -25,14 +25,6 @@
           "$ref": "#/$defs/role",
           "default": "implement"
         },
-        "iteration_budget": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 120
-        },
-        "files": {
-          "$ref": "#/$defs/files"
-        },
         "after": {
           "description": "The tasks that must complete before this task starts: task ids such as a1, or session ids. Name only earlier tasks of the same call or existing children.",
           "type": "array",
@@ -78,12 +70,6 @@
                     "role": {
                       "$ref": "#/$defs/spawn/properties/role"
                     },
-                    "iteration_budget": {
-                      "$ref": "#/$defs/spawn/properties/iteration_budget"
-                    },
-                    "files": {
-                      "$ref": "#/$defs/spawn/properties/files"
-                    },
                     "after": {
                       "$ref": "#/$defs/spawn/properties/after"
                     }
@@ -126,44 +112,6 @@
           "$ref": "#/$defs/subagent_task"
         }
       },
-    "extend": {
-      "type": "object",
-      "properties": {
-        "session_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "iterations": {
-          "type": "integer",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "session_id",
-        "iterations"
-      ],
-      "additionalProperties": false
-    },
-    "deny": {
-      "type": "object",
-      "properties": {
-        "session_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "reason": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000,
-          "pattern": "\\S"
-        }
-      },
-      "required": [
-        "session_id",
-        "reason"
-      ],
-      "additionalProperties": false
-    },
     "answer": {
       "$comment": "A person answers the open question of a subagent for its parent.",
       "type": "object",
@@ -182,43 +130,6 @@
       "required": [
         "session_id",
         "text"
-      ],
-      "additionalProperties": false
-    },
-    "grant": {
-      "$comment": "Add file rules to the grant of a subagent. A child without write rules already writes where its parent writes, so a write grant changes nothing for it. A write rule under a read_only or deny rule of the child fails.",
-      "type": "object",
-      "properties": {
-        "session_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "files": {
-          "$ref": "#/$defs/files"
-        }
-      },
-      "required": [
-        "session_id",
-        "files"
-      ],
-      "additionalProperties": false
-    },
-    "ask_files": {
-      "type": "object",
-      "properties": {
-        "files": {
-          "$ref": "#/$defs/files"
-        },
-        "reason": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000,
-          "pattern": "\\S"
-        }
-      },
-      "required": [
-        "files",
-        "reason"
       ],
       "additionalProperties": false
     },
@@ -319,33 +230,6 @@
       ],
       "additionalProperties": false
     },
-    "files": {
-      "$comment": "A subagent file grant. Each rule is a path or a glob, absolute, ~ or relative to the parent's session root. Rules also cover files that do not exist yet. deny wins over read_only, and read_only wins over write. With write rules, the child writes only there. An empty or missing list adds no rules.",
-      "type": "object",
-      "properties": {
-        "write": {
-          "$ref": "#/$defs/file_rules"
-        },
-        "read_only": {
-          "$ref": "#/$defs/file_rules"
-        },
-        "deny": {
-          "$ref": "#/$defs/file_rules"
-        }
-      },
-      "additionalProperties": false
-    },
-    "file_rules": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 4096,
-        "pattern": "\\S"
-      },
-      "maxItems": 64,
-      "uniqueItems": true
-    },
     "agent": {
       "type": "object",
       "properties": {
@@ -388,7 +272,6 @@
             "completed",
             "failed",
             "cancelled",
-            "budget_limited",
             "blocked"
           ]
         },
@@ -399,24 +282,15 @@
             "$ref": "#/$defs/agent/properties/id"
           }
         },
-        "iteration_budget": {
-          "$ref": "#/$defs/spawn/properties/iteration_budget"
-        },
         "iterations_used": {
           "type": "integer",
           "minimum": 0
         },
         "provider": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "model": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "pending_input": {
           "type": "boolean"
@@ -432,29 +306,6 @@
         "question_entry_id": {
           "type": "integer",
           "minimum": 1
-        },
-        "budget_request": {
-          "type": "object",
-          "properties": {
-            "iterations": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "reason": {
-              "type": "string"
-            }
-          }
-        },
-        "files_request": {
-          "type": "object",
-          "properties": {
-            "files": {
-              "$ref": "#/$defs/files"
-            },
-            "reason": {
-              "type": "string"
-            }
-          }
         },
         "activity": {
           "$comment": "The latest Activity line of a queued or running agent, such as Patched ~/src/a.rs.",
@@ -473,15 +324,6 @@
         },
         "outcome": {
           "$ref": "#/$defs/result/properties/outcome"
-        },
-        "usage": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "files": {
-          "$ref": "#/$defs/files"
         },
         "created_at": {
           "$comment": "Epoch ms of the spawn.",
@@ -544,7 +386,7 @@
                 "minimum": 0
               },
               "status": {
-                "enum": ["completed", "failed", "cancelled", "budget_limited"]
+                "enum": ["completed", "failed", "cancelled"]
               },
               "outcome": {
                 "$ref": "#/$defs/result/properties/outcome"
@@ -560,7 +402,6 @@
         "team_id",
         "task",
         "status",
-        "iteration_budget",
         "iterations_used"
       ],
       "additionalProperties": true
@@ -616,13 +457,10 @@
             "queued",
             "running",
             "asking",
-            "held",
             "completed",
             "failed",
             "cancelled",
-            "budget_limited",
-            "blocked",
-            "unknown"
+            "blocked"
           ]
         },
         "after": {
@@ -666,63 +504,6 @@
           "type": [
             "integer",
             "null"
-          ]
-        },
-        "budget_request": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "properties": {
-            "iterations": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "reason": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "iterations"
-          ],
-          "additionalProperties": false
-        },
-        "files_request": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "properties": {
-            "files": {
-              "$ref": "#/$defs/files"
-            },
-            "reason": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "files"
-          ],
-          "additionalProperties": false
-        },
-        "files": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/files"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "iteration_budget": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/spawn/properties/iteration_budget"
-            },
-            {
-              "type": "null"
-            }
           ]
         },
         "iterations_used": {
@@ -783,7 +564,7 @@
           "minimum": 0
         },
         "alerts": {
-          "description": "For a running child: slow_step after 300 s in one step, errors for three failed steps of the last five, budget at 80% of the iteration budget, awaits_person while a form of the child waits for the answer of the person in the leader session. A child with awaits_person has no slow_step.",
+          "description": "For a running child: slow_step after 300 s in one step, errors for three failed steps of the last five, awaits_person while a form of the child waits for the answer of the person in the leader session. A child with awaits_person has no slow_step.",
           "type": [
             "array",
             "null"
@@ -792,7 +573,6 @@
             "enum": [
               "slow_step",
               "errors",
-              "budget",
               "awaits_person"
             ]
           }
