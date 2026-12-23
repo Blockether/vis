@@ -228,9 +228,8 @@ fn built_in_packages_load_until_disabled() {
         ]
     );
     for row in &reviewed.snapshots {
-        let process = matches!(row.name(), "vis-lang-rust" | "vis-lang-clojure");
-        assert_eq!(row.native_entry.is_some(), process);
-        assert_eq!(row.built_in.is_some(), !process);
+        assert!(row.native_entry.is_none());
+        assert!(row.built_in.is_some());
         assert!(row.programs.is_empty());
     }
     disable_built_ins(&home.0, target);

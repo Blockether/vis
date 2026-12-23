@@ -44,7 +44,7 @@ pub fn declaration() -> serde_json::Value {
     vis_extension::manifest::declaration(&extension(), metadata).expect("valid Rust tools")
 }
 pub fn driver() -> anyhow::Result<()> {
-    Ok(live::serve(ipc::connect()?)?)
+    Ok(live::serve(live::connect()?)?)
 }
 
 #[cfg(test)]

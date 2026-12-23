@@ -267,8 +267,8 @@ async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<Value, Error> {
     let mut argv = args.argv()?;
     let cwd = directory(cx, &args.cargo.cwd).await?;
     if !args.paths.0.is_empty() {
-        let root = directory(cx, "").await?.canonicalize()?;
-        let cwd = cwd.canonicalize()?;
+        let root = vis_lang::fs::canonicalize(directory(cx, "").await?)?;
+        let cwd = vis_lang::fs::canonicalize(&cwd)?;
         if !cwd.starts_with(&root) {
             return Err(failed("Cargo directory is outside the session root"));
         }

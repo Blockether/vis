@@ -108,7 +108,10 @@ async fn owner_of(cx: &CallContext) -> Result<String, Error> {
 fn project_dir(dir: &Path) -> PathBuf {
     let mut at = Some(dir);
     while let Some(path) = at {
-        if PROJECT_MARKERS.iter().any(|name| path.join(name).exists()) {
+        if PROJECT_MARKERS
+            .iter()
+            .any(|name| vis_lang::fs::exists(path.join(name)))
+        {
             return path.to_path_buf();
         }
         at = path.parent();
@@ -128,7 +131,7 @@ async fn directories(cx: &CallContext, cwd: &str) -> Result<(String, PathBuf), E
     } else {
         root.join(named)
     };
-    let dir = dir.canonicalize()?;
+    let dir = vis_lang::fs::canonicalize(&dir)?;
     let owner = owner_of(cx).await?;
     Ok((owner, project_dir(&dir)))
 }
@@ -151,7 +154,7 @@ pub fn id_of(owner: &str, dir: &Path) -> String {
 #[must_use]
 pub fn abbreviate_home(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
-    match std::env::var_os("HOME") {
+    match vis_lang::fs::var_os("HOME") {
         Some(home) => {
             let home = home.to_string_lossy().into_owned();
             text.strip_prefix(&home)
@@ -175,7 +178,7 @@ async fn rendezvous(cx: &CallContext, id: &str) -> Result<PathBuf, Error> {
         .unwrap_or_default()
         .as_nanos();
     let place = Path::new(scratch).join(format!("{id}-{}-{nonce}", std::process::id()));
-    std::fs::create_dir_all(place.join("scratch"))?;
+    vis_lang::fs::create_dir_all(place.join("scratch"))?;
     Ok(place)
 }
 
@@ -324,11 +327,8 @@ async fn launch(
 ) -> Result<Session, Error> {
     let id = id_of(&owner, &dir);
     let place = rendezvous(cx, &id).await?;
-    let exe = std::env::current_exe().map_err(|error| {
-        errors::failed(format!(
-            "this extension cannot find its own binary: {error}"
-        ))
-    })?;
+    let exe = std::env::current_exe()
+        .map_err(|error| errors::failed(format!("Vis cannot find its own binary: {error}")))?;
     let exe = exe.to_string_lossy().into_owned();
     let scratch = place.join("scratch").to_string_lossy().into_owned();
     let idle: Option<String> = cx.host_call("host-env", "VIS_LANG_IDLE_S").await?;

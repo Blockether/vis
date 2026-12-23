@@ -8,7 +8,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -111,7 +111,7 @@ pub async fn boot(cx: &CallContext) -> Result<PathBuf> {
     };
     let boot = scratch.join(BOOT);
     for dir in ["cpcache", "config", "tmp"] {
-        fs::create_dir_all(boot.join(dir)).map_err(|error| io_fault(&error))?;
+        vis_lang::fs::create_dir_all(boot.join(dir)).map_err(|error| io_fault(&error))?;
     }
     Ok(boot)
 }
@@ -119,7 +119,7 @@ pub async fn boot(cx: &CallContext) -> Result<PathBuf> {
 /// What to run for `root`, in the jail, with the assets and classpath written.
 pub async fn launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Launch> {
     let env = environment(boot);
-    if let Some(configured) = std::env::var("VIS_LANG_CLOJURE_COMMAND")
+    if let Some(configured) = vis_lang::fs::var("VIS_LANG_CLOJURE_COMMAND")
         .ok()
         .map(|text| split_command(&text))
         .filter(|words| !words.is_empty())
@@ -147,10 +147,10 @@ fn java_launch(
     for (name, content) in sources() {
         let path = source.join(name);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|error| io_fault(&error))?;
+            vis_lang::fs::create_dir_all(parent).map_err(|error| io_fault(&error))?;
         }
-        if fs::read_to_string(&path).ok().as_deref() != Some(content) {
-            fs::write(path, content).map_err(|error| io_fault(&error))?;
+        if vis_lang::fs::read_to_string(&path).ok().as_deref() != Some(content) {
+            vis_lang::fs::write(path, content).map_err(|error| io_fault(&error))?;
         }
     }
     let separator = if cfg!(windows) { ';' } else { ':' };
@@ -222,7 +222,7 @@ fn java_flags(boot: &Path) -> Vec<String> {
     let url = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"]
         .iter()
         .find_map(|name| {
-            std::env::var(name)
+            vis_lang::fs::var(name)
                 .ok()
                 .filter(|value| !value.trim().is_empty())
         });
@@ -249,7 +249,7 @@ fn java_flags(boot: &Path) -> Vec<String> {
             args.push("-Dhttp.nonProxyHosts=localhost|127.0.0.1".to_owned());
         }
     }
-    for store in std::fs::read_dir(boot).into_iter().flatten().flatten() {
+    for store in vis_lang::fs::read_dir(boot).into_iter().flatten().flatten() {
         let name = store.file_name().to_string_lossy().into_owned();
         if name.starts_with("trust-") && name.ends_with(".p12") {
             args.push(format!(
@@ -267,7 +267,7 @@ fn java_flags(boot: &Path) -> Vec<String> {
 fn environment(boot: &Path) -> BTreeMap<String, Option<String>> {
     let home = home();
     let configured = |name: &str| {
-        std::env::var(name)
+        vis_lang::fs::var(name)
             .ok()
             .filter(|value| !value.trim().is_empty())
     };
@@ -301,10 +301,11 @@ fn environment(boot: &Path) -> BTreeMap<String, Option<String>> {
 
 /// A cached classpath is usable only if all its entries still exist.
 fn read_classpath(cache: &Path) -> Option<String> {
-    let saved = fs::read_to_string(cache).ok()?;
+    let saved = vis_lang::fs::read_to_string(cache).ok()?;
     let value = saved.trim();
     (!value.is_empty()
-        && std::env::split_paths(value).all(|path| path.is_absolute() && path.exists()))
+        && std::env::split_paths(value)
+            .all(|path| path.is_absolute() && vis_lang::fs::exists(&path)))
     .then(|| value.to_owned())
 }
 
@@ -319,10 +320,10 @@ fn classpath_file(directory: &Path) -> PathBuf {
 fn write_classpath(directory: &Path, value: &str) -> io::Result<()> {
     let next = CACHE_WRITE.fetch_add(1, Ordering::Relaxed);
     let staged = directory.join(format!(".classpath-{}-{next}.tmp", std::process::id()));
-    let result =
-        fs::write(&staged, value).and_then(|_| fs::rename(&staged, classpath_file(directory)));
+    let result = vis_lang::fs::write(&staged, value)
+        .and_then(|_| vis_lang::fs::rename(&staged, classpath_file(directory)));
     if result.is_err() {
-        let _ = fs::remove_file(staged);
+        let _ = vis_lang::fs::remove_file(staged);
     }
     result
 }
@@ -396,18 +397,18 @@ async fn classpath(cx: &CallContext, boot: &Path) -> Result<String> {
 
 /// The JDK the person installed, by `JAVA_CMD`, `JAVA_HOME`, or `PATH`.
 fn java_command() -> String {
-    if let Some(named) = std::env::var("JAVA_CMD")
+    if let Some(named) = vis_lang::fs::var("JAVA_CMD")
         .ok()
         .filter(|value| !value.trim().is_empty())
     {
         return named;
     }
-    let home = std::env::var("JAVA_HOME")
+    let home = vis_lang::fs::var("JAVA_HOME")
         .ok()
         .filter(|value| !value.trim().is_empty());
     if let Some(home) = home {
         let java = Path::new(&home).join("bin").join("java");
-        if java.is_file() {
+        if vis_lang::fs::is_file(&java) {
             return java.to_string_lossy().into_owned();
         }
     }
@@ -424,20 +425,20 @@ pub fn launcher(boot: &Path) -> PathBuf {
 fn write_assets(boot: &Path) -> Result<String> {
     let jail = boot.join("jail");
     let bin = jail.join("bin");
-    fs::create_dir_all(&bin).map_err(|error| io_fault(&error))?;
+    vis_lang::fs::create_dir_all(&bin).map_err(|error| io_fault(&error))?;
     for (name, target) in [
         (TRUST, jail.join(TRUST)),
         (LAUNCHER, launcher(boot)),
         (PREAMBLE, jail.join(PREAMBLE)),
     ] {
         let content = asset(name)?;
-        if fs::read_to_string(&target).ok().as_deref() != Some(content.as_str()) {
-            fs::write(&target, &content).map_err(|error| io_fault(&error))?;
+        if vis_lang::fs::read_to_string(&target).ok().as_deref() != Some(content.as_str()) {
+            vis_lang::fs::write(&target, &content).map_err(|error| io_fault(&error))?;
         }
         #[cfg(unix)]
         if name == LAUNCHER {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o700))
+            vis_lang::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700))
                 .map_err(|error| io_fault(&error))?;
         }
     }
@@ -462,8 +463,8 @@ fn asset(name: &str) -> Result<String> {
 
 /// The person's home directory.
 fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    vis_lang::fs::var_os("HOME")
+        .or_else(|| vis_lang::fs::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_default()
 }
@@ -475,6 +476,7 @@ fn io_fault(error: &io::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn a_cached_classpath_requires_all_its_entries() {

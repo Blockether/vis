@@ -1,7 +1,7 @@
 //! The SDK worker has no async socket reactor. A blocking reader wakes only its own session.
 use crate::wire::{Reply, Request};
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read},
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
     thread,
     time::Duration,
@@ -27,17 +27,6 @@ pub fn listen() -> io::Result<(TcpListener, String)> {
     getrandom::fill(&mut random).map_err(|e| io::Error::other(e.to_string()))?;
     let secret = u128::from_le_bytes(random);
     Ok((listener, format!("{secret:032x}")))
-}
-
-/// The one-use capability arrives on inherited stdin, not in command lines or child environments.
-pub fn connect() -> anyhow::Result<TcpStream> {
-    let port = std::env::var("VIS_RS_PORT")?.parse::<u16>()?;
-    let mut secret = [0; 32];
-    io::stdin().read_exact(&mut secret)?;
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
-    stream.set_nodelay(true)?;
-    stream.write_all(&secret)?;
-    Ok(stream)
 }
 
 impl Channel {
@@ -124,6 +113,7 @@ impl Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     #[tokio::test]
     async fn a_delayed_reply_after_a_timeout_cannot_answer_the_next_call() {
         let (listener, token) = listen().unwrap();

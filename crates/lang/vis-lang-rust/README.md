@@ -2,7 +2,7 @@
 
 Rust tools under `rs`. Each REPL uses a separate compiler driver. Cargo and rustfmt run in the project.
 
-The gateway runs this worker in the native package jail. No extension install is needed.
+The tools run in the gateway, on a thread of their session. Cargo and the REPL driver run as shells in the session jail. No extension install is needed.
 
 ## Test scope
 

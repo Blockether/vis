@@ -232,27 +232,14 @@ fn build_id() -> Option<String> {
     Some(format!("{}{dirty}", hex.get(..12).unwrap_or(hex)))
 }
 
-/// Run a private worker before either CLI reads configuration or starts threads.
-pub fn language_worker() -> Option<io::Result<()>> {
-    let mut args = std::env::args_os().skip(1);
-    Some(
-        match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
-            Some("--language-worker") => {
-                let extension = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
-                    Some("vis-lang-rust") => vis_lang_rust::extension(),
-                    Some("vis-lang-clojure") => vis_lang_clojure::extension(),
-                    _ => return Some(Err(io::Error::other("Unknown language worker"))),
-                };
-                vis_extension::serve(extension).map_err(|error| io::Error::other(error.to_string()))
-            }
-            Some("--rust-driver") => vis_lang_rust::driver().map_err(io::Error::other),
-            _ => return None,
-        },
-    )
+/// Run the Rust REPL driver before either CLI reads configuration or starts threads.
+pub fn rust_driver() -> Option<io::Result<()>> {
+    (std::env::args_os().nth(1)? == "--rust-driver")
+        .then(|| vis_lang_rust::driver().map_err(io::Error::other))
 }
 
 pub fn main() -> io::Result<()> {
-    if let Some(result) = language_worker() {
+    if let Some(result) = rust_driver() {
         return result;
     }
     main_with(env::args().skip(1).collect())

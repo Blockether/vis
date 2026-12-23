@@ -1,5 +1,5 @@
-//! Language tools shipped in Vis. Workers with their own compiler or JVM
-//! run the gateway executable under the native package jail.
+//! Language tools shipped in Vis. Each session runs them on its own thread,
+//! behind a [`Door`]. Compilers, REPLs and JVMs are shells of the session.
 use super::*;
 use crate::host::extensions::package::native;
 use std::ffi::OsString;
@@ -14,18 +14,26 @@ type Declaration = fn() -> Value;
 pub(super) type Make = fn() -> vis_extension::Extension;
 
 /// Each built-in package, by name.
-const PACKAGES: [(&str, Declaration, Option<Make>); 4] = [
-    ("vis-lang-clojure", vis_lang_clojure::declaration, None),
-    ("vis-lang-rust", vis_lang_rust::declaration, None),
+const PACKAGES: [(&str, Declaration, Make); 4] = [
+    (
+        "vis-lang-clojure",
+        vis_lang_clojure::declaration,
+        vis_lang_clojure::extension,
+    ),
+    (
+        "vis-lang-rust",
+        vis_lang_rust::declaration,
+        vis_lang_rust::extension,
+    ),
     (
         "vis-lang-javascript",
         vis_lang_javascript::declaration,
-        Some(vis_lang_javascript::extension),
+        vis_lang_javascript::extension,
     ),
     (
         "vis-lang-python",
         vis_lang_python::declaration,
-        Some(vis_lang_python::extension),
+        vis_lang_python::extension,
     ),
 ];
 
@@ -211,7 +219,7 @@ fn snapshot(
     source: &PackageScope<'_>,
     name: &str,
     mut declaration: Value,
-    make: Option<Make>,
+    make: Make,
 ) -> io::Result<Snapshot> {
     let PackageScope {
         home,
@@ -240,12 +248,8 @@ fn snapshot(
         installed,
         declaration,
         implementation: ENTRY.into(),
-        native_entry: if make.is_none() {
-            Some(std::env::current_exe()?)
-        } else {
-            None
-        },
-        built_in: make,
+        native_entry: None,
+        built_in: Some(make),
         prepared: Object::new(),
         policy,
         session_root: session_root.map(Path::to_owned),
@@ -263,21 +267,6 @@ fn snapshot(
         programs: BTreeMap::new(),
         host_programs: BTreeMap::new(),
     })
-}
-
-/// Only gateway-owned workers get an internal command. Installed packages
-/// keep their original argv and launcher.
-pub(super) struct Worker(pub(super) loose_review::worker::Launch, pub(super) String);
-impl vis_guest::native::Launcher for Worker {
-    fn spawn(
-        &self,
-        mut command: std::process::Command,
-        purpose: vis_guest::native::LaunchPurpose,
-        stdio: vis_guest::native::LaunchStdio,
-    ) -> io::Result<Box<dyn vis_guest::native::WorkerProcess>> {
-        command.arg("--language-worker").arg(&self.1);
-        self.0.spawn(command, purpose, stdio)
-    }
 }
 
 #[cfg(test)]
@@ -411,7 +400,9 @@ mod tests {
         };
         let mut found = Vec::new();
         for dir in [
+            "crates/lang/vis-lang-clojure/src",
             "crates/lang/vis-lang-python/src",
+            "crates/lang/vis-lang-rust/src",
             "crates/lang/vis-lang-javascript/src",
             "crates/sdk/vis-lang/src",
         ] {
@@ -421,7 +412,10 @@ mod tests {
                     let path = entry.path();
                     let name = path.file_name().unwrap().to_string_lossy().into_owned();
                     if path.is_dir() {
-                        pending.push(path);
+                        // The Rust driver is a process of its own in the session's jail.
+                        if !path.ends_with("vis-lang-rust/src/live") {
+                            pending.push(path);
+                        }
                         continue;
                     }
                     if !name.ends_with(".rs")
@@ -436,6 +430,7 @@ mod tests {
                         let line = line.trim_start();
                         let used = line
                             .replace("vis_lang::fs::", "")
+                            .replace("std::fs::Permissions::", "")
                             .replace("crate::fs::", "");
                         if !line.starts_with("//") && !line.starts_with("use ") && direct(&used) {
                             found.push(format!("{}:{}: {line}", path.display(), number + 1));

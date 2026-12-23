@@ -181,10 +181,7 @@ fn format_ask(workspace: &Path, args: &Value) -> Result<(PathBuf, Ask)> {
     let base = at(workspace, if cwd.is_empty() { "." } else { cwd });
     let named: Vec<PathBuf> = paths.iter().map(|path| at(&base, path)).collect();
     for path in &named {
-        if !path
-            .metadata()
-            .is_ok_and(|meta| meta.is_file() || meta.is_dir())
-        {
+        if !vis_lang::fs::metadata(path).is_ok_and(|meta| meta.is_file() || meta.is_dir()) {
             return Err(Error::fault(
                 "invalid-arguments",
                 format!(
@@ -392,8 +389,8 @@ fn shown(path: &Path) -> String {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    vis_lang::fs::var_os("HOME")
+        .or_else(|| vis_lang::fs::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_default()
 }

@@ -15,7 +15,7 @@ def main():
     db = Path(os.environ["VIS_HOME"]).resolve() / "probe.db"
 
     def evaluate(run, code):
-        return run(f"print(await rs.repl_eval(code={code!r}))").strip().splitlines()[-1]
+        return run(f"print((await rs.repl_eval(code={code!r}))['value'])").strip().splitlines()[0]
 
     def start(run, value):
         code = f"let vis_session_counter = {value}; std::process::id()"

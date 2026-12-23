@@ -8,10 +8,11 @@
 //! one of its tasks.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
-        LazyLock, Mutex as SyncMutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime},
@@ -63,21 +64,24 @@ struct Process {
     launcher: PathBuf,
 }
 
-static MAIN: LazyLock<Mutex<BTreeMap<String, Process>>> =
-    LazyLock::new(|| Mutex::new(BTreeMap::new()));
-static CHECK: LazyLock<Mutex<BTreeMap<String, Process>>> =
-    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+type Processes = Arc<Mutex<BTreeMap<String, Process>>>;
+
 static COUNTER: AtomicU64 = AtomicU64::new(0);
-static REPLS: LazyLock<SyncMutex<BTreeMap<String, Value>>> =
-    LazyLock::new(|| SyncMutex::new(BTreeMap::new()));
+
+// Each session has its own thread, so one session never sees the JVM of another.
+thread_local! {
+    static MAIN: Processes = Processes::default();
+    static CHECK: Processes = Processes::default();
+    static REPLS: RefCell<BTreeMap<String, Value>> = const { RefCell::new(BTreeMap::new()) };
+}
 
 /// Status must not start a JVM, or queue behind work in the REPL lane.
 pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Value> {
     let key = root.to_string_lossy().into_owned();
-    let Ok(mut processes) = MAIN.try_lock() else {
-        return Ok(REPLS.lock().unwrap().get(&key).cloned().unwrap_or_default());
+    let Ok(mut processes) = MAIN.with(Arc::clone).try_lock_owned() else {
+        return Ok(REPLS.with_borrow(|repls| repls.get(&key).cloned().unwrap_or_default()));
     };
-    if !REPLS.lock().unwrap().contains_key(&key) {
+    if !REPLS.with_borrow(|repls| repls.contains_key(&key)) {
         return Ok(Value::Null);
     }
     let Some(process) = processes.get_mut(&key) else {
@@ -85,7 +89,7 @@ pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Value> {
     };
     if !alive(cx, process).await {
         processes.remove(&key);
-        REPLS.lock().unwrap().remove(&key);
+        REPLS.with_borrow_mut(|repls| repls.remove(&key));
         return Ok(Value::Null);
     }
     let answer = request(
@@ -98,7 +102,7 @@ pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Value> {
         DEFAULT_TIMEOUT,
     )
     .await?;
-    REPLS.lock().unwrap().insert(key, answer.clone());
+    REPLS.with_borrow_mut(|repls| repls.insert(key, answer.clone()));
     Ok(answer)
 }
 
@@ -125,12 +129,12 @@ struct Activity<'a> {
 
 impl Drop for Activity<'_> {
     fn drop(&mut self) {
-        let mut repls = REPLS.lock().unwrap();
-        if let Some(previous) = self.previous.take() {
-            repls.insert(self.key.to_owned(), previous);
-        } else {
-            repls.remove(self.key);
-        }
+        let previous = self.previous.take();
+        // The map is gone when the thread ends first.
+        let _ = REPLS.try_with(|repls| match previous {
+            Some(previous) => repls.borrow_mut().insert(self.key.to_owned(), previous),
+            None => repls.borrow_mut().remove(self.key),
+        });
     }
 }
 
@@ -146,14 +150,13 @@ pub async fn call(
     let key = root.to_string_lossy().into_owned();
     // One JVM per lane, so the lanes never wait for each other.
     let mut processes = match Lane::of(verb) {
-        Lane::Main => MAIN.lock().await,
-        Lane::Check => CHECK.lock().await,
+        Lane::Main => MAIN.with(Arc::clone).lock_owned().await,
+        Lane::Check => CHECK.with(Arc::clone).lock_owned().await,
     };
     let mut activity = if matches!(verb, "repl" | "repl-eval") {
-        let mut repls = REPLS.lock().unwrap();
-        let previous = repls.get(&key).cloned();
+        let previous = REPLS.with_borrow(|repls| repls.get(&key).cloned());
         if let Some(state) = in_flight(previous.as_ref().unwrap_or(&Value::Null), verb, op, &key) {
-            repls.insert(key.clone(), state);
+            REPLS.with_borrow_mut(|repls| repls.insert(key.clone(), state));
         }
         Some(Activity {
             key: &key,
@@ -195,8 +198,14 @@ pub async fn call(
 
 /// The projects of this session that keep a JVM. Cheap to ask, no I/O.
 pub async fn served() -> Vec<String> {
-    let mut roots: Vec<String> = MAIN.lock().await.keys().cloned().collect();
-    for root in CHECK.lock().await.keys() {
+    let mut roots: Vec<String> = MAIN
+        .with(Arc::clone)
+        .lock_owned()
+        .await
+        .keys()
+        .cloned()
+        .collect();
+    for root in CHECK.with(Arc::clone).lock_owned().await.keys() {
         if !roots.contains(root) {
             roots.push(root.clone());
         }
@@ -206,9 +215,9 @@ pub async fn served() -> Vec<String> {
 
 /// Forget every kept process. The gateway ends the JVMs with the session.
 pub async fn forget() {
-    MAIN.lock().await.clear();
-    CHECK.lock().await.clear();
-    REPLS.lock().unwrap().clear();
+    MAIN.with(Arc::clone).lock_owned().await.clear();
+    CHECK.with(Arc::clone).lock_owned().await.clear();
+    REPLS.with_borrow_mut(BTreeMap::clear);
 }
 
 /// Start one JVM for `root` in the session jail and ping it.
@@ -329,7 +338,7 @@ async fn alive(cx: &CallContext, process: &mut Process) -> bool {
     let read = task.wait(Some(Duration::from_millis(1))).await;
     let running = task.is_running();
     process.handle = Some(task.detach());
-    read.is_ok() && running && process.launcher.is_file()
+    read.is_ok() && running && vis_lang::fs::is_file(&process.launcher)
 }
 
 /// The handle kept for this project, ready to attach to the current call.
@@ -352,7 +361,7 @@ async fn session(cx: &CallContext) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHECK, Lane, MAIN, in_flight};
+    use super::{Arc, CHECK, Lane, MAIN, in_flight};
     use serde_json::{Value, json};
 
     #[test]
@@ -381,12 +390,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_lint_answers_while_a_test_run_holds_its_lane() {
-        let lint = CHECK.lock().await;
+        let (main, check) = (MAIN.with(Arc::clone), CHECK.with(Arc::clone));
+        let lint = check.lock().await;
         // A test run starts while the lint is in flight: other lane, other JVM.
-        assert!(MAIN.try_lock().is_ok(), "the lanes must not share a lock");
+        assert!(main.try_lock().is_ok(), "the lanes must not share a lock");
         // A second lint waits its turn, as the library orders one lane.
-        assert!(CHECK.try_lock().is_err(), "one lane serves one request");
+        assert!(check.try_lock().is_err(), "one lane serves one request");
         drop(lint);
-        assert!(CHECK.try_lock().is_ok(), "the lane is free again");
+        assert!(check.try_lock().is_ok(), "the lane is free again");
     }
 }

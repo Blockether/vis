@@ -1,4 +1,6 @@
 //! Persistent driver for trusted Rust code. Each session owns a child process.
+mod connect;
+pub use connect::connect;
 mod diagnostics;
 use crate::wire::{Reply, Request};
 use diagnostics::{Locations, Section};

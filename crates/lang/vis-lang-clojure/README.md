@@ -15,4 +15,4 @@ await clj.repl_refresh(namespaces=["app.core", "app.service"])
 Refresh reloads only the named, already loaded namespaces. List dependencies first.
 The session keeps its bindings. Values built from earlier definitions can stay stale.
 
-The gateway runs this worker in the native package jail. No extension install is needed.
+The tools run in the gateway, on a thread of their session. The JVMs run as shells in the session jail. No extension install is needed.

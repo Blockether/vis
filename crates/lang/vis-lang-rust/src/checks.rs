@@ -67,8 +67,9 @@ fn file_target(cwd: &Path, name: &str) -> Result<PathBuf, Error> {
         return Err(failed(format!("Expected a relative .rs file: {name}")));
     }
     let path = cwd.join(path);
-    let resolved = path.canonicalize()?;
-    if !resolved.starts_with(cwd) || !path.symlink_metadata()?.is_file() {
+    let resolved = vis_lang::fs::canonicalize(&path)?;
+    let meta = vis_lang::fs::symlink_metadata(&path)?;
+    if !resolved.starts_with(cwd) || !meta.is_file() {
         return Err(failed(format!(
             "Expected a regular .rs file under cwd: {name}"
         )));
@@ -87,9 +88,8 @@ fn apply_edits(edits: Vec<FileEdit>, dry: bool) -> Result<bool, Error> {
         return Ok(false);
     }
     for edit in &edits {
-        if !edit.path.symlink_metadata()?.is_file()
-            || std::fs::read_to_string(&edit.path)? != edit.before
-        {
+        let meta = vis_lang::fs::symlink_metadata(&edit.path)?;
+        if !meta.is_file() || vis_lang::fs::read_to_string(&edit.path)? != edit.before {
             return Err(failed(format!(
                 "File changed while rustfmt ran: {}",
                 edit.path.display()
@@ -97,7 +97,7 @@ fn apply_edits(edits: Vec<FileEdit>, dry: bool) -> Result<bool, Error> {
         }
     }
     for edit in edits {
-        std::fs::write(edit.path, edit.after)?;
+        vis_lang::fs::write(edit.path, edit.after)?;
     }
     Ok(true)
 }
@@ -173,7 +173,7 @@ impl Tool for FormatTool {
                     result.source = record(&mut result, text, done);
                 }
                 FormatTarget::Files(names) => {
-                    let cwd = cwd.canonicalize()?;
+                    let cwd = vis_lang::fs::canonicalize(&cwd)?;
                     let mut seen = BTreeSet::new();
                     let mut files = Vec::new();
                     for name in names {
@@ -181,7 +181,7 @@ impl Tool for FormatTool {
                         if !seen.insert(path.clone()) {
                             continue;
                         }
-                        let before = std::fs::read_to_string(&path)?;
+                        let before = vis_lang::fs::read_to_string(&path)?;
                         files.push((name, path, before));
                     }
                     let mut done = Vec::new();

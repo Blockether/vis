@@ -197,7 +197,7 @@ fn index(meta: &Value, dir: &Path) -> BTreeMap<String, String> {
         else {
             continue;
         };
-        if path == dir || path.canonicalize().is_ok_and(|p| p == dir) {
+        if path == dir || vis_lang::fs::canonicalize(path).is_ok_and(|p| p == dir) {
             local = Some(pkg);
         }
         for name in libraries(pkg) {
@@ -271,7 +271,7 @@ impl Imports {
         dir: &Path,
         code: &str,
     ) -> Result<(String, Vec<String>), Error> {
-        if code.trim_start().starts_with(':') || !dir.join("Cargo.toml").is_file() {
+        if code.trim_start().starts_with(':') || !vis_lang::fs::is_file(dir.join("Cargo.toml")) {
             return Ok((code.into(), Vec::new()));
         }
         let names = roots(code);

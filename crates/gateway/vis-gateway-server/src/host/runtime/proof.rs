@@ -434,7 +434,7 @@ ext.expose(greet, name="greet")
 }
 
 fn disable_compiler_workers(home: &Path, extra: &[&str]) {
-    // The test executable cannot serve native compiler workers as the gateway does.
+    // Keep these packages out of the prompts and tool lists of the proofs.
     if let Some(target) = vis_guest::native::Target::host() {
         let base = home.join("extensions/.native").join(target.tag());
         for name in ["vis-lang-clojure", "vis-lang-rust"]
