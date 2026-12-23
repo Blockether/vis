@@ -420,14 +420,18 @@ async function microphoneAccessError(cause: unknown): Promise<Error> {
   return cause instanceof Error ? cause : new Error(String(cause));
 }
 
+/** The site's microphone grant, or null where the browser cannot tell. */
+export async function microphonePermission(): Promise<PermissionStatus | null> {
+  try {
+    return (await navigator.permissions?.query({ name: 'microphone' as PermissionName })) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // A site grant with a refused capture means the OS blocks the browser itself.
 async function siteMicrophoneGranted(): Promise<boolean> {
-  try {
-    const status = await navigator.permissions?.query({ name: 'microphone' as PermissionName });
-    return status?.state === 'granted';
-  } catch {
-    return false;
-  }
+  return (await microphonePermission())?.state === 'granted';
 }
 
 /**

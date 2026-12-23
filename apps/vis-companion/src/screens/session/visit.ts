@@ -33,7 +33,7 @@ export function useSessionVisit({
   draftAttachments: { setPastes, setEditingPaste, setComposerNotice, pasteCounterRef },
   voiceState: {
     setVoicePhase, setVoicePreview, readingRef, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef,
-    setVoiceRequested, shelveRecording, pendingVoiceRef, setVoiceFailures,
+    setVoiceRequested, shelveRecording, pendingVoiceRef, setVoiceFailures, setLiveVoiceRequest,
   },
   followState: {
     outlineLandingRef, scrollAnchorRef, followingRef, showJumpRef, remainingMessagesRef, ballastRef,
@@ -66,7 +66,11 @@ export function useSessionVisit({
   const changingVisit = visitState.draftMessageId !== draftMessageId || visitState.fresh !== fresh;
   if (changingVisit) {
     setVisitState({ draftMessageId, fresh });
-    if (visitState.draftMessageId !== draftMessageId) setReadyDraft(undefined);
+    if (visitState.draftMessageId !== draftMessageId) {
+      setReadyDraft(undefined);
+      // A request starts voice at once. A kept one would open the microphone on return.
+      setLiveVoiceRequest({ sid, count: 0 });
+    }
     setSendingQueued([]);
     setDrained(undefined);
     setError(null);

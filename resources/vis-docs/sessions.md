@@ -19,7 +19,8 @@ The gateway finds speech in the microphone stream and submits a complete utteran
 Use Companion in a desktop browser with local GigaAM streaming ASR and ZONOS3-Mini speech on the gateway. Each gateway supports one live voice session.
 
 1. Open a session and choose **Start hands-free voice**.
-2. Allow microphone access. Speak when you see **Listening**.
+2. Allow microphone access if the browser asks. Voice starts without a second press. Speak when you see **Listening**.
+3. The microphone stays on across sessions until you mute or end voice.
 
 The browser must report echo cancellation on. Capture stops if it reports off or unknown. The check cannot measure sound quality.
 

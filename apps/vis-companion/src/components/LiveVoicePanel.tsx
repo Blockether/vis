@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
 import {
@@ -47,7 +47,21 @@ function useSessionVoice(base: string, sid: string, title: string, dismissed: ob
   return { mine, mineSession, view };
 }
 
-/** Start voice only after an explicit microphone action. Leaving the session keeps the voice. */
+/** Run `start` once for each new request, unless the panel leaves first. */
+function useStartRequest(request: number, start: () => void) {
+  const run = useEffectEvent(start);
+  useLayoutEffect(() => {
+    let dropped = false;
+    if (request) queueMicrotask(() => {
+      if (!dropped) run();
+    });
+    return () => {
+      dropped = true;
+    };
+  }, [request]);
+}
+
+/** A start request is the microphone action: it connects at once. Leaving the session keeps the voice. */
 export function LiveVoicePanel({
   client,
   sid,
@@ -105,9 +119,14 @@ export function LiveVoicePanel({
     if (active && view) muted.current = view.muted;
   }, [active, view]);
   const start = useCallback(async () => {
-    if (disabled || pending.current) return;
+    if (pending.current) return;
+    if (disabled) {
+      setLoading(false);
+      return;
+    }
     const other = currentLiveVoice();
     if (isLiveVoiceActive(other) && !isLiveVoiceOf(other, client.base, sid)) {
+      setLoading(false);
       setReason(VOICE_ELSEWHERE);
       return;
     }
@@ -156,11 +175,18 @@ export function LiveVoicePanel({
     setHandledRequest(startRequest);
     if (!isLiveVoiceActive(mine)) {
       setRequested(true);
+      // The first frame already shows the connection, not the button of a start.
+      setLoading(!needsConsent && !disabled);
       setReason(null);
       setConsent(false);
       setDismissed(mineSession ?? null);
     }
   }
+  // Android alone waits for the testing checkbox before it connects.
+  useStartRequest(startRequest, () => {
+    if (!needsConsent && !isLiveVoiceActive(mine)) void start();
+  });
+  const ownToolbar = controlsTarget ? null : toolbar;
   const renderControls = (content: ReactNode) =>
     controlsTarget ? createPortal(content, controlsTarget) : content;
   if (!requested && !view) return null;
@@ -169,7 +195,7 @@ export function LiveVoicePanel({
       <LiveVoicePanelContent
         view={null}
         connecting
-        toolbar={controlsTarget ? null : toolbar}
+        toolbar={ownToolbar}
         disabled={disabled}
         reason={null}
         onStart={() => undefined}
@@ -191,7 +217,7 @@ export function LiveVoicePanel({
   return renderControls(
     <LiveVoicePanelContent
       view={view}
-      toolbar={controlsTarget ? null : toolbar}
+      toolbar={ownToolbar}
       disabled={disabled}
       mobile={needsConsent}
       allowMobileTest={consent}
@@ -521,7 +547,6 @@ function VoiceConsent({ status, face, stopped, mobile, allowMobileTest, onAllowM
     <>
       {!status && (
         <div className={face ? 'mt-(--layout-sm)' : ''}>
-          {!stopped && <p className="mb-(--layout-xs) type-detail">Start hands-free voice? Your microphone stays on across chats until you mute or end voice.</p>}
           {mobile && (
             <>
               <p className="type-detail text-muted">

@@ -98,6 +98,10 @@ beforeEach(() => {
     configurable: true,
     value: devices,
   });
+  Object.defineProperty(navigator, 'permissions', {
+    configurable: true,
+    value: { query: vi.fn(async () => ({ state: 'granted' })) },
+  });
 });
 afterEach(() => {
   for (const value of audios.splice(0)) value.close();
@@ -106,6 +110,21 @@ afterEach(() => {
 });
 
 describe('browser live audio lifecycle', () => {
+  // User report: the permission prompt took the focus and stopped the voice.
+  it('asks for the microphone before it watches the window', async () => {
+    const failed = vi.fn();
+    vi.mocked(navigator.permissions.query).mockResolvedValue({ state: 'prompt' } as PermissionStatus);
+    devices.getUserMedia.mockImplementationOnce(async () => {
+      window.dispatchEvent(new Event('blur'));
+      devices.dispatchEvent(new Event('devicechange'));
+      return { getTracks: () => tracks };
+    });
+    await audio().prepare(failed);
+    expect(devices.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(tracks[0].stop).toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+  });
+
   it.each([false, undefined])(
     'refuses unverified AEC (%s) before connecting capture',
     async (echoCancellation) => {

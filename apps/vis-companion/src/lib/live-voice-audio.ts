@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { speechOutput } from './speech';
+import { microphonePermission } from './voice';
 import { NativeLiveVoiceAudio } from './live-voice-native-audio';
 import captureWorkletUrl from './live-voice-worklet?worker&url';
 import { LIVE_VOICE_LIMITS as L } from './live-voice-protocol';
@@ -96,6 +97,14 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
     const context = new AudioContext({ latencyHint: 'interactive' });
     this.context = context;
     this.onFailure = onFailure;
+    // Resume inside the request. The permission prompt can outlast it.
+    const resumed = context.resume();
+    // The prompt takes the focus and can change the device list. Ask before both are watched.
+    if ((await microphonePermission())?.state !== 'granted') {
+      const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+      probe.getTracks().forEach((track) => track.stop());
+    }
+    if (this.context !== context) throw new Error('Voice start was cancelled.');
     const lost = () => onFailure('Voice stopped because the audio device or window changed.');
     const hidden = () => {
       if (document.hidden) lost();
@@ -112,7 +121,7 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
       navigator.mediaDevices.removeEventListener('devicechange', lost);
       context.removeEventListener('statechange', stateChanged);
     };
-    await context.resume();
+    await resumed;
     this.contextOriginMs = performance.now() - context.currentTime * 1000;
     await context.audioWorklet.addModule(captureWorkletUrl);
     if (this.context !== context) throw new Error('Voice start was cancelled.');

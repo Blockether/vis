@@ -413,7 +413,6 @@ describe('dictation acquisition ownership', () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
     await act(async () => cleanup.resolve());
-    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
   });
@@ -450,7 +449,6 @@ describe('dictation acquisition ownership', () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
     await act(async () => cleanup.resolve());
-    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
   });
@@ -475,7 +473,6 @@ describe('dictation acquisition ownership', () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
     await act(async () => cleanup.resolve());
-    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
   });
@@ -536,6 +533,29 @@ it('replaces live speech in the dictation preview and clears it on end', async (
   expect(editor().value).toBe('');
 });
 
+// User report: after Allow in the browser prompt, the microphone needed a second click.
+describe('a microphone the browser has not allowed yet', () => {
+  it('starts dictation from the click, so the permission prompt cannot cancel it', async () => {
+    const status = Object.assign(new EventTarget(), { state: 'prompt' });
+    const query = vi.fn(async () => status);
+    Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query } });
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => capabilities,
+      capabilities: async () => capabilities,
+      transcribeVoice: vi.fn(),
+    } });
+    const mic = await screen.findByRole('button', { name: 'Dictate message' });
+    await act(async () => {});
+    const starts = vi.mocked(startWavRecording).mock.calls.length;
+    fireEvent(mic, new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    expect(startWavRecording).toHaveBeenCalledTimes(starts);
+    fireEvent.pointerUp(mic, { button: 0 });
+    fireEvent.click(mic);
+    await screen.findByRole('button', { name: 'Finish dictation' });
+    Reflect.deleteProperty(navigator, 'permissions');
+  });
+});
+
 describe('hands-free voice button', () => {
   it('starts hands-free voice without dictation', async () => {
     const liveVoiceCapabilities = vi.fn(async () => ({ enabled: false, available: false }));
@@ -545,9 +565,22 @@ describe('hands-free voice button', () => {
       liveVoiceCapabilities,
     } });
     fireEvent.click(await screen.findByRole('button', { name: 'Start hands-free voice' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
+  });
+  it('does not start again when the session comes back', async () => {
+    const liveVoiceCapabilities = vi.fn(async () => ({ enabled: false, available: false }));
+    const { rerenderSession } = renderSessionScreen({ client: {
+      cachedCapabilities: () => capabilities,
+      capabilities: async () => capabilities,
+      liveVoiceCapabilities,
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Start hands-free voice' }));
+    await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
+    rerenderSession('s2');
+    rerenderSession('s1');
+    await act(async () => {});
+    expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1);
   });
   it('leaves a held microphone to dictation', async () => {
     const liveVoiceCapabilities = vi.fn();
@@ -575,8 +608,6 @@ describe('a session opened by a Talk link', () => {
       },
       talk: '1500',
     });
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     expect(await screen.findByText('Hands-free voice is unavailable on this gateway.')).toBeInTheDocument();
   });
 });
