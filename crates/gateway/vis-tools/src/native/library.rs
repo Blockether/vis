@@ -357,13 +357,11 @@ fn resources(dir: &Path) -> Vec<String> {
     for _ in 0..RESOURCE_DEPTH {
         let mut next = Vec::new();
         for parent in level {
-            let mut entries: Vec<PathBuf> = fs::read_dir(parent)
+            let entries = fs::read_dir(parent)
                 .into_iter()
                 .flatten()
                 .flatten()
-                .map(|entry| entry.path())
-                .collect();
-            entries.sort();
+                .map(|entry| entry.path());
             for path in entries {
                 if path.is_dir() {
                     next.push(path);

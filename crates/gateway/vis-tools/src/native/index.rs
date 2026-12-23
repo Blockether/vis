@@ -20,7 +20,7 @@ use fff_search::{
 };
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fmt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
@@ -138,7 +138,7 @@ pub struct File {
 /// The files of a content search that can hold a match.
 #[derive(Debug)]
 pub struct Matched {
-    pub files: HashSet<String>,
+    pub files: Vec<String>,
     /// False when the time budget stopped the search.
     pub complete: bool,
 }
@@ -315,6 +315,8 @@ impl Index {
             max_matches_per_file: 1,
             casing: Some(Casing::Insensitive),
             page_limit: usize::MAX,
+            // The search tool sorts the matches by name.
+            rank_files: false,
             mode: if regex {
                 GrepMode::Regex
             } else {
@@ -775,7 +777,7 @@ mod tests {
         let finds = |term: &str| {
             let hits = index.grep(&[term.to_owned()], false, "", wait).unwrap();
             assert!(hits.complete);
-            hits.files.contains("code.rs")
+            hits.files.iter().any(|file| file == "code.rs")
         };
         assert!(finds("old_token"));
         fs::write(&file, "new_token").unwrap();

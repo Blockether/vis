@@ -288,7 +288,6 @@ impl<'a> NativeSearch<'a> {
                 children,
             });
         }
-        entries.sort_by(|a, b| a.path.cmp(&b.path));
         entries
     }
 }
@@ -339,6 +338,7 @@ impl Search for NativeSearch<'_> {
     ) -> Result<Candidates, Error> {
         let settings = self.settings();
         let mut content = Vec::new();
+        let mut listing = Vec::new();
         let mut ranked: BTreeMap<(usize, String), Candidate> = BTreeMap::new();
         let mut timed_out = false;
         let names = opts.wants_names() && !opts.terms.is_empty();
@@ -381,23 +381,21 @@ impl Search for NativeSearch<'_> {
             if matched.as_ref().is_some_and(|found| !found.complete) {
                 timed_out = true;
             }
-            let files = source.index.files(&source.prefix);
-            content.extend(
-                files
-                    .iter()
-                    .filter(|file| {
-                        matched
-                            .as_ref()
-                            .is_none_or(|found| found.files.contains(&file.relative))
-                    })
-                    .filter_map(|file| self.candidate(&source, &file.relative, opts.hidden)),
+            // A search that used the index already names its files. Do not read all paths then.
+            let files = matched.map_or_else(
+                || {
+                    let files = source.index.files(&source.prefix);
+                    files.into_iter().map(|file| file.relative).collect()
+                },
+                |found| found.files,
             );
+            let found = files
+                .iter()
+                .filter_map(|file| self.candidate(&source, file, opts.hidden));
             if opts.terms.is_empty() && !opts.files_only {
-                for file in &files {
-                    if let Some(found) = self.candidate(&source, &file.relative, opts.hidden) {
-                        ranked.insert((0, found.display.clone()), found);
-                    }
-                }
+                listing.extend(found);
+            } else {
+                content.extend(found);
             }
             if names {
                 for term in &opts.terms {
@@ -410,9 +408,11 @@ impl Search for NativeSearch<'_> {
                 }
             }
         }
+        listing.sort_by(|a, b| a.display.cmp(&b.display));
         let mut seen = HashSet::new();
-        let names = ranked
-            .into_values()
+        let names = listing
+            .into_iter()
+            .chain(ranked.into_values())
             .filter(|candidate| seen.insert(candidate.display.clone()))
             .collect();
         Ok(Candidates {

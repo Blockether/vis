@@ -465,9 +465,9 @@ fn grep_page(
         (includes.is_empty() || hits(&includes)) && !hits(&excludes)
     };
     candidates.content.retain(&visible);
-    candidates
-        .content
-        .sort_by(|a, b| vis_codec::wire::utf16_cmp(&a.display, &b.display));
+    // Pages need one fixed order, not the UTF-16 order of the wire. The index
+    // gives long sorted runs, which the stable sort only merges.
+    candidates.content.sort_by(|a, b| a.display.cmp(&b.display));
     candidates.content.dedup_by(|a, b| a.display == b.display);
     let mut scan = Scan {
         spec: &spec,

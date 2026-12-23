@@ -1137,3 +1137,44 @@ fn removal_deletes_only_the_files_of_that_shell() {
     );
     assert_eq!(fs::read(&unrelated).unwrap(), b"keep me");
 }
+
+#[test]
+fn native_grep_shows_matches_and_listings_once_in_name_order() {
+    let root = Scratch::new();
+    let repo = root.0.join("ordered");
+    // The index groups files by folder: `b.rs` comes before `a/z.rs` there.
+    for name in ["b.rs", "a/z.rs", "a/b/c.rs", "a.rs", "a-b/x.rs"] {
+        let path = repo.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "needle\n").unwrap();
+    }
+    std::fs::write(repo.join("other.rs"), "nothing\n").unwrap();
+    let id = Ids::default();
+    let clock = Time(Instant::now());
+    let files = NativeFiles::new(&root, &id);
+    let search = NativeSearch::new(repo.clone(), &root, &files, &clock).with_global_excludes(None);
+    let mut tools = Tools::new(&files, &root, &id).with_search(&search, &clock);
+    let client = caller("native");
+    let mut shown = |query: Value, mark: &str| -> Vec<String> {
+        let spec = json!([{"query": query, "paths": [repo.to_str().unwrap()]}]);
+        let value = call(&mut tools, &client, "grep", spec, Value::Null);
+        let text = value["__vis_page__"]["text"].as_str().unwrap().to_owned();
+        text.lines()
+            .skip(1)
+            .filter(|line| line.contains(mark))
+            .filter_map(|line| line.split(".rs").next())
+            .map(|line| {
+                line.rsplit("ordered/")
+                    .next()
+                    .unwrap()
+                    .trim_start_matches("~ ")
+                    .to_owned()
+            })
+            .collect()
+    };
+    let expected = ["a-b/x", "a", "a/b/c", "a/z", "b"];
+    assert_eq!(shown(json!(["needle"]), ".rs"), expected);
+    let listed = shown(json!(""), "~ ");
+    assert_eq!(listed[..5], expected);
+    assert_eq!(listed[5..], ["other"]);
+}
