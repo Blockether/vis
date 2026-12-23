@@ -1210,3 +1210,13 @@ it('draws running as a bare spinner, without a dot or a word before it', () => {
   expect(visible.textContent).toBe('3');
   expect(container.querySelector('svg.animate-spin')).not.toBeNull();
 });
+
+it('draws cancelled as a struck ring and a number, without the word', () => {
+  const { container } = render(
+    <ActivityTally parts={[{ icon: 'failure', text: '1 failed', tone: '' }, activityStatePart(1, 'cancelled')]} />,
+  );
+  const visible = container.cloneNode(true) as HTMLElement;
+  visible.querySelectorAll('.sr-only').forEach((node) => node.remove());
+  expect(visible.textContent).toBe('11');
+  expect(container.querySelector('[title="1 cancelled"] svg.lucide-circle-slash')).not.toBeNull();
+});

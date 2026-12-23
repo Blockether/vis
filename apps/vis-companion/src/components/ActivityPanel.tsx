@@ -119,9 +119,11 @@ export function ActivityTally({
               >
                 {part.icon === 'failure'
                   ? <CircleXIcon className="text-err" />
-                  : part.icon === 'mutation'
-                    ? <PencilIcon />
-                    : <AppIcon name={tallyMarks[part.icon]} />}
+                  : part.icon === 'cancelled'
+                    ? <CircleSlashIcon />
+                    : part.icon === 'mutation'
+                      ? <PencilIcon />
+                      : <AppIcon name={tallyMarks[part.icon]} />}
                 <CountNumber value={part.text.slice(0, split)} />
                 <span className="sr-only">{part.text.slice(split)}</span>
               </IconText>
@@ -132,10 +134,7 @@ export function ActivityTally({
           <Fragment key={part.text}>
             {index > 0 && (part.running ? <span className="sr-only"> · </span> : ' · ')}
             {part.running ? <RunningCount count={part.running} className={index ? 'ml-(--layout-gap)' : undefined} /> : (
-              <span className={part.tone || undefined}>
-                {part.short ?? part.text}
-                {part.short && <span className="max-sm:hidden">{part.text.slice(part.short.length)}</span>}
-              </span>
+              <span className={part.tone || undefined}>{part.text}</span>
             )}
           </Fragment>
         );
@@ -1416,17 +1415,21 @@ function groupFacts(rows: readonly ActivityRow[]): string {
       ? `${files.size} ${complete ? '' : 'known '}${files.size === 1 ? 'file' : 'files'}`
       : '',
     additions + deletions ? `+${additions} −${deletions}` : '',
-    ...(['failed', 'cancelled'] as const).flatMap((state) => {
-      const count = rows.filter(
-        (row) =>
-          row.state === state ||
-          (state === 'failed' && row.state === 'succeeded' && row.presentation?.verdict === 'failed'),
-      ).length;
-      return count ? [`${count} ${state}`] : [];
-    }),
   ]
     .filter(Boolean)
     .join(' · ');
+}
+
+/** The failed and cancelled counts of a group, drawn like the counts of the digest. */
+function groupStates(rows: readonly ActivityRow[]): ActivityCostPart[] {
+  return (['failed', 'cancelled'] as const).flatMap((state) => {
+    const count = rows.filter(
+      (row) =>
+        row.state === state ||
+        (state === 'failed' && row.state === 'succeeded' && row.presentation?.verdict === 'failed'),
+    ).length;
+    return count ? [activityStatePart(count, state)] : [];
+  });
 }
 
 /** Coalesce read presentations, never the invocations used by counts, history or copy. */
@@ -1558,15 +1561,22 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
 function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow }) {
   const running = group.rows.filter((row) => row.state === 'running').length;
   const facts = lone ? (lone.presentation?.summary ?? '') : groupFacts(group.rows);
+  const states = lone ? [] : groupStates(group.rows);
   // The counts ride in the disclosure's tally, after the chevron, so the mark that opens
   // this group stands beside the group's own name and keeps its secondary ink.
   const failedLone = lone && (lone.state === 'failed' || lone.presentation?.verdict === 'failed');
   return <>
     {group.rows.every((row) => isTestRun(row) && rowTally(row)) ? (
       <TestCounts rows={group.rows} />
-    ) : facts && (
+    ) : (facts || states.length > 0) && (
       <span className={`ml-auto min-w-0 break-words text-right type-trace-caption ${failedLone ? 'text-err-ink' : 'text-dialog-hint'}`}>
         {facts}
+        {states.length > 0 && (
+          <>
+            {facts && <span className="sr-only"> · </span>}
+            <span className={facts ? 'ml-(--layout-gap)' : undefined}><ActivityTally parts={states} /></span>
+          </>
+        )}
       </span>
     )}
     {running > 0 && <RunningCount count={running} />}

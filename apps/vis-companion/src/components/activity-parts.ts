@@ -4,8 +4,7 @@ import type { ActivityProjection } from '../lib/activity';
 /** One counter in the margin: the words, and the tone that repeats them. */
 export interface ActivityCostPart {
   readonly text: string;
-  readonly icon?: 'failure' | 'mutation' | 'observation' | 'verification' | 'command' | 'external';
-  readonly short?: string;
+  readonly icon?: 'failure' | 'cancelled' | 'mutation' | 'observation' | 'verification' | 'command' | 'external';
   readonly running?: number;
   /** Empty for the margin's own ink — a count that needs no colour to be read. */
   readonly tone: string;
@@ -44,18 +43,15 @@ export function activityCostParts(activity?: ActivityProjection): readonly Activ
   return parts;
 }
 
-/** The phone's word for each run state, a prefix of the whole word. */
-const STATE_SHORT = { running: 'run', failed: 'fail', cancelled: 'canc' } as const;
-
 export function activityStatePart(
   count: number,
-  state: keyof typeof STATE_SHORT,
+  state: 'running' | 'failed' | 'cancelled',
   tone = '',
 ): ActivityCostPart {
   const text = `${count} ${state}`;
   if (state === 'running') return { running: count, text, tone };
   if (state === 'failed') return { text, icon: 'failure', tone };
-  return { text, short: `${count} ${STATE_SHORT[state]}`, tone };
+  return { text, icon: 'cancelled', tone };
 }
 
 /**
