@@ -2,7 +2,11 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     fmt,
+    future::{Future, poll_fn},
+    panic::{AssertUnwindSafe, catch_unwind},
+    pin::pin,
     rc::Rc,
+    task::Poll,
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -339,7 +343,7 @@ impl Connection {
         tokio::task::spawn_local(async move {
             let result = tokio::select! {
                 biased;
-                result = handler(&cx, Value::Object(arguments)) => cx.check_cancelled().and(result),
+                result = contained(async { handler(&cx, Value::Object(arguments)).await }) => cx.check_cancelled().and(result),
                 () = cx.cancelled() => Err(Error::Cancelled),
             };
             cx.peer.calls.borrow_mut().remove(&cx.id);
@@ -349,6 +353,22 @@ impl Connection {
         });
         Ok(())
     }
+}
+
+/// Turn a panic into a fault of this call. The panic hook logs the detail.
+/// The call's future is never polled again, so its broken state is not seen.
+async fn contained(work: impl Future<Output = Result<Value>>) -> Result<Value> {
+    let mut work = pin!(work);
+    poll_fn(|cx| {
+        catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx))).unwrap_or_else(|_| {
+            Poll::Ready(Err(Error::fault(
+                "tool-panic",
+                "The tool stopped on an internal error. Vis and its other tools still work.",
+                None,
+            )))
+        })
+    })
+    .await
 }
 
 fn tool_handler(tool: Rc<dyn crate::Tool>) -> crate::Handler {

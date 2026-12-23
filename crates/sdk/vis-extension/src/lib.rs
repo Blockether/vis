@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 pub use error::{Error, Fault, Result};
 mod host_exec;
 pub use host_exec::{ExecOutput, HomeMode, HostExec};
-pub use local::{Input, Local, Output, serve_local};
+pub use local::{Input, Local, Output, is_contained, serve_local};
 pub use peer::{CallContext, serve, serve_on};
 #[cfg(feature = "manifest")]
 #[doc(hidden)]

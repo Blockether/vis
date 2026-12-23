@@ -204,7 +204,8 @@ verbose_file_reads = "deny"
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# A language tool panic ends one call. The panic hook aborts on any other panic.
+panic = "unwind"
 strip = "symbols"
 
 [profile.dev]

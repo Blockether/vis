@@ -1,6 +1,7 @@
 //! Serve an extension on a thread of the host process, over in-memory pipes.
 
 use std::{
+    cell::Cell,
     io,
     pin::Pin,
     sync::mpsc,
@@ -15,6 +16,16 @@ use tokio::{
 };
 
 use crate::{Extension, peer::serve_on};
+
+thread_local! {
+    static CONTAINED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// True on a thread of `serve_local`. A panic there ends one call or one worker,
+/// so the host's panic hook must not stop the process.
+pub fn is_contained() -> bool {
+    CONTAINED.get()
+}
 
 /// The host's end of a worker on a thread: it writes requests and reads replies.
 #[derive(Debug)]
@@ -39,6 +50,7 @@ pub fn serve_local(
     thread::Builder::new()
         .name(name.to_owned())
         .spawn(move || {
+            CONTAINED.set(true);
             let Ok(runtime) = Builder::new_current_thread().enable_time().build() else {
                 return;
             };

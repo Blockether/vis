@@ -1,6 +1,6 @@
 # Static checks
 
-The release profile uses `panic = "abort"`. A gateway panic stops the daemon and all its sessions.
+A gateway panic stops the daemon and all its sessions: the release panic hook logs it and aborts. A panic in a built-in language tool ends only that call. The release profile uses `panic = "unwind"` for this.
 
 Local `.github/scripts/check` checks tracked files, whitespace, lint reasons and shell syntax without compiling Rust. It also runs the check scripts’ tests or the Companion typecheck when those files change.
 

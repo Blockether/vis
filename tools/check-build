@@ -69,9 +69,9 @@ arm_flags=$(printf '%s\037%s\037%s\037%s\037%s\037%s' -Zlocation-detail=file \
 step="$target vis small std and stable commands"
 set -- --release --target "$target" -p vis-gateway-server --bin vis
 TRACE_STD=1 tools/build "$@"
-printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zbuild-std=std,panic_abort \
+printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zbuild-std=std,panic_unwind \
     -Zbuild-std-features=optimize_for_size --locked "$@" \
-    1 abort "$arm_flags" > "$TMP/expected"
+    1 unwind "$arm_flags" > "$TMP/expected"
 diff -u "$TMP/expected" "$TRACE"
 : > "$TRACE"
 TRACE_STD=1 VIS_RELEASE_STD=stable tools/build "$@"

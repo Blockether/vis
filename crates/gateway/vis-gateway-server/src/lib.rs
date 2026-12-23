@@ -35,7 +35,7 @@ mod image_fit;
 mod log_retention;
 #[cfg(unix)]
 mod login_env;
-#[cfg(any(vis_small_std, test))]
+#[cfg(any(not(debug_assertions), test))]
 mod panic_log;
 #[cfg(test)]
 mod policy_cases;
@@ -401,8 +401,8 @@ pub fn main_with_startup(
         }
         return Ok(());
     }
-    #[cfg(vis_small_std)]
-    std::panic::set_hook(Box::new(panic_log::write));
+    #[cfg(not(debug_assertions))]
+    std::panic::set_hook(Box::new(panic_log::write_or_stop));
     let temp = match runtime_dir::prepare() {
         Ok(temp) => temp,
         Err(err) => {

@@ -1,5 +1,14 @@
 use std::{io::Write, panic::PanicHookInfo};
 
+/// Log a panic. Stop the process unless a language tool thread can contain it:
+/// the state of the gateway itself is not safe to use after a panic.
+pub(crate) fn write_or_stop(info: &PanicHookInfo<'_>) {
+    write(info);
+    if !vis_extension::is_contained() {
+        std::process::abort();
+    }
+}
+
 pub(crate) fn write(info: &PanicHookInfo<'_>) {
     let mut text = Vec::new();
     let _ = line(
@@ -31,6 +40,34 @@ fn line(out: &mut dyn Write, message: &str, location: Option<(&str, u32)>) -> st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_language_tool_thread_survives_a_panic() {
+        const CHILD: &str = "VIS_PANIC_STOP_TEST_CHILD";
+        if let Some(place) = std::env::var_os(CHILD) {
+            std::panic::set_hook(Box::new(write_or_stop));
+            if place == "tool" {
+                let local = vis_extension::serve_local("tool", || panic!("in a tool")).unwrap();
+                // The thread is gone when its output ends.
+                std::io::copy(&mut { local.output }, &mut std::io::sink()).unwrap();
+                return;
+            }
+            drop(std::thread::spawn(|| panic!("in the gateway")).join());
+            return;
+        }
+        for (place, survives) in [("tool", true), ("gateway", false)] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "panic_log::tests::only_a_language_tool_thread_survives_a_panic",
+                ])
+                .env(CHILD, place)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.success(), survives, "{place}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("panic: "));
+        }
+    }
 
     #[test]
     fn writes_one_line_with_location() {

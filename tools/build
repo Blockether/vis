@@ -120,7 +120,7 @@ case "$std" in
             echo "build: install $nightly with rust-src (see docs/RELEASE.md)" >&2
             exit 2
         fi
-        export CARGO_PROFILE_RELEASE_PANIC=abort
+        export CARGO_PROFILE_RELEASE_PANIC=unwind
         export CARGO_ENCODED_RUSTFLAGS=-Zlocation-detail=file
         if [ "$target" = aarch64-apple-darwin ]; then
             # Use the pinned linker to fold identical functions.
@@ -135,5 +135,5 @@ case "$std" in
         export VIS_SMALL_STD=1
         echo 'build: cargo nightly with a size-optimized standard library' >&2
         exec cargo "+$nightly" "$command" ${VIS_BUILD_JOBS:+"-j$VIS_BUILD_JOBS"} \
-            -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size "$@" ;;
+            -Zbuild-std=std,panic_unwind -Zbuild-std-features=optimize_for_size "$@" ;;
 esac
