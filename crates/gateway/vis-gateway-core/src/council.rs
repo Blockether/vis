@@ -303,10 +303,9 @@ async fn publish_group(
     targets: &[String],
 ) -> Result<String, ApiError> {
     let scopes = scopes(gw, sid).await?;
-    let gid = match entry_group(gw, entry).await? {
-        Some(gid) => Some(gid),
-        None => requested.map(str::to_owned),
-    };
+    let gid = entry_group(gw, entry)
+        .await?
+        .or_else(|| requested.map(str::to_owned));
     if let Some(gid) = gid {
         if requested.is_some_and(|id| id != gid) || !scopes.writes(&gid) {
             return Err(unavailable());

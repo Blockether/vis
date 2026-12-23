@@ -152,45 +152,42 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
         let absent = || failure(404, "Settings target not found", None);
         let store = &g.services().store;
         let mut project;
-        match scope {
-            "project" => {
-                project = if valid_uuid(id) {
-                    store.project_get(id.to_ascii_lowercase()).await?
-                } else {
-                    None
-                };
-                if project.is_none() {
-                    let root = g.services().sessions.canonical_root(id.into()).await?;
-                    project = store.project_by_root(None, root).await?;
-                }
-                let found = project.as_ref().ok_or_else(absent)?;
-                result.id = Some(found.id.clone());
-                result.label = found.name.clone();
+        if scope == "project" {
+            project = if valid_uuid(id) {
+                store.project_get(id.to_ascii_lowercase()).await?
+            } else {
+                None
+            };
+            if project.is_none() {
+                let root = g.services().sessions.canonical_root(id.into()).await?;
+                project = store.project_by_root(None, root).await?;
             }
-            _ => {
-                let found = if valid_uuid(id) {
-                    store.session_scope(id.to_ascii_lowercase()).await?
-                } else {
-                    None
-                }
-                .ok_or_else(absent)?;
-                result.root = found.root;
-                project = if let Some(pid) = found.session.project_id {
-                    store.project_get(pid).await?
-                } else if let Some(root) = &result.root {
-                    store.project_by_root(None, root.clone()).await?
-                } else {
-                    None
-                };
-                result.id = Some(found.session.id);
-                result.label = found.session.title.unwrap_or_else(|| "Global".into());
-                result.provider = found
-                    .session
-                    .model_pref
-                    .as_ref()
-                    .and_then(|pin| pin["provider"].as_str())
-                    .map(str::to_owned);
+            let found = project.as_ref().ok_or_else(absent)?;
+            result.id = Some(found.id.clone());
+            result.label = found.name.clone();
+        } else {
+            let found = if valid_uuid(id) {
+                store.session_scope(id.to_ascii_lowercase()).await?
+            } else {
+                None
             }
+            .ok_or_else(absent)?;
+            result.root = found.root;
+            project = if let Some(pid) = found.session.project_id {
+                store.project_get(pid).await?
+            } else if let Some(root) = &result.root {
+                store.project_by_root(None, root.clone()).await?
+            } else {
+                None
+            };
+            result.id = Some(found.session.id);
+            result.label = found.session.title.unwrap_or_else(|| "Global".into());
+            result.provider = found
+                .session
+                .model_pref
+                .as_ref()
+                .and_then(|pin| pin["provider"].as_str())
+                .map(str::to_owned);
         }
         if let Some(project) = project {
             result.root = project.root.or(result.root);
