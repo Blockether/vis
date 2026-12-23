@@ -56,7 +56,7 @@ describe('AgentDock', () => {
     );
     const first = { ...base, id: 'a1', title: 'Review' };
     const view = render(live(first));
-    expect(region()).toHaveClass('shadow-[0_4px_8px_-4px_rgb(0_0_0/0.35)]');
+    expect(region().className).not.toContain('shadow');
     fireEvent.click(screen.getByRole('button', { name: /^Team/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Graph', expanded: false }));
     const map = screen.getByRole('group', { name: 'Team stages' });
