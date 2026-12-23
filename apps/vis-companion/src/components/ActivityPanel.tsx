@@ -1562,7 +1562,7 @@ function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow
       </span>
     )}
     {duration && <ActivityDuration duration={duration} className={hasFacts ? undefined : 'ml-auto'} />}
-    {running > 0 && <RunningCount count={running} />}
+    {running > 0 && <RunningCount count={running} className={tests || hasFacts ? undefined : 'ml-auto'} />}
   </>;
 }
 
