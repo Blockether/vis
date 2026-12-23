@@ -23,7 +23,10 @@ use vis_gateway_core::membership::Role;
 use vis_store::{NavigationStore, NewProject};
 use vis_store_sqlite::{
     SqliteStore,
-    ownership::session::{Binding, HistoryMessage},
+    ownership::session::{
+        Binding, HistoryMessage,
+        browse::{Page, Query, View},
+    },
 };
 use zeroize::Zeroizing;
 
@@ -304,13 +307,6 @@ impl Personal {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Personal session actions stay private until authenticated routing is active"
-    )
-)]
 impl Personal {
     pub(crate) fn create_session<R: Approved>(
         client: Client<'_, R>,
@@ -331,6 +327,30 @@ impl Personal {
         )
     }
 
+    /// One page of the sessions of this project, newest first.
+    pub(crate) fn sessions<R: Approved>(
+        client: Client<'_, R>,
+        base: &Path,
+        policy: &impl Policy,
+        project: &str,
+        offset: u32,
+    ) -> Result<Page, Invalid> {
+        Self::with_project(client, base, policy, project, |binding, store, _, live| {
+            let query = Query {
+                view: View::Sessions,
+                project: Some(project),
+                group: None,
+                session: None,
+                text: "",
+                limit: 100,
+                offset,
+            };
+            let page = binding.browse(store, query).map_err(|_| Invalid)?;
+            live().then_some(page).ok_or(Invalid)
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn session_title<R: Approved>(
         client: Client<'_, R>,
         base: &Path,

@@ -271,6 +271,16 @@ impl Startup<'_> {
         Ok(Invitation(secret))
     }
 
+    /// Only compares. The claim itself checks again under the same locks.
+    pub(crate) fn check_invitation(
+        &self,
+        home: &Path,
+        secret: &[u8; 32],
+    ) -> Result<(), StoreError> {
+        let (_lock, gateway, tag) = self.remote(home, INVITED)?;
+        hmac::verify(&verifier(secret, gateway), CHECK, &tag).map_err(|_| Conflict)
+    }
+
     /// Canonical public challenge. Sign with InstallationOwner and the current
     /// human ID and epoch. The invitation itself is never part of the JWS.
     pub fn owner_challenge(gateway: IdentityId, secret: &[u8; 32]) -> Result<Vec<u8>, StoreError> {

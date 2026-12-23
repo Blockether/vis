@@ -1,0 +1,773 @@
+//! Owner claim against the real installation record, ledgers and anchors.
+use super::*;
+use crate::client_proof::{site::Site, tests::pair};
+use crate::identity_files::bootstrap::verify_genesis;
+use vis_crypto::{
+    IdentityId,
+    genesis::{
+        Kind, body,
+        history::{Head, History, Journal, Record},
+    },
+    jws::{Context, Purpose},
+};
+
+/// No key of these fixtures ever rotates.
+struct Fixed;
+impl Journal for Fixed {
+    fn current(&self, id: IdentityId, seal: Head) -> bool {
+        *id.as_bytes() == seal
+    }
+    fn append(&mut self, _: IdentityId, _: Head, _: Head, _: &Record) -> bool {
+        false
+    }
+}
+
+struct Key {
+    id: IdentityId,
+    seed: u8,
+    raw: Vec<u8>,
+}
+
+impl Key {
+    fn new(kind: Kind, seed: u8) -> Self {
+        let (keys, spare) = (pair(seed), pair(seed + 1));
+        let doc = body(
+            kind,
+            &keys.public_keys().unwrap(),
+            &spare.public_keys().unwrap(),
+        )
+        .unwrap();
+        let id = IdentityId::from_genesis(&doc).unwrap();
+        let sign = |seed, purpose| Self::proof(id, seed, purpose, &doc);
+        let raw = serde_json::to_vec(
+            &[
+                doc.clone(),
+                sign(seed, Purpose::Genesis),
+                sign(seed + 1, Purpose::GenesisRecovery),
+            ]
+            .map(|b| String::from_utf8(b).unwrap()),
+        )
+        .unwrap();
+        Self { id, seed, raw }
+    }
+    fn proof(signer: IdentityId, seed: u8, purpose: Purpose, bytes: &[u8]) -> Vec<u8> {
+        let context = Context {
+            signer,
+            epoch: 0,
+            purpose,
+        };
+        pair(seed).sign(context, bytes).unwrap()
+    }
+    fn sign(&self, purpose: Purpose, bytes: &[u8]) -> Vec<u8> {
+        Self::proof(self.id, self.seed, purpose, bytes)
+    }
+}
+
+fn installed<'a>(
+    host: &'a Host,
+) -> Installed<impl Fn(&str) -> Result<&'a Memory, StoreError> + 'a> {
+    Installed::new(&host.root, &host.home, |_: &str| Ok(&host.vault))
+}
+
+fn remote(name: &str) -> (Host, Zeroizing<[u8; 32]>, IdentityId) {
+    let host = Host::new(name);
+    host.grant(false, true);
+    host.provision();
+    let run = |action: &dyn Fn(Startup<'_>) -> Result<[u8; 32], StoreError>| {
+        with_host(&host.root, &host.home, |_| Ok(&host.vault), action).unwrap()
+    };
+    let secret = run(&|s| Ok(*s.invite_owner(&host.home)?.expose()));
+    let gateway = with_host(
+        &host.root,
+        &host.home,
+        |_| Ok(&host.vault),
+        |s| Ok(s.gateway_genesis(&host.home)?.id()),
+    )
+    .unwrap();
+    (host, Zeroizing::new(secret), gateway)
+}
+
+/// One full claim. `signer` signs the ownership proof.
+fn claim<I: crate::client_proof::site::Installation>(
+    site: &mut Site<I>,
+    gateway: IdentityId,
+    secret: &Zeroizing<[u8; 32]>,
+    (human, client, signer): (&Key, &Key, &Key),
+) -> Result<(), vis_crypto::jws::Invalid> {
+    let evidence = [human.raw.clone(), client.raw.clone()];
+    let (attempt, doc) = site.begin_claim(secret.clone(), evidence, [9; 32])?;
+    let challenge = Startup::owner_challenge(gateway, secret).unwrap();
+    site.finish_claim(
+        &attempt,
+        &signer.sign(Purpose::InstallationOwner, &challenge),
+        &human.sign(Purpose::ClientEnrollment, &doc),
+        &client.sign(Purpose::ClientProof, &doc),
+    )
+}
+
+#[test]
+fn an_invited_owner_claims_once_and_returns_after_restart() {
+    let (host, secret, gateway) = remote("site-claim");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    let mut site = Site::open(installed(&host), &host.root).unwrap();
+    assert!(site.state().is_err());
+
+    // A wrong secret leaves the pending attempt of the invited person alone.
+    let evidence = [alice.raw.clone(), phone.raw.clone()];
+    let (attempt, doc) = site
+        .begin_claim(secret.clone(), evidence.clone(), [9; 32])
+        .unwrap();
+    let wrong = Zeroizing::new([1; 32]);
+    assert!(site.begin_claim(wrong, evidence, [9; 32]).is_err());
+    let challenge = Startup::owner_challenge(gateway, &secret).unwrap();
+    site.finish_claim(
+        &attempt,
+        &alice.sign(Purpose::InstallationOwner, &challenge),
+        &alice.sign(Purpose::ClientEnrollment, &doc),
+        &phone.sign(Purpose::ClientProof, &doc),
+    )
+    .unwrap();
+    assert!(site.state().is_ok());
+    assert!(claim(&mut site, gateway, &secret, (&bob, &laptop, &bob)).is_err());
+    drop(site);
+
+    let mut site = Site::open(installed(&host), &host.root).unwrap();
+    let state = site.state().unwrap();
+    let saved = |kind, key: &Key| state.evidence.load(kind, key.id.as_bytes());
+    assert!(saved(Kind::Human, &alice).is_ok());
+    assert!(saved(Kind::Client, &phone).is_ok());
+    assert!(saved(Kind::Human, &bob).is_err());
+    assert!(claim(&mut site, gateway, &secret, (&bob, &laptop, &bob)).is_err());
+}
+
+#[test]
+fn a_failed_claim_assigns_nobody_and_can_be_repeated() {
+    let (host, secret, gateway) = remote("site-retry");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let bob = Key::new(Kind::Human, 50);
+    let mut site = Site::open(installed(&host), &host.root).unwrap();
+    // Everything is prepared here, but another person signed the ownership.
+    assert!(claim(&mut site, gateway, &secret, (&alice, &phone, &bob)).is_err());
+    assert!(site.state().is_err());
+    assert!(site.finish_claim(&[0; 32], b"", b"", b"").is_err());
+    drop(site);
+    let mut site = Site::open(installed(&host), &host.root).unwrap();
+    assert!(site.state().is_err());
+    claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+}
+
+#[test]
+fn an_owner_without_complete_state_never_starts_again() {
+    let (host, secret, gateway) = remote("site-lost");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let mut site = Site::open(installed(&host), &host.root).unwrap();
+    claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    drop(site);
+    let dir = fs::read_dir(&host.root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    for name in ["admission-anchor", "login-anchor", "login", "people"] {
+        let saved = host.dir.join("saved");
+        fs::rename(dir.join(name), &saved).unwrap();
+        assert!(Site::open(installed(&host), &host.root).is_err(), "{name}");
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(dir.join(name))
+            .unwrap();
+        assert!(Site::open(installed(&host), &host.root).is_err(), "{name}");
+        fs::remove_dir_all(dir.join(name)).unwrap();
+        fs::rename(&saved, dir.join(name)).unwrap();
+        assert!(Site::open(installed(&host), &host.root).is_ok(), "{name}");
+    }
+}
+
+#[test]
+fn a_ticket_past_its_access_period_is_refused() {
+    let (host, secret, gateway) = remote("site-expired");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let mut site = Site::open(installed(&host), &host.root).unwrap();
+    claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    let device = phone.id.as_bytes();
+    let (attempt, document) = site.begin_login(device).unwrap();
+    let proof = phone.sign(Purpose::ClientProof, &document);
+    let mut credential = site.finish_login(&attempt, &proof).unwrap();
+    let (state, target, _) = site.resume(device, credential.ticket()).unwrap();
+    state.authority.expire(&mut credential);
+    // Still inside the refresh period, so only the access check can refuse it.
+    let parties = state.people.parties(target).unwrap();
+    assert!(
+        state
+            .authority
+            .resume(target, &parties, credential.ticket())
+            .is_ok()
+    );
+    assert!(site.resume(device, credential.ticket()).is_err());
+}
+
+/// One request through the HTTP entry. `None` is a refusal.
+async fn post(
+    operation: &str,
+    headers: &[(&str, &str)],
+    body: serde_json::Value,
+) -> Option<serde_json::Value> {
+    use http_body_util::Full;
+    let path = format!("/v1/identity/{operation}");
+    assert!(crate::server::identity::accepts(&path));
+    let mut request = hyper::Request::post(path)
+        .header("host", "vis.test")
+        .header("content-type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = request
+        .body(Full::new(hyper::body::Bytes::from(body.to_string())))
+        .unwrap();
+    let (status, headers, body) = crate::server::identity::probe(request).await;
+    assert_eq!(headers["cache-control"], "no-store");
+    if status != 200 {
+        assert_eq!((status, body.len()), (403, 0));
+        return None;
+    }
+    Some(serde_json::from_slice(&body).unwrap())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_owner_claims_logs_in_and_logs_out_over_http() {
+    use serde_json::json;
+    let (host, secret, gateway) = remote("site-http");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    assert!(!crate::server::identity::accepts("/v1/identity/status"));
+    // The vault outlives the portal only here; the real one opens the platform store.
+    let vault: &'static Memory = Box::leak(Box::new(Memory(std::cell::RefCell::new(
+        host.vault
+            .0
+            .borrow()
+            .iter()
+            .map(|(k, v)| (*k, v.clone()))
+            .collect(),
+    ))));
+    let open = || {
+        crate::server::identity::close();
+        let installed = Installed::new(&host.root, &host.home, move |_: &str| Ok(vault));
+        crate::server::identity::install(Box::new(Site::open(installed, &host.root).unwrap()));
+    };
+    open();
+    let status = post("status", &[], json!({})).await.unwrap();
+    assert_eq!(
+        status,
+        json!({"gateway": gateway.as_bytes(), "claimed": false})
+    );
+    let login = json!({"client": phone.id.as_bytes()});
+    assert!(post("login/begin", &[], login.clone()).await.is_none());
+
+    let begin = json!({"secret": *secret, "human": text(alice.raw.clone()),
+        "client": text(phone.raw.clone()), "nonce": vec![9; 32]});
+    let foreign = [("origin", "https://evil.test")];
+    assert!(post("claim/begin", &foreign, begin.clone()).await.is_none());
+    let same = [("origin", "https://vis.test")];
+    let reply = post("claim/begin", &same, begin.clone()).await.unwrap();
+    let document = reply["document"].as_str().unwrap().as_bytes();
+    let challenge = Startup::owner_challenge(gateway, &secret).unwrap();
+    let junk = json!({"attempt": vec![0; 32], "owner": "", "human": "", "client": ""});
+    assert!(post("claim/finish", &[], junk).await.is_none());
+    let finish = json!({
+        "attempt": reply["attempt"],
+        "owner": text(alice.sign(Purpose::InstallationOwner, &challenge)),
+        "human": text(alice.sign(Purpose::ClientEnrollment, document)),
+        "client": text(phone.sign(Purpose::ClientProof, document)),
+    });
+    assert!(post("claim/finish", &[], finish.clone()).await.is_some());
+    assert!(post("claim/finish", &[], finish).await.is_none());
+    assert!(post("claim/begin", &[], begin).await.is_none());
+
+    // Restart, then log in with the device key alone.
+    open();
+    let stranger = json!({"client": alice.id.as_bytes()});
+    assert!(post("login/begin", &[], stranger).await.is_none());
+    let attempt = |signer: &Key, reply: &serde_json::Value| {
+        let document = reply["document"].as_str().unwrap().as_bytes();
+        json!({"attempt": reply["attempt"], "proof": text(signer.sign(Purpose::ClientProof, document))})
+    };
+    let reply = post("login/begin", &[], login.clone()).await.unwrap();
+    assert!(
+        post("login/finish", &[], attempt(&alice, &reply))
+            .await
+            .is_none()
+    );
+    // A failed proof consumes the attempt.
+    assert!(
+        post("login/finish", &[], attempt(&phone, &reply))
+            .await
+            .is_none()
+    );
+    let reply = post("login/begin", &[], login).await.unwrap();
+    let done = post("login/finish", &[], attempt(&phone, &reply))
+        .await
+        .unwrap();
+    assert!(
+        post("login/finish", &[], attempt(&phone, &reply))
+            .await
+            .is_none()
+    );
+
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let ticket = done["ticket"].as_str().unwrap();
+    let bearer = format!("Vis-Identity {}.{ticket}", hex(phone.id.as_bytes()));
+    let signed = [("authorization", bearer.as_str())];
+    let session = post("session", &signed, json!({})).await.unwrap();
+    assert_eq!(session, json!({"human": alice.id.as_bytes()}));
+    assert!(post("session", &[], json!({})).await.is_none());
+    let crossed = [signed[0], foreign[0]];
+    assert!(post("session", &crossed, json!({})).await.is_none());
+    let forged = format!(
+        "Vis-Identity {}.{}",
+        hex(phone.id.as_bytes()),
+        "0".repeat(128)
+    );
+    assert!(
+        post("session", &[("authorization", forged.as_str())], json!({}))
+            .await
+            .is_none()
+    );
+
+    // The ticket survives a restart, but never a logout.
+    open();
+    assert!(post("session", &signed, json!({})).await.is_some());
+    assert!(post("logout", &signed, json!({})).await.is_some());
+    assert!(post("session", &signed, json!({})).await.is_none());
+    open();
+    assert!(post("session", &signed, json!({})).await.is_none());
+}
+
+#[test]
+fn only_a_remote_installation_opens_a_portal() {
+    let host = Host::new("site-local");
+    host.grant(true, true);
+    let platform = |_: &str| -> Result<&'static Memory, StoreError> { panic!("vault") };
+    assert!(matches!(
+        open_site(&host.root, &host.home, platform),
+        Ok(None)
+    ));
+    assert!(open_site(&host.root, &host.dir, platform).is_err());
+}
+
+#[test]
+fn the_owner_link_names_the_gateway_and_carries_the_live_secret() {
+    let host = Host::new("site-link");
+    host.grant(false, true);
+    host.provision();
+    let run = |s: Startup<'_>| owner_link(&s);
+    let issue = || with_host(&host.root, &host.home, |_| Ok(&host.vault), run);
+    let link = issue().unwrap();
+    // One invitation per installation, also when its link was lost.
+    assert!(issue().is_err());
+    let (id, secret) = link
+        .strip_prefix("vis://owner/")
+        .unwrap()
+        .split_once('#')
+        .unwrap();
+    let site = Site::open(installed(&host), &host.root).unwrap();
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    assert_eq!(id, hex(site.gateway().as_bytes()));
+    let mut live = [0; 32];
+    for (byte, at) in live.iter_mut().zip((0..64).step_by(2)) {
+        *byte = u8::from_str_radix(&secret[at..at + 2], 16).unwrap();
+    }
+    let check = |secret: &[u8; 32]| {
+        with_host(
+            &host.root,
+            &host.home,
+            |_| Ok(&host.vault),
+            |s| s.check_invitation(&host.home, secret),
+        )
+    };
+    assert!(check(&live).is_ok());
+    live[0] ^= 1;
+    assert!(check(&live).is_err());
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap()
+}
+
+/// Stop the portal, if any, and start it again from disk.
+fn restart(host: &Host) {
+    crate::server::identity::close();
+    let items = host.vault.0.borrow();
+    let items = items.iter().map(|(k, v)| (*k, v.clone())).collect();
+    let vault = Memory(std::cell::RefCell::new(items));
+    let vault: &'static Memory = Box::leak(Box::new(vault));
+    let installed = Installed::new(&host.root, &host.home, move |_: &str| Ok(vault));
+    crate::server::identity::install(Box::new(Site::open(installed, &host.root).unwrap()));
+}
+
+/// Log in with the device key. Returns the authorization header.
+async fn login(device: &Key) -> Option<String> {
+    use serde_json::json;
+    let reply = post("login/begin", &[], json!({"client": device.id.as_bytes()})).await?;
+    let document = reply["document"].as_str().unwrap().as_bytes();
+    let proof = text(device.sign(Purpose::ClientProof, document));
+    let reply = post(
+        "login/finish",
+        &[],
+        json!({"attempt": reply["attempt"], "proof": proof}),
+    )
+    .await?;
+    let ticket = reply["ticket"].as_str().unwrap();
+    Some(format!(
+        "Vis-Identity {}.{ticket}",
+        hex(device.id.as_bytes())
+    ))
+}
+
+/// Everything the invited browser does. Returns the code it shows.
+async fn join(link: &str, person: &Key, device: &Key, name: Option<&str>) -> Option<String> {
+    use crate::client_proof::invitation::admission::return_qr;
+    use serde_json::json;
+    let begin = json!({"scan": link, "human": text(person.raw.clone()),
+        "client": text(device.raw.clone()), "nonce": vec![9; 32]});
+    let reply = post("join/begin", &[], begin).await?;
+    let document = reply["document"].as_str().unwrap().as_bytes();
+    let human = person.sign(Purpose::ClientEnrollment, document);
+    let client = device.sign(Purpose::ClientProof, document);
+    let code = return_qr(document, &human, &client);
+    let receipt = vis_codec::etag::sha256(code.as_bytes());
+    let genesis = verify_genesis(Kind::Human, &person.raw).unwrap();
+    let genesis = History::restore(genesis, [], &Fixed).unwrap();
+    let profile = vis_crypto::genesis::profile::View {
+        id: receipt,
+        revision: 1,
+        name,
+    }
+    .sign(&genesis, &Fixed, &pair(person.seed))
+    .unwrap();
+    let finish = json!({"attempt": reply["attempt"], "human": text(human),
+        "client": text(client), "name": name, "profile": text(profile)});
+    let reply = post("join/finish", &[], finish.clone()).await?;
+    assert_eq!(reply, json!({"receipt": receipt}));
+    assert!(post("join/finish", &[], finish).await.is_none());
+    Some(code)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_owner_admits_one_person_who_never_manages_the_gateway() {
+    use serde_json::json;
+    let (host, secret, gateway) = remote("site-invite");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    let (eve, tablet) = (Key::new(Kind::Human, 70), Key::new(Kind::Client, 80));
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    }
+    restart(&host);
+    let owner = login(&phone).await.unwrap();
+    let alice_auth = [("authorization", owner.as_str())];
+    let empty = || json!({});
+    let link = |reply: &serde_json::Value| reply["link"].as_str().unwrap().to_owned();
+    let decide = |shown: &serde_json::Value, allow: bool| json!({"request": shown["request"], "allow": allow});
+    assert!(post("invite", &[], empty()).await.is_none());
+    assert!(login(&laptop).await.is_none());
+
+    // A declined person gets nothing.
+    let issued = post("invite", &alice_auth, empty()).await.unwrap();
+    assert!(
+        join("vis://invite/person/0#0", &eve, &tablet, None)
+            .await
+            .is_none()
+    );
+    let code = join(&link(&issued), &eve, &tablet, None).await.unwrap();
+    let shown = post("invite/scan", &alice_auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    assert_eq!(shown["name"], json!(null));
+    assert!(
+        post("invite/decide", &alice_auth, decide(&shown, false))
+            .await
+            .is_some()
+    );
+    assert!(
+        post("invite/decide", &alice_auth, decide(&shown, true))
+            .await
+            .is_none()
+    );
+    assert!(login(&tablet).await.is_none());
+
+    // A new invitation cancels the old one, and a wrong code ends the request.
+    let old = post("invite", &alice_auth, empty()).await.unwrap();
+    let issued = post("invite", &alice_auth, empty()).await.unwrap();
+    assert!(
+        join(&link(&old), &bob, &laptop, Some("Bob"))
+            .await
+            .is_none()
+    );
+    let code = join(&link(&issued), &bob, &laptop, Some("Bob"))
+        .await
+        .unwrap();
+    assert!(join(&link(&issued), &eve, &tablet, None).await.is_none());
+    let wrong = format!("vis://applicant#{}", "0".repeat(64));
+    assert!(
+        post("invite/scan", &alice_auth, json!({"scan": wrong}))
+            .await
+            .is_none()
+    );
+    assert!(
+        post("invite/scan", &alice_auth, json!({"scan": code}))
+            .await
+            .is_none()
+    );
+
+    // The request belongs to the login that created it.
+    let issued = post("invite", &alice_auth, empty()).await.unwrap();
+    let code = join(&link(&issued), &bob, &laptop, Some("Bob"))
+        .await
+        .unwrap();
+    let next = login(&phone).await.unwrap();
+    let next = [("authorization", next.as_str())];
+    assert!(
+        post("invite/scan", &next, json!({"scan": code}))
+            .await
+            .is_none()
+    );
+
+    let issued = post("invite", &next, empty()).await.unwrap();
+    let code = join(&link(&issued), &bob, &laptop, Some("Bob"))
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &next, json!({"scan": code}))
+        .await
+        .unwrap();
+    assert_eq!(
+        (&shown["name"], &shown["role"], &shown["human"]),
+        (
+            &json!("Bob"),
+            &json!("Member"),
+            &json!(hex(bob.id.as_bytes()))
+        )
+    );
+    assert!(login(&laptop).await.is_none());
+    assert!(
+        post("invite/decide", &next, decide(&shown, true))
+            .await
+            .is_some()
+    );
+
+    // A refused member leaves the pending invitation of the owner alone.
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    let issued = post("invite", &next, empty()).await.unwrap();
+    assert!(post("invite", &bob_auth, empty()).await.is_none());
+    let code = join(&link(&issued), &eve, &tablet, None).await.unwrap();
+    assert!(
+        post("invite/scan", &bob_auth, json!({"scan": code}))
+            .await
+            .is_none()
+    );
+    let shown = post("invite/scan", &next, json!({"scan": code}))
+        .await
+        .unwrap();
+    assert!(
+        post("invite/decide", &bob_auth, decide(&shown, true))
+            .await
+            .is_none()
+    );
+    assert!(
+        post("invite/decide", &next, decide(&shown, false))
+            .await
+            .is_some()
+    );
+
+    for round in 0..2 {
+        if round == 1 {
+            restart(&host);
+        }
+        let member = login(&laptop).await.unwrap();
+        let bob_auth = [("authorization", member.as_str())];
+        let session = post("session", &bob_auth, empty()).await.unwrap();
+        assert_eq!(session, json!({"human": bob.id.as_bytes()}));
+        for operation in ["people", "invite"] {
+            assert!(post(operation, &bob_auth, empty()).await.is_none());
+        }
+        let owner = login(&phone).await.unwrap();
+        let people = post("people", &[("authorization", owner.as_str())], empty())
+            .await
+            .unwrap();
+        assert_eq!(
+            people["people"],
+            json!([
+                {"human": hex(alice.id.as_bytes()), "name": null, "role": "Owner"},
+                {"human": hex(bob.id.as_bytes()), "name": "Bob", "role": "Member"},
+            ])
+        );
+        assert!(login(&tablet).await.is_none());
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn each_person_keeps_a_private_personal_after_restart() {
+    use serde_json::json;
+    let (host, secret, gateway) = remote("site-personal");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    }
+    restart(&host);
+    let first = json!({"offset": 0});
+    assert!(post("personal", &[], first.clone()).await.is_none());
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    let allow = json!({"request": shown["request"], "allow": true});
+    post("invite/decide", &auth, allow).await.unwrap();
+
+    // Project and session of Alice, then of Bob.
+    let mut saved = Vec::new();
+    for device in [&phone, &laptop] {
+        let login = login(device).await.unwrap();
+        let auth = [("authorization", login.as_str())];
+        let page = post("personal", &auth, first.clone()).await.unwrap();
+        assert_eq!((&page["total"], &page["sessions"]), (&json!(0), &json!([])));
+        let project = page["id"].clone();
+        let made = post("personal/session", &auth, json!({"project": project}))
+            .await
+            .unwrap();
+        saved.push((project, made["session"].clone()));
+    }
+    assert_ne!(saved[0].0, saved[1].0);
+
+    for round in 0..2 {
+        if round == 1 {
+            restart(&host);
+        }
+        for (device, own, other) in [(&phone, 0, 1), (&laptop, 1, 0)] {
+            let login = login(device).await.unwrap();
+            let auth = [("authorization", login.as_str())];
+            let ((project, session), foreign) = (&saved[own], &saved[other]);
+            assert_eq!(
+                post("personal", &auth, first.clone()).await.unwrap(),
+                json!({"id": project, "total": 1, "sessions": [{"id": session, "title": null}]})
+            );
+            let open = |project, session| json!({"project": project, "session": session});
+            assert_eq!(
+                post("personal/history", &auth, open(project, session))
+                    .await
+                    .unwrap(),
+                json!({"title": null, "messages": []})
+            );
+            for (project, session) in [
+                (&foreign.0, &foreign.1),
+                (project, &foreign.1),
+                (&foreign.0, session),
+            ] {
+                assert!(
+                    post("personal/history", &auth, open(project, session))
+                        .await
+                        .is_none()
+                );
+            }
+            assert!(
+                post("personal/session", &auth, json!({"project": foreign.0}))
+                    .await
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
+    use serde_json::json;
+    let (host, secret, gateway) = remote("site-remove");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    let tablet = Key::new(Kind::Client, 80);
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    }
+    restart(&host);
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    let allow = json!({"request": shown["request"], "allow": true});
+    post("invite/decide", &auth, allow).await.unwrap();
+
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    let first = json!({"offset": 0});
+    let page = post("personal", &bob_auth, first.clone()).await.unwrap();
+    let project = json!({"project": page["id"]});
+    post("personal/session", &bob_auth, project).await.unwrap();
+    let store = || {
+        let label = crate::client_proof::session::label(gateway, bob.id);
+        fs::read_dir(&host.root)
+            .unwrap()
+            .map(|e| e.unwrap().path().join("personal").join(&label))
+            .find(|p| p.is_dir())
+            .unwrap()
+            .join("sessions/store.db")
+    };
+    assert!(store().is_file());
+
+    let remove = |key: &Key| json!({"human": hex(key.id.as_bytes())});
+    // A member removes nobody, and the owner cannot remove the owner.
+    for person in [&alice, &bob] {
+        assert!(
+            post("people/remove", &bob_auth, remove(person))
+                .await
+                .is_none()
+        );
+    }
+    assert!(post("people/remove", &[], remove(&bob)).await.is_none());
+    assert!(post("people/remove", &auth, remove(&alice)).await.is_none());
+    assert!(post("session", &bob_auth, json!({})).await.is_some());
+
+    // The login that worked a moment ago stops, not only new ones.
+    post("people/remove", &auth, remove(&bob)).await.unwrap();
+    for round in 0..2 {
+        if round == 1 {
+            restart(&host);
+        }
+        assert!(post("session", &bob_auth, json!({})).await.is_none());
+        assert!(post("personal", &bob_auth, first.clone()).await.is_none());
+        assert!(login(&laptop).await.is_none());
+        let owner = login(&phone).await.unwrap();
+        let auth = [("authorization", owner.as_str())];
+        let people = post("people", &auth, json!({})).await.unwrap();
+        assert_eq!(people["people"].as_array().unwrap().len(), 1);
+        assert!(post("people/remove", &auth, remove(&bob)).await.is_none());
+        // Another device does not bring the same person back.
+        let issued = post("invite", &auth, json!({})).await.unwrap();
+        let link = issued["link"].as_str().unwrap();
+        if let Some(code) = join(link, &bob, &tablet, None).await
+            && let Some(shown) = post("invite/scan", &auth, json!({"scan": code})).await
+        {
+            let allow = json!({"request": shown["request"], "allow": true});
+            assert!(post("invite/decide", &auth, allow).await.is_none());
+        }
+        assert!(login(&tablet).await.is_none());
+        assert!(store().is_file());
+    }
+}

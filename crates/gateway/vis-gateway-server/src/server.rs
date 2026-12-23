@@ -1187,6 +1187,12 @@ fn ambiguous_credentials(headers: &hyper::HeaderMap) -> bool {
 #[cfg(test)]
 pub(crate) mod test_login;
 
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+pub(crate) mod identity;
+
 async fn answer(
     raw: HttpRequest<Incoming>,
     peer: Peer,
@@ -1211,6 +1217,13 @@ async fn answer(
     #[cfg(test)]
     if peer.loopback && !peer.jailed && test_login::accepts(&raw) {
         return Ok(test_login::answer(raw).await);
+    }
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    if !peer.jailed && identity::accepts(raw.uri().path()) {
+        return Ok(identity::answer(raw).await);
     }
     let (raw, upgrade) = {
         let mut raw = raw;

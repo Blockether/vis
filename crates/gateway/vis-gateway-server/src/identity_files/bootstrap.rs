@@ -16,8 +16,9 @@ pub(crate) use registry::OwnerPins;
 pub(crate) use registry::managed;
 pub use registry::personal;
 pub use registry::{
-    Activation, ActivationHost, ClientLog, CredentialAnchor, Invitation, Migration, Permission,
-    ProtectionChange, ProtectionGrant, ProtectionHost, SessionPins, Startup, StoragePlan,
+    Activation, ActivationHost, AdmissionAnchor, ClientLog, CredentialAnchor, Evidence, Invitation,
+    Migration, Permission, ProtectionChange, ProtectionGrant, ProtectionHost, SessionPins, Startup,
+    StoragePlan, verify_genesis,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -133,7 +134,7 @@ fn generate(kind: Kind, commitment: &[u8]) -> Result<Vec<u8>, StoreError> {
     plain.extend(public);
     Ok(plain)
 }
-fn verify(kind: Kind, plain: &[u8]) -> Result<IdentityId, StoreError> {
+fn verify(kind: Kind, plain: &[u8]) -> Result<Genesis, StoreError> {
     let (seed, public) = plain.split_at_checked(64).ok_or(Corrupt)?;
     let (doc, recovery): (Vec<u8>, Vec<u8>) =
         serde_json::from_slice(public).map_err(|_| Corrupt)?;
@@ -148,8 +149,7 @@ fn verify(kind: Kind, plain: &[u8]) -> Result<IdentityId, StoreError> {
             &doc,
         )
         .map_err(|_| Corrupt)?;
-    Genesis::verify(kind, signer, &doc, &proof, &recovery).map_err(|_| Corrupt)?;
-    Ok(signer)
+    Genesis::verify(kind, signer, &doc, &proof, &recovery).map_err(|_| Corrupt)
 }
 impl Slot<'_> {
     fn check(&self, owner: Custodian) -> Result<(), StoreError> {
@@ -184,12 +184,24 @@ impl Slot<'_> {
             .expose()
             .strip_prefix(handle.commitment(pin).as_ref())
             .ok_or(Conflict)?;
-        let id = verify(kind, plain)?;
+        let id = verify(kind, plain)?.id();
         self.files
             .dir
             .sync_all()
             .map_err(|_| StoreError::Unreadable)?;
         Ok(id)
+    }
+
+    /// Public part of an existing identity. Never creates one.
+    fn genesis(&self, kind: Kind, pin: &[u8; 32]) -> Result<Genesis, StoreError> {
+        let record = self.files.load()?.ok_or(Corrupt)?;
+        let handle = self.secrets.lookup()?.ok_or(Locked)?;
+        let unlocked = handle.unlock(&record)?;
+        let plain = unlocked
+            .expose()
+            .strip_prefix(handle.commitment(pin).as_ref())
+            .ok_or(Conflict)?;
+        verify(kind, plain)
     }
 }
 

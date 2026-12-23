@@ -34,13 +34,6 @@ pub(crate) struct Client<'a, R> {
 }
 
 /// Read current roles from the host under the same lock as credential changes.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "membership management stays private until authenticated routing is active"
-    )
-)]
 pub(crate) trait Membership: Approved {
     fn forget(&mut self, person: vis_crypto::IdentityId);
     fn role(
@@ -49,13 +42,6 @@ pub(crate) trait Membership: Approved {
     ) -> Result<vis_gateway_core::membership::Role, Invalid>;
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "removal reviews stay private until authenticated routing is active"
-    )
-)]
 /// A short-lived, single-use decision for one authenticated login. The UI
 /// returns the subject it displayed. Names are never removal selectors.
 pub(crate) struct Removal {
@@ -66,13 +52,6 @@ pub(crate) struct Removal {
     started: std::time::Instant,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the private owner flow may remove members before cutover"
-    )
-)]
 impl<R: Membership> Client<'_, R> {
     pub(crate) fn review_removal(
         &self,
@@ -198,6 +177,11 @@ impl<R: Approved> Authority<R> {
         self.0.try_lock().map_err(|_| Invalid)
     }
 
+    /// The approved binding of one device. Not a login.
+    pub(crate) fn approved(&self, client: vis_crypto::IdentityId) -> Result<Target, Invalid> {
+        self.lock()?.registry.approved(client)
+    }
+
     // Subscribe before dispatch so a concurrent removal either fails validation
     // or closes this receiver. One sender per connected human.
     pub(crate) fn watch_member(
@@ -213,6 +197,12 @@ impl<R: Approved> Authority<R> {
             .entry(person)
             .or_insert_with(|| tokio::sync::watch::channel(()).0)
             .subscribe())
+    }
+
+    /// End the access period of one ticket. Its refresh period goes on.
+    #[cfg(test)]
+    pub(crate) fn expire(&self, credential: &mut Credential) {
+        credential.expire_access(&mut self.lock().unwrap().db);
     }
 
     /// Recheck the live pins and anchored ticket under the dispatch lock.
@@ -311,6 +301,35 @@ impl<R: Approved> Authority<R> {
             }
             Ok(|| Ok(operation(&Interactive { target, credential })))
         })
+    }
+
+    /// Read the live registry for a step that precedes any login.
+    pub(crate) fn registry<T>(
+        &self,
+        operation: impl FnOnce(&R) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid> {
+        operation(&self.lock()?.registry)
+    }
+
+    /// One operation of the live owner, under the lock of every login change.
+    pub(crate) fn administer<T>(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        operation: impl FnOnce(&mut R, &mut Credentials) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid>
+    where
+        R: super::invitation::admission::Policy,
+    {
+        let State { db, registry, .. } = &mut *self.lock()?;
+        credential.validate(db, target, parties, registry)?;
+        if target.client_purpose != super::enrollment::ClientPurpose::Interactive
+            || registry.current_owner()? != target.human
+        {
+            return Err(Invalid);
+        }
+        operation(registry, db)
     }
 
     pub fn logout(&self, credential: &Credential) -> Result<(), Invalid> {

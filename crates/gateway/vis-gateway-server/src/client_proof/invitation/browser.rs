@@ -28,6 +28,10 @@ pub struct Candidates {
     client: History,
 }
 impl Candidates {
+    pub(crate) fn into_parts(self) -> (History, History) {
+        (self.human, self.client)
+    }
+
     pub fn parties<'a>(&'a self, gateway: &'a History) -> Parties<'a> {
         Parties {
             gateway,

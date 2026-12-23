@@ -207,7 +207,7 @@ impl Startup<'_> {
                     plan.previous.owner.ok_or(Conflict)?,
                 ),
             };
-            if super::super::verify(kind, &plain.expose()[32..])? != id {
+            if super::super::verify(kind, &plain.expose()[32..])?.id() != id {
                 return Err(Conflict);
             }
             hash.update(ring::digest::digest(&SHA256, record.ciphertext()).as_ref());

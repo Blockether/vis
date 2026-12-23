@@ -88,6 +88,23 @@ fn only_verified_local_pins_assign_the_local_owner() {
 }
 
 #[test]
+fn the_public_gateway_identity_opens_only_from_its_installation() {
+    let g = Home::new("gateway-genesis");
+    let read = || with_host(&g, None, true, |host| host.gateway_genesis(&g.0));
+    // First-use permission never creates an identity here.
+    assert!(read().is_err());
+    let id = disk(&g, None, true).unwrap().gateway;
+    let genesis = read().unwrap();
+    assert_eq!((genesis.id(), genesis.kind()), (id, Kind::Gateway));
+    let elsewhere = with_host(&g, None, false, |host| {
+        host.gateway_genesis(&g.0.join("other"))
+    });
+    assert!(elsewhere.is_err());
+    fs::remove_file(g.0.join("identity.sealed")).unwrap();
+    assert!(read().is_err());
+}
+
+#[test]
 fn remote_upgrade_keeps_serving_but_cannot_assign_an_owner() {
     let g = Home::new("legacy-remote");
     let installation = disk(&g, None, true).unwrap();

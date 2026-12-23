@@ -83,20 +83,7 @@ enum Phase {
     Shown(Review, Candidates, Prompt),
 }
 
-pub(super) fn display_allowed(name: &str) -> bool {
-    // Use general categories, not Alphabetic (which includes combining marks).
-    let visible = vis_schema::FindRegex::new(r"[\p{L}\p{N}]", true).is_some_and(|pattern| {
-        pattern.find_iter(name).iter().any(|range| {
-            !matches!(
-                &name[range.clone()],
-                "\u{115f}" | "\u{1160}" | "\u{3164}" | "\u{ffa0}"
-            )
-        })
-    });
-    visible && name.len() <= 256 && name.trim() == name && !name.chars().any(|c| {
-        c.is_control() || matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    })
-}
+pub(super) use crate::client_proof::site::people::display_allowed;
 
 #[test]
 fn applicant_name_rejects_direction_overrides() {

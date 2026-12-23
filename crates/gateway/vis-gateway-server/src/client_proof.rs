@@ -5,7 +5,10 @@ pub mod authority;
 pub mod credentials;
 pub mod enrollment;
 pub mod invitation;
+pub(crate) mod portal;
+pub mod roster;
 pub mod session;
+pub(crate) mod site;
 pub mod sse;
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 pub mod worker;

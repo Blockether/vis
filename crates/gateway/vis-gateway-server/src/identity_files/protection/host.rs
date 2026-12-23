@@ -128,6 +128,106 @@ pub(crate) fn project_gateway(home: &Path) -> Result<vis_crypto::IdentityId, Sto
     )
 }
 
+/// The live installation record of one activated host.
+pub(super) struct Installed<F> {
+    root: PathBuf,
+    home: PathBuf,
+    platform: F,
+}
+
+impl<V: Vault, F: Fn(&str) -> Result<V, StoreError>> Installed<F> {
+    pub(crate) fn new(root: &Path, home: &Path, platform: F) -> Self {
+        Self {
+            root: root.into(),
+            home: home.into(),
+            platform,
+        }
+    }
+
+    fn with<T>(
+        &self,
+        action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, vis_crypto::jws::Invalid> {
+        with_host(&self.root, &self.home, &self.platform, action)
+            .map_err(|_| vis_crypto::jws::Invalid)
+    }
+}
+
+impl<V: Vault, F: Fn(&str) -> Result<V, StoreError>> crate::client_proof::site::Installation
+    for Installed<F>
+{
+    fn gateway(&self) -> Result<vis_crypto::genesis::Genesis, vis_crypto::jws::Invalid> {
+        self.with(|host| host.gateway_genesis(&self.home))
+    }
+    fn owner(&self) -> Result<Option<[u8; 32]>, vis_crypto::jws::Invalid> {
+        self.with(|host| host.installation_owner(&self.home))
+    }
+    fn invited(&self, secret: &[u8; 32]) -> Result<(), vis_crypto::jws::Invalid> {
+        self.with(|host| host.check_invitation(&self.home, secret))
+    }
+    fn claim(
+        &self,
+        secret: &[u8; 32],
+        human: &vis_crypto::genesis::history::History,
+        journal: &impl vis_crypto::genesis::history::Journal,
+        proof: &[u8],
+    ) -> Result<(), vis_crypto::jws::Invalid> {
+        self.with(|host| host.claim_owner(&self.home, secret, human, journal, proof))
+    }
+}
+
+type Remote<V> = crate::client_proof::site::Site<Installed<fn(&str) -> Result<V, StoreError>>>;
+
+/// Open the people and devices of a remote installation. Call it only without
+/// a retained lease: every read of the installation takes the same lock.
+pub(crate) fn site(
+    root: &Path,
+    home: &Path,
+) -> Result<Option<Box<dyn crate::client_proof::portal::Portal>>, StoreError> {
+    Ok(open_site(root, home, Platform::private_group)?.map(|site| Box::new(site) as _))
+}
+
+fn open_site<V: Vault>(
+    root: &Path,
+    home: &Path,
+    platform: fn(&str) -> Result<V, StoreError>,
+) -> Result<Option<Remote<V>>, StoreError> {
+    let grant = Grant::read(&LocalFiles::open(root, Custodian::Gateway)?)?;
+    grant.check(root, home)?;
+    if matches!(grant.mode, Mode::Local) {
+        return Ok(None);
+    }
+    crate::client_proof::site::Site::open(Installed::new(root, home, platform), root)
+        .map(Some)
+        .map_err(|_| Corrupt)
+}
+
+/// Host administrator only. The link is the single secret of the owner claim,
+/// so show it once and never log it.
+pub(crate) fn invite_owner(
+    root: &Path,
+    home: &Path,
+) -> Result<zeroize::Zeroizing<String>, StoreError> {
+    with_host(root, home, Platform::private_group, |host| {
+        owner_link(&host)
+    })
+}
+
+fn owner_link(host: &Startup<'_>) -> Result<zeroize::Zeroizing<String>, StoreError> {
+    use std::fmt::Write;
+    let gateway = host.open(host.home, KeyStore::Auto)?.gateway;
+    let secret = host.invite_owner(host.home)?;
+    let mut link = zeroize::Zeroizing::new(String::with_capacity(160));
+    link.push_str("vis://owner/");
+    for (part, end) in [(gateway.as_bytes(), "#"), (secret.expose(), "")] {
+        for byte in part {
+            let _ = write!(link, "{byte:02x}");
+        }
+        link.push_str(end);
+    }
+    Ok(link)
+}
+
 fn project_identity(mut host: Startup<'_>) -> Result<vis_crypto::IdentityId, StoreError> {
     host.allow_first_use = false;
     Ok(host.open(host.home, KeyStore::Auto)?.gateway)

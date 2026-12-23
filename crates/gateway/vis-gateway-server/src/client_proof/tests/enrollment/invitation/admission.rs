@@ -1,4 +1,5 @@
 mod browser;
+mod roster;
 use super::*;
 use crate::client_proof::invitation::{
     Applicant,

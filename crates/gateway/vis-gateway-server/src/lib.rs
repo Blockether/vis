@@ -263,15 +263,26 @@ pub fn main_with(args: Vec<String>) -> io::Result<()> {
             any(target_os = "macos", target_os = "linux")
         ))]
         {
+            use identity_files::protection::host;
+            let root = std::path::Path::new(root);
+            let failed = |_| io::Error::other("identity startup failed");
+            if args == ["identity", "invite-owner"] {
+                let options =
+                    Options::new(&vis_cli::Globals::default(), &vis_cli::Arguments::default())?;
+                let link = host::invite_owner(root, &options.home)
+                    .map_err(|_| io::Error::other("Cannot invite an owner"))?;
+                println!("{}", link.as_str());
+                return Ok(());
+            }
             let mut lease = None;
             let result = main_with_startup(args, |home, mode, store| {
-                lease = identity_files::protection::host::start(
-                    std::path::Path::new(root),
-                    home,
-                    mode,
-                    store,
-                )
-                .map_err(|_| io::Error::other("identity startup failed"))?;
+                lease = host::start(root, home, mode, store).map_err(failed)?;
+                // Disabled mode keeps the installation lock and has no portal.
+                if lease.is_none()
+                    && let Some(site) = host::site(root, home).map_err(failed)?
+                {
+                    server::identity::install(site);
+                }
                 Ok(())
             });
             drop(lease);

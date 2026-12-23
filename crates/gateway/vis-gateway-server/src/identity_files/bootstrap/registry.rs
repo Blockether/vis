@@ -18,6 +18,7 @@ pub use activation::{Activation, ActivationHost, StoragePlan};
 mod anchor;
 mod change;
 mod client_log;
+mod evidence;
 #[cfg_attr(
     not(test),
     expect(
@@ -30,9 +31,10 @@ mod migration;
 mod owner;
 pub mod personal;
 mod session_pins;
-pub use anchor::CredentialAnchor;
+pub use anchor::{AdmissionAnchor, CredentialAnchor};
 pub use change::{Permission, ProtectionChange, ProtectionGrant, ProtectionHost};
 pub use client_log::ClientLog;
+pub use evidence::{Evidence, verify as verify_genesis};
 pub use migration::Migration;
 pub use owner::Invitation;
 pub(crate) use owner::OwnerPins;
@@ -193,6 +195,24 @@ impl Startup<'_> {
     /// for the chosen store, never from service arguments or an upgrade.
     pub fn open(&self, home: &Path, store: KeyStore) -> Result<Installation, StoreError> {
         self.open_with(home, store, self.allow_first_use)
+    }
+
+    /// The installed gateway, for hosts that verify peers against it. Only
+    /// reopens the pinned identity and never returns its keys.
+    pub fn gateway_genesis(&self, home: &Path) -> Result<vis_crypto::genesis::Genesis, StoreError> {
+        if home != self.home || !home.is_absolute() {
+            return Err(Conflict);
+        }
+        let (gateway, _owner) = self.lock_slots()?;
+        let installation = self.open_locked(&gateway, KeyStore::Auto, false)?;
+        let genesis = self.gateway.genesis(
+            vis_crypto::genesis::Kind::Gateway,
+            &installation.protection.gateway,
+        )?;
+        if genesis.id() != installation.gateway {
+            return Err(Conflict);
+        }
+        Ok(genesis)
     }
 
     fn open_with(

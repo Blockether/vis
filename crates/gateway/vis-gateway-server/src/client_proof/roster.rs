@@ -1,0 +1,370 @@
+//! Live host roster, rebuilt from the anchored ledgers on every start. The
+//! ledgers decide. This index adds no person, device or role of its own.
+//! Key rotation is not supported here and always denies.
+use super::{
+    History, IdentityId, Invalid, Journal, Kind,
+    authority::Membership,
+    credentials::{self, Approved},
+    enrollment::{ClientPurpose, Enrollment, Parties, Registration, Registry, Surface, Target},
+    invitation::{
+        PairingRegistry,
+        admission::{Policy, Review, restore_browser},
+    },
+};
+use crate::identity_files::bootstrap::Evidence;
+use std::collections::HashMap;
+use vis_crypto::genesis::history::{Head, Record};
+use vis_gateway_core::membership::Role;
+use vis_store_sqlite::{
+    admission::{Decision, Ledger, Outcome},
+    credentials::Credentials,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Person {
+    pub role: Role,
+    /// Distinct for every admission. The owner has the empty one.
+    pub admission: [u8; 32],
+}
+
+#[derive(Debug)]
+pub struct Roster {
+    gateway: IdentityId,
+    owner: IdentityId,
+    people: HashMap<IdentityId, Person>,
+    clients: Vec<Registration>,
+    /// Never released, also after removal.
+    keys: HashMap<[u8; 32], IdentityId>,
+}
+
+/// Verified histories for callers of the authority. Not a grant.
+#[derive(Debug)]
+pub struct Histories {
+    gateway: History,
+    humans: HashMap<IdentityId, History>,
+    clients: HashMap<IdentityId, History>,
+}
+
+impl Histories {
+    pub fn parties(&self, target: Target) -> Result<Parties<'_>, Invalid> {
+        Ok(Parties {
+            gateway: &self.gateway,
+            human: self.humans.get(&target.human).ok_or(Invalid)?,
+            client: self.clients.get(&target.client).ok_or(Invalid)?,
+        })
+    }
+
+    pub fn gateway(&self) -> &History {
+        &self.gateway
+    }
+
+    pub fn human(&self, id: IdentityId) -> Option<&History> {
+        self.humans.get(&id)
+    }
+
+    pub fn client(&self, id: &[u8; 32]) -> Result<IdentityId, Invalid> {
+        self.clients
+            .keys()
+            .find(|known| known.as_bytes() == id)
+            .copied()
+            .ok_or(Invalid)
+    }
+
+    pub fn insert(&mut self, human: History, client: History) {
+        self.humans.insert(human.id(), human);
+        self.clients.insert(client.id(), client);
+    }
+}
+
+pub(super) fn browser(p: &Parties<'_>) -> Target {
+    Target {
+        gateway: p.gateway.id(),
+        human: p.human.id(),
+        client: p.client.id(),
+        surface: Surface::Browser,
+        client_purpose: ClientPurpose::Interactive,
+    }
+}
+
+impl Roster {
+    pub(super) fn new(gateway: &History, owner: &History) -> Result<Self, Invalid> {
+        if gateway.kind() != Kind::Gateway || owner.kind() != Kind::Human {
+            return Err(Invalid);
+        }
+        let mut roster = Self {
+            gateway: gateway.id(),
+            owner: owner.id(),
+            people: HashMap::new(),
+            clients: Vec::new(),
+            keys: HashMap::new(),
+        };
+        roster.reserve(gateway)?;
+        roster.reserve(owner)?;
+        roster.people.insert(
+            owner.id(),
+            Person {
+                role: Role::Owner,
+                admission: [0; 32],
+            },
+        );
+        Ok(roster)
+    }
+
+    /// Any missing or conflicting record closes the whole roster. A removed
+    /// person keeps the keys reserved. A device without a live approval stays out.
+    pub fn restore(
+        gateway: History,
+        owner: History,
+        evidence: &Evidence,
+        ledger: &Ledger,
+        db: &Credentials,
+    ) -> Result<(Self, Histories), Invalid> {
+        let mut roster = Self::new(&gateway, &owner)?;
+        let mut all = Histories {
+            gateway,
+            humans: HashMap::from([(owner.id(), owner)]),
+            clients: HashMap::new(),
+        };
+        let decisions = ledger.registrations().map_err(|_| Invalid)?;
+        for saved in db
+            .clients(*roster.gateway.as_bytes())
+            .map_err(|_| Invalid)?
+        {
+            if decisions.iter().any(|(d, _)| d.client == saved.client) {
+                continue;
+            }
+            // Only the owner has devices without an admission decision.
+            let client = evidence
+                .load(Kind::Client, &saved.client)
+                .map_err(|_| Invalid)?;
+            let client = History::restore(client, [], &roster)?;
+            roster.reserve(&client)?;
+            let id = client.id();
+            all.clients.insert(id, client);
+            let target = Target {
+                gateway: roster.gateway,
+                human: roster.owner,
+                client: id,
+                surface: Surface::Browser,
+                client_purpose: ClientPurpose::Interactive,
+            };
+            if credentials::client(target)? != saved {
+                return Err(Invalid);
+            }
+            if db.generation(saved, None).is_err() {
+                continue;
+            }
+            let row = credentials::restore_approval(db, target, &all.parties(target)?, &roster)?;
+            if db.client_head(saved).map_err(|_| Invalid)? != row.client_head {
+                return Err(Invalid);
+            }
+            roster.insert(&row)?;
+        }
+        for (decision, pins) in decisions {
+            let load = |kind, id: &[u8; 32]| {
+                let genesis = evidence.load(kind, id).map_err(|_| Invalid)?;
+                History::restore(genesis, [], &roster)
+            };
+            let human = load(Kind::Human, &decision.human)?;
+            let client = load(Kind::Client, &decision.client)?;
+            roster.reserve(&human)?;
+            roster.reserve(&client)?;
+            for (key, id) in &pins.components {
+                if roster.keys.get(key).map(IdentityId::as_bytes) != Some(id) {
+                    return Err(Invalid);
+                }
+            }
+            if db
+                .removed(decision.scope.gateway, decision.human)
+                .map_err(|_| Invalid)?
+            {
+                continue;
+            }
+            let id = human.id();
+            roster.enter(id, &decision)?;
+            all.insert(human, client);
+            let p = Parties {
+                gateway: &all.gateway,
+                human: all.humans.get(&id).ok_or(Invalid)?,
+                client: all
+                    .clients
+                    .values()
+                    .find(|c| *c.id().as_bytes() == decision.client)
+                    .ok_or(Invalid)?,
+            };
+            // A crash before provisioning or a later revocation closes only
+            // this device. It never closes the gateway and never repairs itself.
+            let c = credentials::client(browser(&p))?;
+            if db.approval(c).is_err() || db.generation(c, None).is_err() {
+                continue;
+            }
+            restore_browser(ledger, db, &p, &mut roster)?;
+        }
+        Ok((roster, all))
+    }
+
+    fn reserve(&mut self, history: &History) -> Result<(), Invalid> {
+        for key in history.key_fingerprints() {
+            if *self.keys.entry(key).or_insert(history.id()) != history.id() {
+                return Err(Invalid);
+            }
+        }
+        Ok(())
+    }
+
+    fn enter(&mut self, human: IdentityId, decision: &Decision) -> Result<(), Invalid> {
+        let role = match decision.outcome {
+            Outcome::Member => Role::Member,
+            Outcome::Guest => Role::Guest,
+            Outcome::Declined => return Err(Invalid),
+        };
+        if *human.as_bytes() != decision.human || self.people.contains_key(&human) {
+            return Err(Invalid);
+        }
+        self.people.insert(
+            human,
+            Person {
+                role,
+                admission: decision.invitation,
+            },
+        );
+        Ok(())
+    }
+
+    /// Publish an approval the ledger already holds. On failure the person has
+    /// no device, exactly as after a restart at the same point.
+    pub fn accept(
+        &mut self,
+        review: &Review,
+        p: &Parties<'_>,
+        ledger: &Ledger,
+        db: &mut Credentials,
+    ) -> Result<Target, Invalid> {
+        let (decision, _) = ledger
+            .registration(*p.client.id().as_bytes())
+            .map_err(|_| Invalid)?
+            .ok_or(Invalid)?;
+        if db
+            .removed(decision.scope.gateway, decision.human)
+            .map_err(|_| Invalid)?
+        {
+            return Err(Invalid);
+        }
+        self.enter(p.human.id(), &decision)?;
+        self.reserve(p.human)?;
+        self.reserve(p.client)?;
+        review.provision_browser(ledger, db, p, self)?;
+        restore_browser(ledger, db, p, self)
+    }
+
+    /// The host has already bound this owner to the installation. Save the
+    /// evidence of the device first. A failed commit leaves it without access.
+    pub fn enroll_owner(
+        &mut self,
+        enrollment: Enrollment,
+        p: &Parties<'_>,
+        db: &mut Credentials,
+        proofs: [&[u8]; 2],
+    ) -> Result<Target, Invalid> {
+        let target = browser(p);
+        if target.human != self.owner {
+            return Err(Invalid);
+        }
+        let [human, client] = proofs;
+        enrollment.finish(target, p, self, human, client)?;
+        let row = self.clients.last().ok_or(Invalid)?;
+        if credentials::provision(db, row).is_err() {
+            self.clients.pop();
+            return Err(Invalid);
+        }
+        Ok(target)
+    }
+
+    /// Owner first, then a stable order.
+    pub fn people(&self) -> Vec<(IdentityId, Role)> {
+        let mut rows: Vec<_> = self.people.iter().map(|(id, p)| (*id, p.role)).collect();
+        rows.sort_by_key(|(id, _)| (*id != self.owner, *id.as_bytes()));
+        rows
+    }
+
+    pub fn person(&self, id: IdentityId) -> Result<Person, Invalid> {
+        self.people.get(&id).copied().ok_or(Invalid)
+    }
+}
+
+impl Journal for Roster {
+    fn current(&self, id: IdentityId, seal: Head) -> bool {
+        *id.as_bytes() == seal
+    }
+    fn append(&mut self, _: IdentityId, _: Head, _: Head, _: &Record) -> bool {
+        false
+    }
+}
+
+impl Registry for Roster {
+    fn gateway(&self) -> IdentityId {
+        self.gateway
+    }
+    fn registered(&self, client: IdentityId) -> Result<bool, Invalid> {
+        Ok(self.clients.iter().any(|r| r.target.client == client))
+    }
+    fn key_owner(&self, key: [u8; 32]) -> Result<Option<IdentityId>, Invalid> {
+        Ok(self.keys.get(&key).copied())
+    }
+    fn insert(&mut self, r: &Registration) -> Result<(), Invalid> {
+        let taken = |(key, id): (&[u8; 32], &IdentityId)| {
+            self.keys.get(key).is_some_and(|prior| prior != id)
+        };
+        if self.registered(r.target.client)? || r.components.iter().any(taken) {
+            return Err(Invalid);
+        }
+        self.keys.extend(&r.components);
+        self.clients.push(Registration {
+            components: r.components.clone(),
+            ..*r
+        });
+        Ok(())
+    }
+}
+
+impl PairingRegistry for Roster {
+    fn require_member(&self, human: IdentityId) -> Result<(), Invalid> {
+        self.person(human).map(|_| ())
+    }
+    fn insert_member_client(&mut self, record: &Registration) -> Result<(), Invalid> {
+        self.require_member(record.target.human)?;
+        self.insert(record)
+    }
+}
+
+impl Policy for Roster {
+    fn current_owner(&self) -> Result<IdentityId, Invalid> {
+        Ok(self.owner)
+    }
+    fn active(&self, human: IdentityId) -> Result<bool, Invalid> {
+        Ok(self.people.contains_key(&human))
+    }
+}
+
+impl Approved for Roster {
+    fn approved(&self, client: IdentityId) -> Result<Target, Invalid> {
+        let row = self
+            .clients
+            .iter()
+            .find(|r| r.target.client == client)
+            .ok_or(Invalid)?;
+        self.require_member(row.target.human)?;
+        Ok(row.target)
+    }
+}
+
+impl Membership for Roster {
+    fn forget(&mut self, person: IdentityId) {
+        if person != self.owner {
+            self.people.remove(&person);
+        }
+    }
+    fn role(&self, person: IdentityId) -> Result<Role, Invalid> {
+        self.person(person).map(|p| p.role)
+    }
+}
