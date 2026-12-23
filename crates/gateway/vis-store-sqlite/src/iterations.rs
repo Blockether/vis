@@ -6,8 +6,8 @@ use crate::{
 };
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use vis_codec::etag::sha256_hex;
 
 fn link_council_source(
     db: &Connection,
@@ -274,7 +274,7 @@ fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String
         && let Some(roots) = obj.remove("roots")
     {
         let roots = payload::pack(&roots)?;
-        let digest = format!("{:x}", Sha256::digest(&roots));
+        let digest = sha256_hex(roots.as_ref());
         db.execute(
             "INSERT INTO request_roots(digest,roots) VALUES (?1,?2) ON CONFLICT(digest) DO NOTHING",
             params![digest, roots],
@@ -438,7 +438,7 @@ pub(crate) fn turns_iterations_on(
 
 fn trace_revision(steps: &[(String, i64)]) -> Result<String> {
     let text = serde_json::to_vec(&steps.iter().map(|(id, _)| id).collect::<Vec<_>>())?;
-    Ok(format!("{:x}", Sha256::digest(text)))
+    Ok(sha256_hex(&text))
 }
 
 /// Read only iterations with tool forms from the latest attempt.

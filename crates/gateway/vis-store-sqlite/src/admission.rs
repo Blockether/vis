@@ -8,8 +8,8 @@ pub use pins::{Pins, Purpose, Surface};
 
 use crate::{Error, Result, credentials::Anchor};
 use rusqlite::{Connection, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 use std::path::Path;
+use vis_codec::etag::Sha256;
 
 type Id = [u8; 32];
 const SCHEMA: &str = "CREATE TABLE admission(
@@ -33,7 +33,7 @@ impl Scope {
 
     /// Provision once, never on a missing ledger or failed open.
     pub fn empty_seal(self) -> Id {
-        self.digest().finalize().into()
+        self.digest().finalize()
     }
 }
 
@@ -88,7 +88,7 @@ fn seal(db: &Connection, scope: Scope) -> Result<Id> {
         }
         digest.update([row.get::<_, u8>(4)?]);
     }
-    pins::seal(db, digest.finalize().into())
+    pins::seal(db, digest.finalize())
 }
 
 pub struct Ledger {

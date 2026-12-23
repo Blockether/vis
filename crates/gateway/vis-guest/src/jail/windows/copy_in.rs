@@ -8,7 +8,6 @@ mod tests;
 pub use stream::{WindowsProcess, WindowsStream};
 
 use self::ffi::Symbols;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     ffi::{CString, OsStr},
@@ -23,6 +22,7 @@ use std::{
     process::Command,
     sync::Arc,
 };
+use vis_codec::etag::sha256_hex;
 
 #[cfg(not(target_arch = "aarch64"))]
 const DLL: (&str, &str) = (
@@ -568,7 +568,7 @@ fn verified(resources: &Path, (name, expected): (&str, &str)) -> io::Result<Vec<
     File::open(path)?
         .take(MAX_LIBRARY + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_LIBRARY || format!("{:x}", Sha256::digest(&bytes)) != expected {
+    if bytes.len() as u64 > MAX_LIBRARY || sha256_hex(&bytes) != expected {
         return Err(invalid(
             "Windows jail resource SHA-256 does not match the pin",
         ));

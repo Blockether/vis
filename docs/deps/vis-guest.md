@@ -8,9 +8,8 @@
 | serde_json | JSON Lines, descriptor JSON, capability JSON and JSON text in Python replies | Shared JSON code only |
 | tempfile (test only) | Remove package review fixtures on test exit | None in releases. |
 | vis-testkit (test only) | Contract checks for descriptors and frames. Load the session descriptor fixture | None in releases. |
-| vis-codec (`native`) | Worker chunks and streamed seal checks | Already linked by the gateway. |
+| vis-codec (`native`) | Worker chunks, streamed seal checks and the staged jail library digest | Already linked by the gateway. |
 | vis-policy (`native`) | File access and jail profiles | Shared Rust policy code. |
-| sha2 (`native`) | Verify the staged jail library | Shared SHA-256 code. |
 | rustix (`native`) | Check the open runtime directory’s filesystem before using change times | Shared. |
 | windows-sys (`native`) | Watch verified Windows package trees (`ReadDirectoryChangesW`) and Windows jail file access | Shared bindings only |
 | uds_windows (`native`) | Local Windows worker sockets | Shared with `vis-tools`. |

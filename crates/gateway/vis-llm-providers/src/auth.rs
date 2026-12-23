@@ -7,7 +7,7 @@ use base64::{
 use core::fmt::{self, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use vis_codec::etag::Sha256;
 
 pub const REFRESH_MARGIN_MS: i64 = 300_000;
 pub const CODEX_DEVICE_REDIRECT: &str = "https://auth.openai.com/deviceauth/callback";

@@ -2,11 +2,11 @@
 //! database per gateway. The host must serialize dispatch with authority and key changes.
 use ring::rand::{SecureRandom, SystemRandom};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
-use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
+use vis_codec::etag::Sha256;
 use vis_crypto::IdentityId;
 use vis_crypto::delegation::{Chain, Checked, Right, Status};
 use vis_crypto::jws::SigningPair;
@@ -41,7 +41,7 @@ fn digest(time: u64) -> Sha256 {
 }
 
 pub fn empty_checkpoint() -> [u8; 32] {
-    digest(0).finalize().into()
+    digest(0).finalize()
 }
 
 // Commit to all denial IDs (fixed width, sorted), not just a row count. Proofs
@@ -68,7 +68,7 @@ fn checkpoint(db: &Connection) -> rusqlite::Result<[u8; 32]> {
             hash.update(id?);
         }
     }
-    Ok(hash.finalize().into())
+    Ok(hash.finalize())
 }
 
 // Advance the external register first. A crash or failed COMMIT in between

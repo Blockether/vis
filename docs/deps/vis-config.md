@@ -2,7 +2,7 @@
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |
-| `vis-codec`, `sha2` | Ordered settings revisions and secret HMAC | Already linked |
+| `vis-codec` | Ordered settings revisions and secret HMAC | Already linked |
 | `serde`, `serde_json` | Contract values and typed provider data | Already linked |
 | `yaml-rust2` (no default features) | YAML. `yaml.rs` keeps `yaml-rust` 0.4.5 scalar rules and the last value for duplicate keys. Version 0.4.5 is unmaintained (RUSTSEC-2024-0320). | +112 `vis-micro` bytes on macOS arm64 over `yaml-rust` 0.4.5 |
 | `vis-testkit` | Offline contract checks | None in release |

@@ -2,8 +2,8 @@
 
 use super::wire::invalid;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
+use vis_codec::etag::Sha256;
 
 pub(super) const CHUNK_BYTES: usize = 65_536;
 

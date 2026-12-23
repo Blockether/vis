@@ -231,10 +231,6 @@ opt-level = 1
 [profile.dev.package.vis-guest]
 opt-level = 2
 
-# Large session replies use SHA-256 to verify the transfer.
-[profile.dev.package."sha2@0.10.9"]
-opt-level = 2
-
 # The secret scanner runs on every tool result: speed over size, still under 1 MB.
 [profile.release.package.vis-secrets-masking]
 opt-level = 3

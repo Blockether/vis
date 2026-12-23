@@ -2,7 +2,6 @@
 
 use crate::native::blocked_env;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     ffi::{CStr, CString, c_char, c_int, c_void},
@@ -18,6 +17,7 @@ use std::{
     ptr::NonNull,
     sync::{Arc, Mutex, PoisonError},
 };
+use vis_codec::etag::sha256_hex;
 use vis_policy::{LaunchOp, Profile};
 
 pub const RELEASE_TAG: &str = "v0.5.1";
@@ -247,8 +247,7 @@ impl Jail {
         fs::File::open(source.join(LIBRARY))?
             .take(MAX_LIBRARY + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_LIBRARY || format!("{:x}", Sha256::digest(&bytes)) != PLATFORM.1
-        {
+        if bytes.len() as u64 > MAX_LIBRARY || sha256_hex(&bytes) != PLATFORM.1 {
             return Err(invalid(
                 "The process jail library does not match the pinned release",
             ));

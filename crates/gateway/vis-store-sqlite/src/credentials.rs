@@ -3,8 +3,8 @@
 //! requires trusted host reconciliation, never automatic recovery.
 use crate::{Error, Result};
 use rusqlite::{Connection, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
+use vis_codec::etag::Sha256;
 use vis_crypto::genesis::{
     Kind,
     history::{History, Record},
@@ -75,7 +75,7 @@ fn check_schema(db: &Connection) -> Result<()> {
 const DOMAIN: &[u8] = b"vis:client-credentials\0";
 
 pub fn empty_seal() -> [u8; 32] {
-    Sha256::digest(DOMAIN).into()
+    Sha256::digest(DOMAIN)
 }
 
 // Fixed-width records, including tombstones. Read in the same transaction
@@ -143,7 +143,7 @@ fn seal(db: &Connection) -> Result<[u8; 32]> {
         hash.update(row.get::<_, [u8; 32]>(0)?);
         hash.update(row.get::<_, [u8; 32]>(1)?);
     }
-    Ok(hash.finalize().into())
+    Ok(hash.finalize())
 }
 
 fn verify(db: &Connection, anchor: &dyn Anchor) -> Result<[u8; 32]> {

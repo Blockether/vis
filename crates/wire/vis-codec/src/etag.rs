@@ -1,10 +1,53 @@
 //! HTTP validators and storage digests.
 
 use crate::wire::{EngineValue, Error, json_str};
-use sha2::{Digest, Sha256};
+use ring::digest::{Context, SHA256};
 use std::fmt::Write;
 
-/// SHA-256 for an input that arrives in parts.
+/// SHA-256 for an input that arrives in parts. `ring` finds the CPU
+/// instructions at run time on each host, Windows on Arm included.
+#[derive(Clone)]
+pub struct Sha256(Context);
+
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self(Context::new(&SHA256))
+    }
+}
+
+impl std::fmt::Debug for Sha256 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sha256").finish_non_exhaustive()
+    }
+}
+
+impl Sha256 {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn update(&mut self, bytes: impl AsRef<[u8]>) {
+        self.0.update(bytes.as_ref());
+    }
+
+    #[must_use]
+    pub fn chain_update(mut self, bytes: impl AsRef<[u8]>) -> Self {
+        self.update(bytes);
+        self
+    }
+
+    pub fn finalize(self) -> [u8; 32] {
+        let mut out = [0; 32];
+        out.copy_from_slice(self.0.finish().as_ref());
+        out
+    }
+
+    pub fn digest(bytes: impl AsRef<[u8]>) -> [u8; 32] {
+        Self::new().chain_update(bytes).finalize()
+    }
+}
+
+/// [`Sha256`] with a lowercase hex result.
 #[derive(Debug, Default)]
 pub struct Sha256Hex(Sha256);
 
@@ -14,22 +57,24 @@ impl Sha256Hex {
     }
 
     pub fn finish(self) -> String {
-        let mut hex = String::with_capacity(64);
-        for byte in self.0.finalize() {
-            write!(hex, "{byte:02x}").expect("String cannot fail to write");
-        }
-        hex
+        hex(&self.0.finalize())
     }
 }
 
+fn hex(bytes: &[u8; 32]) -> String {
+    let mut hex = String::with_capacity(64);
+    for byte in bytes {
+        write!(hex, "{byte:02x}").expect("String cannot fail to write");
+    }
+    hex
+}
+
 pub fn sha256(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
+    Sha256::digest(bytes)
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut digest = Sha256Hex::default();
-    digest.update(bytes);
-    digest.finish()
+    hex(&sha256(bytes))
 }
 
 /// HMAC-SHA-256 (RFC 2104) for a message that arrives in parts.
@@ -50,7 +95,10 @@ pub fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
         .chain_update(pad)
         .chain_update(inner.finalize())
         .finalize()
-        .into()
+}
+
+pub fn hmac_sha256_hex(key: &[u8], parts: &[&[u8]]) -> String {
+    hex(&hmac_sha256(key, parts))
 }
 
 pub fn strong_etag(body: &[u8]) -> String {
@@ -75,6 +123,30 @@ pub fn weak_file_etag(length: u64, mtime: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sha256_fips_180_vectors_whole_and_in_parts() {
+        let long = vec![b'a'; 1_000_000];
+        for (input, hex) in [
+            (
+                &b""[..],
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+            (
+                b"abc",
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ),
+            (
+                &long,
+                "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+            ),
+        ] {
+            assert_eq!(sha256_hex(input), hex);
+            let mut parts = Sha256Hex::default();
+            input.chunks(63).for_each(|part| parts.update(part));
+            assert_eq!(parts.finish(), hex);
+        }
+    }
 
     #[test]
     fn hmac_rfc_4231_case_one() {

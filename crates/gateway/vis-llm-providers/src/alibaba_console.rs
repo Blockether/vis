@@ -9,8 +9,8 @@ use crate::{
 };
 use base64::Engine as _;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
+use vis_codec::etag::Sha256;
 
 pub mod oauth;
 
@@ -105,7 +105,6 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
         .chain_update(pad(0x5c))
         .chain_update(inner)
         .finalize()
-        .into()
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` for a Unix time in milliseconds.

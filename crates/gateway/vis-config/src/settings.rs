@@ -3,7 +3,6 @@
 use crate::{Config, Tier, validate, validate_setting_value};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
@@ -652,8 +651,10 @@ impl ToggleRow {
         let v = &self.resolved;
         let digest = |v: &Value| {
             if s.is_secret {
-                v.as_str()
-                    .map_or_else(|| v.clone(), |text| Value::from(hmac(key, text)))
+                v.as_str().map_or_else(
+                    || v.clone(),
+                    |text| Value::from(vis_codec::etag::hmac_sha256_hex(key, &[text.as_bytes()])),
+                )
             } else {
                 v.clone()
             }
@@ -687,27 +688,6 @@ impl ToggleRow {
         }
         row
     }
-}
-
-fn hmac(key: &[u8; 32], text: &str) -> String {
-    let pad = |byte: u8| {
-        let mut out = [byte; 64];
-        for (byte, k) in out.iter_mut().zip(key) {
-            *byte ^= k;
-        }
-        out
-    };
-    let inner = Sha256::new()
-        .chain_update(pad(0x36))
-        .chain_update(text)
-        .finalize();
-    format!(
-        "{:x}",
-        Sha256::new()
-            .chain_update(pad(0x5c))
-            .chain_update(inner)
-            .finalize()
-    )
 }
 
 pub fn access_row(field: AccessField, layers: &[Layer], own: usize, scope: &str) -> Value {

@@ -1,5 +1,5 @@
 //! Immutable registration snapshots. Not a credential or a live grant.
-use super::{Connection, Decision, Digest, Id, Ledger, Result, Sha256, denied, params};
+use super::{Connection, Decision, Id, Ledger, Result, Sha256, denied, params};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -49,7 +49,7 @@ pub(super) fn seal(db: &Connection, decisions: Id) -> Result<Id> {
             row.get_ref(1)?.as_blob().map_err(|_| denied())?,
         ));
     }
-    Ok(state.map_or(decisions, |digest| digest.finalize().into()))
+    Ok(state.map_or(decisions, |digest| digest.finalize()))
 }
 
 impl Pins {

@@ -4,8 +4,20 @@
 | --- | --- | --- |
 | `vis-contract` | Generated SSE frame size limit | Constant only |
 | `serde_json` | Keeps wire order and exact large integers | Parser, value types and `indexmap` for order |
-| `sha2` | ETags and stored payload digests | Digest and SHA-256 only |
+| `ring` | SHA-256 for ETags, payloads and packages. Finds the CPU instructions at run time on macOS, Linux and Windows, x64 and Arm. | Already linked by the gateway for TLS. 16 KB over `sha2` in a test binary without TLS |
 | `ruzstd` | Read and write Zstandard frames. Checksum uses `hash`. | Decoder, fastest encoder and xxHash in Rust |
+
+## SHA-256
+
+All crates except `vis-crypto` hash with `vis_codec::etag::Sha256`. `sha2` 0.10 used no CPU instructions on Arm. Its `asm` feature does not build on Windows, and `sha2` 0.11 does not detect them on Windows on Arm.
+
+Apple M4 Max arm64, Rust 1.100.1, release profile, best of 7 runs.
+
+| Hash | 64 MiB | 1 KiB |
+| --- | ---: | ---: |
+| `sha2` 0.10.9 | 225 MB/s | 4,821 ns |
+| `sha2` 0.11.3, `opt-level = 3` | 2,028 MB/s | 538 ns |
+| `ring` 0.17.14 | 2,205 MB/s | 543 ns |
 
 ## Zstandard
 

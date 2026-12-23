@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 vis-contract = { path = "../vis-contract" }
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "preserve_order", "float_roundtrip"] }
-sha2 = "=0.10.9"
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 ruzstd = "=0.9.1"
 
 [lints]
