@@ -538,19 +538,16 @@ impl NativeEvents {
         if matches!(self.store.agent_get(sid.into()).await, Ok(Some(_))) {
             fields.insert("subagent".into(), json!(true));
         }
-        match row.filter(|_| kind != Kind::TurnInterrupted) {
-            Some(row) => {
-                fields.insert("status".into(), json!(turn_status(&row)));
-                let content = Some(row.content).filter(Value::is_array);
-                fields.insert("content".into(), content.unwrap_or_else(|| json!([])));
-                if let Some(error) = row.error.as_ref().and_then(error_text) {
-                    fields.insert("error".into(), json!(error));
-                }
+        if let Some(row) = row.filter(|_| kind != Kind::TurnInterrupted) {
+            fields.insert("status".into(), json!(turn_status(&row)));
+            if let Some(error) = row.error.as_ref().and_then(error_text) {
+                fields.insert("error".into(), json!(error));
             }
-            None => {
-                fields.insert("status".into(), json!(Status::Interrupted));
-                fields.insert("error".into(), json!(crate::store::GATEWAY_STOPPED));
-            }
+            let content = Some(row.content).filter(Value::is_array);
+            fields.insert("content".into(), content.unwrap_or_else(|| json!([])));
+        } else {
+            fields.insert("status".into(), json!(Status::Interrupted));
+            fields.insert("error".into(), json!(crate::store::GATEWAY_STOPPED));
         }
         // The end names each step, so a client reads the ones that it missed.
         match self.store.turn_steps(sid.into(), tid.into()).await {
