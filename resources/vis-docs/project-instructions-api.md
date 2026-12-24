@@ -61,9 +61,13 @@ print(result["status"])
 goal = session.read().goal_state
 if goal:
     print(goal["status"], goal["iterations_used"], goal["iteration_budget"])
+for earlier in session.goals():
+    print(earlier["status"], earlier["objective"])
 ```
 
 `session.read()` returns a `Session`. Its `goal_state` is `None` when the session has no goal. Even when idle, `goal` arrives in the raw log's `subscription.ready` and the [attachment stream's `session.detail`](sessions-api.md#attach-to-live-sessions). Read the turn's final reply for evidence or a blocker. The goal has no reason text.
+
+`session.goals()` returns the latest 50 goals, oldest first. The last one is the present goal. A fork starts without earlier goals.
 
 | Field | Value |
 |---|---|
@@ -84,12 +88,3 @@ session.control_goal("clear")
 `control_goal()` works at once and returns the goal. A running turn stops before its next model call. A session without a goal, or a pause of an ended goal, raises an error with status 409. Resume starts work, so it is a message and returns a `Turn`.
 
 These calls work from outside Vis. A block or an extension cannot change your goal.
-
-## List earlier goals
-
-```python
-for goal in session.goals():
-    print(goal["status"], goal["objective"])
-```
-
-`goals()` returns the latest 50 goals, oldest first. The last one is the present goal. A fork starts without earlier goals.
