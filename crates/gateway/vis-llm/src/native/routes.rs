@@ -34,6 +34,13 @@ mod flows;
 mod openrouter;
 mod speech;
 
+/// The usage reports and the requests for them, by health key.
+#[derive(Default)]
+struct Usage {
+    reports: BTreeMap<String, limits::CachedReport>,
+    fetches: BTreeMap<String, Arc<tokio::sync::OnceCell<limits::CachedReport>>>,
+}
+
 pub(crate) struct Routes {
     weak: Weak<Self>,
     driver: ModelDriver,
@@ -46,8 +53,7 @@ pub(crate) struct Routes {
     flows: Lock<BTreeMap<String, flows::Flow>>,
     project_flows: Lock<BTreeMap<String, context::Flow>>,
     mutation: tokio::sync::Mutex<()>,
-    reports: Lock<BTreeMap<String, limits::CachedReport>>,
-    fetches: Lock<BTreeMap<String, Arc<tokio::sync::OnceCell<limits::CachedReport>>>>,
+    usage: Lock<Usage>,
     catalog_at: Lock<BTreeMap<String, u64>>,
     /// Alibaba console tokens by provider, with the AccessKey ID that minted each.
     console: Lock<BTreeMap<String, (String, ConsoleToken)>>,
@@ -113,8 +119,7 @@ impl Routes {
             flows: Lock::default(),
             project_flows: Lock::default(),
             mutation: tokio::sync::Mutex::new(()),
-            reports: Lock::default(),
-            fetches: Lock::default(),
+            usage: Lock::default(),
             catalog_at: Lock::default(),
             console: Lock::default(),
             sts: Lock::default(),
@@ -132,9 +137,12 @@ impl Routes {
         self.driver.configure(self.credentials.fleet());
     }
     fn flush(&self, id: &str) {
-        self.driver.invalidate(id);
+        {
+            let mut catalog_at = self.catalog_at.lock();
+            self.driver.invalidate(id);
+            catalog_at.remove(id);
+        }
         self.forget_usage(id);
-        self.catalog_at.lock().remove(id);
         if id == "openrouter" {
             self.load_openrouter();
         }
@@ -236,10 +244,7 @@ impl Routes {
             return json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()});
         };
         if let Ok(rows) = catalog::parse_models(preset.catalog, code, &body) {
-            self.driver.live_models(&def.id, rows);
-            self.catalog_at
-                .lock()
-                .insert(def.id.clone(), self.time.monotonic_ms());
+            self.keep_models(&def.id, rows);
         }
         if matches!(code, 401 | 403) {
             json!({"auth_state":"rejected","is_authenticated":false})
@@ -248,6 +253,12 @@ impl Routes {
         } else {
             json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()})
         }
+    }
+    /// Keep the models that a provider lists now. A flush removes both or none.
+    fn keep_models(&self, id: &str, models: Vec<Model>) {
+        let mut catalog_at = self.catalog_at.lock();
+        self.driver.live_models(id, models);
+        catalog_at.insert(id.into(), self.time.monotonic_ms());
     }
     async fn models(&self, def: &Definition, all: bool) -> Value {
         let fresh = self.catalog_at.lock().get(&def.id).is_some_and(|at| {
@@ -259,10 +270,7 @@ impl Routes {
             && let Ok(resolved) = self.credentials.resolve(&def.id, None).await
             && let Some(models) = self.discover(def, &resolved).await
         {
-            self.driver.live_models(&def.id, models);
-            self.catalog_at
-                .lock()
-                .insert(def.id.clone(), self.time.monotonic_ms());
+            self.keep_models(&def.id, models);
         }
         let all_models = self
             .driver
@@ -294,16 +302,12 @@ impl Routes {
         if preset(&def.id).is_none() {
             return self.unregistered_report(&def.id);
         }
-        self.reports
-            .lock()
-            .get(&def.id)
-            .map(|entry| entry.report.clone())
-            .unwrap_or_else(|| {
-                present_report(
-                    def.preset_or_custom().label,
-                    empty_report(&def.id, "unsupported", self.time.wall_ms()),
-                )
-            })
+        self.report(&def.id).unwrap_or_else(|| {
+            present_report(
+                def.preset_or_custom().label,
+                empty_report(&def.id, "unsupported", self.time.wall_ms()),
+            )
+        })
     }
     async fn usage(&self, def: &Definition, budget: u64) -> Value {
         self.usage_of(def, None, budget).await
@@ -318,26 +322,30 @@ impl Routes {
         if preset(&def.id).is_none() {
             return self.unregistered_report(&def.id);
         }
-        if let Some(entry) = self.reports.lock().get(&key)
-            && entry.is_fresh(self.time.monotonic_ms())
-        {
-            return entry.report.clone();
-        }
         // Readers that miss together share one upstream call. The first reader's
         // budget bounds it, as the shared `delay` in Vis `cached-report` does.
-        let flight = Arc::clone(self.fetches.lock().entry(key.clone()).or_default());
+        let flight = {
+            let mut usage = self.usage.lock();
+            if let Some(entry) = usage.reports.get(&key)
+                && entry.is_fresh(self.time.monotonic_ms())
+            {
+                return entry.report.clone();
+            }
+            Arc::clone(usage.fetches.entry(key.clone()).or_default())
+        };
         let entry = flight
             .get_or_init(|| self.fetch_usage(def, account, budget))
             .await;
         // The first reader back stores the answer. A flush during the fetch drops it.
-        let mut fetches = self.fetches.lock();
-        if fetches
+        let mut usage = self.usage.lock();
+        if usage
+            .fetches
             .get(&key)
             .is_some_and(|current| Arc::ptr_eq(current, &flight))
         {
-            fetches.remove(&key);
+            usage.fetches.remove(&key);
             self.report_quota(&key, entry);
-            self.reports.lock().insert(key, entry.clone());
+            usage.reports.insert(key, entry.clone());
         }
         entry.report.clone()
     }
@@ -487,8 +495,9 @@ impl Routes {
                 .unwrap_or_else(|| empty_report(&def.id, "unauthenticated", wall))
         };
         let last_good = self
-            .reports
+            .usage
             .lock()
+            .reports
             .get(&router::account_key(&def.id, account))
             .and_then(|entry| entry.last_good.clone());
         limits::settle(present_report(preset.label, report), started_ms, last_good)
@@ -496,9 +505,15 @@ impl Routes {
     /// Forget a provider's usage report and any fetch still in flight for it.
     fn forget_usage(&self, id: &str) {
         self.console.lock().remove(id);
+        let mut usage = self.usage.lock();
         self.driver.report_quota(id, 0);
-        self.reports.lock().remove(id);
-        self.fetches.lock().remove(id);
+        usage.reports.remove(id);
+        usage.fetches.remove(id);
+    }
+    /// The last usage report of a health key.
+    fn report(&self, key: &str) -> Option<Value> {
+        let usage = self.usage.lock();
+        usage.reports.get(key).map(|entry| entry.report.clone())
     }
     async fn fleet(&self, probe: Probe) -> Value {
         self.scoped_fleet(probe, Vec::new()).await
@@ -878,7 +893,6 @@ impl Routes {
     }
     /// The accounts of a machine row, primary first, with cached status and limits.
     fn account_rows(&self, id: &str, primary_status: &Value) -> Value {
-        let reports = self.reports.lock();
         let rows: Vec<Value> = self
             .credentials
             .ordered_accounts(id)
@@ -895,7 +909,7 @@ impl Routes {
                 json!({
                     "account":a.id,"label":a.label,"provider_account":a.provider_account,
                     "is_primary":a.is_primary,"status":status,
-                    "limits":reports.get(&key).map(|entry| entry.report.clone()),
+                    "limits":self.report(&key),
                 })
             })
             .collect();
@@ -920,9 +934,7 @@ impl Routes {
     fn flush_account(&self, id: &str, account: &str) {
         let key = router::account_key(id, Some(account));
         self.driver.invalidate(&key);
-        self.reports.lock().remove(&key);
-        self.fetches.lock().remove(&key);
-        self.driver.report_quota(&key, 0);
+        self.forget_usage(&key);
         self.driver.configure(self.credentials.fleet());
     }
 }

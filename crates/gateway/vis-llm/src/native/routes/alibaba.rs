@@ -72,8 +72,9 @@ impl Routes {
         budget: u64,
     ) -> Value {
         let previous = self
-            .reports
+            .usage
             .lock()
+            .reports
             .get(id)
             .and_then(|entry| entry.last_good.clone());
         // Bound both attempts together, including sign-in and the retry delay.

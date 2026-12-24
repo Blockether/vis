@@ -302,7 +302,7 @@ struct Driver {
     image_prefixes: Lock<replay::Pool>,
     fields: Lock<FieldCache>,
     prefixes: Lock<traffic::Prefixes>,
-    threads: Lock<thread::Pool>,
+    threads: thread::Pool,
     observer: Arc<dyn Observer>,
     timeouts: Timeouts,
     retry: RetryPolicy,
@@ -322,10 +322,20 @@ type SaveCalibration = Arc<dyn Fn(&vis_engine::request_health::Calibration) + Se
 struct Learned {
     measurements: Lock<preflight::Measurements>,
     table: Lock<vis_engine::request_health::Calibration>,
-    save: Option<SaveCalibration>,
+    /// Held during a save, so the newest factors reach the file last.
+    save: Option<Lock<SaveCalibration>>,
 }
 
 impl Driver {
+    /// Encode a request with the fields of the last one. The cache is out of its lock
+    /// meanwhile, so a large body of one session never stops another session.
+    fn with_fields<R>(&self, encode: impl FnOnce(&mut FieldCache) -> R) -> R {
+        let mut fields = self.fields.take();
+        let encoded = encode(&mut fields);
+        self.fields.set(fields);
+        encoded
+    }
+
     /// Take one usage sample and save the factors when they change.
     fn learn(&self, route: &str, request: &CanonicalRequest, estimate: u64, input: u64) {
         let learned = &self.calibration;
@@ -334,7 +344,9 @@ impl Driver {
             .lock()
             .observe(route, request, estimate, input);
         if changed && let Some(save) = &learned.save {
-            save(&learned.table.lock());
+            let save = save.lock();
+            let table = learned.table.lock().clone();
+            save(&table);
         }
     }
 }
@@ -383,7 +395,7 @@ impl ModelDriverBuilder {
 
     /// Install a native thread store.
     pub fn with_thread_cursors(mut self, store: Arc<dyn thread::ThreadCursors>) -> Self {
-        self.0.threads = thread::Pool::persistent(store, self.0.clock.clone()).into();
+        self.0.threads = thread::Pool::persistent(store, self.0.clock.clone());
         self
     }
 
@@ -396,7 +408,7 @@ impl ModelDriverBuilder {
         self.0.calibration = Arc::new(Learned {
             measurements: Lock::default(),
             table: Lock::new(saved),
-            save: Some(save),
+            save: Some(Lock::new(save)),
         });
         self
     }
@@ -447,7 +459,7 @@ impl ModelDriver {
             image_prefixes: Lock::default(),
             fields: Lock::default(),
             prefixes: Lock::default(),
-            threads: Lock::default(),
+            threads: thread::Pool::default(),
             observer: Arc::new(()),
             timeouts: Timeouts::default(),
             retry: RetryPolicy::default(),
@@ -491,7 +503,7 @@ impl ModelDriver {
         if let Some(socket) = &self.0.socket {
             driver = driver.with_websocket(socket.clone());
         }
-        if let Some(store) = self.0.threads.lock().store() {
+        if let Some(store) = self.0.threads.store() {
             driver = driver.with_thread_cursors(store);
         }
         driver.0.health = self.0.health.clone();
@@ -649,12 +661,14 @@ impl ModelDriver {
 
     pub fn fleet(&self) -> Vec<router::Provider> {
         let mut fleet = self.with_rows(<[router::Provider]>::to_vec);
-        let config = self.0.config.lock();
+        let projects: BTreeSet<String> = {
+            let config = self.0.config.lock();
+            let defs = config.providers.iter().filter(|def| def.project);
+            defs.map(|def| def.id.clone()).collect()
+        };
         // Accounts can change without a new configuration.
-        for (row, def) in fleet.iter_mut().zip(&config.providers) {
-            if !def.project {
-                row.accounts = self.fallback_accounts(&def.id);
-            }
+        for row in fleet.iter_mut().filter(|row| !projects.contains(&row.id)) {
+            row.accounts = self.fallback_accounts(&row.id);
         }
         fleet
     }
@@ -686,12 +700,14 @@ impl ModelDriver {
     }
     pub fn invalidate(&self, id: &str) {
         self.0.image_prefixes.lock().clear();
-        let mut health = self.health(id).lock();
-        health.forget(id);
-        for account in self.0.credentials.accounts(id) {
-            health.forget(&router::account_key(id, Some(&account.id)));
+        let accounts = self.0.credentials.accounts(id);
+        {
+            let mut health = self.health(id).lock();
+            health.forget(id);
+            for account in accounts {
+                health.forget(&router::account_key(id, Some(&account.id)));
+            }
         }
-        drop(health);
         self.0.probes.lock().forget(id);
         self.0.live.lock().remove(id);
         self.0.rows.replace(None);
@@ -1726,13 +1742,7 @@ impl ModelDriver {
         loop {
             if needs_preflight {
                 let learned = &self.0.calibration;
-                prediction = learned.measurements.lock().predict(
-                    call,
-                    &route,
-                    &request,
-                    call.history.as_ref(),
-                    &learned.table.lock(),
-                );
+                prediction = learned.predict(call, &route, &request, call.history.as_ref());
                 if call.request.max_tokens.is_none() {
                     request.max_tokens = model.output_tokens(style, prediction.tokens);
                 }
@@ -1779,13 +1789,7 @@ impl ModelDriver {
             if needs_preflight {
                 if !std::ptr::eq(sent, &request) {
                     let learned = &self.0.calibration;
-                    prediction = learned.measurements.lock().predict(
-                        call,
-                        &route,
-                        sent,
-                        None,
-                        &learned.table.lock(),
-                    );
+                    prediction = learned.predict(call, &route, sent, None);
                 }
                 exact_count = self
                     .preflight(sent, &facts, style, model, prediction.tokens)
@@ -2126,10 +2130,11 @@ impl ModelDriver {
                     plan = self
                         .0
                         .threads
-                        .lock()
                         .plan_body(session_id, &wire, body, self.now());
                 } else {
-                    wire.body = messages::encode_body(&body, &mut self.0.fields.lock());
+                    wire.body = self
+                        .0
+                        .with_fields(|fields| messages::encode_body(&body, fields));
                 }
                 wire
             }
@@ -2164,7 +2169,7 @@ impl ModelDriver {
         }
         let result = loop {
             let started = self.now();
-            let next = pending.encode(&wire, &mut self.0.fields.lock());
+            let next = self.0.with_fields(|fields| pending.encode(&wire, fields));
             slot.encoded(self.now().saturating_sub(started));
             let result = self
                 .send_wire(next, style, request, facts, slot, timeouts)
@@ -2179,7 +2184,7 @@ impl ModelDriver {
             break result;
         };
         let can_replay = pending.can_replay();
-        self.0.threads.lock().accept(
+        self.0.threads.accept(
             session_id,
             pending,
             result.as_ref().ok(),

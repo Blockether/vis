@@ -238,6 +238,7 @@ mod tests {
         pin::Pin,
         task::{Context, Poll},
     };
+    use vis_gateway_core::testing::race;
     use vis_llm_providers::{
         ports::{Abort, ByteStream, HttpResponse, LocalFuture, Method, PortError},
         presets::PRESETS,
@@ -454,13 +455,14 @@ mod tests {
         let started = routes.time.monotonic_ms();
         let ((), report) = tokio::join!(routes.refresh_limits(), read);
         assert_eq!(report.unwrap()["report"]["status"], "ok");
-        let expires = routes.reports.lock()["openrouter"].expires_at_ms;
+        let expires = routes.usage.lock().reports["openrouter"].expires_at_ms;
         assert!((started + 180_000..=routes.time.monotonic_ms() + 180_000).contains(&expires));
         assert!(!driver.route_available("openrouter"));
         assert!(!routes.route_available("openrouter"));
         routes
-            .reports
+            .usage
             .lock()
+            .reports
             .get_mut("openrouter")
             .unwrap()
             .expires_at_ms = 0;
@@ -496,6 +498,80 @@ mod tests {
         assert!(script.0.lock().is_empty());
     }
 
+    /// Answers each request at once with a spent limit.
+    struct Spent;
+    impl HttpPort for Spent {
+        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+            let body = json!({"data":{"limit":1,"usage":1,"limit_remaining":0}});
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Default::default(),
+                    chunks: Box::pin(Body(Some(body.to_string().into_bytes()))),
+                    abort: Box::new(Body(None)),
+                })
+            })
+        }
+    }
+
+    #[test]
+    fn a_flush_leaves_no_quota_block_without_its_report() {
+        let home = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (driver, routes) = crate::native::host::native_routes(
+            config(),
+            NativeOptions::new(home.path().into()),
+            Arc::new(Spent),
+        );
+        let def = routes.definition("openrouter");
+        race(
+            || {
+                routes.forget_usage("openrouter");
+                let entry = runtime.block_on(routes.fetch_usage(&def, None, 1_000));
+                let flight = Arc::new(tokio::sync::OnceCell::new_with(Some(entry)));
+                routes
+                    .usage
+                    .lock()
+                    .fetches
+                    .insert("openrouter".into(), flight);
+            },
+            |()| drop(runtime.block_on(routes.usage(&def, 1_000))),
+            |()| routes.forget_usage("openrouter"),
+            |()| {
+                let is_reported = routes.report("openrouter").is_some();
+                assert_eq!(driver.route_available("openrouter"), !is_reported);
+            },
+        );
+    }
+
+    #[test]
+    fn a_flush_removes_the_models_with_their_time() {
+        let home = tempfile::tempdir().unwrap();
+        let (driver, routes) = crate::native::host::native_routes(
+            config(),
+            NativeOptions::new(home.path().into()),
+            Arc::new(Spent),
+        );
+        let live = || vec![Model::from_name("vendor/live")];
+        race(
+            || routes.flush("openrouter"),
+            |()| routes.keep_models("openrouter", live()),
+            |()| routes.flush("openrouter"),
+            |()| {
+                let is_fresh = routes.catalog_at.lock().contains_key("openrouter");
+                let is_listed = driver.with_rows(|rows| {
+                    rows.iter()
+                        .flat_map(|row| &row.models)
+                        .any(|model| model.name == "vendor/live")
+                });
+                assert_eq!(is_fresh, is_listed);
+            },
+        );
+    }
+
     #[tokio::test]
     async fn a_refused_usage_check_serves_the_last_good_report_without_asking_again() {
         let home = tempfile::tempdir().unwrap();
@@ -516,8 +592,9 @@ mod tests {
         };
         assert_eq!(read().await.unwrap()["report"]["status"], "ok");
         routes
-            .reports
+            .usage
             .lock()
+            .reports
             .get_mut("openrouter")
             .unwrap()
             .expires_at_ms = 0;
@@ -533,7 +610,7 @@ mod tests {
                 "Showing the last known usage; the provider's usage endpoint returned HTTP 429, so Vis is backing off."
             );
         }
-        let expires = routes.reports.lock()["openrouter"].expires_at_ms;
+        let expires = routes.usage.lock().reports["openrouter"].expires_at_ms;
         assert!((started + 180_000..=routes.time.monotonic_ms() + 180_000).contains(&expires));
         assert!(script.0.lock().is_empty());
     }

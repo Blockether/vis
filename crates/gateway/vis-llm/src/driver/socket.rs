@@ -146,11 +146,14 @@ impl ModelDriver {
         timeout: Timeouts,
     ) -> Option<Result<FinalResponse, Failed>> {
         let port = self.0.socket.as_ref()?.as_ref();
-        if self.0.sockets.lock().disabled.contains(session) {
-            return None;
-        }
+        let mut existing = {
+            let mut pool = self.0.sockets.lock();
+            if pool.disabled.contains(session) {
+                return None;
+            }
+            pool.sockets.remove(session)
+        };
         let mut replayed = false;
-        let mut existing = self.0.sockets.lock().sockets.remove(session);
         let mut retries = 0;
         loop {
             let now = self.now();
@@ -174,12 +177,14 @@ impl ModelDriver {
                 socket.turn_state = None;
             }
             let started = self.now();
-            let frame = form.cached_frame(
-                socket.cursor.as_ref().filter(|_| resumed).map(|c| (c, 0)),
-                socket.turn_state.as_deref(),
-                false,
-                &mut self.0.fields.lock(),
-            );
+            let frame = self.0.with_fields(|fields| {
+                form.cached_frame(
+                    socket.cursor.as_ref().filter(|_| resumed).map(|c| (c, 0)),
+                    socket.turn_state.as_deref(),
+                    false,
+                    fields,
+                )
+            });
             slot.encoded(self.now().saturating_sub(started));
             if let Some(stats) = &slot.traffic {
                 stats.lock().request(true, &frame, frame.len(), self.now());

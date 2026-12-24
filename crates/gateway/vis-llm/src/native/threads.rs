@@ -31,14 +31,13 @@ impl ThreadFiles {
     }
 
     fn prune(&self) {
-        if self
-            .last_prune
-            .get()
-            .is_some_and(|time| time.elapsed() < PRUNE)
         {
-            return;
+            let mut last = self.last_prune.lock();
+            if last.is_some_and(|time| time.elapsed() < PRUNE) {
+                return;
+            }
+            *last = Some(Instant::now());
         }
-        self.last_prune.set(Some(Instant::now()));
         if let Ok(files) = fs::read_dir(&self.directory) {
             for file in files.flatten() {
                 let stale = file.metadata().is_ok_and(|meta| {

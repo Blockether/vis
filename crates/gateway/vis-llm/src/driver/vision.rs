@@ -47,13 +47,13 @@ impl Descriptions {
     }
 
     fn remember(&self, key: String, description: Option<String>, now: u64) -> String {
-        let mut recent = self.recent.lock();
-        if recent.len() >= 256 {
-            recent.clear();
-        }
         #[cfg(feature = "native")]
         if let (Some(dir), Some(text)) = (&self.directory, &description) {
             crate::native::write_at(&dir.join(&key), text.as_bytes()).ok();
+        }
+        let mut recent = self.recent.lock();
+        if recent.len() >= 256 {
+            recent.clear();
         }
         recent.insert(
             key,

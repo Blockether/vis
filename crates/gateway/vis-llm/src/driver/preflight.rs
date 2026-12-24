@@ -33,15 +33,16 @@ fn has_image(message: &vis_llm_providers::canonical::Message) -> bool {
         .any(|part| matches!(part.content, Content::Image { .. }))
 }
 
-impl Measurements {
+impl Learned {
+    /// Hashes the request before it takes the lock of the samples.
     pub(super) fn predict(
         &self,
         call: &CallRequest,
         route: &str,
         request: &CanonicalRequest,
         history: Option<&vis_engine::driver::SettledHistory>,
-        table: &vis_engine::request_health::Calibration,
     ) -> Prediction {
+        let tokens = |units| self.table.lock().tokens(route, units);
         let units = vis_engine::request_health::estimate_input_with_history(
             request,
             history.map(|h| &h.estimate),
@@ -54,9 +55,7 @@ impl Measurements {
             .sum();
         let mut prediction = Prediction {
             units,
-            tokens: table
-                .tokens(route, units.saturating_sub(pixels))
-                .saturating_add(pixels),
+            tokens: tokens(units.saturating_sub(pixels)).saturating_add(pixels),
             sample: None,
         };
         let run = &call.run;
@@ -78,6 +77,8 @@ impl Measurements {
         let tools =
             vis_codec::etag::sha256(&serde_json::to_vec(&request.tools).unwrap_or_default());
         if let Some(old) = self
+            .measurements
+            .lock()
             .0
             .iter()
             .find(|old| &old.run == run && old.route == route)
@@ -89,7 +90,7 @@ impl Measurements {
             && let Some(suffix) = request.messages.get(old.messages.len()..messages.len())
             && !suffix.iter().any(has_image)
         {
-            prediction.tokens = old.input.saturating_add(table.tokens(route, delta));
+            prediction.tokens = old.input.saturating_add(tokens(delta));
         }
         prediction.sample = Some(Sample {
             run: run.clone(),
@@ -103,7 +104,9 @@ impl Measurements {
         });
         prediction
     }
+}
 
+impl Measurements {
     pub(super) fn record(&mut self, prediction: Prediction, input: u64) {
         if let Some(mut sample) = prediction.sample
             && input > 0

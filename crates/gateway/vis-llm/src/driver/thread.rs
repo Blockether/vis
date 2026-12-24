@@ -21,7 +21,9 @@ const MAX_HISTORY_BYTES: usize = 256 * 1024;
 
 #[derive(Default)]
 pub(super) struct Pool {
-    states: BTreeMap<String, State>,
+    /// A request takes the state of its session out and puts the next one in. The
+    /// digests and the files between the two never stop another session.
+    states: Lock<BTreeMap<String, State>>,
     durable: Option<(Arc<dyn ThreadCursors>, Arc<dyn ClockPort>)>,
 }
 
@@ -88,7 +90,7 @@ impl Repair {
 impl Pool {
     pub(super) fn persistent(store: Arc<dyn ThreadCursors>, clock: Arc<dyn ClockPort>) -> Self {
         Self {
-            states: BTreeMap::new(),
+            states: Lock::default(),
             durable: Some((store, clock)),
         }
     }
@@ -98,12 +100,12 @@ impl Pool {
     }
 
     #[cfg(test)]
-    fn plan(&mut self, session: &str, wire: &HttpRequest, now: u64) -> Option<Plan> {
+    fn plan(&self, session: &str, wire: &HttpRequest, now: u64) -> Option<Plan> {
         self.plan_body(session, wire, serde_json::from_slice(&wire.body).ok()?, now)
     }
 
     pub(super) fn plan_body(
-        &mut self,
+        &self,
         session: &str,
         wire: &HttpRequest,
         mut body: Value,
@@ -112,7 +114,7 @@ impl Pool {
         let flags = body.as_object_mut()?.remove("thread");
         let bypass = flags == Some(Value::Null) || body.get("fallbacks").is_some();
         if bypass {
-            self.states.remove(session);
+            self.states.lock().remove(session);
         }
         let starting_history: Vec<_> = body
             .get("messages")?
@@ -138,7 +140,7 @@ impl Pool {
             headers: wire.headers.clone(),
             fields: Value::Object(fields),
         };
-        let found = self.states.remove(session);
+        let found = self.states.lock().remove(session);
         let previous_prefix_changed = found.as_ref().is_some_and(|s| {
             s.identity.fields["system"] != identity.fields["system"]
                 || s.identity.fields["tools"] != identity.fields["tools"]
@@ -203,7 +205,7 @@ impl Pool {
             }
             if let Some(mut state) = state {
                 state.cursor = cursor;
-                self.states.insert(session.into(), state);
+                self.states.lock().insert(session.into(), state);
             }
             return Some(Plan {
                 identity,
@@ -244,7 +246,7 @@ impl Pool {
     }
 
     pub(super) fn accept(
-        &mut self,
+        &self,
         session: &str,
         plan: Plan,
         reply: Option<&FinalResponse>,
@@ -331,16 +333,16 @@ impl Pool {
         {
             store.put(session, row);
         }
-        if self.states.len() >= MAX_SESSIONS
-            && let Some(key) = self
-                .states
+        let mut states = self.states.lock();
+        if states.len() >= MAX_SESSIONS
+            && let Some(key) = states
                 .iter()
                 .min_by_key(|(_, s)| s.touched)
                 .map(|(key, _)| key.clone())
         {
-            self.states.remove(&key);
+            states.remove(&key);
         }
-        self.states.insert(session.into(), state);
+        states.insert(session.into(), state);
     }
 }
 
@@ -635,7 +637,7 @@ mod tests {
             ("history", 10),
         ] {
             let saved = Arc::new(Saved::default());
-            let mut first = Pool::persistent(saved.clone(), Arc::new(Time(9)));
+            let first = Pool::persistent(saved.clone(), Arc::new(Time(9)));
             let mut input = wire(input());
             input
                 .headers
@@ -657,7 +659,7 @@ mod tests {
                 value["messages"][0]["content"][0]["text"] = json!("changed");
                 next.body = value.to_string().into_bytes();
             }
-            let mut restarted = Pool::persistent(saved.clone(), Arc::new(Time(wall)));
+            let restarted = Pool::persistent(saved.clone(), Arc::new(Time(wall)));
             let plan = restarted.plan("a", &next, 0).unwrap();
             let send = body(plan.wire(&next));
             assert_eq!(
@@ -676,12 +678,12 @@ mod tests {
     #[test]
     fn a_rejected_resume_does_not_consume_a_saved_pause() {
         let saved = Arc::new(Saved::default());
-        let mut first = Pool::persistent(saved.clone(), Arc::new(Time(9)));
+        let first = Pool::persistent(saved.clone(), Arc::new(Time(9)));
         let plan = first.plan("a", &wire(input()), 0).unwrap();
         let mut paused = accepted();
         paused.continuation.raw_finish_reason = Some("pause_turn".into());
         first.accept("a", plan, Some(&paused), false, 0);
-        let mut restarted = Pool::persistent(saved.clone(), Arc::new(Time(10)));
+        let restarted = Pool::persistent(saved.clone(), Arc::new(Time(10)));
         let wrong = wire(json!([{"role":"user","content":"wrong history"}]));
         assert!(restarted.plan("a", &wrong, 0).unwrap().invalid_input());
         let resume =
@@ -696,7 +698,7 @@ mod tests {
 
     #[test]
     fn creates_then_sends_only_the_verified_suffix() {
-        let mut pool = Pool::default();
+        let pool = Pool::default();
         let original = wire(input());
         let plan = pool.plan("a", &original, 0).unwrap();
         let first = plan.wire(&original);
@@ -730,7 +732,7 @@ mod tests {
             "changed-history",
             "another-session",
         ] {
-            let mut pool = Pool::default();
+            let pool = Pool::default();
             let original = wire(input());
             let plan = pool.plan("a", &original, 0).unwrap();
             pool.accept("a", plan, Some(&accepted()), false, 0);
@@ -760,7 +762,7 @@ mod tests {
 
     #[test]
     fn recover_miss_with_full_history_and_unsupported_without_beta() {
-        let mut pool = Pool::default();
+        let pool = Pool::default();
         let original = wire(input());
         let plan = pool.plan("a", &original, 0).unwrap();
         pool.accept("a", plan, Some(&accepted()), false, 0);
@@ -787,7 +789,7 @@ mod tests {
 
     #[test]
     fn pause_validates_empty_delta_without_consuming_cursor_on_bad_input() {
-        let mut pool = Pool::default();
+        let pool = Pool::default();
         let original = wire(input());
         let plan = pool.plan("a", &original, 0).unwrap();
         let mut paused = accepted();
@@ -806,7 +808,7 @@ mod tests {
 
     #[test]
     fn refusal_does_not_continue_and_removes_matching_refused_span() {
-        let mut pool = Pool::default();
+        let pool = Pool::default();
         let first = wire(input());
         let plan = pool.plan("a", &first, 0).unwrap();
         pool.accept("a", plan, Some(&accepted()), false, 0);
@@ -829,7 +831,7 @@ mod tests {
 
     #[test]
     fn bound_threads_leave_prefix_validation_to_claude_after_folding() {
-        let mut pool = Pool::default();
+        let pool = Pool::default();
         let http = wire(request_with_delta());
         let mut fields = body(http.clone());
         fields["model"] = json!("claude-opus-5-6");
@@ -852,7 +854,7 @@ mod tests {
 
     #[test]
     fn free_fields_keep_the_cursor_but_new_tools_remove_old_signatures() {
-        let mut pool = Pool::default();
+        let pool = Pool::default();
         let original = wire(input());
         for changed in ["max_tokens", "tools"] {
             let plan = pool.plan("a", &original, 0).unwrap();
@@ -890,7 +892,7 @@ mod tests {
 
     #[test]
     fn explicit_null_removes_the_thread_field_without_enabling_the_beta() {
-        let mut pool = Pool::default();
+        let pool = Pool::default();
         let mut original = wire(input());
         let mut fields = body(original.clone());
         fields["thread"] = Value::Null;

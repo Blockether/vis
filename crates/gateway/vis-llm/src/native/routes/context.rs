@@ -108,22 +108,53 @@ impl Routes {
     }
 }
 
-use std::sync::{Arc, Mutex};
+use std::{
+    pin::Pin,
+    sync::{Arc, Mutex},
+    task::{Context, Poll, Waker},
+};
 use vis_gateway_core::extensions::{ProviderBindings, ProviderCallback};
 
 struct BoundProvider {
     id: String,
     bindings: Arc<dyn ProviderBindings>,
-    auth: Lock<Option<tokio::task::JoinHandle<Result<Value, ApiError>>>>,
-    authorized: Lock<Option<bool>>,
+    auth: Lock<SignIn>,
     auth_lines: Arc<Mutex<Vec<String>>>,
+}
+
+/// The last sign-in of an installed provider.
+#[derive(Default)]
+enum SignIn {
+    #[default]
+    None,
+    Runs(tokio::task::JoinHandle<bool>),
+    Ended(bool),
+}
+
+impl SignIn {
+    fn cancel(&mut self) {
+        if let Self::Runs(task) = self {
+            task.abort();
+            *self = Self::None;
+        }
+    }
+
+    /// Whether the sign-in was allowed. `None` while it runs.
+    fn allowed(&mut self) -> Option<bool> {
+        if let Self::Runs(task) = self {
+            let mut cx = Context::from_waker(Waker::noop());
+            let Poll::Ready(allowed) = Pin::new(task).poll(&mut cx) else {
+                return None;
+            };
+            *self = Self::Ended(allowed.unwrap_or(false));
+        }
+        Some(matches!(self, Self::Ended(true)))
+    }
 }
 
 impl Drop for BoundProvider {
     fn drop(&mut self) {
-        if let Some(task) = self.auth.get_mut().take() {
-            task.abort();
-        }
+        self.auth.get_mut().cancel();
     }
 }
 
@@ -136,7 +167,6 @@ pub(crate) fn bound_provider(
         id: id.into(),
         bindings,
         auth: Lock::default(),
-        authorized: Default::default(),
         auth_lines: Default::default(),
     }))
 }
@@ -246,9 +276,7 @@ impl ProviderRoutes for BoundProvider {
             };
             let id = &self.id;
             if op == ProviderOp::AuthCancel {
-                if let Some(task) = self.auth.lock().take() {
-                    task.abort();
-                }
+                self.auth.lock().cancel();
                 return Ok(json!({"status":"cancelled"}));
             }
             let declaration = self.bindings.provider(id).ok_or_else(|| {
@@ -329,38 +357,29 @@ impl ProviderRoutes for BoundProvider {
                         }
                     });
                     let task = tokio::task::spawn_local(async move {
-                        bindings.authorize(&provider, print).await
+                        bindings
+                            .authorize(&provider, print)
+                            .await
+                            .is_ok_and(|result| {
+                                result == true
+                                    || matches!(
+                                        result.as_str(),
+                                        Some("ok" | "already-authenticated" | "authenticated")
+                                    )
+                            })
                     });
-                    self.auth.replace(Some(task));
+                    self.auth.replace(SignIn::Runs(task));
                     json!({"flow_id":flow_id,"provider_id":id,"kind":"device","interval_ms":1000,"expires_at":now_ms().saturating_add(120_000),"instructions":instructions(&prompt)})
                 }
                 ProviderOp::AuthPoll => {
-                    let finished = self
-                        .auth
-                        .lock()
-                        .as_ref()
-                        .is_none_or(|task| task.is_finished());
-                    if !finished {
-                        return Ok(self.with_auth_lines(json!({"status":"pending"})));
-                    }
-                    let task = self.auth.lock().take();
-                    if let Some(task) = task {
-                        let allowed = task.await.ok().and_then(Result::ok).is_some_and(|result| {
-                            result == true
-                                || matches!(
-                                    result.as_str(),
-                                    Some("ok" | "already-authenticated" | "authenticated")
-                                )
-                        });
-                        self.authorized.set(Some(allowed));
-                    }
-                    if self.authorized.get() == Some(true) {
-                        self.with_auth_lines(json!({"status":"ok"}))
-                    } else {
-                        self.with_auth_lines(
-                            json!({"status":"error","message":"Could not authorize the provider."}),
-                        )
-                    }
+                    let allowed = self.auth.lock().allowed();
+                    self.with_auth_lines(match allowed {
+                        None => json!({"status":"pending"}),
+                        Some(true) => json!({"status":"ok"}),
+                        Some(false) => {
+                            json!({"status":"error","message":"Could not authorize the provider."})
+                        }
+                    })
                 }
                 ProviderOp::Logout if bound(ProviderCallback::Logout) => {
                     self.bindings
@@ -374,5 +393,49 @@ impl ProviderRoutes for BoundProvider {
                 _ => return Err(unsupported()),
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vis_gateway_core::testing::{race, ready};
+
+    struct Bindings(Value);
+    impl ProviderBindings for Bindings {
+        fn provider(&self, _: &str) -> Option<&Value> {
+            Some(&self.0)
+        }
+        fn call<'a>(&'a self, _: &'a str, _: ProviderCallback) -> ApiFuture<'a, Value> {
+            Box::pin(async { Ok(Value::Null) })
+        }
+    }
+
+    #[test]
+    fn two_polls_at_once_both_see_the_sign_in() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let poll = |provider: &BoundProvider| {
+            let result = ready(provider.provider(ProviderOp::AuthPoll, None, None, Value::Null));
+            assert_eq!(result.unwrap()["status"], "ok");
+        };
+        race(
+            || {
+                let task = runtime.spawn(async { true });
+                while !task.is_finished() {
+                    runtime.block_on(tokio::task::yield_now());
+                }
+                BoundProvider {
+                    id: "fixture".into(),
+                    bindings: Arc::new(Bindings(json!({}))),
+                    auth: Lock::new(SignIn::Runs(task)),
+                    auth_lines: Default::default(),
+                }
+            },
+            poll,
+            poll,
+            |provider| assert_eq!(provider.auth.lock().allowed(), Some(true)),
+        );
     }
 }

@@ -32,6 +32,21 @@ struct Call {
     response: Option<Value>,
 }
 
+impl Call {
+    /// Whether `result` is new. The same result again changes nothing.
+    fn waits_for(&self, result: &Value) -> Result<bool, ApiError> {
+        match &self.response {
+            Some(before) if before == result => Ok(false),
+            Some(_) => Err(ApiError::new(
+                409,
+                "client_call_conflict",
+                "Application call already has a different result",
+            )),
+            None => Ok(true),
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     reply: Option<Result<Reply, ApiError>>,
@@ -322,15 +337,13 @@ impl Registry {
     }
 
     pub fn release(&self, owners: &[String]) {
-        let ids: Vec<_> = self
+        let rows: Vec<_> = self
             .0
             .lock()
-            .iter()
-            .filter(|(_, r)| owners.contains(&r.owner))
-            .map(|(id, _)| id.clone())
+            .extract_if(.., |_, r| owners.contains(&r.owner))
             .collect();
-        for id in ids {
-            self.detach_session(&id);
+        for (_, row) in rows {
+            detach(Some(row));
         }
     }
 
@@ -434,15 +447,7 @@ impl Registry {
             .calls
             .get(id)
             .ok_or_else(gone)?;
-        match &call.response {
-            Some(before) if before == value => Ok(None),
-            Some(_) => Err(ApiError::new(
-                409,
-                "client_call_conflict",
-                "Application call already has a different result",
-            )),
-            None => Ok(Some(ids)),
-        }
+        Ok(call.waits_for(value)?.then_some(ids))
     }
 
     pub fn result(
@@ -453,13 +458,14 @@ impl Registry {
         payload: Value,
         attachments: Vec<Value>,
     ) -> Result<(), ApiError> {
-        if self.result_ids(sid, owner, id, &payload)?.is_none() {
-            return Ok(());
-        }
+        validate::result(&payload)?;
         let wake = {
             let mut all = self.0.lock();
             let r = owned(all.get_mut(sid), owner)?;
             let call = r.calls.get_mut(id).ok_or_else(gone)?;
+            if !call.waits_for(&payload)? {
+                return Ok(());
+            }
             call.response = Some(payload.clone());
             let mut state = call.cell.lock();
             state.reply = Some(Ok(Reply {
@@ -509,5 +515,82 @@ fn detach(r: Option<Registration>) {
         if let Some(w) = wake {
             w.wake();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{race, ready};
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    fn manifest() -> Value {
+        json!({"extensions":[{
+            "name":"fixture","description":"Fixture extension.","alias":"fixture",
+            "symbols":[{
+                "name":"fixture.echo","tag":"observation","hidden":false,"doc":"Echo text.",
+                "params":["text"],"varargs":false,
+                "contract":{
+                    "version":1,"name":"fixture.echo","tag":"observation",
+                    "description":"Echo text.","signature":"(text)","parameters":[],
+                    "returns":{"kind":"any","name":"Any"}
+                }
+            }]
+        }]})
+    }
+
+    fn register(registry: &Registry, owner: &str) {
+        registry
+            .register("s".into(), owner.into(), manifest(), &Names::default())
+            .unwrap();
+    }
+
+    #[test]
+    fn a_call_takes_one_of_two_results() {
+        race(
+            || {
+                let registry = Arc::new(Registry::default());
+                register(&registry, "a");
+                let binding = registry.binding("s").unwrap();
+                let call = registry
+                    .invoke(&binding, "1".into(), "fixture.echo", vec![], json!({}))
+                    .unwrap();
+                (registry, Lock::new(Some(call)), AtomicU8::new(0))
+            },
+            |(registry, _, taken)| answer(registry, "left", taken),
+            |(registry, _, taken)| answer(registry, "right", taken),
+            |(registry, call, taken)| {
+                assert_eq!(taken.load(Ordering::SeqCst), 1);
+                let reply = ready(call.take().unwrap()).unwrap().payload;
+                assert!(registry.result("s", "a", "1", reply, vec![]).is_ok());
+            },
+        );
+    }
+
+    fn answer(registry: &Registry, text: &str, taken: &AtomicU8) {
+        let result = json!({"status":"success","result":text});
+        if registry.result("s", "a", "1", result, vec![]).is_ok() {
+            taken.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_released_client_never_takes_the_extensions_of_the_next_one() {
+        let attach = |registry: &Registry, sid: String, owner: &str| {
+            registry.attach_new(sid, owner.into(), Manifest(Vec::new()));
+        };
+        race(
+            || {
+                let registry = Registry::default();
+                (0..32).for_each(|n| attach(&registry, format!("{n:02}"), "a"));
+                registry
+            },
+            |registry| registry.release(&["a".into()]),
+            |registry| {
+                registry.detach_session("31");
+                attach(registry, "31".into(), "b");
+            },
+            |registry| assert!(registry.binding("31").is_some()),
+        );
     }
 }

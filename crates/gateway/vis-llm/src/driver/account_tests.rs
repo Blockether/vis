@@ -508,3 +508,41 @@ fn a_project_provider_shares_its_health_across_turns_of_the_project() {
             .route_available("x")
     );
 }
+
+/// A new configuration can come between the rows and their accounts.
+#[test]
+fn a_new_order_of_the_providers_never_moves_their_accounts() {
+    let accounts = Arc::new(Accounts::default());
+    let time = Arc::new(Time::default());
+    let def = |id: &str, project| Definition {
+        id: id.into(),
+        project,
+        ..Definition::default()
+    };
+    let configs = [["p", "project"], ["project", "p"]].map(|ids| Configured {
+        providers: ids.map(|id| def(id, id == "project")).into(),
+        ..Configured::default()
+    });
+    let driver = ModelDriver::builder(
+        configs[0].clone(),
+        accounts.clone(),
+        time.clone(),
+        time,
+        accounts,
+    )
+    .build();
+    std::thread::scope(|scope| {
+        let change = scope.spawn(|| {
+            for _ in 0..2000 {
+                configs
+                    .iter()
+                    .for_each(|next| driver.configure(next.clone()));
+            }
+        });
+        while !change.is_finished() {
+            for row in driver.fleet() {
+                assert_eq!(row.accounts.is_empty(), row.id == "project", "{}", row.id);
+            }
+        }
+    });
+}
