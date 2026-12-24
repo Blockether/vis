@@ -187,7 +187,7 @@ fn page(mut data: Value, chunks: &mut Chunks) -> Value {
                 && let Some(map) = turn.as_object_mut()
                 && let Some(steps) = map.remove("steps")
             {
-                let bytes = vis_codec::wire::canonical_json_str(&steps);
+                let bytes = canonical_json_str(&steps);
                 let encoded =
                     base64_encode(&miniz_oxide::deflate::compress_to_vec(bytes.as_bytes(), 6));
                 map.insert("steps_chunk".into(), json!(chunks.push(encoded)));
@@ -225,7 +225,7 @@ fn fill(template: &str, data: &Value, chunks: &str) -> Result<String, ApiError> 
     if end.contains(DATA) {
         return Err(bad());
     }
-    let json = vis_codec::wire::canonical_json_str(data).replace('<', "\\u003c");
+    let json = canonical_json_str(data).replace('<', "\\u003c");
     Ok(format!(
         "{begin}<script id=\"vis-transcript-data\" type=\"application/json\">{json}</script>{chunks}{end}"
     ))
@@ -253,7 +253,7 @@ fn error_text(error: &Value) -> String {
     error
         .as_str()
         .or_else(|| error["message"].as_str())
-        .map_or_else(|| vis_codec::wire::canonical_json_str(error), str::to_owned)
+        .map_or_else(|| canonical_json_str(error), str::to_owned)
 }
 
 fn failed_tools(turns: &[Value]) -> Vec<Value> {

@@ -107,7 +107,7 @@ pub(super) fn trajectory<'a>(
             )
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
-        let bytes = vis_codec::wire::canonical_json_str(&value).into_bytes();
+        let bytes = canonical_json_str(&value).into_bytes();
         crate::snapshot::trajectory::check_size(bytes.len(), limit)?;
         Ok(Response::bytes(200, "application/json", bytes))
     })
