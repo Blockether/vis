@@ -2,7 +2,6 @@ use super::{lookup, not_found, path_id, soul, valid_uuid};
 use crate::{
     ApiError, Gateway, Params, Request, Response,
     services::{ApiFuture, SnapshotImport},
-    store::SettingOwner,
 };
 
 fn unavailable() -> ApiError {
@@ -14,13 +13,11 @@ fn unavailable() -> ApiError {
 }
 
 pub(in crate::routes) async fn size_limit(g: &Gateway) -> usize {
-    let settings = g.services().store.settings_read(SettingOwner::Global).await;
-    let setting = settings
-        .as_ref()
-        .ok()
-        .and_then(|row| row.get("session_snapshot_limit"))
-        .and_then(serde_json::Value::as_str);
-    (match setting {
+    let configuration = &g.services().configuration;
+    let limit = configuration
+        .machine_setting("session_snapshot_limit")
+        .await;
+    (match limit.as_ref().and_then(serde_json::Value::as_str) {
         Some("256_mib") => 256,
         Some("512_mib") => 512,
         _ => 1024,
@@ -109,4 +106,43 @@ pub(super) fn import<'a>(
         }
         Ok(Response::json(201, &soul(g, &facts)))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        Config, Gateway, Ports,
+        ports::Readiness,
+        services::{Configuration, Services},
+        testing::{CountedIds, InlineSpawner, ManualClock, ready},
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn the_size_limit_follows_the_machine_setting() {
+        for (state, mib) in [
+            ("", 1024),
+            ("toggles: {session_snapshot_limit: 256_mib}\n", 256),
+            ("toggles: {session_snapshot_limit: 512_mib}\n", 512),
+        ] {
+            let files = vis_config::MemoryConfigFiles::default();
+            let path = "/.vis/state.yml".to_owned();
+            files.values.lock().text.insert(path, state.into());
+            let services = Services {
+                configuration: Configuration {
+                    files: Arc::new(files),
+                    ..Configuration::default()
+                },
+                ..Services::default()
+            };
+            let ports = Ports {
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
+            };
+            let gateway =
+                Gateway::with_services(Config::default(), ports, Readiness::Ready, services);
+            assert_eq!(ready(super::size_limit(&gateway)), mib * 1024 * 1024);
+        }
+    }
 }

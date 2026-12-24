@@ -15,8 +15,6 @@ fn requested(mode: &str, turns: usize, automation: bool) -> bool {
 
 pub(crate) async fn monitor(gateway: Arc<Gateway>, automation: Arc<AtomicBool>) {
     let service = &gateway.services().configuration;
-    let mut paths = service.paths.clone();
-    paths.root = None;
     let mut generation = None;
     let mut mode = String::new();
     let mut awake = Awake::default();
@@ -26,11 +24,8 @@ pub(crate) async fn monitor(gateway: Arc<Gateway>, automation: Arc<AtomicBool>) 
         if refresh == 0 || generation != Some(current) {
             generation = Some(current);
             refresh = 30;
-            if let Ok(config) =
-                vis_config::Config::read(service.files.clone(), paths.clone(), Default::default())
-                    .await
-                && let Some(serde_json::Value::String(value)) =
-                    vis_config::settings::global_value(&config, "keep_awake")
+            if let Some(serde_json::Value::String(value)) =
+                service.machine_setting("keep_awake").await
             {
                 mode = value;
             }

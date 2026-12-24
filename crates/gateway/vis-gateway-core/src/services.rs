@@ -1004,6 +1004,19 @@ pub struct Configuration {
     pub settings: Arc<dyn SettingHost>,
 }
 
+impl Configuration {
+    /// The value of a built-in machine setting, or its default. `None` when the
+    /// configuration cannot be read. The store does not have these settings.
+    pub async fn machine_setting(&self, id: &str) -> Option<Value> {
+        let paths = vis_config::ConfigPaths {
+            home: self.paths.home.clone(),
+            root: None,
+        };
+        let config = vis_config::Config::read(self.files.clone(), paths, Default::default());
+        vis_config::settings::global_value(&config.await.ok()?, id)
+    }
+}
+
 impl std::fmt::Debug for Configuration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Configuration")

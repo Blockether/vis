@@ -9,7 +9,6 @@ use crate::{
     services::{ApiFuture, PromptOptions},
     store::{
         Archive, ModelPin, NewSession, SessionCreation, SessionFacts, SessionLookup, SessionPatch,
-        SettingOwner,
     },
 };
 use serde_json::{Value, json};
@@ -1022,13 +1021,9 @@ impl Order {
 }
 
 async fn order(g: &Gateway) -> Order {
-    let settings = g.services().store.settings_read(SettingOwner::Global).await;
-    match settings
-        .as_ref()
-        .ok()
-        .and_then(|row| row.get("session_order"))
-        .and_then(Value::as_str)
-    {
+    let configuration = &g.services().configuration;
+    let order = configuration.machine_setting("session_order").await;
+    match order.as_ref().and_then(Value::as_str) {
         Some("created") => Order::Created,
         Some("name") => Order::Name,
         _ => Order::Recent,

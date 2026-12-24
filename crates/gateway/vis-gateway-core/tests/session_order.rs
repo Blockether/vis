@@ -1,15 +1,13 @@
 //! `session_order` decides how `GET /v1/sessions` sorts and pages.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
+use vis_config::MemoryConfigFiles;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     ports::Readiness,
-    services::Services,
-    store::{
-        Archive, Project, Session, SessionFacts, SessionLookup, SettingOwner, Settings, Space,
-        Store, StoreFuture,
-    },
+    services::{Configuration, Services},
+    store::{Archive, Project, Session, SessionFacts, SessionLookup, Space, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 
@@ -55,7 +53,7 @@ fn row(id: &str, title: &str, created: i64, active: i64) -> SessionFacts {
     }
 }
 
-struct Host(Option<&'static str>);
+struct Host;
 
 impl Store for Host {
     fn session_list(&self, _: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
@@ -77,17 +75,19 @@ impl Store for Host {
     fn session_read_marks(&self, _: String) -> StoreFuture<'_, BTreeMap<String, i64>> {
         Box::pin(async { Ok(BTreeMap::new()) })
     }
-    fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {
-        let order = self.0.filter(|_| owner == SettingOwner::Global);
-        Box::pin(async move {
-            Ok(order
-                .map(|o| Settings::from([("session_order".into(), json!(o))]))
-                .unwrap_or_default())
-        })
-    }
 }
 
 fn get(order: Option<&'static str>, path: &str) -> Value {
+    // The machine keeps this setting in a file. The store has only session settings.
+    let files = MemoryConfigFiles::default();
+    if let Some(order) = order {
+        let state = format!("toggles: {{session_order: {order}}}\n");
+        files
+            .values
+            .lock()
+            .text
+            .insert("/.vis/state.yml".into(), state);
+    }
     let g = Gateway::with_services(
         Config {
             token: "test-token".into(),
@@ -100,7 +100,11 @@ fn get(order: Option<&'static str>, path: &str) -> Value {
         },
         Readiness::Ready,
         Services {
-            store: Arc::new(Host(order)),
+            store: Arc::new(Host),
+            configuration: Configuration {
+                files: Arc::new(files),
+                ..Configuration::default()
+            },
             ..Services::default()
         },
     );
