@@ -353,10 +353,15 @@ fn status(top: &Path) -> Value {
         let _ = child.wait();
         return failed();
     };
-    let reader = std::thread::spawn(move || {
+    let reader = std::thread::Builder::new().spawn(move || {
         let mut text = Vec::new();
         stdout.read_to_end(&mut text).map(|_| text)
     });
+    let Ok(reader) = reader else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return failed();
+    };
     let started = Instant::now();
     let success = loop {
         match child.try_wait() {

@@ -42,8 +42,8 @@ impl FileGrant {
             .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|_| failure())?;
-        // Reap the editor without blocking the request.
-        thread::spawn(move || {
+        // Reap the editor without blocking the request. It opened, also without a thread.
+        let _ = thread::Builder::new().spawn(move || {
             let _ = child.wait();
         });
         Ok(json!({"path":path,"is_open":true}))

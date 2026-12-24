@@ -138,8 +138,9 @@ impl Process {
             status = wait_reaped(&mut *child, deadline);
         }
         if status.is_none() {
-            // Keep the spawning thread alive while the process is reaped.
-            thread::spawn(move || {
+            // Keep the spawning thread alive while the process is reaped. When the system
+            // refuses a thread, the killed process stays unreaped until the gateway ends.
+            let _ = thread::Builder::new().spawn(move || {
                 #[cfg(target_os = "linux")]
                 let _spawn_thread = spawn_thread;
                 let _ = child.wait();
