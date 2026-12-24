@@ -4,6 +4,7 @@ use super::{ENGINE_FAILED, Fault, Lease, MAX_FRAME, Result, pending, poll_fn};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use tokio::sync::oneshot;
+use vis_contract::voice::VoiceStateOutput;
 use vis_gateway_core::{
     ports::{LiveUpdate, LiveUpdates},
     voice_pcm,
@@ -61,11 +62,11 @@ impl Output {
         self.epoch
     }
 
-    pub(super) fn drained(&self) -> &'static str {
+    pub(super) fn drained(&self) -> VoiceStateOutput {
         if self.segments.is_empty() {
-            "drained"
+            VoiceStateOutput::Drained
         } else {
-            "committed"
+            VoiceStateOutput::Committed
         }
     }
 

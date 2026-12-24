@@ -13,6 +13,7 @@ use endpoint::{Endpoint, Event};
 use output::Output;
 pub(crate) use output::speech_text;
 use record::Record;
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,6 +24,14 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::mpsc,
+};
+use vis_contract::{
+    content::{Block, BlockConversationPhase},
+    gateway::{StepUpdated, StepUserInput},
+    voice::{
+        VoiceState, VoiceStateAgent as Agent, VoiceStateCapture as Capture,
+        VoiceStateOutput as Speech, VoiceStateUtterance as Utterance,
+    },
 };
 use vis_events::Kind;
 use vis_gateway_core::{
@@ -132,13 +141,9 @@ struct Media {
 
 struct Turn {
     epoch: u32,
-    status: &'static str,
+    status: Agent,
     min_iteration: u64,
     sources: BTreeSet<String>,
-}
-
-fn integer(value: &Value) -> Option<u32> {
-    value.as_u64().and_then(|n| n.try_into().ok())
 }
 
 fn control(bytes: &[u8]) -> Result<Control> {
@@ -157,14 +162,12 @@ fn error_event(code: &str, message: &str, fatal: bool) -> Value {
 }
 
 impl Media {
-    fn state(&self, field: &str, value: impl Into<Value>) {
-        if let Some(state) = self.lease.state.lock().as_object_mut() {
-            state.insert(field.into(), value.into());
-        }
+    fn utterance(&self, state: Utterance) {
+        self.lease.state.lock().utterance = state;
     }
 
-    fn generation(&self) -> u32 {
-        integer(&self.lease.state.lock()["capture_generation"]).unwrap_or_default()
+    fn speech(&self, state: Speech) {
+        self.lease.state.lock().output = state;
     }
 
     /// It takes `&mut self`: the detector in `input` can move to another thread, but not be shared.
@@ -192,8 +195,11 @@ impl Media {
             self.publish(Kind::VoicePlayback, fields).await;
         }
         self.output.interrupt();
-        self.state("output_epoch", self.output.epoch());
-        self.state("output", "interrupted");
+        {
+            let mut state = self.lease.state.lock();
+            state.output_epoch = self.output.epoch();
+            state.output = Speech::Interrupted;
+        }
         events.push(self.output.abort_event("requested"));
         events.push(state_event(&self.lease));
     }
@@ -210,27 +216,28 @@ impl Media {
             Control::Receipt(epoch, id, played) => {
                 if let Some(fields) = self.output.receipt(&self.lease.id, epoch, id, played)? {
                     self.publish(Kind::VoicePlayback, fields).await;
-                    self.state("output", self.output.drained());
+                    self.speech(self.output.drained());
                 } else {
                     return Ok(());
                 }
             }
             Control::MuteInput(muted) => {
-                if (self.lease.state.lock()["capture"] == "muted") == muted {
+                if (self.lease.state.lock().capture == Capture::Muted) == muted {
                     return Ok(());
                 }
                 self.input.reset_capture();
                 if muted {
-                    self.state("capture", "muted");
+                    self.lease.state.lock().capture = Capture::Muted;
                     if let Some((id, _)) = self.input.current {
                         self.input.finish(id)?;
                     } else if self.input.pending.is_empty() {
-                        self.state("utterance", "idle");
+                        self.utterance(Utterance::Idle);
                     }
                 } else {
-                    self.state("capture_generation", self.generation().wrapping_add(1));
-                    self.state("capture", "live");
-                    self.state("utterance", "idle");
+                    let mut state = self.lease.state.lock();
+                    state.capture_generation = state.capture_generation.wrapping_add(1);
+                    state.capture = Capture::Live;
+                    state.utterance = Utterance::Idle;
                 }
             }
             Control::MuteOutput(muted) => {
@@ -238,13 +245,13 @@ impl Media {
                     self.abort_output("output_muted", events).await;
                 }
                 self.output.muted = muted;
-                self.state("output", if muted { "muted" } else { "idle" });
+                self.speech(if muted { Speech::Muted } else { Speech::Idle });
             }
             Control::Cancel(id) => {
                 if self
                     .turns
                     .get(&id)
-                    .is_none_or(|task| task.status != "running")
+                    .is_none_or(|task| task.status != Agent::Running)
                 {
                     events.push(error_event(
                         "task_not_owned",
@@ -264,7 +271,7 @@ impl Media {
                     .await,
                 ) {
                     if let Some(task) = self.turns.get_mut(&id) {
-                        task.status = "cancelling";
+                        task.status = Agent::Cancelling;
                     }
                     self.refresh_agent();
                     events.push(json!({"type": "task.cancellation", "status": "requested", "turn_id": id,
@@ -296,10 +303,11 @@ impl Media {
         if stream != 0 {
             return Err(BAD_MEDIA);
         }
-        if generation != self.generation()
-            || self.lease.state.lock()["capture"] != "live"
-            || offset < self.input.received
-        {
+        let is_current = {
+            let state = self.lease.state.lock();
+            state.capture == Capture::Live && state.capture_generation == generation
+        };
+        if !is_current || offset < self.input.received {
             return Ok(());
         }
         if offset != self.input.received {
@@ -321,7 +329,7 @@ impl Media {
         };
         let probabilities = detector.push(&pcm).map_err(|_| ENGINE_FAILED)?;
         let now = self.gateway.ports().clock.wall_ms();
-        if self.output.drained() != "drained" {
+        if self.output.drained() != Speech::Drained {
             self.input.audible_until = now.saturating_add(PLAYBACK_TAIL_MS);
         }
         let playback = now < self.input.audible_until;
@@ -367,7 +375,7 @@ impl Media {
                 engine: self.lease.asr_engine.clone(),
             },
         )?;
-        self.state("utterance", "open");
+        self.utterance(Utterance::Open);
         events.push(json!({"type": "utterance.started", "utterance_id": id}));
         events.push(state_event(&self.lease));
         Ok(())
@@ -411,7 +419,7 @@ impl Media {
                 {
                     row.revision = revision;
                     self.record.partial(id, revision, &text);
-                    self.state("utterance", "provisional");
+                    self.utterance(Utterance::Provisional);
                     events.push(json!({"type": "transcript", "utterance_id": id, "revision": revision, "text": text, "final": false}));
                     events.push(state_event(&self.lease));
                 }
@@ -427,7 +435,7 @@ impl Media {
                 self.input.pending.remove(&id);
                 self.record
                     .event("asr.unheard", json!({"utterance_id": id}));
-                self.state("utterance", "rejected");
+                self.utterance(Utterance::Rejected);
                 events.push(json!({"type": "utterance.rejected", "utterance_id": id, "reason": "transcription_failed"}));
                 events.push(state_event(&self.lease));
             }
@@ -444,7 +452,7 @@ impl Media {
         events: &mut Events,
     ) -> Result<()> {
         if text.is_empty() {
-            self.state("utterance", "rejected");
+            self.utterance(Utterance::Rejected);
             events.push(
                 json!({"type": "utterance.rejected", "utterance_id": id, "reason": "no_speech"}),
             );
@@ -501,9 +509,9 @@ impl Media {
                     .as_ref()
                     .is_some_and(|row| row["status"] == "queued")
                 {
-                    "queued"
+                    Agent::Queued
                 } else {
-                    "running"
+                    Agent::Running
                 };
                 receipt["turn_id"] = json!(turn);
                 receipt["status"] = json!(status);
@@ -516,13 +524,13 @@ impl Media {
                         sources: BTreeSet::new(),
                     },
                 );
-                self.state("utterance", "admitted");
+                self.utterance(Utterance::Admitted);
                 self.refresh_agent();
                 events.push(json!({"type": "utterance.admitted", "utterance_id": id,
                     "turn_id": turn, "idempotency_key": key, "status": status}));
             } else {
                 receipt["error"] = json!("admission-failed");
-                self.state("utterance", "rejected");
+                self.utterance(Utterance::Rejected);
                 events.push(error_event(
                     "admission_rejected",
                     "The task was not admitted. Use the text conversation.",
@@ -566,7 +574,7 @@ impl Media {
         };
         let skipped = if task.epoch != self.output.epoch() {
             Some("stale_epoch")
-        } else if task.status == "terminal" {
+        } else if task.status == Agent::Terminal {
             Some("turn_terminal")
         } else if iteration.is_some_and(|iteration| iteration < task.min_iteration) {
             Some("stale_iteration")
@@ -613,7 +621,7 @@ impl Media {
             "generated": 0, "sent": 0, "played": 0, "finished": false}),
         )
         .await;
-        self.state("output", "committed");
+        self.speech(Speech::Committed);
         Ok(())
     }
 
@@ -653,8 +661,12 @@ impl Media {
                 self.views
                     .insert(str_field(&event, "view_id").into(), turn.into());
             }
-            "step.updated" if !event["step"]["user_input"].is_null() => {
-                if !task_steered(&mut self.turns, turn, &event["step"]) {
+            "step.updated" if event["step"].get("user_input").is_some() => {
+                let Ok(StepUpdated { step, .. }) = StepUpdated::deserialize(&event) else {
+                    return Ok(());
+                };
+                let received = step.user_input.unwrap_or_default();
+                if !task_steered(&mut self.turns, turn, step.position, &received) {
                     return Ok(());
                 }
             }
@@ -670,12 +682,12 @@ impl Media {
             _ if !owned => return Ok(()),
             "turn.queued.deleted" => {
                 if let Some(task) = self.turns.get_mut(turn) {
-                    task.status = "terminal";
+                    task.status = Agent::Terminal;
                 }
             }
             "turn.started" => {
                 if let Some(task) = self.turns.get_mut(turn) {
-                    task.status = "running";
+                    task.status = Agent::Running;
                 }
             }
             "speech.committed" => {
@@ -693,7 +705,7 @@ impl Media {
                     return Ok(());
                 };
                 if kind != "speech.invalidated" {
-                    task.status = "terminal";
+                    task.status = Agent::Terminal;
                 }
                 if task.epoch == self.output.epoch() {
                     self.abort_output(kind, events).await;
@@ -704,31 +716,22 @@ impl Media {
                 let mut conversation = false;
                 let mut silent = false;
                 let mut unavailable = false;
-                for block in event
-                    .get("content")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    match block["type"].as_str() {
-                        Some("conversation") => {
+                let content = event["content"].as_array().into_iter().flatten();
+                for block in content.filter_map(|block| Block::deserialize(block).ok()) {
+                    match block {
+                        Block::Conversation {
+                            id, phase, text, ..
+                        } => {
                             conversation = true;
-                            answer |= block["phase"] == "answer";
-                            let source = format!(
-                                "presentation:{}",
-                                block["id"].as_str().unwrap_or_default()
-                            );
-                            self.speak(
-                                turn,
-                                block["text"].as_str().unwrap_or_default(),
-                                &source,
-                                None,
-                                events,
-                            )
-                            .await?;
+                            answer |= phase == BlockConversationPhase::Answer;
+                            let source = format!("presentation:{id}");
+                            self.speak(turn, &text, &source, None, events).await?;
                         }
-                        Some("silence") => silent |= block["reason"] == "user_requested",
-                        _ => unavailable |= block["code"] == "presentation_unavailable",
+                        Block::Silence { .. } => silent = true,
+                        Block::Error(error) => {
+                            unavailable |= error.code == "presentation_unavailable";
+                        }
+                        _ => {}
                     }
                 }
                 if unavailable || !(answer || !conversation && silent) {
@@ -742,7 +745,7 @@ impl Media {
                     .await?;
                 }
                 if let Some(task) = self.turns.get_mut(turn) {
-                    task.status = "terminal";
+                    task.status = Agent::Terminal;
                 }
                 self.views.retain(|_, owner| owner != turn);
             }
@@ -755,52 +758,49 @@ impl Media {
 }
 
 fn update_agent(
-    state: &mut Value,
+    state: &mut VoiceState,
     turns: &BTreeMap<String, Turn>,
     views: &BTreeMap<String, String>,
 ) {
-    let Some(fields) = state.as_object_mut() else {
-        return;
-    };
-    fields.remove("running_turn_id");
-    let mut running = turns.iter().filter(|(_, task)| task.status == "running");
-    let status = if turns.values().any(|task| task.status == "cancelling") {
-        "cancelling"
+    let has = |status| turns.values().any(|task| task.status == status);
+    let mut running = turns
+        .iter()
+        .filter(|(_, task)| task.status == Agent::Running);
+    state.running_turn_id = None;
+    state.agent = if has(Agent::Cancelling) {
+        Agent::Cancelling
     } else if let Some((id, _)) = running.next() {
         // A new admission can race the previous task's terminal event. Never guess its ID.
         if running.next().is_none() {
-            fields.insert("running_turn_id".into(), json!(id));
+            state.running_turn_id = Some(id.as_str().into());
         }
         if views.values().any(|owner| owner == id) {
-            "waiting_for_input"
+            Agent::WaitingForInput
         } else {
-            "running"
+            Agent::Running
         }
-    } else if turns.values().any(|task| task.status == "queued") {
-        "queued"
+    } else if has(Agent::Queued) {
+        Agent::Queued
     } else if turns.is_empty() {
-        "idle"
+        Agent::Idle
     } else {
-        "terminal"
+        Agent::Terminal
     };
-    fields.insert("agent".into(), json!(status));
 }
 
-fn task_steered(turns: &mut BTreeMap<String, Turn>, active: &str, step: &Value) -> bool {
-    let Some(iteration) = step["position"].as_u64() else {
-        return false;
-    };
+/// Move the voice of the messages that a step received to the turn of that step.
+fn task_steered(
+    turns: &mut BTreeMap<String, Turn>,
+    active: &str,
+    position: u64,
+    received: &[StepUserInput],
+) -> bool {
     let mut epoch = None;
-    for id in step["user_input"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| row["queued_turn_id"].as_str())
-    {
+    for id in received.iter().map(|row| row.queued_turn_id.as_str()) {
         if id != active
-            && let Some(input) = turns.get_mut(id).filter(|row| row.status == "queued")
+            && let Some(input) = turns.get_mut(id).filter(|row| row.status == Agent::Queued)
         {
-            input.status = "terminal";
+            input.status = Agent::Terminal;
             epoch = Some(epoch.map_or(input.epoch, |previous: u32| previous.max(input.epoch)));
         }
     }
@@ -808,12 +808,12 @@ fn task_steered(turns: &mut BTreeMap<String, Turn>, active: &str, step: &Value) 
     // A text turn can consume our input without granting us playback or cancellation.
     let Some(task) = turns
         .get_mut(active)
-        .filter(|task| task.status == "running")
+        .filter(|task| task.status == Agent::Running)
     else {
         return true;
     };
     task.epoch = task.epoch.max(epoch);
-    task.min_iteration = task.min_iteration.max(iteration);
+    task.min_iteration = task.min_iteration.max(position);
     true
 }
 
@@ -1042,7 +1042,7 @@ pub(super) async fn run(
                             if let Some((epoch, segment, _, samples)) = decode_pcm(&pcm) {
                                 media.record.segment_pcm(epoch, segment, &samples);
                             }
-                            media.state("output", "synthesizing");
+                            media.speech(Speech::Synthesizing);
                             if socket::send(&mut write, 2, &pcm).await.is_err() { break }
                             Ok(())
                         }
@@ -1051,7 +1051,7 @@ pub(super) async fn run(
                             events.push(event);
                             if let Some(fields) = receipt {
                                 media.publish(Kind::VoicePlayback, fields).await;
-                                media.state("output", media.output.drained());
+                                media.speech(media.output.drained());
                                 events.push(state_event(&lease));
                             }
                             Ok(())
@@ -1154,31 +1154,29 @@ mod tests {
             sources: BTreeSet::new(),
         };
         let mut turns = BTreeMap::from([
-            ("running".into(), task(1, "running")),
-            ("spoken".into(), task(4, "queued")),
-            ("other".into(), task(5, "queued")),
+            ("running".into(), task(1, Agent::Running)),
+            ("spoken".into(), task(4, Agent::Queued)),
+            ("other".into(), task(5, Agent::Queued)),
         ]);
-        let event = json!({"position": 3, "user_input": [
-            {"queued_turn_id":"spoken"}, {"queued_turn_id":"spoken"}, {"queued_turn_id":"external"}
-        ]});
-        let external = json!({"position": 2, "user_input": [{"queued_turn_id":"other"}]});
-        assert!(task_steered(&mut turns, "external", &external));
+        let sent = |id: &str| StepUserInput::new(id.into(), String::new());
+        let received = [sent("spoken"), sent("spoken"), sent("external")];
+        let external = [sent("other")];
+        assert!(task_steered(&mut turns, "external", 2, &external));
         assert!(!turns.contains_key("external"));
-        assert_eq!(turns["other"].status, "terminal");
-        assert!(task_steered(&mut turns, "running", &event));
+        assert_eq!(turns["other"].status, Agent::Terminal);
+        assert!(task_steered(&mut turns, "running", 3, &received));
         assert_eq!(turns["running"].epoch, 4);
         assert_eq!(turns["running"].min_iteration, 3);
-        assert_eq!(turns["spoken"].status, "terminal");
-        assert_eq!(turns["other"].status, "terminal");
-        assert!(!task_steered(&mut turns, "running", &event));
-        let mut state = json!({});
+        assert_eq!(turns["spoken"].status, Agent::Terminal);
+        assert_eq!(turns["other"].status, Agent::Terminal);
+        assert!(!task_steered(&mut turns, "running", 3, &received));
+        let mut state = vis_gateway_core::voice_session::initial_state("voice", false);
         update_agent(&mut state, &turns, &BTreeMap::new());
-        assert_eq!(
-            state,
-            json!({"agent":"running", "running_turn_id":"running"})
-        );
-        turns.get_mut("running").unwrap().status = "terminal";
+        assert_eq!(state.agent, Agent::Running);
+        assert_eq!(state.running_turn_id, Some("running".into()));
+        turns.get_mut("running").unwrap().status = Agent::Terminal;
         update_agent(&mut state, &turns, &BTreeMap::new());
-        assert_eq!(state, json!({"agent":"terminal"}));
+        assert_eq!(state.agent, Agent::Terminal);
+        assert_eq!(state.running_turn_id, None);
     }
 }

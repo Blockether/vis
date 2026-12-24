@@ -136,6 +136,10 @@ fn a_known_form_gives_its_type() {
         (json!({"type": "integer"}), "i64"),
         (json!({"type": "integer", "minimum": -1}), "i64"),
         (json!({"type": "integer", "minimum": 1}), "u64"),
+        (
+            json!({"type": "integer", "minimum": 0, "maximum": u32::MAX}),
+            "u32",
+        ),
         (json!({"type": "number"}), "f64"),
         (json!({"type": "boolean"}), "bool"),
         (json!({"const": true}), "bool"),
@@ -350,6 +354,9 @@ fn an_id_has_its_own_type() {
     let list = json!({"type": "array", "items": text});
     assert!(source("into_turn_id", text).contains("into_turn_id: Option<crate::ids::TurnId>,"));
     assert!(source("turn_ids", list).contains("turn_ids: Option<Vec<crate::ids::TurnId>>,"));
+    // Voice has its own sessions.
+    let voice = source("voice_session_id", json!({"type": "string"}));
+    assert!(voice.contains("voice_session_id: Option<crate::ids::VoiceSessionId>,"));
     assert!(source("turn_id", json!({"type": "integer"})).contains("turn_id: Option<i64>,"));
 }
 

@@ -23,6 +23,7 @@ use std::{
 use tokio::{sync::watch, task::JoinSet, time::Instant};
 use vis_codec::lock::Lock;
 use vis_codec::{base64::base64_encode, id::is_uuid};
+use vis_contract::voice::{VoiceState, VoiceStateCapture, VoiceStateUtterance};
 use vis_gateway_core::{
     ApiError, Gateway,
     ports::{ASR_LANGUAGES, LiveReadiness, Random},
@@ -66,7 +67,7 @@ struct Lease {
     active: AtomicBool,
     deadline: Lock<Instant>,
     closed: watch::Sender<Option<(&'static str, Instant)>>,
-    state: Lock<Value>,
+    state: Lock<VoiceState>,
     receipts: Lock<BTreeMap<u32, Value>>,
     capabilities: Value,
     limits: Value,
@@ -86,7 +87,7 @@ impl Lease {
         self.deadline.set(Instant::now() + LEASE);
     }
 
-    fn state(&self) -> Value {
+    fn state(&self) -> VoiceState {
         self.state.lock().clone()
     }
 
@@ -288,11 +289,16 @@ impl VoiceMedia for Registry {
                 return Ok(None);
             };
             let receipts = store.voice_admissions(session, voice.clone()).await?;
-            Ok((!receipts.is_empty()).then(|| json!({
-                "state": {"voice_session_id": voice, "capture_generation": 0, "output_epoch": 0,
-                          "capture": "off", "utterance": "admitted", "agent": "idle", "output": "idle"},
-                "receipts": receipts
-            })))
+            Ok((!receipts.is_empty()).then(|| {
+                json!({
+                    "state": VoiceState {
+                        capture: VoiceStateCapture::Off,
+                        utterance: VoiceStateUtterance::Admitted,
+                        ..initial_state(&voice, true)
+                    },
+                    "receipts": receipts
+                })
+            }))
         })
     }
 

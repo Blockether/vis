@@ -217,12 +217,11 @@ fn unfinished(position: i64, mut record: StepRecord) -> ReplayIteration {
     let mut step = record.step;
     // The calls that never started are after the ones that ran.
     step.blocks.sort_by_key(|block| block.index);
-    let input = step.user_input.unwrap_or_default();
     ReplayIteration {
         position,
         forms: step.blocks.into_iter().map(form).collect(),
         assistant_prose: step.assistant_prose.filter(|text| !text.trim().is_empty()),
-        user_input: input.into_iter().map(|input| json!(input)).collect(),
+        user_input: step.user_input.unwrap_or_default(),
         is_unfinished: true,
     }
 }

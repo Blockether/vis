@@ -5,9 +5,10 @@ use crate::{
     turns::{latest_run, latest_turn},
 };
 use rusqlite::{Connection, Row, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::etag::sha256_hex;
+use vis_contract::gateway::StepUserInput;
 
 fn link_council_source(
     db: &Connection,
@@ -91,7 +92,7 @@ fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
         duration_ms: r.get("eval_duration_ms")?,
         llm_full_duration_ms: r.get("llm_full_duration_ms")?,
         finished_at: r.get("finished_at")?,
-        user_input: json_col(r, "user_input")?,
+        user_input: user_input(r)?,
         council_publications: json_col(r, "council_publications")?,
         request_health: json_col(r, "request_health")?,
         llm_actual_provider: provider.clone(),
@@ -326,7 +327,7 @@ impl SqliteStore {
                 params![id,state,status,packed.code,packed.forms.as_ref().map(packed_json::column),thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
                     tokens.input,tokens.regular(),tokens.cache_created,tokens.cached,tokens.output,tokens.reasoning,input.cost_usd,
                     selected.and_then(|r|r.provider.as_ref()),selected.and_then(|r|r.model.as_ref()),actual.and_then(|r|r.provider.as_ref()),actual.and_then(|r|r.model.as_ref()),
-                    routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(payload::pack).transpose()?,input.council_publications.as_ref().map(payload::pack).transpose()?,health,
+                    routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(|rows|payload::pack(&json!(rows))).transpose()?,input.council_publications.as_ref().map(payload::pack).transpose()?,health,
                     input.prompt_cache_reusable_tokens,input.prompt_cache_continuity,packed.calls,packed.failures,packed.folds,
                     position])?;
             // A running turn sums its steps as they land, so readers see live totals.
@@ -443,7 +444,7 @@ pub(crate) fn replay_iterations_on(
                     position: r.get("position")?,
                     forms: iteration_forms(r, &code)?.unwrap_or_default(),
                     assistant_prose: assistant_prose(r)?,
-                    user_input: user_input(r)?,
+                    user_input: user_input(r)?.unwrap_or_default(),
                     is_unfinished: false,
                 }))
             })? {
@@ -453,10 +454,13 @@ pub(crate) fn replay_iterations_on(
     Ok(in_order(found))
 }
 
-fn user_input(r: &Row<'_>) -> rusqlite::Result<Vec<Value>> {
+/// The messages of a step. The column holds the JSON of `StepUserInput`.
+pub(crate) fn user_input(r: &Row<'_>) -> rusqlite::Result<Option<Vec<StepUserInput>>> {
     Ok(match json_col(r, "user_input")? {
-        Some(Value::Array(rows)) => rows,
-        _ => Vec::new(),
+        Some(Value::Array(rows)) => {
+            Some(rows.into_iter().filter_map(StepUserInput::read).collect())
+        }
+        _ => None,
     })
 }
 
@@ -478,7 +482,7 @@ pub(crate) fn delivered_input_on(
             ) WHERE i.user_input IS NOT NULL", [requested], |r| {
                 Ok((r.get::<_, String>(0)?, ReplayIteration {
                     position: r.get("position")?,
-                    user_input: user_input(r)?,
+                    user_input: user_input(r)?.unwrap_or_default(),
                     ..ReplayIteration::default()
                 }))
             })? {

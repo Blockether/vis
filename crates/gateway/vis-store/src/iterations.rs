@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use vis_contract::gateway::{Step, StepRevision};
+use vis_contract::gateway::{Step, StepRevision, StepUserInput};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ModelRoute {
@@ -34,7 +34,7 @@ pub struct NewIteration {
     /// Vis account UUID of the actual route; None is the primary account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm_account: Option<String>,
-    pub user_input: Option<Value>,
+    pub user_input: Option<Vec<StepUserInput>>,
     pub council_publications: Option<Value>,
     pub request_health: Option<Value>,
     pub prompt_cache_reusable_tokens: Option<i64>,
@@ -70,7 +70,7 @@ pub struct Iteration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub user_input: Option<Value>,
+    pub user_input: Option<Vec<StepUserInput>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub council_publications: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,7 +184,7 @@ pub struct ReplayIteration {
     pub forms: Vec<Value>,
     pub assistant_prose: Option<String>,
     /// The messages that the user sent into the turn and this step received.
-    pub user_input: Vec<Value>,
+    pub user_input: Vec<StepUserInput>,
     /// The turn stopped before the model call was saved. The data is from the step view.
     pub is_unfinished: bool,
 }

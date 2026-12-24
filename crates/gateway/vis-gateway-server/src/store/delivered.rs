@@ -2,6 +2,12 @@
 
 use super::*;
 use db::ReplayIteration;
+use serde::Deserialize as _;
+use vis_contract::{
+    gateway::{AttachmentPreview, StepUserInput},
+    ids::TurnId,
+    open::or_default,
+};
 use vis_engine::{
     media::{Media, Recording, Skipped},
     transcript::text_message,
@@ -14,20 +20,25 @@ pub(super) type Place = (u64, u64, u64);
 /// The steps of a turn by turn id, as the store gives them.
 type Steps = BTreeMap<String, Vec<ReplayIteration>>;
 
-fn queued_id(row: &Value) -> Option<&str> {
-    row["queued_turn_id"].as_str()
+/// The content of a saved receipt: a queued message, and the turn and the step that got it.
+#[derive(serde::Deserialize)]
+struct Sent {
+    turn_id: TurnId,
+    into_turn_id: String,
+    iteration: i64,
+    #[serde(default)]
+    request: String,
+    #[serde(default, deserialize_with = "or_default")]
+    attachment_previews: Option<Vec<AttachmentPreview>>,
 }
-
-/// A saved receipt: the step, the time, the message, its turn and its content.
-type Receipt = (i64, i64, String, String, Value);
 
 /// The receipts of the messages that no step names, in the order of delivery.
 fn receipts(
     db: &dyn db::Store,
     sid: &str,
     turns: &[String],
-    named: &BTreeSet<String>,
-) -> db::Result<Vec<Receipt>> {
+    named: &BTreeSet<TurnId>,
+) -> db::Result<Vec<Sent>> {
     let mut receipts: Vec<_> = db
         .extension_aggregate_list(&db::AggregateFilter {
             extension_id: Some(turns::RECEIPT_OWNER.into()),
@@ -41,21 +52,15 @@ fn receipts(
         })?
         .into_iter()
         .filter_map(|row| {
-            let sent = row.content?;
-            let id = sent["turn_id"].as_str()?.to_owned();
-            let into = sent["into_turn_id"].as_str()?.to_owned();
-            let position = sent["iteration"].as_i64()?;
-            (!named.contains(&id) && turns.contains(&into)).then_some((
-                position,
-                row.created_at,
-                id,
-                into,
-                sent,
-            ))
+            let sent = Sent::deserialize(row.content?).ok()?;
+            (!named.contains(&sent.turn_id) && turns.contains(&sent.into_turn_id))
+                .then_some((row.created_at, sent))
         })
         .collect();
-    receipts.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-    Ok(receipts)
+    receipts.sort_by(|(at, a), (later, b)| {
+        (a.iteration, at, &a.turn_id).cmp(&(b.iteration, later, &b.turn_id))
+    });
+    Ok(receipts.into_iter().map(|(_, sent)| sent).collect())
 }
 
 /// Leave out a message that is still in the queue, or that ran as its own turn.
@@ -70,12 +75,10 @@ fn drop_other_turns(db: &dyn db::Store, steps: &mut Steps) -> db::Result<()> {
     for step in steps.values_mut().flatten() {
         let mut kept = Vec::with_capacity(step.user_input.len());
         for row in std::mem::take(&mut step.user_input) {
-            if let Some(id) = queued_id(&row)
-                && (queued.contains(id) || !db.turn_states(id)?.is_empty())
-            {
-                continue;
+            let id = row.queued_turn_id.as_str();
+            if !queued.contains(id) && db.turn_states(id)?.is_empty() {
+                kept.push(row);
             }
-            kept.push(row);
         }
         step.user_input = kept;
     }
@@ -99,17 +102,18 @@ pub(super) fn complete(
     let mut is_unsure = false;
     for step in steps.values_mut().flatten() {
         step.user_input
-            .retain(|row| queued_id(row).is_none_or(|id| named.insert(id.to_owned())));
+            .retain(|row| named.insert(row.queued_turn_id.clone()));
         is_unsure |= step.is_unfinished && !step.user_input.is_empty();
     }
     let receipts = receipts(db, sid, turns, &named)?;
     is_unsure |= !receipts.is_empty();
-    for (position, _, id, into, sent) in receipts {
-        let mut row = json!({"queued_turn_id": id, "request": sent["request"]});
-        if let Some(previews) = sent.get("attachment_previews") {
-            row["attachment_previews"] = previews.clone();
-        }
-        let steps = steps.entry(into).or_default();
+    for sent in receipts {
+        let position = sent.iteration;
+        let row = StepUserInput {
+            attachment_previews: sent.attachment_previews.filter(|rows| !rows.is_empty()),
+            ..StepUserInput::new(sent.turn_id, sent.request)
+        };
+        let steps = steps.entry(sent.into_turn_id).or_default();
         let at = steps.partition_point(|step| step.position < position);
         match steps.get_mut(at).filter(|step| step.position == position) {
             Some(step) => step.user_input.push(row),
@@ -140,12 +144,11 @@ pub(super) fn messages(
 ) -> db::Result<Vec<Message>> {
     let mut messages = Vec::with_capacity(step.user_input.len());
     for (row, index) in step.user_input.iter().zip(0_u64..) {
-        let mut message = text_message(Role::User, row["request"].as_str().unwrap_or_default())
-            .with_kind(MessageKind::UserRequest);
-        if has_files(row)
-            && let Some(id) = queued_id(row)
-        {
-            attach_recordings(db.sent_attachments(sid, id, &NO_BYTES)?, &mut message);
+        let mut message =
+            text_message(Role::User, &row.request).with_kind(MessageKind::UserRequest);
+        if row.attachment_previews.is_some() {
+            let files = db.sent_attachments(sid, row.queued_turn_id.as_str(), &NO_BYTES)?;
+            attach_recordings(files, &mut message);
         }
         message
             .parts
@@ -153,12 +156,6 @@ pub(super) fn messages(
         messages.push(message);
     }
     Ok(messages)
-}
-
-fn has_files(row: &Value) -> bool {
-    ["attachment_previews", "attachments"]
-        .iter()
-        .any(|key| row[key].as_array().is_some_and(|rows| !rows.is_empty()))
 }
 
 /// Read what the store knows of the files, not the files.
@@ -235,12 +232,10 @@ pub(super) fn places(
         };
         for step in steps {
             for (row, index) in step.user_input.iter().zip(0_u64..) {
-                if let Some(id) = queued_id(row) {
-                    places.insert(
-                        id.to_owned(),
-                        (turn, step.position.max(0).unsigned_abs(), index),
-                    );
-                }
+                places.insert(
+                    row.queued_turn_id.to_string(),
+                    (turn, step.position.max(0).unsigned_abs(), index),
+                );
             }
         }
     }
@@ -339,7 +334,7 @@ mod tests {
                     "tool_call_id":"live"});
                 for (forms, prose, input) in [
                     (vec![], Some("Only text."), None),
-                    (vec![form], None, Some(json!([row("a")]))),
+                    (vec![form], None, Some(vec![StepUserInput::read(row("a")).unwrap()])),
                     (vec![], Some("The answer."), None),
                 ] {
                     db.iteration_append(&db::NewIteration {

@@ -64,6 +64,17 @@ pub enum Content {
     },
 }
 
+impl Content {
+    /// The tool call, when this part is one.
+    pub const fn call(&self) -> Option<&ToolCall> {
+        if let Self::ToolCall(call) = self {
+            Some(call)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CacheTtl {

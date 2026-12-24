@@ -58,7 +58,7 @@ pub(super) struct Variant {
 impl Variant {
     /// A variant that can leave fields out has its own struct, so that code can make one from
     /// the required fields.
-    pub fn is_struct(&self) -> bool {
+    pub(super) fn is_struct(&self) -> bool {
         self.fields.iter().any(|field| !field.is_required)
     }
 }
@@ -95,6 +95,8 @@ pub(super) enum Kind {
     Bool,
     Signed,
     Unsigned,
+    /// A whole number of 32 bits, by its bounds.
+    Unsigned32,
     Float,
     /// A place that the contract leaves open.
     Any,
@@ -293,7 +295,14 @@ impl<'a> Types<'a> {
             "string" => Kind::Text,
             "boolean" => Kind::Bool,
             "number" => Kind::Float,
-            "integer" if schema.get("minimum").and_then(Value::as_u64).is_some() => Kind::Unsigned,
+            "integer" if schema.get("minimum").and_then(Value::as_u64).is_some() => {
+                let most = schema.get("maximum").and_then(Value::as_u64);
+                if most == Some(u32::MAX.into()) {
+                    Kind::Unsigned32
+                } else {
+                    Kind::Unsigned
+                }
+            }
             "integer" => Kind::Signed,
             "array" if schema.contains_key("items") => {
                 let item = self.value(&at.child("items"), seen)?;
@@ -464,8 +473,12 @@ impl<'a> Types<'a> {
                 ));
             }
         }
-        if matches!(read.kind, Kind::Unsigned) {
+        if matches!(read.kind, Kind::Unsigned | Kind::Unsigned32) {
             read.bounds.retain(|bound| bound != "`minimum` 0");
+        }
+        if read.kind == Kind::Unsigned32 {
+            let most = format!("`maximum` {}", u32::MAX);
+            read.bounds.retain(|bound| *bound != most);
         }
         Ok(Field {
             name: name.to_owned(),
@@ -556,7 +569,7 @@ impl<'a> Types<'a> {
         Some(match kind {
             Kind::Text | Kind::Id(_) => Json::Text,
             Kind::Bool => Json::Flag,
-            Kind::Signed | Kind::Unsigned | Kind::Float => Json::Number,
+            Kind::Signed | Kind::Unsigned | Kind::Unsigned32 | Kind::Float => Json::Number,
             Kind::List { .. } => Json::List,
             Kind::Object | Kind::Map { .. } => Json::Object,
             Kind::Any => return None,
@@ -717,6 +730,7 @@ fn kinds(item: &Item) -> Vec<&Kind> {
 fn id_of(name: &str) -> Option<&'static str> {
     let name = name.strip_suffix('s').unwrap_or(name);
     let ids = [
+        ("voice_session_id", "VoiceSessionId"),
         ("session_id", "SessionId"),
         ("step_id", "StepId"),
         ("turn_id", "TurnId"),

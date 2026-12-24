@@ -5,6 +5,7 @@ use vis_contract::{
 };
 use vis_engine::{
     driver::{Record, Run},
+    goal::Goal,
     queue::{Hold, Status, Turn},
     transcript::{Step, ToolResult},
 };
@@ -326,7 +327,7 @@ impl StepWrite {
             llm_full_duration_ms: step.model_duration_ms.map(integer),
             returned_empty_code: step.forms.is_empty() && step.error.is_none(),
             llm_account: step.account.clone(),
-            user_input: user_input.map(|rows| json!(rows)),
+            user_input,
             step_position: Some(integer(step.position)),
             assistant_prose: step.assistant_prose.take(),
             ..Default::default()
@@ -1004,7 +1005,7 @@ impl NativeStore {
             Ok((turns, paused))
         })
     }
-    pub(crate) fn load_goal(&self, sid: String) -> StoreFuture<'_, Option<vis_engine::goal::Goal>> {
+    pub(crate) fn load_goal(&self, sid: String) -> StoreFuture<'_, Option<Goal>> {
         self.read_now(move |r| {
             r.db.session_goal(&sid)?
                 .map(serde_json::from_value)
@@ -1022,15 +1023,16 @@ impl NativeStore {
     pub(crate) fn save_goal(
         &self,
         sid: String,
-        goal: Value,
-        ended: Option<Value>,
+        goal: Goal,
+        ended: Option<Goal>,
     ) -> StoreFuture<'_, bool> {
         self.call(move |w| {
-            let before = goal["revision"]
-                .as_i64()
+            let before = i64::try_from(goal.revision)
+                .ok()
                 .and_then(|revision| revision.checked_sub(1))
                 .ok_or(db::Error::Invalid("Invalid goal revision."))?;
-            w.db.session_compare_goal(&sid, before, &goal, ended.as_ref())
+            let ended = ended.map(|goal| json!(goal));
+            w.db.session_compare_goal(&sid, before, &json!(goal), ended.as_ref())
         })
     }
 

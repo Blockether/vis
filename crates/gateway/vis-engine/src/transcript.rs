@@ -335,12 +335,11 @@ impl Step {
         let mut calls = 0;
         // A provider refuses each later request that has a call name it does not allow.
         // Such a name is a mistake of the model: only this step goes out as text.
-        let named = assistant.parts.iter().all(|p| match &p.content {
-            Content::ToolCall(call) => {
+        let named = assistant.parts.iter().all(|p| {
+            p.content.call().is_none_or(|call| {
                 calls += 1;
                 sendable(&call.name)
-            }
-            _ => true,
+            })
         });
         let paired = named && calls == self.forms.len();
         let mut ordinal = 0;

@@ -1461,7 +1461,7 @@ async fn a_goal_that_an_old_fold_hides_is_in_the_context() {
         world.run(Act::FoldTurn).await;
         let ended = store.load_goal(world.sid.clone()).await.unwrap().unwrap();
         goal.revision = ended.revision + 1;
-        let saved = store.save_goal(world.sid.clone(), json!(goal), None);
+        let saved = store.save_goal(world.sid.clone(), goal, None);
         assert!(saved.await.unwrap());
         drop(store);
         let turns = [Act::Steps, Act::Text, Act::Steps];

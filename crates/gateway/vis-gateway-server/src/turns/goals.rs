@@ -78,14 +78,13 @@ async fn change<E>(
             change.turn_id.get_or_insert_with(|| turn_id.to_owned());
         }
         let ended = old.filter(|old| old.id != goal.id);
-        let ended = ended.map(|old| json!(old.retire(now)));
-        let value = json!(goal);
+        let ended = ended.map(|old| old.retire(now));
         let store = &host.0.store;
-        let saved = store.save_goal(sid.into(), value.clone(), ended).await;
+        let saved = store.save_goal(sid.into(), goal.clone(), ended).await;
         if !saved.map_err(store_error)? {
             continue;
         }
-        let event = Event::new("session.goal_updated", json!({"goal": value}));
+        let event = Event::new("session.goal_updated", json!({"goal": goal}));
         host.publish(sid, event).await?;
         return Ok(Ok(Some(goal)));
     }

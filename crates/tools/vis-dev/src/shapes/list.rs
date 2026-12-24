@@ -44,6 +44,7 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("gateway", "/$defs/step_text_payload", "StepText"),
     shape("gateway", "/$defs/block_updated_payload", "BlockUpdated"),
     shape("gateway", "/$defs/session_goal", "SessionGoal"),
+    shape("voice", "/$defs/state", "VoiceState"),
 ];
 
 /// The copies of a recursive shape, one for each depth: the file, the copy and the shape.

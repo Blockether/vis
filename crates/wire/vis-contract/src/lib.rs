@@ -42,5 +42,6 @@ pub mod shell;
 pub mod task;
 pub mod view;
 mod vocab;
+pub mod voice;
 
 pub use routes::{Found, Method, Params, Route, find};

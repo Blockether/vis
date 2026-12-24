@@ -1344,10 +1344,7 @@ impl<P: Policy> Driver<'_, P> {
 
     /// Show every call of a complete reply when the step closes, also one that never ran.
     fn wait_calls(&self, reply: &FinalResponse) {
-        let calls = reply.parts.iter().filter_map(|part| match &part.content {
-            Content::ToolCall(call) => Some(call),
-            _ => None,
-        });
+        let calls = reply.parts.iter().filter_map(|part| part.content.call());
         let waiting = (0..).zip(calls).map(|(index, call)| {
             let mut input = call.input.clone();
             if input.is_object() {

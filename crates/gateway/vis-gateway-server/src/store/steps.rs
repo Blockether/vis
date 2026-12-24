@@ -11,9 +11,7 @@ use std::{
 };
 use vis_contract::{
     activity::Projection,
-    gateway::{
-        IterationAttachment, Step, StepBlock, StepError, StepRevision, StepStatus, StepUserInput,
-    },
+    gateway::{IterationAttachment, Step, StepBlock, StepError, StepRevision, StepStatus},
     ids::{BlockId, StepId},
     nullable::Nullable,
 };
@@ -330,20 +328,12 @@ fn from_call(
         .map(|(form, index)| block(&id, index, form, open, pages))
         .collect();
     let status = call_status(call.status, open);
-    let input: Vec<_> = call
-        .user_input
-        .as_ref()
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|row| StepUserInput::read(row.clone()))
-        .collect();
     Step {
         duration_ms: call.duration_ms.and_then(|ms| ms.try_into().ok()),
         thinking: text(call.thinking.as_ref()),
         assistant_prose: text(call.assistant_prose.as_ref()),
         llm_model: text(call.llm_actual_model.as_ref()),
-        user_input: Some(input).filter(|rows| !rows.is_empty()),
+        user_input: call.user_input.clone().filter(|rows| !rows.is_empty()),
         attachments: Some(attachments).filter(|rows| !rows.is_empty()),
         ..Step::new(id, position, 1, status, blocks)
     }

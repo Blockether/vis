@@ -826,6 +826,11 @@ pub(crate) fn turn_status(row: &db::Turn) -> Status {
     }
 }
 
+/// The words of a stored error: its message, or the error when it is text.
+pub(crate) fn error_text(error: &Value) -> Option<&str> {
+    error.get("message").unwrap_or(error).as_str()
+}
+
 pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Value {
     let status = turn_status(&row);
     let mut cost = json!({"total_cost":row.total_cost});

@@ -1,6 +1,9 @@
 //! Native event publication, journal recovery, and fleet state.
 
-use crate::{discovery::pid_alive, store::NativeStore};
+use crate::{
+    discovery::pid_alive,
+    store::{NativeStore, error_text, turn_status},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -17,6 +20,7 @@ use tokio::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::gateway::StepRevision;
+use vis_engine::queue::Status;
 use vis_events::{
     Event, Fields, FleetSnapshot, Hub, Kind, Limits, ReadyMetadata,
     journal::{JournalCursor, JournalError, JournalReceipt, JournalRecord},
@@ -107,6 +111,8 @@ pub(crate) trait EventStore: Store {
     fn close_dead_turns(&self) -> StoreFuture<'_, Vec<i64>>;
     /// The sessions of `ids` that the store has. It reads nothing else of them.
     fn sessions_known(&self, ids: Vec<String>) -> StoreFuture<'_, BTreeSet<String>>;
+    /// The row of the turn `id`.
+    fn saved_turn(&self, sid: String, id: String) -> StoreFuture<'_, Option<vis_store::Turn>>;
 }
 
 impl EventStore for NativeStore {
@@ -118,6 +124,9 @@ impl EventStore for NativeStore {
     }
     fn sessions_known(&self, ids: Vec<String>) -> StoreFuture<'_, BTreeSet<String>> {
         NativeStore::sessions_known(self, ids)
+    }
+    fn saved_turn(&self, sid: String, id: String) -> StoreFuture<'_, Option<vis_store::Turn>> {
+        NativeStore::saved_turn(self, sid, id)
     }
 }
 
@@ -503,38 +512,44 @@ impl NativeEvents {
     /// The terminal event of a turn whose gateway is gone. The store has the end when the
     /// gateway saved it before it stopped. Any other turn is interrupted.
     async fn dead_turn_end(&self, sid: &str, tid: &str) -> (Kind, Fields) {
-        let read = || self.store.session_turn(sid.to_owned(), tid.to_owned());
+        let read = || self.store.saved_turn(sid.to_owned(), tid.to_owned());
         let mut row = read().await.ok().flatten();
-        if row.as_ref().is_some_and(|row| row["status"] == "streaming") {
+        if row
+            .as_ref()
+            .is_some_and(|row| turn_status(row) == Status::Streaming)
+        {
             if let Err(error) = self.store.close_dead_turns().await {
                 glog!(session = sid; "Cannot close turn {tid} of a stopped gateway: {error:?}");
             }
             row = read().await.ok().flatten();
         }
-        let mut row = row.unwrap_or_default();
-        let kind = match row["status"].as_str() {
-            Some("completed") => Kind::TurnCompleted,
-            Some("failed") => Kind::TurnFailed,
-            Some("cancelled") => Kind::TurnCancelled,
+        let kind = match row.as_ref().map(turn_status) {
+            Some(Status::Completed) => Kind::TurnCompleted,
+            Some(Status::Failed) => Kind::TurnFailed,
+            Some(Status::Cancelled) => Kind::TurnCancelled,
             _ => Kind::TurnInterrupted,
         };
         let mut fields = Fields::new();
         fields.insert("turn_id".into(), json!(tid));
-        if let Some(kind) = row["request_kind"].as_str() {
+        if let Some(kind) = row.as_ref().map(|row| row.meta.request_kind) {
             fields.insert("request_kind".into(), json!(kind));
         }
         // A push alert leaves out a subagent.
         if matches!(self.store.agent_get(sid.into()).await, Ok(Some(_))) {
             fields.insert("subagent".into(), json!(true));
         }
-        if kind == Kind::TurnInterrupted {
-            fields.insert("status".into(), json!("interrupted"));
-            fields.insert("error".into(), json!(crate::store::GATEWAY_STOPPED));
-        } else {
-            fields.insert("status".into(), row["status"].take());
-            fields.insert("content".into(), row["content"].take());
-            if let Some(error) = row["error"].as_str() {
-                fields.insert("error".into(), json!(error));
+        match row.filter(|_| kind != Kind::TurnInterrupted) {
+            Some(row) => {
+                fields.insert("status".into(), json!(turn_status(&row)));
+                let content = Some(row.content).filter(Value::is_array);
+                fields.insert("content".into(), content.unwrap_or_else(|| json!([])));
+                if let Some(error) = row.error.as_ref().and_then(error_text) {
+                    fields.insert("error".into(), json!(error));
+                }
+            }
+            None => {
+                fields.insert("status".into(), json!(Status::Interrupted));
+                fields.insert("error".into(), json!(crate::store::GATEWAY_STOPPED));
             }
         }
         // The end names each step, so a client reads the ones that it missed.

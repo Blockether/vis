@@ -138,9 +138,10 @@ impl ContextSync {
         }
         self.current.retain(|key, _| matches!(key, Key::App(_)));
         if let Some(goal) = goal {
-            let status = match goal.status {
-                Status::Cleared => CLEARED.into(),
-                status => format!("Goal: {}", status.name()),
+            let status = if goal.status == Status::Cleared {
+                CLEARED.into()
+            } else {
+                format!("Goal: {}", goal.status.name())
             };
             self.current.insert(Key::Goal, status);
             if let Some(objective) = goal.objective {

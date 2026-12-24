@@ -92,10 +92,10 @@ impl StepBlock {
         if let Ok(block) = <Self as serde::Deserialize>::deserialize(&value) {
             return Some(block);
         }
-        match value {
-            Value::Object(fields) => fitting(fields, &["id", "index", "status"]),
-            _ => None,
-        }
+        let Value::Object(fields) = value else {
+            return None;
+        };
+        fitting(fields, &["id", "index", "status"])
     }
 }
 
@@ -103,10 +103,10 @@ impl StepUserInput {
     /// Read a message that an older gateway stored, as `Step::read`.
     #[must_use]
     pub fn read(value: Value) -> Option<Self> {
-        match value {
-            Value::Object(fields) => fitting(fields, &["queued_turn_id", "request"]),
-            _ => None,
-        }
+        let Value::Object(fields) = value else {
+            return None;
+        };
+        fitting(fields, &["queued_turn_id", "request"])
     }
 }
 

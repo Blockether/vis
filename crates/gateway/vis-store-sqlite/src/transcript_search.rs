@@ -1,6 +1,8 @@
 use crate::sql::{CHAIN, ORDER, TURN_JOIN};
 use crate::types::*;
-use crate::{Result, SqliteStore, blob_text, json_col, turns::read_council};
+use crate::{
+    Result, SqliteStore, blob_text, iterations::user_input, json_col, turns::read_council,
+};
 use memchr::memmem;
 use rusqlite::{Row, Statement};
 use serde_json::Value;
@@ -110,10 +112,16 @@ fn read_steps(
     while let Some(row) = steps.next()? {
         let step: String = row.get(0)?;
         let part = Some(step.as_str());
-        if let Some(Value::Array(inputs)) = json_col(row, "user_input")? {
+        if let Some(inputs) = user_input(row)? {
             let requests = inputs
                 .iter()
-                .filter_map(|input| first_text(input, &["display_request", "request"]))
+                .map(|input| {
+                    input
+                        .display_request
+                        .as_ref()
+                        .unwrap_or(&input.request)
+                        .as_str()
+                })
                 .collect::<Vec<_>>();
             if !requests.is_empty() {
                 page.add(target, SearchSide::Request, part, &requests.join("\n\n"));
@@ -124,10 +132,6 @@ fn read_steps(
         }
     }
     Ok(())
-}
-
-fn first_text<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|key| value[key].as_str())
 }
 
 fn read_block(block: &Value, target: Target<'_>, page: &mut Page) {

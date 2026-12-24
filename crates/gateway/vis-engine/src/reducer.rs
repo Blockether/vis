@@ -266,10 +266,7 @@ impl Reducer {
         let report = self
             .sticky
             .iter()
-            .filter_map(|block| match block {
-                Block::Prose { markdown, .. } => Some(markdown.as_str()),
-                _ => None,
-            })
+            .filter_map(Block::prose)
             .collect::<Vec<_>>()
             .join("\n\n");
         let tail = if blank(&report) {

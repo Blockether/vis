@@ -1030,10 +1030,11 @@ impl NativeTurns {
             }
             let mut queue = slot.queue.clone();
             queue.set_draining(this.draining());
-            let answer = content.iter().rev().find_map(|part| match part {
-                Block::Prose { markdown, .. } => Some(markdown.chars().take(3000).collect::<String>()),
-                _ => None,
-            });
+            let answer = content
+                .iter()
+                .rev()
+                .find_map(Block::prose)
+                .map(|text| text.chars().take(3000).collect::<String>());
             let effects = queue.settle(&id, landing, this.wall_ms(), count, content);
             if let Err(error) = this
                 .transition(&mut slot, queue, effects, &facts, state.clone())
@@ -2243,15 +2244,13 @@ impl NativeTurns {
         let (finish, attachments) = match result {
             Ok((true, finish, attachments)) => (finish, attachments),
             result => {
-                if let Some(warmer) = warmer
-                    && !warms.is_empty()
-                {
+                if let Some(warmer) = warmer {
                     warmer.restore_costs(warms);
                 }
-                return Err(match result {
-                    Err(error) => RunError::Store(format!("{error:?}")),
-                    Ok(_) => RunError::StaleRun,
-                });
+                return Err(result.map_or_else(
+                    |error| RunError::Store(format!("{error:?}")),
+                    |_| RunError::StaleRun,
+                ));
             }
         };
         let files = position.filter(|_| !attachments.is_empty());
@@ -2268,14 +2267,18 @@ impl NativeTurns {
             self.0.events.record_turn(&run.session_id, &finish);
         }
         let warm = warms.into_iter().filter_map(|warm| warm.cost);
-        let cost = cost.into_iter().chain(warm).reduce(|mut total, cost| {
+        self.add_costs(run, cost.into_iter().chain(warm)).await;
+        Ok(())
+    }
+
+    async fn add_costs(&self, run: &Run, costs: impl Iterator<Item = cost::Breakdown> + Send) {
+        let total = costs.reduce(|mut total, cost| {
             total.add(cost);
             total
         });
-        if let Some(cost) = cost {
-            self.add_cost(run, cost).await;
+        if let Some(total) = total {
+            self.add_cost(run, total).await;
         }
-        Ok(())
     }
 
     /// The route that the user selected, for a turn that ends as cancelled.
@@ -3328,6 +3331,23 @@ impl driver::Policy for TurnPolicy {
     }
 }
 
+/// One Council entry, as the model reads it. The text of a trusted task is in the prompt.
+#[derive(serde::Serialize)]
+struct Ping<'a> {
+    entry_id: i64,
+    author_session_id: &'a str,
+    source: &'a str,
+    age_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trusted_task: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<&'a String>,
+}
+
 impl TurnPolicy {
     /// The council entries that the model did not read, and the replies that it still owes.
     async fn council_message(&self, run: &Run) -> Option<Message> {
@@ -3368,18 +3388,19 @@ impl TurnPolicy {
         let mut bytes = 2;
         let now = i64::try_from(self.host.wall_ms()).unwrap_or(i64::MAX);
         for mut row in rows {
-            let mut preview = json!({"entry_id":row.entry_id,"author_session_id":row.author_session_id,"source":row.source,"age_ms":now.saturating_sub(row.created_at).max(0)});
-            if let Some(reply) = row.reply_to {
-                preview["reply_to"] = reply.into();
-            }
             let trusted = self.trusted_task == Some(row.entry_id);
-            if trusted {
-                preview["trusted_task"] = true.into();
-            } else if self.task_entry != Some(row.entry_id) {
-                row.content.truncate(row.content.floor_char_boundary(1024));
-                preview["truncated"] = (row.content_bytes > row.content.len() as i64).into();
-                preview["content"] = row.content.into();
-            }
+            let is_shown = !trusted && self.task_entry != Some(row.entry_id);
+            row.content.truncate(row.content.floor_char_boundary(1024));
+            let preview = json!(Ping {
+                entry_id: row.entry_id,
+                author_session_id: &row.author_session_id,
+                source: &row.source,
+                age_ms: now.saturating_sub(row.created_at).max(0),
+                reply_to: row.reply_to,
+                trusted_task: trusted.then_some(true),
+                truncated: is_shown.then_some(row.content_bytes > row.content.len() as i64),
+                content: is_shown.then_some(&row.content),
+            });
             let cost = preview.to_string().len() + usize::from(!previews.is_empty());
             if bytes + cost > 7900 && !previews.is_empty() {
                 break;

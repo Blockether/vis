@@ -43,6 +43,7 @@ ids! {
     SessionId,
     StepId,
     TurnId,
+    VoiceSessionId,
 }
 
 impl StepId {

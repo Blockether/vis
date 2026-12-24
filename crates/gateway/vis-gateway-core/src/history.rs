@@ -213,9 +213,10 @@ fn status(value: &Value) -> &'static str {
 
 /// A history has the words of the stored turns, where a failure is an error.
 const fn step_status(status: StepStatus) -> &'static str {
-    match status {
-        StepStatus::Failed => "error",
-        other => other.wire(),
+    if matches!(status, StepStatus::Failed) {
+        "error"
+    } else {
+        status.wire()
     }
 }
 

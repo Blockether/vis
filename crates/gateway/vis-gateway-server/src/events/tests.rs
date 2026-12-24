@@ -72,6 +72,9 @@ async fn event_session_checks_use_scope_without_loading_transcript_stats() {
             let known = ids.into_iter().filter(|id| *id == self.0.session.id);
             Box::pin(std::future::ready(Ok(known.collect())))
         }
+        fn saved_turn(&self, _: String, _: String) -> StoreFuture<'_, Option<vis_store::Turn>> {
+            panic!("a new session has no turns");
+        }
     }
 
     let (mut native, facts, _home) = setup().await;

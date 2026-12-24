@@ -1,7 +1,10 @@
 //! Shared live voice public state and media controls.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
+use vis_contract::voice::{
+    VoiceState, VoiceStateAgent, VoiceStateCapture, VoiceStateOutput, VoiceStateUtterance,
+};
 
 /// The host supplies expiry and verifies the keyed tag without storing the raw ticket.
 #[derive(Debug)]
@@ -39,22 +42,30 @@ impl TicketAdmission {
     }
 }
 
-pub fn initial_state(id: &str, muted: bool) -> Value {
-    json!({"voice_session_id": id, "capture_generation": 0, "output_epoch": 0,
-        "capture": if muted { "muted" } else { "live" },
-        "utterance": "idle", "agent": "idle", "output": "idle"})
+pub fn initial_state(id: &str, muted: bool) -> VoiceState {
+    let capture = if muted {
+        VoiceStateCapture::Muted
+    } else {
+        VoiceStateCapture::Live
+    };
+    VoiceState::new(
+        id.into(),
+        0,
+        0,
+        capture,
+        VoiceStateUtterance::Idle,
+        VoiceStateAgent::Idle,
+        VoiceStateOutput::Idle,
+    )
 }
 
 /// The lease calls this once, when it records the first close reason.
-pub fn close_state(state: &mut Value) {
-    for field in ["capture_generation", "output_epoch"] {
-        state[field] = json!(state[field].as_u64().unwrap_or_default() + 1);
-    }
-    if let Some(fields) = state.as_object_mut() {
-        fields.remove("running_turn_id");
-    }
-    state["capture"] = json!("off");
-    state["output"] = json!("interrupted");
+pub fn close_state(state: &mut VoiceState) {
+    state.capture_generation = state.capture_generation.wrapping_add(1);
+    state.output_epoch = state.output_epoch.wrapping_add(1);
+    state.running_turn_id = None;
+    state.capture = VoiceStateCapture::Off;
+    state.output = VoiceStateOutput::Interrupted;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +141,7 @@ pub fn parse_control(bytes: &[u8]) -> Result<Control, ControlError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn validates_control_and_rejects_transcript_injection() {
@@ -174,12 +186,12 @@ mod tests {
     #[test]
     fn close_changes_both_media_generations() {
         let mut state = initial_state("voice-session", true);
-        assert_eq!(state["capture"], "muted");
-        state["output_epoch"] = json!(42);
-        state["running_turn_id"] = json!("current");
+        assert_eq!(state.capture, VoiceStateCapture::Muted);
+        state.output_epoch = 42;
+        state.running_turn_id = Some("current".into());
         close_state(&mut state);
         assert_eq!(
-            state,
+            json!(state),
             json!({"voice_session_id": "voice-session", "capture_generation": 1,
             "output_epoch": 43, "capture": "off", "utterance": "idle", "agent": "idle",
             "output": "interrupted"})

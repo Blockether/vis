@@ -434,6 +434,7 @@ impl Printer {
             Kind::Bool => "bool".to_owned(),
             Kind::Signed => "i64".to_owned(),
             Kind::Unsigned => "u64".to_owned(),
+            Kind::Unsigned32 => "u32".to_owned(),
             Kind::Float => "f64".to_owned(),
             Kind::Any => "crate::open::Any".to_owned(),
             Kind::Object => "crate::open::Object".to_owned(),

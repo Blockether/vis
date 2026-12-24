@@ -192,7 +192,7 @@ impl NativeTurns {
         for mut step in replay.unfinished {
             let mut input = Vec::with_capacity(step.user_input.len());
             for row in std::mem::take(&mut step.user_input) {
-                let id = row["queued_turn_id"].as_str().unwrap_or_default();
+                let id = row.queued_turn_id.as_str();
                 let files = self
                     .0
                     .store
@@ -202,9 +202,8 @@ impl NativeTurns {
                         glog!(session = run.session_id; "Cannot read the files of message {id}: {error:?}");
                         Vec::new()
                     });
-                let request = row["request"].as_str().unwrap_or_default();
                 input.push(
-                    self.sent_message(run, id, request, files, accepts_audio)
+                    self.sent_message(run, id, &row.request, files, accepts_audio)
                         .await,
                 );
             }
