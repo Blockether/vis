@@ -908,6 +908,7 @@ If an incomplete export raises `ProtocolError`, read the history again and retry
 |---|---|
 | `Session.read`, `Session.update` | New handle with current or updated fields. |
 | `Session.goal`, `Session.cancel` | Start a goal or cancel active work. |
+| `Session.control_goal`, `Session.goals` | [Pause or clear the goal, or list the goals](project-instructions-api.md#pause-resume-or-clear-a-goal). |
 | `Session.turns`, `Session.history` | List turns or read the history index with text handles. |
 | `Session.fork`, `Session.delete` | Copy through a saved turn or delete the session. |
 | `Session.transcript` | `types.Response` with bytes in `content`. |

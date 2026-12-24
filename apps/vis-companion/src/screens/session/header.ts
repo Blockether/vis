@@ -14,11 +14,11 @@ import type { HeldTurn } from '../../lib/types';
 import type { Session } from '../../lib/wire.generated';
 import type { SessionParts } from './model';
 
-/** A goal that ended stays in the header until the next message. */
-function shownGoal(goal: Session['goal'] | undefined, turns: readonly HeldTurn[]) {
-  if (goal?.status !== 'complete' && goal?.status !== 'cancelled') return goal;
+/** An achieved goal keeps its words in the header until the next message. A cleared one leaves at once. */
+function isPastGoal(goal: Session['goal'] | undefined, turns: readonly HeldTurn[]) {
+  if (goal?.status !== 'complete') return goal?.status === 'cleared';
   const last = turns.filter((turn) => turn.status !== 'queued').at(-1)?.turn_id;
-  return last && goal.history?.at(-1)?.turn_id === last ? goal : undefined;
+  return !last || goal.history?.at(-1)?.turn_id !== last;
 }
 
 export function buildHeaderModel({
@@ -47,7 +47,8 @@ export function buildHeaderModel({
       hasHistory: earlierRemaining > 0 || (session?.turn_count ?? 0) > 0,
       isOpen: artifactsOpen,
     },
-    goal: shownGoal(sessionGoal, turns),
+    goal: sessionGoal,
+    isGoalPast: isPastGoal(sessionGoal, turns),
     // Only a route on one of several accounts names one (`provider@label/model`).
     route: modelLabel?.includes('@') ? modelLabel : null,
   };
@@ -121,6 +122,7 @@ export function useHeaderActions({
   }, [isActive, loading, searchTarget]);
   const spaces = useSessionSpaces(client, sid, session, setSession, isArchived || isSubagent, onBack, setError);
   const headerCommands: SessionHeaderCommands = {
+    goals: () => client.sessionGoals(sid),
     jumpToGoalTurn: (id) => jumpToTurn(id, 0),
     goalExcerpt: (id) => {
       const turn = turns.find(row => row.turn_id === id);

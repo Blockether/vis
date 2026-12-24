@@ -30,8 +30,8 @@ export const GOAL_REASONS = [
   "goal_set",
   "pause_command",
   "resume_command",
-  "cancel_command",
   "clear_command",
+  "goal_replaced",
   "new_message",
   "model_blocked",
   "model_complete",
@@ -65,10 +65,6 @@ export const GOAL_STATUSES = [
   {
     "status": "complete",
     "title": "Complete"
-  },
-  {
-    "status": "cancelled",
-    "title": "Cancelled"
   },
   {
     "status": "cleared",

@@ -57,6 +57,7 @@ import type {
   FsEntry,
   FsListing,
   GenerationModels,
+  GoalControl,
   Health,
   Project,
   ProjectOverview,
@@ -68,6 +69,7 @@ import type {
   SessionCreated,
   SessionForkTurns,
   SessionGoal,
+  SessionGoals,
   Space,
   SpacePage,
   SessionModel,
@@ -5879,6 +5881,17 @@ export class GatewayClient {
     if (!held || goal.revision > held.revision) writeSnapshot(key, goal);
     if (!previous) return null;
     return this.absorbSessionRow(sid, { ...previous, goal });
+  }
+
+  /** Pause or clear the goal at once. This is not a message and starts no turn. */
+  async controlGoal(sid: string, action: GoalControl['action']): Promise<void> {
+    this.noteSessionGoal(sid, await this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/goal`, { action }));
+  }
+
+  /** The latest goals of a session, oldest first. The last one is the present goal. */
+  async sessionGoals(sid: string): Promise<SessionGoal[]> {
+    const { goals } = await this.request<SessionGoals>('GET', `/v1/sessions/${encodeURIComponent(sid)}/goals`);
+    return goals.flatMap((goal) => sessionGoalFromWire(goal) ?? []);
   }
 
   async switchSessionProject(sid: string, root: string | null, projectId: string | null): Promise<Session> {

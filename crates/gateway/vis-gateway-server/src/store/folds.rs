@@ -1010,7 +1010,7 @@ mod tests {
         let goal = Goal::replace(None, "goal".into(), "Ship it.", Some(9), 1).unwrap();
         let value = serde_json::to_value(&goal).unwrap();
         assert!(
-            db.session_compare_goal(&session_id, 0, Some(&value))
+            db.session_compare_goal(&session_id, 0, &value, None)
                 .unwrap()
         );
         let run = Run {
@@ -1029,7 +1029,7 @@ mod tests {
                 if !is_open {
                     let done = goal.update_goal("complete", 2).unwrap();
                     let value = serde_json::to_value(&done).unwrap();
-                    let saved = db.session_compare_goal(&run.session_id, 1, Some(&value));
+                    let saved = db.session_compare_goal(&run.session_id, 1, &value, None);
                     assert!(saved.unwrap());
                 }
                 let folded = if is_summary {

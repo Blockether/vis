@@ -2,7 +2,7 @@ use super::common::*;
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response, services::ApiFuture, turns::Operation,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions/:sid/turns", list),
@@ -19,7 +19,30 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/sessions/:sid/drain-queue", drain),
     (Method::Post, "/v1/sessions/:sid/resume-queue", resume),
     (Method::Post, "/v1/sessions/:sid/queue/send-now", send_now),
+    (Method::Get, "/v1/sessions/:sid/goals", goals),
+    (Method::Post, "/v1/sessions/:sid/goal", control_goal),
 ];
+
+async fn session_id(g: &Gateway, p: Params<'_>) -> Result<String, ApiError> {
+    let id = path_id(p, "sid");
+    let session = super::sessions::lookup(g, &id).await?;
+    Ok(session.ok_or_else(|| not_found("session", &id))?.session.id)
+}
+
+fn goals<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let goals = g.services().turns.goals(session_id(g, p).await?).await?;
+        Ok(Response::json(200, &json!({"goals":goals})))
+    })
+}
+
+fn control_goal<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let (sid, body) = (session_id(g, p).await?, r.body_json().await?);
+        let goal = g.services().turns.control_goal(sid, body).await?;
+        Ok(Response::json(200, &goal))
+    })
+}
 
 macro_rules! route {
     ($name:ident,$op:ident) => {

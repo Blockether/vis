@@ -306,6 +306,20 @@ class Session(Entity):
         """Start a turn that works toward this objective."""
         ...
 
+    @operation(
+        "Session.goals",
+        kind="method",
+        result=lambda raw, maker: _field(raw, "goals", list),
+    )
+    def goals(self) -> builtins.list[SessionGoal]:
+        """List the goals of this session, oldest first. The last one is the present goal."""
+        ...
+
+    @operation("Session.control_goal", kind="method")
+    def control_goal(self, action: Literal["pause", "clear"]) -> SessionGoal:
+        """Pause or clear the goal at once, without a turn."""
+        ...
+
     @operation("Session.fork", kind="method", result=_session)
     def fork(self, through_turn_id: str | None = None) -> Session:
         """Make a new session from this session's history."""

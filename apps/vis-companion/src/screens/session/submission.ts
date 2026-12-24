@@ -156,6 +156,18 @@ export function useSessionSubmission({
       return;
     }
 
+    const control = command === '/goal' && args.toLowerCase();
+    if (control === 'pause' || control === 'clear') {
+      setPrompt('');
+      setError(null);
+      await client.controlGoal(sid, control).catch((cause: unknown) => {
+        if (visit !== intakeGenerationRef.current) return;
+        setPrompt(authoredRequest);
+        setError((cause as Error).message);
+      });
+      return;
+    }
+
     if (command === '/new-session') {
       setPrompt('');
       setError(null);

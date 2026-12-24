@@ -1144,23 +1144,25 @@ export interface WebBrandTheme {
   colors?: { [key: string]: string };
 }
 
+export interface GoalControl {
+  action: 'pause' | 'clear';
+}
+
+export interface SessionGoals {
+  /** The latest goals of the session, oldest first. */
+  goals: SessionGoal[];
+}
+
 export interface GoalTransition {
-  status:
-    | 'active'
-    | 'paused'
-    | 'blocked'
-    | 'budget_limited'
-    | 'complete'
-    | 'cancelled'
-    | 'cleared';
+  status: 'active' | 'paused' | 'blocked' | 'budget_limited' | 'complete' | 'cleared';
   changed_at: number;
   actor: 'user' | 'model' | 'gateway';
   reason:
     | 'goal_set'
     | 'pause_command'
     | 'resume_command'
-    | 'cancel_command'
     | 'clear_command'
+    | 'goal_replaced'
     | 'new_message'
     | 'model_blocked'
     | 'model_complete'
@@ -1173,14 +1175,7 @@ export interface GoalTransition {
 export interface SessionGoal {
   id: string;
   objective: string;
-  status:
-    | 'active'
-    | 'paused'
-    | 'blocked'
-    | 'budget_limited'
-    | 'complete'
-    | 'cancelled'
-    | 'cleared';
+  status: 'active' | 'paused' | 'blocked' | 'budget_limited' | 'complete' | 'cleared';
   /** The latest status changes of this goal, oldest first. */
   history?: GoalTransition[];
   /** Maximum loop iterations for this goal; null means unlimited. */

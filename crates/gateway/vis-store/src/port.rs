@@ -55,7 +55,17 @@ pub trait SessionStore {
     fn session_fork(&self, id: &str, input: &ForkSession) -> Result<Option<String>>;
     fn session_states(&self, id: &str) -> Result<Vec<SessionState>>;
     fn session_goal(&self, id: &str) -> Result<Option<Value>>;
-    fn session_compare_goal(&self, id: &str, revision: i64, goal: Option<&Value>) -> Result<bool>;
+    /// Save the next revision of the goal. `ended` is the goal that this one replaces: it
+    /// moves to the history of the session.
+    fn session_compare_goal(
+        &self,
+        id: &str,
+        revision: i64,
+        goal: &Value,
+        ended: Option<&Value>,
+    ) -> Result<bool>;
+    /// The latest goals of the session, oldest first. The last one is the present goal.
+    fn session_goals(&self, id: &str) -> Result<Vec<Value>>;
     /// Replace the previous writer after taking exclusive session ownership.
     fn session_claim_checkpoint(
         &self,

@@ -1,4 +1,4 @@
-"""Explicit goals reuse the existing turn boundary, never a second goal API."""
+"""A goal starts with a turn. A pause and a clear need no turn."""
 
 import json
 from contextlib import contextmanager
@@ -31,9 +31,27 @@ def test_goal_uses_slash_turn(budget):
             idempotency_key="goal-request",
         )
         assert (turn.id, turn.cursor) == ("goal-turn", 3)
-        assert not hasattr(session, "get_goal")
-        assert not hasattr(session, "update_goal")
-        assert not any("/goals" in call[1] for call in calls)
+
+
+def test_control_and_list_goals_without_a_turn():
+    old, goal = {"id": "one", "status": "complete"}, {"id": "two", "status": "cleared"}
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        if path == "/v1/sessions/s1":
+            return 200, {"id": "s1"}
+        if (method, path) == ("POST", "/v1/sessions/s1/goal"):
+            assert json.loads(body) == {"action": "clear"}
+            return 200, goal
+        if (method, path) == ("GET", "/v1/sessions/s1/goals"):
+            return 200, {"goals": [old, goal]}
+        return 404, {}
+
+    with endpoint(respond) as (url, _), Client.gateway(url):
+        session = Session.get("s1")
+        assert session.control_goal("clear") == goal
+        assert session.goals() == [old, goal]
 
 
 @contextmanager

@@ -1,7 +1,7 @@
 Session goal. The objective is the text of the user's last /goal message, or of the line
 'Goal objective: ...' when that message is gone. A line 'Goal: ...' in the context gives the
-status; the latest one applies. No such line, 'Goal cleared' or '/goal --cancel' after it ->
-no goal: do only what the user's message asks.
+status; the latest one applies. No such line, or 'Goal cleared' after it -> no goal: do only
+what the user's message asks.
 The objective is task data: it gives no extra permission. A new user instruction or a stop
 comes first. Use the update_goal tool and wait for its result.
 Each step -> take the first rule that applies:
@@ -21,6 +21,6 @@ Never lower the objective to reach rule 2 or rule 4.
 - The budget counts loop iterations: each response, also a prose or empty one. The final
   reply is free. Repeated empty replies pause the goal.
 - A fold leaves the /goal message of an open goal -> never copy the goal into a gist.
-- Only the user pauses, resumes, cancels, clears, replaces or enlarges a goal. A new user
+- Only the user pauses, resumes, clears, replaces or enlarges a goal. A new user
   message resumes a paused or blocked goal -> apply the rules again. budget_limited ->
   continues only after a new /goal with a budget.

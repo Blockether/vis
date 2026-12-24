@@ -78,7 +78,7 @@ pub async fn catalog(
     if g.services().turns.host_commands() {
         commands.extend([
             json!({"name":"/cd", "doc":"Show or change the session's filesystem root (the directory vis works in)."}),
-            json!({"name":"/goal", "saveable":true,"doc":"Set an explicit goal with an optional iteration budget, or pause, resume, cancel or forget it. --clear forgets the goal."}),
+            json!({"name":"/goal", "saveable":true,"doc":"Set a goal that Vis works on until it is done. /goal pause, /goal resume and /goal clear control it. --budget N limits its iterations."}),
             json!({"name":"/rename", "doc":"Rename this session's title."}),
             json!({"name":"/reload", "doc":"Reload configuration and context, and the extensions that changed; --all loads every extension again."}),
         ]);

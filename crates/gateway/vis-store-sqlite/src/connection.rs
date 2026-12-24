@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 55 keeps the past goals of a session. A cancelled goal is a cleared one.
 /// Generation 54 calls a group a Space in table and column names.
 /// Generation 53 stores the length of a recording in milliseconds.
 /// Generation 52 gives a Space an owner and lets a session be in many Spaces.
@@ -28,7 +29,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 54;
+pub const GENERATION: i64 = 55;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -652,7 +653,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=53 => (),
+        32..=54 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     name_spaces(db)?;
@@ -675,7 +676,9 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         rename_team_busy_start(db)?;
     }
     migrate_attachment_metadata(db)?;
-    add_step_table(db)?;
+    add_table(db, "session_turn_step", "TURN STEPS")?;
+    add_table(db, "session_past_goal", "PAST GOALS")?;
+    clear_cancelled_goals(db)?;
     remove_agent_limits(db)?;
     migrate_spaces(db)?;
     db.execute(
@@ -687,16 +690,29 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
 
 /// Add an empty table only. Older turns keep their rows: a read makes their steps
 /// from them, so a large store opens without a rewrite.
-fn add_step_table(db: &Connection) -> Result<()> {
-    if db.table_exists(None, "session_turn_step")? {
+fn add_table(db: &Connection, table: &str, section: &str) -> Result<()> {
+    if db.table_exists(None, table)? {
         return Ok(());
     }
     let schema = schema()?;
     let (ddl, _) = schema
-        .split_once("-- BEGIN TURN STEPS")
-        .and_then(|(_, tail)| tail.split_once("-- END TURN STEPS"))
-        .ok_or(Error::Invalid("Missing turn steps schema."))?;
+        .split_once(&format!("-- BEGIN {section}"))
+        .and_then(|(_, tail)| tail.split_once(&format!("-- END {section}")))
+        .ok_or(Error::Invalid("Missing table schema."))?;
     db.execute_batch(ddl)?;
+    Ok(())
+}
+
+/// Generation 55: only `/goal clear` ends a goal early. A quote inside a goal text has a
+/// backslash before it, so these patterns match fields only.
+fn clear_cancelled_goals(db: &Connection) -> Result<()> {
+    db.execute(
+        r#"UPDATE session_soul SET goal=replace(replace(json(goal),
+             '"status":"cancelled"','"status":"cleared"'),
+             '"reason":"cancel_command"','"reason":"clear_command"')
+           WHERE goal LIKE '%"cancelled"%' OR goal LIKE '%"cancel_command"%'"#,
+        [],
+    )?;
     Ok(())
 }
 

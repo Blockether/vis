@@ -665,6 +665,17 @@ BEGIN
   END;
 END;
 
+-- BEGIN PAST GOALS
+-- The goals of a session before the one in session_soul.goal, oldest first.
+CREATE TABLE session_past_goal (
+  session_soul_id  TEXT NOT NULL
+                   REFERENCES session_soul(id) ON DELETE CASCADE,
+  position         INTEGER NOT NULL CHECK (position >= 1),
+  goal             TEXT NOT NULL CHECK (json_valid(goal)),
+  PRIMARY KEY (session_soul_id, position)
+);
+-- END PAST GOALS
+
 -- BEGIN TURN STEPS
 -- One transcript step as the gateway sends it. The open step is replaced.
 CREATE TABLE session_turn_step (

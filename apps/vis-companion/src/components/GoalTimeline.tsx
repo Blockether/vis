@@ -13,8 +13,8 @@ const reasons: Record<GoalTransition['reason'], string> = {
   goal_set: 'Goal set',
   pause_command: 'Pause requested',
   resume_command: 'Resume requested',
-  cancel_command: 'Cancellation requested',
   clear_command: 'Goal cleared',
+  goal_replaced: 'Next goal set',
   new_message: 'New message resumed work',
   model_blocked: 'Blocker reported',
   model_complete: 'Completion reported',
@@ -25,7 +25,7 @@ const reasons: Record<GoalTransition['reason'], string> = {
 const actors = { user: 'User', model: 'Model', gateway: 'Gateway' };
 const icons = {
   active: Play, paused: Pause, blocked: CircleAlert, budget_limited: TimerOff,
-  complete: Check, cancelled: CircleX, cleared: CircleX,
+  complete: Check, cleared: CircleX,
 };
 const stamp = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 
@@ -64,7 +64,7 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
   if (!history?.length) return null;
   const rows = history.map((entry, index) => {
     const next = history[index + 1];
-    const ended = ['complete', 'cancelled', 'cleared', 'budget_limited'].includes(entry.status);
+    const ended = ['complete', 'cleared', 'budget_limited'].includes(entry.status);
     const ms = ended ? 0 : Math.max(0, (next?.changed_at ?? now) - entry.changed_at);
     const ink = entry.status === 'active' || entry.status === 'complete' ? 'text-ok'
       : entry.status === 'paused' || entry.status === 'budget_limited' ? 'text-warn' : 'text-err-ink';

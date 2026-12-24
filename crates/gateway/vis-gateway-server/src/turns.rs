@@ -1462,6 +1462,14 @@ impl Turns for NativeTurns {
             .is_some_and(|run| run.inspection.restricted())
     }
 
+    fn control_goal(&self, sid: String, body: Value) -> ApiFuture<'_, Value> {
+        Box::pin(goals::control(self, sid, body))
+    }
+
+    fn goals(&self, sid: String) -> ApiFuture<'_, Vec<Value>> {
+        Box::pin(async move { Ok(self.0.store.session_goals(sid).await?) })
+    }
+
     fn update_goal(&self, sid: String, activation: String, status: String) -> ApiFuture<'_, Value> {
         Box::pin(goals::update(self, sid, activation, status))
     }
@@ -1984,6 +1992,7 @@ impl NativeTurns {
                 let mut input = queue::validate_submission(body, None)
                     .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
                 input.automation = query.automation;
+                goals::refuse_control(&input.request)?;
                 // A value in the request reaches neither the store nor the prompt.
                 if let Some(gateway) = self.gateway() {
                     input.request = gateway
@@ -2087,6 +2096,9 @@ impl NativeTurns {
                 let mut edit = queue::QueueEdit::parse(&body).map_err(|e| {
                     ApiError::new(e.status, e.code, e.message).extra("turn_id", tid.as_str())
                 })?;
+                if let Some(request) = &edit.request {
+                    goals::refuse_control(request)?;
+                }
                 edit_previews(&queue, &tid, &mut edit, root.as_deref());
                 let action = edit.action;
                 effects.events = self

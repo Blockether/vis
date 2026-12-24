@@ -150,6 +150,22 @@ pub trait Turns: Send + Sync {
         })
     }
 
+    /// Pause or clear the goal of a session at once, also while a turn runs.
+    fn control_goal(&self, _session: String, _body: Value) -> ApiFuture<'_, Value> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "runtime-unavailable",
+                "Goal updates are unavailable.",
+            ))
+        })
+    }
+
+    /// The goals of a session, oldest first. The last one is the present goal.
+    fn goals(&self, _session: String) -> ApiFuture<'_, Vec<Value>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// Admit a goal change from a tool in the current activation.
     fn update_goal(
         &self,

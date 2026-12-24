@@ -117,7 +117,7 @@ describe('goal usage footer', () => {
   });
 
   // Regression: /goal invokes the model loop, not a command-only response.
-  it.each(['/goal Verify the usage footer', '/goal --resume', ])(
+  it.each(['/goal Verify the usage footer', '/goal resume'])(
     'shows provider, model, tokens and cost after %j completes',
     (request) => {
       const view = render(<AssistantMessage turn={{ ...goalTurn, request }} />);

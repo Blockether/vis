@@ -20,7 +20,6 @@ pub enum Status {
     Blocked,
     BudgetLimited,
     Complete,
-    Cancelled,
     Cleared,
 }
 impl Status {
@@ -31,7 +30,6 @@ impl Status {
             Self::Blocked => "blocked",
             Self::BudgetLimited => "budget_limited",
             Self::Complete => "complete",
-            Self::Cancelled => "cancelled",
             Self::Cleared => "cleared",
         }
     }
@@ -63,8 +61,9 @@ pub enum Reason {
     GoalSet,
     PauseCommand,
     ResumeCommand,
-    CancelCommand,
     ClearCommand,
+    /// The user set the next goal while this one was open.
+    GoalReplaced,
     NewMessage,
     ModelBlocked,
     ModelComplete,
@@ -91,8 +90,8 @@ impl Transition {
             Reason::GoalSet
             | Reason::PauseCommand
             | Reason::ResumeCommand
-            | Reason::CancelCommand
             | Reason::ClearCommand
+            | Reason::GoalReplaced
             | Reason::NewMessage => Actor::User,
         };
         Self {
@@ -124,23 +123,18 @@ pub struct Goal {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GoalError(pub String);
+impl GoalError {
+    pub fn none() -> Self {
+        Self("This session has no goal. Use /goal <objective>.".into())
+    }
+}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A change that needs no turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Control {
     Pause,
-    Resume,
-    Cancel,
     Clear,
-}
-impl Control {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Pause => "pause",
-            Self::Resume => "resume",
-            Self::Cancel => "cancel",
-            Self::Clear => "clear",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,8 +143,11 @@ pub enum Command<'a> {
         objective: &'a str,
         budget: Option<u64>,
     },
+    Resume,
     Control(Control),
 }
+
+const USAGE: &str = "Use /goal <objective>, with --budget N before or after it, or /goal pause, /goal resume or /goal clear.";
 
 /// Parse only this slash. Do not tokenize or rewrite the objective text.
 pub fn parse(request: &str) -> Option<Result<Command<'_>, GoalError>> {
@@ -172,15 +169,13 @@ fn parse_args(args: &str) -> Result<Command<'_>, GoalError> {
     let mut objective = args.trim();
     let (head, rest) = word(objective);
     if rest.is_empty() {
-        let control = match flag(head) {
-            "pause" => Some(Control::Pause),
-            "resume" => Some(Control::Resume),
-            "cancel" => Some(Control::Cancel),
-            "clear" => Some(Control::Clear),
-            _ => None,
-        };
-        if let Some(control) = control {
-            return Ok(Command::Control(control));
+        // A phone writes the first letter large, and two hyphens as one dash.
+        match head.to_ascii_lowercase().as_str() {
+            "pause" => return Ok(Command::Control(Control::Pause)),
+            "clear" => return Ok(Command::Control(Control::Clear)),
+            "resume" => return Ok(Command::Resume),
+            _ if !matches!(flag(head), "" | "budget") => return Err(GoalError(USAGE.into())),
+            _ => (),
         }
     }
     let number = |value: &str| {
@@ -218,7 +213,7 @@ fn parse_args(args: &str) -> Result<Command<'_>, GoalError> {
             objective = start.trim_end();
         }
         if objective.starts_with("--") {
-            return Err(GoalError("Use /goal [--budget N] [--] <objective> or /goal <objective> --budget N, or --pause/--resume/--cancel/--clear.".into()));
+            return Err(GoalError(USAGE.into()));
         }
     }
     Ok(Command::Set { objective, budget })
@@ -295,39 +290,68 @@ impl Goal {
             })
     }
 
-    pub fn control(&self, action: Control, now: u64) -> Result<Option<Self>, GoalError> {
-        if self.status == Status::Cleared && action != Control::Clear {
-            return Err(GoalError(
-                "This session has no goal. Use /goal <objective>.".into(),
-            ));
+    fn known(&self) -> Result<&Self, GoalError> {
+        if self.status == Status::Cleared {
+            return Err(GoalError::none());
         }
-        let next = match action {
-            Control::Pause if self.status == Status::Active => Status::Paused,
-            Control::Resume if matches!(self.status, Status::Paused | Status::Blocked) => {
-                Status::Active
+        Ok(self)
+    }
+
+    /// Pause or clear the goal. A repeated command changes nothing.
+    pub fn control(&self, action: Control, now: u64) -> Result<Option<Self>, GoalError> {
+        match (action, self.status) {
+            (Control::Clear, _) => Ok(self.set_status(Status::Cleared, now, Reason::ClearCommand)),
+            (Control::Pause, Status::Active | Status::Paused) => {
+                Ok(self.set_status(Status::Paused, now, Reason::PauseCommand))
             }
-            Control::Cancel if self.status != Status::Cancelled => Status::Cancelled,
-            Control::Clear => Status::Cleared,
-            _ => {
-                return Err(GoalError(format!(
-                    "Cannot {} a {} goal.",
-                    action.name(),
-                    self.status.name()
-                )));
+            (Control::Pause, status) => {
+                self.known()?;
+                Err(GoalError(format!("Cannot pause a {} goal.", status.name())))
             }
-        };
-        if next == Status::Active && self.reached() {
+        }
+    }
+
+    pub fn resume(&self, now: u64) -> Result<Option<Self>, GoalError> {
+        self.known()?;
+        if !matches!(self.status, Status::Paused | Status::Blocked) {
+            let status = self.status.name();
+            return Err(GoalError(format!("Cannot resume a {status} goal.")));
+        }
+        if self.reached() {
             return Err(GoalError(
                 "Goal iteration budget is exhausted. Set a new explicit goal and budget.".into(),
             ));
         }
-        let reason = match action {
-            Control::Pause => Reason::PauseCommand,
-            Control::Resume => Reason::ResumeCommand,
-            Control::Cancel => Reason::CancelCommand,
-            Control::Clear => Reason::ClearCommand,
-        };
-        Ok(self.set_status(next, now, reason))
+        Ok(self.set_status(Status::Active, now, Reason::ResumeCommand))
+    }
+
+    /// This goal as the history keeps it when the user sets the next one.
+    pub fn retire(&self, now: u64) -> Self {
+        let next = self
+            .status
+            .visible()
+            .then(|| self.set_status(Status::Cleared, now, Reason::GoalReplaced));
+        next.flatten().unwrap_or_else(|| self.clone())
+    }
+
+    /// The first turn after a clear tells the model. Name this turn in the change.
+    pub fn told_in(&self, turn: &str, now: u64) -> Option<Self> {
+        let last = self.history.last()?;
+        (self.status == Status::Cleared && last.turn_id.is_none())
+            .then(|| {
+                self.change(now, |goal| {
+                    if let Some(last) = goal.history.last_mut() {
+                        last.turn_id = Some(turn.to_owned());
+                    }
+                })
+            })
+            .flatten()
+    }
+
+    /// The goal ended in `turn`, so the model hears its last status there.
+    pub fn is_ended_in(&self, turn: &str) -> bool {
+        matches!(self.status, Status::Complete | Status::Cleared)
+            && self.history.last().and_then(|last| last.turn_id.as_deref()) == Some(turn)
     }
 
     /// The caller excludes command-only, cancelled, resumed and Council turns.
@@ -448,10 +472,8 @@ pub fn halt(started: &Goal, current: Option<&Goal>) -> Option<Halt> {
             answer: "Goal iteration budget reached. Work stopped before the next model request; the goal is not complete. See the transcript for progress. Set a new explicit goal and iteration budget to continue.",
         });
     }
-    if matches!(
-        goal.status,
-        Status::Paused | Status::Cancelled | Status::Cleared
-    ) || (goal.status == Status::Active && goal.version != started.version)
+    if matches!(goal.status, Status::Paused | Status::Cleared)
+        || (goal.status == Status::Active && goal.version != started.version)
     {
         return Some(Halt {
             status: TurnStatus::Cancelled,
@@ -472,11 +494,19 @@ mod command_tests {
 
     #[test]
     fn parse_controls_and_keep_the_users_objective() {
-        assert_eq!(parse("/goals --pause"), None);
-        assert_eq!(
-            parse(" /goal —pause "),
-            Some(Ok(Command::Control(Control::Pause)))
-        );
+        assert_eq!(parse("/goals pause"), None);
+        for (input, command) in [
+            (" /goal pause ", Command::Control(Control::Pause)),
+            ("/goal Clear", Command::Control(Control::Clear)),
+            ("/goal resume", Command::Resume),
+        ] {
+            assert_eq!(parse(input), Some(Ok(command)));
+        }
+        // More words than the command are an objective.
+        assert!(matches!(
+            parse("/goal clear the build cache"),
+            Some(Ok(Command::Set { .. }))
+        ));
         for input in [
             "/goal --budget 7 first \"quoted\"\nsecond",
             "/goal first \"quoted\"\nsecond —budget   7",
@@ -490,9 +520,9 @@ mod command_tests {
             );
         }
         assert_eq!(
-            parse("/goal -- --pause"),
+            parse("/goal -- pause"),
             Some(Ok(Command::Set {
-                objective: "--pause",
+                objective: "pause",
                 budget: None
             }))
         );
@@ -500,6 +530,8 @@ mod command_tests {
             "/goal --budget 0 x",
             "/goal x --budget",
             "/goal --budget 1 x --budget 2",
+            "/goal --clear",
+            "/goal —pause",
         ] {
             assert!(parse(input).unwrap().is_err());
         }

@@ -86,27 +86,28 @@ Project templates override `~/.vis/prompts/`. [Extension commands](extension-api
 /goal Implement the parser fix and run its regression tests
 /goal --budget 30 -- Implement the parser fix and run its regression tests
 /goal Implement the parser fix and run its regression tests --budget 30
-/goal --pause
-/goal --resume
-/goal --cancel
-/goal --clear
+/goal pause
+/goal resume
+/goal clear
 ```
 
 | Control | What it shows |
 |---|---|
-| **Goal blocked · 32s** in Companion's header | Status and active time. A phone shows an icon and the time. Click it for the objective and the history. **Goal achieved** goes away with your next message. |
+| **Goal blocked · 32s** in Companion's header | Status and active time. A phone shows an icon and the time. Click it for all goals of the session, newest first. After your next message, an ended goal leaves only the icon. |
 
 [Control goals from your code](project-instructions-api.md#set-a-goal).
 
-### Pause, resume, and cancel a goal
+### Pause, resume, and clear a goal
 
-Goal commands wait in the queue. Use **Stop** to interrupt now. `/goal --resume` keeps the objective and usage without adding instructions.
+`/goal pause` and `/goal clear` work at once and add no message to the conversation. A running turn stops before its next model call. `/goal resume` continues with the same objective and usage.
 
-Complete, cancelled, cleared, and budget-limited goals stay stopped. Command-only turns, Council notifications, and background work leave goals stopped. Goal history lives in the conversation's goals and replies.
+Complete, cleared, and budget-limited goals stay stopped. Council notifications and background work leave goals stopped.
 
-### Forget a goal
+### Set the next goal
 
-`/goal --clear` stops work and removes the goal from the model's context permanently.
+A new `/goal` takes the place of the present one. The old goal stays in the list of goals. If it was still open, its state becomes `cleared`.
+
+To set an objective that is one of the command words, put `--` before it: `/goal -- resume`.
 
 ### Iteration budget
 
@@ -127,8 +128,7 @@ Vis needs evidence to complete a goal, such as a passing test. If it gets blocke
 | `blocked` | Vis names what blocks the work. A new message resumes it if budget remains. |
 | `budget_limited` | The goal used its iteration budget. Set a new goal to continue. |
 | `complete` | Vis verified the work and gives the evidence in its reply. |
-| `cancelled` | You cancelled the goal. |
-| `cleared` | You forgot the goal with `--clear`. The apps do not show it. |
+| `cleared` | You dropped the goal with `/goal clear` or set the next one. |
 
 Only active time counts toward elapsed time. To control goals from your code, see
 [how to set or read a goal](project-instructions-api.md#set-a-goal).

@@ -998,12 +998,23 @@ impl NativeStore {
         })
     }
 
-    pub(crate) fn save_goal(&self, sid: String, goal: Value) -> StoreFuture<'_, bool> {
+    /// The goals of the session, oldest first. The last one is the present goal.
+    pub(crate) fn session_goals(&self, sid: String) -> StoreFuture<'_, Vec<Value>> {
+        self.read_now(move |r| r.db.session_goals(&sid))
+    }
+
+    /// Save the next revision of the goal, and the goal that it replaces in the history.
+    pub(crate) fn save_goal(
+        &self,
+        sid: String,
+        goal: Value,
+        ended: Option<Value>,
+    ) -> StoreFuture<'_, bool> {
         self.call(move |w| {
             let revision = goal["revision"]
                 .as_i64()
                 .ok_or(db::Error::Invalid("Invalid goal revision."))?;
-            w.db.session_compare_goal(&sid, revision - 1, Some(&goal))
+            w.db.session_compare_goal(&sid, revision - 1, &goal, ended.as_ref())
         })
     }
 

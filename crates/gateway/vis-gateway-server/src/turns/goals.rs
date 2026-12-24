@@ -1,6 +1,7 @@
 //! Own the persisted goal and its tool binding for one native turn.
 
 use super::*;
+use std::convert::Infallible;
 use vis_engine::{
     context,
     goal::{self, Command, Control, Goal, GoalError},
@@ -23,16 +24,21 @@ fn command(turn: &Turn) -> Option<Result<Command<'_>, GoalError>> {
         .flatten()
 }
 
+/// The command answers with a refusal, so the turn needs no model.
 pub(super) fn local_only(turn: &Turn) -> bool {
-    matches!(
-        command(turn),
-        Some(
-            Err(_)
-                | Ok(Command::Control(
-                    Control::Pause | Control::Cancel | Control::Clear
-                ))
-        )
-    )
+    matches!(command(turn), Some(Err(_)))
+}
+
+/// Pause and clear work at once and are never a message.
+pub(super) fn refuse_control(request: &str) -> Result<(), ApiError> {
+    if !matches!(goal::parse(request), Some(Ok(Command::Control(_)))) {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        400,
+        "goal-control",
+        "Pause and clear of a goal work at once and are not messages. Use control_goal() or POST /v1/sessions/{session_id}/goal.",
+    ))
 }
 
 fn store_error(error: vis_gateway_core::store::StoreError) -> RunError {
@@ -47,30 +53,43 @@ async fn load(host: &NativeTurns, sid: &str) -> Result<Option<Goal>, RunError> {
         .map_err(store_error)
 }
 
-async fn save(
+/// One change of the goal. The other side can change the same goal at the same time: the
+/// user pauses it while a reply is counted. The second one then reads the goal again.
+async fn change<E>(
     host: &NativeTurns,
     sid: &str,
-    goal: &mut Goal,
-    turn_id: &str,
-) -> Result<(), RunError> {
-    if let Some(change) = goal.history.last_mut() {
-        change.turn_id.get_or_insert_with(|| turn_id.to_owned());
+    turn_id: Option<&str>,
+    next: impl Fn(Option<&Goal>, u64) -> Result<Option<Goal>, E>,
+) -> Result<Result<Option<Goal>, E>, RunError> {
+    for _ in 0..8 {
+        let old = load(host, sid).await?;
+        let now = host.wall_ms();
+        let mut goal = match next(old.as_ref(), now) {
+            Ok(Some(goal)) => goal,
+            Ok(None) => return Ok(Ok(old)),
+            Err(error) => return Ok(Err(error)),
+        };
+        // Counting a reply adds no status change, so the last one keeps its own turn.
+        let last = old.as_ref().and_then(|old| old.history.last());
+        if let Some(turn_id) = turn_id
+            && let Some(change) = goal.history.last_mut()
+            && last != Some(&*change)
+        {
+            change.turn_id.get_or_insert_with(|| turn_id.to_owned());
+        }
+        let ended = old.filter(|old| old.id != goal.id);
+        let ended = ended.map(|old| json!(old.retire(now)));
+        let value = json!(goal);
+        let store = &host.0.store;
+        let saved = store.save_goal(sid.into(), value.clone(), ended).await;
+        if !saved.map_err(store_error)? {
+            continue;
+        }
+        let event = Event::new("session.goal_updated", json!({"goal": value}));
+        host.publish(sid, event).await?;
+        return Ok(Ok(Some(goal)));
     }
-    let value = json!(goal);
-    if !host
-        .0
-        .store
-        .save_goal(sid.into(), value.clone())
-        .await
-        .map_err(store_error)?
-    {
-        return Err(RunError::StaleRun);
-    }
-    host.publish(
-        sid,
-        Event::new("session.goal_updated", json!({"goal": value})),
-    )
-    .await
+    Err(RunError::StaleRun)
 }
 
 fn next(
@@ -85,13 +104,31 @@ fn next(
                 .ok_or_else(|| GoalError("Cannot make a goal ID.".into()))?;
             Goal::replace(old, id, objective, budget, now).map(Some)
         }
-        Command::Control(control) => {
-            let old = old.ok_or_else(|| {
-                GoalError("This session has no goal. Use /goal <objective>.".into())
-            })?;
-            old.control(control, now)
-        }
+        Command::Resume => old.ok_or_else(GoalError::none)?.resume(now),
+        Command::Control(control) => old.ok_or_else(GoalError::none)?.control(control, now),
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GoalControl {
+    action: Control,
+}
+
+/// Pause or clear the goal at once. A running turn stops before its next model call.
+pub(super) async fn control(
+    host: &NativeTurns,
+    sid: String,
+    body: Value,
+) -> Result<Value, ApiError> {
+    let invalid = |_| ApiError::new(400, "invalid-request", "action must be pause or clear");
+    let GoalControl { action: control } = serde_json::from_value(body).map_err(invalid)?;
+    let changed = change(host, &sid, None, |old, now| {
+        next(Ok(Command::Control(control)), old, now)
+    });
+    let goal = changed.await.map_err(run_error)?;
+    goal.map(|goal| json!(goal))
+        .map_err(|GoalError(message)| ApiError::new(409, "goal-state", message))
 }
 
 pub(super) async fn start(
@@ -101,39 +138,31 @@ pub(super) async fn start(
 ) -> Result<Option<Outcome>, RunError> {
     let host = &policy.host;
     let sid = &policy.sid;
-    let mut current = load(host, sid).await?;
-    if !policy.resumed {
-        if let Some(command) = command(turn) {
-            host_commands::progress(host, run, turn, "/goal").await?;
-            match next(command, current.as_ref(), host.wall_ms()) {
-                Ok(change) => {
-                    if let Some(mut updated) = change {
-                        save(host, sid, &mut updated, &policy.turn_id).await?;
-                        current = Some(updated);
-                    }
-                    if let Some(goal) = &current
-                        && goal.status != goal::Status::Active
-                    {
-                        let status = &json!(goal.status);
-                        let title = format!("**Goal: {}**", status.as_str().unwrap_or_default());
-                        return host_commands::audit(host, run, turn, title).await.map(Some);
-                    }
-                }
-                Err(GoalError(message)) => {
-                    return host_commands::audit(host, run, turn, format!("**{message}**"))
-                        .await
-                        .map(Some);
-                }
+    let turn_id = Some(policy.turn_id.as_str());
+    let current = if !policy.resumed
+        && let Some(command) = command(turn)
+    {
+        host_commands::progress(host, run, turn, "/goal").await?;
+        let change = |old: Option<&Goal>, now| next(command.clone(), old, now);
+        match self::change(host, sid, turn_id, change).await? {
+            Ok(goal) => goal,
+            Err(GoalError(message)) => {
+                let answer = format!("**{message}**");
+                return host_commands::audit(host, run, turn, answer)
+                    .await
+                    .map(Some);
             }
-        } else if turn.council_entry_id.is_none()
-            && let Some(mut updated) = current
-                .as_ref()
-                .and_then(|goal| goal.resume_user(goal, host.wall_ms()))
-        {
-            save(host, sid, &mut updated, &policy.turn_id).await?;
-            current = Some(updated);
         }
-    }
+    } else {
+        let is_message = !policy.resumed && turn.council_entry_id.is_none();
+        let change = |old: Option<&Goal>, now| {
+            let resumed = |goal: &Goal| is_message.then(|| goal.resume_user(goal, now)).flatten();
+            Ok(old.and_then(|goal| resumed(goal).or_else(|| goal.told_in(&policy.turn_id, now))))
+        };
+        self::change::<Infallible>(host, sid, turn_id, change)
+            .await?
+            .unwrap_or_else(|never| match never {})
+    };
     let set_in = match &current {
         Some(goal) if goal.is_set_by(&turn.presentation.request) => Some(policy.turn_position),
         Some(goal) if goal.status.visible() => {
@@ -164,14 +193,7 @@ pub(super) fn is_active(state: &State) -> bool {
 pub(super) async fn halt(policy: &TurnPolicy) -> Result<Option<driver::Halt>, RunError> {
     let owned = policy.goal.lock().owner.clone();
     let Some(owner) = owned else { return Ok(None) };
-    let mut current = load(&policy.host, &policy.sid).await?;
-    if let Some(mut updated) = current
-        .as_ref()
-        .and_then(|g| g.check_budget(&owner, policy.host.wall_ms()))
-    {
-        save(&policy.host, &policy.sid, &mut updated, &policy.turn_id).await?;
-        current = Some(updated);
-    }
+    let current = own_change(policy, |goal, now| goal.check_budget(&owner, now)).await?;
     let halt = goal::halt(&owner, current.as_ref());
     policy.goal.lock().current = current;
     Ok(halt.map(|halt| driver::Halt {
@@ -183,17 +205,25 @@ pub(super) async fn halt(policy: &TurnPolicy) -> Result<Option<driver::Halt>, Ru
 
 pub(super) async fn account(
     policy: &TurnPolicy,
-    update: impl FnOnce(&Goal, &Goal, u64) -> Option<Goal>,
+    update: impl Fn(&Goal, &Goal, u64) -> Option<Goal>,
 ) -> Result<(), RunError> {
     let owned = policy.goal.lock().owner.clone();
-    if let Some(owner) = owned
-        && let Some(current) = load(&policy.host, &policy.sid).await?
-        && let Some(mut next) = update(&current, &owner, policy.host.wall_ms())
-    {
-        save(&policy.host, &policy.sid, &mut next, &policy.turn_id).await?;
-        policy.goal.lock().current = Some(next);
+    if let Some(owner) = owned {
+        let current = own_change(policy, |goal, now| update(goal, &owner, now)).await?;
+        policy.goal.lock().current = current;
     }
     Ok(())
+}
+
+/// A change that the running turn makes by itself.
+async fn own_change(
+    policy: &TurnPolicy,
+    next: impl Fn(&Goal, u64) -> Option<Goal>,
+) -> Result<Option<Goal>, RunError> {
+    let turn_id = Some(policy.turn_id.as_str());
+    let next = |old: Option<&Goal>, now| Ok(old.and_then(|goal| next(goal, now)));
+    let goal = change::<Infallible>(&policy.host, &policy.sid, turn_id, next).await?;
+    Ok(goal.unwrap_or_else(|never| match never {}))
 }
 
 /// Add the goal rules, and the voice rules of a voice turn, to the system prompt.
@@ -209,7 +239,7 @@ pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
     policy.turn_prompt.replace(section);
 }
 
-/// The words of the goal until it is complete, cancelled or cleared.
+/// The words of the goal until it is complete or cleared.
 pub(super) fn open_objective(policy: &TurnPolicy) -> Option<String> {
     let live = policy.goal.lock();
     let goal = live.current.as_ref().filter(|goal| goal.status.visible())?;
@@ -231,14 +261,16 @@ pub(super) fn shown_in(policy: &TurnPolicy) -> Option<u64> {
     .then_some(turn)
 }
 
-/// The status of an open goal. Its words are in the request that set it.
+/// The status of an open goal, or of a goal that ended in this turn. Its words are in the
+/// request that set it.
 pub(super) fn note(policy: &TurnPolicy) -> Option<context::GoalNote> {
     let is_shown = shown_in(policy).is_some();
     let live = policy.goal.lock();
-    let goal = live.current.as_ref().filter(|g| g.status.visible())?;
-    Some(context::GoalNote {
+    let goal = live.current.as_ref()?;
+    let is_open = goal.status.visible();
+    (is_open || goal.is_ended_in(&policy.turn_id)).then(|| context::GoalNote {
         status: goal.status,
-        objective: (!is_shown).then(|| goal.objective.clone()),
+        objective: (is_open && !is_shown).then(|| goal.objective.clone()),
     })
 }
 
@@ -273,20 +305,15 @@ pub(super) async fn update(
         )
     };
     let owner = live.lock().owner.clone().ok_or_else(no_goal)?;
-    let current = load(host, &sid)
-        .await
-        .map_err(run_error)?
-        .ok_or_else(no_goal)?;
-    if current.id != owner.id || current.version != owner.version {
-        return Err(no_goal());
-    }
-    let mut next = current
-        .update_goal(&status, host.wall_ms())
-        .map_err(|GoalError(message)| ApiError::new(400, "invalid-request", message))?;
-    save(host, &sid, &mut next, &activation)
-        .await
-        .map_err(run_error)?;
-    let result = json!({"goal_status":next.status});
-    live.lock().current = Some(next);
+    let changed = change(host, &sid, Some(&activation), |old, now| {
+        let is_owned = |goal: &&Goal| goal.id == owner.id && goal.version == owner.version;
+        let goal = old.filter(is_owned).ok_or_else(no_goal)?;
+        let next = goal.update_goal(&status, now);
+        next.map(Some)
+            .map_err(|GoalError(message)| ApiError::new(400, "invalid-request", message))
+    });
+    let next = changed.await.map_err(run_error)??;
+    let result = json!({"goal_status":next.as_ref().map(|goal| goal.status)});
+    live.lock().current = next;
     Ok(result)
 }

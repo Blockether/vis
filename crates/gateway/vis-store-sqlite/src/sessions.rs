@@ -11,6 +11,9 @@ pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<String>>
     one(db, LATEST_STATE, [sid], |r| r.get(0))
 }
 
+/// How many goals of a session a client can read.
+const PAST_GOALS: i64 = 50;
+
 fn map_goal(r: &Row<'_>) -> rusqlite::Result<Option<Value>> {
     let mut goal = json_col(r, "goal")?;
     if let Some(obj) = goal.as_mut().and_then(Value::as_object_mut) {
@@ -407,10 +410,37 @@ impl SessionStore for SqliteStore {
         &self,
         id: &str,
         revision: i64,
-        goal: Option<&Value>,
+        goal: &Value,
+        ended: Option<&Value>,
     ) -> vis_store::Result<bool> {
-        let goal = goal.map(serde_json::to_string).transpose()?;
-        self.write_session_metadata(id, |db| Ok(db.execute("UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0))
+        let goal = serde_json::to_string(goal)?;
+        let ended = ended.map(serde_json::to_string).transpose()?;
+        self.write_session_metadata(id, |db| {
+            let saved = db.execute("UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0;
+            if saved && ended.is_some() {
+                db.execute(
+                    "INSERT INTO session_past_goal(session_soul_id,position,goal)
+                     SELECT ?1,coalesce(max(position),0)+1,?2 FROM session_past_goal WHERE session_soul_id=?1",
+                    params![id, ended],
+                )?;
+            }
+            Ok(saved)
+        })
+    }
+
+    fn session_goals(&self, id: &str) -> vis_store::Result<Vec<Value>> {
+        self.read(|db| {
+            let mut goals = rows(
+                db,
+                "SELECT goal FROM (SELECT goal,1 AS is_present,0 AS position FROM session_soul WHERE id=?1 AND goal IS NOT NULL
+                   UNION ALL SELECT goal,0,position FROM session_past_goal WHERE session_soul_id=?1)
+                 ORDER BY is_present DESC,position DESC LIMIT ?2",
+                params![id, PAST_GOALS],
+                map_goal,
+            )?;
+            goals.reverse();
+            Ok(goals.into_iter().flatten().collect())
+        })
     }
 
     fn session_claim_checkpoint(

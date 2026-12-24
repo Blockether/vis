@@ -251,8 +251,8 @@ pub struct TurnHistory {
 }
 
 impl TurnHistory {
-    /// The model does not see a local command. It sees each goal command, or it would not know
-    /// that a goal was cancelled.
+    /// The model does not see a local command. It sees each goal command: in older turns
+    /// these also ended a goal.
     pub fn is_hidden_from_model(&self) -> bool {
         let command = self.user_request.as_deref().unwrap_or_default();
         self.is_local_command && command.split_whitespace().next() != Some("/goal")

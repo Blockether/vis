@@ -6293,6 +6293,52 @@
     {
       "audience": "sdk",
       "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "session_goals",
+          "extension": "background",
+          "tag": "observation",
+          "summary": "List the goals of a session",
+          "description": "Return the present goal of a session and the goals before it. A fork starts without the earlier goals.",
+          "section": "Sessions",
+          "statuses": {
+            "200": {
+              "description": "The latest goals, oldest first."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/goals"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "request_schema": "goal_control",
+          "response_schema": "session_goal",
+          "tag": "mutation",
+          "summary": "Pause or clear the goal",
+          "description": "Pause or clear the goal of a session at once, without a turn. A running turn stops before its next model call. A session without a goal, or a pause of an ended goal, returns 409. To set or resume a goal, submit a turn with `/goal <objective>` or `/goal resume`.",
+          "section": "Sessions",
+          "statuses": {
+            "200": {
+              "description": "The goal after the change."
+            },
+            "409": {
+              "schema": "error_response",
+              "description": "The session has no goal, or its goal cannot be paused."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/goal"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "post": {
           "request": "none",
           "response": "empty",
@@ -12720,6 +12766,38 @@
         }
       }
     },
+    "goal_control": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "clear"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "session_goals": {
+      "type": "object",
+      "properties": {
+        "goals": {
+          "type": "array",
+          "description": "The latest goals of the session, oldest first. The last one is the present goal.",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/session_goal"
+          }
+        }
+      },
+      "required": [
+        "goals"
+      ]
+    },
     "goal_transition": {
       "type": "object",
       "additionalProperties": false,
@@ -12732,7 +12810,6 @@
             "blocked",
             "budget_limited",
             "complete",
-            "cancelled",
             "cleared"
           ]
         },
@@ -12754,8 +12831,8 @@
             "goal_set",
             "pause_command",
             "resume_command",
-            "cancel_command",
             "clear_command",
+            "goal_replaced",
             "new_message",
             "model_blocked",
             "model_complete",
@@ -12813,13 +12890,9 @@
               "title": "Complete"
             },
             {
-              "const": "cancelled",
-              "title": "Cancelled"
-            },
-            {
               "const": "cleared",
               "title": "Cleared",
-              "description": "The user forgot the goal with /goal --clear. Clients show no goal, and the model does not see it. The record stays so that clients keep the highest revision."
+              "description": "The user dropped the goal with /goal clear, or set the next goal while this one was open. Clients show no open goal, and the model works toward none."
             }
           ]
         },

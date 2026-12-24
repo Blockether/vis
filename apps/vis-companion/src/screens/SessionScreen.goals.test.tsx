@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { STORY_GOAL } from '../dev/story-data';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
@@ -46,6 +46,31 @@ it('keeps an achieved goal in the header until the next message', async () => {
   open(['t1', 't2']);
   await screen.findByText('t2');
   expect(screen.queryByTitle(/^Goal:/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Goals of this session' })).toBeInTheDocument();
+});
+
+it.each(['pause', 'clear'])('sends /goal %s at once and not as a message', async (action) => {
+  const submitTurn = vi.fn();
+  const controlGoal = vi.fn(() => Promise.resolve());
+  renderSessionScreen({ session: sessionFixture({ goal: STORY_GOAL }), client: { submitTurn, controlGoal } });
+  await screen.findByTitle(/^Goal: Active/);
+  const composer = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /message/i });
+  fireEvent.change(composer, { target: { value: `/goal ${action}` } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  await waitFor(() => expect(controlGoal).toHaveBeenCalledWith(expect.any(String), action));
+  await waitFor(() => expect(composer).toHaveValue(''));
+  expect(submitTurn).not.toHaveBeenCalled();
+});
+
+it('gives a refused goal command back', async () => {
+  const controlGoal = () => Promise.reject(new Error('Cannot pause a complete goal.'));
+  renderSessionScreen({ session: sessionFixture({ goal: STORY_GOAL }), client: { controlGoal } });
+  await screen.findByTitle(/^Goal: Active/);
+  const composer = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /message/i });
+  fireEvent.change(composer, { target: { value: '/goal pause' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  await screen.findByText('Cannot pause a complete goal.');
+  expect(composer).toHaveValue('/goal pause');
 });
 
 it('refreshes an idle goal from the canonical reconnect snapshot', async () => {

@@ -862,6 +862,39 @@
         "host_mode": "created"
       },
       {
+        "id": "Session.goals",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "list[SessionGoal]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/goals",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.control_goal",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "action"
+        ],
+        "returns": "SessionGoal",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/goal",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "action"
+        ]
+      },
+      {
         "id": "Session.spaces",
         "kind": "method",
         "scope": "session",
@@ -3862,6 +3895,7 @@
       "Session.add_space",
       "Session.remove_space",
       "Session.cancel",
+      "Session.control_goal",
       "View.action",
       "View.get",
       "View.list",

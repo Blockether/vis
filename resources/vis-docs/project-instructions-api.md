@@ -18,7 +18,8 @@ Typed calls validate responses and return records. Generated methods return JSON
 | Run a template or skill | `session.send(request)` | `client.routes.post_session_turns(session_id, body=...)` |
 | Set a goal | `session.goal(objective, ...)` | `client.routes.post_session_turns(session_id, body=...)` |
 | Read goal state | `session.read()` | `client.routes.get_session(session_id)` |
-| Pause, resume, or cancel a goal | `session.send(request)` | `client.routes.post_session_turns(session_id, body=...)` |
+| Pause or clear a goal | `session.control_goal(action)` | `client.routes.post_session_goal(session_id, body=...)` |
+| List earlier goals | `session.goals()` | `client.routes.get_session_goals(session_id)` |
 
 ## List slash commands
 
@@ -66,21 +67,29 @@ if goal:
 
 | Field | Value |
 |---|---|
-| `status` | [Goal states](project-instructions.md#goal-states). Apps show `budget_limited` as "iteration-limit reached" and hide `cleared`. |
+| `status` | [Goal states](project-instructions.md#goal-states). Apps show `budget_limited` as "iteration-limit reached". |
 | `iteration_budget` | Positive integer, `None` in Python, or `null` in JSON. |
 | `iterations_used` | Zero or more. |
 | `tokens_used` | Measured input, output, and cached input tokens. These counts set no limit. |
 | `time_used_ms` | Active time through `updated_at`. While active, elapsed milliseconds are `time_used_ms + max(0, now - updated_at)`. |
 
-## Pause, resume, or cancel a goal
-
-These commands wait in the queue. To stop now, [cancel the running turn](sessions-api.md#queue-and-cancel-messages).
+## Pause, resume, or clear a goal
 
 ```python
-session.send("/goal --pause").wait(timeout=60)
-session.send("/goal --resume")
-session.send("/goal --cancel")
-session.send("/goal --clear")
+session.control_goal("pause")
+session.send("/goal resume")
+session.control_goal("clear")
 ```
 
-`--clear` sets `cleared` and [forgets the goal](project-instructions.md#forget-a-goal).
+`control_goal()` works at once and returns the goal. A running turn stops before its next model call. A session without a goal, or a pause of an ended goal, raises an error with status 409. Resume starts work, so it is a message and returns a `Turn`.
+
+These calls work from outside Vis. A block or an extension cannot change your goal.
+
+## List earlier goals
+
+```python
+for goal in session.goals():
+    print(goal["status"], goal["objective"])
+```
+
+`goals()` returns the latest 50 goals, oldest first. The last one is the present goal. A fork starts without earlier goals.

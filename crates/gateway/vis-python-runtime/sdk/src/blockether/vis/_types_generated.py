@@ -2453,7 +2453,6 @@ class GoalTransition(TypedDict):
         "blocked",
         "budget_limited",
         "complete",
-        "cancelled",
         "cleared",
     ]
     changed_at: int
@@ -2462,8 +2461,8 @@ class GoalTransition(TypedDict):
         "goal_set",
         "pause_command",
         "resume_command",
-        "cancel_command",
         "clear_command",
+        "goal_replaced",
         "new_message",
         "model_blocked",
         "model_complete",
@@ -2483,7 +2482,6 @@ class SessionGoal(TypedDict):
         "blocked",
         "budget_limited",
         "complete",
-        "cancelled",
         "cleared",
     ]
     history: NotRequired[list[GoalTransition]]
@@ -4640,6 +4638,10 @@ class QueueSendNow(TypedDict):
     skipped: list[QueueSendNowSkippedItem]
 
 
+class SessionGoals(TypedDict):
+    goals: list[SessionGoal]
+
+
 class RunningProcessesProcessesItem(TypedDict):
     session_id: str
     id: str
@@ -6720,6 +6722,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/forks": "SessionForkTurns",
     "GET /v1/sessions/:sid/fs/file": "FilePreview",
     "GET /v1/sessions/:sid/fs/openers": "FileOpeners",
+    "GET /v1/sessions/:sid/goals": "SessionGoals",
     "GET /v1/sessions/:sid/history": "SessionHistory",
     "GET /v1/sessions/:sid/history/text": "HistoryText",
     "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link": "AttachmentLink",
@@ -6855,6 +6858,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/fs/actions/remove": "SdkFsBoolean",
     "POST /v1/sessions/:sid/fs/actions/stat": "SdkFsMetadata",
     "POST /v1/sessions/:sid/fs/actions/write": "SdkFsCount",
+    "POST /v1/sessions/:sid/goal": "SessionGoal",
     "POST /v1/sessions/:sid/keybindings/run": "KeybindingRunResult",
     "POST /v1/sessions/:sid/mcp-apps/rpc": "McpAppRpcAnswer",
     "POST /v1/sessions/:sid/prompt-audit/accept": "PromptAuditAccept",

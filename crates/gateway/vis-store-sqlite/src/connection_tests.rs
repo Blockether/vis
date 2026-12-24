@@ -484,6 +484,47 @@ const OLD_SPACES: &str = "PRAGMA foreign_keys=OFF;
            setting_id TEXT NOT NULL, value TEXT NOT NULL,
            PRIMARY KEY (owner_id, setting_id));";
 
+/// Generation 55: `/goal clear` is the only way to end a goal early.
+#[test]
+fn upgrades_generation_54_cancelled_goals_to_cleared() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    let objective = r#"Send {"status":"cancelled"}"#;
+    let goal = serde_json::json!({"objective":objective,"revision":4,"status":"cancelled","history":[
+        {"status":"paused","reason":"turn_cancelled"},{"status":"cancelled","reason":"cancel_command"}]});
+    db.execute(
+        "INSERT INTO session_soul(id,owner_id,created_at,claimed_at,goal) VALUES('one','local',1,1,?1)",
+        [goal.to_string()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "DROP TABLE session_past_goal; UPDATE vis_schema SET generation=54 WHERE id=1;",
+    )
+    .unwrap();
+    drop(db);
+    let mut store = SqliteStore::open(&temp.0).unwrap();
+    let mut goal = store.session_goal("one").unwrap().unwrap();
+    assert_eq!(goal["objective"], objective);
+    assert_eq!(goal["status"], "cleared");
+    assert_eq!(goal["history"][0]["reason"], "turn_cancelled");
+    assert_eq!(
+        goal["history"][1],
+        serde_json::json!({"status":"cleared","reason":"clear_command"})
+    );
+    // The next goal moves this one to the history, once.
+    let old = goal.clone();
+    goal["objective"] = "Next".into();
+    goal["revision"] = 5.into();
+    for saved in [true, false] {
+        let next = store.session_compare_goal("one", 4, &goal, Some(&old));
+        assert_eq!(next.unwrap(), saved);
+    }
+    assert_eq!(store.session_goals("one").unwrap(), [old, goal]);
+    assert!(store.session_goals("none").unwrap().is_empty());
+    store.close();
+}
+
 /// Generation 54: only the names change, from group to Space.
 #[test]
 fn upgrades_generation_53_groups_to_space_names() {

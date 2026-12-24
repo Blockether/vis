@@ -802,6 +802,19 @@ impl World {
         tokio::time::sleep(Duration::from_millis(3)).await;
     }
 
+    /// Pause or clear the goal, as Companion does.
+    async fn control(&self, action: &str) -> (u16, Value) {
+        let path = format!("/v1/sessions/{}/goal", self.sid);
+        self.h().call("POST", &path, json!({"action":action})).await
+    }
+
+    async fn goals(&self) -> Vec<Value> {
+        let path = format!("/v1/sessions/{}/goals", self.sid);
+        let (code, body) = self.h().call("GET", &path, Value::Null).await;
+        assert_eq!(code, 200, "{body}");
+        body["goals"].as_array().unwrap().clone()
+    }
+
     async fn cancel(&self, sid: &str, turn: &str) {
         let path = format!("/v1/sessions/{sid}/turns/{turn}/cancel");
         self.h().call("POST", &path, json!({})).await;
@@ -1063,8 +1076,8 @@ impl World {
             Act::Drop => {
                 steps.clear();
                 self.vendor.aim.take();
-                self.turn(json!({"request":"/goal --cancel"}), "completed")
-                    .await;
+                let (code, goal) = self.control("clear").await;
+                assert!(code == 409 || goal["status"] == "cleared", "{goal}");
             }
             Act::FoldTurn => {
                 let old = self.steps.first().and_then(|step| step.split_once('/'));
@@ -1131,7 +1144,7 @@ fn check(seen: &[Seen]) -> Result<(), String> {
         None => {
             let is_old = |unit: &String| unit.contains(AIM);
             let is_end = |unit: &String| {
-                ["Goal: cancelled", "/goal Do"]
+                ["Goal cleared", "/goal Do"]
                     .iter()
                     .any(|end| unit.contains(end))
             };
@@ -1448,7 +1461,7 @@ async fn a_goal_that_an_old_fold_hides_is_in_the_context() {
         world.run(Act::FoldTurn).await;
         let ended = store.load_goal(world.sid.clone()).await.unwrap().unwrap();
         goal.revision = ended.revision + 1;
-        let saved = store.save_goal(world.sid.clone(), json!(goal));
+        let saved = store.save_goal(world.sid.clone(), json!(goal), None);
         assert!(saved.await.unwrap());
         drop(store);
         let turns = [Act::Steps, Act::Text, Act::Steps];
@@ -1463,4 +1476,80 @@ async fn a_goal_that_an_old_fold_hides_is_in_the_context() {
         assert_eq!(count(AIM), turns.len(), "{words}");
         assert!(count("Goal: ") > turns.len());
     }
+}
+
+/// Pause and clear need no turn and stop the running one. Each next goal keeps the one before
+/// it in the history of the session.
+#[tokio::test]
+async fn goal_commands_work_at_once_and_the_old_goals_stay() {
+    let mut world = World::new(places()[0], false).await;
+    let (code, error) = world.control("pause").await;
+    assert_eq!((code, &error["error"]["type"]), (409, &json!("goal-state")));
+    assert!(world.goals().await.is_empty());
+    let refused = json!({"request":"/goal clear"});
+    let turns = format!("/v1/sessions/{}/turns", world.sid);
+    let (code, error) = world.h().call("POST", &turns, refused).await;
+    assert_eq!(
+        (code, &error["error"]["type"]),
+        (400, &json!("goal-control"))
+    );
+
+    // The user pauses while a tool runs. The turn ends before its next model call.
+    world.plan([Next::Call("wait".into())]);
+    let turn = world.submit(json!({"request":"/goal First"})).await;
+    let gate = &world.gate;
+    world
+        .h()
+        .until(async || gate.started.swap(false, Ordering::SeqCst))
+        .await;
+    let (code, goal) = world.control("pause").await;
+    assert_eq!((code, &goal["status"]), (200, &json!("paused")));
+    gate.is_open.notify_one();
+    world.settle(&world.sid, &turn, "cancelled").await;
+    let goal = world.goals().await.remove(0);
+    assert_eq!(goal["status"], "paused");
+    assert_eq!(goal["history"][1].get("turn_id"), None);
+    assert_eq!(world.control("pause").await, (200, goal));
+
+    world.plan([Next::Text("On it."), Next::Call("goal".into())]);
+    world.plan([Next::Text("Done.")]);
+    world
+        .turn(json!({"request":"/goal resume"}), "completed")
+        .await;
+    let vendor = world.vendor.clone();
+    let is_said = |text: &str| {
+        let seen = vendor.seen.lock();
+        seen.iter().flat_map(talk).any(|unit| unit.contains(text))
+    };
+    assert!(is_said("Goal: complete") && !is_said("Goal cleared"));
+    world.plan([Next::Call("blocked".into()), Next::Text("Stuck.")]);
+    world
+        .turn(json!({"request":"/goal Second"}), "completed")
+        .await;
+    world.plan([Next::Call("goal".into()), Next::Text("Done.")]);
+    world
+        .turn(json!({"request":"/goal Third"}), "completed")
+        .await;
+    let (_, cleared) = world.control("clear").await;
+    assert!(!is_said("Goal cleared"));
+    world.run(Act::Text).await;
+    assert!(is_said("Goal cleared"));
+    assert_eq!(cleared["history"][2]["reason"], "clear_command");
+    let goals = world.goals().await;
+    let ends: Vec<_> = goals
+        .iter()
+        .map(|goal| {
+            let last = goal["history"].as_array().unwrap().last().unwrap();
+            json!([goal["objective"], goal["status"], last["reason"]])
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            json!(["First", "complete", "model_complete"]),
+            json!(["Second", "cleared", "goal_replaced"]),
+            json!(["Third", "cleared", "clear_command"]),
+        ]
+    );
+    world.close().await;
 }

@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_gateway_core::services::ShellUpdate;
 
+const CLEARED: &str = "Goal cleared";
+
 #[derive(Debug, Clone, Ord, PartialOrd, Eq, PartialEq)]
 enum Key {
     Goal,
@@ -13,7 +15,7 @@ enum Key {
     App(String),
 }
 
-/// What the context says about an open goal.
+/// What the context says about an open goal, or about a goal that ended in this turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalNote {
     pub status: Status,
@@ -136,7 +138,10 @@ impl ContextSync {
         }
         self.current.retain(|key, _| matches!(key, Key::App(_)));
         if let Some(goal) = goal {
-            let status = format!("Goal: {}", goal.status.name());
+            let status = match goal.status {
+                Status::Cleared => CLEARED.into(),
+                status => format!("Goal: {}", status.name()),
+            };
             self.current.insert(Key::Goal, status);
             if let Some(objective) = goal.objective {
                 let line = format!("Goal objective: {}", inline(&objective));
@@ -150,7 +155,7 @@ impl ContextSync {
         }
         for (key, value) in &patch {
             lines.push(match key {
-                Key::Goal => value.clone().unwrap_or_else(|| "Goal cleared".into()),
+                Key::Goal => value.clone().unwrap_or_else(|| CLEARED.into()),
                 Key::Objective => match value {
                     Some(line) => line.clone(),
                     None => continue,

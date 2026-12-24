@@ -255,14 +255,45 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('says that a goal is achieved and shows no goal after /goal --clear', () => {
-    const show = (status: SessionGoal['status']) => (
-      <SessionHeader model={{ ...model, goal: { ...STORY_GOAL, status } }} commands={{ toggleArtifacts: vi.fn() }} />
+  it('says that a goal is achieved and leaves only an icon for a past goal', () => {
+    const show = (isGoalPast: boolean) => (
+      <SessionHeader model={{ ...model, goal: { ...STORY_GOAL, status: 'complete' }, isGoalPast }} commands={{ toggleArtifacts: vi.fn() }} />
     );
-    const { rerender } = render(show('complete'));
+    const { rerender } = render(show(false));
     expect(screen.getByTitle(/^Goal: Complete/)).toHaveTextContent('Goal achieved · 32s');
-    rerender(show('cleared'));
+    rerender(show(true));
     expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
+    const icon = screen.getByRole('button', { name: 'Goals of this session' });
+    expect(icon).toHaveTextContent('');
+    fireEvent.click(icon);
+    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent(STORY_GOAL.objective);
+  });
+  it('lists the earlier goals below the present one, newest first', async () => {
+    const past = (id: string, status: SessionGoal['status'], turn_id: string): SessionGoal => ({
+      ...STORY_GOAL, id, objective: `Objective ${id}`, status,
+      history: [{ status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id }],
+    });
+    const goals = vi.fn(() => Promise.resolve([past('one', 'complete', 't1'), past('two', 'cleared', 't2'), STORY_GOAL]));
+    const jumpToGoalTurn = vi.fn();
+    render(<SessionHeader model={{ ...model, goal: STORY_GOAL }} commands={{ toggleArtifacts: vi.fn(), goals, jumpToGoalTurn }} />);
+    expect(goals).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTitle(/^Goal:/));
+    const list = within(await screen.findByRole('region', { name: 'Earlier goals' }));
+    const rows = list.getAllByRole('button', { expanded: false });
+    expect(rows.map((row) => row.textContent)).toEqual(['Objective two32s', 'Objective one32s']);
+    expect(list.getByLabelText('Goal cleared')).toBeInTheDocument();
+    fireEvent.click(rows[1]);
+    expect(rows[1]).toHaveTextContent('Goal achieved');
+    expect(list.getByRole('button', { name: /^Go to message/ })).toBeInTheDocument();
+    fireEvent.click(list.getByRole('button', { name: 'Go to goal · Objective one' }));
+    expect(jumpToGoalTurn).toHaveBeenCalledWith('t1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('says when it cannot read the earlier goals', async () => {
+    const goals = () => Promise.reject(new Error('offline'));
+    render(<SessionHeader model={{ ...model, goal: STORY_GOAL }} commands={{ toggleArtifacts: vi.fn(), goals }} />);
+    fireEvent.click(screen.getByTitle(/^Goal:/));
+    expect(await screen.findByText('Earlier goals unavailable')).toBeInTheDocument();
   });
   it('ticks active wall time, freezes inactive goals and cleans up the clock', () => {
     vi.useFakeTimers();
@@ -282,7 +313,6 @@ describe('SessionHeader', () => {
         'paused',
         'blocked',
         'budget_limited',
-        'cancelled',
       ] as const) {
         rerender(
           <SessionHeader

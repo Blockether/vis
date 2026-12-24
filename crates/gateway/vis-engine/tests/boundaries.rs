@@ -337,6 +337,29 @@ fn goal_history_tracks_transitions_across_reload_without_meter_ticks() {
     assert_schema("gateway", "session_goal", &wire);
     let next = Goal::replace(Some(&blocked), "new".into(), "Another task", None, 400).unwrap();
     assert_eq!(json!(next)["history"].as_array().map(Vec::len), Some(1));
+    let retired = blocked.retire(400);
+    assert_eq!(
+        retired.history.last().map(|end| (end.status, end.reason)),
+        Some((Status::Cleared, goal::Reason::GoalReplaced))
+    );
+    assert_schema("gateway", "session_goal", &json!(retired));
+    let done = active.update_goal("complete", 300).unwrap();
+    assert_eq!(done.retire(400), done, "an ended goal keeps its end");
+}
+
+#[test]
+fn a_cleared_goal_is_told_to_the_model_in_one_turn() {
+    let goal = Goal::replace(None, "g".into(), "Build", None, 100).unwrap();
+    let clear = |goal: &Goal| goal.control(goal::Control::Clear, 200);
+    let cleared = clear(&goal).unwrap().unwrap();
+    assert_eq!(clear(&cleared).unwrap(), None);
+    assert!(cleared.control(goal::Control::Pause, 300).is_err());
+    assert!(cleared.resume(300).is_err());
+    let told = cleared.told_in("t2", 300).unwrap();
+    assert_eq!(told.time_used_ms, 100);
+    assert!(told.is_ended_in("t2") && !told.is_ended_in("t3"));
+    assert_eq!(told.told_in("t3", 400), None);
+    assert_eq!(goal.told_in("t2", 300), None);
 }
 
 #[test]
@@ -353,12 +376,12 @@ fn goal_history_preserves_known_causes_and_bounds_the_snapshot() {
     assert_eq!(row.history[0].reason, goal::Reason::TurnFailed);
     assert_eq!(row.history[0].actor, goal::Actor::Gateway);
     for now in 201..=332 {
-        let control = if row.status == Status::Paused {
-            goal::Control::Resume
+        let next = if row.status == Status::Paused {
+            row.resume(now)
         } else {
-            goal::Control::Pause
+            row.control(goal::Control::Pause, now)
         };
-        row = row.control(control, now).unwrap().unwrap();
+        row = next.unwrap().unwrap();
     }
     assert_eq!(row.history.len(), 128);
     assert_eq!(row.history[0].changed_at, 205);
