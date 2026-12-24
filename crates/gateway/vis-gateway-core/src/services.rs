@@ -1082,13 +1082,10 @@ pub struct HostSettings {
     pub sections: Vec<SettingsExtension>,
 }
 
-/// Additional settings come from the extensions and tools that the host loads.
+/// Additional settings come from the extensions that the host loads.
 pub trait SettingHost: Send + Sync {
     fn catalog<'a>(&'a self, _target: SettingTarget<'a>) -> ApiFuture<'a, HostSettings> {
         Box::pin(async { Ok(HostSettings::default()) })
-    }
-    fn tool_names(&self, _root: Option<&str>) -> Vec<String> {
-        Vec::new()
     }
     fn write_external<'a>(
         &'a self,

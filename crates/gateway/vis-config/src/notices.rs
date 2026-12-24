@@ -309,13 +309,8 @@ fn file_notices(tier: Tier, path: &str, mut value: Value, out: &mut Vec<Notice>)
             ));
         }
     }
-    if crate::files::drop_turn_tokens(&mut value) {
-        out.push(notice(
-            Severity::Warning,
-            path,
-            "turn_limits.max_tokens",
-            RETIRED,
-        ));
+    for key in crate::files::drop_dead_keys(&mut value) {
+        out.push(notice(Severity::Warning, path, key, RETIRED));
     }
     if matches!(tier, Tier::State | Tier::Overlay) {
         for (i, _) in list(&value, "/filesystem/roots")

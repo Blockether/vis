@@ -195,7 +195,6 @@ fn private_settings_never_grant_access() {
                 "jail_network",
                 "filesystem_roots",
                 "introspection",
-                "tools_allow",
                 "automations",
                 "extensions",
                 "mcp",

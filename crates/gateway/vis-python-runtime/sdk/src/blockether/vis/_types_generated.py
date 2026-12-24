@@ -3614,13 +3614,11 @@ class Setting(TypedDict):
             "filesystem",
             "network",
             "list",
-            "tools",
             "presets",
             "models",
         ]
     ]
     is_set: NotRequired[bool]
-    suggestions: NotRequired[list[str]]
     schema: NotRequired[str]
     applies: NotRequired[
         Literal["immediate", "next_call", "next_turn", "reload", "restart"]

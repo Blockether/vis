@@ -457,8 +457,8 @@ fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
 }
 
 #[test]
-fn a_retired_turn_token_limit_is_a_warning_and_blocks_no_edit() {
-    let text = "turn_limits:\n  max_tokens: 1000\n  max_repeated_failures: 4\n";
+fn a_retired_key_is_a_warning_and_blocks_no_edit() {
+    let text = "turn_limits:\n  max_tokens: 1000\n  max_repeated_failures: 4\ntools:\n  deny: [py.check]\n";
     let files = [
         "/home/.vis/config.yml",
         "/home/.vis/state.yml",
@@ -474,19 +474,23 @@ fn a_retired_turn_token_limit_is_a_warning_and_blocks_no_edit() {
         ))
         .unwrap()
     };
-    let expected = files.map(|file| vis_config::Notice {
-        severity: vis_config::Severity::Warning,
-        file: file.into(),
-        key: "turn_limits.max_tokens".into(),
-        message: "Retired key. Vis ignores it.".into(),
+    let expected = files.map(|file| {
+        ["turn_limits.max_tokens", "tools"].map(|key| vis_config::Notice {
+            severity: vis_config::Severity::Warning,
+            file: file.into(),
+            key: key.into(),
+            message: "Retired key. Vis ignores it.".into(),
+        })
     });
-    assert_eq!(read().notices(), expected);
+    assert_eq!(read().notices(), expected.concat());
+    validate(&read().raw()).unwrap();
     for tier in [Tier::State, Tier::Overlay] {
         now(read().update(tier, |value| value["grep"] = json!({}))).unwrap();
         assert_eq!(
             read().layer(tier)["turn_limits"],
             json!({"max_repeated_failures": 4})
         );
+        assert!(read().layer(tier).get("tools").is_none());
     }
 }
 

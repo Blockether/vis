@@ -5,20 +5,20 @@ import type { Toggle } from '../../lib/types';
 import { ValueSetting } from './MachineSettings';
 
 // Regression: the row and the list editor both showed the label and the description.
-it.each(['list', 'tools', 'paths'] as const)('shows the label and description of a %s setting once', (editor) => {
+it.each(['list', 'paths'] as const)('shows the label and description of a %s setting once', (editor) => {
   const toggle: Toggle = {
-    id: 'tools_deny',
-    label: 'Turned-off tools',
-    description: 'These tools are off.',
+    id: 'jail_deny_exec',
+    label: 'Denied executables',
+    description: 'These programs are off.',
     type: 'array',
     editor,
     value: [],
   };
   render(<ValueSetting toggle={toggle} busy={false} onSave={vi.fn()} />);
-  expect(screen.getAllByText('Turned-off tools')).toHaveLength(1);
-  expect(screen.queryByText('These tools are off.')).toBeNull();
+  expect(screen.getAllByText('Denied executables')).toHaveLength(1);
+  expect(screen.queryByText('These programs are off.')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /^About / }));
-  expect(screen.getAllByText('These tools are off.')).toHaveLength(1);
+  expect(screen.getAllByText('These programs are off.')).toHaveLength(1);
 });
 
 // Regression: the name of an access editor looked like one more list legend under it.

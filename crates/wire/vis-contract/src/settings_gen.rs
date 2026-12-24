@@ -28,7 +28,6 @@ crate::vocab::vocabulary! {
         Filesystem => "filesystem",
         Network => "network",
         List => "list",
-        Tools => "tools",
         Presets => "presets",
         Models => "models",
     }
@@ -142,9 +141,6 @@ pub struct Setting {
     /// Whether a secret row has a saved value. A secret row never carries the value itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_set: Option<bool>,
-    /// Values that an editor offers as completions. Other values can still be valid.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub suggestions: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -207,7 +203,6 @@ impl Setting {
             multiline: None,
             editor: None,
             is_set: None,
-            suggestions: None,
             schema: None,
             applies: None,
             own_value: crate::nullable::Nullable::Absent,

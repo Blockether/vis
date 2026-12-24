@@ -239,7 +239,7 @@ macro_rules! access {
         }
     };
 }
-pub const ACCESS: [AccessField; 8] = [
+pub const ACCESS: [AccessField; 6] = [
     access!(
         "filesystem_roots",
         "filesystem",
@@ -299,28 +299,6 @@ pub const ACCESS: [AccessField; 8] = [
         Switch,
         None,
         true
-    ),
-    access!(
-        "tools_allow",
-        "tools",
-        "allow",
-        "Allowed tools",
-        Array,
-        Tools,
-        Some(
-            "Only these tools of each extension in the list stay on. Lists of wider scopes also apply."
-        ),
-        false
-    ),
-    access!(
-        "tools_deny",
-        "tools",
-        "deny",
-        "Turned-off tools",
-        Array,
-        Tools,
-        Some("These tools are off. Lists of wider scopes also apply."),
-        false
     ),
 ];
 impl AccessField {
@@ -669,11 +647,7 @@ impl AccessRow {
             field.section, field.key
         );
         row.schema = Some(schema);
-        row.applies = Some(if field.section == "tools" {
-            SettingApplies::NextCall
-        } else {
-            SettingApplies::NextTurn
-        });
+        row.applies = Some(SettingApplies::NextTurn);
         row.inherited_value = Nullable::Value(v.inherited.clone());
         row.parent = field.parent.then(|| "jail_enabled".into());
         if field.kind == SettingType::Boolean {

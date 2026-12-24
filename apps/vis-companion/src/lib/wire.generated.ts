@@ -1791,13 +1791,10 @@ export interface Setting {
     | 'filesystem'
     | 'network'
     | 'list'
-    | 'tools'
     | 'presets'
     | 'models';
   /** Whether a secret row has a saved value. */
   is_set?: boolean;
-  /** Values that an editor offers as completions. */
-  suggestions?: string[];
   schema?: string;
   applies?: 'immediate' | 'next_call' | 'next_turn' | 'reload' | 'restart';
   own_value?: JsonValue;
@@ -5623,17 +5620,6 @@ export interface ConfigNetwork {
   rules?: ConfigNetworkRule[];
 }
 
-/** Tool IDs, such as memo.recall. */
-export type ConfigToolList = string[];
-
-/** Tools of optional extensions that a session can call. */
-export interface ConfigTools {
-  /** Keep only these tools of each extension that the list names. */
-  allow?: ConfigToolList;
-  /** Turn these tools off. */
-  deny?: ConfigToolList;
-}
-
 export interface ConfigJail {
   enabled?: boolean;
   filesystem?: ConfigJailFilesystem;
@@ -5931,7 +5917,6 @@ export interface ConfigConfig {
   system_prompt?: ConfigPrompt;
   filesystem?: ConfigFilesystem;
   jail?: ConfigJail;
-  tools?: ConfigTools;
   environment?: ConfigEnvironment;
   db_spec?: ConfigDb;
   gateway?: ConfigGateway;

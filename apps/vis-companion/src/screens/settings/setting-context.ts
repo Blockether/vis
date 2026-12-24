@@ -4,7 +4,7 @@ import type { Toggle } from '../../lib/types';
 
 /** The editors whose own legend shows the setting's label and description, so the row adds none. */
 export const ownsLegend = (setting: Toggle) =>
-  setting.editor === 'list' || setting.editor === 'tools' || setting.editor === 'paths'
+  setting.editor === 'list' || setting.editor === 'paths'
   || setting.editor === 'filesystem' || setting.editor === 'network';
 
 /** The machine whose settings these are, so a folder field can browse its disk. */

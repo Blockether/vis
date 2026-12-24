@@ -182,7 +182,6 @@ export type SettingEditor =
   | 'filesystem'
   | 'network'
   | 'list'
-  | 'tools'
   | 'secret'
   | 'presets'
   | 'models';
@@ -266,8 +265,6 @@ export interface Toggle {
   editor?: SettingEditor;
   /** Static data for the editor. A `presets` row carries its slots and built-in presets. */
   editor_options?: PresetsOptions;
-  /** Values that the editor offers for completion, such as the tool names of a tools row. */
-  suggestions?: string[];
   schema?: string;
   /** Id of the setting that this row belongs under. */
   parent?: string;

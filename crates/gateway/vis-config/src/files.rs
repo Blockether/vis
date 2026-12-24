@@ -248,7 +248,8 @@ fn first_map(
 ) -> Result<Value, ConfigError> {
     for name in names {
         let path = join(dir, name);
-        if let Some(map) = read_map(host, files, &path) {
+        if let Some(mut map) = read_map(host, files, &path) {
+            drop_dead_keys(&mut map);
             if active
                 && let Some(problem) =
                     removed_runtime_setting(&map, |value| expand_text(value, host, false))
@@ -273,14 +274,26 @@ pub(crate) fn drop_retired(raw: &mut Value) {
             entry.shift_remove("draft");
         }
     }
-    drop_turn_tokens(raw);
+    drop_dead_keys(raw);
 }
 
-/// Remove `turn_limits.max_tokens`. True when the file has it.
-pub(crate) fn drop_turn_tokens(raw: &mut Value) -> bool {
-    raw.get_mut("turn_limits")
+/// Remove the keys that no file can have any more. Return those that this one had.
+pub(crate) fn drop_dead_keys(raw: &mut Value) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    if raw
+        .get_mut("turn_limits")
         .and_then(Value::as_object_mut)
         .is_some_and(|limits| limits.shift_remove("max_tokens").is_some())
+    {
+        found.push("turn_limits.max_tokens");
+    }
+    if raw
+        .as_object_mut()
+        .is_some_and(|keys| keys.shift_remove("tools").is_some())
+    {
+        found.push("tools");
+    }
+    found
 }
 pub(crate) fn prune_machine(raw: &mut Value) {
     drop_retired(raw);

@@ -222,24 +222,6 @@ it('edits list entries with ordinary controls', () => {
   expect(onRawChange).not.toHaveBeenCalled();
 });
 
-it('offers the tool names of a tools row for completion (issue #416)', () => {
-  const { onChange } = renderField(
-    {
-      id: 'tools_deny',
-      label: 'Denied tools',
-      type: 'array',
-      editor: 'tools',
-      suggestions: ['vis.files.read', 'vis.files.write'],
-    },
-    ['vis.files.write'],
-  );
-  const entry = screen.getByRole('combobox', { name: 'Denied tools 1' });
-  const options = document.getElementById(entry.getAttribute('list') ?? '')?.querySelectorAll('option');
-  expect([...(options ?? [])].map((option) => option.value)).toEqual(['vis.files.read', 'vis.files.write']);
-  fireEvent.change(entry, { target: { value: 'vis.files.*' } });
-  expect(onChange).toHaveBeenLastCalledWith(['vis.files.*']);
-});
-
 const rootAccessLabel: Record<string, string> = { 'read-only': 'Read only', 'read-write': 'Read and write' };
 const ruleAccessLabel: Record<string, string> = {
   'read-only': 'Read only',

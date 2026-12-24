@@ -15192,7 +15192,6 @@
             "filesystem",
             "network",
             "list",
-            "tools",
             "presets",
             "models"
           ]
@@ -15200,13 +15199,6 @@
         "is_set": {
           "type": "boolean",
           "description": "Whether a secret row has a saved value. A secret row never carries the value itself."
-        },
-        "suggestions": {
-          "type": "array",
-          "description": "Values that an editor offers as completions. Other values can still be valid.",
-          "items": {
-            "type": "string"
-          }
         },
         "schema": {
           "type": "string"

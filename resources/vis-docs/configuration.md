@@ -195,32 +195,6 @@ vis-agent -p "List the available tools" --resume --tools '*'                # ev
 Programs can change tools anytime. A busy session picks up the list at its next step.
 [Change tools by API](sessions-api.md#change-the-tools-of-a-session).
 
-### Turn tools off for a project or session
-
-Add `tools` to global or project YAML.
-
-```yaml
-# vis.yml
-tools:
-  deny:
-    - py.repl_*          # no Python REPL tools
-  allow:
-    - clj.check      # of clj, keep only these two tools
-    - clj.run_tests
-```
-
-| List | Effect |
-| --- | --- |
-| `allow` | For each named extension, keep only matching tools. New tools outside the list stay off. |
-| `deny` | Turn off matching tools. |
-
-Both lists take `--tools` names and `*` patterns. **Allowed tools** and **Turned-off tools**
-in global, project, and session settings suggest tools from the session's extensions
-and reject unmatched names.
-
-Vis combines file, scope, and `--tools` lists. Any denial wins. A session inherits its
-starter's lists. Vis loads them at startup and resume. Live changes apply on the next tool call.
-
 ## Providers and models
 
 The UI has presets and sign-in for OpenAI, Anthropic (API or coding plan), OpenAI Codex,

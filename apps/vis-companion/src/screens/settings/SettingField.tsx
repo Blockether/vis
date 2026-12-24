@@ -251,7 +251,6 @@ function StringList({
   onChange,
   disabled,
   numbers = false,
-  suggestions,
   tag,
 }: {
   path?: string;
@@ -267,24 +266,13 @@ function StringList({
   onChange: (value: SettingValue[]) => void;
   disabled: boolean;
   numbers?: boolean;
-  /** Values that each entry offers for completion. */
-  suggestions?: string[];
 }) {
   const rows = Array.isArray(value) ? value : [];
   const entries = useEditableRows(rows);
-  const suggestionsId = useId();
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-(--layout-sm)">
       <ListHeader label={`Add ${name.toLowerCase()}`} hint={hint} onAdd={() => onChange([...rows, numbers ? 0 : ''])}>
         {label}{tag}{path && <FieldStatus path={path} label={label} />}
-        {/* Hidden, so it goes in the legend: a sibling would keep the spacing margin under the legend. */}
-        {!!suggestions?.length && (
-          <datalist id={suggestionsId}>
-            {suggestions.map((suggestion) => (
-              <option key={suggestion} value={suggestion} />
-            ))}
-          </datalist>
-        )}
       </ListHeader>
       {rows.map((entry, index) => (
         <div key={entries.keys[index]} className="flex min-w-0 items-center gap-(--layout-gap)">
@@ -292,7 +280,6 @@ function StringList({
             className="min-w-0 flex-1"
             aria-label={`${name} ${index + 1}`}
             type={numbers ? 'number' : 'text'}
-            list={suggestions?.length ? suggestionsId : undefined}
             value={String(entry)}
             onChange={(event) =>
               onChange(
@@ -818,7 +805,7 @@ export function SettingField(props: FieldProps) {
       </AccessGroup>
     );
   }
-  if (setting.editor === 'list' || setting.editor === 'tools')
+  if (setting.editor === 'list')
     return (
       <StringList
         label={setting.label}
@@ -827,7 +814,6 @@ export function SettingField(props: FieldProps) {
         value={value}
         disabled={disabled}
         onChange={onChange}
-        suggestions={setting.editor === 'tools' ? setting.suggestions : undefined}
       />
     );
   return (

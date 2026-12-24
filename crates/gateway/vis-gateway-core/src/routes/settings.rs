@@ -641,18 +641,9 @@ impl Resolved {
         })
     }
 
-    fn access_wire(&self, g: &Gateway, row: &AccessRow) -> Setting {
-        let mut wire = row.wire(self.target.scope);
-        if row.field.section == "tools" {
-            let host = &g.services().configuration.settings;
-            wire.suggestions = Some(host.tool_names(self.target.root.as_deref()));
-        }
-        wire
-    }
-
-    fn get(&self, g: &Gateway, id: &str, context: Option<&Self>) -> Option<Setting> {
+    fn get(&self, id: &str, context: Option<&Self>) -> Option<Setting> {
         if let Some(row) = self.access.iter().find(|r| r.field.id == id) {
-            return Some(self.access_wire(g, row));
+            return Some(row.wire(self.target.scope));
         }
         if self.target.scope == SettingScope::Global {
             let names = [&self.agent, &self.machine];
@@ -702,7 +693,6 @@ impl Resolved {
 
     fn catalog(
         &self,
-        g: &Gateway,
         channel: Option<&str>,
         context: Option<&Self>,
         errors: &BTreeMap<String, String>,
@@ -777,7 +767,11 @@ impl Resolved {
             "Providers",
             by_group.remove("provider").unwrap_or_default(),
         );
-        let mut access: Vec<_> = self.access.iter().map(|r| self.access_wire(g, r)).collect();
+        let mut access: Vec<_> = self
+            .access
+            .iter()
+            .map(|r| r.wire(self.target.scope))
+            .collect();
         access.extend(by_group.remove("sandbox").unwrap_or_default());
         section(&mut groups, "permissions", "Permissions", access);
         for (source, rows) in by_source {
@@ -928,7 +922,7 @@ async fn read_items(
             };
             let item = if settings::setting_id(id) {
                 resolved.map_err(ApiError::clone).and_then(|row| {
-                    row.and_then(|row| row.get(g, id, context.as_ref()))
+                    row.and_then(|row| row.get(id, context.as_ref()))
                         .ok_or_else(|| unknown(id))
                 })
             } else {
@@ -960,7 +954,6 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         answer(
             200,
             json!(r.catalog(
-                g,
                 req.query_raw("channel").as_deref(),
                 context.as_ref(),
                 &BTreeMap::new(),
@@ -1109,37 +1102,6 @@ fn explicit_name(r: &Resolved, edit: &Edit, batch: bool) -> Result<Vec<Change>, 
     Ok([name].into_iter().chain(lock).collect())
 }
 
-fn tool_match(known: &str, given: &str) -> bool {
-    fn globe(p: &[u8], s: &[u8]) -> bool {
-        let (mut i, mut j, mut star, mut back) = (0, 0, None, 0);
-        while let Some(&sj) = s.get(j) {
-            if p.get(i).is_some_and(|c| *c != b'*' && *c == sj) {
-                i += 1;
-                j += 1;
-            } else if p.get(i) == Some(&b'*') {
-                star = Some(i);
-                i += 1;
-                back = j;
-            } else if let Some(at) = star {
-                back += 1;
-                j = back;
-                i = at + 1;
-            } else {
-                return false;
-            }
-        }
-        p.iter().skip(i).all(|c| *c == b'*')
-    }
-    let clean = given
-        .split_once('.')
-        .map(|(prefix, tail)| format!("{prefix}.{}", tail.replace('-', "_")));
-    let given = clean.as_deref().unwrap_or(given);
-    globe(given.as_bytes(), known.as_bytes())
-        || known.strip_suffix('*').is_some_and(|prefix| {
-            given.starts_with(prefix) || globe(given.as_bytes(), prefix.as_bytes())
-        })
-}
-
 fn prepare<'a>(
     g: &'a Gateway,
     r: &'a Resolved,
@@ -1172,31 +1134,6 @@ fn prepare<'a>(
                     return Err(failure(400, "Access settings take value or inherit", None));
                 }
             };
-            if let Some(values) = selected
-                .as_ref()
-                .and_then(Value::as_array)
-                .filter(|_| field.section == "tools")
-            {
-                let tools = host.tool_names(r.target.root.as_deref());
-                if !tools.is_empty() {
-                    let unknown: Vec<_> = values
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .filter(|name| !tools.iter().any(|known| tool_match(known, name)))
-                        .collect();
-                    if !unknown.is_empty() {
-                        return Err(setting_error(
-                            400,
-                            "tool/unknown",
-                            format!(
-                                "Unknown tool: {}. Choose a suggested name.",
-                                unknown.join(", ")
-                            ),
-                            None,
-                        ));
-                    }
-                }
-            }
             change = Change::setting(id, Some(field.section), field.key, selected);
         } else {
             let get = || r.toggles.iter().find(|r| r.spec.id == id);
@@ -1453,7 +1390,7 @@ fn set<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Res
         let changes = prepare(g, &r, &edit, false).await?;
         let (after, mut errors) = write(g, r, &changes, false).await?;
         let id = edit.id.as_str();
-        let mut row = after.get(g, id, None).ok_or_else(|| unknown(id))?;
+        let mut row = after.get(id, None).ok_or_else(|| unknown(id))?;
         row.change_error = errors.remove(id);
         answer(200, json!(row))
     })
@@ -1499,7 +1436,7 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
         let channel = form.channel.or_else(|| req.query_raw("channel"));
         answer(
             200,
-            json!(after.catalog(g, channel.as_deref(), context.as_ref(), &errors)),
+            json!(after.catalog(channel.as_deref(), context.as_ref(), &errors)),
         )
     })
 }
