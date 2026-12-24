@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const cli = fileURLToPath(import.meta.resolve('react-doctor'));
 // Read the full report even on warnings. The wrapper rejects every finding below.
+// The cache compares file contents: 0.2 s instead of 5 s. CI always scans each file.
 const scan = spawnSync(process.execPath, [
-  cli, '.', '--lint', '--no-supply-chain', '--no-score', '--no-cache',
+  cli, '.', '--lint', '--no-supply-chain', '--no-score', ...(process.env.CI ? ['--no-cache'] : []),
   '--blocking', 'none', '--json-compact', '--json', '--yes',
 ], { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
 
