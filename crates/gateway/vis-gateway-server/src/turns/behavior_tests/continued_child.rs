@@ -106,7 +106,14 @@ fn a_ping_before_the_cancelled_turn_settles_starts_the_next_turn() {
         let state = t.h.turns.session(&t.child);
         let cancel = t.mark_cancelled(&mut *state.lock().await, &old).await;
         // The run leaves Council before it settles.
-        t.h.turns.0.contexts.lock().remove(&t.child);
+        t.h.turns
+            .0
+            .runs
+            .lock()
+            .active
+            .get_mut(&t.child)
+            .unwrap()
+            .council = None;
         let entry = t.ping().await;
         assert_eq!(entry["tasks"][0]["session_id"], t.child.as_str(), "{entry}");
         cancel.stop();

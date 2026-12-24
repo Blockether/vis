@@ -1157,7 +1157,7 @@ fn a_child_cancelled_between_two_steps_never_ends_as_failed() {
             )
         })
         .await;
-        h.until(async || !h.turns.0.active.lock().contains_key(&child))
+        h.until(async || !h.turns.0.runs.lock().active.contains_key(&child))
             .await;
         let turn = status(&h, &child, tid).await;
         let row = h.store.agent_get(child).await.unwrap().unwrap();
@@ -1209,11 +1209,11 @@ fn check_tool_fields(automation: bool) {
         script.reply("First tool call.");
         for sid in [api.as_str(), leader, child.as_str()] {
             if sid == child && automation {
-                h.until(async || !h.turns.0.active.lock().contains_key(leader))
+                h.until(async || !h.turns.0.runs.lock().active.contains_key(leader))
                     .await;
                 let row = h.store.agent_get(child.clone()).await.unwrap().unwrap();
                 assert_eq!(row["leader_id"], leader);
-                h.turns.0.active.lock().insert(
+                h.turns.0.runs.lock().active.insert(
                     leader.into(),
                     ActiveRun {
                         automation: true,
@@ -1222,6 +1222,7 @@ fn check_tool_fields(automation: bool) {
                         cancel: Arc::new(Cancel::default()),
                         landed: false,
                         inspection: Default::default(),
+                        council: None,
                     },
                 );
             }
@@ -1240,7 +1241,7 @@ fn check_tool_fields(automation: bool) {
             assert_eq!(fields.get("progress"), None, "{sid}");
         }
         if automation {
-            h.turns.0.active.lock().remove(leader);
+            h.turns.0.runs.lock().active.remove(leader);
         }
         h.stop().await;
     });
@@ -2401,11 +2402,11 @@ fn a_message_after_a_stored_failure_is_not_held() {
         let tid = first["turn_id"].as_str().unwrap();
         h.until(async || script.calls.lock().len() == 1).await;
         let run = {
-            let active = h.turns.0.active.lock();
+            let runs = h.turns.0.runs.lock();
             Run {
                 session_id: sid.clone(),
                 turn_id: tid.into(),
-                run_id: active[&sid].run_id.clone(),
+                run_id: runs.active[&sid].run_id.clone(),
             }
         };
         let end = Record::End {
@@ -2657,6 +2658,98 @@ fn cancel_ends_a_turn_that_its_run_left_running() {
         assert_eq!(code, 200, "{answer}");
         assert_eq!(answer["status"], "cancelled", "{answer}");
         assert_eq!(status(&h, &sid, &tid).await, "cancelled");
+        h.stop().await;
+    });
+}
+
+/// A drain runs on another thread: it must see a turn from its admission to its end.
+#[test]
+fn a_turn_counts_as_running_from_its_admission_to_its_end() {
+    const TURNS: usize = 30;
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        for _ in 0..TURNS {
+            script.reply("Done.");
+        }
+        let titles = false;
+        let h = Harness::start(&home, "vis.db", Scripted { script, titles }, "{}").await;
+        let sid = h.session(Some("Counted")).await;
+        let done = Arc::new(AtomicBool::new(false));
+        let watch = std::thread::spawn({
+            let (turns, done) = (h.turns.clone(), done.clone());
+            move || {
+                let (mut starts, mut before) = (0, 0);
+                while !done.load(Ordering::SeqCst) {
+                    let now = turns.running_count();
+                    starts += usize::from(before == 0 && now != 0);
+                    before = now;
+                }
+                starts
+            }
+        });
+        for _ in 0..TURNS {
+            h.submit(&sid, json!({"request":"next"})).await;
+            h.until(async || h.turns.running_count() == 0).await;
+        }
+        done.store(true, Ordering::SeqCst);
+        assert!(watch.join().unwrap() <= TURNS);
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_drain_parks_the_running_turn_and_admits_no_other() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.hold("Slow reply.");
+        let titles = false;
+        let h = Harness::start(&home, "vis.db", Scripted { script, titles }, "{}").await;
+        let sid = h.session(Some("Drained")).await;
+        h.submit(&sid, json!({"request":"a slow turn"})).await;
+        let early = h.turns.claim().unwrap();
+        assert_eq!(h.turns.running_count(), 2);
+        drop(early);
+        let drained = h.turns.drain_turns(0, 5_000).await.unwrap();
+        assert_eq!((drained.forced, drained.running), (1, 0));
+        assert_eq!(drained.parked, 1);
+        assert!(h.turns.claim().is_none());
+        let next = h.submit(&sid, json!({"request":"later"})).await;
+        assert_eq!(next["status"], "queued", "{next}");
+        assert_eq!(h.turns.running_count(), 0);
+        h.stop().await;
+    });
+}
+
+/// Retention runs on another thread. A session must never get two queues.
+#[test]
+fn retention_never_takes_the_slot_of_a_request() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        let titles = false;
+        let h = Harness::start(&home, "vis.db", Scripted { script, titles }, "{}").await;
+        let done = Arc::new(AtomicBool::new(false));
+        let reaper = std::thread::spawn({
+            let (turns, done) = (h.turns.clone(), done.clone());
+            move || {
+                while !done.load(Ordering::SeqCst) {
+                    if let Some(slot) = turns.0.sessions.lock().get_mut("s") {
+                        slot.released = true;
+                    }
+                    turns.reap_session("s", 0, 0);
+                }
+            }
+        });
+        let mut split = 0;
+        for _ in 0..20_000 {
+            let held = h.turns.session("s");
+            split += usize::from(!Arc::ptr_eq(&held, &h.turns.session("s")));
+        }
+        done.store(true, Ordering::SeqCst);
+        reaper.join().unwrap();
+        assert_eq!(split, 0);
         h.stop().await;
     });
 }

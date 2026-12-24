@@ -23,20 +23,21 @@ impl NativeTurns {
     }
 
     pub(super) async fn drain_turns(&self, timeout: u64, grace: u64) -> Result<Drain, ApiError> {
-        self.0.draining.store(true, Ordering::SeqCst);
+        self.0.runs.lock().draining = true;
         let forced = self.wait_until_idle(timeout).await;
-        if forced != 0 {
-            self.0.force_park.store(true, Ordering::SeqCst);
-        }
         for warmer in self.0.warmers.lock().values() {
             warmer.disarm();
         }
-        for active in self.0.active.lock().values() {
-            active.cancel.force_park()
+        {
+            let mut runs = self.0.runs.lock();
+            runs.force_park |= forced != 0;
+            for run in runs.active.values() {
+                run.cancel.force_park();
+            }
         }
         let running = self.wait_until_idle(grace).await;
         Ok(Drain {
-            parked: self.0.parked.load(Ordering::SeqCst),
+            parked: self.0.runs.lock().parked,
             forced,
             running,
         })
@@ -51,9 +52,7 @@ impl NativeTurns {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     let Some(inner) = host.upgrade() else { return };
                     let this = Self(inner);
-                    if this.0.draining.load(Ordering::SeqCst)
-                        || !this.0.waiting_for_owner.load(Ordering::SeqCst)
-                    {
+                    if this.draining() || !this.0.waiting_for_owner.load(Ordering::SeqCst) {
                         return;
                     }
                     if let Err(error) = this.load_pending().await {
@@ -79,7 +78,9 @@ impl NativeTurns {
             .store(!live_foreign.is_empty(), Ordering::SeqCst);
         let mut queued = BTreeSet::new();
         for row in pending.turns {
-            if live_foreign.contains(&row.session_id) || self.0.draining.load(Ordering::SeqCst) {
+            // Hold the claim until the resumed turn is active.
+            let claimed = self.claim();
+            if live_foreign.contains(&row.session_id) || claimed.is_none() {
                 if row.kind == PendingKind::Parked && row.owner.owner_pid.is_some_and(pid_alive) {
                     self.0.events.resuming(&row.session_id, &row.turn_id);
                 }

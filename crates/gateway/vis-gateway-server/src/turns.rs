@@ -35,7 +35,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
 };
 use tokio::{
@@ -310,6 +310,41 @@ struct ActiveRun {
     cancel: Arc<Cancel>,
     landed: bool,
     inspection: injection::Run,
+    /// The turn is in Council from its prompt until its last step.
+    council: Option<CouncilRun>,
+}
+
+/// The turns of this host and its drain state. They change together under one lock.
+#[derive(Default)]
+struct Runs {
+    active: HashMap<String, ActiveRun>,
+    /// Admitted turns that are not active yet.
+    claims: usize,
+    draining: bool,
+    force_park: bool,
+    parked: usize,
+}
+
+impl Runs {
+    fn council(&self, sid: &str) -> Option<&CouncilRun> {
+        self.active.get(sid)?.council.as_ref()
+    }
+
+    /// Remove the run, but not a later run of the same session.
+    fn remove(&mut self, sid: &str, run_id: &str) {
+        if self.active.get(sid).is_some_and(|run| run.run_id == run_id) {
+            self.active.remove(sid);
+        }
+    }
+}
+
+/// Counts one admitted turn until it is active. A drain waits for it.
+struct Claim<'a>(&'a Lock<Runs>);
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let mut runs = self.0.lock();
+        runs.claims = runs.claims.saturating_sub(1);
+    }
 }
 
 struct Inner {
@@ -320,17 +355,12 @@ struct Inner {
     sessions: Lock<HashMap<String, SessionSlot>>,
     warmers: Lock<HashMap<String, CacheWarmer>>,
     injection: std::sync::OnceLock<injection::Guard>,
-    contexts: Lock<HashMap<String, CouncilRun>>,
     suspended: Lock<HashMap<String, String>>,
     gateway: Lock<Weak<Gateway>>,
     tasks: Lock<JoinSet<()>>,
-    draining: AtomicBool,
-    parked: AtomicUsize,
-    active: Lock<HashMap<String, ActiveRun>>,
+    runs: Lock<Runs>,
     /// Activations of direct blocks (POST /v1/sessions/:sid/run), as (session, activation).
     blocks: Lock<HashSet<(String, String)>>,
-    reserving: AtomicUsize,
-    force_park: AtomicBool,
     owner: vis_store::PendingOwner,
     waiting_for_owner: AtomicBool,
     titling: Arc<vis_engine::title::Titling>,
@@ -362,16 +392,11 @@ impl NativeTurns {
             sessions: Default::default(),
             warmers: Default::default(),
             injection: Default::default(),
-            contexts: Default::default(),
             suspended: Default::default(),
             gateway: Default::default(),
             tasks: Default::default(),
-            draining: AtomicBool::new(false),
-            parked: AtomicUsize::new(0),
-            active: Default::default(),
+            runs: Default::default(),
             blocks: Default::default(),
-            reserving: AtomicUsize::new(0),
-            force_park: AtomicBool::new(false),
             waiting_for_owner: AtomicBool::new(false),
             titling: Arc::default(),
         }))
@@ -393,28 +418,42 @@ impl NativeTurns {
         {
             glog!(session = sid; "Cannot recover queued subagents: {error:?}");
         }
-        self.0.contexts.lock().insert(
-            sid.into(),
-            CouncilRun {
-                parent: ParentContext {
-                    turn_id: turn.turn_id.clone(),
-                    activation_id: turn.turn_id.clone(),
-                    route: route.map(|r| ModelPin {
-                        provider: r.provider.clone(),
-                        model: r.model.clone(),
-                    }),
-                    checkpoint: None,
-                },
-                position: turn.position,
-                iteration: None,
+        let council = CouncilRun {
+            parent: ParentContext {
+                turn_id: turn.turn_id.clone(),
+                activation_id: turn.turn_id.clone(),
+                route: route.map(|r| ModelPin {
+                    provider: r.provider.clone(),
+                    model: r.model.clone(),
+                }),
+                checkpoint: None,
             },
-        );
+            position: turn.position,
+            iteration: None,
+        };
+        if let Some(run) = self.0.runs.lock().active.get_mut(sid) {
+            run.council = Some(council);
+        }
         if leader
             && let Some(gw) = self.gateway()
             && let Err(error) = agents::advance_waiting(&gw, sid).await
         {
             glog!(session = sid; "Cannot advance waiting subagents: {error:?}");
         }
+    }
+
+    fn draining(&self) -> bool {
+        self.0.runs.lock().draining
+    }
+
+    /// Admit one turn. A host that drains admits none.
+    fn claim(&self) -> Option<Claim<'_>> {
+        let mut runs = self.0.runs.lock();
+        if runs.draining {
+            return None;
+        }
+        runs.claims = runs.claims.saturating_add(1);
+        Some(Claim(&self.0.runs))
     }
 
     fn gateway(&self) -> Option<Arc<Gateway>> {
@@ -435,26 +474,32 @@ impl NativeTurns {
         self.0.events.clear_session_metrics(sid);
         let idle = {
             let mut sessions = self.0.sessions.lock();
-            sessions.get_mut(sid).is_none_or(|slot| {
+            let idle = sessions.get_mut(sid).is_none_or(|slot| {
                 slot.released = true;
                 slot.idle()
-            })
+            });
+            if idle && self.0.events.release_session(sid) {
+                self.0.suspended.lock().remove(sid);
+                self.drop_session(&mut sessions, sid);
+            }
+            idle
         };
         // A root change can release host resources during a turn. Only a deleted
         // session may discard a queue slot that is still in use.
-        let deleted = !idle && matches!(self.0.store.session_scope(sid.into()).await, Ok(None));
-        if deleted && let Some(run) = self.0.active.lock().get(sid) {
-            run.cancel.stop();
-        }
-        if deleted || (idle && self.0.events.release_session(sid)) {
+        if !idle && matches!(self.0.store.session_scope(sid.into()).await, Ok(None)) {
+            if let Some(run) = self.0.runs.lock().active.get_mut(sid) {
+                run.cancel.stop();
+                run.council = None;
+            }
             self.0.suspended.lock().remove(sid);
-            self.drop_session(sid);
+            self.drop_session(&mut self.0.sessions.lock(), sid);
         }
     }
 
-    fn drop_session(&self, sid: &str) {
-        self.0.sessions.lock().remove(sid);
-        self.0.contexts.lock().remove(sid);
+    /// The caller holds the slot map from its idle check on. Otherwise a new user could
+    /// take the old slot, and the session would get two queues.
+    fn drop_session(&self, sessions: &mut HashMap<String, SessionSlot>, sid: &str) {
+        sessions.remove(sid);
         self.0.events.touch_session(sid);
         self.release_cache_warmer(sid);
     }
@@ -478,21 +523,20 @@ impl NativeTurns {
     }
 
     fn reap_session(&self, sid: &str, now: u64, ttl_ms: u64) {
-        let sessions = self.0.sessions.lock();
+        let mut sessions = self.0.sessions.lock();
         let slot = sessions.get(sid);
         if slot.is_some_and(|slot| !slot.idle()) {
             self.0.events.touch_session(sid);
             return;
         }
         let released = slot.is_some_and(|slot| slot.released);
-        drop(sessions);
         if (released || (ttl_ms != 0 && self.0.events.idle_for(sid, now) >= ttl_ms))
             && self.0.events.release_session(sid)
         {
             if released {
                 self.0.suspended.lock().remove(sid);
             }
-            self.drop_session(sid);
+            self.drop_session(&mut sessions, sid);
         }
     }
 
@@ -610,20 +654,24 @@ impl NativeTurns {
         let warmer = self.warmer(&sid);
         warmer.disarm();
         let cancel = Arc::new(Cancel::default());
-        if self.0.force_park.load(Ordering::SeqCst) {
-            cancel.force_park()
+        {
+            let mut runs = self.0.runs.lock();
+            if runs.force_park {
+                cancel.force_park();
+            }
+            runs.active.insert(
+                sid.clone(),
+                ActiveRun {
+                    automation: turn.input.automation,
+                    turn_id: turn.turn_id.clone(),
+                    run_id: run_id.clone(),
+                    cancel: cancel.clone(),
+                    landed: false,
+                    inspection: Default::default(),
+                    council: None,
+                },
+            );
         }
-        self.0.active.lock().insert(
-            sid.clone(),
-            ActiveRun {
-                automation: turn.input.automation,
-                turn_id: turn.turn_id.clone(),
-                run_id: run_id.clone(),
-                cancel: cancel.clone(),
-                landed: false,
-                inspection: Default::default(),
-            },
-        );
         let mut tasks = self.0.tasks.lock();
         while tasks.try_join_next().is_some() {}
         tasks.spawn_local(async move {
@@ -632,7 +680,7 @@ impl NativeTurns {
             {
                 let mut slot = state.lock().await;
                 if slot.queue.running() != Some(&id) || slot.live.is_some() {
-                    this.0.active.lock().remove(&sid);
+                    this.0.runs.lock().remove(&sid, &run_id);
                     return;
                 }
                 if slot
@@ -664,7 +712,7 @@ impl NativeTurns {
             // Council can label work for the leader without asking the user for input.
             let leader = child.as_ref().and_then(|row| row["leader_id"].as_str());
             let automated = turn.input.automation || leader.is_some_and(|id| {
-                this.0.active.lock().get(id).is_some_and(|run| run.automation)
+                this.0.runs.lock().active.get(id).is_some_and(|run| run.automation)
             });
             let public_work = !automated
                 && vis_gateway_core::store::context::interactive(&facts.session.channel, false);
@@ -947,11 +995,22 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             drop(execution.tools);
             drop(permit);
             this.0.events.clear_running_turn(&sid);
-            this.0.contexts.lock().remove(&sid);
+            if let Some(run) = this.0.runs.lock().active.get_mut(&sid) {
+                run.council = None;
+            }
             let mut slot = state.lock().await;
             slot.live = None;
             slot.goal = None;
-            this.0.active.lock().remove(&sid);
+            let parked = matches!(result, Ok(RunResult::Parked { .. }));
+            if parked {
+                this.0.events.hub().park_started_attach_turn(&sid, &id);
+            }
+            {
+                // A drain that sees no active run also sees each parked one.
+                let mut runs = this.0.runs.lock();
+                runs.remove(&sid, &run_id);
+                runs.parked = runs.parked.saturating_add(usize::from(parked));
+            }
             let (landing, count, content) = match result {
                 Ok(RunResult::Terminal(value)) => (
                     match value.status {
@@ -963,11 +1022,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     value.iteration_count,
                     value.content,
                 ),
-                Ok(RunResult::Parked { .. }) => {
-                    this.0.events.hub().park_started_attach_turn(&sid, &id);
-                    this.0.parked.fetch_add(1, Ordering::SeqCst);
-                    return;
-                }
+                Ok(RunResult::Parked { .. }) => return,
                 Err(error) => {
                     glog!(session = sid; "Turn {id} stopped: {error:?}");
                     // A cancel settles the turn later when the store refuses this end.
@@ -1001,7 +1056,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 gw.team().end_watches(&sid);
             }
             if child.is_none()
-                && !this.0.draining.load(Ordering::SeqCst)
+                && !this.draining()
                 && let Some(source) = match landing {
                     Landing::UserCancelled => Some("parent-cancel"),
                     Landing::Failed => Some("parent-failed"),
@@ -1013,7 +1068,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 slot = state.lock().await;
             }
             let mut queue = slot.queue.clone();
-            queue.set_draining(this.0.draining.load(Ordering::SeqCst));
+            queue.set_draining(this.draining());
             let answer = content.iter().rev().find(|part| part["type"] == "prose")
                 .and_then(|part| part["markdown"].as_str())
                 .map(|text| text.chars().take(3000).collect::<String>());
@@ -1155,7 +1210,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
     ) -> Result<Option<oneshot::Receiver<()>>, ApiError> {
         let sid = &facts.session.id;
         let launch = effects.launch.as_deref().and_then(|id| queue.get(id));
-        if launch.is_some() && !self.0.draining.load(Ordering::SeqCst) {
+        if launch.is_some() && !self.draining() {
             self.follow_leader_root(sid).await?;
         }
         let current = if launch.is_some() {
@@ -1167,12 +1222,12 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         let rooted = launch.and_then(|turn| turn_facts(facts, turn));
         let facts = rooted.as_ref().unwrap_or(facts);
         let execution = match launch.cloned() {
-            Some(turn) if !self.0.draining.load(Ordering::SeqCst) => {
-                Some(self.prepare_execution(facts, turn).await?)
-            }
+            Some(turn) if !self.draining() => Some(self.prepare_execution(facts, turn).await?),
             _ => None,
         };
-        if self.0.draining.load(Ordering::SeqCst) {
+        // Hold the claim until the turn is active. A drain gives no more claims.
+        let claimed = execution.as_ref().and_then(|_| self.claim());
+        if claimed.is_none() {
             queue.defer_launch(self.wall_ms(), &mut effects);
         }
         let checkpoint = effects
@@ -1182,11 +1237,9 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             .map(|(turn, exec)| {
                 crate::store::restart::Checkpoint::initial(turn, exec.route.clone())
             });
-        let claiming = checkpoint.as_ref().map(|_| Reserve::new(&self.0.reserving));
         let claim = self
             .commit_queue(sid, &queue, checkpoint, Vec::new())
             .await?;
-        drop(claiming);
         let started = if let Some((claim, (mut turn, exec))) = claim.zip(execution) {
             turn.position = u64::try_from(claim.position).ok();
             queue.set_running_position(turn.position);
@@ -1194,6 +1247,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         } else {
             None
         };
+        drop(claimed);
         slot.queue = queue;
         slot.keep_committed_receipts();
         slot.changed.notify_waiters();
@@ -1218,19 +1272,6 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             .await?;
         self.0.events.set_queue(sid, rows, queue.hold());
         Ok(claim)
-    }
-}
-
-struct Reserve<'a>(&'a AtomicUsize);
-impl<'a> Reserve<'a> {
-    fn new(count: &'a AtomicUsize) -> Self {
-        count.fetch_add(1, Ordering::SeqCst);
-        Self(count)
-    }
-}
-impl Drop for Reserve<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -1425,8 +1466,9 @@ impl Turns for NativeTurns {
 
     fn injection_risk(&self, sid: &str) -> bool {
         self.0
-            .active
+            .runs
             .lock()
+            .active
             .get(sid)
             .is_some_and(|run| run.inspection.restricted())
     }
@@ -1437,10 +1479,10 @@ impl Turns for NativeTurns {
 
     fn parent_context(&self, sid: &str) -> Option<ParentContext> {
         self.0
-            .contexts
+            .runs
             .lock()
-            .get(sid)
-            .map(|ctx| ctx.parent.clone())
+            .council(sid)
+            .map(|council| council.parent.clone())
     }
 
     fn wait_for_input<'a>(&'a self, sid: &'a str, activation: &'a str) -> LocalFuture<'a, ()> {
@@ -1479,8 +1521,9 @@ impl Turns for NativeTurns {
 
     fn active_activation(&self, sid: &str, activation: &str) -> bool {
         self.0
-            .active
+            .runs
             .lock()
+            .active
             .get(sid)
             .is_some_and(|active| active.turn_id == activation)
             || self
@@ -1492,21 +1535,21 @@ impl Turns for NativeTurns {
     }
 
     fn council_source(&self, sid: &str, activation: &str) -> Option<Value> {
-        self.0.contexts.lock().get(sid)?.source(activation)
+        self.0.runs.lock().council(sid)?.source(activation)
     }
 
     fn council_members(&self) -> Vec<council::Member> {
-        let active = self.0.active.lock();
-        self.0
-            .contexts
-            .lock()
+        let runs = self.0.runs.lock();
+        runs.active
             .iter()
             // A stopped turn reads no more pings, although its tool can still unwind.
-            .filter(|(sid, _)| active.get(*sid).is_none_or(|run| !run.cancel.stopped()))
-            .map(|(sid, ctx)| council::Member {
-                session_id: sid.clone(),
-                activation_id: ctx.parent.activation_id.clone(),
-                state: "running",
+            .filter(|(_, run)| !run.cancel.stopped())
+            .filter_map(|(sid, run)| {
+                Some(council::Member {
+                    session_id: sid.clone(),
+                    activation_id: run.council.as_ref()?.parent.activation_id.clone(),
+                    state: "running",
+                })
             })
             .collect()
     }
@@ -1531,17 +1574,13 @@ impl Turns for NativeTurns {
     }
 
     fn running_count(&self) -> usize {
-        self.0.active.lock().len() + self.0.reserving.load(Ordering::SeqCst)
+        let runs = self.0.runs.lock();
+        runs.active.len() + runs.claims
     }
 
     fn status_running_count(&self) -> usize {
-        self.0
-            .active
-            .lock()
-            .values()
-            .filter(|run| !run.landed)
-            .count()
-            + self.0.reserving.load(Ordering::SeqCst)
+        let runs = self.0.runs.lock();
+        runs.active.values().filter(|run| !run.landed).count() + runs.claims
     }
 
     fn drain(&self, timeout_ms: u64, grace_ms: u64) -> ApiFuture<'_, Drain> {
@@ -1554,11 +1593,10 @@ impl Turns for NativeTurns {
 
     fn shutdown(&self) -> ApiFuture<'_, ()> {
         Box::pin(async move {
-            if self.running_count() != 0 {
-                let result = self.drain_turns(0, 8_000).await?;
-                if result.running != 0 {
-                    glog!("{} turns did not park before shutdown.", result.running);
-                }
+            // Also without a turn: from here on nothing starts one.
+            let result = self.drain_turns(0, 8_000).await?;
+            if result.running != 0 {
+                glog!("{} turns did not park before shutdown.", result.running);
             }
             let mut tasks = self.0.tasks.take();
             tasks.shutdown().await;
@@ -1616,7 +1654,7 @@ impl NativeTurns {
             .uuid()
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate a turn ID."))?;
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.0.draining.load(Ordering::SeqCst));
+        queue.set_draining(self.draining());
         let accepted = queue
             .submit_council(
                 Admission {
@@ -1728,7 +1766,7 @@ impl NativeTurns {
         }
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.0.draining.load(Ordering::SeqCst));
+        queue.set_draining(self.draining());
         let effects = queue.expire_edits(now);
         if effects.is_empty() {
             return Ok(());
@@ -1818,7 +1856,7 @@ impl NativeTurns {
         }
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.0.draining.load(Ordering::SeqCst));
+        queue.set_draining(self.draining());
         let mut effects = QueueEffects::default();
         let mut signal = None;
         let mut status = 200;
@@ -2092,8 +2130,7 @@ impl NativeTurns {
         };
         // A queued turn that cannot be saved is not accepted.
         let queued = op == Operation::Submit
-            && (value.get("status").and_then(Value::as_str) == Some("queued")
-                || self.0.draining.load(Ordering::SeqCst));
+            && (value.get("status").and_then(Value::as_str) == Some("queued") || self.draining());
         let started = self
             .transition(&mut slot, queue, effects, &session, state.clone())
             .await
@@ -2340,8 +2377,9 @@ impl driver::Events for NativeTurns {
         Box::pin(async move {
             let current = self
                 .0
-                .active
+                .runs
                 .lock()
+                .active
                 .get(&run.session_id)
                 .is_some_and(|active| {
                     active.turn_id == run.turn_id && active.run_id == run.run_id && !active.landed
@@ -2365,7 +2403,7 @@ impl driver::Events for NativeTurns {
                 event.kind,
                 "turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted"
             ) {
-                if let Some(active) = self.0.active.lock().get_mut(&run.session_id)
+                if let Some(active) = self.0.runs.lock().active.get_mut(&run.session_id)
                     && active.turn_id == run.turn_id
                 {
                     active.landed = true;
@@ -2863,7 +2901,7 @@ impl driver::Policy for TurnPolicy {
     }
 
     fn park_requested(&self) -> bool {
-        self.host.0.draining.load(Ordering::SeqCst)
+        self.host.draining()
     }
 
     fn mask<'a>(&'a self, session: &'a str, text: &'a str) -> LocalFuture<'a, String> {
@@ -3103,7 +3141,9 @@ impl driver::Policy for TurnPolicy {
 
     fn before_send(&self, request: &driver::CallRequest) {
         self.sent_at.set(Some(self.host.wall_ms()));
-        if let Some(value) = self.host.0.contexts.lock().get_mut(&self.sid) {
+        let mut runs = self.host.0.runs.lock();
+        let run = runs.active.get_mut(&self.sid);
+        if let Some(value) = run.and_then(|run| run.council.as_mut()) {
             value.iteration = Some(request.iteration);
             value.parent.route = request.route.as_ref().map(|route| ModelPin {
                 provider: route.provider.clone(),
@@ -3170,14 +3210,12 @@ impl driver::Policy for TurnPolicy {
                 "Could not check the subagents. Try the final answer again.".into(),
             );
         };
-        let gate = running_children_gate(&rows, &self.sid, |sid| {
-            self.host
-                .0
-                .active
-                .lock()
-                .get(sid)
-                .map(|active| !active.cancel.stopped())
-        });
+        let gate = {
+            let runs = self.host.0.runs.lock();
+            running_children_gate(&rows, &self.sid, |sid| {
+                runs.active.get(sid).map(|run| !run.cancel.stopped())
+            })
+        };
         let turn = self.unacked.lock().0.clone();
         if !matches!(gate, AnswerGate::Accept) || self.logs.is_empty() || turn.is_empty() {
             return gate;
@@ -3576,7 +3614,7 @@ mod tests {
             turn_id: "turn".into(),
             run_id: "run".into(),
         };
-        turns.0.active.lock().insert(
+        turns.0.runs.lock().active.insert(
             sid.clone(),
             ActiveRun {
                 automation: false,
@@ -3585,6 +3623,7 @@ mod tests {
                 cancel: Arc::new(Cancel::default()),
                 landed: false,
                 inspection: Default::default(),
+                council: None,
             },
         );
         assert_eq!(turns.status_running_count(), 1);

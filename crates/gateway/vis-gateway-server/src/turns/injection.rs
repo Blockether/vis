@@ -75,8 +75,9 @@ impl NativeTurns {
     pub(super) async fn inspect(&self, sid: &str, text: &str) -> Inspection {
         let run = self
             .0
-            .active
+            .runs
             .lock()
+            .active
             .get(sid)
             .map(|r| r.inspection.clone())
             .unwrap_or_default();
