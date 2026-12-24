@@ -37,11 +37,10 @@ export function buildTranscriptGestures({
     const anchor = disclosureAnchor(viewport, disclosure);
     const anchorTop = anchor.getBoundingClientRect().top;
     followingRef.current = false;
-    // The transcript observer holds its own reading anchor while the body slides. One read
-    // before a running turn grew is stale, and its first correction undid `preserveAnchor`.
-    correctedTopRef.current = -1;
-    captureScrollAnchor();
-    correctedTopRef.current = viewport.scrollTop;
+    // The line that the transcript observer holds can be in the body that leaves now. The
+    // observer then held the text under the body, and scrolled by the height of the body.
+    // So it holds no line until this click has put its anchor back.
+    scrollAnchorRef.current = null;
     if (disclosureScrollFrameRef.current !== null) {
       window.cancelAnimationFrame(disclosureScrollFrameRef.current);
     }
@@ -50,7 +49,19 @@ export function buildTranscriptGestures({
       const activeViewport = scrollRef.current;
       if (!activeViewport || !anchor.isConnected) return;
       const shift = anchor.getBoundingClientRect().top - anchorTop;
-      if (Math.abs(shift) > 0.5) activeViewport.scrollTop += shift;
+      if (Math.abs(shift) <= 0.5) return;
+      const top = activeViewport.scrollTop;
+      activeViewport.scrollTop += shift;
+      // A stuck heading stays while the text moves under it. No scroll can put it back.
+      if (Math.abs(anchor.getBoundingClientRect().top - anchorTop - shift) < 0.5) activeViewport.scrollTop = top;
+    };
+    const holdNewLine = () => {
+      const activeViewport = scrollRef.current;
+      if (!activeViewport) return;
+      scrollAnchorRef.current = null;
+      correctedTopRef.current = -1;
+      captureScrollAnchor();
+      correctedTopRef.current = activeViewport.scrollTop;
     };
 
     // Keep the anchor for two frames, and for every frame of a body still in motion.
@@ -58,6 +69,7 @@ export function buildTranscriptGestures({
       disclosureScrollFrameRef.current = window.requestAnimationFrame(() => {
         disclosureScrollFrameRef.current = null;
         preserveAnchor();
+        holdNewLine();
         if (frames > 1 || (disclosure.isConnected && isDisclosureMoving(disclosure))) {
           settle(frames - 1);
           return;

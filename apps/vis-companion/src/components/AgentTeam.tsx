@@ -1006,9 +1006,9 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const [isOwnTimeline, setOwnTimeline] = useChunkDisclosure('team-timeline');
   const [isOpen, setOpen] = useChunkDisclosure('team-open');
   const body = useId();
-  const { fold, closing, opened } = useTranscriptFold();
+  const { fold, hold, settle } = useTranscriptFold();
   function toggleTeam() {
-    if (isOpen) closing();
+    if (isOpen) hold();
     setOpen(value => !value);
   }
   const line = useId();
@@ -1062,7 +1062,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
       )}
       {/* Rows start under `TEAM`: past the chevron and its gap, less the own inset of a wide row. A phone
           chart cancels the inset on the left only; on the right it ends with the line. */}
-      <CollapsibleContent ref={fold} id={body} open={isOpen} className={layout.body} onOpened={opened}>
+      <CollapsibleContent ref={fold} id={body} open={isOpen} className={layout.body} onOpened={settle}>
         {table}
       </CollapsibleContent>
     </section>

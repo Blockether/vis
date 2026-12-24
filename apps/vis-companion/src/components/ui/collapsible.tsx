@@ -91,6 +91,9 @@ CollapsibleTrigger.displayName = 'CollapsibleTrigger';
  * running when a machine goes offline. The open callback runs after the motion.
  * A resize during opening or the settle window starts from the visible height.
  * Later growth, such as streamed output, appears at once.
+ *
+ * An instant body has no motion. Inside a long transcript each frame of a slide lays out and
+ * paints all rows below it, and the reader waited 200 ms for a step.
  */
 const FOLD_MS = 200;
 
@@ -101,10 +104,11 @@ const FOLD_SETTLE_MS = 1000;
 export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
   open: boolean;
   isKept?: boolean;
+  isInstant?: boolean;
   onOpened?: () => void;
   /** A function renders only while the body is mounted. */
   children: ReactNode | (() => ReactNode);
-}>(function CollapsibleContent({ open, isKept = false, className = '', onOpened, children, ...props }, forwardedRef) {
+}>(function CollapsibleContent({ open, isKept = false, isInstant = false, className = '', onOpened, children, ...props }, forwardedRef) {
   const ref = useRef<HTMLDivElement>(null);
   useImperativeHandle(forwardedRef, () => ref.current as HTMLDivElement, []);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -156,15 +160,15 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
     openingHeight.current = open ? full : undefined;
     // A running motion holds the height on screen; without one, the fold was at rest.
     const from = motion.current ? fold.getBoundingClientRect().height : open ? 0 : full;
-    if (!move(from, open ? full : 0, open)) {
+    if (isInstant || !move(from, open ? full : 0, open)) {
       if (open) opened.current?.();
       else setMounted(false);
     }
-  }, [open, move]);
+  }, [open, move, isInstant]);
   useEffect(() => {
     const fold = ref.current;
     const body = bodyRef.current;
-    if (!open || !fold || !body || typeof ResizeObserver === 'undefined') return;
+    if (isInstant || !open || !fold || !body || typeof ResizeObserver === 'undefined') return;
     const openedAt = performance.now();
     // A group mounted open has no transition. Its first resize report supplies the baseline.
     let height = openingHeight.current;
@@ -192,7 +196,7 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
       observer.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [open, move]);
+  }, [open, move, isInstant]);
   useLayoutEffect(() => {
     if (!isMounted) {
       motion.current?.cancel();

@@ -83,12 +83,59 @@ describe('gateway runs', () => {
     vi.spyOn(body, 'getBoundingClientRect')
       .mockReturnValueOnce(new DOMRect(0, 0, 300, 80))
       .mockReturnValueOnce(new DOMRect(0, 0, 300, 25));
-    result.current.closing();
-    result.current.closing();
+    result.current.hold();
+    result.current.hold();
     expect(feed.style.getPropertyValue('--team-fold-space')).toBe('80px');
   });
 
-  it('slides steps and Team without dropping space held by the other fold', () => {
+  it('keeps the tabs in place when the next panel is shorter at the end of the transcript', () => {
+    const view = render(<div data-keeps-reading-position><div role="feed">
+      <StepTrace whole steps={storySteps([{
+        id: 'tabs', assistant_prose: 'Read files.', thinking: 'Plan', blocks: [{ code: 'read()', stdout: 'text' }],
+      }])} />
+    </div></div>);
+    const feed = view.getByRole('feed');
+    const viewport = feed.parentElement!;
+    Object.defineProperties(viewport, { clientHeight: { value: 500 }, scrollHeight: { value: 700 } });
+    viewport.scrollTop = 200;
+    vi.spyOn(feed, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -200, 300, 700));
+    const step = view.container.querySelector<HTMLButtonElement>('button[data-step-digest]')!;
+    fireEvent.click(step);
+    const body = document.getElementById(step.getAttribute('aria-controls')!)!;
+    const tab = (name: string) => view.getByRole('tab', { name });
+    vi.spyOn(body, 'getBoundingClientRect').mockImplementation(() =>
+      new DOMRect(0, 0, 300, tab('Thinking').getAttribute('aria-selected') === 'true' ? 80 : 200));
+    fireEvent.click(tab('Output'));
+    fireEvent.click(tab('Thinking'));
+    // The feed still reaches the end of the screen, so the browser does not move it.
+    expect(feed.style.getPropertyValue('--team-fold-min')).toBe('700px');
+    expect(feed.style.getPropertyValue('--team-fold-space')).toBe('120px');
+    fireEvent.click(tab('Output'));
+    expect(feed).not.toHaveAttribute('data-team-fold');
+  });
+
+  it('opens a step in one frame', () => {
+    const animate = vi.fn(() => Object.assign(new EventTarget(), { cancel: vi.fn() }));
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    Object.defineProperty(Element.prototype, 'animate', { configurable: true, value: animate });
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 80));
+    try {
+      const view = render(<StepTrace whole steps={storySteps([{ id: 'one', blocks: [{ code: 'check()' }] }])} />);
+      const step = view.container.querySelector<HTMLButtonElement>('button[data-step-digest]')!;
+      const body = document.getElementById(step.getAttribute('aria-controls')!)!;
+      fireEvent.click(step);
+      expect(body).not.toHaveClass('h-0');
+      fireEvent.click(step);
+      expect(body).toHaveClass('h-0');
+      expect(animate).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'animate');
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('folds steps and Team without dropping space held by the other fold', () => {
     const view = render(<div data-keeps-reading-position><div role="feed">
       <StepTrace whole steps={storySteps([{ id: 'one', blocks: [{ code: 'check()' }] }])} />
       <TurnAgents agents={[{ session_id: 'a', team_id: 'one', parent_id: 'lead', leader_id: 'lead',

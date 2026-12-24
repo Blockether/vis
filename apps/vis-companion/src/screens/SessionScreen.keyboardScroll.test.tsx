@@ -160,6 +160,69 @@ describe("the keyboard against the reader's place", () => {
     expect(viewport.scrollTop).toBe(held);
   });
 
+  it('does not scroll the text for a stuck heading that no scroll can move', async () => {
+    const paint = installFrames();
+    installObserver();
+    renderSessionScreen({
+      session: sessionFixture({ id: 'stuck' }),
+      client: { transcript: () => Promise.resolve(transcript()) },
+    });
+    await act(async () => {});
+    const viewport = screen.getByRole('region', { name: 'Transcript' });
+    measure(viewport, { height: SHELL }, []);
+    await paint();
+    const toggle = document.createElement('button');
+    toggle.dataset.disclosureToggle = '';
+    screen.getByRole('feed').append(toggle);
+    let top = 23;
+    toggle.getBoundingClientRect = () => new DOMRect(0, top, 80, 24);
+    viewport.scrollTop = 9_000;
+    fireEvent.click(toggle);
+    // The next panel is taller, so the heading sticks at its full distance from the edge.
+    top = 70;
+    await paint();
+    await paint();
+    expect(viewport.scrollTop).toBe(9_000);
+  });
+
+  it('does not follow the text below a body that leaves', async () => {
+    const paint = installFrames();
+    const resize = installObserver();
+    renderSessionScreen({
+      session: sessionFixture({ id: 'leaves' }),
+      client: { transcript: () => Promise.resolve(transcript()) },
+    });
+    await act(async () => {});
+    const viewport = screen.getByRole('region', { name: 'Transcript' });
+    const feed = screen.getByRole('feed');
+    measure(viewport, { height: SHELL }, []);
+    viewport.getBoundingClientRect = () => new DOMRect(0, 0, 393, SHELL);
+    await paint();
+    const at = (element: Element, top: number, height: number) => {
+      element.getBoundingClientRect = () => new DOMRect(0, top, 393, height);
+    };
+    const [toggle, body, below] = ['button', 'p', 'p'].map((name) => document.createElement(name));
+    toggle.dataset.disclosureToggle = '';
+    toggle.style.position = 'sticky';
+    feed.replaceChildren(toggle, body, below);
+    at(toggle, 0, 40);
+    at(body, -100, 300);
+    at(below, 200, 100);
+    viewport.scrollTop = 9_000;
+    toggle.addEventListener('click', () => {
+      // React removes the body right after the click.
+      queueMicrotask(() => {
+        body.remove();
+        at(below, 40, 100);
+      });
+    });
+    await act(async () => { fireEvent.click(toggle); });
+    act(() => resize(feed));
+    await paint();
+    act(() => resize(feed));
+    expect(viewport.scrollTop).toBe(9_000);
+  });
+
   it('re-pins a reader who is following the end', async () => {
     const paint = installFrames();
     const shell = { height: SHELL };

@@ -36,7 +36,7 @@ export function TraceRow({ trailingChevron = false, agentId, open, toggle, previ
         </span>
       )}
       {preview && <div className="col-span-full row-start-2 min-w-0 px-(--layout-xl)">
-        <CollapsibleContent id={body} open={open} className="pb-(--layout-sm)">
+        <CollapsibleContent isInstant id={body} open={open} className="pb-(--layout-sm)">
           {preview}
         </CollapsibleContent>
       </div>}

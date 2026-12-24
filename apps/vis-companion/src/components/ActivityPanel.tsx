@@ -353,7 +353,7 @@ function ActivityFileRow({ id, diff }: { id: string; diff?: Extract<ActivityEvid
       >
         <ActivityPath id={id} diff={diff} />
       </CollapsibleTrigger>
-      <CollapsibleContent open={open}>{() => <ActivityDiff diff={diff} />}</CollapsibleContent>
+      <CollapsibleContent isInstant open={open}>{() => <ActivityDiff diff={diff} />}</CollapsibleContent>
     </li>
   );
 }
@@ -842,7 +842,7 @@ function ActivitySectionView({ section, running, className, isRich }: {
     <section data-activity-section className={`min-w-0 ${isRich ? '' : 'pl-(--layout-control-wide)'} ${className}`}>
       <ActivitySectionHeading section={section} isRich={isRich} open={open} onToggle={() => setOpen(!open)} />
       {hasContent && (
-        <CollapsibleContent open={open} className={isRich ? 'pt-(--layout-sm)' : undefined}>
+        <CollapsibleContent isInstant open={open} className={isRich ? 'pt-(--layout-sm)' : undefined}>
           {() => <ActivityBody content={section.content} running={running} isRich={isRich} />}
         </CollapsibleContent>
       )}

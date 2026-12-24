@@ -16,6 +16,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -1668,7 +1669,7 @@ const ToolCard = memo(function ToolCard({
             <CopyButton value={body} label="Copy result" size="sm" variant="edge" />
           )}
         </div>
-        <CollapsibleContent open={resultOpen}>{() => <pre className="m-0 whitespace-pre-wrap break-words face-app">{body}</pre>}</CollapsibleContent>
+        <CollapsibleContent isInstant open={resultOpen}>{() => <pre className="m-0 whitespace-pre-wrap break-words face-app">{body}</pre>}</CollapsibleContent>
       </div>
     );
   const headline = (
@@ -3089,7 +3090,10 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean, live
   return { tabs, tabbed, results, failures, preferOutput: pending && !activity && results };
 }
 
-function DigestPanels({ chunks, hasRun, thinking, live, children }: {
+function DigestPanels({ chunks, hasRun, thinking, live, onLeave, onShown, children }: {
+  /** Before the panel changes, and when the next one stands. */
+  onLeave: () => void;
+  onShown: () => void;
   live: boolean;
   chunks: Chunk[];
   hasRun: boolean;
@@ -3111,11 +3115,13 @@ function DigestPanels({ chunks, hasRun, thinking, live, children }: {
   const start = useRef<HTMLDivElement>(null);
   const picked = useRef(false);
   // Deep in a long panel the tabs are stuck. The next panel then starts under them.
-  useLayoutEffect(() => {
+  const shown = useEffectEvent(() => {
     if (!picked.current) return;
     picked.current = false;
+    onShown();
     if (start.current) showPanelStart(start.current);
-  }, [selected]);
+  });
+  useLayoutEffect(() => shown(), [selected]);
   return (
     <Tabs
       ref={start}
@@ -3125,6 +3131,7 @@ function DigestPanels({ chunks, hasRun, thinking, live, children }: {
       selected={panel}
       onSelect={(id) => {
         picked.current = id !== selected;
+        if (picked.current) onLeave();
         setSelected(id);
       }}
       className={tabbed ? 'mt-(--layout-xs) grid gap-(--layout-xs) space-y-0' : 'mt-(--layout-xs) space-y-0'}
@@ -3687,7 +3694,7 @@ const TraceSegment = memo(function TraceSegment({
 }: TraceSegmentProps) {
 
   const body = useId();
-  const { fold, closing, opened } = useTranscriptFold();
+  const { fold, hold, settle } = useTranscriptFold();
   const { open, waiting, ready, toggle } = useStepDisclosure(`trace:${segment.key}`);
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
@@ -3726,7 +3733,7 @@ const TraceSegment = memo(function TraceSegment({
             body={body}
             isOpen={open}
             onToggle={button => {
-              if (ready) closing();
+              if (ready) hold();
               toggle(button);
             }}
           >
@@ -3734,9 +3741,16 @@ const TraceSegment = memo(function TraceSegment({
               <DigestLive views={lives.views} records={lives.records} client={client} sid={sid} />
             )}
           </StepDigest>
-          <CollapsibleContent ref={fold} id={body} open={ready} onOpened={opened} className="flow-root pb-(--layout-md)">
+          <CollapsibleContent isInstant ref={fold} id={body} open={ready} onOpened={settle} className="flow-root pb-(--layout-md)">
             {() => (
-              <DigestPanels live={live} chunks={chunks} hasRun={Boolean(client && sid && hasRun)} thinking={thinking}>
+              <DigestPanels
+                live={live}
+                chunks={chunks}
+                hasRun={Boolean(client && sid && hasRun)}
+                thinking={thinking}
+                onLeave={hold}
+                onShown={settle}
+              >
                 {(panel) => chunks.map((chunk) => {
                   return (
                     <div key={chunk.key} hidden={panel === 'failures'} className="relative min-w-0">
