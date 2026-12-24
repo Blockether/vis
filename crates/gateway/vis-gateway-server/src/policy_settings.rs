@@ -497,6 +497,10 @@ fn cache_not_made(path: &Path, error: &io::Error) {
 
 /// Grant one cache folder that exists and that no root or deny rule covers.
 fn grant_cache(policy: &mut Policy, home: &Path, state: &Path, cache: &tool_caches::Cache) {
+    // Most tools are not installed. Do not look for the parents of a folder that is not there.
+    if !cache.path.is_dir() {
+        return;
+    }
     let Ok(path) = real_or_missing(&cache.path) else {
         return;
     };
