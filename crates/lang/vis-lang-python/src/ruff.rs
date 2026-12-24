@@ -115,10 +115,23 @@ pub fn format_check_argv(ruff: &str, names: &[String]) -> Vec<String> {
         "--check".into(),
         "--no-cache".into(),
         "--force-exclude".into(),
-        "--quiet".into(),
     ];
     argv.extend(names.iter().cloned());
     argv
+}
+
+/// The files that the output of a format check mentions. Ruff releases print them in
+/// different forms, so without a match each file counts.
+fn mentioned<'a>(output: &str, names: &'a [String], root: &Path) -> Vec<&'a String> {
+    let found: Vec<_> = names
+        .iter()
+        .filter(|name| output.contains(&display_path(name, root)))
+        .collect();
+    if found.is_empty() {
+        names.iter().collect()
+    } else {
+        found
+    }
 }
 
 /// The argv that writes ruff's formatting over `names`.
@@ -257,6 +270,9 @@ pub async fn format_source(
     })
 }
 
+/// Files that one call formats at the same time.
+const FORMAT_JOBS: usize = 8;
+
 /// Report, and optionally apply, ruff's formatting to `files`.
 ///
 /// Each file is compared with the text ruff formats it into, so the answer does
@@ -296,19 +312,28 @@ pub async fn format_files(
             ..FormatResult::default()
         });
     }
-    let (mut changed, mut unchanged) = (Vec::new(), Vec::new());
+    let mut changed = Vec::new();
     let (mut added, mut removed) = (0_u64, 0_u64);
-    for name in &names {
-        let before = shell::read_text(Path::new(name))?;
-        let formatted = format_source(cx, &before, root, name).await?;
-        if formatted.source == before {
-            unchanged.push(name.clone());
-            continue;
+    let found = mentioned(&format!("{}{}", done.out, done.err), &names, root);
+    for batch in found.chunks(FORMAT_JOBS) {
+        let runs = batch.iter().map(|name| async move {
+            let before = shell::read_text(Path::new(name))?;
+            let formatted = format_source(cx, &before, root, name).await?;
+            Ok::<_, Error>((formatted.source != before).then_some((*name, formatted)))
+        });
+        for one in vis_lang::join_all(runs).await {
+            if let Some((name, formatted)) = one? {
+                added += formatted.lines_added;
+                removed += formatted.lines_removed;
+                changed.push(name.clone());
+            }
         }
-        added += formatted.lines_added;
-        removed += formatted.lines_removed;
-        changed.push(name.clone());
     }
+    let unchanged = names
+        .iter()
+        .filter(|name| !changed.contains(name))
+        .cloned()
+        .collect();
     let wrote = !dry && !changed.is_empty();
     if wrote {
         let done = vis_lang::run(cx, format_write_argv(&ruff, &changed))
@@ -406,6 +431,21 @@ pub fn totals(diagnostics: &[Diagnostic]) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_format_check_leads_to_the_files_it_mentions() {
+        let names = ["/app/a.py", "/app/b.py", "/app/c.py"].map(str::to_owned);
+        let found = |output: &str| mentioned(output, &names, Path::new("/app"));
+        assert_eq!(
+            found("Would reformat: b.py\n1 file would be reformatted"),
+            ["/app/b.py"]
+        );
+        assert_eq!(
+            found("unformatted: File would be reformatted\n    --> a.py:2:1\n"),
+            ["/app/a.py"]
+        );
+        assert_eq!(found("").len(), 3);
+    }
 
     #[test]
     fn a_syntax_error_and_a_broken_name_are_errors_and_style_is_a_warning() {
