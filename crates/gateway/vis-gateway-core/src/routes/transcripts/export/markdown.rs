@@ -378,12 +378,10 @@ fn digest_summary(forms: &[&Value]) -> String {
 }
 
 fn form_markdown(out: &mut String, form: &Value) {
-    if let Some(src) = nonblank(&form["src"]) {
-        fenced(
-            out,
-            src.trim_end(),
-            nonblank(&form["display_language"]).unwrap_or("text"),
-        );
+    let code = form_code(form);
+    if !code.is_empty() {
+        let language = nonblank(&form["display_language"]).unwrap_or("text");
+        fenced(out, code, language);
     }
     let rows = array(&form["activity"]["rows"]);
     for row in rows {
@@ -628,14 +626,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_block_without_a_language_label_is_plain_text() {
+    fn the_code_of_a_block_is_in_the_export() {
+        let step = json!({"blocks": [
+            {"code": "show()", "stdout": "one"},
+            {"code": "wrapped", "display_code": "show()", "display_language": "echo"},
+        ]});
         let mut out = String::new();
-        form_markdown(&mut out, &json!({"src": "show()"}));
-        form_markdown(
-            &mut out,
-            &json!({"src": "show()", "display_language": "echo"}),
+        run_markdown(&mut out, &[("", &step)]);
+        assert!(
+            out.contains("```text\nshow()\n```\n\n```text\none"),
+            "{out}"
         );
-        assert!(out.contains("```text\nshow()"), "{out}");
         assert!(out.contains("```echo\nshow()"), "{out}");
     }
 

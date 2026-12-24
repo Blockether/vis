@@ -242,7 +242,7 @@ fn nonblank(value: &Value) -> Option<&str> {
 }
 
 fn form_code(form: &Value) -> &str {
-    ["display_code", "code", "source", "src"]
+    ["display_code", "code"]
         .into_iter()
         .find_map(|k| form[k].as_str())
         .unwrap_or_default()
