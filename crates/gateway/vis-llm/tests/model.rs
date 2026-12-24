@@ -620,7 +620,7 @@ async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
         panic!("expected a terminal turn")
     };
     assert_eq!(out.status, Status::Failed);
-    assert_eq!(out.content[0]["title"], "Sign-in required");
+    assert_eq!(json!(out.content)[0]["title"], "Sign-in required");
     let events = trace.events.lock();
     let payload = &events
         .iter()

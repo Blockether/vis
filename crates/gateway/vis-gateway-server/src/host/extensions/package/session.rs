@@ -37,8 +37,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::Ordering},
 };
-#[cfg(unix)]
 use vis_contract::activity::Projection;
+#[cfg(unix)]
 use vis_guest::native::LaunchPurpose;
 use vis_guest::native::PackageRuntime;
 use vis_guest::{
