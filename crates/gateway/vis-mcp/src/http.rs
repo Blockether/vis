@@ -682,17 +682,35 @@ impl HttpRpc {
                 return Ok(reply);
             }
             cursor.update(&events)?;
-            drop(events);
-            reply?;
             // Do not POST a call twice. Only a cursor on its own stream can resume it.
-            if self.stateless() || cursor.id.is_empty() {
-                return Err(invalid());
+            let can_resume = !self.stateless() && !cursor.id.is_empty();
+            if !can_resume || (reply.is_err() && !events.is_cut) {
+                return Err(reply.err().unwrap_or_else(invalid));
             }
-            self.host.clock.sleep(cursor.delay()).await;
-            response = self.get_stream(&cursor).await?;
-            if response.status != 200 || content_type(&response) != "text/event-stream" {
-                response.abort.abort();
-                return Err(invalid());
+            drop(events);
+            response = self.reopen(&cursor).await?;
+        }
+    }
+
+    /// Continue a stream after its last event. The server or the network can need a moment.
+    async fn reopen(&self, cursor: &Cursor) -> Result<HttpResponse, ApiError> {
+        let mut delay = cursor.delay();
+        let mut tries = 1..=REOPENS;
+        loop {
+            self.host.clock.sleep(delay).await;
+            tries.next();
+            match self.get_stream(cursor).await {
+                Ok(response)
+                    if response.status == 200 && content_type(&response) == "text/event-stream" =>
+                {
+                    return Ok(response);
+                }
+                Ok(response) => {
+                    response.abort.abort();
+                    return Err(invalid());
+                }
+                Err(error) if tries.is_empty() || !can_pass(&error) => return Err(error),
+                Err(_) => delay = delay.saturating_mul(2).min(30_000),
             }
         }
     }
@@ -819,6 +837,9 @@ impl Drop for PipeLease<'_> {
     }
 }
 
+/// Tries to continue one broken stream, before its call fails.
+const REOPENS: u32 = 4;
+
 #[derive(Default)]
 struct Cursor {
     id: String,
@@ -853,6 +874,8 @@ struct Events {
     decoder: Decoder,
     pending: VecDeque<Event>,
     retry: Option<u64>,
+    /// The connection broke before the server ended the stream.
+    is_cut: bool,
 }
 
 impl Events {
@@ -862,6 +885,7 @@ impl Events {
             decoder: Decoder::new(WIRE_LIMIT),
             pending: VecDeque::new(),
             retry: None,
+            is_cut: false,
         }
     }
     async fn next(&mut self) -> Result<Option<Event>, ApiError> {
@@ -869,7 +893,9 @@ impl Events {
             if let Some(event) = self.pending.pop_front() {
                 return Ok(Some(event));
             }
-            let Some(chunk) = next(&mut self.response).await? else {
+            let chunk = next(&mut self.response).await;
+            self.is_cut = chunk.is_err();
+            let Some(chunk) = chunk? else {
                 return Ok(None);
             };
             if chunk.len() > WIRE_LIMIT {
@@ -950,6 +976,15 @@ fn method_name(method: Method) -> &'static str {
         Method::Delete => "DELETE",
         Method::Put => "PUT",
         Method::Patch => "PATCH",
+    }
+}
+
+/// The same request can work later: the connection failed, or the server is busy.
+fn can_pass(error: &ApiError) -> bool {
+    let cause = Cause::of(error);
+    match cause.upstream_status {
+        Some(status) => matches!(status, 408 | 429 | 500..=599),
+        None => cause.kind.as_deref() == Some("http-error"),
     }
 }
 

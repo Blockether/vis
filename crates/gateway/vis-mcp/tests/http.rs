@@ -459,6 +459,21 @@ struct ListenPeer {
     resume: bool,
     direct: bool,
     resume_gets: AtomicU8,
+    /// The connection of a call breaks after these bytes.
+    cut: Option<&'static str>,
+    /// The first connections after the break that fail.
+    refused_gets: u8,
+}
+
+/// A stream whose connection breaks after its bytes.
+struct CutStream(Option<Vec<u8>>);
+impl ByteStream for CutStream {
+    fn poll_chunk(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
+        Poll::Ready(Some(self.0.take().ok_or(PortError::Transport)))
+    }
 }
 
 struct OpenStream(Option<Vec<u8>>);
@@ -492,6 +507,9 @@ impl HttpPort for ListenPeer {
                     let attempt = self.resume_gets.load(Ordering::SeqCst);
                     self.resume_gets.store(attempt + 1, Ordering::SeqCst);
                     assert_eq!(req.headers["last-event-id"], "call-2");
+                    if attempt < self.refused_gets {
+                        return Err(PortError::Transport);
+                    }
                     let events = if attempt == 0 {
                         "id: call-2\n\n".to_owned()
                     } else {
@@ -531,6 +549,14 @@ impl HttpPort for ListenPeer {
                 Some("notifications/initialized") => return Ok(response(202, &[], &[])),
                 Some("tools/call") => {
                     self.calls.lock().push(id.clone());
+                    if let Some(bytes) = self.cut {
+                        return Ok(HttpResponse {
+                            status: 200,
+                            headers: [("content-type".into(), "text/event-stream".into())].into(),
+                            chunks: Box::pin(CutStream(Some(bytes.into()))),
+                            abort: Box::new(Stop),
+                        });
+                    }
                     if self.resume {
                         return Ok(response(
                             200,
@@ -615,6 +641,62 @@ fn a_stateful_call_resumes_an_id_only_event_without_reposting() {
     assert_eq!(ready(call).unwrap()["content"], json!([]));
     assert_eq!(peer.calls.lock().len(), 1);
     assert_eq!(peer.resume_gets.load(Ordering::SeqCst), 2);
+}
+
+/// Make one call whose connection breaks after `cut`. Give each pause before its answer.
+fn broken_call(cut: &'static str, refused_gets: u8) -> (Arc<ListenPeer>, Vec<u64>, bool) {
+    let peer = Arc::new(ListenPeer {
+        resume: true,
+        cut: Some(cut),
+        refused_gets,
+        ..Default::default()
+    });
+    let clock = Arc::new(ManualClock::default());
+    let transport = HttpMcp::new(peer.clone(), clock.clone());
+    let connection = ready(transport.connect(&def("listen", "streamable_http"))).unwrap();
+    let mut call = connection.call("tools/call", json!({"name":"fixture"}));
+    let context = &mut Context::from_waker(Waker::noop());
+    let mut pauses = Vec::new();
+    let mut waited = 0;
+    loop {
+        let gets = peer.resume_gets.load(Ordering::SeqCst);
+        if let Poll::Ready(answer) = call.as_mut().poll(context) {
+            assert_eq!(peer.calls.lock().len(), 1, "The call ran twice.");
+            return (peer, pauses, answer.is_ok());
+        }
+        if peer.resume_gets.load(Ordering::SeqCst) != gets {
+            pauses.push(waited);
+            waited = 0;
+        }
+        clock.advance(25);
+        waited += 25;
+    }
+}
+
+const CUT: &str = "id: call-2\nretry: 25\n\nid: call-3\ndata: {\"json";
+
+#[test]
+fn a_call_resumes_a_broken_stream_after_its_last_whole_event() {
+    let (_, pauses, is_answered) = broken_call(CUT, 0);
+    assert!(is_answered);
+    assert_eq!(pauses, [25]);
+}
+
+#[test]
+fn a_call_waits_longer_after_each_lost_connection_and_then_gives_up() {
+    let (_, pauses, is_answered) = broken_call(CUT, 2);
+    assert!(is_answered);
+    assert_eq!(pauses, [25, 50]);
+    let (peer, _, is_answered) = broken_call(CUT, u8::MAX);
+    assert!(!is_answered);
+    assert_eq!(peer.resume_gets.load(Ordering::SeqCst), 4);
+}
+
+#[test]
+fn a_broken_stream_without_a_cursor_fails_the_call() {
+    let (peer, _, is_answered) = broken_call("retry: 25\n\n", 0);
+    assert!(!is_answered);
+    assert_eq!(peer.resume_gets.load(Ordering::SeqCst), 0);
 }
 
 #[test]
