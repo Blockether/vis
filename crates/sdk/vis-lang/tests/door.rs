@@ -109,6 +109,7 @@ fn each_thread_sees_only_its_own_session() {
     fs::remove_dir_all(b).ok();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_to_another_session_is_refused_but_can_be_removed() {
     let (own, other) = (place("link-own"), place("link-other"));

@@ -192,13 +192,14 @@ class FoldReplayTest(unittest.TestCase):
 
         for block in blocks:
             self.assertIn(block, history)
-        expected = blocks[1::2]
-        if tool == "py3":
-            expected.pop()  # A failed block replays as an error message.
+        expected = blocks[1::2]  # A failed block stays whole, with its error as the result.
         for step, value in literals.items():
             expected[step // 2] = blocks[step].replace(value, "[gist omitted]")
         # Leave the unrelated print and the no-op repeat byte-for-byte intact.
-        expected[-1] = expected[-1].replace(duplicate, duplicate.replace(repeat, "[gist omitted]"), 1)
+        repeated = 5 if tool == "py3" else 3
+        expected[repeated] = expected[repeated].replace(
+            duplicate, duplicate.replace(repeat, "[gist omitted]"), 1
+        )
         outputs = {}
         self.assertEqual(len(requests), len(blocks) + 3)
         # Inspect the request after each fold, the next turn and the restart.
@@ -221,9 +222,10 @@ class FoldReplayTest(unittest.TestCase):
                     output = result["content"]
                     self.assertEqual(output, outputs.setdefault(n, output))
                     step = 2 * n + 1
-                    if tool != "py3" or step != 7:  # The bare call does not print its receipt.
+                    # A bare call does not print its receipt.
+                    if tool != "py3" or step not in (7, 13):
                         self.assertIn(f"folded t1/i{step}", output)
-                    if n == len(expected) - 1:
+                    if n == repeated:
                         self.assertIn("No change: already folded", output)
                         memory = f"[Working memory: t1/i{step}]\n{repeat}"
                         self.assertEqual(messages.count({"role": "user", "content": memory}), 1)
@@ -233,9 +235,9 @@ class FoldReplayTest(unittest.TestCase):
                 if tool == "py3" and index >= 8:
                     self.assertEqual(outputs[3].splitlines()[1:], ["17", "29"])
                 if tool == "py3" and index >= len(blocks):
-                    error = next(m for m in messages if "RuntimeError: after fold" in str(m))
-                    self.assertIn(blocks[-1], error["content"])
-                    self.assertIn("before error\n", error["content"])
+                    self.assertRegex(
+                        outputs[6], r"\nbefore error\n(.*\n)*RuntimeError: after fold"
+                    )
 
     def test_helper_and_superseded_literal_keep_their_source(self):
         requests = []
@@ -261,7 +263,7 @@ class FoldReplayTest(unittest.TestCase):
             calls = [c for m in messages for c in m.get("tool_calls", [])]
             self.assertEqual(
                 [json.loads(c["function"]["arguments"])["code"] for c in calls],
-                [blocks[1], blocks[3]],
+                blocks[1:],  # The refused call stays too, with its error.
             )
 
     def test_current_fold_keeps_the_prior_wire_prefix(self):
@@ -363,14 +365,14 @@ class FoldReplayTest(unittest.TestCase):
                 error = next(
                     m for m in messages if "RuntimeError: after fold" in str(m)
                 )
-                self.assertEqual(error["role"], "user")
-                self.assertIn(BLOCKS[8], error["content"])
-                # Only the mixed block still has a tool call and a matching result.
+                self.assertEqual(error["role"], "tool")
+                # The mixed block and the failed ones keep their call and its result.
                 calls = [c for m in messages for c in m.get("tool_calls", [])]
                 results = [m for m in messages if m["role"] == "tool"]
-                self.assertEqual(len(calls), 1)
-                self.assertIn("print(6 * 7)", calls[0]["function"]["arguments"])
-                self.assertEqual([r["tool_call_id"] for r in results], [calls[0]["id"]])
+                code = [json.loads(c["function"]["arguments"])["code"] for c in calls]
+                mixed = BLOCKS[5].replace("Build passed", "[gist omitted]")
+                self.assertEqual(code, [mixed, BLOCKS[6], BLOCKS[8]])
+                self.assertEqual([r["tool_call_id"] for r in results], [c["id"] for c in calls])
                 self.assertIn("42", results[0]["content"])
 
 
