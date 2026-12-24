@@ -1,36 +1,34 @@
-//! Match the namespace only after the account, route and request style are resolved.
-
-mod pinned;
+//! Continue the requests that the provider still has in its cache.
 
 use serde_json::json;
 use std::borrow::Cow;
 use vis_engine::{
-    cache::{self, Checkpoint, Completion, Namespace, Pending},
+    cache::{Checkpoint, Namespace, Target},
     driver::CallRequest,
 };
 use vis_llm_providers::{
-    canonical::{CanonicalRequest, FinalResponse, FinishReason, Message, MessageKind, Role, Route},
+    canonical::{
+        CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind, Role, Route,
+    },
     codec::ProviderFacts,
     presets::ApiStyle,
 };
 
 pub(super) struct Prepared<'a> {
     pub request: Cow<'a, CanonicalRequest>,
-    pending: &'a Pending,
     route: Route,
     context: Namespace,
     at_ms: u64,
 }
 
 pub(super) fn prepare<'a>(
-    call: &'a CallRequest,
+    call: &CallRequest,
     request: &'a CanonicalRequest,
     facts: &ProviderFacts,
     style: ApiStyle,
     at: i64,
-    pinned_api_key: Option<&str>,
 ) -> Option<Prepared<'a>> {
-    let pending = call.cache.as_deref()?;
+    let prefix = call.cache.as_ref()?;
     if !matches!(
         facts.provider.as_str(),
         "anthropic"
@@ -49,38 +47,34 @@ pub(super) fn prepare<'a>(
     ) {
         return None;
     }
-    let verified = pending.verify(&request.messages)?;
     let at_ms = u64::try_from(at).ok()?;
     let route = Route {
         provider: facts.provider.clone(),
         model: request.model.clone(),
     };
     let context = namespace(request, facts, style);
-    let source_context = pending
-        .prior
-        .as_ref()
-        .filter(|prior| prior.prompt_cache_context.id.starts_with("pcctx-v1-"))
-        .and(pinned_api_key)
-        .and_then(|key| pinned::namespace(request, facts, style, key));
-    let carried = verified.carry(
-        &route,
-        source_context.as_ref().unwrap_or(&context),
-        at_ms,
-        cache::ttl_ms(&route.provider),
-    );
-    let request = match carried {
-        Some(mut messages) => {
-            let split = pending.prior.as_ref()?.messages.len();
-            keep_marks(&mut messages, pending.stable_count, split);
-            let mut resumed = request.clone();
-            resumed.messages = messages;
-            Cow::Owned(resumed)
-        }
-        None => Cow::Borrowed(request),
+    let target = Target {
+        route: &route,
+        context: &context,
+        now_ms: at_ms,
     };
+    let mut request = Cow::Borrowed(request);
+    let mut shared = 0;
+    let prior = prefix.prior.as_deref();
+    if let Some(Ok(resumed)) = prior.map(|prior| prior.resume(target, &request.messages)) {
+        shared = resumed.kept;
+        let mut next = request.into_owned();
+        next.messages = resumed.messages;
+        request = Cow::Owned(next);
+    }
+    if let Some(last) = &prefix.last {
+        shared = last.shared(&request.messages);
+    }
+    if needs_mark(&request.messages, shared) {
+        mark_shared(&mut request.to_mut().messages, shared);
+    }
     Some(Prepared {
         request,
-        pending,
         route,
         context,
         at_ms,
@@ -90,30 +84,45 @@ pub(super) fn prepare<'a>(
 /// The marks that one request can carry.
 const MARKS: usize = 4;
 
-/// Keep the marks of the shared rules and of the new turn. The old turns get the places
-/// that stay free, the newest first. A mark is not part of the cached text, so the
-/// provider still finds the old prefix. Without a mark in the new turn, each of its
-/// steps would send all steps before it again as new input.
-fn keep_marks(messages: &mut [Message], stable: usize, split: usize) {
-    let marks = |messages: &[Message]| {
-        let parts = messages.iter().flat_map(|m| &m.parts);
-        parts.filter(|p| p.cache.is_some()).count()
+/// The provider looks only a few blocks back from a mark. So the end of the messages that
+/// it already read needs its own mark: a fold can be far before the end of the request.
+fn needs_mark(messages: &[Message], shared: usize) -> bool {
+    let last = shared.checked_sub(1).and_then(|at| messages.get(at));
+    last.is_some_and(|m| m.role != Role::System && !is_marked(m)) && messages.iter().any(is_marked)
+}
+
+fn is_marked(message: &Message) -> bool {
+    message.parts.iter().any(|part| part.cache.is_some())
+}
+
+/// Mark the last shared message. When there are too many marks, the oldest one after the
+/// rules goes: the marks at the end start the next request.
+fn mark_shared(messages: &mut [Message], shared: usize) {
+    let marks = || {
+        messages
+            .iter()
+            .flat_map(|m| &m.parts)
+            .filter_map(|p| p.cache)
     };
-    let (old, new) = messages.split_at_mut(split.min(messages.len()));
-    let (rules, old) = old.split_at_mut(stable.min(old.len()));
-    let mut free = MARKS.saturating_sub(marks(rules).saturating_add(marks(new)));
-    for (_, mark) in old
-        .iter_mut()
-        .rev()
-        .filter(|m| m.parts.iter().any(|p| p.cache.is_some()))
-        .flat_map(|m| m.parts.cache_marks().rev())
-        .filter(|(_, mark)| mark.is_some())
-    {
-        if free == 0 {
-            *mark = None;
-        } else {
-            free = free.saturating_sub(1);
+    let Some(ttl) = marks().next() else {
+        return;
+    };
+    let mut extra = marks().count().saturating_add(1).saturating_sub(MARKS);
+    let turns = messages.iter_mut().filter(|m| m.role != Role::System);
+    for message in turns.filter(|m| is_marked(m)) {
+        for (_, mark) in message.parts.cache_marks().filter(|(_, m)| m.is_some()) {
+            if extra > 0 {
+                *mark = None;
+                extra = extra.saturating_sub(1);
+            }
         }
+    }
+    let last = shared.checked_sub(1).and_then(|at| messages.get_mut(at));
+    if let Some((_, mark)) = last.and_then(|message| {
+        let mut parts = message.parts.cache_marks();
+        parts.rfind(|(content, _)| !matches!(content, Content::Thinking { .. }))
+    }) {
+        *mark = Some(ttl);
     }
 }
 
@@ -159,117 +168,46 @@ pub(super) fn namespace(
 }
 
 impl Prepared<'_> {
-    /// The request continues the saved messages of the last turn.
-    pub(super) fn is_resumed(&self) -> bool {
-        matches!(self.request, Cow::Owned(_))
+    /// The messages that the provider has when it starts to answer.
+    pub(super) fn sent(&self) -> Checkpoint {
+        let mut messages = self.request.messages.clone();
+        for message in messages.iter_mut().filter(|m| is_marked(m)) {
+            for (_, mark) in message.parts.cache_marks() {
+                *mark = None;
+            }
+        }
+        Checkpoint {
+            route: self.route.clone(),
+            context: self.context.clone(),
+            at_ms: self.at_ms,
+            messages,
+        }
     }
 
-    pub fn confirm(self, reply: &FinalResponse) -> Option<Checkpoint> {
+    /// The same with the answer, when the answer ends the turn.
+    pub(super) fn answered(&self, reply: &FinalResponse) -> Option<Checkpoint> {
+        let has_calls = reply
+            .parts
+            .iter()
+            .any(|p| matches!(p.content, Content::ToolCall(_)));
         if reply.finish != Some(FinishReason::Stop)
+            || has_calls
+            || reply.parts.is_empty()
             || reply.continuation.model_fallback.is_some()
             || reply.route.as_ref() != Some(&self.route)
         {
             return None;
         }
-        let input_tokens = reply.usage.as_ref()?.input;
-        if input_tokens == 0
-            || reply.parts.is_empty()
-            || self.request.messages.len() > cache::MESSAGE_LIMIT
-        {
-            return None;
-        }
-        let messages = self.request.into_owned().messages;
-        let weights = messages
-            .iter()
-            .map(|message| cache::fingerprint(message).weight)
-            .collect();
-        Some(Checkpoint {
-            messages,
-            weights,
-            input_tokens,
-            at_ms: self.at_ms,
-            route: self.route.clone(),
-            prompt_cache_context: self.context,
-            completed_turn: Completion {
-                turn_position: self.pending.turn_position,
-                stable_message_count: self.pending.stable_count,
-                summaries: self.pending.summaries.clone(),
-                canonical_tail: vec![
-                    Message {
-                        role: Role::Assistant,
-                        parts: reply.parts.clone().into(),
-                        origin: Some(self.route),
-                        finish: reply.finish.clone(),
-                    }
-                    .with_kind(MessageKind::AssistantResponse),
-                ],
-            },
-            standing_ctx: self.pending.standing.clone(),
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use vis_engine::{cache::Standing, fold::Intent, transcript::text_message};
-    use vis_llm_providers::canonical::Usage;
-
-    #[test]
-    fn confirmed_checkpoint_keeps_the_projection_ledger() {
-        let base = CanonicalRequest {
-            messages: vec![
-                text_message(Role::System, "runtime"),
-                text_message(Role::User, "gist"),
-            ],
-            ..Default::default()
-        };
-        let pending = Pending {
-            prior: None,
-            turn_position: 2,
-            stable_count: 1,
-            history_end: 2,
-            base: base.clone().into(),
-            summaries: vec![Intent {
-                compaction: None,
-                issued_turn: 2,
-                issued_iteration: Some(1),
-                gist: Some("gist".into()),
-                scopes: Default::default(),
-                turns: [1].into(),
-            }],
-            standing: Standing {
-                block: String::new(),
-                baseline: Default::default(),
-            },
-        };
-        let route = Route {
-            provider: "anthropic".into(),
-            model: "selected".into(),
-        };
-        let prepared = Prepared {
-            request: Cow::Borrowed(&base),
-            pending: &pending,
-            route: route.clone(),
-            context: Namespace::from_material("route", "tools"),
-            at_ms: 1000,
-        };
-        let reply = FinalResponse {
-            parts: text_message(Role::Assistant, "accepted").parts.to_vec(),
-            usage: Some(Usage {
-                input: 20,
-                ..Default::default()
-            }),
-            finish: Some(FinishReason::Stop),
-            route: Some(route),
-            ..Default::default()
-        };
-        let checkpoint = prepared.confirm(&reply).unwrap();
-        let stored = Checkpoint::from_stored(&checkpoint.to_stored().unwrap()).unwrap();
-        assert_eq!(stored.completed_turn.summaries, pending.summaries);
-        assert_eq!(
-            stored.completed_turn.canonical_tail[0].parts.kind(),
-            Some(MessageKind::AssistantResponse)
+        let mut sent = self.sent();
+        sent.messages.push(
+            Message {
+                role: Role::Assistant,
+                parts: reply.parts.clone().into(),
+                origin: Some(self.route.clone()),
+                finish: reply.finish.clone(),
+            }
+            .with_kind(MessageKind::AssistantResponse),
         );
+        Some(sent)
     }
 }

@@ -182,6 +182,12 @@ fn json_tokens(value: &impl serde::Serialize) -> u64 {
     serde_json::to_writer(&mut length, value).map_or(0, |()| estimate(length.0))
 }
 
+/// Providers price a recording by its length: Gemini 32 tokens a second, OpenAI 10. Speech
+/// has 4 KB a second or more, so 128 bytes give at most one token.
+fn sound_tokens(base64: usize) -> u64 {
+    (base64 / 4 * 3).div_ceil(128) as u64
+}
+
 /// The local estimate of one message without its framing.
 pub(crate) fn size(message: &Message) -> Size {
     message.size(measure)
@@ -203,6 +209,7 @@ fn measure(message: &Message) -> Size {
                 size.images = size.images.saturating_add(pixels);
                 pixels
             }
+            Content::Audio { data, .. } => sound_tokens(data.len()),
             value => json_tokens(value),
         };
         size.tokens = size.tokens.saturating_add(tokens);

@@ -234,6 +234,12 @@ pub struct TurnWindow {
 pub struct TurnHistory {
     #[serde(skip)]
     pub request_kind: RequestKind,
+    /// The Council entry that started the turn, and the session that wrote it.
+    #[serde(skip)]
+    pub council: Option<(i64, String)>,
+    /// Vis ran the request itself, as `/cd`. The model did not see it.
+    #[serde(skip)]
+    pub is_local_command: bool,
     pub turn_pos: usize,
     pub session_turn_id: String,
     pub created_at: i64,

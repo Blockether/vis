@@ -482,10 +482,8 @@ impl NativeStore {
             };
             let state = turn.session_state_id;
             let row = r.db.session_prompt_cache(&state).ok().flatten();
-            let checkpoint = row
-                .as_ref()
-                .and_then(vis_engine::cache::Checkpoint::from_stored);
-            Ok((Some(state), checkpoint))
+            let sent = row.and_then(|row| serde_json::from_value(row).ok());
+            Ok((Some(state), sent))
         })
     }
 
@@ -493,9 +491,9 @@ impl NativeStore {
         &self,
         state: String,
         row: Value,
-        ttl_ms: i64,
+        expires_at: i64,
     ) -> StoreFuture<'_, ()> {
-        self.call(move |w| w.db.session_set_prompt_cache(&state, Some(&row), ttl_ms))
+        self.call(move |w| w.db.session_set_prompt_cache(&state, &row, expires_at))
     }
 
     pub(crate) fn model_history(
@@ -504,6 +502,7 @@ impl NativeStore {
         current: String,
         runtime_tool: Option<String>,
         source_key: String,
+        duty: Option<crate::turns::Duty>,
     ) -> StoreFuture<'_, std::sync::Arc<folds::History>> {
         #[cfg(test)]
         if self
@@ -535,11 +534,16 @@ impl NativeStore {
                 .map(|row| row.session_turn_id.clone())
                 .collect();
             delivered::complete(r.db, &sid, &ids, &mut steps)?;
+            let mut files = r.db.turns_attachments(&ids, &delivered::NO_BYTES)?;
             for row in slice.rows {
                 // The previous turn can still hold this snapshot.
                 let history = std::sync::Arc::make_mut(&mut history);
                 let start = history.messages.len();
-                let request = row.user_request.unwrap_or_default();
+                let mut request = row.user_request.unwrap_or_default();
+                if let Some((entry, author)) = &row.council {
+                    request =
+                        crate::turns::council_request(duty.as_ref(), *entry, author, &request);
+                }
                 let turn = row.turn_pos as u64 + 1;
                 let reply = row
                     .content
@@ -558,6 +562,9 @@ impl NativeStore {
                 let mut input = text_message(Role::User, request).with_kind(kind);
                 if kind == MessageKind::UserRequest {
                     input.parts.mark_upload_turn(turn);
+                }
+                if let Some(files) = files.remove(&row.session_turn_id) {
+                    delivered::attach_recordings(files, &mut input);
                 }
                 history.messages.push(input);
                 let mut steps = steps

@@ -1,0 +1,1319 @@
+//! Each request starts with the bytes of the request before it, so the provider reads them
+//! from its cache. The gateway, the store and the model driver are real. The provider is a
+//! model of the prompt cache of Anthropic (marks) and of OpenAI (the longest equal start).
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use vis_llm::{Configured, CredentialError, Credentials, Definition, ModelDriver, Resolved};
+use vis_llm_providers::ports::{
+    Abort, ByteStream, ClockPort, Headers, HttpPort, HttpRequest, HttpResponse, PortError,
+    TimerPort,
+};
+
+/// What the model does next.
+enum Next {
+    Call(String),
+    Text(&'static str),
+    TooLong,
+    Broken,
+    Never,
+}
+
+/// One request as the cache sees it.
+#[derive(Clone, Debug)]
+struct Seen {
+    units: Vec<String>,
+    marks: Vec<usize>,
+    /// The units that came from the cache.
+    read: usize,
+    is_summary: bool,
+    is_refused: bool,
+    /// The folds, summaries and new rules of the session until now.
+    edits: Vec<String>,
+}
+
+#[derive(Default)]
+struct Vendor {
+    next: Lock<VecDeque<Next>>,
+    seen: Lock<Vec<Seen>>,
+    /// The starts that the cache holds.
+    kept: Lock<Vec<Vec<String>>>,
+    edits: Lock<Vec<String>>,
+    now: AtomicU64,
+    calls: AtomicU64,
+}
+
+/// The body, and if the provider goes silent after it.
+struct Chunks(Option<Vec<u8>>, bool);
+impl ByteStream for Chunks {
+    fn poll_chunk(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
+        match self.0.take() {
+            None if self.1 => Poll::Pending,
+            bytes => Poll::Ready(bytes.map(Ok)),
+        }
+    }
+}
+struct NoAbort;
+impl Abort for NoAbort {
+    fn abort(&self) {}
+}
+
+/// Anthropic: tools, system, then each content block. A mark ends a cached start.
+fn messages_units(body: &Value) -> (Vec<String>, Vec<usize>) {
+    let mut units = vec![json!([body["model"], body["tools"], body["tool_choice"]]).to_string()];
+    let mut marks = Vec::new();
+    let mut add = |role: &str, block: &Value, units: &mut Vec<String>| {
+        let mut block = block.clone();
+        let is_marked = block
+            .as_object_mut()
+            .is_some_and(|b| b.remove("cache_control").is_some());
+        units.push(format!("{role} {block}"));
+        if is_marked {
+            marks.push(units.len());
+        }
+    };
+    let text = |v: &Value| match v {
+        Value::String(text) => vec![json!({"type":"text","text":text})],
+        Value::Array(blocks) => blocks.clone(),
+        _ => Vec::new(),
+    };
+    for block in text(&body["system"]) {
+        add("system", &block, &mut units);
+    }
+    // Another thinking mode drops the cached messages, not the cached rules.
+    units.push(json!(["thinking", body["thinking"], body["output_config"]]).to_string());
+    for message in body["messages"].as_array().into_iter().flatten() {
+        for block in text(&message["content"]) {
+            add(message["role"].as_str().unwrap(), &block, &mut units);
+        }
+    }
+    (units, marks)
+}
+
+fn items_units(body: &Value) -> Vec<String> {
+    let mut units = vec![
+        json!([body["model"], body["tools"], body["prompt_cache_key"]]).to_string(),
+        body["instructions"].to_string(),
+    ];
+    let items = body["input"].as_array().or(body["messages"].as_array());
+    units.extend(items.into_iter().flatten().map(|item| {
+        let mut text = item.to_string();
+        text = text.replace(r#","prompt_cache_breakpoint":{"mode":"explicit"}"#, "");
+        text
+    }));
+    units
+}
+
+fn tokens(units: &[String]) -> u64 {
+    units.iter().map(|u| u.len() as u64 / 4 + 1).sum()
+}
+
+impl Vendor {
+    fn see(&self, url: &str, body: &Value) -> Seen {
+        let mut kept = self.kept.lock();
+        let is_messages = url.ends_with("/messages");
+        let (units, marks) = if is_messages {
+            messages_units(body)
+        } else {
+            (items_units(body), Vec::new())
+        };
+        let read = if is_messages {
+            assert!(marks.len() <= 4, "Anthropic refuses more than four marks");
+            // A mark finds a start that ends at most 20 blocks before it.
+            marks
+                .iter()
+                .flat_map(|&mark| mark.saturating_sub(20)..=mark)
+                .filter(|&end| kept.iter().any(|old| old == &units[..end]))
+                .max()
+                .unwrap_or(0)
+        } else {
+            let equal =
+                |old: &Vec<String>| old.iter().zip(&units).take_while(|(a, b)| a == b).count();
+            kept.iter().map(equal).max().unwrap_or(0)
+        };
+        let is_summary = body["tools"].as_array().is_none_or(Vec::is_empty);
+        let next = self.next.lock();
+        let is_refused = !is_summary && matches!(next.front(), Some(Next::TooLong | Next::Broken));
+        if is_refused {
+            // The provider read nothing.
+        } else if is_messages {
+            kept.extend(marks.iter().map(|&end| units[..end].to_vec()));
+        } else {
+            kept.push(units.clone());
+        }
+        let mut edits = self.edits.lock();
+        if is_summary {
+            edits.push(SUMMARY.into());
+        }
+        Seen {
+            units,
+            marks,
+            read,
+            is_summary,
+            is_refused,
+            edits: edits.clone(),
+        }
+    }
+
+    fn answer(&self, url: &str, seen: &Seen) -> (u16, &'static str, String) {
+        let next = if seen.is_summary {
+            Some(Next::Text("Summary of the old work."))
+        } else {
+            self.next.lock().pop_front()
+        };
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let (all, read) = (tokens(&seen.units), tokens(&seen.units[..seen.read]));
+        let is_messages = url.ends_with("/messages");
+        let block = match next {
+            Some(Next::TooLong) => {
+                let error = if is_messages {
+                    json!({"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}})
+                } else {
+                    json!({"error":{"code":"context_length_exceeded","message":"Your input exceeds the context window of this model."}})
+                };
+                return (400, "application/json", error.to_string());
+            }
+            None | Some(Next::Broken) => {
+                return (
+                    400,
+                    "application/json",
+                    json!({"error":{"type":"invalid_request_error","message":"bad request"}})
+                        .to_string(),
+                );
+            }
+            Some(Next::Never) => {
+                let text = self.reply(is_messages, n, None, "", all, read);
+                let first = text.split_inclusive("\n\n").next().unwrap();
+                return (200, "text/event-stream", first.into());
+            }
+            Some(Next::Call(code)) => Some(code),
+            Some(Next::Text(text)) => {
+                return (
+                    200,
+                    "text/event-stream",
+                    self.reply(is_messages, n, None, text, all, read),
+                );
+            }
+        };
+        (
+            200,
+            "text/event-stream",
+            self.reply(is_messages, n, block.as_deref(), "", all, read),
+        )
+    }
+
+    fn reply(
+        &self,
+        is_messages: bool,
+        n: u64,
+        call: Option<&str>,
+        text: &str,
+        all: u64,
+        read: u64,
+    ) -> String {
+        let frame = |event: &Value| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        };
+        let mut out = String::new();
+        if is_messages {
+            let mut push = |event: Value| out.push_str(&frame(&event));
+            push(
+                json!({"type":"message_start","message":{"id":format!("msg_{n}"),"model":CLAUDE,"usage":{"input_tokens":all - read,"cache_read_input_tokens":read,"cache_creation_input_tokens":0,"output_tokens":1}}}),
+            );
+            push(
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}),
+            );
+            push(
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":format!("signed{n}")}}),
+            );
+            push(json!({"type":"content_block_stop","index":0}));
+            if let Some(code) = call {
+                push(
+                    json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":format!("toolu_{n}"),"name":TOOL,"input":{}}}),
+                );
+                push(
+                    json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":json!({"code":code}).to_string()}}),
+                );
+            } else {
+                push(
+                    json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}),
+                );
+                push(
+                    json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":text}}),
+                );
+            }
+            push(json!({"type":"content_block_stop","index":1}));
+            push(
+                json!({"type":"message_delta","delta":{"stop_reason":if call.is_some() {"tool_use"} else {"end_turn"}},"usage":{"output_tokens":9}}),
+            );
+            push(json!({"type":"message_stop"}));
+            return out;
+        }
+        let thought = json!({"type":"reasoning","id":format!("rs_{n}"),"summary":[],"encrypted_content":format!("secret{n}")});
+        let item = match call {
+            Some(code) => {
+                json!({"type":"function_call","id":format!("fc_{n}"),"call_id":format!("call_{n}"),"name":TOOL,"arguments":json!({"code":code}).to_string()})
+            }
+            None => {
+                json!({"type":"message","id":format!("msg_{n}"),"role":"assistant","content":[{"type":"output_text","text":text}]})
+            }
+        };
+        for (at, item) in [&thought, &item].into_iter().enumerate() {
+            out.push_str(&frame(
+                &json!({"type":"response.output_item.added","output_index":at,"item":item}),
+            ));
+            out.push_str(&frame(
+                &json!({"type":"response.output_item.done","output_index":at,"item":item}),
+            ));
+        }
+        out.push_str(&frame(&json!({"type":"response.completed","response":{"id":format!("resp_{n}"),"status":"completed","output":[thought,item],
+            "usage":{"input_tokens":all,"input_tokens_details":{"cached_tokens":read},"output_tokens":9}}})));
+        out
+    }
+}
+
+impl HttpPort for Vendor {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
+        if request.body.is_empty() {
+            return Box::pin(async { Err(PortError::Transport) });
+        }
+        let packed = request.headers.contains_key("content-encoding");
+        let bytes = if packed {
+            vis_codec::compression::decompress(&request.body, 1 << 24).unwrap()
+        } else {
+            request.body
+        };
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        let seen = self.see(&request.url, &body);
+        let is_silent = matches!(self.next.lock().front(), Some(Next::Never)) && !seen.is_summary;
+        let (status, kind, body) = self.answer(&request.url, &seen);
+        self.seen.lock().push(seen);
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status,
+                headers: Headers::from([("content-type".into(), kind.into())]),
+                chunks: Box::pin(Chunks(Some(body.into_bytes()), is_silent)),
+                abort: Box::new(NoAbort),
+            })
+        })
+    }
+}
+impl ClockPort for Vendor {
+    fn wall_ms(&self) -> i64 {
+        // The store compares the age of a checkpoint with the real clock.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        i64::try_from(now.unwrap().as_millis()).unwrap()
+    }
+    fn monotonic_ms(&self) -> u64 {
+        self.now.fetch_add(1, Ordering::SeqCst)
+    }
+}
+impl TimerPort for Vendor {
+    fn sleep_ms(&self, _: u64) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::pending())
+    }
+}
+impl Credentials for Vendor {
+    fn resolve<'a>(
+        &'a self,
+        _: &'a str,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
+        Box::pin(async {
+            Ok(Resolved {
+                credential: Some("key".into()),
+                account: Some("account".into()),
+                ..Resolved::default()
+            })
+        })
+    }
+}
+
+/// The speech engine: it knows the words of each recording.
+struct Words;
+impl Inference for Words {
+    fn speech_catalog(&self, _: Direction) -> ApiFuture<'_, SpeechCatalog> {
+        Box::pin(async {
+            Ok(SpeechCatalog {
+                selected: Some("local".into()),
+                ..Default::default()
+            })
+        })
+    }
+    fn submit(&self, _: SpeechBatch) -> ApiFuture<'_, Value> {
+        Box::pin(async { Ok(json!({"is_done":true,"text":"recorded words"})) })
+    }
+}
+
+const SUMMARY: &str = "summary";
+const RULES: &str = "rules";
+
+/// A tool that waits until the test sent a message.
+#[derive(Default)]
+struct Gate {
+    is_open: Notify,
+    started: AtomicBool,
+}
+
+/// The tool of the session. `fold:` folds as the runtime does, `image` makes a picture,
+/// `wait` waits for the gate and `goal` completes the goal.
+struct Work {
+    turns: NativeTurns,
+    folds: Arc<vis_engine::fold::Ledger>,
+    vendor: Arc<Vendor>,
+    gate: Arc<Gate>,
+}
+
+impl Work {
+    async fn fold(&self, call: Invocation, scope: &str) -> String {
+        let (store, key) = (self.turns.0.store.clone(), json!(scope));
+        let saved = crate::store::folds::publication(&self.folds)
+            .await
+            .publish(None, async move {
+                store
+                    .fold_session(call.run, call.iteration, key, Some(json!("Gist.")))
+                    .await
+                    .unwrap()
+            })
+            .await
+            .unwrap();
+        match saved {
+            Ok(text) => {
+                self.vendor.edits.lock().push(format!("# {scope}\\n"));
+                text
+            }
+            Err(error) => error.message,
+        }
+    }
+
+    /// Attach a picture as the runtime does.
+    fn plot(store: &Arc<NativeStore>, call: &Invocation) {
+        use crate::store::guest_files::{Active, GuestFiles};
+        use vis_tools::{AttachmentData, AttachmentDraft, Attachments as _, Caller};
+        let active = Active::default();
+        let _running = active.begin(call);
+        let files = GuestFiles {
+            store: NativeStore::clone(store),
+            active: active.clone(),
+        };
+        let caller = Caller {
+            session: call.run.session_id.clone(),
+            namespace: vis_tools::Namespace("plot".into()),
+            call: Some(vis_tools::CallId("plot".into())),
+        };
+        let draft = AttachmentDraft {
+            filename: "plot.png".into(),
+            kind: "image".into(),
+            media_type: "image/png".into(),
+            label: None,
+            audience: "both".into(),
+            data: AttachmentData::Bytes(vis_codec::base64::base64_decode(PNG).unwrap()),
+        };
+        files.record(&caller, draft).unwrap();
+    }
+}
+
+impl Tools for Work {
+    fn run(&self, call: Invocation) -> BoxFuture<'_, ToolResult> {
+        Box::pin(async move {
+            let source = call.source.clone();
+            let mut text = format!("output of {source} {}", "word ".repeat(120));
+            match source.as_str() {
+                "image" => {
+                    let store = self.turns.0.store.clone();
+                    tokio::task::spawn_blocking(move || Self::plot(&store, &call))
+                        .await
+                        .unwrap();
+                }
+                "wait" => {
+                    self.gate.started.store(true, Ordering::SeqCst);
+                    self.gate.is_open.notified().await;
+                }
+                "goal" => {
+                    let (sid, turn) = (call.run.session_id, call.run.turn_id);
+                    goals::update(&self.turns, sid, turn, "complete".into())
+                        .await
+                        .unwrap();
+                    self.vendor.edits.lock().push(RULES.into());
+                }
+                _ => {
+                    if let Some(scope) = source.strip_prefix("fold:") {
+                        text = self.fold(call, scope).await;
+                    }
+                }
+            }
+            ToolResult {
+                stdout: Some(text),
+                ..ToolResult::default()
+            }
+        })
+    }
+}
+
+const PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=";
+const CLAUDE: &str = "claude-opus-5-6";
+
+/// The turns of the running gateway, for its tools. They hold the store open.
+type Turns = Arc<Lock<Option<NativeTurns>>>;
+
+struct Real {
+    driver: Arc<ModelDriver>,
+    route: Arc<Lock<Route>>,
+    limit: Arc<AtomicU64>,
+    turns: Turns,
+    vendor: Arc<Vendor>,
+    gate: Arc<Gate>,
+}
+impl Factories for Real {
+    fn attach(&self, _: &Arc<Gateway>) {}
+    fn input_limit(&self, _: &Route, _: &CallRequest) -> Option<i64> {
+        i64::try_from(self.limit.load(Ordering::SeqCst)).ok()
+    }
+    fn build<'a>(
+        &'a self,
+        _: &'a SessionFacts,
+        _: &'a Turn,
+        _: CacheWarmer,
+    ) -> ApiFuture<'a, Execution> {
+        Box::pin(async move {
+            let folds: Arc<vis_engine::fold::Ledger> = Arc::default();
+            let turns = self.turns.lock().clone().unwrap();
+            let route = self.route.lock().clone();
+            let selected = (self.driver.clone(), route.clone());
+            Ok(Execution {
+                extension_command: None,
+                accepts_audio: Box::new(move |mime| selected.0.accepts_audio(&selected.1, mime)),
+                provider: self.driver.clone(),
+                tools: Arc::new(Work {
+                    turns,
+                    folds: folds.clone(),
+                    vendor: self.vendor.clone(),
+                    gate: self.gate.clone(),
+                }),
+                request: CanonicalRequest {
+                    stream: true,
+                    tools: vec![canonical::ToolDefinition {
+                        name: TOOL.into(),
+                        description: Some("Run code.".into()),
+                        schema: json!({"type":"object","properties":{"code":{"type":"string"}},
+                            "required":["code"],"additionalProperties":false}),
+                    }],
+                    ..Default::default()
+                },
+                route: Some(route),
+                source_key: "code".into(),
+                language: None,
+                runtime_prompt: Some(RuntimePrompt {
+                    runtime: Runtime {
+                        tool_name: TOOL.into(),
+                        presentation: prompt::Presentation {
+                            fold_call: Some("session.fold({scope})".into()),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    input: prompt::PromptInput {
+                        agent_name: "Vis".into(),
+                        standing_context: Some("The project is in /work.".into()),
+                        ..Default::default()
+                    },
+                    live: Arc::default(),
+                    audit: Arc::default(),
+                    folds,
+                }),
+                limits: vis_engine::limits::TurnLimits::default(),
+            })
+        })
+    }
+}
+
+/// One thing that happens in a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Text,
+    Steps,
+    /// The user sends a picture.
+    Picture,
+    /// A tool makes a picture.
+    Plot,
+    /// The speech engine writes the words of a recording for a model that does not hear.
+    Recording,
+    Files,
+    /// The user sends a message into the running turn.
+    Steer,
+    SteerFiles,
+    FoldNew,
+    FoldFirst,
+    FoldMiddle,
+    /// The context is nearly full, so Vis writes a summary.
+    Full,
+    /// The provider refuses the request as too long, so Vis writes a summary.
+    TooLong,
+    Stop,
+    StopFirst,
+    Fail,
+    Command,
+    Restart,
+    Voice,
+    /// A message from Council starts a turn of a subagent.
+    Ping,
+    Goal,
+    /// The request starts with a path. It is not a command.
+    Path,
+    /// More pictures than one request keeps, after a few of these.
+    Album,
+    /// One turn with the other model.
+    Switch,
+}
+const ACTS: [Act; 24] = [
+    Act::Text,
+    Act::Steps,
+    Act::Picture,
+    Act::Plot,
+    Act::Recording,
+    Act::Files,
+    Act::Steer,
+    Act::SteerFiles,
+    Act::FoldNew,
+    Act::FoldFirst,
+    Act::FoldMiddle,
+    Act::Full,
+    Act::TooLong,
+    Act::Stop,
+    Act::StopFirst,
+    Act::Fail,
+    Act::Command,
+    Act::Restart,
+    Act::Voice,
+    Act::Ping,
+    Act::Goal,
+    Act::Path,
+    Act::Album,
+    Act::Switch,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Web,
+    Api,
+    Subagent,
+}
+
+/// What a scenario runs on.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    provider: &'static str,
+    model: &'static str,
+    kind: Kind,
+}
+
+impl Place {
+    fn route(&self) -> Route {
+        Route {
+            provider: self.provider.into(),
+            model: self.model.into(),
+        }
+    }
+
+    fn other_model(self) -> Self {
+        let (provider, model) = if self.model == CLAUDE {
+            (OPENAI, CODEX)
+        } else {
+            (ANTHROPIC, CLAUDE)
+        };
+        Self {
+            provider,
+            model,
+            ..self
+        }
+    }
+}
+const CODEX: &str = "gpt-6.3-astra";
+const ANTHROPIC: &str = "anthropic-coding-plan";
+const OPENAI: &str = "openai-codex";
+
+struct World {
+    home: Home,
+    place: Place,
+    route: Arc<Lock<Route>>,
+    /// Forget the last request after each turn. Then each turn sends the saved history.
+    is_forgetful: bool,
+    vendor: Arc<Vendor>,
+    limit: Arc<AtomicU64>,
+    gate: Arc<Gate>,
+    h: Option<Harness>,
+    tools: Turns,
+    sid: String,
+    leader: Option<(String, String)>,
+    turns: u64,
+    is_voice: bool,
+    /// Only its leader can start a subagent that was stopped.
+    is_stopped: bool,
+    /// The steps that no fold hides.
+    steps: Vec<String>,
+}
+
+impl World {
+    async fn new(place: Place, is_forgetful: bool) -> Self {
+        let mut world = Self {
+            home: Home::new(),
+            route: Arc::new(Lock::new(place.route())),
+            place,
+            is_forgetful,
+            vendor: Arc::default(),
+            limit: Arc::new(AtomicU64::new(1_000_000)),
+            gate: Arc::default(),
+            h: None,
+            tools: Arc::default(),
+            sid: String::new(),
+            leader: None,
+            turns: 0,
+            is_voice: false,
+            is_stopped: false,
+            steps: Vec::new(),
+        };
+        world.start().await;
+        world.open().await;
+        world
+    }
+
+    async fn start(&mut self) {
+        use vis_llm_providers::presets::ApiStyle;
+        let definition = |id: &str, style, model| Definition {
+            id: id.into(),
+            style: Some(style),
+            models: vec![vis_llm_providers::catalog::Model::from_name(model)],
+            ..Definition::default()
+        };
+        let config = Configured {
+            providers: vec![
+                definition(ANTHROPIC, ApiStyle::Messages, CLAUDE),
+                definition(OPENAI, ApiStyle::Responses, CODEX),
+            ],
+            ..Configured::default()
+        };
+        let v = &self.vendor;
+        let driver =
+            ModelDriver::builder(config, v.clone(), v.clone(), v.clone(), v.clone()).build();
+        let real = Arc::new(Real {
+            driver: Arc::new(driver),
+            route: self.route.clone(),
+            limit: self.limit.clone(),
+            turns: self.tools.clone(),
+            vendor: v.clone(),
+            gate: self.gate.clone(),
+        });
+        let inference: Arc<dyn Inference> = Arc::new(Words);
+        let h = Harness::boot(
+            &self.home,
+            "prefix.db",
+            real.clone(),
+            Some(inference),
+            "{}",
+            |_| (Arc::new(TestRouting), Services::default().providers),
+        )
+        .await;
+        *self.tools.lock() = Some(h.turns.clone());
+        self.h = Some(h);
+    }
+
+    /// Start the session. The leader of a subagent stays in a running turn.
+    async fn open(&mut self) {
+        let channel = if self.place.kind == Kind::Web {
+            "web"
+        } else {
+            "api"
+        };
+        let h = self.h();
+        let body = json!({"root":h.root,"title":"Cache","channel":channel});
+        let (code, session) = h.call("POST", "/v1/sessions", body).await;
+        assert_eq!(code, 201, "{session}");
+        self.sid = session["id"].as_str().unwrap().into();
+        if self.place.kind == Kind::Subagent {
+            let leader = self.sid.clone();
+            let parent = serde_json::to_value(DelegationCheckpoint::from_messages(&[])).unwrap();
+            self.sid = child_of(self.h(), &leader, parent).await;
+            self.lead(leader).await;
+        }
+    }
+
+    async fn lead(&mut self, leader: String) {
+        self.plan([Next::Never]);
+        let turn = self.h().submit(&leader, json!({"request":"Lead."})).await;
+        self.until_sent().await;
+        self.vendor.seen.lock().clear();
+        self.leader = Some((leader, turn["turn_id"].as_str().unwrap().into()));
+    }
+
+    fn h(&self) -> &Harness {
+        self.h.as_ref().unwrap()
+    }
+
+    /// The leader stops first. Its hanging request would hold the gateway.
+    async fn close(&mut self) {
+        if let Some((leader, turn)) = self.leader.take() {
+            self.cancel(&leader, &turn).await;
+            self.settle(&leader, &turn, "cancelled").await;
+        }
+        self.tools.take();
+        self.h.take().unwrap().stop().await;
+    }
+
+    fn plan(&self, next: impl IntoIterator<Item = Next>) {
+        self.vendor.next.lock().extend(next);
+    }
+
+    async fn until_sent(&self) {
+        let next = &self.vendor.next;
+        self.h().until(async || next.lock().is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(3)).await;
+    }
+
+    async fn cancel(&self, sid: &str, turn: &str) {
+        let path = format!("/v1/sessions/{sid}/turns/{turn}/cancel");
+        self.h().call("POST", &path, json!({})).await;
+    }
+
+    async fn settle(&self, sid: &str, turn: &str, end: &str) {
+        let mut last = String::new();
+        self.h()
+            .until(async || {
+                last = status(self.h(), sid, turn).await;
+                ["completed", "failed", "cancelled", "interrupted"].contains(&last.as_str())
+            })
+            .await;
+        if last != end {
+            let path = format!("/v1/sessions/{sid}/turns/{turn}");
+            let (_, row) = self.h().call("GET", &path, Value::Null).await;
+            panic!("turn {} is {last}: {row}", self.turns);
+        }
+        self.idle(sid).await;
+    }
+
+    async fn idle(&self, sid: &str) {
+        let slot = self.h().turns.session(sid);
+        self.h()
+            .until(async || slot.lock().await.live.is_none())
+            .await;
+    }
+
+    async fn submit(&self, body: Value) -> String {
+        let receipt = self.h().submit(&self.sid, body).await;
+        receipt["turn_id"].as_str().unwrap().to_owned()
+    }
+
+    async fn finish(&self, turn: &str, end: &str) {
+        if end == "cancelled" {
+            self.until_sent().await;
+            self.cancel(&self.sid, turn).await;
+        }
+        self.settle(&self.sid, turn, end).await;
+        assert!(self.vendor.next.lock().is_empty());
+        if self.is_forgetful {
+            let store = &self.h().store;
+            let (state, _) = store
+                .prompt_cache(self.sid.clone(), turn.into())
+                .await
+                .unwrap();
+            store
+                .save_prompt_cache(state.unwrap(), Value::Null, 0)
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn turn(&self, body: Value, end: &str) {
+        let turn = self.submit(body).await;
+        self.finish(&turn, end).await;
+    }
+
+    async fn steer(&self, request: Value, body: Value) {
+        let turn = self.submit(request).await;
+        let gate = &self.gate;
+        self.h()
+            .until(async || gate.started.swap(false, Ordering::SeqCst))
+            .await;
+        let sent = self.submit(body).await;
+        let path = format!("/v1/sessions/{}/turns/{sent}", self.sid);
+        let now = json!({"deliver":"next_iteration"});
+        let (code, answer) = self.h().call("PATCH", &path, now).await;
+        assert_eq!(code, 200, "{answer}");
+        gate.is_open.notify_one();
+        self.finish(&turn, "completed").await;
+    }
+
+    /// Take a step to fold, or none when each one is hidden.
+    fn foldable(&mut self, at: impl Fn(usize) -> usize) -> Option<String> {
+        let count = self.steps.len();
+        (count > 0).then(|| self.steps.remove(at(count)))
+    }
+
+    async fn ping(&mut self) {
+        let Some((leader, lead)) = self.leader.clone() else {
+            return;
+        };
+        self.plan([Next::Call("work ping".into()), Next::Text("Done.")]);
+        let key = format!("ping-{}", self.turns);
+        let args = json!({"content":format!("Check {}.", self.turns),"ping":[self.sid],"idempotency_key":key});
+        agents::host_call(&self.h().gateway, &leader, &lead, "council.publish", args)
+            .await
+            .unwrap();
+        self.until_sent().await;
+        self.idle(&self.sid).await;
+    }
+
+    async fn run(&mut self, act: Act) {
+        let is_voice = act == Act::Voice;
+        let has_turn = act != Act::Restart && (act != Act::Ping || self.leader.is_some());
+        if !has_turn && act == Act::Ping {
+            return;
+        }
+        if std::mem::take(&mut self.is_stopped) && act != Act::Ping && self.leader.is_some() {
+            Box::pin(self.run(Act::Ping)).await;
+        }
+        self.is_stopped = matches!(act, Act::Stop | Act::StopFirst);
+        if has_turn {
+            self.turns += 1;
+            if act != Act::Command && std::mem::replace(&mut self.is_voice, is_voice) != is_voice {
+                self.vendor.edits.lock().push(RULES.into());
+            }
+        }
+        let turn = self.turns;
+        let mut steps: Vec<u64> = vec![1];
+        let call = |n: u64| Next::Call(format!("work {turn}.{n}"));
+        let text = Next::Text("Done.");
+        let request = json!({"request":format!("Request {turn} {act:?}")});
+        let files = |mut body: Value, files: &[(&str, &str, &str)]| {
+            let rows = files.iter().map(
+                |(name, media, data)| json!({"filename":name,"media_type":media,"base64":data}),
+            );
+            body["attachments"] = rows.collect();
+            body
+        };
+        let picture = ("a.png", "image/png", PNG);
+        let recording = ("a.wav", "audio/wav", "AQ==");
+        match act {
+            Act::Text => {
+                steps.clear();
+                self.plan([text]);
+                self.turn(request, "completed").await;
+            }
+            Act::Steps => {
+                steps = vec![1, 2, 3];
+                self.plan([call(1), call(2), call(3), text]);
+                self.turn(request, "completed").await;
+            }
+            Act::Picture => {
+                self.plan([call(1), text]);
+                self.turn(files(request, &[picture]), "completed").await;
+            }
+            Act::Plot => {
+                self.plan([Next::Call("image".into()), call(2), text]);
+                self.turn(request, "completed").await;
+            }
+            Act::Recording => {
+                self.plan([call(1), text]);
+                self.turn(files(request, &[recording]), "completed").await;
+            }
+            Act::Files => {
+                self.plan([call(1), text]);
+                let sound = ("b.mp3", "audio/mpeg", "BQ==");
+                // No model hears this one, so each model gets its words.
+                let words = ("c.webm", "audio/webm", "Bg==");
+                let body = files(request, &[picture, recording, sound, words]);
+                self.turn(body, "completed").await;
+            }
+            Act::Steer | Act::SteerFiles => {
+                self.plan([Next::Call("wait".into()), call(2), text]);
+                let mut body = json!({"request":format!("Also {turn}")});
+                if act == Act::SteerFiles {
+                    body = files(body, &[picture, recording]);
+                }
+                self.steer(request, body).await;
+            }
+            Act::FoldNew => {
+                steps = vec![2, 4];
+                let fold = Next::Call(format!("fold:t{turn}/i1"));
+                self.plan([call(1), call(2), fold, call(4), text]);
+                self.turn(request, "completed").await;
+            }
+            Act::FoldFirst | Act::FoldMiddle => {
+                let half = |count| if act == Act::FoldFirst { 0 } else { count / 2 };
+                let fold = self
+                    .foldable(half)
+                    .map(|step| Next::Call(format!("fold:{step}")));
+                self.plan(
+                    [Some(call(1)), fold, Some(call(3)), Some(text)]
+                        .into_iter()
+                        .flatten(),
+                );
+                self.turn(request, "completed").await;
+            }
+            Act::Full => {
+                steps.clear();
+                self.steps.clear();
+                self.limit.store(1_500, Ordering::SeqCst);
+                self.plan([text]);
+                self.turn(request, "completed").await;
+                self.limit.store(1_000_000, Ordering::SeqCst);
+            }
+            Act::TooLong => {
+                steps.clear();
+                // Without old work there is nothing to summarize, and the turn fails.
+                if self.steps.is_empty() {
+                    self.plan([text]);
+                } else {
+                    self.steps.clear();
+                    self.plan([Next::TooLong, text]);
+                }
+                self.turn(request, "completed").await;
+            }
+            Act::Stop => {
+                self.plan([call(1), Next::Never]);
+                self.turn(request, "cancelled").await;
+            }
+            Act::StopFirst => {
+                steps.clear();
+                self.plan([Next::Never]);
+                self.turn(request, "cancelled").await;
+            }
+            Act::Fail => {
+                self.plan([call(1), Next::Broken]);
+                self.turn(request, "failed").await;
+            }
+            Act::Command => {
+                steps.clear();
+                self.turn(json!({"request":"/usage"}), "completed").await;
+            }
+            Act::Restart => {
+                steps.clear();
+                let leader = self.leader.as_ref().map(|(leader, _)| leader.clone());
+                self.close().await;
+                self.start().await;
+                if let Some(leader) = leader {
+                    let seen = self.vendor.seen.lock().clone();
+                    self.lead(leader).await;
+                    *self.vendor.seen.lock() = seen;
+                }
+            }
+            Act::Voice => {
+                steps.clear();
+                self.plan([text]);
+                let mut body = request;
+                body["turn_features"] = json!({"voice_projection":true,"voice_segments":true});
+                self.turn(body, "completed").await;
+            }
+            Act::Ping => {
+                self.ping().await;
+            }
+            Act::Goal => {
+                self.plan([call(1), Next::Call("goal".into()), text]);
+                self.vendor.edits.lock().push(RULES.into());
+                let body = json!({"request":format!("/goal Do {turn}")});
+                self.turn(body, "completed").await;
+            }
+            Act::Album => {
+                self.plan([call(1), text]);
+                self.turn(files(request, &[picture; 8]), "completed").await;
+            }
+            Act::Switch => {
+                self.plan([call(1), text]);
+                *self.route.lock() = self.place.other_model().route();
+                self.turn(request, "completed").await;
+                *self.route.lock() = self.place.route();
+            }
+            Act::Path => {
+                self.plan([call(1), text]);
+                let body = json!({"request":format!("/tmp/{turn}.txt is wrong")});
+                self.turn(body, "completed").await;
+            }
+        }
+        self.steps
+            .extend(steps.iter().map(|step| format!("t{turn}/i{step}")));
+    }
+}
+
+/// The messages after the rules.
+fn talk(seen: &Seen) -> &[String] {
+    let is_talk = |unit: &String| unit.starts_with("user ") || unit.contains(r#""role":"user""#);
+    let start = seen.units.iter().position(is_talk);
+    &seen.units[start.unwrap_or(seen.units.len())..]
+}
+
+/// Compare each request with the one before it. Only a fold, a summary and new rules may
+/// change what was sent, a fold only from its own step on. All before that comes from the
+/// cache.
+fn check(seen: &[Seen]) -> Result<(), String> {
+    let mut last: Option<&Seen> = None;
+    for (at, new) in seen.iter().enumerate().filter(|(_, s)| !s.is_summary) {
+        // The first unit names the model. Each model has its own cache.
+        if let Some(old) = last.filter(|old| old.units[0] == new.units[0]) {
+            let equal = old.units.iter().zip(&new.units).take_while(|(a, b)| a == b);
+            let shared = equal.count();
+            let show = |s: &Seen| {
+                let unit = s.units.get(shared).map_or("end", String::as_str);
+                unit.chars().take(400).collect::<String>()
+            };
+            let edits = &new.edits[old.edits.len()..];
+            let report = |what: &str| {
+                format!(
+                    "request {at}: {what}. {shared} of {} units are equal, {} came from the cache, marks {:?}, edits {edits:?}\n  old {}\n  new {}",
+                    old.units.len(),
+                    new.read,
+                    new.marks,
+                    show(old),
+                    show(new)
+                )
+            };
+            let is_whole = shared == old.units.len();
+            let pictures =
+                |units: &[String]| units.iter().map(|u| u.matches(PNG).count()).sum::<usize>();
+            let is_displaced = pictures(&new.units) < pictures(&old.units);
+            if !is_whole && edits.is_empty() && !is_displaced {
+                return Err(report("the old messages changed"));
+            }
+            if edits.iter().all(|edit| edit == RULES)
+                && !is_displaced
+                && !meaning(talk(new)).starts_with(&meaning(talk(old)))
+            {
+                return Err(report("the rules changed more than the rules"));
+            }
+            let folded = |scope: &String| {
+                old.units[shared..]
+                    .iter()
+                    .take(4)
+                    .any(|unit| unit.contains(scope.as_str()))
+            };
+            if !is_whole
+                && !is_displaced
+                && edits.iter().all(|e| e.starts_with('#'))
+                && !edits.iter().any(folded)
+            {
+                return Err(report("a fold changed more than its step"));
+            }
+            // OpenAI finds each equal start. Anthropic finds only the ends of earlier requests.
+            // New rules start again.
+            let rules = |s: &Seen| s.edits.iter().filter(|edit| *edit == RULES).count();
+            let ends = seen[..at].iter().filter(|s| {
+                !s.is_refused && rules(s) == rules(new) && new.units.starts_with(&s.units)
+            });
+            let longest = ends.map(|s| s.units.len()).max().unwrap_or(0);
+            let expected = if new.marks.is_empty() {
+                shared
+            } else {
+                longest
+            };
+            if new.read < expected && !edits.iter().any(|edit| edit == RULES) {
+                return Err(report("the cache was not read"));
+            }
+        }
+        if !new.is_refused {
+            last = Some(new);
+        }
+    }
+    Ok(())
+}
+
+/// The names of calls and sessions are different in each run.
+fn without_ids(text: &str) -> String {
+    let is_end = |c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    // The history does not have the id of the reply item.
+    let (text, tail) = text.split_once(r#","id":"fc_"#).unwrap_or((text, ""));
+    let tail = tail.trim_start_matches(|c: char| c != '}');
+    let words = text.split_inclusive(is_end).map(|word| {
+        let name = word.trim_end_matches(is_end);
+        let is_session = name.len() == 36 && name.matches('-').count() == 4;
+        let is_call = ["toolu_", "call_", "vis_t"]
+            .iter()
+            .any(|id| name.starts_with(id));
+        if is_session || is_call {
+            format!("ID{}", &word[name.len()..])
+        } else {
+            word.into()
+        }
+    });
+    words.chain([tail.into()]).collect()
+}
+
+/// What the request says to the model, without thinking, hints and ids.
+fn meaning(units: &[String]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for unit in units {
+        let is_hint = [
+            "\"type\":\"thinking\"",
+            "\"type\":\"reasoning\"",
+            "compaction budget",
+            "Council ping —",
+            r#""text":"Goal "#,
+            r#""text":"Goal: "#,
+        ];
+        if is_hint.iter().any(|mark| unit.contains(mark)) {
+            continue;
+        }
+        lines.push(without_ids(unit));
+    }
+    lines
+}
+
+async fn play(place: Place, acts: &[Act], is_forgetful: bool) -> Vec<Seen> {
+    let mut world = World::new(place, is_forgetful).await;
+    for act in acts {
+        world.run(*act).await;
+    }
+    world.close().await;
+    world.vendor.seen.lock().clone()
+}
+
+/// Run a session twice: with the last request, and from the saved history alone. The model
+/// must read the same words.
+fn try_acts(place: Place, acts: &[Act]) -> Result<(), String> {
+    let done = std::panic::catch_unwind(|| compare(place, acts));
+    done.unwrap_or_else(|panic| {
+        let text = panic.downcast_ref::<String>().cloned();
+        Err(text.unwrap_or_else(|| "The session stopped.".into()))
+    })
+}
+
+fn compare(place: Place, acts: &[Act]) -> Result<(), String> {
+    let mut answer = Ok(());
+    run(async {
+        let seen = play(place, acts, false).await;
+        answer = check(&seen);
+        let plain = play(place, acts, true).await;
+        // The saved history is a bit smaller, without thinking. A summary can then keep one step
+        // more or less, and the two sessions differ from there on.
+        let is_split = |(a, b): (&Seen, &Seen)| {
+            a.is_summary != b.is_summary
+                || a.is_summary && meaning(&a.units[1..]) != meaning(&b.units[1..])
+        };
+        let pairs = seen.iter().zip(&plain).enumerate();
+        for (at, (a, b)) in pairs.take_while(|(_, pair)| !is_split(*pair)) {
+            // The first unit has the cache key of the session.
+            let (a, b) = (meaning(&a.units[1..]), meaning(&b.units[1..]));
+            if answer.is_ok() && a != b {
+                let at_unit = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
+                let (a, b) = (a.get(at_unit), b.get(at_unit));
+                let (a, b) = (a.map_or("end", |s| s), b.map_or("end", |s| s));
+                let equal = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+                let show = |s: &str| {
+                    s.chars()
+                        .skip(equal.saturating_sub(60))
+                        .take(300)
+                        .collect::<String>()
+                };
+                answer = Err(format!(
+                    "request {at} says something else in unit {at_unit}\n  sent    {}\n  history {}",
+                    show(a),
+                    show(b)
+                ));
+            }
+        }
+    });
+    answer
+}
+
+/// Drop each act that the failure does not need.
+fn shortest(place: Place, acts: &[Act]) -> (Vec<Act>, String) {
+    let mut acts = acts.to_vec();
+    let mut at = 0;
+    while at < acts.len() {
+        let mut fewer = acts.clone();
+        fewer.remove(at);
+        if try_acts(place, &fewer).is_err() {
+            acts = fewer;
+        } else {
+            at += 1;
+        }
+    }
+    let reason = try_acts(place, &acts).err().unwrap_or_default();
+    (acts, reason)
+}
+
+fn places() -> Vec<Place> {
+    let models = [(ANTHROPIC, CLAUDE), (OPENAI, CODEX)];
+    let kinds = [Kind::Web, Kind::Api, Kind::Subagent];
+    let place = |(provider, model), kind| Place {
+        provider,
+        model,
+        kind,
+    };
+    models
+        .into_iter()
+        .flat_map(|m| kinds.map(|kind| place(m, kind)))
+        .collect()
+}
+
+/// Run all sessions on a few threads and tell the shortest one that fails.
+fn run_all(jobs: Vec<(Place, Vec<Act>)>) {
+    let jobs = Lock::new(jobs);
+    let bad = Lock::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                while bad.lock().len() < 3 {
+                    let job = jobs.lock().pop();
+                    let Some((place, acts)) = job else {
+                        break;
+                    };
+                    if let Err(reason) = try_acts(place, &acts) {
+                        bad.lock().push((place, acts, reason));
+                    }
+                }
+            });
+        }
+    });
+    let bad = bad.lock();
+    if let Some((place, acts, reason)) = bad.iter().min_by_key(|(_, acts, _)| acts.len()) {
+        eprintln!("{place:?} {acts:?}\n{reason}");
+        let (acts, reason) = shortest(*place, acts);
+        panic!("{place:?} {acts:?}\n{reason}");
+    }
+}
+
+#[test]
+fn each_act_keeps_the_cache_of_the_next_turn() {
+    let jobs = places()
+        .into_iter()
+        .flat_map(|place| ACTS.map(|act| (place, vec![Act::Steps, act, Act::Steps])));
+    run_all(jobs.collect());
+}
+
+/// Sessions with `count` random events.
+fn walks(place: Place, seeds: std::ops::Range<u64>, count: usize) -> Vec<(Place, Vec<Act>)> {
+    let walk = |seed: u64| {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let next = |_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            ACTS[(state % ACTS.len() as u64) as usize]
+        };
+        (place, (0..count).map(next).collect())
+    };
+    seeds.map(walk).collect()
+}
+
+/// The older half of the pictures leaves once. The turns before and after it keep the cache.
+#[test]
+fn a_session_with_too_many_pictures_keeps_the_cache() {
+    let acts = [
+        [Act::Album; 13].as_slice(),
+        &[Act::Steps, Act::Plot, Act::Steps],
+    ]
+    .concat();
+    run_all(places().into_iter().map(|p| (p, acts.clone())).collect());
+}
+
+#[test]
+fn long_sessions_keep_the_cache() {
+    let jobs = places()
+        .into_iter()
+        .flat_map(|place| walks(place, 0..4, 25));
+    run_all(jobs.collect());
+}

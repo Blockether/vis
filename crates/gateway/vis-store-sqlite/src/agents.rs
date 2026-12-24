@@ -77,26 +77,17 @@ fn read_checkpoint(row: &Row<'_>) -> rusqlite::Result<Option<Value>> {
         .map_err(|error| column_error(row, "checkpoint", error))
 }
 
-fn compact_checkpoint(
-    db: &Connection,
-    id: i64,
-    resumed: bool,
-    project: fn(Value) -> Option<Value>,
-) -> Result<()> {
-    let packed = if resumed {
-        Vec::new()
-    } else {
-        let legacy = db.query_row(
-            "SELECT checkpoint FROM session_agent WHERE rowid=?1",
-            [id],
-            |r| r.get::<_, String>(0),
-        )?;
-        let Some(projected) = serde_json::from_str(&legacy).ok().and_then(project) else {
-            // Leave unreadable legacy values untouched rather than destroying data.
-            return Ok(());
-        };
-        encode_checkpoint(&projected)?
+fn compact_checkpoint(db: &Connection, id: i64, project: fn(Value) -> Option<Value>) -> Result<()> {
+    let legacy = db.query_row(
+        "SELECT checkpoint FROM session_agent WHERE rowid=?1",
+        [id],
+        |r| r.get::<_, String>(0),
+    )?;
+    let Some(projected) = serde_json::from_str(&legacy).ok().and_then(project) else {
+        // Leave unreadable legacy values untouched rather than destroying data.
+        return Ok(());
     };
+    let packed = encode_checkpoint(&projected)?;
     db.execute(
         "UPDATE session_agent SET checkpoint=?2 WHERE rowid=?1",
         params![id, packed],
@@ -338,7 +329,7 @@ impl AgentStore for SqliteStore {
         self.read(|db| {
             Ok(one(
                 db,
-                "SELECT checkpoint FROM session_agent WHERE session_id=?1 AND resumed_at IS NULL",
+                "SELECT checkpoint FROM session_agent WHERE session_id=?1",
                 [sid],
                 read_checkpoint,
             )?
@@ -356,19 +347,13 @@ impl AgentStore for SqliteStore {
         let batch = self.try_write_maintenance(|db| {
             let page = rows(
                 db,
-                "SELECT rowid,typeof(checkpoint)='text',resumed_at IS NOT NULL
+                "SELECT rowid,typeof(checkpoint)='text'
                  FROM session_agent WHERE rowid>?1 ORDER BY rowid LIMIT ?2",
                 params![*cursor, ROWS],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, bool>(1)?,
-                        r.get::<_, bool>(2)?,
-                    ))
-                },
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
             )?;
-            if let Some(&(id, _, resumed)) = page.iter().find(|row| row.1) {
-                compact_checkpoint(db, id, resumed, project)?;
+            if let Some(&(id, _)) = page.iter().find(|row| row.1) {
+                compact_checkpoint(db, id, project)?;
                 return Ok((id, true));
             }
             Ok((page.last().map_or(*cursor, |r| r.0), page.len() == ROWS))
@@ -437,7 +422,7 @@ impl AgentStore for SqliteStore {
             }
             if let Some(id)=after(now) && !ids.contains(&id) {ids.push(id);}
             let ids=if ids==[a.team_id.clone()] {None} else {Some(serde_json::to_string(&ids)?)};
-            db.execute("UPDATE session_agent SET runs=CASE WHEN ?5 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END, status=?6,resumed_turns=?2,resumed_at=?3,checkpoint=X'',started_at=NULL,claimed_at=NULL,result=NULL,outcome=NULL,finished_at=NULL,turn_ids=?4 WHERE session_id=?1",params![sid,turns,now,ids,AgentRunStatus::of(a.status).is_some(),AgentStatus::Queued.wire()])?;
+            db.execute("UPDATE session_agent SET runs=CASE WHEN ?5 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END, status=?6,resumed_turns=?2,resumed_at=?3,started_at=NULL,claimed_at=NULL,result=NULL,outcome=NULL,finished_at=NULL,turn_ids=?4 WHERE session_id=?1",params![sid,turns,now,ids,AgentRunStatus::of(a.status).is_some(),AgentStatus::Queued.wire()])?;
             refresh_teams(db,&a.leader_id)?;
             agent_info(db,sid)
         })
@@ -648,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_retry_after_orphan_keeps_the_spawn_context() {
+    fn a_retry_and_a_follow_up_keep_the_spawn_context() {
         let (db, _, child, _) = sessions();
         let checkpoint = json!([{"role":"system","parts":[]}, {"role":"user","parts":[]}]);
         db.write(|sql| {
@@ -670,20 +655,13 @@ mod tests {
         let retried = db.agent_info(&child).unwrap().unwrap();
         assert_eq!(retried.status, AgentStatus::Running);
         assert_eq!(retried.resumed_at, None);
-        assert_eq!(db.agent_checkpoint(&child).unwrap(), Some(checkpoint));
+        assert_eq!(
+            db.agent_checkpoint(&child).unwrap(),
+            Some(checkpoint.clone())
+        );
         assert!(db.agent_end_orphan(&child).unwrap().is_some());
         assert!(db.agent_resume(&child, 0, 100).unwrap().is_some());
-        assert_eq!(db.agent_checkpoint(&child).unwrap(), None);
-        let len = db
-            .read(|sql| {
-                Ok(sql.query_row(
-                    "SELECT length(checkpoint) FROM session_agent WHERE session_id=?1",
-                    [&child],
-                    |r| r.get::<_, i64>(0),
-                )?)
-            })
-            .unwrap();
-        assert_eq!(len, 0);
+        assert_eq!(db.agent_checkpoint(&child).unwrap(), Some(checkpoint));
     }
 
     #[test]
@@ -730,7 +708,7 @@ mod tests {
             db.agent_checkpoint(&ids[0]).unwrap(),
             Some(json!(["rules"]))
         );
-        assert_eq!(db.agent_checkpoint(&ids[1]).unwrap(), None);
+        assert_eq!(db.agent_checkpoint(&ids[1]).unwrap(), Some(legacy.clone()));
         assert_eq!(db.agent_checkpoint(&ids[9]).unwrap(), Some(legacy));
         // Restarting the scan skips already migrated payloads rather than projecting twice.
         cursor = 0;

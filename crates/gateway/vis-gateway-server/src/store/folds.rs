@@ -424,11 +424,7 @@ fn settled(
         .iter()
         .filter(|row| {
             row.session_turn_id == run.turn_id
-                || (row.status != db::TurnStatus::Running
-                    && !row
-                        .user_request
-                        .as_ref()
-                        .is_some_and(|request| request.starts_with('/')))
+                || (row.status != db::TurnStatus::Running && !row.is_local_command)
         })
         .collect();
     let ids: Vec<_> = scope_turns

@@ -1,9 +1,12 @@
 //! Read one recording at a time from the committed turn, not from public descriptors.
-use super::{NativeTurns, Run};
+use super::{NativeTurns, Run, TurnPolicy, driver::CallRequest};
+use crate::store::Untold;
 use serde_json::Value;
-use std::{future::poll_fn, time::Duration};
+use std::{collections::BTreeMap, future::poll_fn, sync::Arc, time::Duration};
+use vis_codec::lock::Lock;
 use vis_engine::media::{Media, Recording, Skipped};
 use vis_gateway_core::ports::{Direction, Inference, SpeechBatch};
+use vis_llm_providers::canonical::{Content, Message};
 
 async fn transcribe(port: &dyn Inference, wav: Vec<u8>) -> Option<Value> {
     let engine = port
@@ -117,12 +120,87 @@ pub(super) async fn prepare(
             Some(info) => recognize(host, run, info).await,
             None => Recording::Unavailable,
         };
-        media.skipped.push(Skipped {
-            label: row["filename"].as_str().unwrap_or("recording").into(),
-            reason: "raw audio omitted".into(),
-            recording: Some(recording),
-            description: None,
-        });
+        let label = row["filename"].as_str().unwrap_or("recording");
+        media.skipped.push(Skipped::sound(label.into(), recording));
     }
     media
+}
+
+/// The old recordings that the turn sends again as base64, by id. `None` when the store has
+/// no bytes.
+pub(super) type Sounds = Lock<BTreeMap<String, Option<Arc<str>>>>;
+
+/// The bytes of all recordings of a request in base64, as for pictures.
+const MAX_BASE64_BYTES: usize = 8 * 1024 * 1024;
+
+fn untold(message: &Message) -> impl Iterator<Item = Untold<'_>> {
+    let parts = message.parts.iter();
+    parts.filter_map(|part| Untold::read(&part.content))
+}
+
+/// Load the sounds that the model of this request accepts, the newest first.
+async fn load(policy: &TurnPolicy, messages: &[Message]) -> BTreeMap<String, Arc<str>> {
+    let wanted: Vec<String> = messages
+        .iter()
+        .rev()
+        .flat_map(untold)
+        .filter(|sound| (policy.accepts_audio)(sound.media_type))
+        .map(|sound| sound.id.to_owned())
+        .collect();
+    let mut left = MAX_BASE64_BYTES;
+    let mut heard = BTreeMap::new();
+    for id in wanted {
+        let known = policy.sounds.lock().get(&id).cloned();
+        let sound = if let Some(sound) = known {
+            sound
+        } else {
+            let bytes = policy.host.0.store.recording_bytes(id.clone()).await;
+            let bytes = bytes.ok().flatten().filter(|bytes| !bytes.is_empty());
+            let sound = bytes.map(|bytes| vis_codec::base64::base64_encode(&bytes).into());
+            policy.sounds.lock().insert(id.clone(), sound.clone());
+            sound
+        };
+        if let Some(sound) = sound
+            && let Some(rest) = left.checked_sub(sound.len())
+        {
+            left = rest;
+            heard.insert(id, sound);
+        }
+    }
+    heard
+}
+
+/// Put the sound of the old recordings into `request`. A model that does not hear gets the
+/// words of the first request, that there is no transcript.
+pub(super) async fn replay(policy: &TurnPolicy, request: &mut CallRequest) {
+    let mut messages = request.request.messages.iter();
+    if !messages.any(|m| untold(m).next().is_some()) {
+        return;
+    }
+    let heard = load(policy, &request.request.messages).await;
+    for message in &mut request.request_mut().messages {
+        if untold(message).next().is_none() {
+            continue;
+        }
+        let mut lost = Media::default();
+        message.parts.retain_mut(|part| {
+            let Some(old) = Untold::read(&part.content) else {
+                return true;
+            };
+            let Some(sound) = heard.get(old.id) else {
+                let label = old.label.to_owned();
+                let row = Skipped::sound(label, Recording::Unavailable);
+                lost.skipped.push(row);
+                return false;
+            };
+            part.content = Content::Audio {
+                media_type: old.media_type.to_owned(),
+                data: sound.to_string(),
+            };
+            true
+        });
+        lost.attach(message);
+    }
+    // The settled history has the ids, not the sound.
+    request.history = None;
 }

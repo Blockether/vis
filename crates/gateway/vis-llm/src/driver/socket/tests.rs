@@ -1580,11 +1580,10 @@ fn settled_pairs_require_the_original_result_and_exact_replay_id() {
     };
     let original = pair("call_1|item_1", "42");
     let replay = pair("vis_t3_i2_0", "42");
-    assert!(settled(&original, &replay));
-    assert!(!settled(&original, &pair("vis_t3_i2_0", "43")));
-    assert!(!settled(&original, &pair("vis_t4_i2_0", "42")));
-    assert!(!settled(&original[..1], &replay[..1]));
-    assert!(!settled(
+    assert!(is_same_history(&original, &replay));
+    assert!(!is_same_history(&original, &pair("vis_t3_i2_0", "43")));
+    assert!(!is_same_history(&original[..1], &replay[..1]));
+    assert!(!is_same_history(
         &original,
         &[replay[0].clone(), original[1].clone()]
     ));

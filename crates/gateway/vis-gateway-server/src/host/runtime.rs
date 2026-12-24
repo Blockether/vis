@@ -707,7 +707,6 @@ impl Installed {
         {
             agent["interactive"] = Value::Bool(false);
         }
-        input.standing_baseline = Some(standing.clone());
         let child = standing
             .get("agent")
             .is_some_and(|agent| agent.get("role").and_then(Value::as_str) == Some("subagent"));

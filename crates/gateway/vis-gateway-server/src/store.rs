@@ -40,10 +40,12 @@ pub(crate) mod folds;
 ))]
 pub(crate) mod guest_files;
 mod image_replay;
+pub(crate) use delivered::Untold;
 pub(crate) use image_replay::ImageReplay;
 mod direct;
 mod maintenance;
 mod metrics;
+mod pictures;
 #[cfg(all(unix, feature = "identity-bootstrap"))]
 #[cfg_attr(
     not(test),
@@ -231,6 +233,7 @@ pub(crate) struct NativeStore {
     /// The `VIS_HOME` that the configuration tier of the store reads.
     home: PathBuf,
     replay_history: turns::ReplayCache,
+    pictures: pictures::Pictures,
 }
 
 impl NativeStore {
@@ -342,6 +345,7 @@ impl NativeStore {
             direct: Default::default(),
             home,
             replay_history: Default::default(),
+            pictures: Default::default(),
             #[cfg(test)]
             fail_history_read: Default::default(),
             #[cfg(test)]

@@ -88,18 +88,12 @@ pub struct CallRequest {
     pub standing_context: Option<String>,
     pub extra_body: Option<serde_json::Map<String, Value>>,
     pub turn_features: Option<serde_json::Map<String, Value>>,
-    pub cache: Option<Box<crate::cache::Pending>>,
+    /// `None` for a call that no later request continues.
+    pub cache: Option<crate::cache::Prefix>,
     pub history: Option<SettledHistory>,
 }
 
 impl CallRequest {
-    #[must_use]
-    pub fn preserves_thinking(&self) -> bool {
-        self.route.as_ref().is_some_and(|route| {
-            vis_llm_providers::codec::messages::preserves_thinking(&route.provider, &route.model)
-        })
-    }
-
     /// Withhold unsafe tool output. Mask secrets before this.
     pub async fn inspect(
         &mut self,
@@ -115,12 +109,11 @@ impl CallRequest {
         Ok(())
     }
 
-    /// Send another request. The encoded history and the cache fingerprints of the old
-    /// one do not fit it, even when a retry shares the old request.
+    /// Send another request. The encoded history of the old one does not fit it, even when
+    /// a retry shares the old request.
     pub fn replace_request(&mut self, request: Arc<CanonicalRequest>) {
         self.request = request;
         self.history = None;
-        self.cache = None;
     }
 
     /// Update an unsent request, keeping any previously sent snapshot intact.
@@ -295,8 +288,8 @@ pub trait Policy {
     /// `request` is the exact prepared request the provider accepted: replay images and
     /// pressure are on it. The logical projection stays in the driver for replay and delegation.
     async fn accepted_reply(&self, _request: &CallRequest, _reply: &FinalResponse) {}
-    /// Save a confirmed provider prefix after a completed turn claims its terminal slot.
-    async fn finished_cache(&self, _checkpoint: &crate::cache::Checkpoint) {}
+    /// Save the last accepted request of the turn, after the turn ended or parked.
+    async fn save_sent(&self, _sent: &crate::cache::Checkpoint) {}
     /// Update the goal that owned the run, after the terminal slot is claimed.
     async fn finished_goal(&self, _run: &Run, _status: Status) {}
     /// The facts that the visible history does not show the model yet. The driver asks again
@@ -523,7 +516,7 @@ pub async fn run_turn<P: Policy>(
         repeat,
         repeat_stop: None,
         last_tool_request: None,
-        prepared_cache: None,
+        sent: None,
         cut_replies: 0,
         broken_calls: BTreeMap::new(),
         saved_steps,
@@ -564,7 +557,8 @@ struct Driver<'a, P> {
     state: Reducer,
     steps: Steps,
     last_tool_request: Option<CallRequest>,
-    prepared_cache: Option<Box<crate::cache::Checkpoint>>,
+    /// The last request of the turn that the provider accepted.
+    sent: Option<Arc<crate::cache::Checkpoint>>,
     /// Replies in a row that the output limit cut.
     cut_replies: u8,
     /// Calls of the reply whose arguments are not JSON, with the result for the model.
@@ -913,6 +907,9 @@ impl<P: Policy> Driver<'_, P> {
             crate::transcript::project_mixed_folds(messages, &ledger.visibility(), &shown);
         }
         self.ports.policy.project(&mut call);
+        if let Some(prefix) = &mut call.cache {
+            prefix.last.clone_from(&self.sent);
+        }
         if !self.plan.attachment_descriptors.is_empty() {
             call.history = None;
         }
@@ -965,7 +962,6 @@ impl<P: Policy> Driver<'_, P> {
         }
         let mut compacted_overflow = false;
         loop {
-            self.prepared_cache = None;
             self.ports.policy.before_send(request);
             let Some(attempt) = self
                 .cancel
@@ -998,7 +994,7 @@ impl<P: Policy> Driver<'_, P> {
                         };
                         match frame {
                             Some(ProviderFrame::Cache(checkpoint)) => {
-                                self.prepared_cache = Some(checkpoint);
+                                self.sent = Some(checkpoint.into());
                             }
                             Some(ProviderFrame::Reply(reply)) => {
                                 self.ports.policy.confirmed(
@@ -1669,7 +1665,15 @@ impl<P: Policy> Driver<'_, P> {
             .journal
             .write(&self.run, Record::Park { iterations, clean })
             .await?;
+        self.save_sent().await;
         Ok(RunResult::Parked { iterations, clean })
+    }
+
+    /// The next turn continues the last request, however this turn ended.
+    async fn save_sent(&self) {
+        if let Some(sent) = &self.sent {
+            self.ports.policy.save_sent(sent).await;
+        }
     }
 
     async fn persist_step(&mut self, step: &Step) -> Result<(), RunError> {
@@ -1714,11 +1718,7 @@ impl<P: Policy> Driver<'_, P> {
                 },
             )
             .await?;
-        if outcome.status == Status::Completed
-            && let Some(cache) = &self.prepared_cache
-        {
-            self.ports.policy.finished_cache(cache).await;
-        }
+        self.save_sent().await;
         // The live answer and the saved transcript render plain Markdown independently.
         if self.state.is_generated_prose(&outcome.content)
             && let Some(id) = self.ports.policy.answer_block_id()

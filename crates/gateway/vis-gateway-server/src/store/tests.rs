@@ -162,7 +162,7 @@ async fn assert_replay_before_notice(status: db::TurnStatus, notice: &str) {
         Ok((sid, current))
     }).await.unwrap();
     let history = store
-        .model_history(sid, current, Some("execute".into()), "source".into())
+        .model_history(sid, current, Some("execute".into()), "source".into(), None)
         .await
         .unwrap();
     let messages = &history.messages;
@@ -218,6 +218,7 @@ async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
             current.clone(),
             Some("execute".into()),
             "source".into(),
+            None,
         )
         .await
         .unwrap();
@@ -279,7 +280,7 @@ async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
         Some(&(1..3))
     );
     let warm = store
-        .model_history(sid, current, Some("execute".into()), "source".into())
+        .model_history(sid, current, Some("execute".into()), "source".into(), None)
         .await
         .unwrap();
     let marks: Vec<_> = warm
@@ -327,7 +328,7 @@ async fn keeps_a_long_text_history_warm_past_the_fingerprint_limit() {
         })
         .await
         .unwrap();
-    let load = || store.model_history(sid.clone(), current.clone(), None, "source".into());
+    let load = || store.model_history(sid.clone(), current.clone(), None, "source".into(), None);
     let history = load().await.unwrap();
     assert!(history.messages.len() > vis_engine::cache::MESSAGE_LIMIT);
     assert!(std::sync::Arc::ptr_eq(&load().await.unwrap(), &history));
@@ -673,7 +674,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     assert_eq!(after_expiry["steps"][0]["blocks"][0]["stdout"], excerpt);
     assert!(after_expiry["steps"][0].get("attachments").is_none());
     let history = store
-        .model_history(sid, current, Some("execute".into()), "source".into())
+        .model_history(sid, current, Some("execute".into()), "source".into(), None)
         .await
         .unwrap();
     assert!(history.messages.iter().flat_map(|m| &m.parts).any(|p| {

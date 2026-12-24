@@ -129,7 +129,6 @@ pub struct PromptInput {
     pub root_inventory: Vec<Value>,
     pub extensions: Vec<Extension>,
     pub standing_context: Option<String>,
-    pub standing_baseline: Option<crate::context::Fields>,
     pub council: Option<CouncilGuide>,
 }
 

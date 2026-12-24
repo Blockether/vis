@@ -320,7 +320,6 @@ impl Installed {
             input.extension_projects =
                 super::prompt_inspector::guidance_index(scope, policy, projects.iter());
         }
-        input.standing_baseline.clone_from(&standing);
         Ok((base, input, standing.unwrap_or_default()))
     }
 

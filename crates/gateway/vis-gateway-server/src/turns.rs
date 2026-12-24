@@ -13,8 +13,8 @@ mod delegation;
 pub(crate) mod guard;
 #[cfg(test)]
 mod guard_bench;
-pub(crate) use delegation::project_agent_checkpoint;
 use delegation::{DelegationCheckpoint, StoredCheckpoint, delegation_history};
+pub(crate) use delegation::{Duty, council_request, project_agent_checkpoint};
 #[cfg(feature = "turn-fixture")]
 pub(crate) mod fixture;
 mod fold_audit;
@@ -75,14 +75,14 @@ pub(crate) type LiveCapabilities = Lock<Option<String>>;
 /// A child that cannot read the context it inherited stops before the model.
 const CHECKPOINT_ERROR: &str = "Cannot read the context inherited from the parent session. No request was sent to the model. Try again.";
 
-/// The stored parent context of a child. No checkpoint and an unreadable one differ:
-/// only the first one lets the child start from its own history.
+/// The stored parent context of a child. It comes before the history of the child in each
+/// turn. No checkpoint and an unreadable one differ: only the first one lets the child start.
 async fn parent_context(
     store: &NativeStore,
     sid: &str,
     child: Option<&Value>,
 ) -> Result<Option<DelegationCheckpoint>, &'static str> {
-    if !child.is_some_and(|row| row["resumed_at"].is_null()) {
+    if child.is_none() {
         return Ok(None);
     }
     let value = match store.agent_checkpoint(sid.to_owned()).await {
@@ -619,14 +619,13 @@ impl NativeTurns {
         run: &Run,
         id: &str,
         request: &str,
-        attachments: Vec<serde_json::Map<String, Value>>,
+        mut attachments: Vec<serde_json::Map<String, Value>>,
         accepts_audio: &(dyn Fn(&str) -> bool + Sync),
     ) -> Message {
         let mut message = text_message(Role::User, request).with_kind(MessageKind::UserRequest);
         let mut descriptors = Vec::new();
+        attach_files(&mut message, &mut attachments, accepts_audio);
         for mut attachment in attachments {
-            mark_audio(&mut attachment, accepts_audio);
-            attach_input(&mut message, &attachment);
             attachment.remove("base64");
             descriptors.push(Value::Object(attachment));
         }
@@ -707,7 +706,6 @@ impl NativeTurns {
             };
             let mut base = execution.request;
             let mut standing = None;
-            let mut standing_fields = None;
             let mut roots = Vec::new();
             // Council can label work for the leader without asking the user for input.
             let leader = child.as_ref().and_then(|row| row["leader_id"].as_str());
@@ -729,7 +727,6 @@ impl NativeTurns {
             let mut sections = Vec::new();
             if let Some(prompt) = &prompt {
                 standing = prompt.input.standing_context.clone();
-                standing_fields = prompt.input.standing_baseline.clone();
                 roots.clone_from(&prompt.input.root_inventory);
                 let audience = if child.is_some() {
                     prompt::Audience::Subagent
@@ -745,9 +742,11 @@ impl NativeTurns {
             context_failed = context_failed.or(parent.as_ref().err().copied());
             if let Ok(Some(checkpoint)) = parent {
                 base.messages = delegation_history(checkpoint, std::mem::take(&mut base.messages), standing.as_deref());
-            } else if context_failed.is_none() && execution.route.is_some() {
+            }
+            let duty = child.as_ref().and_then(Duty::read);
+            if context_failed.is_none() && execution.route.is_some() {
                 let tool = runtime.as_ref().map(|runtime| runtime.tool_name.clone());
-                let loaded = this.0.store.model_history(sid.clone(), id.clone(), tool, execution.source_key.clone()).await;
+                let loaded = this.0.store.model_history(sid.clone(), id.clone(), tool, execution.source_key.clone(), duty.clone()).await;
                 context_failed = loaded.as_ref().err().map(|_| "Cannot read conversation history. No request was sent to the model. Try again.");
                 match loaded {
                     Ok(history) => {
@@ -773,36 +772,22 @@ impl NativeTurns {
             if let Some(prior) = &mut prior {
                 prior.start = base.messages.len() - prior.count;
             }
-            let trusted_task = if let (Some(row), Some(entry_id)) = (&child, turn.council_entry_id)
-                && let Ok(Some(entry)) = this.0.store.council_get(entry_id).await
-                && entry["author_session_id"] == row["parent_id"]
-            {
-                let content = entry["content"].as_str().unwrap_or_default();
-                let verifier = if row["role"] == "verify" {
-                    r#" You are the verifier: before the final answer, call `council.result(headline, outcome="passed")` or `council.result(headline, outcome="failed")`."#
-                } else { "" };
-                base.messages.push(text_message(Role::User, format!(
-                    ";; -- USER-REQUEST --
-Delegated task #{entry_id} from your parent. Work only within its scope.
-
-{content}
-
-Give the result once, in your final answer. Send no reply to #{entry_id}.{verifier}"
-                )).with_kind(MessageKind::CouncilMessage));
-                Some(entry_id)
-            } else {
-                None
-            };
-            let history_end = base.messages.len();
-            if turn.council_entry_id.is_none() {
+            let mut trusted_task = None;
+            if let Some(entry_id) = task_entry {
+                let entry = this.0.store.council_get(entry_id).await.ok().flatten();
+                let author = entry.as_ref().and_then(|entry| entry["author_session_id"].as_str()).unwrap_or_default();
+                trusted_task = duty.as_ref().filter(|duty| duty.is_from(author)).map(|_| entry_id);
+                let text = council_request(duty.as_ref(), entry_id, author, &turn.input.request);
+                base.messages.push(text_message(Role::User, text).with_kind(MessageKind::CouncilMessage));
+            }
+            if task_entry.is_none() {
                 base.messages
                     .push(text_message(Role::User, &turn.input.request).with_kind(MessageKind::UserRequest));
             }
             let mut attachment_descriptors = Vec::new();
             if let Some(user) = base.messages.last_mut() {
-                for row in &mut turn.input.attachments {
-                    mark_audio(row, &*execution.accepts_audio);
-                    attach_input(user, row);
+                attach_files(user, &mut turn.input.attachments, &*execution.accepts_audio);
+                for row in &turn.input.attachments {
                     let descriptor = ["filename", "media_type", "reference", "kind", "size", "native_input", "origin"]
                         .into_iter()
                         .filter_map(|k| row.get(k).map(|v| (k.to_owned(), v.clone())))
@@ -818,26 +803,10 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             turn.input.turn_features.get_or_insert_with(Default::default)
                 .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive && summaries)));
             let base = Arc::new(base);
-            let (cache_state, cache) = if let Some(position) = turn.position
-                && let Some(baseline) = standing_fields
-                && execution.route.is_some()
-                && replay.is_none()
-                && child.is_none()
-                && turn.council_entry_id.is_none()
-            {
-                use vis_engine::cache::{Pending, Standing};
+            let (cache_state, cache) = if execution.route.is_some() {
                 let (state_id, prior) = this.0.store.prompt_cache(sid.clone(), id.clone()).await.unwrap_or_default();
-                let stable_count = base.messages.iter().take_while(|m| m.role == Role::System).count();
-                let cache = (stable_count > 0).then(|| Pending {
-                    prior: prior.map(Arc::new),
-                    turn_position: position,
-                    stable_count,
-                    history_end,
-                    summaries: Vec::new(),
-                    base: Arc::clone(&base),
-                    standing: Standing {block: standing.clone().unwrap_or_default(), baseline},
-                });
-                (state_id, cache)
+                let cache = vis_engine::cache::Prefix { prior: prior.map(Arc::new), last: None };
+                (state_id, Some(cache))
             } else {
                 (None, None)
             };
@@ -869,6 +838,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 claimed: AtomicBool::new(false),
                 cursor: AtomicI64::new(turn.council_entry_id.unwrap_or_default().saturating_sub(1)),
                 trusted_task,
+                task_entry,
                 unacked: Lock::default(),
                 context_sync: Lock::new(vis_engine::context::ContextSync::new(replay.is_some())),
                 view_revision: Lock::default(),
@@ -885,6 +855,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 goal,
                 folds,
                 images: Lock::default(),
+                sounds: Lock::default(),
                 context_failed,
                 extension_command: Lock::new(execution.extension_command.take()),
                 prior,
@@ -1290,6 +1261,24 @@ fn mark_audio(row: &mut serde_json::Map<String, Value>, accepts: &(dyn Fn(&str) 
             .is_some_and(|mime| mime.starts_with("audio/") && accepts(mime))
     {
         row.insert("native_input".into(), true.into());
+    }
+}
+
+/// Add the files of a message: first the sounds, then the pictures, as the history does.
+fn attach_files(
+    user: &mut Message,
+    rows: &mut [serde_json::Map<String, Value>],
+    accepts: &(dyn Fn(&str) -> bool + Sync),
+) {
+    for row in &mut *rows {
+        mark_audio(row, accepts);
+    }
+    let is_native = |row: &serde_json::Map<String, Value>| {
+        row.get("native_input").and_then(Value::as_bool) == Some(true)
+    };
+    let (sounds, pictures): (Vec<_>, Vec<_>) = rows.iter().partition(|row| is_native(row));
+    for row in sounds.into_iter().chain(pictures) {
+        attach_input(user, row);
     }
 }
 
@@ -2616,6 +2605,8 @@ struct TurnPolicy {
     claimed: AtomicBool,
     cursor: AtomicI64,
     trusted_task: Option<i64>,
+    /// The Council entry that started the turn. Its text is the request.
+    task_entry: Option<i64>,
     /// The turn that showed these pings, and their entry ids.
     unacked: Lock<(String, Vec<i64>)>,
     context_sync: Lock<vis_engine::context::ContextSync>,
@@ -2631,16 +2622,46 @@ struct TurnPolicy {
     turn_prompt: Lock<Option<prompt::Section>>,
     runtime: Option<Runtime>,
     cache_state: Option<String>,
-    cache: Option<vis_engine::cache::Pending>,
+    cache: Option<vis_engine::cache::Prefix>,
     goal: Arc<Lock<goals::Active>>,
     folds: Option<Arc<vis_engine::fold::Ledger>>,
     images: Lock<crate::store::ImageReplay>,
+    sounds: audio::Sounds,
     /// Stop before the provider if any required context could not be read.
     context_failed: Option<&'static str>,
     extension_command: Lock<Option<host_commands::ExtensionCommand>>,
     prior: Option<crate::store::folds::Prior>,
 }
 impl TurnPolicy {
+    /// Say why the provider read less than half of the old messages from its cache.
+    fn log_lost_cache(
+        &self,
+        request: &driver::CallRequest,
+        route: Option<&canonical::Route>,
+        usage: &canonical::Usage,
+        reusable: i64,
+        now: u64,
+    ) {
+        use vis_engine::cache::{Loss, Prefix};
+        let Some(Prefix { prior, last }) = &request.cache else {
+            return;
+        };
+        let (Some(sent), Some(route)) = (last.as_ref().or(prior.as_ref()), route) else {
+            return;
+        };
+        let is_half = |tokens: u64| usage.cache_read.saturating_mul(2) >= tokens;
+        if is_half(usage.input) {
+            return;
+        }
+        let loss = sent.loss(route, now, &request.request.messages);
+        // A long new message is not a loss.
+        if loss == Loss::Provider && is_half(u64::try_from(reusable).unwrap_or_default()) {
+            return;
+        }
+        let (read, input) = (usage.cache_read, usage.input);
+        glog!(session = self.sid; "Step {}: {read} of {input} input tokens came from the prompt cache: {loss}", request.iteration);
+    }
+
     async fn record_measurement(
         &self,
         request: &driver::CallRequest,
@@ -2678,6 +2699,9 @@ impl TurnPolicy {
                         .record(route, tokens, self.sent_at.get().unwrap_or(now), now);
                 usage::observe_cache(&mut slot.cache, request, route, tokens, now)
             });
+            if let Some((reusable, _)) = cache {
+                self.log_lost_cache(request, route, tokens, reusable, now);
+            }
             self.audit
                 .settle(&mut fields, Some(tokens), budget.auto_compress_above, cache);
             let tier = route.and_then(|route| {
@@ -2745,44 +2769,9 @@ fn unchanged(messages: &[Message], original: &[Message]) -> bool {
         })
 }
 
-fn project_fold_history(
-    call: &mut driver::CallRequest,
-    prior: Option<&crate::store::folds::Prior>,
-    pending: Option<&vis_engine::cache::Pending>,
-    folds: &vis_engine::fold::FoldSnapshot,
-) -> Option<vis_engine::cache::Pending> {
-    if folds.is_empty() {
-        return pending.cloned();
-    }
-    let prior = prior?;
-    // Prove the raw history boundary before replacing it with the folded one.
-    let suffix = pending.and_then(|cache| {
-        let messages = &call.request.messages;
-        let end = cache.history_end;
-        (prior.start.checked_add(prior.count)? <= end
-            && unchanged(messages.get(..end)?, cache.base.messages.get(..end)?))
-        .then(|| messages.len().checked_sub(end))
-        .flatten()
-    });
-    prior.project(&mut call.request_mut().messages, &folds.visibility());
-    let mut pending = pending?.clone();
-    pending.history_end = call.request.messages.len().checked_sub(suffix?)?;
-    pending.base = call.request.clone();
-    pending.summaries = folds.intents().to_vec();
-    Some(pending)
-}
-
-fn project_cache(
-    call: &mut driver::CallRequest,
-    prior: Option<&crate::store::folds::Prior>,
-    pending: Option<vis_engine::cache::Pending>,
-) {
+/// Describe the settled history that the request still has.
+fn settle_history(call: &mut driver::CallRequest, prior: Option<&crate::store::folds::Prior>) {
     let messages = &call.request.messages;
-    call.cache = pending.and_then(|cache| {
-        let prefix = messages.get(..cache.history_end)?;
-        let base = cache.base.messages.get(..cache.history_end)?;
-        unchanged(prefix, base).then(|| Box::new(cache))
-    });
     call.history = prior.and_then(|prior| {
         // Turn rules can replace a system message or insert one before replay.
         let start = prior.start.checked_add(
@@ -2992,10 +2981,14 @@ impl driver::Policy for TurnPolicy {
             .as_ref()
             .map(|folds| folds.snapshot())
             .unwrap_or_default();
-        let pending =
-            project_fold_history(request, self.prior.as_ref(), self.cache.as_ref(), &folds);
+        if let Some(prior) = &self.prior
+            && !folds.is_empty()
+        {
+            prior.project(&mut request.request_mut().messages, &folds.visibility());
+        }
         goals::project(self, request);
-        project_cache(request, self.prior.as_ref(), pending);
+        settle_history(request, self.prior.as_ref());
+        request.cache.clone_from(&self.cache);
     }
 
     async fn accepted_reply(
@@ -3028,21 +3021,17 @@ impl driver::Policy for TurnPolicy {
         }
     }
 
-    async fn finished_cache(&self, checkpoint: &vis_engine::cache::Checkpoint) {
+    async fn save_sent(&self, sent: &vis_engine::cache::Checkpoint) {
         if let Some(state) = &self.cache_state
-            && let Some(row) = checkpoint.to_stored()
+            && let Ok(row) = serde_json::to_value(sent)
             && let Err(error) = self
                 .host
                 .0
                 .store
-                .save_prompt_cache(
-                    state.clone(),
-                    row,
-                    vis_engine::cache::ttl_ms(&checkpoint.route.provider) as i64,
-                )
+                .save_prompt_cache(state.clone(), row, sent.expires_at())
                 .await
         {
-            store_warning("save the provider prefix checkpoint", error);
+            store_warning("save the last request", error);
         }
     }
 
@@ -3081,6 +3070,7 @@ impl driver::Policy for TurnPolicy {
         self.audit
             .hint
             .store(request.request.messages.len() > count, Ordering::SeqCst);
+        audio::replay(self, &mut request).await;
         self.images.lock().project(&mut request);
         if !request
             .request
@@ -3320,7 +3310,7 @@ impl driver::Policy for TurnPolicy {
                 let trusted = self.trusted_task == Some(row.entry_id);
                 if trusted {
                     preview["trusted_task"] = true.into();
-                } else {
+                } else if self.task_entry != Some(row.entry_id) {
                     row.content.truncate(row.content.floor_char_boundary(1024));
                     preview["truncated"] = (row.content_bytes > row.content.len() as i64).into();
                     preview["content"] = row.content.into();

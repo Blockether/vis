@@ -9,6 +9,7 @@ SQLite uses `session_root` for session roots. Routing logs live at `logs/<date>/
 - The host resolves external attachment URIs. SQLite saves goals and compares revisions in one write. Callers handle transitions and events.
 - The host scheduler and delivery worker alone use private automation fields. They run work, send callbacks and manage credentials. Serialize public fields for clients. For agent follow-up, the host checks authorization, leader activation and process ownership. The store enforces durable status.
 - Devices and APNs credentials use `devices.json`. Pairing, Web Push keys and MCP JSON, tokens and secrets use separate host files. The gateway owns routing and leases. Extension API records use generic aggregates.
+- The store thread does not scale images. `store/pictures.rs` keeps up to 64 MB of images that are ready to send, so each one is read, scaled and encoded once.
 
 ## Session context
 

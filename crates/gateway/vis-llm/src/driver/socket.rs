@@ -1,6 +1,6 @@
-use super::replay::settled;
 use super::*;
 use std::sync::atomic::Ordering;
+use vis_engine::cache::replay::is_same_history;
 use vis_llm_providers::{
     canonical::{Message, Role},
     codec::responses::{CodexCursor, CodexSocketRequest, cursor_rejected, socket_event},
@@ -115,7 +115,7 @@ fn continuation(
     let (saved, prefix) = socket.history.split_last()?;
     if socket.turn != turn {
         if saved.finish != Some(FinishReason::Stop)
-            || !settled(
+            || !is_same_history(
                 &socket.history,
                 request.messages.get(..socket.history.len())?,
             )

@@ -4,6 +4,7 @@ mod compaction;
 mod continued_child;
 mod history;
 mod parallel;
+mod prefix;
 mod steps;
 
 use super::*;
@@ -1249,7 +1250,7 @@ fn check_tool_fields(automation: bool) {
 }
 
 #[test]
-fn a_direct_child_retry_has_spawn_context_but_a_follow_up_has_child_history() {
+fn a_retry_and_a_follow_up_of_a_child_keep_its_spawn_context() {
     run(async {
         let home = Home::new();
         let script = Arc::new(Script::default());
@@ -1300,7 +1301,9 @@ fn a_direct_child_retry_has_spawn_context_but_a_follow_up_has_child_history() {
             .await;
         let sent = serde_json::to_string(&script.calls.lock()[1].request.messages).unwrap();
         assert!(sent.contains("Child's previous answer."));
-        assert!(!sent.contains("Inherited checkpoint"));
+        // The parent context stays in front, so the provider reads it from its cache.
+        assert!(sent.contains("Inherited checkpoint rule."));
+        assert!(sent.contains("Inherited checkpoint dialogue."));
         h.stop().await;
     });
 }
@@ -3071,7 +3074,8 @@ fn image_rescue(compact: Option<&'static str>) {
 #[test]
 fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
     run(async {
-        for count in [7, 20] {
+        // Past 96 pictures the older half leaves at once.
+        for (count, kept) in [(7, 7), (100, 51)] {
             let home = Home::new();
             let script = Arc::new(Script::default());
             let h = Harness::start(
@@ -3139,7 +3143,7 @@ fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
                     .flat_map(|m| &m.parts)
                     .filter(|p| matches!(p.content, Content::Image { .. }))
                     .count();
-                assert_eq!(images, count.min(16));
+                assert_eq!(images, kept);
                 assert_eq!(
                     calls.last().unwrap().turn_features.as_ref().unwrap()["vision_fallback_describe"],
                     true
@@ -3162,13 +3166,10 @@ fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
                     .join("\n");
                 assert_eq!(
                     text.matches("Images omitted:").count(),
-                    usize::from(count > 16)
+                    usize::from(count > kept)
                 );
                 assert!(!text.contains("\"omitted_images\""));
-                assert_eq!(
-                    text.matches("image replay budget").count(),
-                    count.saturating_sub(16)
-                );
+                assert_eq!(text.matches("image replay budget").count(), count - kept);
                 drop(calls);
             }
             h.stop().await;

@@ -1,17 +1,14 @@
 //! Cache continuity uses a route, an opaque provider namespace, and exact prefix facts.
 
-use crate::{
-    context::Fields,
-    fold::{Intent, Scope},
-    queue::blank,
-};
+use crate::queue::blank;
+pub mod replay;
 mod stored;
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use vis_codec::etag::sha256_hex;
 pub use vis_llm_providers::canonical::Fingerprint;
-use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Route};
+use vis_llm_providers::canonical::{Message, MessageKind, Role, Route};
 
 pub const ROUTE_LIMIT: usize = 8;
 pub const MESSAGE_LIMIT: usize = 4096;
@@ -31,116 +28,179 @@ impl Namespace {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Standing {
-    pub block: String,
-    pub baseline: Fields,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Completion {
-    pub turn_position: u64,
-    pub stable_message_count: usize,
-    pub summaries: Vec<Intent>,
-    /// A valid explicit empty tail is distinct from a missing tail.
-    pub canonical_tail: Vec<Message>,
-}
-
+/// The last request that the provider accepted in a session, as it was sent. The answer
+/// follows it when the answer ended the turn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Checkpoint {
     pub route: Route,
-    pub prompt_cache_context: Namespace,
-    pub messages: Vec<Message>,
-    pub weights: Vec<u64>,
-    pub input_tokens: u64,
+    pub context: Namespace,
     pub at_ms: u64,
-    pub completed_turn: Completion,
-    pub standing_ctx: Standing,
+    #[serde(with = "stored")]
+    pub messages: Vec<Message>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Resume<'a> {
+/// The requests that the cache of the provider can hold for the next one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Prefix {
+    /// The last request before this turn. The settled history is sent as it was in there.
+    pub prior: Option<Arc<Checkpoint>>,
+    /// The last request of this turn.
+    pub last: Option<Arc<Checkpoint>>,
+}
+
+/// The cache key of a request that is ready to go.
+#[derive(Clone, Copy, Debug)]
+pub struct Target<'a> {
     pub route: &'a Route,
     pub context: &'a Namespace,
     pub now_ms: u64,
-    pub ttl_ms: u64,
-    pub turn_position: u64,
-    pub summaries: &'a [Intent],
-    pub stable: &'a [Message],
-    pub turn_input: &'a [Message],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Miss {
-    Invalid,
     Route,
     Context,
     Expired,
-    Turn,
-    Folds,
-    Stable,
+    Rules,
 }
 
-impl Checkpoint {
-    /// `self` is best effort. A miss always uses the canonical conversation.
-    pub fn resume(&self, resume: Resume<'_>) -> Result<Vec<Message>, Miss> {
-        if self.messages.is_empty()
-            || self.messages.len() != self.weights.len()
-            || blank(&self.prompt_cache_context.id)
-        {
-            return Err(Miss::Invalid);
+/// Why a request came from the cache only in part. It holds no content, so a log can show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loss {
+    Route,
+    Expired,
+    Rules,
+    /// The message at this place is not the one that was sent.
+    Changed {
+        at: usize,
+        kind: Option<MessageKind>,
+    },
+    /// The request starts with the last one, but the provider did not find it.
+    Provider,
+}
+
+impl std::fmt::Display for Loss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Route => f.write_str("the model changed"),
+            Self::Expired => f.write_str("the pause was too long"),
+            Self::Rules => f.write_str("the rules changed"),
+            Self::Changed { at, kind: None } => write!(f, "message {at} changed"),
+            Self::Changed {
+                at,
+                kind: Some(kind),
+            } => write!(f, "message {at} changed ({kind:?})"),
+            Self::Provider => f.write_str("the provider did not find the last request"),
         }
-        if self.route != *resume.route {
-            return Err(Miss::Route);
-        }
-        if self.prompt_cache_context != *resume.context {
-            return Err(Miss::Context);
-        }
-        if !fresh(self.at_ms, resume.now_ms, resume.ttl_ms) {
-            return Err(Miss::Expired);
-        }
-        if self.completed_turn.turn_position.checked_add(1) != Some(resume.turn_position) {
-            return Err(Miss::Turn);
-        }
-        // The driver already folded this turn's input. Only the earlier
-        // turns come from the checkpoint, so their folds must still match.
-        let added = resume
-            .summaries
-            .strip_prefix(self.completed_turn.summaries.as_slice())
-            .ok_or(Miss::Folds)?;
-        if !added.iter().all(|intent| {
-            intent.issued_turn == resume.turn_position
-                && intent.turns.is_empty()
-                && !intent.scopes.is_empty()
-                && intent.scopes.iter().all(|key| {
-                    Scope::parse(key).is_some_and(|scope| scope.turn == resume.turn_position)
-                })
-        }) {
-            return Err(Miss::Folds);
-        }
-        let rest = match self.messages.strip_prefix(resume.stable) {
-            Some(rest)
-                if !resume.stable.is_empty()
-                    && resume.stable.len() == self.completed_turn.stable_message_count =>
-            {
-                rest
-            }
-            _ => return Err(Miss::Stable),
-        };
-        Ok(resume
-            .stable
-            .iter()
-            .chain(rest)
-            .chain(&self.completed_turn.canonical_tail)
-            .chain(resume.turn_input)
-            .cloned()
-            .collect())
     }
 }
 
-/// The two Anthropic presets use the one-hour policy. Other presets use five minutes.
+/// A request that starts with messages that the provider already read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resumed {
+    pub messages: Vec<Message>,
+    /// The messages at the start that are as they were sent.
+    pub kept: usize,
+}
+
+impl Checkpoint {
+    /// Send the old messages again as they were, up to the first one that `messages` does
+    /// not say too. The rest comes from `messages`. So a fold, a masked secret, a retry or
+    /// a removed picture changes the request from its own place on, and nothing that the
+    /// history lost can come back.
+    pub fn resume(&self, target: Target<'_>, messages: &[Message]) -> Result<Resumed, Miss> {
+        if self.route != *target.route {
+            return Err(Miss::Route);
+        }
+        if blank(&self.context.id) || self.context != *target.context {
+            return Err(Miss::Context);
+        }
+        if !fresh(self.at_ms, target.now_ms, ttl_ms(&target.route.provider)) {
+            return Err(Miss::Expired);
+        }
+        let (rules, history) = split_rules(messages);
+        let (sent_rules, sent) = split_rules(&self.messages);
+        if rules.is_empty() || !same_messages(sent_rules, rules) {
+            return Err(Miss::Rules);
+        }
+        let (mut kept, used) = replay::keep(sent, history);
+        let mut messages = rules.to_vec();
+        messages.append(&mut kept);
+        let kept = messages.len();
+        messages.extend(history.iter().skip(used).cloned());
+        Ok(Resumed { messages, kept })
+    }
+
+    /// The first moment when the provider can have forgotten the request.
+    pub fn expires_at(&self) -> i64 {
+        let kept = self.at_ms.saturating_add(ttl_ms(&self.route.provider));
+        i64::try_from(kept.saturating_add(1)).unwrap_or(i64::MAX)
+    }
+
+    /// Why the provider read little of the next request from its cache.
+    pub fn loss(&self, route: &Route, now_ms: u64, messages: &[Message]) -> Loss {
+        let (rules, history) = split_rules(messages);
+        let (sent_rules, sent) = split_rules(&self.messages);
+        if self.route != *route {
+            Loss::Route
+        } else if !fresh(self.at_ms, now_ms, ttl_ms(&route.provider)) {
+            Loss::Expired
+        } else if !same_messages(sent_rules, rules) {
+            Loss::Rules
+        } else {
+            let (kept, used) = replay::keep(sent, history);
+            if kept.len() == sent.len() {
+                return Loss::Provider;
+            }
+            Loss::Changed {
+                at: rules.len().saturating_add(used),
+                kind: history.get(used).and_then(|m| m.parts.kind()),
+            }
+        }
+    }
+
+    /// Count the messages at the start of `messages` that are as they were sent.
+    pub fn shared(&self, messages: &[Message]) -> usize {
+        first_difference(&self.messages, messages).unwrap_or(messages.len())
+    }
+}
+
+/// The system messages at the start, and the conversation after them.
+fn split_rules(messages: &[Message]) -> (&[Message], &[Message]) {
+    let rules = messages.iter().take_while(|m| m.role == Role::System);
+    messages
+        .split_at_checked(rules.count())
+        .unwrap_or((messages, &[]))
+}
+
+fn first_difference(sent: &[Message], messages: &[Message]) -> Option<usize> {
+    let same = sent.iter().zip(messages).take_while(|(a, b)| same(a, b));
+    Some(same.count()).filter(|same| *same < messages.len())
+}
+
+fn same_messages(sent: &[Message], messages: &[Message]) -> bool {
+    sent.len() == messages.len() && sent.iter().zip(messages).all(|(a, b)| same(a, b))
+}
+
+/// The provider gets the same bytes for both, apart from the cache marks.
+fn same(sent: &Message, message: &Message) -> bool {
+    sent.role == message.role
+        && (std::ptr::eq(sent.parts.as_slice(), message.parts.as_slice())
+            || (sent.parts.len() == message.parts.len()
+                && sent
+                    .parts
+                    .iter()
+                    .zip(&message.parts)
+                    .all(|(a, b)| replay::same_content(&a.content, &b.content))))
+}
+
+/// How long a provider keeps a prefix. Vis asks Anthropic for one hour. OpenAI promises
+/// less, but it read more than 90 % again after pauses of 5 to 60 minutes.
 pub fn ttl_ms(provider: &str) -> u64 {
-    if matches!(provider, "anthropic" | "anthropic-coding-plan") {
+    if matches!(
+        provider,
+        "anthropic" | "anthropic-coding-plan" | "openai" | "openai-codex"
+    ) {
         3_600_000
     } else {
         300_000
@@ -149,109 +209,6 @@ pub fn ttl_ms(provider: &str) -> u64 {
 
 fn fresh(then: u64, now: u64, ttl: u64) -> bool {
     now.checked_sub(then).is_some_and(|age| age <= ttl)
-}
-
-/// The canonical history is still present until a resolved provider proves a hit.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Pending {
-    pub prior: Option<Arc<Checkpoint>>,
-    pub turn_position: u64,
-    pub stable_count: usize,
-    pub history_end: usize,
-    pub summaries: Vec<Intent>,
-    pub base: Arc<CanonicalRequest>,
-    pub standing: Standing,
-}
-
-#[derive(Debug)]
-pub struct Verified<'a> {
-    pending: &'a Pending,
-    stable: &'a [Message],
-    input: &'a [Message],
-}
-
-impl Pending {
-    pub fn verify<'a>(&'a self, messages: &'a [Message]) -> Option<Verified<'a>> {
-        let history = messages.get(..self.history_end)?;
-        let base = self.base.messages.get(..self.history_end)?;
-        if !history.iter().zip(base).all(|(a, b)| same_content(a, b)) {
-            return None;
-        }
-        Some(Verified {
-            pending: self,
-            stable: history.get(..self.stable_count)?,
-            input: messages.get(self.history_end..)?,
-        })
-    }
-}
-
-impl Verified<'_> {
-    pub fn carry(
-        &self,
-        route: &Route,
-        context: &Namespace,
-        now_ms: u64,
-        ttl_ms: u64,
-    ) -> Option<Vec<Message>> {
-        let prior = self.pending.prior.as_ref()?;
-        let stable = prior.messages.get(..self.stable.len())?;
-        // Placement belongs to the provider. Compare the stable content, then
-        // pass the verified old marks through to the exact-prefix check.
-        if self.pending.standing != prior.standing_ctx
-            || !stable
-                .iter()
-                .zip(self.stable)
-                .all(|(a, b)| same_content(a, b))
-        {
-            return None;
-        }
-        prior
-            .resume(Resume {
-                route,
-                context,
-                now_ms,
-                ttl_ms,
-                turn_position: self.pending.turn_position,
-                summaries: &self.pending.summaries,
-                stable,
-                turn_input: self.input,
-            })
-            .ok()
-    }
-}
-
-fn same_content(a: &Message, b: &Message) -> bool {
-    a.role == b.role
-        && a.origin == b.origin
-        && a.finish == b.finish
-        && a.parts.replay_marks() == b.parts.replay_marks()
-        && a.parts.len() == b.parts.len()
-        && a.parts
-            .iter()
-            .zip(&b.parts)
-            .all(|(a, b)| match (&a.content, &b.content) {
-                (Content::ToolCall(a), Content::ToolCall(b)) => {
-                    a.id == b.id && a.name == b.name && same_json(&a.input, &b.input)
-                }
-                (a, b) => a == b,
-            })
-}
-
-fn same_json(a: &serde_json::Value, b: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match (a, b) {
-        (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(key, value)| b.get(key).is_some_and(|other| same_json(value, other)))
-        }
-        (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b))
-        }
-        // Number equality alone treats -0.0 as 0.0, unlike canonical JSON.
-        (Value::Number(a), Value::Number(b)) => a.to_string() == b.to_string(),
-        _ => a == b,
-    }
 }
 
 pub fn fingerprint(message: &Message) -> Fingerprint {
@@ -483,7 +440,7 @@ pub fn root_key(root: Option<&str>, leader_id: Option<&str>) -> Option<String> {
 mod fingerprint_tests {
     use super::*;
     use crate::{request_health::estimate_message, transcript::text_message};
-    use vis_llm_providers::canonical::{CacheTtl, FinishReason, Part, Role};
+    use vis_llm_providers::canonical::{CacheTtl, Content, FinishReason, Part, Role};
 
     /// Messages with every kind of content.
     fn samples() -> Vec<Message> {
@@ -565,6 +522,8 @@ mod fingerprint_tests {
                             text.len().div_ceil(4) as u64
                         }
                         Content::Image { .. } => crate::image_tokens::part(part),
+                        // Three bytes of sound, not the text of their base64.
+                        Content::Audio { .. } => 1,
                         value => serde_json::to_string(value).unwrap().len().div_ceil(4) as u64,
                     })
                     .sum();

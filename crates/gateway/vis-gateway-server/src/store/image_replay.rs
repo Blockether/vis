@@ -1,4 +1,5 @@
 //! Select stored pictures for this request and report omissions in memory.
+use super::pictures::Loader;
 use super::*;
 use std::collections::BTreeSet;
 use vis_engine::{
@@ -7,7 +8,8 @@ use vis_engine::{
 };
 use vis_llm_providers::canonical::{Content, Message, MessageKind, Part, Role};
 
-const MAX_IMAGES: usize = 16;
+/// Claude takes 100 pictures in a request of a model with 200k tokens.
+const MAX_IMAGES: usize = 96;
 const MAX_BASE64_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES: i64 = 5 * 1024 * 1024;
 
@@ -128,13 +130,9 @@ impl ImageReplay {
 
     pub(crate) fn project(&self, request: &mut vis_engine::driver::CallRequest) {
         let mut groups = BTreeMap::<usize, Vec<Part>>::new();
-        let caption = self.visit_at(
-            &request.request.messages,
-            request.preserves_thinking(),
-            |at, part| {
-                groups.entry(at).or_default().push(part.clone());
-            },
-        );
+        let caption = self.visit(&request.request.messages, |at, part| {
+            groups.entry(at).or_default().push(part.clone());
+        });
         if groups.is_empty() {
             return;
         }
@@ -186,17 +184,11 @@ impl ImageReplay {
         }
         // Inserting into settled history invalidates its precomputed spans.
         request.history = None;
-        request.cache = None;
     }
 
-    fn visit(&self, messages: &[Message], add: impl FnMut(usize, &Part)) -> Option<(usize, usize)> {
-        self.visit_at(messages, false, add)
-    }
-
-    fn visit_at(
+    fn visit(
         &self,
         messages: &[Message],
-        bound: bool,
         mut add: impl FnMut(usize, &Part),
     ) -> Option<(usize, usize)> {
         if self.images.is_empty() && self.omitted.is_empty() {
@@ -266,15 +258,15 @@ impl ImageReplay {
                 "{header}{}. Do not infer pixels. show_attachment(id) returns metadata and restores the original image in your next model request. Inspect the pixels then if you need exact details. Use read_attachment(id) for bytes.",
                 rows.join("; ")
             );
-            // Keep the note beside the latest affected tool result. Appending it
-            // to every new user turn would also move the following pixels.
+            // Keep the note beside the latest affected result or request. At the end of
+            // each request it would move, and the provider would read its place again.
             note_at = omitted()
                 .map(|(scope, place, _)| {
                     positions
                         .get(&place)
                         .copied()
                         // A caption needs a standalone text slot for its byte offset.
-                        .filter(|_| scope.iteration != 0 || (bound && offset.is_none()))
+                        .filter(|_| scope.iteration != 0 || offset.is_none())
                         .unwrap_or(messages.len())
                 })
                 // A reopening can change the list after the original answer.
@@ -326,12 +318,13 @@ struct Candidate {
 }
 
 fn replay(
-    db: &dyn db::Store,
+    loader: &Loader<'_>,
     run: &Run,
     iteration: u64,
     folds: &FoldSnapshot,
     descriptions: Option<&Path>,
 ) -> db::Result<ImageReplay> {
+    let db = loader.db;
     let rows = db.replay_image_meta(&run.session_id, &run.turn_id)?;
     if rows.is_empty() {
         return Ok(ImageReplay::default());
@@ -432,7 +425,7 @@ fn replay(
     }
     // Keep the original tie order at the replay budget boundary.
     result.extend(shown.keys().filter_map(|id| restored.remove(id)));
-    let mut current = select(db, result.iter().collect(), descriptions)?;
+    let mut current = select(loader, result.iter().collect(), descriptions)?;
     current.delivered = delivered;
     hidden.sort_by_key(|(scope, _)| std::cmp::Reverse(*scope));
     current.hidden = hidden;
@@ -461,7 +454,7 @@ fn replay(
                 .iter()
                 .filter(|c| !latest.contains(c.attachment.info.id.as_str())),
         );
-        if let Ok(before) = select(db, prior.collect(), None) {
+        if let Ok(before) = select(loader, prior.collect(), None) {
             current.caption = before
                 .images
                 .into_iter()
@@ -492,21 +485,6 @@ fn scope_label(scope: Scope) -> String {
 
 // The vision helper keys successful descriptions by the exact data URL it saw.
 // Keep the provider label and never issue another model request from the store.
-fn scaled_url(bytes: &[u8], media_type: &str) -> Option<String> {
-    if vis_tools::native::file_image(bytes) != Some(media_type) {
-        return None;
-    }
-
-    let scaled = crate::image_fit::fit(bytes).ok()?;
-    let (bytes, media_type) = scaled
-        .as_ref()
-        .map_or((bytes, media_type), |s| (s.bytes.as_slice(), s.media_type));
-    Some(image_url(
-        media_type,
-        &vis_codec::base64::base64_encode(bytes),
-    ))
-}
-
 fn cached_description(dir: &Path, url: &str) -> Option<String> {
     use std::io::Read;
     let key = vis_codec::etag::sha256_hex(url.as_bytes());
@@ -536,20 +514,68 @@ fn cached_description(dir: &Path, url: &str) -> Option<String> {
     Some(format!(" {text}"))
 }
 
-fn image_url(media_type: &str, base64: &str) -> String {
-    format!("data:{media_type};base64,{base64}")
+/// How many of the newest pictures a request keeps. `sizes` has the newest one first.
+///
+/// When a picture leaves, the provider reads all after it again. So the older half leaves
+/// at once, and not one with each new picture.
+fn kept_images(sizes: &[usize]) -> usize {
+    let (mut count, mut bytes) = (0_usize, 0_usize);
+    for (at, size) in sizes.iter().enumerate().rev() {
+        count = count.saturating_add(1);
+        bytes = bytes.saturating_add(*size);
+        if count <= MAX_IMAGES && bytes <= MAX_BASE64_BYTES {
+            continue;
+        }
+        let kept = sizes.get(at..at.saturating_add(count)).unwrap_or_default();
+        for oldest in kept.iter().rev() {
+            if count == 1 || (count <= MAX_IMAGES / 2 && bytes <= MAX_BASE64_BYTES / 2) {
+                break;
+            }
+            count = count.saturating_sub(1);
+            bytes = bytes.saturating_sub(*oldest);
+        }
+    }
+    count
+}
+
+fn base64_size(bytes: i64) -> usize {
+    let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
+    bytes.div_ceil(3).saturating_mul(4)
+}
+
+/// Why a stored file cannot be a picture of a request.
+fn unusable(attachment: &db::AttachmentMeta) -> Option<&'static str> {
+    let info = &attachment.info;
+    if !attachment.has_bytes || info.storage_uri.is_some() {
+        Some("bytes unavailable")
+    } else if !(1..=MAX_IMAGE_BYTES).contains(&info.size) {
+        Some("image size limit")
+    } else if !matches!(
+        info.media_type.as_str(),
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    ) {
+        Some("unsupported image format")
+    } else {
+        None
+    }
 }
 
 fn select(
-    db: &dyn db::Store,
+    loader: &Loader<'_>,
     mut candidates: Vec<&Candidate>,
     descriptions: Option<&Path>,
 ) -> db::Result<ImageReplay> {
     order(&mut candidates);
+    let usable = candidates
+        .iter()
+        .filter(|c| unusable(&c.attachment).is_none());
+    let sizes: Vec<_> = usable
+        .map(|c| base64_size(c.attachment.info.size))
+        .collect();
+    let limit = kept_images(&sizes);
     let mut lookups = 0;
     let mut descriptions = descriptions;
     let mut replay = ImageReplay::default();
-    let mut used = 0_usize;
     let mut count = 0_usize;
     for &Candidate {
         scope,
@@ -558,20 +584,11 @@ fn select(
     } in candidates
     {
         let info = &attachment.info;
-        let size = usize::try_from(info.size).unwrap_or(usize::MAX);
-        let encoded_size = size.saturating_add(2).saturating_div(3).saturating_mul(4);
-        let reason = if !attachment.has_bytes || info.storage_uri.is_some() {
-            Some("bytes unavailable")
-        } else if !(1..=MAX_IMAGE_BYTES).contains(&info.size) {
-            Some("image size limit")
-        } else if !matches!(
-            info.media_type.as_str(),
-            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-        ) {
-            Some("unsupported image format")
-        } else if count >= MAX_IMAGES
-            || (count > 0 && used.saturating_add(encoded_size) > MAX_BASE64_BYTES)
-        {
+        let reason = unusable(attachment);
+        count = count.saturating_add(usize::from(reason.is_none()));
+        let reason = if reason.is_some() {
+            reason
+        } else if count > limit {
             // Bound reads even on cache misses. Selection is newest first.
             if lookups == 0 {
                 descriptions = descriptions.filter(|dir| dir.is_dir());
@@ -580,74 +597,65 @@ fn select(
                 && lookups < 4
             {
                 lookups += 1;
-                if let Ok(Some(bytes)) = db.attachment_bytes(&info.id)
-                    && let Some(url) = scaled_url(&bytes, &info.media_type)
-                    && let Some(note) = cached_description(dir, &url)
+                if let Ok(Some(Ok(picture))) = loader.load(info)
+                    && let Some(note) = cached_description(dir, &picture.url)
                 {
                     replay.descriptions.insert(info.id.clone(), note);
                 }
             }
             Some("image replay budget")
-        } else if let Some(bytes) = db.attachment_bytes(&info.id)? {
-            if vis_tools::native::file_image(&bytes) != Some(info.media_type.as_str()) {
-                Some("invalid image bytes")
-            } else if let Ok(scaled) = crate::image_fit::fit(&bytes) {
-                if scope.iteration == 0 {
-                    replay.upload_notes.insert(
-                        info.id.clone(),
-                        ImageReplay::upload_label(
-                            info.filename.as_deref(),
-                            bytes.len(),
-                            scaled.as_ref().map(|s| s.note()),
-                        ),
-                    );
-                }
-                let note = scaled.as_ref().map(|s| format!(", {}", s.note()));
-                let (bytes, media_type) = scaled.map_or((bytes, info.media_type.as_str()), |s| {
-                    (s.bytes, s.media_type)
-                });
-                let base64 = vis_codec::base64::base64_encode(&bytes);
-                used = used.saturating_add(base64.len());
-                count = count.saturating_add(1);
-                let url = image_url(media_type, &base64);
-                // Reinspection can evict a different picture. Preserve the earlier
-                // description so the model can check it against the original.
-                let source = if reopened {
-                    replay.reopened.insert(scope);
-                    let prior = descriptions
-                        .and_then(|dir| cached_description(dir, &url))
-                        .unwrap_or_default();
-                    format!(
-                        "Reopened by show_attachment. Compare the current omission list with the earlier answer to identify any displacement.{prior} "
-                    )
-                } else {
-                    String::new()
-                };
-                replay.images.push((
-                    scope,
-                    info.id.clone(),
-                    [
-                        Content::Text {
-                            text: format!(
-                                "{source}Image {} ({}) from {}{}",
-                                info.id,
-                                vis_engine::context::inline(
-                                    info.filename.as_deref().unwrap_or("image")
-                                ),
-                                scope_label(scope),
-                                note.unwrap_or_default()
-                            ),
-                        }
-                        .into(),
-                        Content::Image { url, detail: None }.into(),
-                    ],
-                ));
-                None
-            } else {
-                Some("image too large to scale")
-            }
         } else {
-            Some("bytes unavailable")
+            match loader.load(info)? {
+                None => Some("bytes unavailable"),
+                Some(Err(reason)) => Some(reason),
+                Some(Ok(picture)) => {
+                    if scope.iteration == 0 {
+                        replay.upload_notes.insert(
+                            info.id.clone(),
+                            ImageReplay::upload_label(
+                                info.filename.as_deref(),
+                                picture.size,
+                                picture.scaling.clone(),
+                            ),
+                        );
+                    }
+                    let note = picture.scaling.as_ref().map(|note| format!(", {note}"));
+                    let url = picture.url.clone();
+                    // Reinspection can evict a different picture. Preserve the earlier
+                    // description so the model can check it against the original.
+                    let source = if reopened {
+                        replay.reopened.insert(scope);
+                        let prior = descriptions
+                            .and_then(|dir| cached_description(dir, &url))
+                            .unwrap_or_default();
+                        format!(
+                            "Reopened by show_attachment. Compare the current omission list with the earlier answer to identify any displacement.{prior} "
+                        )
+                    } else {
+                        String::new()
+                    };
+                    replay.images.push((
+                        scope,
+                        info.id.clone(),
+                        [
+                            Content::Text {
+                                text: format!(
+                                    "{source}Image {} ({}) from {}{}",
+                                    info.id,
+                                    vis_engine::context::inline(
+                                        info.filename.as_deref().unwrap_or("image")
+                                    ),
+                                    scope_label(scope),
+                                    note.unwrap_or_default()
+                                ),
+                            }
+                            .into(),
+                            Content::Image { url, detail: None }.into(),
+                        ],
+                    ));
+                    None
+                }
+            }
         };
         if let Some(reason) = reason {
             replay.omitted.push((scope,json!({"id":info.id,"filename":info.filename,"scope":scope_label(scope),"reason":reason})));
@@ -698,21 +706,44 @@ impl NativeStore {
         iteration: u64,
         folds: FoldSnapshot,
     ) -> StoreFuture<'_, ImageReplay> {
-        self.call(move |w| {
-            let replay = replay(
-                &*w.db,
-                &run,
-                iteration,
-                &folds,
-                Some(&w.home.join("image-descriptions")),
-            )?;
-            if w.db
-                .turn_run_is_session_tip(&run.session_id, &run.turn_id, &run.run_id)?
-                && folds.committed_head().unwrap_or_default() == w.db.fold_head(&run.session_id)?
-            {
-                w.set_omitted_images(&run.session_id, replay.snapshot());
-            }
-            Ok(replay)
+        let read = move |is_last: bool| {
+            let (run, folds, pictures) = (run.clone(), folds.clone(), self.pictures.clone());
+            self.call(move |w| {
+                let loader = Loader {
+                    db: &*w.db,
+                    pictures: &pictures,
+                    missing: (!is_last).then(Default::default),
+                };
+                let descriptions = w.home.join("image-descriptions");
+                let replay = replay(&loader, &run, iteration, &folds, Some(&descriptions))?;
+                let missing = loader
+                    .missing
+                    .map(vis_codec::lock::Lock::into_inner)
+                    .unwrap_or_default();
+                if !missing.is_empty() {
+                    return Ok(Err(missing));
+                }
+                if w.db
+                    .turn_run_is_session_tip(&run.session_id, &run.turn_id, &run.run_id)?
+                    && folds.committed_head().unwrap_or_default()
+                        == w.db.fold_head(&run.session_id)?
+                {
+                    w.set_omitted_images(&run.session_id, replay.snapshot());
+                }
+                Ok(Ok(replay))
+            })
+        };
+        Box::pin(async move {
+            let missing = match read(false).await? {
+                Ok(replay) => return Ok(replay),
+                Err(missing) => missing,
+            };
+            // Scale beside the store thread, because it serves every session.
+            let pictures = self.pictures.clone();
+            crate::host::spawn_blocking(move || pictures.prepare_all(missing))
+                .await
+                .map_err(|_| StoreError::Failed)?;
+            read(true).await?.map_err(|_| StoreError::Failed)
         })
     }
 }
@@ -722,6 +753,22 @@ mod tests {
     use super::*;
     use db::{AttachmentStore, IterationStore, TurnStore};
     use vis_engine::fold::{Intent, Ledger};
+
+    fn replay(
+        db: &dyn db::Store,
+        run: &Run,
+        iteration: u64,
+        folds: &FoldSnapshot,
+        descriptions: Option<&Path>,
+    ) -> db::Result<ImageReplay> {
+        let loader = Loader {
+            db,
+            pictures: &Default::default(),
+            missing: None,
+        };
+        super::replay(&loader, run, iteration, folds, descriptions)
+    }
+
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=";
 
     fn image(name: &str) -> db::NewAttachment {
@@ -855,8 +902,23 @@ mod tests {
         );
         append(&db, &run, vec![image("new")]);
         let after = replay(&db, &run, 3, &Ledger::default().snapshot(), Some(&home.0)).unwrap();
-        assert_eq!(after.omitted.len(), 2);
+        assert_eq!(after.omitted.len(), MAX_IMAGES / 2 + 1);
         assert!(after.caption.is_none());
+    }
+
+    #[test]
+    fn the_older_half_of_the_pictures_leaves_at_once() {
+        let kept = |count: usize, size: usize| kept_images(&vec![size; count]);
+        assert_eq!(kept(0, 1), 0);
+        assert_eq!(kept(MAX_IMAGES, 1), MAX_IMAGES);
+        assert_eq!(kept(MAX_IMAGES + 1, 1), MAX_IMAGES / 2);
+        assert_eq!(kept(MAX_IMAGES + 2, 1), MAX_IMAGES / 2 + 1);
+        let quarter = MAX_BASE64_BYTES / 4;
+        assert_eq!(kept(4, quarter), 4);
+        assert_eq!(kept(5, quarter), 2);
+        assert_eq!(kept(6, quarter), 3);
+        // The newest picture stays, whatever its size is.
+        assert_eq!(kept(3, 2 * MAX_BASE64_BYTES), 1);
     }
 
     #[tokio::test]
@@ -868,7 +930,7 @@ mod tests {
         let run = store
             .call(|w| {
                 let run = create_run(&*w.db);
-                append(&*w.db, &run, vec![image("old")]);
+                append(&*w.db, &run, vec![image("old"); MAX_IMAGES / 2]);
                 append(&*w.db, &run, vec![image("new"); MAX_IMAGES]);
                 Ok(run)
             })
@@ -887,7 +949,7 @@ mod tests {
             .replay_images(run.clone(), 3, Default::default())
             .await
             .unwrap();
-        assert_eq!(before.omitted.len(), 1);
+        assert_eq!(before.omitted.len(), MAX_IMAGES / 2 + 1);
         assert!(!prompt(&before).contains("Second-hand"));
         let dir = home.0.join("image-descriptions");
         std::fs::create_dir_all(&dir).unwrap();
@@ -898,7 +960,7 @@ mod tests {
             .replay_images(run, 3, Default::default())
             .await
             .unwrap();
-        assert_eq!(after.images.len(), MAX_IMAGES);
+        assert_eq!(after.images.len(), MAX_IMAGES - 1);
         assert_eq!(after.snapshot(), before.snapshot());
         assert!(prompt(&after).contains(note));
         assert!(prompt(&after).contains("show_attachment"));
@@ -1326,7 +1388,7 @@ mod tests {
     }
 
     #[test]
-    fn bound_omitted_upload_stays_with_its_request() {
+    fn omitted_upload_note_stays_with_its_request() {
         let mut user = vis_engine::transcript::text_message(Role::User, "upload");
         user.parts.mark_upload_turn(1);
         let messages = [
@@ -1345,7 +1407,7 @@ mod tests {
             ..Default::default()
         };
         let mut notes = Vec::new();
-        replay.visit_at(&messages, true, |at, _| notes.push(at));
+        replay.visit(&messages, |at, _| notes.push(at));
         assert_eq!(notes, [1]);
     }
 
@@ -1355,7 +1417,9 @@ mod tests {
         append(
             &db,
             &run,
-            (0..17).map(|i| image(&format!("shot-{i}"))).collect(),
+            (0..=MAX_IMAGES)
+                .map(|i| image(&format!("shot-{i}")))
+                .collect(),
         );
         let mut result = vis_engine::transcript::text_message(Role::User, "ok");
         result.parts.mark_result_scope(1, 1);
@@ -1380,18 +1444,18 @@ mod tests {
         append(
             &db,
             &run,
-            (0..10).map(|i| image(&format!("old-{i}"))).collect(),
+            (0..60).map(|i| image(&format!("old-{i}"))).collect(),
         );
         append(
             &db,
             &run,
-            (0..10).map(|i| image(&format!("new-{i}"))).collect(),
+            (0..60).map(|i| image(&format!("new-{i}"))).collect(),
         );
         let replay = plan(&db, &run, 3, &[]);
         let names = labels(&replay);
-        assert_eq!(names.len(), 16);
-        assert!(names[..10].iter().all(|n| n.contains("new-")));
-        assert_eq!(replay.omitted.len(), 4);
+        assert_eq!(names.len(), 71);
+        assert!(names[..60].iter().all(|n| n.contains("new-")));
+        assert_eq!(replay.omitted.len(), 49);
         let omitted = replay.snapshot();
         assert!(
             omitted["items"]

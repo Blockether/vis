@@ -220,6 +220,19 @@ opt-level = 3
 [profile.dev.package.crc32fast]
 opt-level = 3
 
+# A screenshot of a phone is scaled before a model gets it: 0.25 seconds, not 1.5.
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.png]
+opt-level = 2
+
+[profile.dev.package.fdeflate]
+opt-level = 2
+
+[profile.dev.package.simd-adler32]
+opt-level = 2
+
 # File edits update the bigram index under its write lock.
 [profile.dev.package.fff-search]
 opt-level = 2

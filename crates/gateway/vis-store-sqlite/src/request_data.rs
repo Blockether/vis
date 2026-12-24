@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn expiry_sweep_has_the_same_inclusive_boundary_as_lookup() {
         let db = SqliteStore::memory().unwrap();
-        let save = |created| {
+        let save = |created: i64| {
             let id = db
                 .session_create(&NewSession {
                     root: "/work".into(),
@@ -117,8 +117,7 @@ mod tests {
                 })
                 .unwrap();
             let state = db.session_latest_state_id(&id).unwrap().unwrap();
-            let value = serde_json::json!({"route":["test"],"entry":{"at-ms":created}});
-            db.session_set_prompt_cache(&state, Some(&value), 10)
+            db.session_set_prompt_cache(&state, &serde_json::json!({}), created + 11)
                 .unwrap();
             state
         };

@@ -2,10 +2,7 @@
 use super::*;
 use crate::Resolved;
 use serde_json::json;
-use vis_engine::{
-    cache::{Checkpoint, Pending, Standing},
-    transcript::text_message,
-};
+use vis_engine::{cache::Prefix, transcript::text_message};
 use vis_llm_providers::{
     canonical::{Message, MessageKind, Role, ToolCall},
     ports::{Abort, ByteStream, HttpResponse, PortError},
@@ -80,7 +77,7 @@ const MODEL: &str = "claude-opus-5-6";
 struct Session {
     driver: ModelDriver,
     host: Arc<Host>,
-    prior: Option<Arc<Checkpoint>>,
+    cache: Prefix,
 }
 
 impl Session {
@@ -106,34 +103,17 @@ impl Session {
         Self {
             driver,
             host,
-            prior: None,
+            cache: Prefix::default(),
         }
     }
 
-    /// Send the last step of `turn`. The turn starts after `history_end` messages.
-    /// Return the messages on the wire.
-    fn send(&mut self, turn: u64, messages: &[Message], history_end: usize) -> Vec<Value> {
+    /// Send one step of `turn`. Return the messages on the wire.
+    fn send(&mut self, turn: u64, messages: &[Message]) -> Vec<Value> {
         let request = CanonicalRequest {
             messages: messages.to_vec(),
             max_tokens: Some(4096),
             stream: true,
             ..Default::default()
-        };
-        let base = CanonicalRequest {
-            messages: messages[..history_end].to_vec(),
-            ..Default::default()
-        };
-        let pending = Pending {
-            prior: self.prior.take(),
-            turn_position: turn,
-            stable_count: 1,
-            history_end,
-            summaries: Vec::new(),
-            base: base.into(),
-            standing: Standing {
-                block: String::new(),
-                baseline: Default::default(),
-            },
         };
         let call = CallRequest {
             run: Run {
@@ -152,7 +132,7 @@ impl Session {
             standing_context: None,
             extra_body: None,
             turn_features: None,
-            cache: Some(Box::new(pending)),
+            cache: Some(self.cache.clone()),
             history: None,
         };
         let mut cx = Context::from_waker(std::task::Waker::noop());
@@ -162,12 +142,8 @@ impl Session {
         };
         loop {
             match stream.as_mut().poll_frame(&mut cx) {
-                // The store keeps a checkpoint only if it can write all of its parts.
-                Poll::Ready(Some(ProviderFrame::Cache(checkpoint))) => {
-                    let row = checkpoint.to_stored();
-                    self.prior = row
-                        .and_then(|row| Checkpoint::from_stored(&row))
-                        .map(Arc::new);
+                Poll::Ready(Some(ProviderFrame::Cache(sent))) => {
+                    self.cache.last = Some(Arc::new(*sent));
                 }
                 Poll::Ready(Some(ProviderFrame::Reply(_))) => break,
                 Poll::Ready(Some(ProviderFrame::Event(_))) => {}
@@ -176,6 +152,12 @@ impl Session {
         }
         let sent = self.host.0.lock().pop().unwrap();
         sent["messages"].as_array().unwrap().clone()
+    }
+
+    /// Save the last request in the store and read it again.
+    fn end_turn(&mut self) {
+        let row = json!(self.cache.last.take().unwrap().as_ref());
+        self.cache.prior = Some(Arc::new(serde_json::from_value(row).unwrap()));
     }
 }
 
@@ -188,7 +170,7 @@ fn step(turn: u64, index: u64) -> [Message; 2] {
     let id = format!("vis_t{turn}_i{index}_0");
     let call = ToolCall {
         id: id.clone(),
-        name: "python".into(),
+        name: "shell".into(),
         input: json!({"code":"1"}),
     };
     let mut result = Message::new(
@@ -227,46 +209,71 @@ fn each_step_of_a_continued_turn_has_a_mark_at_its_end() {
     let mut messages = vec![text_message(Role::System, "Rules."), user("one")];
     messages.extend(step(1, 1));
     messages.extend(step(1, 2));
-    let first = session.send(1, &messages, 1);
+    let mut wire = session.send(1, &messages);
     // The wire has the rules in a separate field.
-    assert_eq!(marked(&first), [2, 3, 4]);
+    assert_eq!(marked(&wire), [2, 3, 4]);
+    session.end_turn();
 
     messages.push(text_message(Role::Assistant, "answer"));
-    let history_end = messages.len();
     messages.push(user("two"));
-    let mut wire = first;
     for index in 1..=3 {
-        let prior = session.prior.clone();
-        let next = session.send(2, &messages, history_end);
-        // The provider reads the marked end of the request before this one.
+        let next = session.send(2, &messages);
+        // The provider looks 20 blocks back from a mark. So it finds the marked end of the
+        // request before this one from the mark there or after the saved answer.
         let end = wire.len() - 1;
+        let is_near = |at: &usize| (end..=end + 1).contains(at);
         assert_eq!(marked(&next).last(), Some(&(next.len() - 1)));
-        assert!(marked(&next).contains(&end), "{:?}", marked(&next));
+        assert!(marked(&next).iter().any(is_near), "{:?}", marked(&next));
         assert!(marked(&next).len() <= 3);
         // The answer of the old turn keeps its signed thought.
         assert_eq!(next[5]["content"][0]["signature"], "signed");
-        session.prior = prior;
         wire = next;
         messages.extend(step(2, index));
     }
 }
 
 #[test]
+fn a_fold_far_from_the_end_has_a_mark_where_the_old_messages_end() {
+    let mut session = Session::new();
+    let mut messages = vec![text_message(Role::System, "Rules."), user("one")];
+    for index in 1..=30 {
+        messages.extend(step(1, index));
+    }
+    session.send(1, &messages);
+    session.end_turn();
+    messages.push(text_message(Role::Assistant, "answer"));
+    messages.push(user("two"));
+    // Fold the third step.
+    let gist = text_message(Role::User, "gist").with_kind(MessageKind::FoldSummary);
+    messages.splice(6..8, [gist]);
+    let next = session.send(2, &messages);
+    assert_eq!(next[5]["content"], "gist");
+    let marks = marked(&next);
+    assert_eq!(marks[0], 4);
+    assert_eq!(marks.last(), Some(&(next.len() - 1)));
+    assert!(marks.len() <= 3, "{marks:?}");
+}
+
+#[test]
 fn a_turn_after_an_image_sends_the_same_history_again() {
     let mut session = Session::new();
     let mut picture = user("one");
-    picture.parts.push(
-        Content::Image {
-            url: "data:image/png;base64,iVBORw0KGgo=".into(),
-            detail: None,
-        }
-        .into(),
-    );
+    let url = "data:image/png;base64,iVBORw0KGgo=";
+    let image = Content::Image {
+        url: url.into(),
+        detail: None,
+    };
+    picture.parts.push(image.into());
     let mut messages = vec![text_message(Role::System, "Rules."), picture];
-    session.send(1, &messages, 1);
-    assert!(session.prior.is_none(), "the store keeps no image");
+    let first = session.send(1, &messages);
+    session.end_turn();
+    let saved = json!(session.cache.prior.as_deref()).to_string();
+    assert!(!saved.contains("iVBORw0KGgo="), "the store keeps no image");
     messages.push(text_message(Role::Assistant, "answer"));
     messages.push(user("two"));
-    let next = session.send(2, &messages, 3);
+    let next = session.send(2, &messages);
+    let image = |wire: &[Value]| wire[0]["content"][1]["source"].clone();
+    assert!(image(&first)["data"].is_string());
+    assert_eq!(image(&next), image(&first));
     assert_eq!(next[1]["content"][0]["signature"], "signed");
 }

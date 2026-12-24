@@ -1,12 +1,12 @@
 use serde_json::json;
 use vis_engine::{
-    cache::{self, Checkpoint, Completion, Miss, Namespace, Resume, Reuse, Sample, Standing},
+    cache::{self, Checkpoint, Loss, Miss, Namespace, Reuse, Sample, Target},
     dispatch::{self, Facts, Path, Slash, Template},
     goal::{self, Goal, Status},
     queue::{self, SessionQueue},
     transcript::text_message,
 };
-use vis_llm_providers::canonical::{CacheTtl, Role, Route, Usage};
+use vis_llm_providers::canonical::{CacheTtl, MessageKind, Role, Route, Usage};
 use vis_testkit::assert_schema;
 
 #[test]
@@ -53,7 +53,7 @@ fn goal_limit_applies_before_next_request_but_completion_allows_final_reply() {
 }
 
 #[test]
-fn request_cache_ignores_marks_for_telemetry_not_for_exact_resume() {
+fn a_saved_request_resumes_only_for_the_same_rules_and_account() {
     let route = Route {
         provider: "p".into(),
         model: "m".into(),
@@ -85,57 +85,48 @@ fn request_cache_ignores_marks_for_telemetry_not_for_exact_resume() {
     );
     let checkpoint = Checkpoint {
         route: route.clone(),
-        prompt_cache_context: context.clone(),
-        messages,
-        weights: vec![10, 10],
-        input_tokens: 40,
+        context: context.clone(),
         at_ms: 20,
-        completed_turn: Completion {
-            turn_position: 1,
-            stable_message_count: 1,
-            summaries: vec![],
-            canonical_tail: vec![tail.clone()],
-        },
-        standing_ctx: Standing {
-            block: String::new(),
-            baseline: Default::default(),
-        },
+        messages: vec![stable.clone(), old.clone(), tail.clone()],
     };
-    let resume = Resume {
+    let target = Target {
         route: &route,
         context: &context,
-        now_ms: 30,
-        ttl_ms: 10,
-        turn_position: 2,
-        summaries: &[],
-        stable: std::slice::from_ref(&stable),
-        turn_input: std::slice::from_ref(&next),
+        now_ms: 20 + cache::ttl_ms("p"),
     };
+    let request = [stable, old.clone(), tail.clone(), next.clone()];
+    let loss = |route: &Route, now, request: &[_]| checkpoint.loss(route, now, request);
+    assert_eq!(loss(&route, 21, &request), Loss::Provider);
+    assert_eq!(loss(&route, 21 + target.now_ms, &request), Loss::Expired);
+    assert_eq!(loss(&route, 21, &request[1..]), Loss::Rules);
+    let gist = text_message(Role::User, "gist").with_kind(MessageKind::FoldSummary);
+    let folded = [request[0].clone(), gist, tail.clone()];
     assert_eq!(
-        checkpoint.resume(resume).unwrap(),
-        [stable.clone(), old, tail, next.clone()]
+        loss(&route, 21, &folded).to_string(),
+        "message 1 changed (FoldSummary)"
     );
+    let resumed = checkpoint.resume(target, &request).unwrap();
+    assert_eq!(resumed.messages, request);
+    assert_eq!(resumed.kept, 3);
+    let late = Target {
+        now_ms: target.now_ms + 1,
+        ..target
+    };
+    assert_eq!(checkpoint.resume(late, &request), Err(Miss::Expired));
+    let rules = text_message(Role::System, "other");
     assert_eq!(
-        checkpoint.resume(Resume {
-            now_ms: 31,
-            ..resume
-        }),
-        Err(Miss::Expired)
+        checkpoint.resume(target, &[rules, old, tail, next]),
+        Err(Miss::Rules)
     );
-    assert_eq!(
-        checkpoint.resume(Resume {
-            stable: &[marked],
-            ..resume
-        }),
-        Err(Miss::Stable)
-    );
-    assert_eq!(
-        checkpoint.resume(Resume {
-            turn_position: 3,
-            ..resume
-        }),
-        Err(Miss::Turn)
-    );
+    let other = Namespace {
+        id: "other".into(),
+        ..context.clone()
+    };
+    let moved = Target {
+        context: &other,
+        ..target
+    };
+    assert_eq!(checkpoint.resume(moved, &request), Err(Miss::Context));
 }
 
 #[test]

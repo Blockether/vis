@@ -185,6 +185,7 @@ pub(super) async fn account(
     Ok(())
 }
 
+/// Add the rules of this turn to the system prompt. False when it has none.
 pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
     let live = policy.goal.lock();
     let goal_rules = goal::prompt(policy.interactive, live.current.as_ref().map(|g| g.status));
@@ -197,9 +198,10 @@ pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
         }
         (voice, goal) => voice.or(goal),
     };
-    policy.turn_prompt.replace(rules.and_then(|rules| {
+    let section = rules.and_then(|rules| {
         prompt::project_turn_rules(&mut request.request_mut().messages, &policy.sections, rules)
-    }));
+    });
+    policy.turn_prompt.replace(section);
 }
 
 pub(super) fn snapshot(policy: &TurnPolicy) -> Option<String> {

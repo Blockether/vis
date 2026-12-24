@@ -1,6 +1,5 @@
 mod preflight;
 mod prompt_cache;
-mod replay;
 #[cfg(any(test, feature = "websocket"))]
 mod socket;
 pub(crate) mod thread;
@@ -25,6 +24,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_engine::{
+    cache::Checkpoint,
     driver::{CallRequest, InputObserver, Provider, ProviderFrame, ProviderStream, Retry, Run},
     provider_failure::{Failure, Recovery},
 };
@@ -299,7 +299,6 @@ struct Driver {
     socket: Option<Arc<dyn vis_llm_providers::ports::WebSocketPort>>,
     #[cfg(any(test, feature = "websocket"))]
     sockets: Lock<socket::Pool>,
-    image_prefixes: Lock<replay::Pool>,
     fields: Lock<FieldCache>,
     prefixes: Lock<traffic::Prefixes>,
     threads: thread::Pool,
@@ -456,7 +455,6 @@ impl ModelDriver {
             socket: None,
             #[cfg(any(test, feature = "websocket"))]
             sockets: Lock::default(),
-            image_prefixes: Lock::default(),
             fields: Lock::default(),
             prefixes: Lock::default(),
             threads: thread::Pool::default(),
@@ -699,7 +697,6 @@ impl ModelDriver {
         self.0.rows.replace(None);
     }
     pub fn invalidate(&self, id: &str) {
-        self.0.image_prefixes.lock().clear();
         let accounts = self.0.credentials.accounts(id);
         {
             let mut health = self.health(id).lock();
@@ -783,6 +780,8 @@ struct Slot {
     silent: bool,
     /// The caller got output of the running attempt.
     shown: AtomicBool,
+    /// The running request, until the provider starts to answer it.
+    sent: Lock<Option<Box<Checkpoint>>>,
 }
 impl Slot {
     /// Tell the caller to drop what it got, because the request goes out again.
@@ -1752,40 +1751,11 @@ impl ModelDriver {
                     .headers
                     .insert("x-opencode-session".into(), thread.clone());
             }
-            // The pinned shape covers only the stock Messages API-key path.
-            let pinned_api_key = (!def.project
-                && !repaired
-                && model.tokenizer.is_none()
-                && def.extra_headers.is_empty()
-                && def.extra_body.is_empty()
-                && call.extra_body.is_none())
-            .then_some(resolved.credential.as_deref())
-            .flatten();
-            let prepared = prompt_cache::prepare(
-                call,
-                &request,
-                &facts,
-                style,
-                self.0.clock.wall_ms(),
-                pinned_api_key,
-            );
+            let prepared =
+                prompt_cache::prepare(call, &request, &facts, style, self.0.clock.wall_ms());
+            slot.sent
+                .replace(prepared.as_ref().map(|cache| Box::new(cache.sent())));
             let sent = prepared.as_ref().map_or(&request, |cache| &*cache.request);
-            // The store keeps no checkpoint with an image, so the driver keeps that history.
-            let is_resumed = prepared
-                .as_ref()
-                .is_some_and(prompt_cache::Prepared::is_resumed);
-            let image_namespace = if is_resumed || repaired {
-                None
-            } else {
-                replay::namespace(sent, &facts, style)
-            };
-            let restored = image_namespace.as_ref().and_then(|ns| {
-                self.0
-                    .image_prefixes
-                    .lock()
-                    .resume(thread, &call.run.turn_id, ns, sent, self.now())
-            });
-            let sent = restored.as_ref().unwrap_or(sent);
             let history = call
                 .history
                 .as_ref()
@@ -1862,23 +1832,8 @@ impl ModelDriver {
                             },
                         );
                     }
-                    if let Some(namespace) = image_namespace
-                        && reply
-                            .route
-                            .as_ref()
-                            .is_some_and(|r| r.provider == *id && r.model == model.name)
-                    {
-                        self.0.image_prefixes.lock().save(
-                            thread,
-                            &call.run.turn_id,
-                            namespace,
-                            sent,
-                            &reply,
-                            self.now(),
-                        );
-                    }
-                    if let Some(checkpoint) = prepared.and_then(|cache| cache.confirm(&reply)) {
-                        slot.emit(ProviderFrame::Cache(Box::new(checkpoint))).await;
+                    if let Some(sent) = prepared.and_then(|cache| cache.answered(&reply)) {
+                        slot.emit(ProviderFrame::Cache(Box::new(sent))).await;
                     }
                     return Ok(reply);
                 }
@@ -2492,6 +2447,10 @@ impl ModelDriver {
                     | StreamEvent::ToolCallStart { .. }
             ) {
                 slot.shown.store(true, Ordering::SeqCst);
+            }
+            let sent = slot.sent.take();
+            if let Some(sent) = sent {
+                slot.emit(ProviderFrame::Cache(sent)).await;
             }
             slot.emit(ProviderFrame::Event(event)).await;
         }

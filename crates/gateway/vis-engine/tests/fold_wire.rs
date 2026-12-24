@@ -1,7 +1,7 @@
 //! Exercise real provider encoders without opening a connection.
 use serde_json::{Value, json};
 use vis_engine::{
-    cache::{Checkpoint, Completion, Miss, Namespace, Pending, Resume, Standing},
+    cache::{Checkpoint, Miss, Namespace, Target},
     fold::{Intent, TransportReason},
     transcript::{Step, ToolResult, fold_message, project_history, text_message},
 };
@@ -134,134 +134,98 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
     }
 }
 
-fn rescue(route: &Route) -> Checkpoint {
-    let intent = Intent {
+fn finding(gist: &str) -> Intent {
+    Intent {
         issued_turn: 2,
         issued_iteration: Some(2),
         compaction: Some(TransportReason::Overflow),
         scopes: ["t2/i1".into()].into(),
         turns: Default::default(),
-        gist: Some("prior finding".into()),
+        gist: Some(gist.into()),
+    }
+}
+
+/// A call and its result. The store keeps no thinking and gives the call another name.
+fn step(id: &str, thinking: Option<Content>) -> [Message; 2] {
+    let call = Content::ToolCall(ToolCall {
+        id: id.into(),
+        name: "read".into(),
+        input: json!({}),
+    });
+    let parts = thinking.into_iter().chain([call]).map(Into::into).collect();
+    let result = Content::ToolResult {
+        id: id.into(),
+        text: "read result".into(),
+        is_error: false,
     };
-    let mut call = Message::new(
-        Role::Assistant,
-        vec![
-            Content::Thinking {
-                text: "route reasoning".into(),
-                signature: Some("signed".into()),
-                redacted: false,
-            }
-            .into(),
-            Content::ToolCall(ToolCall {
-                id: "call_a".into(),
-                name: "read".into(),
-                input: json!({}),
-            })
-            .into(),
-        ],
-    )
-    .with_kind(MessageKind::ToolCall);
-    call.origin = Some(route.clone());
-    let result = Message::new(
-        Role::User,
-        vec![
-            Content::ToolResult {
-                id: "call_a".into(),
-                text: "read result".into(),
-                is_error: false,
-            }
-            .into(),
-        ],
-    )
-    .with_kind(MessageKind::ToolResult);
-    let messages = vec![
+    [
+        Message::new(Role::Assistant, parts).with_kind(MessageKind::ToolCall),
+        Message::new(Role::User, vec![result.into()]).with_kind(MessageKind::ToolResult),
+    ]
+}
+
+fn talk(steps: [Message; 2]) -> Vec<Message> {
+    let mut messages = vec![
         text_message(Role::System, "fixed rules").with_kind(MessageKind::SystemInstruction),
         text_message(Role::User, "initial request").with_kind(MessageKind::UserRequest),
-        fold_message(&intent).unwrap(),
-        call,
-        result,
+        fold_message(&finding("prior finding")).unwrap(),
     ];
+    messages.extend(steps);
+    messages.push(text_message(Role::Assistant, "done").with_kind(MessageKind::AssistantResponse));
+    messages
+}
+
+/// A request after a rescue summary, with its answer.
+fn rescue(route: &Route) -> Checkpoint {
+    let thinking = Content::Thinking {
+        text: "route reasoning".into(),
+        signature: Some("signed".into()),
+        redacted: false,
+    };
+    let mut steps = step("call_a", Some(thinking));
+    steps[0].origin = Some(route.clone());
     Checkpoint {
         route: route.clone(),
-        prompt_cache_context: Namespace::from_material(&route.provider, "fixed rules"),
-        weights: vec![1; messages.len()],
-        messages,
-        input_tokens: 100,
+        context: Namespace::from_material(&route.provider, "fixed rules"),
         at_ms: 1000,
-        completed_turn: Completion {
-            turn_position: 2,
-            stable_message_count: 1,
-            summaries: vec![intent],
-            canonical_tail: vec![
-                text_message(Role::Assistant, "done").with_kind(MessageKind::AssistantResponse),
-            ],
-        },
-        standing_ctx: Standing {
-            block: String::new(),
-            baseline: Default::default(),
-        },
+        messages: talk(steps),
+    }
+}
+
+fn target<'a>(route: &'a Route, prior: &'a Checkpoint) -> Target<'a> {
+    Target {
+        route,
+        context: &prior.context,
+        now_ms: 1001,
     }
 }
 
 #[test]
-fn current_folds_keep_the_signed_prefix_but_history_edits_drop_it() {
+fn a_new_fold_keeps_the_signed_prefix_and_a_changed_one_cuts_it_there() {
     for (provider, model) in ROUTES {
         let route = Route {
             provider: provider.into(),
             model: model.into(),
         };
-        let prior = std::sync::Arc::new(rescue(&route));
-        let mut pending = Pending {
-            prior: Some(prior.clone()),
-            turn_position: 3,
-            stable_count: 1,
-            history_end: 2,
-            summaries: prior.completed_turn.summaries.clone(),
-            base: CanonicalRequest {
-                messages: vec![
-                    prior.messages[0].clone(),
-                    text_message(Role::User, "rebuilt history without signatures"),
-                ],
-                ..Default::default()
-            }
-            .into(),
-            standing: prior.standing_ctx.clone(),
-        };
-        let mut canonical = pending.base.messages.clone();
-        canonical.push(text_message(Role::User, "new request"));
-        let current = Intent {
-            issued_turn: 3,
-            issued_iteration: Some(3),
-            compaction: None,
-            scopes: ["t3/i1".into(), "t3/i2".into()].into(),
-            turns: Default::default(),
-            gist: Some("fresh finding".into()),
-        };
-        canonical.push(fold_message(&current).unwrap());
-        let carry = |pending: &Pending| {
-            pending
-                .verify(&canonical)?
-                .carry(&route, &prior.prompt_cache_context, 1001, 200)
-        };
-        pending.summaries.push(current);
-        let messages = carry(&pending).expect("only this turn changed");
+        let prior = rescue(&route);
+        let mut history = talk(step("vis_t2_i2_0", None));
+        let count = history.len();
+        history.push(text_message(Role::User, "new request"));
+        history.push(fold_message(&finding("fresh finding")).unwrap());
+        let resumed = prior.resume(target(&route, &prior), &history).unwrap();
+        assert_eq!(resumed.kept, count);
         let mut expected = prior.messages.clone();
-        expected.extend(prior.completed_turn.canonical_tail.clone());
-        expected.extend_from_slice(&canonical[pending.history_end..]);
+        expected.extend_from_slice(&history[count..]);
         assert_eq!(
-            encode(&route, &messages),
+            encode(&route, &resumed.messages),
             encode(&route, &expected),
             "{provider}"
         );
 
-        pending.summaries[1].scopes.insert("t2/i2".into());
-        assert!(carry(&pending).is_none());
-        pending.summaries[1].scopes.remove("t2/i2");
-        pending.summaries[1].turns.insert(1);
-        assert!(carry(&pending).is_none());
-        pending.summaries[1].turns.clear();
-        pending.summaries.remove(0);
-        assert!(carry(&pending).is_none());
+        history[2] = fold_message(&finding("newer finding")).unwrap();
+        let resumed = prior.resume(target(&route, &prior), &history).unwrap();
+        assert_eq!(resumed.kept, 2, "{provider}");
+        assert_eq!(resumed.messages, history);
     }
 }
 
@@ -273,7 +237,7 @@ fn resumed_rescue_keeps_wire_order_and_local_marks_private() {
             model: model.into(),
         };
         let prior = rescue(&route);
-        let saved = Checkpoint::from_stored(&prior.to_stored().unwrap()).unwrap();
+        let saved: Checkpoint = serde_json::from_value(json!(prior)).unwrap();
         let mut next =
             text_message(Role::User, "current request").with_kind(MessageKind::UserRequest);
         next.parts.push(
@@ -283,23 +247,15 @@ fn resumed_rescue_keeps_wire_order_and_local_marks_private() {
             }
             .into(),
         );
-        let resume = Resume {
-            route: &route,
-            context: &prior.prompt_cache_context,
-            now_ms: 1001,
-            ttl_ms: 100,
-            turn_position: 3,
-            summaries: &prior.completed_turn.summaries,
-            stable: &prior.messages[..1],
-            turn_input: &[next],
+        let mut history = talk(step("vis_t2_i2_0", None));
+        history.push(next);
+        let resumed = |from: &Checkpoint| {
+            let resumed = from.resume(target(&route, &prior), &history);
+            resumed.unwrap().messages
         };
-        let messages = saved.resume(resume).unwrap();
+        let messages = resumed(&saved);
         let bytes = encode(&route, &messages);
-        assert_eq!(
-            bytes,
-            encode(&route, &prior.resume(resume).unwrap()),
-            "{provider}"
-        );
+        assert_eq!(bytes, encode(&route, &resumed(&prior)), "{provider}");
         // Removing every local mark cannot change one byte of provider input.
         let plain: Vec<Message> = serde_json::from_value(json!(messages)).unwrap();
         assert_eq!(bytes, encode(&route, &plain), "{provider}");
@@ -332,34 +288,13 @@ fn resumed_rescue_keeps_wire_order_and_local_marks_private() {
             },
         ] {
             assert_eq!(
-                saved.resume(Resume {
-                    route: &foreign,
-                    ..resume
-                }),
+                saved.resume(target(&foreign, &prior), &history),
                 Err(Miss::Route)
             );
             let fallback = String::from_utf8(encode(&foreign, &messages)).unwrap();
             assert!(!fallback.contains("route reasoning") && !fallback.contains("signed"));
             assert_eq!(fallback.matches("call_a").count(), 2);
         }
-        let mut changed = prior.completed_turn.summaries.clone();
-        changed[0].gist = Some("newer finding".into());
-        assert_eq!(
-            saved.resume(Resume {
-                summaries: &changed,
-                ..resume
-            }),
-            Err(Miss::Folds)
-        );
-        let mut rebuilt = messages;
-        rebuilt[2] = fold_message(&changed[0]).unwrap();
-        let updated = String::from_utf8(encode(&route, &rebuilt)).unwrap();
-        let original = String::from_utf8(bytes).unwrap();
-        assert_eq!(
-            original.split_once("prior finding").unwrap().0,
-            updated.split_once("newer finding").unwrap().0
-        );
-        assert!(!updated.contains("prior finding"));
     }
 }
 

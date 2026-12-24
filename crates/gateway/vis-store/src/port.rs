@@ -81,13 +81,8 @@ pub trait SessionStore {
     fn session_set_favorite(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
     fn session_set_archived(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
     fn session_prompt_cache(&self, state: &str) -> Result<Option<Value>>;
-    /// The caller supplies the provider TTL. This store does not own provider policy.
-    fn session_set_prompt_cache(
-        &self,
-        state: &str,
-        value: Option<&Value>,
-        ttl_ms: i64,
-    ) -> Result<()>;
+    /// Keep the last request of the session until `expires_at`. The store does not read it.
+    fn session_set_prompt_cache(&self, state: &str, value: &Value, expires_at: i64) -> Result<()>;
     fn snapshot_tree(&self, sid: &str, limit: usize) -> Result<Option<Value>>;
     fn restore_snapshot(&self, tree: &Value, input: &RestoreSnapshot) -> Result<(String, bool)>;
     fn next_task_number(&self, sid: &str) -> Result<i64>;

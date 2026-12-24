@@ -6,7 +6,7 @@ use vis_engine::{
     media::{Media, Recording, Skipped},
     transcript::text_message,
 };
-use vis_llm_providers::canonical::{Message, MessageKind, Role};
+use vis_llm_providers::canonical::{Content, Message, MessageKind, Role};
 
 /// The turn, the step and the index of a delivered message.
 pub(super) type Place = (u64, u64, u64);
@@ -126,7 +126,7 @@ pub(super) fn messages(
         if has_files(row)
             && let Some(id) = queued_id(row)
         {
-            recordings(db, sid, id)?.attach(&mut message);
+            attach_recordings(db.sent_attachments(sid, id, &NO_BYTES)?, &mut message);
         }
         message
             .parts
@@ -142,30 +142,62 @@ fn has_files(row: &Value) -> bool {
         .any(|key| row[key].as_array().is_some_and(|rows| !rows.is_empty()))
 }
 
-/// The saved transcripts of the recordings, in the words of the first request.
-fn recordings(db: &dyn db::Store, sid: &str, id: &str) -> db::Result<Media> {
-    let options = db::AttachmentReadOptions {
-        inline_limit: Some(-1),
-        ..Default::default()
-    };
+/// Read what the store knows of the files, not the files.
+pub(super) const NO_BYTES: db::AttachmentReadOptions = db::AttachmentReadOptions {
+    inline_limit: Some(-1),
+    attachment_id: None,
+};
+
+const RECORDING: &str = "vis-recording:";
+
+/// A recording without a transcript. The history has its id in place of the sound.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Untold<'a> {
+    pub id: &'a str,
+    pub media_type: &'a str,
+    pub label: &'a str,
+}
+
+impl<'a> Untold<'a> {
+    pub(crate) fn read(content: &'a Content) -> Option<Self> {
+        let Content::Audio { data, media_type } = content else {
+            return None;
+        };
+        let (id, label) = data.strip_prefix(RECORDING)?.split_once(':')?;
+        Some(Self {
+            id,
+            media_type,
+            label,
+        })
+    }
+}
+
+/// Add the recordings of a message, as in its first request: the transcript, or the id of
+/// the sound. The model can have heard that sound itself.
+pub(super) fn attach_recordings(rows: Vec<db::Attachment>, message: &mut Message) {
     let mut media = Media::default();
-    for row in db.sent_attachments(sid, id, &options)? {
-        let info = row.info;
+    for info in rows.into_iter().map(|row| row.info) {
+        if !info.media_type.starts_with("audio/") {
+            continue;
+        }
+        let label = info.filename.unwrap_or_else(|| "recording".into());
         let recording = match (info.transcription, info.transcription_status.as_deref()) {
             (Some(words), _) => Recording::Words(words),
             (None, Some("silent")) => Recording::Silent,
-            (None, Some(_)) => Recording::Unavailable,
-            // The model heard the recording itself, or this is not a recording.
-            (None, None) => continue,
+            (None, _) => {
+                message.parts.push(
+                    Content::Audio {
+                        media_type: info.media_type,
+                        data: format!("{RECORDING}{}:{label}", info.id),
+                    }
+                    .into(),
+                );
+                continue;
+            }
         };
-        media.skipped.push(Skipped {
-            label: info.filename.unwrap_or_else(|| "recording".into()),
-            reason: "raw audio omitted".into(),
-            recording: Some(recording),
-            description: None,
-        });
+        media.skipped.push(Skipped::sound(label, recording));
     }
-    Ok(media)
+    media.attach(message);
 }
 
 /// The places of the delivered messages of these turns, by the id of the queued message.
@@ -338,6 +370,7 @@ mod tests {
                     current.into(),
                     Some("execute".into()),
                     "code".into(),
+                    None,
                 )
                 .await
                 .unwrap()

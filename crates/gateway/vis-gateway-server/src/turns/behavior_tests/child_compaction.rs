@@ -95,8 +95,9 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
             completed(&h, &child, "Continue").await;
             let prompt = sent(&script, index);
             assert!(prompt.contains("Child finding"));
-            assert!(!prompt.contains("Relevant parent work"));
-            assert!(!prompt.contains("Saved parent fact"));
+            // The context of the parent stays where it was, so the prompt cache holds.
+            assert!(prompt.contains("Relevant parent work"));
+            assert!(prompt.contains("Saved parent fact"));
             assert!(!prompt.contains("PARENT_SCOPE"));
             let calls = script.calls.lock();
             let hints: Vec<_> = calls[index]
@@ -200,7 +201,7 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
         completed(&h, &child, "Recover").await;
         assert_eq!(script.summaries.lock().len(), 1);
         assert!(sent(&script, 0).contains("all tests pass"));
-        assert!(!sent(&script, 0).contains("PARENT_CHECKPOINT_ONLY"));
+        assert!(sent(&script, 0).contains("PARENT_CHECKPOINT_ONLY"));
         assert!(sent(&script, 1).contains("CHILD_RESCUE_GIST"));
         assert!(!sent(&script, 1).contains("all tests pass"));
         assert!(!sent(&script, 1).contains("PARENT_ONLY_FOLD"));

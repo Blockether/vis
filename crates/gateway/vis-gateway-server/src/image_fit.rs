@@ -3,7 +3,8 @@
 //! Anthropic refuses a whole request when one side is over 8000 px, and every
 //! provider scales a picture down to about 2000 px before the model sees it.
 //! So a larger picture costs bytes and can fail the turn, but shows nothing more.
-use image::{DynamicImage, ImageFormat, ImageReader, imageops::FilterType};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{DynamicImage, ImageFormat, ImageReader, imageops};
 use std::io::Cursor;
 
 /// The longest side sent to a model.
@@ -34,20 +35,20 @@ pub(crate) fn fit(bytes: &[u8]) -> Result<Option<Scaled>, ()> {
         return Ok(None);
     }
     let image = reader().map_err(drop)?.decode().map_err(drop)?;
-    let small = image.resize(MAX_SIDE, MAX_SIDE, FilterType::Triangle);
-    // Photos stay JPEG; screenshots and the rest become lossless PNG.
-    let jpeg = image::guess_format(bytes).ok() == Some(ImageFormat::Jpeg);
-    let (small, format, media_type) = if jpeg {
-        (
-            DynamicImage::ImageRgb8(small.to_rgb8()),
-            ImageFormat::Jpeg,
-            "image/jpeg",
-        )
-    } else {
-        (small, ImageFormat::Png, "image/png")
-    };
+    let small = image.resize(MAX_SIDE, MAX_SIDE, imageops::FilterType::Triangle);
     let mut out = Cursor::new(Vec::new());
-    small.write_to(&mut out, format).map_err(drop)?;
+    // Photos stay JPEG; screenshots and the rest become lossless PNG.
+    let media_type = if image::guess_format(bytes).ok() == Some(ImageFormat::Jpeg) {
+        let small = DynamicImage::ImageRgb8(small.to_rgb8());
+        small.write_to(&mut out, ImageFormat::Jpeg).map_err(drop)?;
+        "image/jpeg"
+    } else {
+        // Each step sends the picture again. This is 30 % smaller than the fast setting.
+        let encoder =
+            PngEncoder::new_with_quality(&mut out, CompressionType::Default, FilterType::Adaptive);
+        small.write_with_encoder(encoder).map_err(drop)?;
+        "image/png"
+    };
     Ok(Some(Scaled {
         bytes: out.into_inner(),
         media_type,

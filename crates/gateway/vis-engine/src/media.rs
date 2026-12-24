@@ -26,6 +26,18 @@ pub struct Skipped {
     pub description: Option<(String, String)>,
 }
 
+impl Skipped {
+    /// A recording that the model gets as words.
+    pub fn sound(label: String, recording: Recording) -> Self {
+        Self {
+            label,
+            reason: "raw audio omitted".into(),
+            recording: Some(recording),
+            description: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Recording {
     Words(String),

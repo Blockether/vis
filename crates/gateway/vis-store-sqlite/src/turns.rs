@@ -321,6 +321,9 @@ impl SqliteStore {
 }
 
 pub(crate) const HISTORY_FIELDS: &str = "q.id,q.created_at,ts.status,q.user_request,q.request_kind,ts.content_json,
+    q.council_entry_id,(SELECT author_sid FROM council_entry WHERE id=q.council_entry_id) council_author,
+    q.user_request LIKE '/%' AND EXISTS(SELECT 1 FROM session_turn_iteration i WHERE i.session_turn_state_id=ts.id
+        AND i.llm_actual_provider IS NULL AND i.code LIKE '/%') is_local_command,
     (SELECT count(*) FROM session_turn_iteration WHERE session_turn_state_id=ts.id) iteration_count";
 
 pub(crate) fn turn_history_on(db: &Connection, id: &str) -> Result<Vec<TurnHistory>> {
@@ -350,6 +353,14 @@ pub(crate) fn read_history(r: &Row<'_>) -> rusqlite::Result<TurnHistory> {
         } else {
             RequestKind::Council
         },
+        council: r
+            .get::<_, Option<i64>>("council_entry_id")?
+            .map(|id| {
+                let author: Option<String> = r.get("council_author")?;
+                Ok::<_, rusqlite::Error>((id, author.unwrap_or_default()))
+            })
+            .transpose()?,
+        is_local_command: r.get("is_local_command")?,
         turn_pos: 0,
         session_turn_id: r.get("id")?,
         created_at: r.get("created_at")?,

@@ -14,9 +14,20 @@ Codex HTTP sends the cache key in `session-id` and `prompt_cache_key`. A caller 
 
 ## Prompt cache across turns
 
-A new turn sends the bytes of the last turn again, with its signed thinking and call ids, and adds the new messages. The provider then reads the old part from its cache. `driver/prompt_cache.rs` does this from the checkpoint in the store. The store keeps no images, so `driver/replay.rs` keeps the history of a session with images in memory.
+Each request starts with the messages of the last accepted request, as they were sent, with signed thinking and call ids. They stay as long as they say the same as the history in the store. From the first difference on, the request takes the history. So a fold, a summary or a masked secret changes a request from its own place, and nothing that the history lost can come back. `vis-engine/src/cache.rs` and `cache/replay.rs` own this rule. The store keeps the last request of each session and a digest for each image and recording.
 
-A request can carry four cache marks. The shared rules and the newest messages get them first, and the old turns get the rest. A step without a mark at its end sends all steps before it as new input.
+| Event | What the provider reads again |
+| --- | --- |
+| Answer, tool, image, recording, stop, error, restart of the gateway | Only the new messages. |
+| Fold or summary | All after its place. |
+| More than 96 images or 8 MB of them | All after the first image. The older half leaves at once. |
+| Other model, a pause over one hour, voice on or off, start or end of a goal | All. |
+
+A request can carry four cache marks. The end of the messages that the provider already read gets one, because the provider looks only 20 blocks back from a mark. The shared rules and the newest messages get the others.
+
+When less than half of a request comes from the cache, the gateway log gives the reason: `input tokens came from the prompt cache`.
+
+`turns/behavior_tests/prefix.rs` plays sessions on the real gateway, store and driver against a model of both caches. It fails when an old message changes without a reason, when a shared part does not come from the cache, or when the store alone gives other words.
 
 ## Prompt cache keepalive
 
@@ -166,7 +177,7 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 | Codex pricing | `codex_fast_mode` and legacy `service_tier` apply only to Codex routes. Fast prices each priced token class at 2× and ultrafast at 6×. Token counts stay fixed. |
 | Image attachments | Validate base64, signature, count and size. Complete inline images save with the iteration. Read descriptors from artifacts and bytes from iteration attachments. Skip URLs and partial images. Replay and checkpoints omit bytes. |
 | Utilization | Cache reads use the last eight requests on the same session and route, for five minutes from request start. Save utilization with the iteration. The live meter stays in memory. Cache reads measure past use only. |
-| Saved prefix | Supported Messages routes write the successful prefix to `session_state.prompt_cache_state` after commit, including route, entry and standing context. Reuse requires the same account, route, credential, workspace key, tool shape, standing context and exact stable prefix before expiry. Other namespaces start cold. Save `pcctx-rust-v1`. Stock `anthropic` API-key requests can read `pcctx-v1` and its fixed-prefix weight with zero or ordered neutral runtime tools and the same schema and identity checks. Cases cover zero, one, two and two reversed tools. |
+| Saved prefix | Each provider with a prompt cache writes the last accepted request to `session_state.prompt_cache_state` after commit, with its route, account and time. Reuse requires the same route, account, tools and rules before expiry. Then the messages that still equal the history go out as they were sent. |
 | Prefix tests | `carries_the_pinned_writer_row_only_for_an_exact_request` uses a saved frame and synthetic turn, rejecting changed key, origin, workspace key or tool description. SQLite decodes fields and expiry from a raw frame. |
 | Decode and schemas | `StreamCodec::ended` reads one flag per chunk. Build `FinalResponse` once at terminal. A 4.2 MB Chat reply in 2048-byte chunks took 9.6 ms on macOS arm64 (`--release`, best of five). Keep caller property names. Remove `strict` and `additionalProperties` only at keyword positions, including nested schemas under `properties`, `patternProperties`, `$defs`, `definitions` and `dependentSchemas`. |
 
