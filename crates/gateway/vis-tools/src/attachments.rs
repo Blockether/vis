@@ -168,7 +168,7 @@ impl Options {
     }
 }
 
-/// Bytes in the JSON of a Python runtime.
+/// Bytes in the JSON of a guest runtime.
 #[derive(Deserialize)]
 struct Held {
     __vis_bytes__: Option<String>,

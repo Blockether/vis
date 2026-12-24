@@ -2517,9 +2517,7 @@ CouncilEntryId: TypeAlias = int
 
 
 class SessionAgent(TypedDict):
-    """The agent context of the session: a leader, or a subagent with its task, budget
-    and file grant.
-    """
+    """The agent context of the session: a leader, or a subagent with its task."""
 
     role: Literal["leader", "subagent"]
     session_id: str
