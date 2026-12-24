@@ -10,7 +10,7 @@ const files = globSync([
   'native/**/*.{rs,swift,java,kt}',
 ], { cwd });
 const optOut = /['"]use no (?:memo|forget)['"]/;
-const directive = /\/[/\*]+\s*(?:@ts-(?:ignore|expect-error|nocheck)|(?:eslint|oxlint|stylelint|react-doctor)-disable|biome-ignore|surface-lint:\s*allow)/;
+const directive = /\/[/*]+\s*(?:@ts-(?:ignore|expect-error|nocheck)|(?:eslint|oxlint|stylelint|react-doctor)-disable|biome-ignore|surface-lint:\s*allow)/;
 const nativeDirective = /#\s*!?\[\s*(?:cfg_attr\(.*?,\s*)?(?:allow|expect)\s*\(|@Suppress(?:Lint|Warnings)?\s*\(|swiftlint:disable/;
 const failures = [];
 for (const file of files) {

@@ -22,7 +22,7 @@ function fixture(license = 'MIT') {
   return {
     cwd,
     evidenceDir: cwd,
-    run: vi.fn((command, args) => ({ status: 0, stdout: JSON.stringify(metadata) })),
+    run: vi.fn((_command, _args) => ({ status: 0, stdout: JSON.stringify(metadata) })),
   };
 }
 

@@ -70,7 +70,7 @@ function ParkedTranscript() {
 export function HumanInputSheetVariant({ state }: { state: string }) {
   const request = HUMAN_INPUT_REQUESTS[state];
   const [values, setValues] = useState(() =>
-    request ? { ...initialHumanInputValues(request), ...(HUMAN_INPUT_SEEDS[state] ?? {}) } : {},
+    request ? { ...initialHumanInputValues(request), ...HUMAN_INPUT_SEEDS[state] } : {},
   );
   if (!request) throw new Error(`no human-input request for state "${state}"`);
   const noop = () => {};

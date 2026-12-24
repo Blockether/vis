@@ -471,7 +471,7 @@ describe('agent rows', () => {
       <TurnAgents {...props} placement="dock" agents={[{ ...child, session_id: 'i', team_id: 'turn-2', role: 'implement' }]} />
     </>);
     const widths = ['a', 'i'].map((sid) =>
-      (document.querySelector(`[data-agent-row="${sid}"]`)?.closest('[style]') as HTMLElement).style.getPropertyValue('--role'));
+      document.querySelector(`[data-agent-row="${sid}"]`)!.closest<HTMLElement>('[style]')!.style.getPropertyValue('--role'));
     expect(widths[0]).not.toBe('');
     expect(widths[0]).toBe(widths[1]);
   });

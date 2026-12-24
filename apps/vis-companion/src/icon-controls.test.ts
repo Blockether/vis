@@ -8,7 +8,7 @@ import { copyEdgeClass } from './components/ui/copy-button-variants';
 function boxes(classes: string) {
   return classes.split(/["'`\s]+/).filter((token) => {
     // Strip state prefixes, keeping arbitrary properties such as [padding:4px].
-    const utility = token.split(/:(?![^\[]*\])/).at(-1)!.replaceAll('!', '');
+    const utility = token.split(/:(?![^[]*\])/).at(-1)!.replaceAll('!', '');
     if (/^(bg-transparent|rounded-none|p[xysetrbl]?-0|border-0)$/.test(utility)) return false;
     return /^(bg-|rounded(?:-|$)|p[xysetrbl]?-|border(?:$|-\d)|\[(?:padding|background|border-radius):)/.test(utility)
       || /(?:hover|active):scale-/.test(token);

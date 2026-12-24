@@ -77,7 +77,7 @@ export const pickJdk = ({
   if (usable(env.JAVA_HOME)) return env.JAVA_HOME;
 
   const candidates = [];
-  for (const key of Object.keys(env)) if (/^JAVA_HOME_21/.test(key)) candidates.push(env[key]);
+  for (const key of Object.keys(env)) if (key.startsWith('JAVA_HOME_21')) candidates.push(env[key]);
   const registered = mac();
   if (registered) candidates.push(registered);
   for (const root of jdkRoots(env))

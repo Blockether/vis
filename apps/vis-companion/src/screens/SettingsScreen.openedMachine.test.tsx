@@ -73,7 +73,7 @@ const open = (gateways: GatewayConn[], providerMachineUrl?: string, providerId?:
 
 /** The dialog band: where in the settings the page is. */
 const band = () =>
-  screen.getByText((_, node) => node?.tagName === 'P' && /^Settings \//.test(node.textContent ?? ''));
+  screen.getByText((_, node) => node?.tagName === 'P' && (node.textContent ?? '').startsWith('Settings /'));
 
 describe('machine settings disclosures', () => {
   it('toggles machine sections without leaving the current page', async () => {

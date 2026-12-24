@@ -36,9 +36,10 @@ it('lists models, waits past the normal deadline for a bodyless load, and calls 
   const client = new GatewayClient({ url: 'http://decisions.example.com', token: 'test-token' });
 
   await expect(client.decisionModels()).resolves.toEqual({ models: [model] });
-  const loaded = expect(client.loadDecisionModel(model.model_ref)).resolves.toEqual(model);
-  await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1);
-  await loaded;
+  await Promise.all([
+    expect(client.loadDecisionModel(model.model_ref)).resolves.toEqual(model),
+    vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1),
+  ]);
   await expect(client.testDecisionModel(model.model_ref)).resolves.toEqual(answer);
 
   expect(fetcher.mock.calls.map(([url, init]) => [new URL(url).pathname, init.method])).toEqual([

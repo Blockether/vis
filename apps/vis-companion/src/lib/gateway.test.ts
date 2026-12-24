@@ -1567,7 +1567,7 @@ describe('GatewayClient turn cancellation', () => {
 
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/v1/sessions/session-1/attachments');
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBeInstanceOf(Blob);
-    expect(await (fetchMock.mock.calls[0]?.[1]?.body as Blob).text()).toBe('abc');
+    expect(await (fetchMock.mock.calls[0]![1]!.body as Blob).text()).toBe('abc');
     const submitBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
     expect(submitBody.attachments).toEqual([
       {

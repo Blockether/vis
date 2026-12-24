@@ -37,7 +37,7 @@ export function designLabel(token: string): string | undefined {
 }
 
 export function designAnnotation(id: number, content: string, label: string): ComposerPaste {
-  const title = label.replace(/[\]\[\r\n\u2028\u2029]/g, ' ').trim().slice(0, 80);
+  const title = label.replace(/[\][\r\n\u2028\u2029]/g, ' ').trim().slice(0, 80);
   return { id, content, token: `[Pasted #${id}: Design · ${title || 'Preview'}]` };
 }
 

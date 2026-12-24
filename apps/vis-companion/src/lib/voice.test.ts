@@ -555,9 +555,10 @@ it('releases the microphone if a running context never delivers PCM', async () =
   try {
     const { events } = fakeAudio();
     const pending = startWavRecording({ waitForInput: true });
-    const failure = expect(pending).rejects.toThrow('Microphone could not start');
-    await vi.advanceTimersByTimeAsync(3100);
-    await failure;
+    await Promise.all([
+      expect(pending).rejects.toThrow('Microphone could not start'),
+      vi.advanceTimersByTimeAsync(3100),
+    ]);
     expect(events).toContain('track:stop');
   } finally {
     vi.useRealTimers();

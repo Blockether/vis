@@ -144,7 +144,7 @@ describe('snapshot persistence during chat', () => {
     expect(persisted().windows[transcript]).toEqual({ offset: 24, total: 32 });
 
     const updated = rows.map((row) =>
-      row.id === 't11' ? { ...row, answer: 'After \"quoted\" \n żółć' } : row,
+      row.id === 't11' ? { ...row, answer: 'After "quoted" \n żółć' } : row,
     );
     cache.snapshots.set(transcript, updated);
     cache.stamps.set(transcript, 'second');

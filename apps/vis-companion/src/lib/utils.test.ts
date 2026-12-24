@@ -8,7 +8,7 @@ describe('cn', () => {
   });
 
   it('keeps the later class when two set the same property', () => {
-    expect(cn('type-detail px-2', false && 'hidden', 'type-caption px-3')).toBe('type-caption px-3');
+    expect(cn('type-detail px-2', false, 'type-caption px-3')).toBe('type-caption px-3');
     expect(cn('shadow-float', 'shadow-none')).toBe('shadow-none');
   });
 });

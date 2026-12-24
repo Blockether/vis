@@ -462,23 +462,4 @@ describe('an opened artifact', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     view.unmount();
   });
-  async () => {
-    const view = render(
-      <ArtifactsSheet client={client} sid="s1" artifacts={[note]} onClose={() => {}} />,
-    );
-    await userEvent.click(screen.getByRole('button', { name: /^Open vis-issue-115-comment\.md/ }));
-    // The overlay is painted TWICE: once while the bytes are still on the way
-    // (a `Loading…` dialog) and again as a FRESH NODE once the note can be read
-    // — a different component in that slot, so React drops the first node
-    // instead of reusing it. Waiting for the prose before taking the dialog is
-    // what keeps every assertion off the detached first paint; taking it any
-    // earlier made this file fail on a loaded CI runner and pass alone.
-    const prose = await screen.findByText('A read that works.', {
-      selector: 'p',
-    });
-    const overlay = screen.getByRole('dialog', {
-      name: 'vis-issue-115-comment.md',
-    });
-    return { view, overlay, prose };
-  };
 });

@@ -718,7 +718,7 @@ const nativeBand = typeof CSS !== 'undefined' && CSS.supports('-webkit-touch-cal
 /** True when the chip opens a line that wrapped, not one after a line break. */
 function wrapStart(host: HTMLElement): boolean {
   const before = host.previousSibling;
-  if (!before || /\n$/.test(before.textContent ?? '')) return false;
+  if (!before || (before.textContent ?? '').endsWith('\n')) return false;
   const range = host.ownerDocument.createRange();
   range.selectNode(before);
   const rects = range.getClientRects();

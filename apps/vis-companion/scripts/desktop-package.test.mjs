@@ -343,12 +343,6 @@ describe('desktop package', () => {
   });
 });
 
-// v0.1.43 ran before checkout on fresh Linux runners and had no ARM64 package job.
-const workflow = readFileSync(
-  new URL('../../../.github/workflows/desktop-companion.yml', import.meta.url),
-  'utf8',
-).replace(/\r\n/g, '\n');
-
 describe('desktop release platforms', () => {
   beforeEach(() => {
     vi.clearAllMocks();

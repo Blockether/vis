@@ -140,7 +140,7 @@ let snapshot: DraftMessageStore = {};
 const listeners = new Set<() => void>();
 
 function announce(): void {
-  const next = { ...(store ?? {}) };
+  const next = { ...store };
   for (const [key, name] of sendingNames) {
     if (!draftMessageHasUnsent(next[key])) next[key] = { ...EMPTY_DRAFT_MESSAGE, text: name, sending: true };
   }
@@ -255,7 +255,7 @@ export async function hydrateDraftMessages(): Promise<DraftMessageStore> {
     // composer is newer than disk and unwritten, so it is not counted here.
     storedBytes = persistable(onDisk).signature;
     // A write that landed while we were reading wins: it is newer than disk.
-    store = { ...onDisk, ...(store ?? {}) };
+    store = { ...onDisk, ...store };
     hydrated = true;
     announce();
     return store;

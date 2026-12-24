@@ -151,7 +151,7 @@ async function findCheckpoints(page) {
       const onScreen = (range) => [...range.getClientRects()].some((rect) => rect.bottom > port.top && rect.top < port.bottom);
       if (painted.length) return painted.some((range) => item.contains(range.startContainer) && onScreen(range));
       const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
-      for (let text; text = walker.nextNode();) {
+      for (let text; (text = walker.nextNode());) {
         const start = text.data.toLowerCase().indexOf(word.toLowerCase());
         if (start < 0) continue;
         const range = document.createRange();

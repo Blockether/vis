@@ -17,13 +17,12 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { dirname, extname, join, relative, resolve } from 'node:path';
 import { inSequence } from './in-sequence.mjs';
 import { fileURLToPath } from 'node:url';
 import { appIdFor, asc, ascToken } from './asc.mjs';
 import { ascCredentials } from './keychain.mjs';
 
-const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_BUNDLE_ID = 'com.blockether.viscompanion';
 const DEFAULT_DAYS = 14;
 const DEFAULT_LIMIT = 50;

@@ -21,7 +21,7 @@ it('defines every colour role used by screens and controls', () => {
     }
     if (!/\.[jt]sx?$/.test(file)) continue;
     const classes = source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
-    for (const [, role] of classes.matchAll(/(?<![\w/\[-])(?:bg|text|border|decoration|ring|outline|fill|stroke|caret|accent|placeholder)-([a-z][\w-]*)(?![\w:-]|=)/g)) {
+    for (const [, role] of classes.matchAll(/(?<![\w/[-])(?:bg|text|border|decoration|ring|outline|fill|stroke|caret|accent|placeholder)-([a-z][\w-]*)(?![\w:-]|=)/g)) {
       if (!roles.has(role) && !nonColour.test(role)) missing.add(role);
     }
   }
