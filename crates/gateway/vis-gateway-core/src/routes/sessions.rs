@@ -1059,8 +1059,8 @@ fn sort_key(s: &SessionFacts, order: Order) -> (i64, String) {
     }
 }
 
-/// The place of a session in a list. Take it once for each sort: a turn on another thread can
-/// change it, and a sort whose keys change panics.
+/// The place of a session in a list. Take it once for each reply: a turn on another thread can
+/// change it. A sort whose keys change panics, and a cursor with a new place skips sessions.
 fn rank<'a>(g: &Gateway, s: &'a SessionFacts, dirty: &BTreeSet<String>, order: Order) -> Rank<'a> {
     let id = s.session.id.as_str();
     if let Some(at) = s.session.favorite_rank {
@@ -1224,7 +1224,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         } else {
             BTreeSet::new()
         };
-        let mut candidates: Vec<_> = all
+        let order = order(g).await;
+        let mut ranked: Vec<_> = all
             .iter()
             .filter(|s| {
                 let r = &s.session;
@@ -1242,19 +1243,19 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                         Archive::Only => is_archived,
                     }
             })
+            .map(|s| (rank(g, s, &dirty, order), s))
             .collect();
-        let order = order(g).await;
-        candidates.sort_by_cached_key(|s| rank(g, s, &dirty, order));
-        let awaiting: Vec<_> = candidates
+        ranked.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let awaiting: Vec<_> = ranked
             .iter()
-            .copied()
+            .map(|(_, s)| *s)
             .filter(|s| g.services().events.awaiting(&s.session.id))
             .collect();
         let mut shelved = Vec::new();
         let mut unshelved = Vec::new();
         if aside {
             let mut shown = BTreeMap::<&str, usize>::new();
-            for s in &candidates {
+            for (_, s) in &ranked {
                 let on_page = |id: &str| {
                     space_limit.is_none()
                         || wall.as_ref().is_none_or(|w| {
@@ -1287,23 +1288,21 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                     unshelved.push(*s);
                 }
             }
-            candidates.retain(|s| s.session.space_ids.is_empty());
+            ranked.retain(|(_, s)| s.session.space_ids.is_empty());
         }
-        let total = candidates.len();
+        let total = ranked.len();
         if let Some(at) = at {
-            candidates.retain(|s| rank(g, s, &dirty, order) > at);
+            ranked.retain(|(rank, _)| *rank > at);
         }
-        let more = limit.is_some_and(|n| candidates.len() > n as usize);
+        let more = limit.is_some_and(|n| ranked.len() > n as usize);
         if let Some(n) = limit {
-            candidates.truncate(n as usize);
+            ranked.truncate(n as usize);
         }
-        let next = if more {
-            candidates
-                .last()
-                .map(|s| cursor_text(&rank(g, s, &dirty, order)))
-        } else {
-            None
-        };
+        let next = ranked
+            .last()
+            .filter(|_| more)
+            .map(|(rank, _)| cursor_text(rank));
+        let candidates: Vec<_> = ranked.into_iter().map(|(_, s)| s).collect();
         let marks = g
             .services()
             .store

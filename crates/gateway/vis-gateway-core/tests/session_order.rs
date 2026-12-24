@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
 };
 use vis_config::MemoryConfigFiles;
@@ -230,4 +230,42 @@ fn a_turn_that_starts_during_the_sort_does_not_stop_the_gateway() {
         "/v1/sessions?limit=200",
     );
     assert_eq!(ids(&page).len(), 200);
+}
+
+/// The turn of the session `MID` ends after the first look at it.
+#[derive(Default)]
+struct Ends {
+    hub: vis_events::Hub,
+    is_seen: AtomicBool,
+}
+
+impl Events for Ends {
+    fn hub(&self) -> &vis_events::Hub {
+        &self.hub
+    }
+    fn working(&self, id: &str) -> bool {
+        id == MID && !self.is_seen.swap(true, Relaxed)
+    }
+}
+
+// The cursor must name the place that the row had in the page. The place after the end of the
+// turn is below sessions that the page did not show, so the next page skipped them.
+#[test]
+fn a_turn_that_ends_during_the_list_hides_no_session() {
+    let events = Arc::new(Ends::default());
+    let page = |path: &str| {
+        call(
+            Services {
+                store: Arc::new(Host),
+                events: events.clone(),
+                ..Services::default()
+            },
+            path,
+        )
+    };
+    let first = page("/v1/sessions?limit=1");
+    assert_eq!(ids(&first), [MID]);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let rest = page(&format!("/v1/sessions?after={cursor}"));
+    assert_eq!(ids(&rest), [OLD, NEW, MID]);
 }
