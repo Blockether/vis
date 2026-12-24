@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Use a nightly Cargo with the stable compiler of rust-toolchain.toml in this checkout.
+# Stable Cargo picks the features of the libraries for each set of `-p` anew, and then builds
+# the crates again beside the old ones. A nightly Cargo can use one set for the workspace.
+# CI and releases keep the stable Cargo. `dev-cargo off` goes back to it here too.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$(pwd -P)
+name=vis-dev
+nightly='nightly-2026-10-27'
+home=${CARGO_HOME:-$HOME/.cargo}/$name
+
+if [[ ${1-} == off ]]; then
+    rustup override unset --path "$root"
+    rustup toolchain uninstall "$name"
+    rm -rf "$home"
+    exit
+fi
+
+sysroot() {
+    rustup run "$1" rustc --print sysroot 2>/dev/null ||
+        { rustup toolchain install "$@" --profile minimal >&2 && rustup run "$1" rustc --print sysroot; }
+}
+channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+stable=$(sysroot "$channel" -c clippy -c rustfmt)
+cargo=$(sysroot "$nightly")/bin/cargo
+
+rm -rf "$home"
+mkdir -p "$home/bin"
+for path in "$stable"/*; do
+    [[ ${path##*/} == bin ]] || ln -s "$path" "$home/"
+done
+ln -s "$stable"/bin/* "$home/bin/"
+rm "$home/bin/cargo"
+cat >"$home/bin/cargo" <<END
+#!/bin/sh
+# Written by .github/scripts/dev-cargo.
+if ! grep -qxF 'channel = "$channel"' '$root/rust-toolchain.toml'; then
+    echo 'rust-toolchain.toml changed. Run .github/scripts/dev-cargo again.' >&2
+    exit 1
+fi
+export CARGO_UNSTABLE_FEATURE_UNIFICATION=true CARGO_RESOLVER_FEATURE_UNIFICATION=workspace
+exec '$cargo' "\$@"
+END
+chmod +x "$home/bin/cargo"
+rustup toolchain link "$name" "$home"
+rustup override set "$name" --path "$root"
+cargo --version
+rustc --version

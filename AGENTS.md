@@ -85,7 +85,10 @@ Use these tools, not `cargo test` or `npm test` in the shell. Use named argument
   The next covers all commits pushed during it.
 - Clippy in the shell: `cargo clippy -p <crate> --all-targets`. No `--no-deps` and nothing after `--`: each other
   form makes the next one check all crates again (13-22 s, not 0.2 s). To fail on warnings, set `CARGO_BUILD_WARNINGS=deny`.
-- Name the crate with `-p` in each `cargo` command. Without it Cargo builds the libraries with other features, once more.
+- Name the crate with `-p` in each `cargo` command.
+- On a dev machine run `.github/scripts/dev-cargo` once, and again when `rust-toolchain.toml` changes. It sets a nightly
+  Cargo with the stable compiler for this checkout, so each `-p` uses the same library features. Stable Cargo builds all
+  crates again for each set of features and keeps the old ones: `target/` grew to 235 GB in a day.
 - Share one `target/`. Logs and scratch files go in `/tmp`, never in `~/.cache`.
 - Never commit ad hoc tests. Use `tests/local/` or list exact paths in `.git/info/exclude` if they must live elsewhere.
 
