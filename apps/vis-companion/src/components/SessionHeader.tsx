@@ -1,5 +1,5 @@
 import { SessionSpaceActions, type SessionSpaces } from './SessionSpaceActions';
-import { CircleAlert, CircleX, Pause, Play, TimerOff } from 'lucide-react';
+import { Check, CircleAlert, CircleX, Pause, Play, TimerOff } from 'lucide-react';
 import { GoalTimeline, GoalObjective } from './GoalTimeline';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { TimeLabel } from '@/components/ui/time-label';
@@ -50,11 +50,12 @@ function goalDuration({ time_used_ms, status, updated_at }: SessionGoal, now: nu
 }
 
 const GOAL_MARKS = {
-  active: { Icon: Play, ink: 'text-ok' },
-  paused: { Icon: Pause, ink: 'text-warn' },
-  blocked: { Icon: CircleAlert, ink: 'text-err-ink' },
-  budget_limited: { Icon: TimerOff, ink: 'text-warn' },
-  cancelled: { Icon: CircleX, ink: 'text-err-ink' },
+  active: { Icon: Play, ink: 'text-ok', words: 'Goal active' },
+  paused: { Icon: Pause, ink: 'text-warn', words: 'Goal paused' },
+  blocked: { Icon: CircleAlert, ink: 'text-err-ink', words: 'Goal blocked' },
+  budget_limited: { Icon: TimerOff, ink: 'text-warn', words: 'Goal limit reached' },
+  complete: { Icon: Check, ink: 'text-ok', words: 'Goal achieved' },
+  cancelled: { Icon: CircleX, ink: 'text-err-ink', words: 'Goal cancelled' },
 };
 
 function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHeaderCommands }) {
@@ -65,7 +66,7 @@ function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHead
   const trigger = useRef<HTMLButtonElement>(null);
   const details = useRef<HTMLDivElement>(null);
   const { status } = goal;
-  const hidden = status === 'complete' || status === 'cleared';
+  const hidden = status === 'cleared';
   useEffect(() => {
     if (!at || hidden) return;
     details.current?.focus({ preventScroll: true });
@@ -80,7 +81,7 @@ function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHead
     return () => window.removeEventListener('keydown', close, true);
   }, [at, hidden]);
   if (hidden) return null;
-  const { Icon, ink } = GOAL_MARKS[status];
+  const { Icon, ink, words } = GOAL_MARKS[status];
   return (
     <div className="flex shrink-0 items-center border-x border-edge-strong px-(--layout-sm)">
       <Button ref={trigger} variant="plain" title={label} aria-label={label}
@@ -92,6 +93,8 @@ function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHead
           setAt(menuPosition({ top: box.top, bottom, right: box.right }, PANEL_SIZES.browse.width));
         }}>
         <Icon aria-hidden="true" strokeWidth={1.8} className="size-3.5" />
+        {/* A phone has room for the icon and the time only. */}
+        <span className="whitespace-nowrap max-sm:hidden">{`${words} · `}</span>
         <TimeLabel inheritTypography>{duration}</TimeLabel>
       </Button>
       <Popover open={!!at} onOpenChange={() => setAt(null)}>

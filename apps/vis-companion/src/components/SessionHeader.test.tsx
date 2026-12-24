@@ -197,7 +197,9 @@ describe('SessionHeader', () => {
     expect(goalText).toHaveClass('type-navigation-copy', 'emphasis-heading');
     expect(goalText.querySelector('span')).not.toHaveClass('type-trace-detail');
     expect(goalText.closest('[data-session-title]')).toBeNull();
-    expect(goalText).toHaveTextContent('32s');
+    // A phone shows the icon and the time. A wider header has the words too.
+    expect(goalText).toHaveTextContent('Goal blocked · 32s');
+    expect(screen.getByText(/^Goal blocked/)).toHaveClass('max-sm:hidden');
     fireEvent.click(goalText);
     expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent(goal.objective.trim());
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
@@ -253,17 +255,14 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('shows no goal after /goal --clear or a complete goal', () => {
-    for (const status of ['cleared', 'complete'] as const) {
-      const { unmount } = render(
-        <SessionHeader
-          model={{ ...model, goal: { ...STORY_GOAL, status } }}
-          commands={{ toggleArtifacts: vi.fn() }}
-        />,
-      );
-      expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
-      unmount();
-    }
+  it('says that a goal is achieved and shows no goal after /goal --clear', () => {
+    const show = (status: SessionGoal['status']) => (
+      <SessionHeader model={{ ...model, goal: { ...STORY_GOAL, status } }} commands={{ toggleArtifacts: vi.fn() }} />
+    );
+    const { rerender } = render(show('complete'));
+    expect(screen.getByTitle(/^Goal: Complete/)).toHaveTextContent('Goal achieved · 32s');
+    rerender(show('cleared'));
+    expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
   });
   it('ticks active wall time, freezes inactive goals and cleans up the clock', () => {
     vi.useFakeTimers();

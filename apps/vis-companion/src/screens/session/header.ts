@@ -10,11 +10,20 @@ import { useCommands } from '../../lib/command-registry';
 import { isFavorite } from '../../lib/favorites';
 import { sessionSpaces } from '../../lib/fleet';
 import type { TranscriptSearchTarget } from '../../lib/gateway';
+import type { HeldTurn } from '../../lib/types';
+import type { Session } from '../../lib/wire.generated';
 import type { SessionParts } from './model';
+
+/** A goal that ended stays in the header until the next message. */
+function shownGoal(goal: Session['goal'] | undefined, turns: readonly HeldTurn[]) {
+  if (goal?.status !== 'complete' && goal?.status !== 'cancelled') return goal;
+  const last = turns.filter((turn) => turn.status !== 'queued').at(-1)?.turn_id;
+  return last && goal.history?.at(-1)?.turn_id === last ? goal : undefined;
+}
 
 export function buildHeaderModel({
   route: { sid },
-  conversation: { session },
+  conversation: { session, turns },
   turnState: { sessionGoal },
   historyOffset: { earlierRemaining },
   artifacts: { artifactsOpen, artifacts },
@@ -38,7 +47,7 @@ export function buildHeaderModel({
       hasHistory: earlierRemaining > 0 || (session?.turn_count ?? 0) > 0,
       isOpen: artifactsOpen,
     },
-    goal: sessionGoal,
+    goal: shownGoal(sessionGoal, turns),
     // Only a route on one of several accounts names one (`provider@label/model`).
     route: modelLabel?.includes('@') ? modelLabel : null,
   };
