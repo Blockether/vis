@@ -5,7 +5,10 @@ use crate::client_proof::{credentials::Login, session::label};
 use vis_crypto::genesis::Participant;
 use vis_store_sqlite::{
     ownership::session::{Binding, CouncilPin, SessionStorePins, with_pinned_unlink},
-    spaces::membership::{Address, Change, Invitation, Membership, Role, history::Backlog},
+    spaces::{
+        council::{CouncilLink, LinkedSession},
+        membership::{Address, Change, Invitation, Membership, Role, history::Backlog},
+    },
 };
 
 pub(in crate::store) struct Participants<'a> {
@@ -57,7 +60,7 @@ struct Offer {
     expires_at: i64,
 }
 
-struct Edit {
+pub(in crate::store) struct Edit {
     projects: Projects,
     login: Login,
     ticket: String,
@@ -154,6 +157,63 @@ impl Connection {
     }
     pub fn space(&self) -> &SharedSpaceId {
         &self.space
+    }
+
+    pub fn take_edit(&mut self) -> Option<Edit> {
+        self.edit.take()
+    }
+    pub fn put_edit(&mut self, edit: Option<Edit>) {
+        self.edit = edit;
+    }
+
+    /// What a restart must know about a joined link. None before the join.
+    pub fn saved(&self) -> Option<([i64; 3], Vec<LinkedSession>)> {
+        let [admin, session, reader, _] = self.generations.map(u64::cast_signed);
+        let selected = self.selected.iter().filter_map(|(id, generation)| {
+            let approval = self.projects.0.get(id)?;
+            Some(LinkedSession {
+                session: id.clone(),
+                project: approval.project.clone(),
+                root: approval.root.clone(),
+                generation: generation.cast_signed(),
+            })
+        });
+        (reader != 0).then(|| ([admin, session, reader], selected.collect()))
+    }
+
+    /// The link of an earlier gateway run. Every use compares its approvals and
+    /// generations with the current ones, so an old row gives no right.
+    pub fn restore(row: &CouncilLink, author: HumanId, reader: HumanId) -> Self {
+        let selected: Vec<_> = row
+            .selected
+            .iter()
+            .map(|s| (s.session.clone(), s.generation.cast_unsigned()))
+            .collect();
+        let approvals = row.selected.iter().map(|s| {
+            let approval = Approval {
+                project: s.project.clone(),
+                root: s.root.clone(),
+                main: true,
+                generation: std::num::NonZeroU64::MIN,
+            };
+            (s.session.clone(), approval)
+        });
+        let [admin, session, joined] = row.generations.map(i64::cast_unsigned);
+        Self {
+            projects: Projects(approvals.collect()),
+            edit: None,
+            space: row.space.clone(),
+            author: (author, row.session.clone()),
+            reader,
+            offer: None,
+            generations: [
+                admin,
+                session,
+                joined,
+                selected.first().map_or(0, |(_, g)| *g),
+            ],
+            selected,
+        }
     }
     pub fn joined(&self) -> Result<(&SharedSpaceId, [u64; 4])> {
         (!self.selected.is_empty())

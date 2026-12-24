@@ -228,6 +228,21 @@ impl Spaces {
         lookup(&self.db, &self.gateway, space, actor)
     }
 
+    /// Whether a recorded session link is still the live membership. A stop
+    /// between a membership change and its record leaves an old record.
+    pub fn session_is_current(
+        &self,
+        host: &Genesis,
+        space: &SharedSpaceId,
+        id: &str,
+        generation: i64,
+    ) -> Result<bool> {
+        let mut address = Address::session_prefix(host);
+        address.extend_from_slice(id.as_bytes());
+        let member = lookup(&self.db, &self.gateway, space, &Address(address))?;
+        Ok(member.is_some_and(|m| m.generation == generation))
+    }
+
     /// Host inventory only. Revalidate under the write lock before use.
     pub fn local_sessions(
         &self,

@@ -94,6 +94,51 @@ export function councilAccess(call: Call, { session }: CouncilLink, from: string
   };
 }
 
+export type SentFile = { id: number; name: string; sentAt: number; mine: boolean };
+
+/** The files of both people in one link, newest first. */
+export async function councilFiles(call: Call, session: string): Promise<SentFile[]> {
+  return list(record(await call('council/files', { session })).files).map(row => {
+    const { id, name, sent_at: sentAt, mine } = record(row);
+    if (!Number.isSafeInteger(id) || !Number.isSafeInteger(sentAt) || typeof mine !== 'boolean') {
+      throw new Error('Invalid reply');
+    }
+    return { id: id as number, name: text(name), sentAt: sentAt as number, mine };
+  });
+}
+
+/** The exact text of one sent file. */
+export async function councilFile(call: Call, session: string, file: number): Promise<string> {
+  const { text: content } = record(record(await call('council/open', { session, file })).file);
+  if (typeof content !== 'string') throw new Error('Invalid reply');
+  return content;
+}
+
+/** The gateway takes at most this many bytes in one share. */
+const SHARE_BYTES = 256 * 1024;
+
+export function fitsShare(content: string): boolean {
+  return !!content.trim() && new TextEncoder().encode(content).length <= SHARE_BYTES;
+}
+
+/** The owner sends one text. Nothing leaves before `send` gets the ticket of the preview. */
+export function councilShare(call: Call, session: string) {
+  return {
+    async prepare(content: string) {
+      const { ticket, file } = record(await call('council/prepare', { session, text: content }));
+      const { text: copy } = record(file);
+      if (typeof copy !== 'string') throw new Error('Invalid reply');
+      return { ticket: text(ticket), text: copy };
+    },
+    async discard(ticket: string): Promise<void> {
+      await call('council/discard', { session, ticket });
+    },
+    async send(ticket: string): Promise<void> {
+      if (record(await call('council/share', { session, ticket })).sent !== true) throw new Error('Not sent');
+    },
+  };
+}
+
 export type LinkState = 'none' | 'pending' | 'declined' | 'joined';
 
 function linkState(value: unknown): LinkState {

@@ -68,6 +68,7 @@ import {
 import { digestCaption } from '../lib/digest-caption';
 import { useLiveText } from '../lib/use-live-text';
 import { LiveText } from './LiveText';
+import { ShareToCouncil } from './ShareToCouncil';
 import { AlertIcon, CircleCheckIcon, CircleXIcon, AppIcon, NewSpaceIcon, OutputIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, LoadingIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
@@ -5361,8 +5362,10 @@ const messageAction =
   'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-7 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-3 [&_.fork-mark]:size-3';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
-function MessageActions({ text, onFork, isForking = false }: {
+function MessageActions({ text, base, onFork, isForking = false }: {
   text: string;
+  /** The gateway of an agent answer. Only an answer can go to a Council. */
+  base?: string;
   onFork?: () => void;
   isForking?: boolean;
 }) {
@@ -5370,6 +5373,7 @@ function MessageActions({ text, onFork, isForking = false }: {
   return (
     <div className="flex shrink-0 items-center icon-row" data-message-actions>
       {text && <CopyButton value={text} label="Copy message" size="sm" className={messageAction} />}
+      {text && base && <ShareToCouncil text={text} base={base} className={messageAction} />}
       {onFork && (
         <Button
           variant="ghost"
@@ -5710,13 +5714,13 @@ function AssistantPhase({ message, answer }: {
   return null;
 }
 
-function AssistantFooter({ metadata, copyText, onFork, isForking = false, awaitingFooter }:
-  Pick<AssistantMessageProps, 'onFork' | 'isForking' | 'awaitingFooter'> & { metadata: AnswerMetadata; copyText: string }) {
+function AssistantFooter({ metadata, copyText, base, onFork, isForking = false, awaitingFooter }:
+  Pick<AssistantMessageProps, 'onFork' | 'isForking' | 'awaitingFooter'> & { metadata: AnswerMetadata; copyText: string; base?: string }) {
   const { inFlight, meta, fallbackNote } = metadata;
   if (!meta && (inFlight || (!copyText && !onFork && !awaitingFooter))) return null;
   return (
     <div className="mt-(--layout-sm) flex min-h-5 min-w-0 items-center gap-(--layout-md)">
-      {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
+      {!inFlight && <MessageActions text={copyText} base={base} onFork={onFork} isForking={isForking} />}
       {meta && (
         <footer className="ml-auto min-w-0 flex-1 text-right face-app type-turn-meta text-footer-muted">
           <FooterStats meta={meta} note={fallbackNote} actions={inFlight ? 0 : Number(!!copyText) + Number(!!onFork)} />
@@ -5780,7 +5784,7 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
         {team}
         <AnswerBlocks answer={answer} live={streaming} enters={streaming && !hadAnswer} inFlight={metadata.inFlight} onOpenAttachment={onOpenAttachment} />
         <AssistantPhase message={props} answer={answer} />
-        <AssistantFooter awaitingFooter={props.awaitingFooter} metadata={metadata} copyText={copyText} onFork={onFork} isForking={isForking} />
+        <AssistantFooter awaitingFooter={props.awaitingFooter} metadata={metadata} copyText={copyText} base={client?.base} onFork={onFork} isForking={isForking} />
       </div>
     </article>
   );

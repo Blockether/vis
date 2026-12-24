@@ -6,6 +6,7 @@ import { memberCouncil, type LinkState } from '../lib/identity-council';
 import {
   createPersonalSession, personal, personalHistory, projectHistory, projects, projectSessions,
 } from '../lib/identity-people';
+import { CouncilFiles } from './CouncilFiles';
 import { MessageIcon } from './icons';
 import { PrivateTranscript } from './PrivateTranscript';
 import { Button } from './ui/button';
@@ -30,6 +31,7 @@ function Council({ call, session }: { call: Call; session: string }) {
   const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [sent, setSent] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -61,6 +63,7 @@ function Council({ call, session }: { call: Call; session: string }) {
     run(council.send(ticket).then(() => {
       setDraft('');
       setNotice('Sent to the owner');
+      setSent(value => value + 1);
     }), 'Could not confirm the send. Review the file again.');
   }
 
@@ -90,6 +93,7 @@ function Council({ call, session }: { call: Call; session: string }) {
       </div>
     </>}
     {notice && <output>{notice}</output>}
+    {state === 'joined' && <CouncilFiles key={sent} call={call} session={session} />}
   </section>;
 }
 

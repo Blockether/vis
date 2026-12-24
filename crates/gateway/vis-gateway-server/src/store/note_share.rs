@@ -14,15 +14,14 @@ use crate::{
 use std::time::{Duration, Instant};
 use vis_codec::id::SharedSpaceId;
 use vis_crypto::genesis::{Genesis, HumanId};
-use vis_gateway_core::{
-    council::artifact::{Descriptor, Snapshot},
-    membership::Actor,
-};
+use vis_gateway_core::{council::artifact::Snapshot, membership::Actor};
 use vis_store::{Error, NewCouncilEntry, Result};
-use vis_store_sqlite::{SqliteStore, ownership::session::CouncilProject, spaces::Spaces};
+use vis_store_sqlite::{
+    SqliteStore,
+    ownership::session::CouncilProject,
+    spaces::{Spaces, council::CouncilFile},
+};
 
-#[path = "note_share/agent.rs"]
-mod agent;
 #[path = "note_share/desk.rs"]
 pub(crate) mod desk;
 #[path = "note_share/invitation.rs"]
@@ -37,7 +36,6 @@ pub(crate) struct Conversation {
     pub space: SharedSpaceId,
     pub author: String,
     pub recipient: String,
-    pub destinations: Vec<(String, u64)>,
     pub reader: HumanId,
     pub publication: String,
     pub pin: Pin,
@@ -53,14 +51,6 @@ pub(crate) struct Pending {
     started: Instant,
     snapshot: Snapshot,
     content: FileContent<String>,
-}
-
-pub(crate) struct Delivery {
-    descriptor: Descriptor,
-    delivery_id: String,
-    policy: Policy,
-    route: Conversation,
-    entry: i64,
 }
 
 pub(crate) struct Council<'a, F> {
@@ -161,6 +151,20 @@ impl Requests<'_> {
 }
 
 impl Pending {
+    /// The reviewed copy as the durable record of this send.
+    fn record(&self, author: vis_crypto::IdentityId) -> Result<CouncilFile> {
+        let file = self.snapshot.descriptor();
+        Ok(CouncilFile {
+            author: *author.as_bytes(),
+            sent_at: crate::server::wall_ms().cast_signed(),
+            name: file.name().to_owned(),
+            media_type: file.media_type().to_owned(),
+            text: std::str::from_utf8(self.snapshot.bytes())
+                .map_err(|_| Error::Closed)?
+                .to_owned(),
+        })
+    }
+
     pub(crate) fn cancel(self, ticket: &str) -> Result<()> {
         if self.ticket != ticket {
             return Err(Error::Closed);
@@ -180,7 +184,7 @@ impl Pending {
         project: &str,
         ticket: &str,
         council: Council<'_, impl Fn(&SharedSpaceId, &str) -> Option<Assigned<'a>>>,
-    ) -> Result<Delivery> {
+    ) -> Result<()> {
         if self.ticket != ticket || self.source != project || !self.current() {
             return Err(Error::Closed);
         }
@@ -282,7 +286,6 @@ impl Pending {
             to.membership,
             Action::Fetch,
         );
-        let delivery_id = nonce()?;
         let entry = NewCouncilEntry {
             space_id: Some(scope.into()),
             author_session_id: route.author.clone(),
@@ -298,7 +301,7 @@ impl Pending {
         if !*live {
             return Err(Error::Closed);
         }
-        let entry = hosted.archive.dispatch(
+        hosted.archive.dispatch(
             (
                 Client {
                     authority,
@@ -322,88 +325,6 @@ impl Pending {
                 )
             },
         )?;
-        Ok(Delivery {
-            descriptor: copy.descriptor().clone(),
-            delivery_id,
-            policy,
-            route,
-            entry,
-        })
-    }
-}
-
-impl Delivery {
-    fn read_for<'a>(
-        &self,
-        requests: &mut Requests<'_>,
-        client: Client<'_, impl Approved>,
-        destination: Option<&str>,
-        council: Council<'_, impl Fn(&SharedSpaceId, &str) -> Option<Assigned<'a>>>,
-        deliver: impl FnOnce(Vec<u8>, Vec<String>),
-    ) -> Result<()> {
-        let Council {
-            host,
-            spaces,
-            messages,
-            assigned,
-        } = council;
-        let roster = Roster::load(host, spaces)?;
-        let rows = roster.resolve(host, spaces, &assigned)?;
-        let route = &self.route;
-        let to = rows
-            .iter()
-            .find(|row| {
-                row.space == &route.space
-                    && row.owner == route.reader
-                    && row.session.local_id(host).ok() == Some(&route.recipient)
-            })
-            .ok_or(Error::Closed)?;
-        let gateway = identity(host.id());
-        let reader = identity(route.reader.id());
-        let caller = Caller {
-            session: &route.recipient,
-            incarnation: to.incarnation,
-            access: Access {
-                actor: Actor::User {
-                    audience: &gateway,
-                    subject: &reader,
-                },
-                scope: route.space.as_str(),
-                membership: Some(to.membership),
-                allowed: Action::Fetch,
-                expires_at: route.expires_at,
-            },
-        };
-        let hosted = requests.0.hosted.as_mut().ok_or(Error::Closed)?;
-        let live = hosted.live.read().map_err(|_| Error::Closed)?;
-        if !*live {
-            return Err(Error::Closed);
-        }
-        hosted.archive.dispatch(
-            (client, caller),
-            host,
-            spaces,
-            assigned,
-            || Ok(&self.policy),
-            |attachments| {
-                let eligible: Vec<_> = route
-                    .destinations
-                    .iter()
-                    .filter(|(id, generation)| attachments.linked(host, id, *generation))
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                if destination.is_some_and(|id| !eligible.iter().any(|session| session == id)) {
-                    return Err(Error::Closed);
-                }
-                let mut verified = false;
-                attachments.read_attachment(messages, self.entry, |bytes| {
-                    if self.descriptor.verifies(&bytes) {
-                        verified = true;
-                        deliver(bytes, eligible);
-                    }
-                })?;
-                verified.then_some(()).ok_or(Error::Closed)
-            },
-        )
+        Ok(())
     }
 }

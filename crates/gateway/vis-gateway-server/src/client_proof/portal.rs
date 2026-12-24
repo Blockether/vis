@@ -273,11 +273,15 @@ impl<I: Installation> Site<I> {
         self.people(target, &credential)?;
         let person = self.human(&human)?;
         self.remove(target, &credential, &unhex(&human).ok_or(Invalid)?)?;
-        let (projects, council) = (self.projects.clone(), self.council.clone());
+        // Opened after the removal, a new desk already drops the saved links of
+        // this person, also when their directory is damaged.
+        let council = self.council.is_some().then(|| self.council());
+        let projects = self.projects.clone();
         Ok(Box::pin(async move {
             // Try both. One failure must not keep the other access.
             let links = match council {
-                Some(council) => council.forget(person).await,
+                Some(Ok(council)) => council.forget(person).await,
+                Some(Err(closed)) => Err(closed),
                 None => Ok(()),
             };
             if let Some(projects) = projects {

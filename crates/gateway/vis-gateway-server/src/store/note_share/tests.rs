@@ -661,6 +661,7 @@ fn the_desk_links_a_member_session_only_to_ordinary_sessions_of_the_owner() {
             .join(session::label(host.id(), bob.id()));
         let seat = |person| Seat {
             person,
+            place: base.to_str().unwrap().into(),
             store: SqliteStore::open(base.join("sessions")).unwrap(),
             owner: own.owner.clone(),
             project: own.project.clone(),
@@ -700,7 +701,9 @@ fn the_desk_links_a_member_session_only_to_ordinary_sessions_of_the_owner() {
                 SqliteStore::open(home.join("shared/council")).unwrap(),
             ),
             spaces,
-        );
+            |_| Ok(None),
+        )
+        .unwrap();
         let (author, reader) = (clients.client(0), clients.client(1));
         let link = sessions[0].as_str();
 
@@ -758,9 +761,9 @@ fn the_desk_links_a_member_session_only_to_ordinary_sessions_of_the_owner() {
             Ok(Reply::Joined)
         ));
 
-        desk.forget(alice.id());
+        desk.forget(alice.id()).unwrap();
         assert_eq!(desk.links().count(), 1);
-        desk.forget(bob.id());
+        desk.forget(bob.id()).unwrap();
         assert_eq!(desk.links().count(), 0);
         assert!(
             desk.author(&author, seat(bob), InviteAction::Status)
@@ -845,6 +848,7 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                 .unwrap();
                 let seat = || Seat {
                     person: bob,
+                    place: place.to_str().unwrap().into(),
                     store: sessions(),
                     owner: row.clone(),
                     project: project.clone(),
@@ -872,7 +876,8 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                 let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
                 let spaces = Spaces::open(&area.join("council"), &identity(host.id())).unwrap();
                 let messages = SqliteStore::open(area.join("council")).unwrap();
-                let mut desk = Desk::new(host, alice, (main, messages), spaces);
+                let mut desk =
+                    Desk::new(host, alice, (main, messages), spaces, |_| Ok(None)).unwrap();
 
                 let text = "Account activations: 42";
                 let path = requests
@@ -912,13 +917,8 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                     .unwrap();
                     ticket.unwrap()
                 };
-                let closed = |desk: &mut Desk, requests: &mut Requests<'_>| {
-                    assert!(
-                        desk.open(requests, &reader(), &link, |_, _, _, _, _, _| panic!(
-                            "opened"
-                        ))
-                        .is_err()
-                    );
+                let closed = |desk: &mut Desk| {
+                    assert!(desk.open(&reader(), &link, None).is_err());
                 };
                 // A cancelled, wrong or foreign ticket sends nothing.
                 let ticket = review(&mut desk, &mut requests);
@@ -931,38 +931,26 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                 assert!(desk.send(&mut requests, &author(), &link, &ticket).is_err());
                 let ticket = review(&mut desk, &mut requests);
                 assert!(desk.send(&mut requests, &reader(), &link, &ticket).is_err());
-                closed(&mut desk, &mut requests);
+                closed(&mut desk);
 
                 desk.send(&mut requests, &author(), &link, &ticket).unwrap();
                 assert!(desk.send(&mut requests, &author(), &link, &ticket).is_err());
-                assert!(
-                    desk.open(&mut requests, &author(), &link, |_, _, _, _, _, _| panic!(
-                        "member opened"
-                    ))
-                    .is_err()
-                );
-                let mut seen = None;
-                desk.open(
-                    &mut requests,
-                    &reader(),
-                    &link,
-                    |from, bytes, ids, _, _, _| {
-                        seen = Some((from, bytes, ids));
-                    },
-                )
-                .unwrap();
-                assert_eq!(seen, Some((bob, text.as_bytes().to_vec(), ids.to_vec())));
+                // The member reads the own copy, but has nothing from the owner.
+                assert!(desk.open(&author(), &link, None).is_err());
+                let seen = desk.open(&reader(), &link, None).unwrap();
+                assert_eq!((seen.author, seen.file.text.as_str()), (bob, text));
+                assert_eq!(seen.sessions, ids);
+                let own = desk.open(&author(), &link, Some(seen.id)).unwrap();
+                assert_eq!(own.file, seen.file);
+                assert!(own.sessions.is_empty());
 
                 let resend = |desk: &mut Desk, requests: &mut Requests<'_>| {
                     let ticket = review(desk, requests);
                     desk.send(requests, &author(), &link, &ticket).unwrap();
-                    let mut opened = false;
-                    desk.open(requests, &reader(), &link, |_, _, _, _, _, _| opened = true)
-                        .unwrap();
-                    assert!(opened);
+                    desk.open(&reader(), &link, None).unwrap();
                 };
-                // Unlinking the session closes the file. Linking it again does
-                // not open the old file, only a new one.
+                // Without a linked session the history is closed. The link and
+                // its history stay, so a new selection opens it again.
                 let space = desk.space(&link).unwrap();
                 for selected in [&[][..], &ids[..]] {
                     let Ok(Reply::Editing { ticket, .. }) =
@@ -972,13 +960,16 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                     };
                     desk.reader(&reader(), &link, InviteAction::Replace(&ticket, selected))
                         .unwrap();
-                    closed(&mut desk, &mut requests);
+                    assert_eq!(
+                        desk.open(&reader(), &link, None).is_err(),
+                        selected.is_empty()
+                    );
                 }
                 resend(&mut desk, &mut requests);
 
                 // A removed person who joins again starts without the old file.
-                desk.forget(bob.id());
-                closed(&mut desk, &mut requests);
+                desk.forget(bob.id()).unwrap();
+                closed(&mut desk);
                 desk.author(&author(), seat(), InviteAction::Invite)
                     .unwrap();
                 let Ok(Reply::Ticket(ticket, _)) =
@@ -988,7 +979,7 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                 };
                 desk.reader(&reader(), &link, InviteAction::Decide(&ticket, Some(&ids)))
                     .unwrap();
-                closed(&mut desk, &mut requests);
+                closed(&mut desk);
                 resend(&mut desk, &mut requests);
 
                 // Two links of one member select the same session.
@@ -1029,15 +1020,13 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                     })?;
                     desk.send(requests, &author(), id, &ticket)
                 };
-                let open = |desk: &mut Desk, requests: &mut Requests<'_>, id: &str| {
-                    let mut seen = Vec::new();
-                    desk.open(requests, &reader(), id, |_, _, ids, _, _, _| seen = ids)
-                        .map(|()| seen)
+                let open = |desk: &mut Desk, id: &str| {
+                    desk.open(&reader(), id, None).map(|opened| opened.sessions)
                 };
                 join(&mut desk, &second);
                 for id in [link.as_str(), second.as_str()] {
                     send(&mut desk, &mut requests, id).unwrap();
-                    assert_eq!(open(&mut desk, &mut requests, id).unwrap(), ids);
+                    assert_eq!(open(&mut desk, id).unwrap(), ids);
                 }
 
                 // The session moves to another project and only the second link
@@ -1052,20 +1041,20 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                     .unwrap()
                     .id;
                 main.session_set_project(&target, Some(&moved)).unwrap();
-                assert!(open(&mut desk, &mut requests, &second).is_err());
+                assert!(open(&mut desk, &second).is_err());
                 select(&mut desk, &second, &[]);
                 select(&mut desk, &second, &ids);
-                assert!(open(&mut desk, &mut requests, &link).is_err());
+                assert!(open(&mut desk, &link).is_err());
                 assert!(send(&mut desk, &mut requests, &link).is_err());
 
                 // The stale link does not block the other one, and the owner
                 // can still repair it.
                 send(&mut desk, &mut requests, &second).unwrap();
-                assert_eq!(open(&mut desk, &mut requests, &second).unwrap(), ids);
-                assert!(open(&mut desk, &mut requests, &link).is_err());
+                assert_eq!(open(&mut desk, &second).unwrap(), ids);
+                assert!(open(&mut desk, &link).is_err());
                 select(&mut desk, &link, &ids);
                 send(&mut desk, &mut requests, &link).unwrap();
-                assert_eq!(open(&mut desk, &mut requests, &link).unwrap(), ids);
+                assert_eq!(open(&mut desk, &link).unwrap(), ids);
 
                 // A deleted session cannot block the other links either.
                 let gone = main
@@ -1101,17 +1090,113 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                     Ok(Reply::Joined)
                 ));
                 send(&mut desk, &mut requests, &link).unwrap();
-                assert_eq!(open(&mut desk, &mut requests, &link).unwrap(), ids);
+                assert_eq!(open(&mut desk, &link).unwrap(), ids);
 
-                // Links end with the gateway. Their old rows block nothing.
+                // The owner sends exactly the text of the preview, once.
+                let words = "Our report says 35.";
+                assert!(desk.prepare(&author(), &link, words).is_err());
+                assert!(desk.prepare(&reader(), &link, " ").is_err());
+                let (ticket, shown) = desk.prepare(&reader(), &link, words).unwrap();
+                assert_eq!(shown.text, words);
+                assert!(desk.open(&author(), &link, None).is_err());
+                assert!(desk.confirm(&author(), &link, &ticket, true).is_err());
+                desk.confirm(&reader(), &link, &ticket, true).unwrap();
+                assert!(desk.confirm(&reader(), &link, &ticket, true).is_err());
+                for wrong in [true, false] {
+                    let (ticket, _) = desk.prepare(&reader(), &link, "dropped").unwrap();
+                    let ticket = if wrong { "wrong" } else { &ticket };
+                    let ended = desk.confirm(&reader(), &link, ticket, wrong);
+                    assert_eq!(ended.is_err(), wrong);
+                }
+                let got = desk.open(&author(), &link, None).unwrap();
+                assert_eq!((got.author, got.file.text.as_str()), (alice, words));
+                assert!(got.sessions.is_empty());
+                // Another link of the same member does not show it.
+                assert!(desk.open(&author(), &second, Some(got.id)).is_err());
+                let rows = desk.history(&author(), &link).unwrap();
+                assert_eq!(rows, desk.history(&reader(), &link).unwrap());
+                assert_eq!(rows[0].id, got.id);
+                assert_eq!(rows[0].author, *alice.id().as_bytes());
+
+                // Both links and their files survive a restart without a new
+                // invitation, also when the owner comes first.
+                let restart = |known: Option<HumanId>| {
+                    let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
+                    let spaces = Spaces::open(&area.join("council"), &identity(host.id())).unwrap();
+                    let messages = SqliteStore::open(area.join("council")).unwrap();
+                    let main = SqliteStore::open(area.join("main")).unwrap();
+                    let known = |id: &[u8; 32]| Ok(known.filter(|p| p.id().as_bytes() == id));
+                    Desk::new(host, alice, (main, messages), spaces, known).unwrap()
+                };
                 drop(desk);
-                let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
-                let spaces = Spaces::open(&area.join("council"), &identity(host.id())).unwrap();
-                let messages = SqliteStore::open(area.join("council")).unwrap();
-                let mut desk = Desk::new(host, alice, (main, messages), spaces);
-                join(&mut desk, &link);
+                let mut desk = restart(Some(bob));
+                assert_eq!(desk.links().count(), 2);
+                assert_eq!(desk.open(&reader(), &link, None).unwrap().file.text, text);
+                assert_eq!(desk.open(&author(), &link, None).unwrap().file.text, words);
+                assert_eq!(desk.history(&author(), &link).unwrap(), rows);
+                assert!(matches!(
+                    desk.author(&author(), seat(), InviteAction::Status),
+                    Ok(Reply::Joined)
+                ));
                 send(&mut desk, &mut requests, &link).unwrap();
-                assert_eq!(open(&mut desk, &mut requests, &link).unwrap(), ids);
+                assert_eq!(open(&mut desk, &link).unwrap(), ids);
+
+                // A session that moved while the gateway was down leaves its link.
+                drop(desk);
+                main.session_set_project(&target, Some(&growth)).unwrap();
+                let mut desk = restart(Some(bob));
+                assert!(open(&mut desk, &link).is_err());
+                select(&mut desk, &link, &ids);
+                assert_eq!(open(&mut desk, &link).unwrap(), ids);
+
+                // A stop after a new selection, but before its record, leaves an
+                // old record. The link stays and the owner selects again.
+                let next = main
+                    .session_create(&NewSession {
+                        root: "/growth".into(),
+                        claimed: Some(true),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                main.session_set_project(&next, Some(&growth)).unwrap();
+                let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
+                let mut saved = Spaces::open(&area.join("council"), &identity(host.id())).unwrap();
+                let old = saved.saved_links().unwrap();
+                select(&mut desk, &link, std::slice::from_ref(&next));
+                drop(desk);
+                for row in &old {
+                    saved.save_link(row).unwrap();
+                }
+                let mut desk = restart(Some(bob));
+                assert!(open(&mut desk, &link).is_err());
+                select(&mut desk, &link, &ids);
+                assert_eq!(open(&mut desk, &link).unwrap(), ids);
+
+                // A failed read is not a removal. The links wait for the next try.
+                drop(desk);
+                let retry = |person: &dyn Fn() -> Result<Option<HumanId>, Invalid>| {
+                    let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
+                    let spaces = Spaces::open(&area.join("council"), &identity(host.id())).unwrap();
+                    let messages = SqliteStore::open(area.join("council")).unwrap();
+                    let main = SqliteStore::open(area.join("main")).unwrap();
+                    Desk::new(host, alice, (main, messages), spaces, |_| person()).is_ok()
+                };
+                assert!(!retry(&|| Err(Invalid)));
+                let sessions = std::path::Path::new(&old[0].place).join("sessions");
+                let away = sessions.with_extension("away");
+                std::fs::rename(&sessions, &away).unwrap();
+                assert!(!retry(&|| Ok(Some(bob))));
+                assert!(!sessions.exists());
+                std::fs::rename(&away, &sessions).unwrap();
+                let mut desk = restart(Some(bob));
+                assert_eq!(desk.links().count(), 2);
+                assert_eq!(open(&mut desk, &link).unwrap(), ids);
+
+                // A person who is no longer a member gets nothing back, also
+                // not after a later admission.
+                drop(desk);
+                assert_eq!(restart(None).links().count(), 0);
+                assert_eq!(restart(Some(bob)).links().count(), 0);
             });
             Ok(())
         })

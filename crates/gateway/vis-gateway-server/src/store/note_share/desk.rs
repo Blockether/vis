@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use vis_codec::id::SharedSpaceId;
 use vis_crypto::{IdentityId, jws::Invalid};
 use vis_store::{ArchiveFilter, NavigationStore, SessionStore};
-use vis_store_sqlite::ownership::session::{MAIN_OWNER, PersonalPin};
+use vis_store_sqlite::{
+    ownership::session::{MAIN_OWNER, PersonalPin},
+    spaces::council::{CouncilFile, CouncilLink, SentFile},
+};
 
 /// The protocol accepts at most this many approved sessions.
 const CHOICES: usize = 100;
@@ -17,6 +20,8 @@ const CHOICES: usize = 100;
 /// records, never from a request.
 pub(crate) struct Seat {
     pub person: HumanId,
+    /// The private directory of the member.
+    pub place: String,
     pub store: SqliteStore,
     pub owner: String,
     pub project: String,
@@ -48,12 +53,32 @@ struct Link {
     connection: Option<Connection>,
     /// One reviewed file that waits for the member's confirmation.
     pending: Option<Pending>,
-    /// The newest file that the member sent.
-    delivery: Option<Delivery>,
+    /// One text of the owner that waits for the confirmation.
+    outgoing: Option<Outgoing>,
 }
 
-/// How long the owner can open a sent file.
-const OPEN_MS: u64 = 24 * 60 * 60 * 1000;
+/// The exact text that the owner saw in the preview.
+struct Outgoing {
+    ticket: String,
+    login: crate::client_proof::credentials::Login,
+    started: Instant,
+    file: CouncilFile,
+}
+
+/// The largest text of one share. It must fit in one identity request.
+const SHARE_BYTES: usize = 256 * 1024;
+
+/// One sent file for a person of the link.
+pub(crate) struct Opened {
+    pub id: i64,
+    pub author: HumanId,
+    pub file: CouncilFile,
+    /// The linked sessions of the owner. Empty for the member.
+    pub sessions: Vec<String>,
+}
+
+/// The upper bound of one publication. A review ends much sooner.
+const PUBLISH_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Both people of one link, with their rows for one operation.
 fn rows<'a>(host: &Genesis, owner: HumanId, seat: &'a Seat) -> (Row<'a>, Row<'static>) {
@@ -95,7 +120,8 @@ fn reader<'a>(main: &'a SqliteStore, owner: HumanId, row: &'a Row<'_>) -> Assign
     }
 }
 
-/// Owned by the store thread. Links end when the gateway stops.
+/// Owned by the store thread. Joined links and sent files are durable. Open
+/// invitations and reviews end when the gateway stops.
 pub(crate) struct Desk {
     host: Genesis,
     owner: HumanId,
@@ -112,20 +138,75 @@ pub(crate) fn spaces(directory: &std::path::Path, host: &Genesis) -> Result<Spac
 }
 
 impl Desk {
+    /// `person` returns None only for a person who is no longer a member. An
+    /// error keeps every record and refuses the desk, so a later use tries again.
     pub(crate) fn new(
         host: Genesis,
         owner: HumanId,
         (main, messages): (SqliteStore, SqliteStore),
         spaces: Spaces,
-    ) -> Self {
-        Self {
+        person: impl Fn(&[u8; 32]) -> std::result::Result<Option<HumanId>, Invalid>,
+    ) -> Result<Self> {
+        let mut desk = Self {
             host,
             owner,
             main,
             messages,
             spaces,
             links: BTreeMap::new(),
+        };
+        // Before any roster check: it retires each session without a link.
+        for mut row in desk.spaces.saved_links().map_err(|_| Error::Closed)? {
+            let Some(person) = person(&row.person).map_err(|_| Error::Closed)? else {
+                desk.spaces
+                    .delete_link(&row.session)
+                    .map_err(|_| Error::Closed)?;
+                continue;
+            };
+            let place = std::path::Path::new(&row.place);
+            let sessions = place.join("sessions");
+            // Opening a missing store would create an empty one.
+            if !sessions.is_dir() {
+                return Err(Error::Closed);
+            }
+            let seat = Seat {
+                person,
+                place: row.place.clone(),
+                store: SqliteStore::open(sessions)?,
+                owner: row.owner_row.clone(),
+                project: row.project.clone(),
+                root: place
+                    .join("files")
+                    .to_str()
+                    .ok_or(Error::Closed)?
+                    .to_owned(),
+                session: row.session.clone(),
+            };
+            let mut current = Vec::with_capacity(row.selected.len());
+            for linked in std::mem::take(&mut row.selected) {
+                let live = desk.spaces.session_is_current(
+                    &desk.host,
+                    &row.space,
+                    &linked.session,
+                    linked.generation,
+                );
+                if live.map_err(|_| Error::Closed)? {
+                    current.push(linked);
+                }
+            }
+            row.selected = current;
+            let connection = Connection::restore(&row, seat.person, owner);
+            desk.links.insert(
+                row.session,
+                Link {
+                    seat,
+                    connection: Some(connection),
+                    pending: None,
+                    outgoing: None,
+                },
+            );
         }
+        Ok(desk)
     }
 
     /// The member acts on the own session. The caller checked that both people
@@ -149,7 +230,7 @@ impl Desk {
             seat,
             connection: None,
             pending: None,
-            delivery: None,
+            outgoing: None,
         });
         if link.seat.person.id() != client.target.human {
             return Err(Error::Closed);
@@ -181,7 +262,34 @@ impl Desk {
         if matches!(action, Action::Manage(_)) {
             self.settle()?;
         }
-        self.request(client, session, action)
+        let changes = matches!(action, Action::Decide(..) | Action::Replace(..));
+        let reply = self.request(client, session, action)?;
+        if changes {
+            self.save(session)?;
+        }
+        Ok(reply)
+    }
+
+    /// Write a joined link, so that it survives a restart.
+    fn save(&mut self, session: &str) -> Result<()> {
+        let Link {
+            seat, connection, ..
+        } = self.links.get(session).ok_or(Error::Closed)?;
+        let connection = connection.as_ref().ok_or(Error::Closed)?;
+        let Some((generations, selected)) = connection.saved() else {
+            return Ok(());
+        };
+        let row = CouncilLink {
+            session: session.to_owned(),
+            space: connection.space().clone(),
+            person: *seat.person.id().as_bytes(),
+            owner_row: seat.owner.clone(),
+            project: seat.project.clone(),
+            place: seat.place.clone(),
+            generations,
+            selected,
+        };
+        self.spaces.save_link(&row).map_err(|_| Error::Closed)
     }
 
     /// Prepare one Personal file of the member. Nothing is sent before `send`
@@ -213,11 +321,10 @@ impl Desk {
             space: space.clone(),
             author: session.to_owned(),
             recipient: connection.recipient()?.to_owned(),
-            destinations: connection.destinations().to_vec(),
             reader: self.owner,
             publication: publication.to_owned(),
             pin: pin.clone(),
-            expires_at: crate::server::wall_ms() + OPEN_MS,
+            expires_at: crate::server::wall_ms() + PUBLISH_MS,
             generations,
         };
         link.pending =
@@ -260,58 +367,158 @@ impl Desk {
             messages: &self.messages,
             assigned: |space: &SharedSpaceId, id: &str| table.assigned(space, id),
         };
-        let sent = pending.send(requests, copy(client), &seat.project, ticket, council)?;
-        self.links.get_mut(session).ok_or(Error::Closed)?.delivery = Some(sent);
-        Ok(())
+        let file = pending.record(client.target.human)?;
+        pending.send(requests, copy(client), &seat.project, ticket, council)?;
+        self.spaces
+            .save_file(session, &file)
+            .map(|_| ())
+            .map_err(|_| Error::Closed)
     }
 
-    /// The owner opens the newest file. `deliver` gets the bytes and the linked
-    /// sessions that may receive a copy. No model runs.
-    pub(crate) fn open(
+    /// Check the login, both memberships and the selection of a joined link.
+    /// Returns the linked sessions, for the owner only.
+    fn joined(&mut self, client: &Client<'_, impl Approved>, session: &str) -> Result<Vec<String>> {
+        let person = self.links.get(session).ok_or(Error::Closed)?.seat.person;
+        self.settle()?;
+        if client.target.human == person.id() {
+            return match self.request(client, session, Action::Status)? {
+                Reply::Joined => Ok(Vec::new()),
+                _ => Err(Error::Closed),
+            };
+        }
+        if client.target.human != self.owner.id() {
+            return Err(Error::Closed);
+        }
+        let space = self.space(session)?;
+        // Reading a file must not end an edit of the links in another view.
+        let link = self.links.get_mut(session).ok_or(Error::Closed)?;
+        let edit = link.connection.as_mut().and_then(Connection::take_edit);
+        let reply = self.request(client, session, Action::Manage(&space));
+        let link = self.links.get_mut(session).ok_or(Error::Closed)?;
+        if let Some(connection) = link.connection.as_mut() {
+            connection.put_edit(edit);
+        }
+        match reply? {
+            Reply::Editing { linked, .. } if !linked.is_empty() => Ok(linked),
+            _ => Err(Error::Closed),
+        }
+    }
+
+    /// The owner prepares one text from an ordinary session. The host never
+    /// reads that session, so nothing else of it can reach the member.
+    pub(crate) fn prepare(
         &mut self,
-        requests: &mut Requests<'_>,
         client: &Client<'_, impl Approved>,
         session: &str,
-        deliver: impl FnOnce(HumanId, Vec<u8>, Vec<String>, &str, &str, &Descriptor),
+        text: &str,
+    ) -> Result<(String, CouncilFile)> {
+        if client.target.human != self.owner.id() {
+            return Err(Error::Closed);
+        }
+        self.links.get_mut(session).ok_or(Error::Closed)?.outgoing = None;
+        if text.trim().is_empty() || text.len() > SHARE_BYTES {
+            return Err(Error::Closed);
+        }
+        self.joined(client, session)?;
+        let file = CouncilFile {
+            author: *self.owner.id().as_bytes(),
+            sent_at: 0,
+            name: format!("result-{}.md", nonce()?),
+            media_type: "text/markdown".into(),
+            text: text.to_owned(),
+        };
+        let ticket = nonce()?;
+        self.links.get_mut(session).ok_or(Error::Closed)?.outgoing = Some(Outgoing {
+            ticket: ticket.clone(),
+            login: client.credential.login(),
+            started: Instant::now(),
+            file: file.clone(),
+        });
+        Ok((ticket, file))
+    }
+
+    /// Send or drop the prepared text. The ticket works once, also after a
+    /// refusal, and only for the login that saw the preview.
+    pub(crate) fn confirm(
+        &mut self,
+        client: &Client<'_, impl Approved>,
+        session: &str,
+        ticket: &str,
+        send: bool,
     ) -> Result<()> {
         if client.target.human != self.owner.id() {
             return Err(Error::Closed);
         }
         let link = self.links.get_mut(session).ok_or(Error::Closed)?;
-        let connection = link.connection.as_ref().ok_or(Error::Closed)?;
-        let destinations = connection.destinations().to_vec();
-        // Taken out, because the roster reads every link. Always put back.
-        let mut delivery = link.delivery.take().ok_or(Error::Closed)?;
-        // The owner may have edited the links after the member sent the file.
-        delivery.route.destinations = destinations;
-        let opened = self.deliver(requests, client, session, &mut delivery, deliver);
-        self.links.get_mut(session).ok_or(Error::Closed)?.delivery = Some(delivery);
-        opened
+        let Outgoing {
+            ticket: expected,
+            login,
+            started,
+            mut file,
+        } = link.outgoing.take().ok_or(Error::Closed)?;
+        if expected != ticket
+            || !login.matches(client.credential)
+            || started.elapsed() >= Duration::from_secs(60)
+        {
+            return Err(Error::Closed);
+        }
+        if !send {
+            return Ok(());
+        }
+        self.joined(client, session)?;
+        file.sent_at = crate::server::wall_ms().cast_signed();
+        self.spaces
+            .save_file(session, &file)
+            .map(|_| ())
+            .map_err(|_| Error::Closed)
     }
 
-    fn deliver(
+    /// The files of both people in one link, newest first.
+    pub(crate) fn history(
         &mut self,
-        requests: &mut Requests<'_>,
         client: &Client<'_, impl Approved>,
         session: &str,
-        delivery: &mut Delivery,
-        deliver: impl FnOnce(HumanId, Vec<u8>, Vec<String>, &str, &str, &Descriptor),
-    ) -> Result<()> {
-        self.settle()?;
-        let table = Table::new(&self.host, &self.main, self.owner, &self.links)?;
-        let seat = &self.links.get(session).ok_or(Error::Closed)?.seat;
-        let council = Council {
-            host: &self.host,
-            spaces: &mut self.spaces,
-            messages: &self.messages,
-            assigned: |space: &SharedSpaceId, id: &str| table.assigned(space, id),
+    ) -> Result<Vec<SentFile>> {
+        self.joined(client, session)?;
+        self.spaces.sent_files(session).map_err(|_| Error::Closed)
+    }
+
+    /// Open one sent file, or the newest file of the other person. No model runs.
+    pub(crate) fn open(
+        &mut self,
+        client: &Client<'_, impl Approved>,
+        session: &str,
+        id: Option<i64>,
+    ) -> Result<Opened> {
+        let sessions = self.joined(client, session)?;
+        let id = match id {
+            Some(id) => id,
+            None => {
+                self.spaces
+                    .sent_files(session)
+                    .map_err(|_| Error::Closed)?
+                    .into_iter()
+                    .find(|file| file.author != *client.target.human.as_bytes())
+                    .ok_or(Error::Closed)?
+                    .id
+            }
         };
-        delivery.open(
-            requests,
-            copy(client),
-            council,
-            |bytes, ids, sent, open, file| deliver(seat.person, bytes, ids, sent, open, file),
-        )
+        let file = self
+            .spaces
+            .sent_file(session, id)
+            .map_err(|_| Error::Closed)?
+            .ok_or(Error::Closed)?;
+        let member = self.links.get(session).ok_or(Error::Closed)?.seat.person;
+        let author = [member, self.owner]
+            .into_iter()
+            .find(|person| *person.id().as_bytes() == file.author)
+            .ok_or(Error::Closed)?;
+        Ok(Opened {
+            id,
+            author,
+            file,
+            sessions,
+        })
     }
 
     /// Member sessions with an open invitation or a link, for the owner only.
@@ -330,8 +537,11 @@ impl Desk {
     }
 
     /// Drop every link of a removed person.
-    pub(crate) fn forget(&mut self, person: IdentityId) {
+    pub(crate) fn forget(&mut self, person: IdentityId) -> Result<()> {
         self.links.retain(|_, link| link.seat.person.id() != person);
+        self.spaces
+            .delete_links_of(person.as_bytes())
+            .map_err(|_| Error::Closed)
     }
 
     /// Let the review of one session run out without waiting a minute.
@@ -349,13 +559,19 @@ impl Desk {
     /// deleted leaves its link, so it blocks neither this link nor another one.
     /// Only a new selection by the owner brings it back.
     fn settle(&mut self) -> Result<()> {
-        let connections = self
-            .links
-            .values_mut()
-            .filter_map(|l| l.connection.as_mut());
-        for connection in connections {
+        let mut changed = Vec::new();
+        for (id, link) in &mut self.links {
+            let Some(connection) = link.connection.as_mut() else {
+                continue;
+            };
             let used = linked(Some(connection));
             connection.keep_approved(&approvals(&self.main, &used, false)?);
+            if connection.destinations().len() != used.len() {
+                changed.push(id.clone());
+            }
+        }
+        for id in changed {
+            self.save(&id)?;
         }
         self.spaces
             .retire_sessions(&self.host, &live(&self.links))

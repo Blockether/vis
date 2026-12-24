@@ -1,6 +1,8 @@
 //! Private host inventory. Only explicit owner provisioning grants initial membership.
 //! Do not expose this inventory to sessions or derive it from their groups.
 #[cfg(feature = "authority")]
+pub mod council;
+#[cfg(feature = "authority")]
 pub mod membership;
 
 use crate::{Error, Result};
@@ -43,6 +45,7 @@ impl Spaces {
         {
             db.execute_batch(membership::SCHEMA)?;
             db.execute_batch(membership::history::SCHEMA)?;
+            db.execute_batch(council::SCHEMA)?;
         }
         Ok(Self {
             db,

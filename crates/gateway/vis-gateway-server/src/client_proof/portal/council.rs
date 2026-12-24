@@ -1,13 +1,15 @@
-//! Council operations. A member invites, writes and sends. Only the gateway
-//! owner answers, edits the links and opens a file. No model runs here.
+//! Council operations. A member invites. Only the gateway owner answers and edits
+//! the links. Both send files and read the history of a link. No model runs here.
 use super::{Bearer, Invalid, Later, empty, hex, read};
 use crate::{
     client_proof::site::{Installation, Site, projects::Caller},
-    store::project_admin::note_share::desk::{Action, Reply},
+    store::project_admin::note_share::desk::{Action, Opened, Reply},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use vis_crypto::IdentityId;
 use vis_store::Error;
+use vis_store_sqlite::spaces::council::SentFile;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +35,21 @@ struct Review {
 struct Ticket {
     session: String,
     ticket: String,
+}
+
+/// Without a file, the newest one of the other person.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenFile {
+    session: String,
+    file: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prepare {
+    session: String,
+    text: String,
 }
 
 /// `sessions: null` declines the invitation.
@@ -71,6 +88,40 @@ fn answer(reply: Reply) -> Value {
             linked,
         } => json!({"ticket": ticket, "sessions": rows(choices), "linked": linked}),
     }
+}
+
+/// One file for the people of its link. `name` is the author as the reader sees it.
+fn opened(file: Opened, name: Option<&str>) -> vis_store::Result<Value> {
+    let open =
+        vis_gateway_core::ports::Random::uuid(&crate::server::NativeRandom).ok_or(Error::Closed)?;
+    Ok(json!({
+        "author": {"human": hex(file.author.id().as_bytes()), "name": name},
+        "file": {
+            "name": file.file.name,
+            "media_type": file.file.media_type,
+            "version": 1,
+            "text": file.file.text,
+        },
+        "sessions": file.sessions,
+        "delivery": file.id.to_string(),
+        "open": open,
+    }))
+}
+
+/// The history of one link for `me`, without the texts.
+fn history(files: Vec<SentFile>, me: IdentityId) -> Value {
+    let files: Vec<_> = files
+        .into_iter()
+        .map(|file| {
+            json!({
+                "id": file.id,
+                "name": file.name,
+                "sent_at": file.sent_at,
+                "mine": file.author == *me.as_bytes(),
+            })
+        })
+        .collect();
+    json!({"files": files})
 }
 
 impl<I: Installation> Site<I> {
@@ -150,7 +201,7 @@ impl<I: Installation> Site<I> {
                     }))
                 }
                 "/open" => {
-                    let One { session } = read(body)?;
+                    let OpenFile { session, file } = read(body)?;
                     let other = council.person(&session)?;
                     let name = people
                         .into_iter()
@@ -159,33 +210,54 @@ impl<I: Installation> Site<I> {
                         .name;
                     Ok(Box::pin(async move {
                         council
-                            .run(caller, Some(other), move |desk, requests, client| {
-                                let mut opened = None;
-                                desk.open(
-                                    requests,
-                                    client,
-                                    &session,
-                                    |author, bytes, sessions, delivery, open, file| {
-                                        opened = String::from_utf8(bytes).ok().map(|text| {
-                                            json!({
-                                                "author": {
-                                                    "human": hex(author.id().as_bytes()),
-                                                    "name": name,
-                                                },
-                                                "file": {
-                                                    "name": file.name(),
-                                                    "media_type": file.media_type(),
-                                                    "version": file.revision().get(),
-                                                    "text": text,
-                                                },
-                                                "sessions": sessions,
-                                                "delivery": delivery,
-                                                "open": open,
-                                            })
-                                        });
+                            .run(caller, Some(other), move |desk, _, client| {
+                                let file = desk.open(client, &session, file)?;
+                                let theirs = file.author.id() == other;
+                                opened(file, name.as_deref().filter(|_| theirs))
+                            })
+                            .await
+                    }))
+                }
+                "/files" => {
+                    let One { session } = read(body)?;
+                    let other = council.person(&session)?;
+                    let me = caller.target.human;
+                    Ok(Box::pin(async move {
+                        council
+                            .run(caller, Some(other), move |desk, _, client| {
+                                Ok(history(desk.history(client, &session)?, me))
+                            })
+                            .await
+                    }))
+                }
+                "/prepare" => {
+                    let Prepare { session, text } = read(body)?;
+                    let other = council.person(&session)?;
+                    Ok(Box::pin(async move {
+                        council
+                            .run(caller, Some(other), move |desk, _, client| {
+                                let (ticket, file) = desk.prepare(client, &session, &text)?;
+                                Ok(json!({
+                                    "ticket": ticket,
+                                    "file": {
+                                        "name": file.name,
+                                        "media_type": file.media_type,
+                                        "text": file.text,
                                     },
-                                )?;
-                                opened.ok_or(Error::Closed)
+                                }))
+                            })
+                            .await
+                    }))
+                }
+                "/share" | "/discard" => {
+                    let Ticket { session, ticket } = read(body)?;
+                    let other = council.person(&session)?;
+                    let send = action == "/share";
+                    Ok(Box::pin(async move {
+                        council
+                            .run(caller, Some(other), move |desk, _, client| {
+                                desk.confirm(client, &session, &ticket, send)?;
+                                Ok(json!({"sent": send}))
                             })
                             .await
                     }))
@@ -226,6 +298,26 @@ impl<I: Installation> Site<I> {
                             };
                             desk.author(client, member.seat(session)?, action)
                                 .map(answer)
+                        })
+                        .await
+                }))
+            }
+            "/open" => {
+                let OpenFile { session, file } = read(body)?;
+                Ok(Box::pin(async move {
+                    council
+                        .run(caller, owner, move |desk, _, client| {
+                            opened(desk.open(client, &session, file)?, None)
+                        })
+                        .await
+                }))
+            }
+            "/files" => {
+                let One { session } = read(body)?;
+                Ok(Box::pin(async move {
+                    council
+                        .run(caller, owner, move |desk, _, client| {
+                            Ok(history(desk.history(client, &session)?, me))
                         })
                         .await
                 }))

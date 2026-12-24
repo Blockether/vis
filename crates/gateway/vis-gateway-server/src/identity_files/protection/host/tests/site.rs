@@ -1167,7 +1167,8 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
         })
         .await
         .unwrap();
-    serve(&host, Projects::new(store.clone(), admin));
+    let projects = Projects::new(store.clone(), admin);
+    serve(&host, projects.clone());
 
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
@@ -1285,11 +1286,68 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     both.sort_by_key(ToString::to_string);
     assert_eq!(mine, both);
 
+    // Alice sends one text back. Bob gets that text and nothing before Share.
+    let words = "Our report says 35.";
+    let text = json!({"session": made["session"], "text": words});
+    assert!(
+        post("council/prepare", &bob_auth, text.clone())
+            .await
+            .is_none()
+    );
+    let ready = post("council/prepare", &auth, text).await.unwrap();
+    assert_eq!(ready["file"]["text"], json!(words));
+    let share = json!({"session": made["session"], "ticket": ready["ticket"]});
+    assert!(
+        post("council/share", &bob_auth, share.clone())
+            .await
+            .is_none()
+    );
+    assert!(post("council/open", &bob_auth, one.clone()).await.is_none());
+    let sent = post("council/share", &auth, share.clone()).await.unwrap();
+    assert_eq!(sent, json!({"sent": true}));
+    assert!(post("council/share", &auth, share).await.is_none());
+    let got = post("council/open", &bob_auth, one.clone()).await.unwrap();
+    assert_eq!(got["file"]["text"], json!(words));
+    // Bob learns nothing about the sessions of Alice.
+    assert_eq!(got["sessions"], json!([]));
+    assert!(!got.to_string().contains(&chat));
+    for (login, mine) in [(&auth, [true, false]), (&bob_auth, [false, true])] {
+        let files = post("council/files", login, one.clone()).await.unwrap();
+        let rows = files["files"].as_array().unwrap();
+        let owned: Vec<_> = rows.iter().map(|row| row["mine"].clone()).collect();
+        assert_eq!(json!(owned), json!(mine));
+        assert!(!files.to_string().contains(&chat));
+        let exact = json!({"session": made["session"], "file": rows[1]["id"]});
+        let own = post("council/open", login, exact).await.unwrap();
+        assert_eq!(own["file"]["text"], opened["file"]["text"]);
+    }
+    assert!(post("council/files", &[], one.clone()).await.is_none());
+
+    // The link and its files survive a restart without a new invitation.
+    serve(&host, projects);
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    let links = post("council", &auth, json!({})).await.unwrap();
+    assert_eq!(
+        links,
+        json!({"links": [{"session": made["session"], "human": bob_id}]})
+    );
+    for (login, text) in [(&auth, &opened["file"]["text"]), (&bob_auth, &json!(words))] {
+        let again = post("council/open", login, one.clone()).await.unwrap();
+        assert_eq!(&again["file"]["text"], text);
+        let files = post("council/files", login, one.clone()).await.unwrap();
+        assert_eq!(files["files"].as_array().unwrap().len(), 2);
+    }
+
     // Removal ends the link, the file and the login.
     post("people/remove", &auth, json!({"human": bob_id}))
         .await
         .unwrap();
     assert!(post("council/open", &auth, one.clone()).await.is_none());
+    assert!(post("council/open", &bob_auth, one.clone()).await.is_none());
+    assert!(post("council/files", &auth, one.clone()).await.is_none());
     assert!(post("council/status", &bob_auth, one).await.is_none());
     let links = post("council", &auth, json!({})).await.unwrap();
     assert_eq!(links, json!({"links": []}));

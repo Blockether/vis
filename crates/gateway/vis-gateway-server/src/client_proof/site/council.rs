@@ -1,5 +1,5 @@
 //! Council between a member and the gateway owner. The store thread checks the
-//! login and both people again for every operation. Links end at a gateway stop.
+//! login and both people again for every operation. Joined links are durable.
 use super::{
     Genesis, IdentityId, Installation, Invalid, Kind, Site, projects::Caller, projects::Projects,
 };
@@ -89,6 +89,7 @@ impl Council {
     pub(crate) fn open(
         &self,
         installed: impl FnOnce() -> Result<(Genesis, HumanId), Invalid>,
+        person: impl Fn(&[u8; 32]) -> Result<Option<HumanId>, Invalid>,
     ) -> Result<(), Invalid> {
         let mut desk = self.desk.lock();
         if desk.is_none() {
@@ -96,8 +97,9 @@ impl Council {
             let open = |path: &Path| SqliteStore::open(path).map_err(|_| Invalid);
             let spaces = desk::spaces(&self.places.council, &host).map_err(|_| Invalid)?;
             let stores = (open(&self.places.main)?, open(&self.places.council)?);
+            let opened = Desk::new(host, owner, stores, spaces, person).map_err(|_| Invalid)?;
             self.owner.set(Some(owner));
-            *desk = Some(Arc::new(Mutex::new(Desk::new(host, owner, stores, spaces))));
+            *desk = Some(Arc::new(Mutex::new(opened)));
         }
         Ok(())
     }
@@ -226,16 +228,26 @@ impl Council {
     pub(crate) async fn forget(&self, person: HumanId) -> Result<(), Invalid> {
         let mut admin = self.projects.admin.lock().await;
         let outbox = self.members.lock().open.remove(&person.id());
-        let desk = self.desk.lock().clone();
-        if let Some(desk) = desk {
-            desk.lock().map_err(|_| Invalid)?.forget(person.id());
-        }
+        let ended = {
+            let mut desk = self.desk.lock();
+            let ended = desk.as_ref().is_none_or(|desk| {
+                desk.lock()
+                    .is_ok_and(|mut desk| desk.forget(person.id()).is_ok())
+            });
+            // The next use opens a new desk. It deletes the records that stayed.
+            if !ended {
+                *desk = None;
+            }
+            ended
+        };
+        // Try each one. One failure must not keep the other rights.
+        let mut withdrawn = true;
         if let Some(outbox) = outbox {
             for project in [&outbox.publication, &outbox.project] {
-                admin.withdraw(person, project).await.map_err(|_| Invalid)?;
+                withdrawn &= admin.withdraw(person, project).await.is_ok();
             }
         }
-        Ok(())
+        (ended && withdrawn).then_some(()).ok_or(Invalid)
     }
 }
 
@@ -244,12 +256,25 @@ impl<I: Installation> Site<I> {
     /// gateway has an owner.
     pub(crate) fn council(&self) -> Result<Council, Invalid> {
         let council = self.council.clone().ok_or(Invalid)?;
-        council.open(|| {
-            let state = self.state.as_ref().ok_or(Invalid)?;
-            let id = self.installation.owner()?.ok_or(Invalid)?;
-            let owner = state.evidence.load(Kind::Human, &id).map_err(|_| Invalid)?;
-            Ok((self.installation.gateway()?, owner.human_id()?))
-        })?;
+        council.open(
+            || {
+                let state = self.state.as_ref().ok_or(Invalid)?;
+                let id = self.installation.owner()?.ok_or(Invalid)?;
+                let owner = state.evidence.load(Kind::Human, &id).map_err(|_| Invalid)?;
+                Ok((self.installation.gateway()?, owner.human_id()?))
+            },
+            |id| {
+                // Only a person who is still a member gets a saved link back.
+                // A failed read is an error, because None ends the link.
+                let state = self.state.as_ref().ok_or(Invalid)?;
+                let people = state.authority.registry(|roster| Ok(roster.people()))?;
+                if !people.iter().any(|(person, _)| person.as_bytes() == id) {
+                    return Ok(None);
+                }
+                let person = state.evidence.load(Kind::Human, id).map_err(|_| Invalid)?;
+                person.human_id().map(Some)
+            },
+        )?;
         Ok(council)
     }
 }
@@ -259,6 +284,7 @@ impl Member {
         let root = self.place.join("files");
         Ok(Seat {
             person: self.person,
+            place: self.place.to_str().ok_or(Error::Closed)?.to_owned(),
             store: SqliteStore::open(self.place.join("sessions"))?,
             owner: self.owner.clone(),
             project: self.outbox.project.clone(),
