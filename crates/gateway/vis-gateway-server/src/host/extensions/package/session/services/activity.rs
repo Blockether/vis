@@ -13,6 +13,8 @@ pub(in super::super) struct Activity {
     active: Active,
     sid: String,
     projection: Lock<Option<Projection>>,
+    /// Held during a send, so that a client never gets an older view after a newer one.
+    sending: tokio::sync::Mutex<()>,
 }
 
 type Form = (Run, u64, usize);
@@ -24,6 +26,8 @@ struct Projection {
     form: Form,
     rows: Vec<Row>,
     bytes: usize,
+    /// A change that no client got yet.
+    unsent: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -169,6 +173,7 @@ impl Activity {
             active,
             sid,
             projection: Lock::default(),
+            sending: tokio::sync::Mutex::default(),
         })
     }
 
@@ -205,6 +210,7 @@ impl Activity {
             form,
             rows: Vec::new(),
             bytes: 0,
+            unsent: false,
         });
         if p.rows.len() == MAX_ROWS {
             return None;
@@ -242,7 +248,7 @@ impl Activity {
         state: State,
         new: Option<(Value, usize)>,
     ) -> Result<bool, ApiError> {
-        let fields = {
+        {
             let mut slot = self.projection.lock();
             let Some(p) = slot
                 .as_mut()
@@ -271,9 +277,9 @@ impl Activity {
             if !changed {
                 return Ok(true);
             }
-            p.fields()
-        };
-        self.send(fields).await?;
+            p.unsent = true;
+        }
+        self.send().await?;
         Ok(true)
     }
 
@@ -281,7 +287,7 @@ impl Activity {
         let Some(form) = self.active.form(&self.sid) else {
             return;
         };
-        let fields = {
+        {
             let mut slot = self.projection.lock();
             if slot.as_ref().is_some_and(|p| p.form != form) {
                 *slot = None;
@@ -291,15 +297,20 @@ impl Activity {
                 form,
                 rows: Vec::new(),
                 bytes: 0,
+                unsent: false,
             });
             p.native = Some(view);
-            p.fields()
-        };
-        let _ = self.send(fields).await;
+            p.unsent = true;
+        }
+        let _ = self.send().await;
     }
 
-    async fn send(&self, fields: Option<vis_events::Fields>) -> Result<(), ApiError> {
-        let Some(fields) = fields else { return Ok(()) };
+    /// Send the newest view. Calls that waited for the same view send nothing.
+    async fn send(&self) -> Result<(), ApiError> {
+        let _sending = self.sending.lock().await;
+        let Some(fields) = self.unsent() else {
+            return Ok(());
+        };
         if let Some(gw) = self.gateway.upgrade() {
             gw.services()
                 .events
@@ -307,6 +318,12 @@ impl Activity {
                 .await?;
         }
         Ok(())
+    }
+
+    fn unsent(&self) -> Option<vis_events::Fields> {
+        let mut slot = self.projection.lock();
+        let p = slot.as_mut()?;
+        std::mem::take(&mut p.unsent).then(|| p.fields())?
     }
 
     pub(in super::super) fn finish(&self, receipt: &mut Option<Value>) {
@@ -462,6 +479,11 @@ mod tests {
         );
     }
 
+    fn is_waiting(work: std::pin::Pin<&mut impl Future>) -> bool {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        work.poll(&mut cx).is_pending()
+    }
+
     #[tokio::test]
     async fn native_shell_and_extension_share_the_active_form_until_cancel() {
         let active = Active::default();
@@ -483,10 +505,24 @@ mod tests {
             provider: None,
         };
         let owner = active.begin(&invocation);
-        let native = json!({"state":"running","counts":{"running":1,"failed":0,"succeeded":0,"cancelled":0},
+        let view = |summary| {
+            json!({"state":"running","counts":{"running":1,"failed":0,"succeeded":0,"cancelled":0},
             "rows":[{"id":"call-1","sequence":1,"operation":"bash","presenter":"shell","signal":"external",
-            "state":"running","summary":"cargo test","resources":[],"evidence":[]}]});
-        activity.native(native.clone()).await;
+            "state":"running","summary":summary,"resources":[],"evidence":[]}]})
+        };
+        let native = view("cargo test");
+        {
+            // Two changes wait for a send in progress. The next send has only the newest.
+            let sending = activity.sending.lock().await;
+            let older = activity.native(view("cargo"));
+            let newer = activity.native(native.clone());
+            let mut both = std::pin::pin!(async { tokio::join!(older, newer) });
+            assert!(is_waiting(both.as_mut()));
+            assert_eq!(activity.unsent().unwrap()["activity"], native);
+            drop(sending);
+            both.await;
+            assert!(activity.unsent().is_none());
+        }
         let fields = || {
             activity
                 .projection
@@ -625,6 +661,7 @@ mod tests {
             native: None,
             form: (run.clone(), 1, 0),
             bytes: 0,
+            unsent: false,
             rows: vec![
                 row("parent", State::Running),
                 row("nested", State::Succeeded),
