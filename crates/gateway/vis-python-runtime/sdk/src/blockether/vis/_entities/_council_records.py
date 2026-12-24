@@ -58,6 +58,14 @@ class CouncilReply:
 
 
 @dataclass(frozen=True, slots=True)
+class CouncilTask:
+    """A task that a ping started again in an own subagent."""
+
+    id: str
+    session_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class CouncilEntry:
     """One Council message with its author, thread, pings and replies."""
 
@@ -74,6 +82,7 @@ class CouncilEntry:
     reply_required: bool = False
     reply_to: int | None = None
     replies: tuple[CouncilReply, ...] = ()
+    tasks: tuple[CouncilTask, ...] = ()
 
     @classmethod
     def from_wire(cls, data: _types.CouncilEntryRecord) -> Self:
@@ -85,6 +94,11 @@ class CouncilEntry:
                 "ping": tuple(data["ping"]),
                 "replies": tuple(
                     CouncilReply(**item) for item in data.get("replies", [])
+                ),
+                "tasks": tuple(
+                    CouncilTask(item["id"], item["session_id"])
+                    for item in data.get("tasks", [])
+                    if "session_id" in item
                 ),
                 "source_ref": CouncilSource.from_wire(data["source_ref"])
                 if "source_ref" in data

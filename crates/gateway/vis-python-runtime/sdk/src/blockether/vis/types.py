@@ -24,6 +24,7 @@ from blockether.vis._entities._council_records import (
     CouncilPage,
     CouncilReply,
     CouncilSource,
+    CouncilTask,
     CouncilThread,
 )
 from blockether.vis._structured import final_answer
@@ -984,6 +985,7 @@ __all__ = [
     "CouncilPage",
     "CouncilReply",
     "CouncilSource",
+    "CouncilTask",
     "CouncilThread",
     "CouncilCursor",
     "CouncilEntryId",

@@ -251,6 +251,29 @@ def test_entry_decoder_does_not_invent_missing_authorship():
             Council().publish("x")
 
 
+def test_publish_names_the_task_of_each_continued_subagent():
+    entry = {
+        "entry_id": 1,
+        "thread_id": 1,
+        "space_id": "session:A",
+        "content": "Go on",
+        "author_session_id": "A",
+        "created_at": 1,
+        "source": "sdk",
+        "ping": ["child"],
+        "tasks": [{"id": "a1", "session_id": "child"}],
+    }
+    with (
+        endpoint(_publish_stub(entry)) as (url, _),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        receipt = Council().publish("Go on", ping=["child"])
+        assert [(task.id, task.session_id) for task in receipt.tasks] == [
+            ("a1", "child")
+        ]
+
+
 def test_required_reply_and_automatic_return_notification():
     publications = []
 

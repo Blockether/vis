@@ -91,6 +91,7 @@ for reply in record.replies:
 |---|---|
 | `Council.threads` | `types.CouncilPage` of `types.CouncilThread` roots without content. |
 | `Council.read` | `types.CouncilPage` of `types.CouncilEntry` messages, optionally filtered by thread ID. |
+| `Council.publish` | The stored `types.CouncilEntry`. Its `tasks` has a `types.CouncilTask` for each own subagent that the ping started again. |
 | `Council.get` | Full message with optional `types.CouncilSource` and `types.CouncilReply` records. A `replied` answer is at `reply_entry_id`. `delivered_turn_id` and `delivered_at` tell which recipient turn saw the request, and when. |
 
 [`entries`, `after`, `has_more`, and notifications](council.md#threads-and-notifications) ·
