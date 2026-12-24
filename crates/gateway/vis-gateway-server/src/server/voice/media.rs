@@ -728,8 +728,12 @@ impl Media {
             ) => {
                 self.views.remove(&view_id);
             }
-            Payload::ViewOpen(ViewOpened::Input { view_id, .. }) if is_owned => {
-                self.hold_view(view_id, turn)?;
+            Payload::ViewOpen(ViewOpened::Input { view_id, .. }) => {
+                // The event names no turn. A session runs one, so that one asks.
+                let Some(owner) = self.lease.state().running_turn_id else {
+                    return Ok(());
+                };
+                self.hold_view(view_id, owner.as_str())?;
             }
             Payload::StepUpdated(updated) => {
                 let received = updated.step.user_input.unwrap_or_default();
@@ -1229,7 +1233,80 @@ async fn send(write: &mut (impl AsyncWrite + Unpin), event: &VoiceEvent) -> io::
 
 #[cfg(test)]
 mod tests {
+    use super::super::Registry;
     use super::*;
+    use vis_contract::event::TurnStarted;
+    use vis_gateway_core::{
+        Config, Ports,
+        ports::{LiveReadiness, Readiness},
+        services::{LiveStart, VoiceMedia},
+        testing::{CountedIds, InlineSpawner, ManualClock},
+    };
+
+    /// A voice session without sound, on an empty gateway.
+    async fn voice(sid: &str) -> Media {
+        let registry = Registry::default();
+        let start = LiveStart {
+            session: sid.into(),
+            body: json!({"muted": false}),
+            origin: None,
+            readiness: LiveReadiness {
+                asr: true,
+                tts: Some("zonos3-local"),
+                detector: true,
+                ..LiveReadiness::default()
+            },
+        };
+        let row = registry.start(start).await.unwrap();
+        let id = row["voice_session_id"].as_str().unwrap();
+        let lease = registry.get(sid, id).unwrap();
+        let ports = Ports {
+            clock: Arc::new(ManualClock::new(1)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        };
+        let store = NativeStore::start(":memory:".into(), std::env::temp_dir()).unwrap();
+        Media {
+            input: Input::new(mpsc::channel(2).0, &lease.limits),
+            lease,
+            gateway: Arc::new(Gateway::new(Config::default(), ports, Readiness::Ready)),
+            store: Arc::new(store.0),
+            output: Output::default(),
+            turns: BTreeMap::new(),
+            views: BTreeMap::new(),
+            record: Record::open(None, sid, id, &Value::Null),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_voice_session_waits_while_its_turn_asks_the_user() {
+        let sid = "00000000-0000-0000-0000-000000000001";
+        let mut media = voice(sid).await;
+        let task = Turn {
+            epoch: 0,
+            status: Agent::Queued,
+            min_iteration: 0,
+            sources: BTreeSet::new(),
+        };
+        media.turns.insert("turn".into(), task);
+        let started = Payload::TurnStarted(TurnStarted::new("turn".into()));
+        let mut view = vis_testkit::load_fixture("view")["input"].clone();
+        view["id"] = json!("question");
+        let open = json!({"kind":"input","view_id":"question","view":view});
+        let open = Payload::read(vis_events::Kind::ViewOpen, &open).unwrap();
+        let close = json!({"kind":"input","view_id":"question","result":{"reason":"submitted"}});
+        let close = Payload::read(vis_events::Kind::ViewClose, &close).unwrap();
+        for (seq, payload, agent) in [
+            (1, started, Agent::Running),
+            (2, open, Agent::WaitingForInput),
+            (3, close, Agent::Running),
+        ] {
+            let event = Published::new(sid, seq, 1, &payload);
+            let sent = media.turn_event(&event, &mut Events::new()).await;
+            assert!(sent.is_ok());
+            assert_eq!(media.lease.state().agent, agent, "event {seq}");
+        }
+    }
 
     #[test]
     fn unmute_keeps_pending_finals() {
