@@ -2140,12 +2140,8 @@ fn attempt_task(id: &str, a: &Attempt) -> Value {
 }
 
 async fn announce_attempt(gw: &Gateway, owner: &str, id: &str) -> Result<(), ApiError> {
-    let entry = gw
-        .team()
-        .attempts
-        .lock()
-        .get(&format!("{owner}:{id}"))
-        .cloned();
+    let key = format!("{owner}:{id}");
+    let entry = gw.team().attempts.lock().get(&key).cloned();
     if let Some(a) = entry {
         task_event(
             gw,
@@ -2154,6 +2150,12 @@ async fn announce_attempt(gw: &Gateway, owner: &str, id: &str) -> Result<(), Api
             attempt_task(id, &a),
         )
         .await?;
+        // A child that ended meanwhile can have sent its end first. The end must be last.
+        let latest = gw.team().attempts.lock().get(&key).cloned();
+        if let Some(ended) = latest.filter(|a| a.record.is_some()) {
+            let task = attempt_task(id, &ended);
+            return task_event(gw, owner, vis_events::Kind::TaskEnded, task).await;
+        }
         let current = gw.services().store.agent_get(a.child).await?;
         if let Some(current) = current.filter(|r| terminal(&r["status"])) {
             settle_attempts(gw, &current).await?;

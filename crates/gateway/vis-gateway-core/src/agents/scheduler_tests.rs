@@ -602,3 +602,75 @@ fn a_cancel_during_a_finish_is_kept() {
     assert_eq!(row["status"], "cancelled", "{row}");
     assert!(row["finished_at"].is_number(), "{row}");
 }
+
+type Act = Box<dyn FnOnce() + Send>;
+
+/// Another thread acts before the first event is sent.
+#[derive(Default)]
+struct Slow {
+    hub: vis_events::Hub,
+    act: Lock<Option<Act>>,
+    states: Lock<Vec<(vis_events::Kind, Value)>>,
+}
+
+impl crate::services::Events for Slow {
+    fn hub(&self) -> &vis_events::Hub {
+        &self.hub
+    }
+    fn publish_view<'a>(
+        &'a self,
+        _: Option<&'a str>,
+        kind: vis_events::Kind,
+        _: u64,
+        fields: vis_events::Fields,
+        _: bool,
+    ) -> ApiFuture<'a, ()> {
+        if let Some(act) = self.act.take() {
+            act();
+        }
+        if let Some(task) = fields.get("task") {
+            self.states.lock().push((kind, task["state"].clone()));
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+// A client adds the row on `task.started` and removes it on `task.ended`. In the other order the
+// row stayed until a reload.
+#[test]
+fn a_child_that_ends_before_its_start_is_sent_still_ends_last() {
+    let scheduler = Arc::<Scheduler>::default();
+    let row = json!({
+        "session_id":"child","id":"a1","parent_id":LEADER,"leader_id":LEADER,"team_id":"t1",
+        "task":"check","status":"completed","iterations_used":1
+    });
+    scheduler.rows.lock().push(row.clone());
+    let events = Arc::<Slow>::default();
+    let gw = Arc::new(Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: scheduler.clone(),
+            turns: scheduler.clone(),
+            routing: scheduler,
+            events: events.clone(),
+            ..Services::default()
+        },
+    ));
+    let (other, ended) = (gw.clone(), row.clone());
+    events.act.set(Some(Box::new(move || {
+        ready(settle_attempts(&other, &ended)).unwrap();
+    })));
+    ready(follow_up(&gw, LEADER, &row)).unwrap();
+    let states = events.states.take();
+    assert_eq!(
+        states.last(),
+        Some(&(vis_events::Kind::TaskEnded, json!("done"))),
+        "{states:?}"
+    );
+}
