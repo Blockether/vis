@@ -60,6 +60,17 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.";
 
+/// The prompt of a summary. The next model gets an open goal word for word beside it. The
+/// summary must not have the goal too: it would stay there after the goal ends.
+fn summary_prompt(goal: Option<&str>) -> String {
+    let Some(goal) = goal else {
+        return SUMMARY_PROMPT.into();
+    };
+    format!(
+        "{SUMMARY_PROMPT}\n\nThe session has this open goal. While it is open, the other LLM gets it word for word beside your summary:\n\n<goal>\n{goal}\n</goal>\n\nDo not copy, reword, shorten or narrow it. Under \"## Goal\" write only what the user asked beyond it. Keep all progress and evidence that the goal needs."
+    )
+}
+
 /// A summary up to `cut` hides this place. The request of a split turn stays: a step fold
 /// never hides the words of the user.
 fn is_folded(place: Scope, cut: Scope) -> bool {
@@ -248,8 +259,9 @@ async fn summarize(
     provider: &dyn Provider,
     request: &CallRequest,
     conversation: &str,
+    prompt: &str,
 ) -> Option<Summary> {
-    let prompt = format!("<conversation>\n{conversation}\n</conversation>\n\n{SUMMARY_PROMPT}");
+    let prompt = format!("<conversation>\n{conversation}\n</conversation>\n\n{prompt}");
     let call = CallRequest {
         // No output limit: the provider takes the limit of the model, as for a turn.
         request: CanonicalRequest {
@@ -432,20 +444,21 @@ impl TurnPolicy {
         provider: &dyn Provider,
         request: &CallRequest,
         conversation: &str,
+        prompt: &str,
         window: u64,
     ) -> Option<String> {
         // 2.5 bytes for each token, as before the first measurement of a route.
         let bytes = usize::try_from(window.saturating_mul(5) / 2).unwrap_or(usize::MAX);
         let size = bytes
             .saturating_sub(SUMMARY_SYSTEM.len())
-            .saturating_sub(SUMMARY_PROMPT.len())
+            .saturating_sub(prompt.len())
             .saturating_sub(200)
             .max(MIN_PART_BYTES);
         let mut gist: Option<String> = None;
         let mut rest = conversation;
         while !rest.is_empty() {
             let (part, next) = next_part(gist.as_deref(), rest, size);
-            let summary = summarize(provider, request, &part).await?;
+            let summary = summarize(provider, request, &part, prompt).await?;
             // The provider charged for the call whether or not its text is kept.
             for (route, usage) in summary.charges {
                 self.charge(request, route, usage).await;
@@ -508,8 +521,9 @@ impl TurnPolicy {
         let Some(cut) = recent.first().map(|entry| entry.place) else {
             return Ok(false);
         };
+        let prompt = summary_prompt(goals::open_objective(self).as_deref());
         let summary = self
-            .summarize_parts(provider, request, &conversation(old), cap)
+            .summarize_parts(provider, request, &conversation(old), &prompt, cap)
             .await;
         check_snapshot(ledger, &snapshot)?;
         let Some(mut gist) = summary else {

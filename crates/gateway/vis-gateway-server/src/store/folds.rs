@@ -424,7 +424,7 @@ fn settled(
         .iter()
         .filter(|row| {
             row.session_turn_id == run.turn_id
-                || (row.status != db::TurnStatus::Running && !row.is_local_command)
+                || (row.status != db::TurnStatus::Running && !row.is_hidden_from_model())
         })
         .collect();
     let ids: Vec<_> = scope_turns
@@ -436,6 +436,9 @@ fn settled(
         let turn = row.turn_pos as u64 + 1;
         if turn < position {
             universe.prior_turns.insert(turn);
+        }
+        if row.is_local_command {
+            continue;
         }
         for step in steps.remove(&row.session_turn_id).unwrap_or_default() {
             if let Ok(index) = u64::try_from(step.position)

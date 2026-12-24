@@ -29,6 +29,8 @@ struct Seen {
     is_refused: bool,
     /// The folds, summaries and new rules of the session until now.
     edits: Vec<String>,
+    /// The goal that is open now.
+    aim: Option<String>,
 }
 
 #[derive(Default)]
@@ -38,6 +40,7 @@ struct Vendor {
     /// The starts that the cache holds.
     kept: Lock<Vec<Vec<String>>>,
     edits: Lock<Vec<String>>,
+    aim: Lock<Option<String>>,
     now: AtomicU64,
     calls: AtomicU64,
 }
@@ -154,6 +157,7 @@ impl Vendor {
             is_summary,
             is_refused,
             edits: edits.clone(),
+            aim: self.aim.lock().clone(),
         }
     }
 
@@ -161,7 +165,13 @@ impl Vendor {
         let next = if seen.is_summary {
             Some(Next::Text("Summary of the old work."))
         } else {
-            self.next.lock().pop_front()
+            let mut next = self.next.lock();
+            // An open goal asks again after an answer. The model then waits for the user.
+            let is_asked = |unit: &String| unit.contains("<goal_continuation>");
+            if next.is_empty() && seen.units.iter().rev().take(3).any(is_asked) {
+                next.extend([Next::Call("blocked".into()), Next::Text("I need help.")]);
+            }
+            next.pop_front()
         };
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         let (all, read) = (tokens(&seen.units), tokens(&seen.units[..seen.read]));
@@ -352,6 +362,7 @@ impl Inference for Words {
 
 const SUMMARY: &str = "summary";
 const RULES: &str = "rules";
+const AIM: &str = "Keep the wire stable";
 
 /// A tool that waits until the test sent a message.
 #[derive(Default)]
@@ -361,7 +372,7 @@ struct Gate {
 }
 
 /// The tool of the session. `fold:` folds as the runtime does, `image` makes a picture,
-/// `wait` waits for the gate and `goal` completes the goal.
+/// `wait` waits for the gate, `goal` completes the goal and `blocked` leaves it open.
 struct Work {
     turns: NativeTurns,
     folds: Arc<vis_engine::fold::Ledger>,
@@ -384,7 +395,8 @@ impl Work {
             .unwrap();
         match saved {
             Ok(text) => {
-                self.vendor.edits.lock().push(format!("# {scope}\\n"));
+                let end = if scope.contains('/') { "\\n" } else { "/" };
+                self.vendor.edits.lock().push(format!("# {scope}{end}"));
                 text
             }
             Err(error) => error.message,
@@ -440,6 +452,13 @@ impl Tools for Work {
                         .await
                         .unwrap();
                     self.vendor.edits.lock().push(RULES.into());
+                    self.vendor.aim.take();
+                }
+                "blocked" => {
+                    let (sid, turn) = (call.run.session_id, call.run.turn_id);
+                    goals::update(&self.turns, sid, turn, "blocked".into())
+                        .await
+                        .unwrap();
                 }
                 _ => {
                     if let Some(scope) = source.strip_prefix("fold:") {
@@ -570,8 +589,14 @@ enum Act {
     Album,
     /// One turn with the other model.
     Switch,
+    /// A goal that stays open after the turn.
+    Aim,
+    /// The user drops the goal.
+    Drop,
+    /// Fold all of the oldest turn that no fold hides.
+    FoldTurn,
 }
-const ACTS: [Act; 24] = [
+const ACTS: [Act; 27] = [
     Act::Text,
     Act::Steps,
     Act::Picture,
@@ -596,6 +621,9 @@ const ACTS: [Act; 24] = [
     Act::Path,
     Act::Album,
     Act::Switch,
+    Act::Aim,
+    Act::Drop,
+    Act::FoldTurn,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -833,6 +861,12 @@ impl World {
         self.finish(&turn, end).await;
     }
 
+    async fn aim(&self, aim: String, end: &str) {
+        let body = json!({"request":format!("/goal {aim}")});
+        self.vendor.aim.set(Some(aim));
+        self.turn(body, end).await;
+    }
+
     async fn steer(&self, request: Value, body: Value) {
         let turn = self.submit(request).await;
         let gate = &self.gate;
@@ -1004,7 +1038,10 @@ impl World {
             }
             Act::Voice => {
                 steps.clear();
-                self.plan([text]);
+                // A voice turn does not save the words before its last reply.
+                let has_goal = self.vendor.aim.lock().is_some();
+                let call = has_goal.then(|| Next::Call("blocked".into()));
+                self.plan(call.into_iter().chain([text]));
                 let mut body = request;
                 body["turn_features"] = json!({"voice_projection":true,"voice_segments":true});
                 self.turn(body, "completed").await;
@@ -1015,8 +1052,34 @@ impl World {
             Act::Goal => {
                 self.plan([call(1), Next::Call("goal".into()), text]);
                 self.vendor.edits.lock().push(RULES.into());
-                let body = json!({"request":format!("/goal Do {turn}")});
-                self.turn(body, "completed").await;
+                self.aim(format!("Do {turn}"), "completed").await;
+            }
+            Act::Aim => {
+                self.plan([call(1), text]);
+                self.vendor.edits.lock().push(RULES.into());
+                self.aim(
+                    format!("{AIM} {turn}\nand test all of it {turn}"),
+                    "completed",
+                )
+                .await;
+            }
+            Act::Drop => {
+                steps.clear();
+                self.vendor.edits.lock().push(RULES.into());
+                self.vendor.aim.take();
+                self.turn(json!({"request":"/goal --cancel"}), "completed")
+                    .await;
+            }
+            Act::FoldTurn => {
+                let old = self.steps.first().and_then(|step| step.split_once('/'));
+                let old = old.map(|(turn, _)| turn.to_owned());
+                let fold = old.as_ref().map(|old| Next::Call(format!("fold:{old}")));
+                if let Some(old) = old {
+                    let place = format!("{old}/");
+                    self.steps.retain(|step| !step.starts_with(&place));
+                }
+                self.plan([Some(call(1)), fold, Some(text)].into_iter().flatten());
+                self.turn(request, "completed").await;
             }
             Act::Album => {
                 self.plan([call(1), text]);
@@ -1051,6 +1114,32 @@ fn talk(seen: &Seen) -> &[String] {
 /// cache.
 fn check(seen: &[Seen]) -> Result<(), String> {
     let mut last: Option<&Seen> = None;
+    // The goal, or after its end the news that it ended.
+    let is_told = |s: &Seen| match &s.aim {
+        Some(aim) if s.is_summary => {
+            let goal = format!("<goal>\\n{}\\n</goal>", aim.replace('\n', "\\n"));
+            s.units.iter().any(|unit| unit.contains(&goal))
+        }
+        Some(aim) => aim
+            .lines()
+            .all(|line| talk(s).iter().any(|unit| unit.contains(line))),
+        None => {
+            let is_old = |unit: &String| unit.contains(AIM);
+            let is_end = |unit: &String| {
+                ["Goal: cancelled", "/goal Do"]
+                    .iter()
+                    .any(|end| unit.contains(end))
+            };
+            let old = s.units.iter().rposition(is_old);
+            s.is_summary || old.is_none_or(|at| s.units[at..].iter().any(is_end))
+        }
+    };
+    if let Some(at) = seen.iter().position(|s| !is_told(s)) {
+        let (aim, is_summary) = (&seen[at].aim, seen[at].is_summary);
+        return Err(format!(
+            "request {at} (summary: {is_summary}) is wrong about the goal {aim:?}"
+        ));
+    }
     for (at, new) in seen.iter().enumerate().filter(|(_, s)| !s.is_summary) {
         // The first unit names the model. Each model has its own cache.
         if let Some(old) = last.filter(|old| old.units[0] == new.units[0]) {
@@ -1071,7 +1160,9 @@ fn check(seen: &[Seen]) -> Result<(), String> {
                     show(new)
                 )
             };
-            let is_whole = shared == old.units.len();
+            // The warning about a full context stays only as long as the model needs it.
+            let is_warning = |unit: &String| unit.contains("compaction budget");
+            let is_whole = old.units[shared..].iter().all(is_warning);
             let pictures =
                 |units: &[String]| units.iter().map(|u| u.matches(PNG).count()).sum::<usize>();
             let is_displaced = pictures(&new.units) < pictures(&old.units);
@@ -1087,7 +1178,7 @@ fn check(seen: &[Seen]) -> Result<(), String> {
             let folded = |scope: &String| {
                 old.units[shared..]
                     .iter()
-                    .take(4)
+                    .take(5)
                     .any(|unit| unit.contains(scope.as_str()))
             };
             if !is_whole
@@ -1098,9 +1189,11 @@ fn check(seen: &[Seen]) -> Result<(), String> {
                 return Err(report("a fold changed more than its step"));
             }
             // OpenAI finds each equal start. Anthropic finds only the ends of earlier requests.
-            // New rules start again.
+            // New rules start again, and so does another model: the history has no thinking.
             let rules = |s: &Seen| s.edits.iter().filter(|edit| *edit == RULES).count();
-            let ends = seen[..at].iter().filter(|s| {
+            let is_other = |s: &Seen| !s.is_summary && s.units[0] != new.units[0];
+            let start = seen[..at].iter().rposition(is_other).map_or(0, |i| i + 1);
+            let ends = seen[start..at].iter().filter(|s| {
                 !s.is_refused && rules(s) == rules(new) && new.units.starts_with(&s.units)
             });
             let longest = ends.map(|s| s.units.len()).max().unwrap_or(0);
@@ -1150,6 +1243,7 @@ fn meaning(units: &[String]) -> Vec<String> {
             "\"type\":\"reasoning\"",
             "compaction budget",
             "Council ping —",
+            "<goal_continuation>",
             r#""text":"Goal "#,
             r#""text":"Goal: "#,
         ];
@@ -1315,5 +1409,23 @@ fn long_sessions_keep_the_cache() {
     let jobs = places()
         .into_iter()
         .flat_map(|place| walks(place, 0..4, 25));
+    run_all(jobs.collect());
+}
+
+/// No fold, summary, failure or restart takes an open goal away from the model.
+#[test]
+fn an_open_goal_stays_in_front_of_the_model() {
+    let jobs = places().into_iter().flat_map(|place| {
+        let after = |act| vec![Act::Aim, act, Act::Steps];
+        let twice = |act| vec![Act::Steps, Act::Aim, Act::Steps, act, act, Act::Text];
+        ACTS.into_iter()
+            .map(after)
+            .chain([Act::FoldTurn, Act::Full, Act::TooLong].map(twice))
+            .chain([
+                vec![Act::Aim, Act::Drop, Act::Steps, Act::FoldTurn],
+                vec![Act::Aim, Act::Full, Act::Drop, Act::Text, Act::Full],
+            ])
+            .map(move |acts| (place, acts))
+    });
     run_all(jobs.collect());
 }

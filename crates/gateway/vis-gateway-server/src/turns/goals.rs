@@ -204,6 +204,13 @@ pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
     policy.turn_prompt.replace(section);
 }
 
+/// The words of the goal until it is complete, cancelled or cleared.
+pub(super) fn open_objective(policy: &TurnPolicy) -> Option<String> {
+    let live = policy.goal.lock();
+    let goal = live.current.as_ref().filter(|goal| goal.status.visible())?;
+    Some(goal.objective.clone())
+}
+
 pub(super) fn snapshot(policy: &TurnPolicy) -> Option<String> {
     let live = policy.goal.lock();
     let mut fields = context::Fields::new();

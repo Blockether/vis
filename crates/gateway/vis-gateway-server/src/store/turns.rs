@@ -531,6 +531,7 @@ impl NativeStore {
             let ids: Vec<_> = slice
                 .rows
                 .iter()
+                .filter(|row| !row.is_local_command)
                 .map(|row| row.session_turn_id.clone())
                 .collect();
             delivered::complete(r.db, &sid, &ids, &mut steps)?;

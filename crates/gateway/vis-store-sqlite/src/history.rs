@@ -18,15 +18,17 @@ fn slice(
 ) -> Result<HistorySlice> {
     rows.retain(|row| {
         row.status != TurnStatus::Running
-            && !row.is_local_command
+            && !row.is_hidden_from_model()
             && row
                 .user_request
                 .as_ref()
                 .is_some_and(|request| !request.trim().is_empty())
     });
-    // A stopped turn can have a step without a saved model call.
+    // A stopped turn can have a step without a saved model call. The step of a goal command
+    // is not from the model: its request and reply say all.
     let ids = rows
         .iter()
+        .filter(|row| !row.is_local_command)
         .map(|row| row.session_turn_id.clone())
         .collect::<Vec<_>>();
     let iterations = replay_iterations_on(db, &ids)?;
@@ -201,8 +203,13 @@ mod tests {
     fn a_goal_and_a_path_stay_in_the_history_but_a_local_command_does_not() {
         let store = SqliteStore::memory().unwrap();
         seed(&store);
-        append(&store, 1..=4);
-        let requests = ["/goal fix the build", "/tmp/a.txt is wrong", "/usage"];
+        append(&store, 1..=5);
+        let requests = [
+            "/goal fix the build",
+            "/tmp/a.txt is wrong",
+            "/goal --cancel",
+            "/usage",
+        ];
         store
             .write(|db| {
                 for (at, request) in requests.iter().enumerate() {
@@ -214,21 +221,26 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        // Vis ran this one itself, so the model never saw it.
-        store
-            .iteration_append(&NewIteration {
-                turn_id: "turn-3".into(),
-                code: "/usage".into(),
-                ..Default::default()
-            })
+        // Vis ran these two itself. The model must still know that the goal ended.
+        for (turn, code) in [("turn-3", "/goal --cancel"), ("turn-4", "/usage")] {
+            store
+                .iteration_append(&NewIteration {
+                    turn_id: turn.into(),
+                    code: code.into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let history = store
+            .model_history_slice("session", "turn-5", None)
             .unwrap();
-        let history = store.model_history_slice("session", "turn-4", None);
-        let seen: Vec<_> = history.unwrap().rows;
-        let seen: Vec<_> = seen
+        assert!(history.iterations.is_empty());
+        let seen: Vec<_> = history
+            .rows
             .iter()
             .filter_map(|r| r.user_request.as_deref())
             .collect();
-        assert_eq!(seen, requests[..2]);
+        assert_eq!(seen, requests[..3]);
     }
 
     #[test]

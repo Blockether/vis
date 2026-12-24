@@ -237,7 +237,7 @@ pub struct TurnHistory {
     /// The Council entry that started the turn, and the session that wrote it.
     #[serde(skip)]
     pub council: Option<(i64, String)>,
-    /// Vis ran the request itself, as `/cd`. The model did not see it.
+    /// Vis ran the request itself, as `/cd`.
     #[serde(skip)]
     pub is_local_command: bool,
     pub turn_pos: usize,
@@ -248,6 +248,15 @@ pub struct TurnHistory {
     pub iteration_count: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<Value>,
+}
+
+impl TurnHistory {
+    /// The model does not see a local command. It sees each goal command, or it would not know
+    /// that a goal was cancelled.
+    pub fn is_hidden_from_model(&self) -> bool {
+        let command = self.user_request.as_deref().unwrap_or_default();
+        self.is_local_command && command.split_whitespace().next() != Some("/goal")
+    }
 }
 
 /// The route of a session's newest turn that started after the last model choice.
