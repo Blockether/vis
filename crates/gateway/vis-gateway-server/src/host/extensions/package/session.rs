@@ -139,9 +139,17 @@ pub(in crate::host) struct Extensions {
     commands: BTreeMap<String, commands::Command>,
     pub(in crate::host) guidance_roots: Vec<PathBuf>,
     pub(in crate::host) project_names: BTreeSet<String>,
-    /// Blocks and commands that still use these workers.
-    holds: std::sync::atomic::AtomicUsize,
-    retired: std::sync::atomic::AtomicBool,
+    usage: vis_codec::lock::Lock<Usage>,
+}
+
+/// Who still uses the workers of a scope, and whether the scope ended.
+#[derive(Clone, Copy, Default)]
+struct Usage {
+    /// Blocks and commands that still use the workers.
+    holds: usize,
+    is_retired: bool,
+    /// The scope retired and no hold was left. A later hold does not save the workers.
+    is_over: bool,
 }
 
 /// Keeps the workers of one scope alive. A retired scope stops with its last hold.
@@ -149,10 +157,8 @@ pub(in crate::host) struct Hold(Arc<Extensions>);
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        let last = self.0.holds.fetch_sub(1, Ordering::SeqCst) == 1;
-        if last && self.0.retired.load(Ordering::SeqCst) {
-            self.0.stop();
-        }
+        self.0
+            .change_usage(|usage| usage.holds = usage.holds.saturating_sub(1));
     }
 }
 

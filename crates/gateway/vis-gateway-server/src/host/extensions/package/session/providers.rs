@@ -1,7 +1,6 @@
 //! Keep provider exports from the same reviewed snapshot as their worker.
 
 use super::*;
-use std::sync::atomic::Ordering;
 use vis_gateway_core::{ApiError, extensions::AuthPrint};
 
 const SLOTS: [&str; 10] = [
@@ -66,31 +65,43 @@ impl Extensions {
     }
 
     /// True when a worker ended for good. A crashed worker is not revoked.
+    /// While a [`Hold`] exists and this is false, a reload does not stop the workers.
     pub(in crate::host) fn is_revoked(&self) -> bool {
-        self.workers.iter().any(|worker| worker.peer.is_revoked())
+        self.usage.get().is_over || self.workers.iter().any(|worker| worker.peer.is_revoked())
     }
 
-    /// Keep the workers for one block or command.
+    /// Keep the workers for one block or command. A scope that already ended stays
+    /// over: check [`Self::is_revoked`] after the hold.
     pub(in crate::host) fn hold(self: &Arc<Self>) -> Hold {
-        self.holds.fetch_add(1, Ordering::SeqCst);
+        self.change_usage(|usage| usage.holds = usage.holds.saturating_add(1));
         Hold(self.clone())
     }
 
     /// True when the scope ended. Work that holds it can still finish.
     pub(in crate::host) fn is_retired(&self) -> bool {
-        self.retired.load(Ordering::SeqCst)
+        self.usage.get().is_retired
     }
 
     /// End the scope. The workers stop now, or when the last hold ends.
     pub(in crate::host) fn retire(&self) {
-        self.retired.store(true, Ordering::SeqCst);
-        if self.holds.load(Ordering::SeqCst) == 0 {
-            self.stop();
-        }
+        self.change_usage(|usage| usage.is_retired = true);
     }
 
     pub(in crate::host) fn is_held(&self) -> bool {
-        self.holds.load(Ordering::SeqCst) != 0
+        self.usage.get().holds != 0
+    }
+
+    /// Change the usage. Stop the workers when that ends the scope for good.
+    pub(super) fn change_usage(&self, change: impl FnOnce(&mut Usage)) {
+        let is_over = {
+            let mut usage = self.usage.lock();
+            change(&mut usage);
+            usage.is_over |= usage.is_retired && usage.holds == 0;
+            usage.is_over
+        };
+        if is_over {
+            self.stop();
+        }
     }
 
     /// Stop the installed packages that are not in `approved`, also in the middle of a
@@ -179,6 +190,59 @@ mod tests {
         }
     }
 
+    fn scope(wire: Box<dyn vis_guest::runtime::RuntimeWorker>) -> Arc<Extensions> {
+        let mut installed = Extensions::default();
+        installed.add(
+            &mut std::collections::BTreeMap::new(),
+            worker(wire, "test"),
+            Bound {
+                bound: Vec::new(),
+                grants: None,
+            },
+            &json!({}),
+        );
+        Arc::new(installed)
+    }
+
+    fn worker(wire: Box<dyn vis_guest::runtime::RuntimeWorker>, owner: &str) -> Worker {
+        Worker {
+            peer: services::WorkerPeer::new(wire, String::new()),
+            discovered: false,
+            owner: owner.into(),
+            views: None,
+            provider: Default::default(),
+            activity: services::activity::Activity::new(
+                Default::default(),
+                Default::default(),
+                String::new(),
+            ),
+        }
+    }
+
+    #[test]
+    fn a_held_scope_that_is_not_revoked_keeps_its_workers() {
+        vis_gateway_core::testing::race(
+            || {
+                (
+                    scope(Box::new(Fake("one"))),
+                    vis_codec::lock::Lock::new(None),
+                )
+            },
+            |(scope, held)| {
+                let hold = scope.hold();
+                // As a block does: hold, then check that the scope is not over.
+                held.replace((!scope.is_revoked()).then_some(hold));
+            },
+            |(scope, _)| scope.retire(),
+            |(scope, held)| {
+                let admitted = held.take();
+                assert_eq!(admitted.is_some(), scope.is_active());
+                drop(admitted);
+                assert!(!scope.is_active(), "a retired scope keeps its workers");
+            },
+        );
+    }
+
     /// A lane of a shared process: lanes with the same process give one key.
     struct Lane(usize);
     impl vis_guest::runtime::RuntimeWorker for Lane {
@@ -205,18 +269,7 @@ mod tests {
             let owner = format!("ext{index}");
             installed.add(
                 &mut tools,
-                Worker {
-                    peer: services::WorkerPeer::new(wire, String::new()),
-                    discovered: false,
-                    owner: owner.clone(),
-                    views: None,
-                    provider: Default::default(),
-                    activity: services::activity::Activity::new(
-                        Default::default(),
-                        Default::default(),
-                        String::new(),
-                    ),
-                },
+                worker(wire, &owner),
                 Bound {
                     bound: Vec::new(),
                     grants: None,
@@ -244,18 +297,7 @@ mod tests {
         for name in ["first", "second"] {
             installed.add(
                 &mut tools,
-                Worker {
-                    peer: services::WorkerPeer::new(Box::new(Fake(name)), String::new()),
-                    discovered: false,
-                    owner: name.into(),
-                    views: None,
-                    provider: Default::default(),
-                    activity: services::activity::Activity::new(
-                        Default::default(),
-                        Default::default(),
-                        String::new(),
-                    ),
-                },
+                worker(Box::new(Fake(name)), name),
                 bound.clone(),
                 &decl,
             );

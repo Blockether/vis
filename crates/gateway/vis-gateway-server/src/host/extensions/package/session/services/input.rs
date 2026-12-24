@@ -4,10 +4,7 @@ use super::Relay;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, Weak},
 };
 use vis_codec::lock::Lock;
 use vis_gateway_core::{
@@ -22,9 +19,17 @@ struct Owned {
     input: WorkerReceipt,
 }
 
+/// Open requests of one worker connection.
+const MAX_INPUTS: usize = 64;
+
+#[derive(Default)]
+struct Receipts {
+    rows: BTreeMap<String, Arc<Owned>>,
+    is_closed: bool,
+}
+
 pub(super) struct Inputs {
-    receipts: Lock<BTreeMap<String, Arc<Owned>>>,
-    closed: AtomicBool,
+    receipts: Lock<Receipts>,
     secrets: Secrets,
 }
 
@@ -44,7 +49,6 @@ impl Inputs {
     pub(super) fn new(secrets: Secrets) -> Self {
         Self {
             receipts: Lock::default(),
-            closed: AtomicBool::new(false),
             secrets,
         }
     }
@@ -56,18 +60,7 @@ impl Inputs {
         relay: &Relay,
         call: Option<&CallId>,
     ) {
-        let mut closed = Vec::new();
-        if call.is_none() {
-            self.closed.store(true, Ordering::SeqCst);
-        }
-        self.receipts.lock().retain(|_, receipt| {
-            if call.is_none() || receipt.call.as_ref() == call {
-                closed.push(receipt.clone());
-                false
-            } else {
-                true
-            }
-        });
+        let closed = self.take(call);
         if !closed.is_empty()
             && let Some(gw) = gateway.upgrade()
         {
@@ -78,12 +71,35 @@ impl Inputs {
         }
     }
 
-    pub(super) fn register(&self, call: Option<CallId>, input: WorkerReceipt) -> String {
+    /// Take the receipts of `call`. Without a call, take each one and accept no more.
+    fn take(&self, call: Option<&CallId>) -> Vec<Arc<Owned>> {
+        let mut receipts = self.receipts.lock();
+        receipts.is_closed |= call.is_none();
+        receipts
+            .rows
+            .extract_if(.., |_, row| call.is_none() || row.call.as_ref() == call)
+            .map(|(_, row)| row)
+            .collect()
+    }
+
+    /// Keep an open request, or give it back when nobody will close it later: the
+    /// connection or its call ended, or there are too many. A call is cancelled
+    /// before its receipts are taken.
+    pub(super) fn register(
+        &self,
+        call: Option<CallId>,
+        input: WorkerReceipt,
+        cancel: &CallbackCancel,
+    ) -> Result<String, WorkerReceipt> {
+        let mut receipts = self.receipts.lock();
+        if receipts.is_closed || cancel.is_cancelled() || receipts.rows.len() >= MAX_INPUTS {
+            return Err(input);
+        }
         let id = input.id();
-        self.receipts
-            .lock()
+        receipts
+            .rows
             .insert(id.clone(), Arc::new(Owned { call, input }));
-        id
+        Ok(id)
     }
 
     pub(super) async fn service(
@@ -97,7 +113,7 @@ impl Inputs {
     ) -> Result<Value, ApiError> {
         let (sid, owner) = caller;
         let gw = gateway.upgrade().ok_or_else(stopped)?;
-        if self.closed.load(Ordering::SeqCst) || cancel.is_cancelled() {
+        if self.receipts.lock().is_closed || cancel.is_cancelled() {
             return Err(stopped());
         }
         let fields = payload.as_object_mut().ok_or_else(invalid)?;
@@ -106,7 +122,7 @@ impl Inputs {
             return Err(invalid());
         };
         if op == "open" {
-            if self.receipts.lock().len() >= 64 {
+            if self.receipts.lock().rows.len() >= MAX_INPUTS {
                 return Err(invalid());
             }
             let request = fields.shift_remove("request").ok_or_else(invalid)?;
@@ -144,23 +160,22 @@ impl Inputs {
                     validators.as_ref().unwrap_or(&Value::Null),
                 )
                 .await?;
-            if self.closed.load(Ordering::SeqCst)
-                || cancel.is_cancelled()
-                || self.receipts.lock().len() >= 64
-            {
-                relay.after_turn(&gw, sid).await;
-                let _ = receipt.close(&gw, true).await;
-                return Err(stopped());
-            }
             let owner = (validators.is_some() || relay.call_owned_input()).then(|| call.clone());
-            let id = self.register(owner, receipt);
-            return Ok(json!({"id":id}));
+            return match self.register(owner, receipt, cancel) {
+                Ok(id) => Ok(json!({"id":id})),
+                Err(receipt) => {
+                    relay.after_turn(&gw, sid).await;
+                    let _ = receipt.close(&gw, true).await;
+                    Err(stopped())
+                }
+            };
         }
         let id = fields.shift_remove("id").ok_or_else(invalid)?;
         let id = id.as_str().ok_or_else(invalid)?;
         let receipt = self
             .receipts
             .lock()
+            .rows
             .get(id)
             .filter(|receipt| receipt.call.as_ref().is_none_or(|owner| owner == call))
             .cloned()
@@ -181,10 +196,11 @@ impl Inputs {
                 if delivery.value.get("is_submitted").is_some() {
                     let mut receipts = self.receipts.lock();
                     if receipts
+                        .rows
                         .get(id)
                         .is_some_and(|row| Arc::ptr_eq(row, &receipt))
                     {
-                        receipts.remove(id);
+                        receipts.rows.remove(id);
                     } else {
                         return Err(stopped());
                     }

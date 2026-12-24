@@ -225,11 +225,14 @@ impl Relay {
     }
 
     pub(super) async fn disconnected(&self, gateway: &Weak<Gateway>, sid: &str) {
+        // End the identity first. A view that opens at the same time then either is
+        // there for the close below, or sees the end and closes itself.
+        let peer = self.peer.lock().upgrade();
+        if let Some(peer) = peer {
+            peer.identity.take();
+        }
         if let Some(gw) = gateway.upgrade() {
             self.close_inline(&gw, sid).await;
-        }
-        if let Some(peer) = self.peer.lock().upgrade() {
-            peer.identity.take();
         }
     }
 
@@ -326,8 +329,9 @@ mod tests {
     use serde_json::json;
     use std::{
         future::Future,
-        sync::atomic::Ordering,
+        sync::atomic::{AtomicU64, Ordering},
         task::{Context, Waker},
+        time::{Duration, Instant},
     };
     use vis_events::Kind;
     use vis_gateway_core::views::Owner;
@@ -336,8 +340,16 @@ mod tests {
         ports::Readiness,
         services::Services,
         store::{SessionFacts, Store, StoreFuture},
-        testing::{CountedIds, InlineSpawner, ManualClock, ready},
+        testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     };
+
+    struct Idle;
+    impl RuntimeWorker for Idle {
+        fn abort(&self) {}
+        fn request(&self, _: Operation) -> RuntimeFuture<'_, Value> {
+            Box::pin(std::future::pending())
+        }
+    }
 
     #[test]
     fn lint_runs_while_tests_wait_and_dropping_lint_keeps_tests_alive() {
@@ -384,9 +396,30 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cancelled_turn_precedes_the_exact_input_and_live_view_closes() {
-        let gw = Arc::new(Gateway::with_services(
+    /// As the real events: the publishers of a session go one by one.
+    #[derive(Default)]
+    struct InOrder(vis_events::Hub, Lock<()>);
+    impl vis_gateway_core::services::Events for InOrder {
+        fn hub(&self) -> &vis_events::Hub {
+            &self.0
+        }
+        fn publish_view<'a>(
+            &'a self,
+            sid: Option<&'a str>,
+            kind: Kind,
+            ts: u64,
+            fields: vis_events::Fields,
+            durable: bool,
+        ) -> vis_gateway_core::services::ApiFuture<'a, ()> {
+            let _turn = self.1.lock();
+            let sent = self.0.publish(kind, sid.unwrap(), ts, fields, durable);
+            sent.unwrap();
+            Box::pin(std::future::ready(Ok(())))
+        }
+    }
+
+    fn gateway() -> Arc<Gateway> {
+        Arc::new(Gateway::with_services(
             Config::default(),
             Ports {
                 clock: Arc::new(ManualClock::new(1)),
@@ -396,10 +429,106 @@ mod tests {
             Readiness::Ready,
             Services {
                 store: Arc::new(EmptyStore),
+                events: Arc::new(InOrder::default()),
                 ..Services::default()
             },
-        ));
-        let sid = "00000000-0000-4000-8000-000000000001";
+        ))
+    }
+
+    fn open_input(gw: &Gateway, sid: &str) -> vis_gateway_core::views::WorkerReceipt {
+        ready(gw.views().open_worker_input(
+            gw,
+            sid,
+            Owner::Extension("test".into()),
+            json!({"title":"Input", "timeout_ms":0, "nodes":[{"id":"value","type":"plaintext","label":"Value"}]}),
+            &Value::Null,
+        ))
+        .unwrap()
+    }
+
+    const SID: &str = "00000000-0000-4000-8000-000000000001";
+
+    /// The views that a client of the events has open.
+    fn open_views(gw: &Gateway) -> usize {
+        let mut open = std::collections::BTreeSet::new();
+        let page = gw.services().events.hub().raw_since(SID, 0, 1);
+        for event in page.iter().flat_map(|page| &page.events) {
+            let id = event["view_id"].as_str().unwrap();
+            if event["type"] == "view.open" {
+                open.insert(id);
+            } else {
+                open.remove(id);
+            }
+        }
+        open.len()
+    }
+
+    #[test]
+    fn a_view_that_opens_while_its_worker_ends_closes() {
+        let round = AtomicU64::new(0);
+        race(
+            || {
+                let (gw, relay) = (gateway(), Relay::default());
+                let peer = WorkerPeer::new(Box::new(Idle), String::new());
+                let views = WorkerViews::new(peer.identity.lock().as_ref().unwrap(), false);
+                relay.inline.replace(Some(Arc::new(views)));
+                relay.peer.replace(Arc::downgrade(&peer));
+                (gw, relay, peer)
+            },
+            |(gw, relay, _)| {
+                let view = json!({
+                    "op":"open", "view":{"title":"Progress", "placement":"inline", "nodes":[{"id":"title","type":"heading","text":"Test"}]}
+                });
+                drop(ready(relay.live(gw, SID, "test", view)));
+            },
+            |(gw, relay, _)| {
+                // An open takes about 0.1 ms and an end much less: meet each part of it.
+                let wait = Duration::from_nanos(round.fetch_add(50, Ordering::SeqCst));
+                let start = Instant::now();
+                while start.elapsed() < wait {
+                    std::hint::spin_loop();
+                }
+                ready(relay.disconnected(&Arc::downgrade(gw), SID));
+            },
+            |(gw, ..)| {
+                assert_eq!(open_views(&gw), 0, "a view has no worker");
+            },
+        );
+    }
+
+    #[test]
+    fn an_input_that_opens_while_its_call_ends_closes() {
+        for ended in [Some(CallId("call".into())), None] {
+            race(
+                || {
+                    let gw = gateway();
+                    let input = open_input(&gw, SID);
+                    let inputs = Inputs::new(Secrets::default());
+                    let cancel = vis_guest::native::CallbackCancel::default();
+                    (gw, Lock::new(Some(input)), inputs, cancel)
+                },
+                |(gw, input, inputs, cancel)| {
+                    let input = input.take().unwrap();
+                    if let Err(input) = inputs.register(Some(CallId("call".into())), input, cancel)
+                    {
+                        ready(input.close(gw, true)).unwrap();
+                    }
+                },
+                |(gw, _, inputs, cancel)| {
+                    cancel.cancel();
+                    let weak = Arc::downgrade(gw);
+                    ready(inputs.close(&weak, SID, &Relay::default(), ended.as_ref()));
+                },
+                |(gw, ..)| {
+                    assert_eq!(open_views(&gw), 0, "an input has no call");
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn cancelled_turn_precedes_the_exact_input_and_live_view_closes() {
+        let (gw, sid) = (gateway(), SID);
         let events = &gw.services().events;
         let hub = events.hub();
         let turn = [("turn_id".into(), json!("turn"))].into_iter().collect();
@@ -420,15 +549,10 @@ mod tests {
         ))
         .unwrap();
         let inputs = Inputs::new(Secrets::default());
-        let input = ready(gw.views().open_worker_input(
-            &gw,
-            sid,
-            Owner::Extension("test".into()),
-            json!({"title":"Input", "timeout_ms":0, "nodes":[{"id":"value","type":"plaintext","label":"Value"}]}),
-            &Value::Null,
-        ))
-        .unwrap();
-        let input = json!(inputs.register(Some(CallId("call".into())), input));
+        let input = open_input(&gw, sid);
+        let cancel = vis_guest::native::CallbackCancel::default();
+        let input = inputs.register(Some(CallId("call".into())), input, &cancel);
+        let input = json!(input.ok().unwrap());
         let cursor = events.cursor(sid);
         relay.closing_turn.replace(Some("turn".into()));
         drop(identity);

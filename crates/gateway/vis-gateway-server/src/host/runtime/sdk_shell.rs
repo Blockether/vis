@@ -194,6 +194,7 @@ mod native {
     }
 
     const IDLE_MS: i64 = 600_000;
+    const MAX_SHELLS: usize = 128;
     type Key = (String, String);
     #[derive(Default)]
     pub(crate) struct Shells(Lock<BTreeMap<Key, Arc<Entry>>>);
@@ -313,6 +314,20 @@ mod native {
             let entry = self.0.lock().get(key)?.clone();
             entry.used.set(Instant::now());
             Some(entry)
+        }
+
+        /// Keep `entry`, unless another call opened the shell of `key` for the same
+        /// root in the meantime: then both calls use that one.
+        fn keep(&self, key: Key, entry: Arc<Entry>) -> Result<Arc<Entry>, ApiError> {
+            let mut entries = self.0.lock();
+            if let Some(saved) = entries.get(&key).filter(|saved| saved.root == entry.root) {
+                return Ok(saved.clone());
+            }
+            if entries.len() >= MAX_SHELLS && !entries.contains_key(&key) {
+                return Err(unavailable());
+            }
+            entries.insert(key, entry.clone());
+            Ok(entry)
         }
 
         async fn sweep_idle(&self, now: Instant, ttl: Duration) {
@@ -582,12 +597,6 @@ mod native {
                 .unwrap_or_else(PoisonError::into_inner) = source;
             entry
         } else {
-            {
-                let shells = host.shells.0.lock();
-                if shells.len() >= 128 && !shells.contains_key(&key) {
-                    return Err(unavailable());
-                }
-            }
             let resources = host.resources.as_deref().ok_or_else(unavailable)?;
             let (namespace, scratch) = turn_scratch().map_err(|_| unavailable())?;
             #[cfg(unix)]
@@ -665,19 +674,15 @@ mod native {
                 scratch: scratch.clone(),
                 used: Lock::new(Instant::now()),
             });
-            host.shells.0.lock().insert(key, entry.clone());
-            entry
+            host.shells.keep(key, entry)?
         };
         Ok(entry)
     }
 
     #[cfg(all(test, unix))]
-    #[tokio::test]
-    async fn sweep_releases_only_unused_actors_without_live_processes() {
+    fn test_entry(root: &Path, now: Instant) -> Arc<Entry> {
         use super::super::{Scope, WorkerAuthority};
-        let (_, root) = turn_scratch().unwrap();
-        let root = root.canonicalize().unwrap();
-        let now = Instant::now();
+        let root = root.to_owned();
         let authority = Arc::new(LivePolicy(RwLock::new(Arc::new(WorkerAuthority::new(
             Policy::default(),
             None,
@@ -715,7 +720,64 @@ mod native {
             },
         )
         .unwrap();
-        let live = actor
+        Arc::new(Entry {
+            extension: Some("tools".into()),
+            actor,
+            root: root.clone(),
+            scratch: root,
+            authority,
+            used: Lock::new(now),
+        })
+    }
+
+    #[cfg(all(test, unix))]
+    #[tokio::test]
+    async fn two_calls_that_open_one_shell_use_the_same_one() {
+        let roots: Vec<_> = (0..2)
+            .map(|_| turn_scratch().unwrap().1.canonicalize().unwrap())
+            .collect();
+        let (first, other) = (roots[0].as_path(), roots[1].as_path());
+        let shells = Shells::default();
+        let key = |name: &str| (name.to_owned(), "session".to_owned());
+        let now = Instant::now();
+        let saved = shells
+            .keep(key("one"), test_entry(first, now))
+            .ok()
+            .unwrap();
+        // The second call built its own shell while the first call was still opening.
+        let again = shells
+            .keep(key("one"), test_entry(first, now))
+            .ok()
+            .unwrap();
+        assert!(Arc::ptr_eq(&saved, &again));
+        let moved = shells
+            .keep(key("one"), test_entry(other, now))
+            .ok()
+            .unwrap();
+        assert!(!Arc::ptr_eq(&saved, &moved), "a new root needs a new shell");
+        for index in 1..MAX_SHELLS {
+            shells
+                .0
+                .lock()
+                .insert(key(&index.to_string()), moved.clone());
+        }
+        assert!(shells.keep(key("more"), saved.clone()).is_err());
+        assert!(shells.keep(key("one"), saved).is_ok());
+        shells.release(|_| true);
+        for root in &roots {
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[cfg(all(test, unix))]
+    #[tokio::test]
+    async fn sweep_releases_only_unused_actors_without_live_processes() {
+        let (_, root) = turn_scratch().unwrap();
+        let root = root.canonicalize().unwrap();
+        let now = Instant::now();
+        let entry = test_entry(&root, now);
+        let live = entry
+            .actor
             .shell(ShellCall::Start(ShellStart {
                 id: Some("live".into()),
                 ..ShellStart::new("while [ ! -f go ]; do sleep 0.05; done")
@@ -725,14 +787,6 @@ mod native {
         let id = live["id"].as_str().unwrap().to_owned();
         assert_eq!(live["status"], "running");
         let key = ("extension:tools".into(), "session".into());
-        let entry = Arc::new(Entry {
-            extension: Some("tools".into()),
-            actor,
-            root: root.clone(),
-            scratch: root.clone(),
-            authority,
-            used: Lock::new(now),
-        });
         let shells = Shells::default();
         shells.0.lock().insert(key.clone(), entry.clone());
         let list = shells.work("session", WorkCall::Tasks).await.unwrap();

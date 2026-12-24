@@ -4,7 +4,8 @@ use super::*;
 use crate::host::extensions::loose_review::worker::{
     Access, Environment, Launch, Proxy, Services, ShellHost, Shells,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::sync::atomic::Ordering;
 use vis_codec::lock::Lock;
 use vis_guest::runtime::{Fault, RuntimeFuture};
 
@@ -41,15 +42,16 @@ pub(in super::super) struct Shared {
 
 struct Live {
     wire: Arc<dyn RuntimeWorker>,
-    _files: Scratch,
+    files: Scratch,
 }
 
 struct Managed {
     launch: WorkerLaunch,
-    live: Lock<Live>,
+    live: installed::LiveWire,
+    /// The files of the live worker.
+    files: Lock<Scratch>,
     bound: Bound,
     hello: Capabilities,
-    closed: AtomicBool,
     restart: tokio::sync::Mutex<()>,
 }
 
@@ -58,10 +60,10 @@ impl WorkerLaunch {
         let (live, hello, bound) = self.launch().await?;
         let worker = Box::new(Managed {
             launch: self,
-            live: Lock::new(live),
+            live: installed::LiveWire::new(live.wire),
+            files: Lock::new(live.files),
             bound: bound.clone(),
             hello: hello.clone(),
-            closed: AtomicBool::new(false),
             restart: tokio::sync::Mutex::new(()),
         });
         Ok((worker, hello, bound))
@@ -194,7 +196,7 @@ impl WorkerLaunch {
                     return Ok((
                         Live {
                             wire: Arc::new(wire),
-                            _files: files,
+                            files,
                         },
                         hello,
                         bound,
@@ -237,7 +239,7 @@ impl WorkerLaunch {
         Ok((
             Live {
                 wire: Arc::from(wire),
-                _files: files,
+                files,
             },
             hello,
             bound,
@@ -302,16 +304,12 @@ fn fault(error: io::Error) -> Fault {
 }
 
 impl Managed {
-    fn wire(&self) -> Arc<dyn RuntimeWorker> {
-        self.live.lock().wire.clone()
-    }
-
     async fn current(&self) -> Result<Arc<dyn RuntimeWorker>, Fault> {
         let _restart = self.restart.lock().await;
-        if self.closed.load(Ordering::SeqCst) {
+        if self.live.is_closed() {
             return Err(fault(bad("The extension scope is closed.")));
         }
-        let prior = self.wire();
+        let prior = self.live.wire();
         if prior.is_active() {
             return Ok(prior);
         }
@@ -327,35 +325,35 @@ impl Managed {
                 );
             })
             .map_err(fault)?;
-        if self.closed.load(Ordering::SeqCst) || self.hello != hello || self.bound != bound {
+        let error = if self.hello != hello || self.bound != bound {
             next.wire.abort();
-            let error = if self.closed.load(Ordering::SeqCst) {
-                "The extension scope is closed."
-            } else {
-                "The runtime binding changed after restart."
-            };
+            Some("The runtime binding changed after restart.")
+        } else if self.live.replace(&next.wire) {
+            None
+        } else {
+            Some("The extension scope is closed.")
+        };
+        if let Some(error) = error {
             vis_guest::log::line(
                 Some(&self.launch.session),
                 format_args!("Could not restart loose extension: {error}"),
             );
             return Err(fault(bad(error)));
         }
-        let wire = next.wire.clone();
-        self.live.replace(next);
-        Ok(wire)
+        self.files.replace(next.files);
+        Ok(next.wire)
     }
 }
 
 impl RuntimeWorker for Managed {
     fn abort(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.wire().abort();
+        self.live.close();
     }
     fn is_active(&self) -> bool {
-        !self.closed.load(Ordering::SeqCst) && self.wire().is_active()
+        self.live.is_active()
     }
     fn is_busy(&self) -> bool {
-        self.wire().is_busy()
+        self.live.wire().is_busy()
     }
     fn request(&self, op: Frame) -> RuntimeFuture<'_, Value> {
         Box::pin(async move { self.current().await?.request(op).await })
@@ -366,7 +364,7 @@ impl RuntimeWorker for Managed {
     fn nested_call(&self, call: Call, parent: Option<CallId>) -> RuntimeFuture<'_, Value> {
         Box::pin(async move {
             let peer = if parent.is_some() {
-                self.wire()
+                self.live.wire()
             } else {
                 self.current().await?
             };

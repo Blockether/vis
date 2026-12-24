@@ -30,16 +30,26 @@ impl NativeConfigFiles {
         let Some(mut budget) = PARSED_INPUT_LIMIT.checked_sub(text.len()) else {
             return parse(text);
         };
-        let mut entries = self.parsed.lock();
-        if let Some(position) = entries.iter().position(|(key, _)| key == text)
-            && let Some(entry) = entries.remove(position)
-        {
-            let value = entry.1.clone();
-            entries.push_front(entry);
+        let kept = {
+            let mut entries = self.parsed.lock();
+            let position = entries.iter().position(|(key, _)| key == text);
+            position
+                .and_then(|position| entries.remove(position))
+                .map(|entry| {
+                    let value = entry.1.clone();
+                    entries.push_front(entry);
+                    value
+                })
+        };
+        if let Some(value) = kept {
             return value;
         }
+        // Other readers do not wait for this parse. Two readers of a new text can
+        // both parse it: the values are the same.
         let value = parse(text);
         if value.as_ref().is_none_or(|value| fits(value, &mut budget)) {
+            let mut entries = self.parsed.lock();
+            entries.retain(|(key, _)| key != text);
             entries.push_front((text.into(), value.clone()));
             entries.truncate(PARSED_ENTRIES);
         }
@@ -483,7 +493,6 @@ mod tests {
     }
 
     use super::*;
-    use std::sync::atomic::Ordering;
 
     #[cfg(unix)]
     #[test]
@@ -498,9 +507,9 @@ mod tests {
         };
         let key = path.to_string_lossy().into_owned();
         assert_eq!(read(&paths).text[&key], "model: small");
-        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let reads = std::cell::Cell::new(0);
         let counted = |paths: &ConfigPaths| {
-            reads.fetch_add(1, Ordering::SeqCst);
+            reads.set(reads.get() + 1);
             read_files(paths)
         };
         let settled = std::time::Duration::ZERO;
@@ -512,11 +521,7 @@ mod tests {
             read_cached_after(&paths, counted, settled).text[&key],
             "model: small"
         );
-        assert_eq!(
-            reads.load(Ordering::SeqCst),
-            0,
-            "an unchanged set is read again"
-        );
+        assert_eq!(reads.get(), 0, "an unchanged set is read again");
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
         std::io::Write::write_all(&mut &file, b"model: large").unwrap();
@@ -563,6 +568,21 @@ mod tests {
             Some(first)
         );
         assert_eq!(files.parse("model: large"), Some(second));
+    }
+
+    #[test]
+    fn a_long_parse_does_not_stop_other_readers() {
+        let files = NativeConfigFiles::default();
+        let value = files.parse_cached("model: small", |text| {
+            // The lock panics in a debug build when this thread already has it.
+            assert!(files.parse("model: large").is_some());
+            files.parse(text)
+        });
+        assert_eq!(files.parsed.lock().len(), 2, "a text is kept twice");
+        assert_eq!(
+            files.parse_cached("model: small", |_| panic!("already parsed")),
+            value
+        );
     }
 
     #[test]

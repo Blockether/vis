@@ -4,7 +4,7 @@ mod absent;
 use super::*;
 use std::sync::{
     Arc, Mutex as SharedMutex, PoisonError, Weak,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::watch;
 use vis_codec::lock::Lock;
@@ -13,12 +13,19 @@ use vis_gateway_core::extensions::{AuthPrint, ProviderBindings, ProviderCallback
 const MAX_SCOPES: usize = 16;
 const CALLBACK_MS: u64 = 5_000;
 
+/// Lock order: `table`, then `absent`.
 #[derive(Default)]
 pub(super) struct Scopes {
-    generation: AtomicU64,
-    loaded: Lock<BTreeMap<String, Loaded>>,
+    table: Lock<Table>,
     loading: ScopeLoads,
     absent: absent::Absent,
+}
+
+#[derive(Default)]
+struct Table {
+    /// Counts the reloads. What a load found before a reload is not kept.
+    generation: u64,
+    rows: BTreeMap<String, Loaded>,
 }
 
 struct Loaded {
@@ -43,20 +50,31 @@ impl Drop for Loaded {
 
 impl Scopes {
     pub(super) fn reap(&self) {
-        self.loaded.lock().retain(|_, entry| entry.lease.live());
+        self.table.lock().rows.retain(|_, entry| entry.lease.live());
     }
 
     pub(super) fn release(&self, sid: &str) {
-        self.loaded.lock().remove(sid);
+        self.table.lock().rows.remove(sid);
     }
 
     pub(super) fn invalidate(&self, root: Option<&Path>) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        self.absent.clear();
         let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
-        self.loaded
-            .lock()
+        let mut table = self.table.lock();
+        table.generation = table.generation.wrapping_add(1);
+        self.absent.clear();
+        table
+            .rows
             .retain(|_, entry| !covers(root.as_deref(), entry.root.as_deref()));
+    }
+
+    /// Run `keep` on the rows, unless a reload came after `generation`.
+    fn keep(&self, generation: u64, keep: impl FnOnce(&mut BTreeMap<String, Loaded>)) -> bool {
+        let mut table = self.table.lock();
+        let is_current = table.generation == generation;
+        if is_current {
+            keep(&mut table.rows);
+        }
+        is_current
     }
 }
 
@@ -142,6 +160,20 @@ impl Lease {
         })
     }
 
+    /// The sign-in of `id` that runs now, or a new one. True when the caller must run it.
+    fn flight(&self, id: &str) -> (Arc<AuthFlight>, bool) {
+        let mut auth = self.auth.lock();
+        if let Some(current) = auth.get(id).and_then(Weak::upgrade) {
+            return (current, false);
+        }
+        let flight = Arc::new(AuthFlight {
+            output: Default::default(),
+            done: watch::channel(None).0,
+        });
+        auth.insert(id.into(), Arc::downgrade(&flight));
+        (flight, true)
+    }
+
     fn managed(&self, id: &str) -> bool {
         self.provider(id).is_some_and(|row| {
             row["is_managed"] == true
@@ -164,23 +196,17 @@ impl Lease {
         if !self.managed(id) {
             return self.invoke_callback(id, "auth_fn", Vec::new(), print).await;
         }
-        let current = self.auth.lock().get(id).and_then(Weak::upgrade);
-        if let Some(current) = current {
-            current.follow(print.as_ref());
-            let mut done = current.done.subscribe();
-            drop(current);
+        let (flight, is_new) = self.flight(id);
+        flight.follow(print.as_ref());
+        if !is_new {
+            let mut done = flight.done.subscribe();
+            drop(flight);
             let outcome = done
                 .wait_for(Option::is_some)
                 .await
                 .map_err(|_| revoked())?;
             return outcome.clone().ok_or_else(revoked)?;
         }
-        let flight = Arc::new(AuthFlight {
-            output: Default::default(),
-            done: watch::channel(None).0,
-        });
-        flight.follow(print.as_ref());
-        self.auth.lock().insert(id.into(), Arc::downgrade(&flight));
         // A failed lookup is not evidence that a new sign-in is necessary.
         let known = async || {
             let token = self.invoke(id, "get_token_fn", Vec::new()).await?;
@@ -345,7 +371,7 @@ impl Installed {
             return Ok(None);
         };
         if facts.session.archived_at.is_some() {
-            self.provider_scopes.loaded.lock().remove(session);
+            self.provider_scopes.release(session);
             return Ok(None);
         }
         if self.resources.is_none() || self.gateway.lock().strong_count() == 0 {
@@ -371,14 +397,14 @@ impl Installed {
                 }) && path.is_dir()
             },
         ) {
-            self.provider_scopes.loaded.lock().remove(session);
+            self.provider_scopes.release(session);
             return Ok(None);
         }
         let scopes = &self.provider_scopes;
         let _load = scopes.loading.lock(session).await;
-        {
-            let mut rows = scopes.loaded.lock();
-            if let Some(row) = rows.get_mut(session).filter(|row| {
+        let generation = {
+            let mut table = scopes.table.lock();
+            if let Some(row) = table.rows.get_mut(session).filter(|row| {
                 row.runtime == *runtime
                     && row.root == root
                     && row.sources == sources
@@ -387,9 +413,9 @@ impl Installed {
                 row.used = Instant::now();
                 return Ok(Some(row.lease.clone()));
             }
-            rows.remove(session);
-        }
-        let generation = scopes.generation.load(Ordering::SeqCst);
+            table.rows.remove(session);
+            table.generation
+        };
         let Some(package) = self.package(runtime).filter(|package| can_run(package)) else {
             return Ok(None);
         };
@@ -422,10 +448,8 @@ impl Installed {
             .await
             .unwrap_or(true);
             if !declares {
-                if let Some(stamp) = stamp
-                    && generation == scopes.generation.load(Ordering::SeqCst)
-                {
-                    scopes.absent.note(scope, stamp);
+                if let Some(stamp) = stamp {
+                    scopes.keep(generation, |_| scopes.absent.note(scope, stamp));
                 }
                 return Ok(None);
             }
@@ -437,7 +461,7 @@ impl Installed {
                 .await
                 .map_err(|_| revoked())?,
         };
-        if generation != scopes.generation.load(Ordering::SeqCst) || !catalog.workers.is_active() {
+        if !catalog.workers.is_active() {
             return Err(revoked());
         }
         let lease = Arc::new(Lease {
@@ -447,35 +471,96 @@ impl Installed {
             probe: Default::default(),
             auth: Default::default(),
         });
-        let mut rows = scopes.loaded.lock();
-        if rows.len() >= MAX_SCOPES
-            && let Some(id) = rows
-                .iter()
-                .min_by_key(|(_, row)| row.used)
-                .map(|(id, _)| id.clone())
-        {
-            rows.remove(&id);
+        let row = Loaded {
+            root,
+            runtime: runtime.to_owned(),
+            sources,
+            used: Instant::now(),
+            lease: lease.clone(),
+        };
+        if !scopes.keep(generation, |rows| insert(rows, session, row)) {
+            return Err(revoked());
         }
-        rows.insert(
-            session.into(),
-            Loaded {
-                root,
-                runtime: runtime.to_owned(),
-                sources,
-                used: Instant::now(),
-                lease: lease.clone(),
-            },
-        );
         Ok(Some(lease))
     }
 }
 
+/// Add the scope of a session. The scope that waited longest makes room for it.
+fn insert(rows: &mut BTreeMap<String, Loaded>, session: &str, row: Loaded) {
+    if rows.len() >= MAX_SCOPES
+        && let Some(id) = rows
+            .iter()
+            .min_by_key(|(_, row)| row.used)
+            .map(|(id, _)| id.clone())
+    {
+        rows.remove(&id);
+    }
+    rows.insert(session.into(), row);
+}
+
 #[cfg(test)]
-#[test]
-fn a_project_reload_covers_the_folders_of_the_project() {
-    let path = |text| Some(Path::new(text));
-    assert!(covers(None, None) && covers(None, path("/a")));
-    assert!(covers(path("/a"), path("/a")) && covers(path("/a"), path("/a/b")));
-    assert!(!covers(path("/a"), path("/ab")) && !covers(path("/a/b"), path("/a")));
-    assert!(!covers(path("/a"), None));
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use vis_gateway_core::testing::race;
+
+    fn lease() -> Arc<Lease> {
+        Arc::new(Lease {
+            session: "s".into(),
+            active: AtomicBool::new(true),
+            worker: Arc::default(),
+            probe: Default::default(),
+            auth: Default::default(),
+        })
+    }
+
+    #[test]
+    fn a_project_reload_covers_the_folders_of_the_project() {
+        let path = |text| Some(Path::new(text));
+        assert!(covers(None, None) && covers(None, path("/a")));
+        assert!(covers(path("/a"), path("/a")) && covers(path("/a"), path("/a/b")));
+        assert!(!covers(path("/a"), path("/ab")) && !covers(path("/a/b"), path("/a")));
+        assert!(!covers(path("/a"), None));
+    }
+
+    #[test]
+    fn a_reload_ends_a_scope_that_loads_at_the_same_time() {
+        race(
+            || (Scopes::default(), lease()),
+            |(scopes, lease)| {
+                let row = Loaded {
+                    root: None,
+                    runtime: "runtime".into(),
+                    sources: ConfigSources::default(),
+                    used: Instant::now(),
+                    lease: lease.clone(),
+                };
+                scopes.keep(0, |rows| insert(rows, "s", row));
+            },
+            |(scopes, _)| scopes.invalidate(None),
+            |(scopes, lease)| {
+                assert!(scopes.table.lock().rows.is_empty());
+                assert!(!lease.live());
+            },
+        );
+    }
+
+    #[test]
+    fn two_first_callers_share_one_sign_in() {
+        let join = |(lease, flights, starts): &(Arc<Lease>, Lock<Vec<_>>, AtomicUsize)| {
+            let (flight, is_new) = lease.flight("one");
+            starts.fetch_add(usize::from(is_new), Ordering::SeqCst);
+            flights.lock().push(flight);
+        };
+        race(
+            || (lease(), Lock::default(), AtomicUsize::new(0)),
+            join,
+            join,
+            |(_, flights, starts)| {
+                assert_eq!(starts.into_inner(), 1);
+                let flights = flights.into_inner();
+                assert!(Arc::ptr_eq(&flights[0], &flights[1]));
+            },
+        );
+    }
 }

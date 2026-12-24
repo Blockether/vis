@@ -1,6 +1,5 @@
 //! Restart stopped extension workers on the next independent call. Never replay a call.
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex as Shared, PoisonError},
@@ -107,22 +106,80 @@ fn installed(
         session,
         name,
         hello,
-        live: Lock::new(wire),
+        live: LiveWire::new(wire),
         bound: Lock::new(None),
-        closed: AtomicBool::new(false),
         restart: Mutex::new(()),
         deferred: Lock::new(None),
         key: Lock::new(None),
     }
 }
+
+/// The worker of a scope that can restart. The scope closes once, and a worker that
+/// starts after that is stopped, not kept.
+pub(super) struct LiveWire(Lock<Slot>);
+
+struct Slot {
+    wire: Arc<dyn RuntimeWorker>,
+    is_closed: bool,
+}
+
+impl LiveWire {
+    pub(super) fn new(wire: Arc<dyn RuntimeWorker>) -> Self {
+        Self(Lock::new(Slot {
+            wire,
+            is_closed: false,
+        }))
+    }
+
+    pub(super) fn wire(&self) -> Arc<dyn RuntimeWorker> {
+        self.0.lock().wire.clone()
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.0.lock().is_closed
+    }
+
+    /// True when the scope is open and its worker runs.
+    pub(super) fn is_active(&self) -> bool {
+        let wire = {
+            let slot = self.0.lock();
+            (!slot.is_closed).then(|| slot.wire.clone())
+        };
+        wire.is_some_and(|wire| wire.is_active())
+    }
+
+    /// Use `next` from now on. False, and `next` stops, when the scope closed.
+    pub(super) fn replace(&self, next: &Arc<dyn RuntimeWorker>) -> bool {
+        let is_open = {
+            let mut slot = self.0.lock();
+            if !slot.is_closed {
+                slot.wire = next.clone();
+            }
+            !slot.is_closed
+        };
+        if !is_open {
+            next.abort();
+        }
+        is_open
+    }
+
+    pub(super) fn close(&self) {
+        let wire = {
+            let mut slot = self.0.lock();
+            slot.is_closed = true;
+            slot.wire.clone()
+        };
+        wire.abort();
+    }
+}
+
 struct Installed {
     open: Box<dyn Fn() -> RuntimeFuture<'static, Opened> + Send + Sync>,
     session: String,
     name: String,
-    live: Lock<Arc<dyn RuntimeWorker>>,
+    live: LiveWire,
     hello: Capabilities,
     bound: Lock<Option<(Bind, Value)>>,
-    closed: AtomicBool,
     restart: Mutex<()>,
     /// The learned bind answer while no process has started.
     deferred: Lock<Option<Value>>,
@@ -138,16 +195,12 @@ pub(super) fn worker_fault(message: impl Into<String>) -> Fault {
 }
 
 impl Installed {
-    fn live(&self) -> Arc<dyn RuntimeWorker> {
-        self.live.lock().clone()
-    }
-
     async fn current(&self) -> Result<Arc<dyn RuntimeWorker>, Fault> {
         let _restart = self.restart.lock().await;
-        if self.closed.load(Ordering::SeqCst) {
+        if self.live.is_closed() {
             return Err(worker_fault("The extension scope is closed."));
         }
-        let prior = self.live();
+        let prior = self.live.wire();
         if prior.is_active() {
             return Ok(prior);
         }
@@ -167,7 +220,9 @@ impl Installed {
                 ),
             );
         })?;
-        self.live.replace(next.clone());
+        if !self.live.replace(&next) {
+            return Err(worker_fault("The extension scope is closed."));
+        }
         Ok(next)
     }
 
@@ -178,14 +233,14 @@ impl Installed {
             .clone()
             .ok_or_else(|| worker_fault("The worker stopped before binding."))?;
         let (next, hello) = (self.open)().await?;
-        if hello != self.hello || self.closed.load(Ordering::SeqCst) {
+        if hello != self.hello || self.live.is_closed() {
             next.abort();
             return Err(worker_fault(
                 "The runtime capabilities changed after restart.",
             ));
         }
         let bound = next.request(Frame::Bind(bind)).await?;
-        if expected != bound || self.closed.load(Ordering::SeqCst) {
+        if expected != bound {
             next.abort();
             return Err(worker_fault("The runtime binding changed after restart."));
         }
@@ -198,7 +253,7 @@ impl Installed {
             return Ok(Value::Null);
         }
         if matches!(op, Frame::Cancel { .. }) {
-            let wire = self.live();
+            let wire = self.live.wire();
             return wire.request(op).await;
         }
         let binding = if let Frame::Bind(bind) = &op {
@@ -223,7 +278,7 @@ impl Installed {
 
     async fn nested(&self, call: Call, parent: Option<CallId>) -> Result<Value, Fault> {
         let wire = if parent.is_some() {
-            self.live()
+            self.live.wire()
         } else {
             self.current().await?
         };
@@ -233,21 +288,19 @@ impl Installed {
 
 impl RuntimeWorker for Installed {
     fn abort(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.live().abort();
+        self.live.close();
     }
 
     fn is_active(&self) -> bool {
-        !self.closed.load(Ordering::SeqCst)
-            && (self.deferred.lock().is_some() || self.live().is_active())
+        self.live.is_active() || self.deferred.lock().is_some() && !self.live.is_closed()
     }
 
     fn process_key(&self) -> usize {
-        self.live().process_key()
+        self.live.wire().process_key()
     }
 
     fn is_busy(&self) -> bool {
-        self.live().is_busy()
+        self.live.wire().is_busy()
     }
 
     fn request(&self, op: Frame) -> RuntimeFuture<'_, Value> {
@@ -351,6 +404,29 @@ mod tests {
         assert!(peer.timed_call(call(), 100).await.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         (peer, calls)
+    }
+
+    #[test]
+    fn a_worker_that_starts_while_the_scope_closes_stops() {
+        let hook = || -> Arc<dyn RuntimeWorker> {
+            Arc::new(Hook {
+                active: AtomicBool::new(true),
+                changed: false,
+                calls: Arc::default(),
+            })
+        };
+        vis_gateway_core::testing::race(
+            || (LiveWire::new(hook()), hook()),
+            |(live, next)| {
+                live.replace(next);
+            },
+            |(live, _)| live.close(),
+            |(live, next)| {
+                assert!(!live.is_active());
+                assert!(!live.wire().is_active(), "a closed scope keeps a worker");
+                assert!(!next.is_active(), "the new worker runs without an owner");
+            },
+        );
     }
 
     #[tokio::test]

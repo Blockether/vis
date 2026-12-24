@@ -880,14 +880,15 @@ struct InvocationGuard<'a> {
 impl Drop for InvocationGuard<'_> {
     fn drop(&mut self) {
         self.lease.revoked.store(true, Ordering::Release);
+        // Stop first: the next call then sees a busy or a stopped session.
+        if !self.finished {
+            self.session.stop_now();
+        }
         *self
             .session
             .active
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        if !self.finished {
-            self.session.stop_now();
-        }
     }
 }
 
@@ -910,6 +911,38 @@ impl driver::Tools for Session {
 }
 
 impl Session {
+    /// Start the lease of one call. A refusal says whether it is fatal.
+    fn admit(&self, invocation: &Invocation) -> Result<Arc<Lease>, (&'static str, bool)> {
+        // The number changes only under this lock, so two calls never share an ID.
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.is_some() {
+            return Err(("The session worker is busy.", false));
+        }
+        let sequence = self
+            .sequence
+            .load(Ordering::SeqCst)
+            .checked_add(1)
+            .ok_or(("Tool call limit reached.", true))?;
+        self.sequence.store(sequence, Ordering::SeqCst);
+        let lease = Arc::new(Lease {
+            // The shell names its logs after the block that started them.
+            id: CallId(format!(
+                "turn-{}-step-{}-form-{}-{sequence}",
+                invocation.run.turn_id,
+                invocation.iteration,
+                invocation.index + 1
+            )),
+            revoked: AtomicBool::new(false),
+            activity: Mutex::default(),
+            attachments: Mutex::default(),
+        });
+        *active = Some(Arc::clone(&lease));
+        Ok(lease)
+    }
+
     pub fn run_with_activity<'a>(
         &'a self,
         invocation: Invocation,
@@ -919,32 +952,10 @@ impl Session {
             if let Some(error) = self.preflight(&invocation) {
                 return failed(error, true);
             }
-            let Some(sequence) = self.sequence.load(Ordering::SeqCst).checked_add(1) else {
-                return failed("Tool call limit reached.".into(), true);
+            let lease = match self.admit(&invocation) {
+                Ok(lease) => lease,
+                Err((error, fatal)) => return failed(error.into(), fatal),
             };
-            let lease = Arc::new(Lease {
-                // The shell names its logs after the block that started them.
-                id: CallId(format!(
-                    "turn-{}-step-{}-form-{}-{sequence}",
-                    invocation.run.turn_id,
-                    invocation.iteration,
-                    invocation.index + 1
-                )),
-                revoked: AtomicBool::new(false),
-                activity: Mutex::default(),
-                attachments: Mutex::default(),
-            });
-            {
-                let mut active = self
-                    .active
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if active.is_some() {
-                    return failed("The session worker is busy.".into(), false);
-                }
-                *active = Some(Arc::clone(&lease));
-            }
-            self.sequence.store(sequence, Ordering::SeqCst);
             let mut guard = InvocationGuard {
                 session: self,
                 lease: Arc::clone(&lease),
@@ -1304,6 +1315,65 @@ mod tests {
             other_callbacks: None,
             skills: None,
         }
+    }
+
+    struct Quiet;
+    impl RuntimeWorker for Quiet {
+        fn abort(&self) {}
+        fn request(
+            &self,
+            _: vis_guest::runtime::Operation,
+        ) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[test]
+    fn two_calls_never_share_an_id() {
+        use vis_codec::lock::Lock;
+        use vis_engine::driver::Run;
+        let session = Session {
+            worker: Box::new(Quiet),
+            dispatcher: Dispatcher {
+                commands: mpsc::channel().0,
+                thread: None,
+            },
+            active: Active::default(),
+            stopped: AtomicBool::new(false),
+            sequence: AtomicU64::new(0),
+            session: "session".into(),
+            tool_name: "run".into(),
+            limits: Object::new(),
+        };
+        let call = Invocation {
+            run: Run {
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+                run_id: "run".into(),
+            },
+            iteration: 1,
+            index: 0,
+            call: serde_json::from_value(
+                serde_json::json!({"id": "call", "name": "run", "input": null}),
+            )
+            .unwrap(),
+            source: String::new(),
+            provider: None,
+        };
+        let ids = Lock::new(std::collections::BTreeSet::new());
+        let run = |(): &()| {
+            let Ok(lease) = session.admit(&call) else {
+                return;
+            };
+            drop(InvocationGuard {
+                session: &session,
+                lease: Arc::clone(&lease),
+                finished: true,
+            });
+            assert!(ids.lock().insert(lease.id.0.clone()), "an ID came twice");
+        };
+        vis_gateway_core::testing::race(|| (), run, run, |()| ());
+        assert!(ids.lock().len() > 3000);
     }
 
     #[test]

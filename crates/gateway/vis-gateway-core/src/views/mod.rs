@@ -766,10 +766,25 @@ pub(crate) fn id(gw: &Gateway) -> Result<String, ApiError> {
 }
 
 /// Publish `view.open`. An opened app carries the surfaces that the settings of
-/// the person give it.
+/// the person give it. A view that closed in the meantime closes again: a client
+/// that got the close first else keeps it open.
 async fn publish_opened(gw: &Gateway, entry: &Entry, view: Value) -> Result<(), ApiError> {
     let view = gw.views().shown_one(gw, view).await;
-    publish(gw, entry, Kind::ViewOpen, json!({"view":view})).await
+    publish(gw, entry, Kind::ViewOpen, json!({"view":view})).await?;
+    // A replaced app has a text as its result, and its id is open again.
+    match entry.result().filter(Value::is_object) {
+        Some(result) => publish(gw, entry, Kind::ViewClose, closing(entry, &result)).await,
+        None => Ok(()),
+    }
+}
+
+/// The `view.close` fields. The answers of an input stay with its owner.
+fn closing(entry: &Entry, result: &Value) -> Value {
+    if entry.is_input {
+        json!({"result":{"reason":result["reason"]}})
+    } else {
+        json!({"result":result,"record_turn_id":null})
+    }
 }
 
 async fn publish(gw: &Gateway, entry: &Entry, kind: Kind, body: Value) -> Result<(), ApiError> {
@@ -1289,13 +1304,7 @@ impl ViewRegistry {
             self.notify_watches(entry);
             entry.feed.clear_validations(u64::MAX);
             saved.await?;
-            publish(
-                gw,
-                entry,
-                Kind::ViewClose,
-                json!({"result":verdict,"record_turn_id":null}),
-            )
-            .await?;
+            publish(gw, entry, Kind::ViewClose, closing(entry, &verdict)).await?;
             Ok(status(entry))
         })
     }
