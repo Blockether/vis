@@ -1,5 +1,6 @@
 //! Shared live voice public state and media controls.
 
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use vis_contract::voice::{
@@ -85,8 +86,36 @@ pub enum Control {
     EndSession,
 }
 
-fn integer(value: &Value) -> Option<u32> {
-    value.as_u64().and_then(|n| n.try_into().ok())
+/// The JSON of a control message. Another key, or a value of another type, refuses it.
+#[derive(Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+enum ControlMessage {
+    #[serde(rename = "output.interrupt")]
+    Interrupt { output_epoch: u32, reason: Stop },
+    #[serde(rename = "playback.receipt")]
+    Receipt {
+        output_epoch: u32,
+        segment_id: u32,
+        played: u32,
+    },
+    #[serde(rename = "capture.mute")]
+    MuteInput { muted: bool },
+    #[serde(rename = "output.mute")]
+    MuteOutput { muted: bool },
+    #[serde(rename = "task.cancel")]
+    Cancel { turn_id: String },
+    #[serde(rename = "heartbeat")]
+    Heartbeat {},
+    #[serde(rename = "session.end")]
+    EndSession {},
+}
+
+/// Why a client stops the output.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Stop {
+    StopSpeech,
+    DeviceChange,
 }
 
 pub fn parse_control(bytes: &[u8]) -> Result<Control, ControlError> {
@@ -106,36 +135,34 @@ pub fn parse_control(bytes: &[u8]) -> Result<Control, ControlError> {
             return Err(ControlError::Media);
         }
     }
-    let n = object.len();
-    let u = |k| integer(&value[k]).ok_or(ControlError::Control);
-    let bool = || value["muted"].as_bool().ok_or(ControlError::Control);
-    Ok(
-        match (value["type"].as_str().ok_or(ControlError::Control)?, n) {
-            ("output.interrupt", 3) => {
-                let reason = match value["reason"].as_str() {
-                    Some("stop_speech") => "stop_speech",
-                    Some("device_change") => "device_change",
-                    _ => return Err(ControlError::Control),
-                };
-                Control::Interrupt(u("output_epoch")?, reason)
+    let message = ControlMessage::deserialize(value).map_err(|_| ControlError::Control)?;
+    Ok(match message {
+        ControlMessage::Interrupt {
+            output_epoch,
+            reason,
+        } => {
+            let reason = match reason {
+                Stop::StopSpeech => "stop_speech",
+                Stop::DeviceChange => "device_change",
+            };
+            Control::Interrupt(output_epoch, reason)
+        }
+        ControlMessage::Receipt {
+            output_epoch,
+            segment_id,
+            played,
+        } => Control::Receipt(output_epoch, segment_id, played),
+        ControlMessage::MuteInput { muted } => Control::MuteInput(muted),
+        ControlMessage::MuteOutput { muted } => Control::MuteOutput(muted),
+        ControlMessage::Cancel { turn_id } => {
+            if !crate::routes::common::valid_uuid(&turn_id) {
+                return Err(ControlError::Control);
             }
-            ("playback.receipt", 4) => {
-                Control::Receipt(u("output_epoch")?, u("segment_id")?, u("played")?)
-            }
-            ("capture.mute", 2) => Control::MuteInput(bool()?),
-            ("output.mute", 2) => Control::MuteOutput(bool()?),
-            ("task.cancel", 2) => Control::Cancel(
-                value["turn_id"]
-                    .as_str()
-                    .filter(|s| crate::routes::common::valid_uuid(s))
-                    .ok_or(ControlError::Control)?
-                    .to_owned(),
-            ),
-            ("heartbeat", 1) => Control::Heartbeat,
-            ("session.end", 1) => Control::EndSession,
-            _ => return Err(ControlError::Control),
-        },
-    )
+            Control::Cancel(turn_id)
+        }
+        ControlMessage::Heartbeat {} => Control::Heartbeat,
+        ControlMessage::EndSession {} => Control::EndSession,
+    })
 }
 
 #[cfg(test)]

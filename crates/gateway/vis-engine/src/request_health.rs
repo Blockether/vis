@@ -6,6 +6,7 @@ use crate::{
     driver::CallRequest,
     image_tokens,
 };
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use vis_contract::gateway::TurnUtilization;
@@ -28,6 +29,30 @@ struct Reading {
     start: u64,
     input: u64,
     read: u64,
+}
+
+/// What the provider read from its prompt cache for the last requests of a route.
+#[derive(Serialize)]
+struct PromptCache<'a> {
+    kind: &'static str,
+    provider_id: &'a str,
+    model: &'a str,
+    is_fresh: bool,
+    latest_age_ms: u64,
+    fresh_for_ms: u64,
+    window_size: usize,
+    sample_count: u64,
+    #[serde(flatten)]
+    hits: Option<CacheHits>,
+}
+
+#[derive(Serialize)]
+struct CacheHits {
+    hit_requests: u64,
+    input_tokens: u64,
+    cache_read_tokens: u64,
+    token_read_percent: u64,
+    request_hit_percent: u64,
 }
 
 impl CacheMeter {
@@ -65,20 +90,25 @@ impl CacheMeter {
             },
         );
         let age = now.saturating_sub(start);
-        let mut result = json!({
-            "kind":"provider-prompt-cache", "provider_id":route.provider, "model":route.model,
-            "is_fresh":fresh(start), "latest_age_ms":age, "fresh_for_ms":CACHE_FRESH_MS,
-            "window_size":CACHE_WINDOW, "sample_count":count
+        let percent =
+            |part: u64, total: u64| (100.0 * part as f64 / total.max(1) as f64).round() as u64;
+        let result = json!(PromptCache {
+            kind: "provider-prompt-cache",
+            provider_id: &route.provider,
+            model: &route.model,
+            is_fresh: fresh(start),
+            latest_age_ms: age,
+            fresh_for_ms: CACHE_FRESH_MS,
+            window_size: CACHE_WINDOW,
+            sample_count: count,
+            hits: (count > 0).then(|| CacheHits {
+                hit_requests: hits,
+                input_tokens: input,
+                cache_read_tokens: read,
+                token_read_percent: percent(read, input),
+                request_hit_percent: percent(hits, count),
+            }),
         });
-        if count > 0 {
-            let percent =
-                |part: u64, total: u64| (100.0 * part as f64 / total.max(1) as f64).round() as u64;
-            result["hit_requests"] = json!(hits);
-            result["input_tokens"] = json!(input);
-            result["cache_read_tokens"] = json!(read);
-            result["token_read_percent"] = json!(percent(read, input));
-            result["request_hit_percent"] = json!(percent(hits, count));
-        }
         self.0.push_back((route.clone(), samples));
         if self.0.len() > crate::cache::ROUTE_LIMIT {
             self.0.pop_front();
@@ -177,7 +207,7 @@ impl std::io::Write for Length {
     }
 }
 
-fn json_tokens(value: &impl serde::Serialize) -> u64 {
+fn json_tokens(value: &impl Serialize) -> u64 {
     let mut length = Length::default();
     // The maps of a request have only string keys, so this always serializes.
     serde_json::to_writer(&mut length, value).map_or(0, |()| estimate(length.0))

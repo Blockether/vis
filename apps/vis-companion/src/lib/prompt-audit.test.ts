@@ -176,10 +176,8 @@ describe('decisions', () => {
 describe('the gateway schema', () => {
   it('offers the verdicts and the roles that this module speaks', () => {
     expect(def('prompt_audit_verdict').enum).toEqual([...PROMPT_AUDIT_VERDICTS]);
-    expect(def('prompt_audit_variant').properties?.audience).toEqual({
-      type: 'string',
-      enum: [...PROMPT_AUDIT_AUDIENCES],
-    });
+    expect(def('prompt_audit_variant').properties?.audience).toEqual({ $ref: '#/$defs/session_role' });
+    expect(def('session_role').enum).toEqual([...PROMPT_AUDIT_AUDIENCES]);
   });
 
   it('sends the state, its variants, parts and decisions as this module types them', () => {

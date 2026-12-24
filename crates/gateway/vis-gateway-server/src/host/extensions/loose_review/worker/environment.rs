@@ -5,7 +5,7 @@ use crate::{config::NativeConfigFiles, host::extensions::package::gateway_call::
 use serde::Deserialize;
 use std::sync::Arc;
 use vis_config::{Config, ConfigPaths, ConfigSources};
-use vis_contract::open::or_default;
+use vis_contract::{foreign, open::or_default};
 
 const MAX_DOTENV_BYTES: u64 = 256 * 1024;
 
@@ -39,7 +39,7 @@ impl Environment {
         .await
         .ok()?;
         Some(Self {
-            declared: sources_of(&config.raw()["environment"]),
+            declared: sources_of(&foreign::view::<Variables>(config.raw()).environment),
             root: root.map(Path::to_owned),
             dotenv: None,
         })
@@ -85,6 +85,13 @@ impl Environment {
         let value = value.trim();
         (!value.is_empty() && !value.contains('\0')).then(|| value.to_owned())
     }
+}
+
+/// The variables that the configuration declares, each in one of several shapes.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Variables {
+    environment: Value,
 }
 
 /// The names that the configuration gives a source. Null and false give none. An entry of

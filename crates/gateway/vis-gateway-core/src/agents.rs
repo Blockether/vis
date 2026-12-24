@@ -11,11 +11,12 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fmt,
     future::Future,
     sync::{
-        Arc, OnceLock,
+        Arc, LazyLock, OnceLock,
         atomic::{AtomicI64, Ordering},
     },
 };
@@ -36,6 +37,7 @@ use vis_contract::{
         CouncilWatchTaskKind,
     },
     event::{BlockUpdated, Payload, StepTextField, StepUpdated, TaskChanged},
+    foreign,
     gateway::StepStatus,
     ids::{AgentRef, SessionId, TurnId},
     nullable::Nullable,
@@ -397,19 +399,18 @@ pub(crate) fn is_own(row: &Agent, sid: &str) -> bool {
     row.parent_id.as_str() == sid || row.leader_id.as_str() == sid
 }
 
-fn model_pair(value: &Value) -> Option<ModelPin> {
-    Some(ModelPin {
-        provider: str_field(value, "provider")?.into(),
-        model: str_field(value, "model")?.into(),
-    })
-}
-
 async fn validate_pair(gw: &Gateway, owner: &str, pair: ModelPin) -> Result<ModelPin, ApiError> {
     gw.services()
         .routing
         .validate_pin_scoped(pair, owner)
         .await
         .map_err(|_| invalid("Provider/model is not available on the shared router"))
+}
+
+fn put(args: &mut Value, key: &str, value: Value) {
+    if let Some(fields) = args.as_object_mut() {
+        fields.insert(key.to_owned(), value);
+    }
 }
 
 fn fit_title(args: &mut Value) -> Result<(), ApiError> {
@@ -421,7 +422,8 @@ fn fit_title(args: &mut Value) -> Result<(), ApiError> {
             ));
         }
         // Only the display label is bounded. Preserve the full task.
-        args["title"] = title.trim().chars().take(60).collect::<String>().into();
+        let title: String = title.trim().chars().take(60).collect();
+        put(args, "title", title.into());
     }
     Ok(())
 }
@@ -456,7 +458,7 @@ fn read_spawn(mut args: Value, batch: bool) -> Result<SpawnRequest, ApiError> {
     let after = read_after(&args)?;
     let role = match args.get("role") {
         None => {
-            args["role"] = json!(AgentRole::Implement);
+            put(&mut args, "role", json!(AgentRole::Implement));
             AgentRole::Implement
         }
         Some(role) => role
@@ -963,26 +965,60 @@ async fn agent_view(gw: &Gateway, row: &Agent) -> Result<Agent, ApiError> {
     Ok(view)
 }
 
-fn priority_list(setting: &Value) -> &Value {
-    static PRESETS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+/// The value of a routing setting.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Routing<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    mode: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    preset: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "foreign::list")]
+    custom: Option<Vec<Pair>>,
+}
+
+/// One entry of a priority list.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+struct Pair {
+    #[serde(deserialize_with = "foreign::filled")]
+    provider: Option<String>,
+    #[serde(deserialize_with = "foreign::filled")]
+    model: Option<String>,
+}
+
+impl Routing<'_> {
+    fn is_custom(&self) -> bool {
+        self.mode == "custom"
+    }
+}
+
+fn priority_list(setting: &Value) -> Vec<Pair> {
+    static PRESETS: LazyLock<BTreeMap<String, Vec<Pair>>> = LazyLock::new(|| {
         serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
             "model-presets.gen.json.zst"
         )))
         .unwrap_or_default()
     });
-    if setting["mode"] == "custom" && setting["custom"].is_array() {
-        &setting["custom"]
-    } else {
-        PRESETS
-            .get(setting["preset"].as_str().unwrap_or("balanced"))
-            .unwrap_or(&Value::Null)
+    let routing: Routing<'_> = foreign::view(setting);
+    let is_custom = routing.is_custom();
+    if let Some(custom) = routing.custom.filter(|_| is_custom) {
+        return custom;
     }
+    let preset = routing.preset.as_deref().unwrap_or("balanced");
+    PRESETS.get(preset).cloned().unwrap_or_default()
 }
 
 /// The provider and model pairs of a routing setting, in order.
 pub(crate) fn listed_pairs(setting: &Value) -> Vec<ModelPin> {
-    let list = priority_list(setting).as_array().into_iter().flatten();
-    list.filter_map(model_pair).collect()
+    let list = priority_list(setting).into_iter();
+    list.filter_map(|pair| {
+        Some(ModelPin {
+            provider: pair.provider?,
+            model: pair.model?,
+        })
+    })
+    .collect()
 }
 
 /// Resolve against one project catalog and its cached limits, never a request per model.
@@ -1022,7 +1058,7 @@ async fn configured_routes(
     else {
         return Ok(None);
     };
-    if priority_list(&setting).as_array().is_none_or(Vec::is_empty) {
+    if priority_list(&setting).is_empty() {
         return Ok(None);
     }
     let wanted = listed_pairs(&setting);
@@ -1043,7 +1079,7 @@ pub(crate) async fn scoped_routes(
     let routes = ordered_routes(setting, rows, |id| {
         !blocked.contains(id) && routing.route_available(id)
     });
-    if routes.is_empty() && setting["mode"] == "custom" {
+    if routes.is_empty() && foreign::view::<Routing<'_>>(setting).is_custom() {
         return Err(ApiError::new(
             503,
             "no-provider",

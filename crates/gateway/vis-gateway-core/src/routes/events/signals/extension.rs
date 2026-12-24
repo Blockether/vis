@@ -1,8 +1,41 @@
 //! The package host supplies the owner, peer, session and active call.
 
 use super::*;
+use vis_contract::foreign;
 
 const MAX_STREAMS: usize = 64;
+
+/// A stream operation of a package worker.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum SignalOp {
+    Open {
+        pattern: String,
+        #[serde(default)]
+        scope: Sent<String>,
+    },
+    Poll {
+        id: String,
+        #[serde(default)]
+        wait_ms: u64,
+    },
+    Close {
+        id: String,
+    },
+}
+
+/// A signal of a package worker. `data_json` has the data as text.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Publication {
+    topic: String,
+    #[serde(default)]
+    scope: Sent<String>,
+    #[serde(default, deserialize_with = "foreign::given")]
+    data: Option<Value>,
+    #[serde(default)]
+    data_json: Sent<String>,
+}
 
 /// Authority for a signal request. The host fills all fields from trusted state.
 #[derive(Debug)]
@@ -38,7 +71,7 @@ impl Gateway {
         }
         self.subscriptions.sweep();
         if publish {
-            return self.extension_publish(name, session, &body);
+            return self.extension_publish(name, session, body);
         }
         let owned = |row: &Row| {
             !row.owner.closed()
@@ -46,17 +79,13 @@ impl Gateway {
                 && matches!(&row.owner, Owner::Extension { name: owner, peer: connection, call: token, .. }
                     if owner == name && connection == peer && token.as_deref() == call)
         };
-        match body["op"].as_str() {
-            Some("open") => {
-                let obj = object(&body, &["op", "pattern", "scope"])?;
-                let topic = obj
-                    .get("pattern")
-                    .and_then(Value::as_str)
-                    .filter(|s| valid_topic(s, true))
-                    .ok_or_else(invalid)?;
-                let scope = obj
-                    .get("scope")
-                    .map(|v| parse_scope(v, session))
+        match strict(body).map_err(|_| invalid())? {
+            SignalOp::Open { pattern, scope } => {
+                if !valid_topic(&pattern, true) {
+                    return Err(invalid());
+                }
+                let scope = (!scope.is_absent())
+                    .then(|| parse_scope(&scope, session))
                     .transpose()?;
                 let mut rows = self.subscriptions.0.lock();
                 if rows
@@ -83,7 +112,7 @@ impl Gateway {
                             call: call.map(Into::into),
                             closed,
                         },
-                        topic: topic.into(),
+                        topic: pattern,
                         scope: scope.map(Into::into),
                         session: session.map(Into::into),
                         queue: VecDeque::new(),
@@ -93,34 +122,30 @@ impl Gateway {
                 );
                 Ok(json!({"id": id}))
             }
-            Some("poll") => {
-                let obj = object(&body, &["op", "id", "wait_ms"])?;
-                let id = optional(obj, "id", usize::MAX)?.ok_or_else(invalid)?;
-                let wait = obj
-                    .get("wait_ms")
-                    .map(|value| value.as_u64().filter(|n| *n <= 60_000).ok_or_else(invalid))
-                    .transpose()?
-                    .unwrap_or_default();
-                if !self.subscriptions.0.lock().get(id).is_some_and(owned) {
+            SignalOp::Poll { id, wait_ms } => {
+                if id.is_empty() || wait_ms > 60_000 {
+                    return Err(invalid());
+                }
+                if !self.subscriptions.0.lock().get(&id).is_some_and(owned) {
                     return Err(not_owned());
                 }
                 // A poll that started before close returns no signal.
-                match self.subscriptions.read(self, id, &owned, wait).await {
+                match self.subscriptions.read(self, &id, &owned, wait_ms).await {
                     Ok(reply) => Ok(reply),
                     Err(_) => Ok(json!({"signal": null})),
                 }
             }
-            Some("close") => {
-                let obj = object(&body, &["op", "id"])?;
-                let id = optional(obj, "id", usize::MAX)?.ok_or_else(invalid)?;
+            SignalOp::Close { id } => {
+                if id.is_empty() {
+                    return Err(invalid());
+                }
                 let mut rows = self.subscriptions.0.lock();
-                if !rows.get(id).is_some_and(owned) {
+                if !rows.get(&id).is_some_and(owned) {
                     return Err(not_owned());
                 }
-                rows.remove(id);
+                rows.remove(&id);
                 Ok(json!({"is_closed": true}))
             }
-            _ => Err(invalid()),
         }
     }
 
@@ -136,15 +161,14 @@ impl Gateway {
         &self,
         name: &str,
         session: Option<&str>,
-        body: &Value,
+        body: Value,
     ) -> Result<Value, ApiError> {
-        let obj = object(body, &["topic", "data", "data_json", "scope"])?;
-        let topic = obj
-            .get("topic")
-            .and_then(Value::as_str)
-            .filter(|s| valid_topic(s, false))
-            .ok_or_else(invalid)?;
-        let scope = parse_scope(&body["scope"], session)?;
+        let body: Publication = strict(body).map_err(|_| invalid())?;
+        let topic = body.topic.as_str();
+        if !valid_topic(topic, false) {
+            return Err(invalid());
+        }
+        let scope = parse_scope(&body.scope, session)?;
         if topic.split('.').next() == Some("vis") {
             return Err(public(
                 403,
@@ -152,18 +176,18 @@ impl Gateway {
                 &format!("vis.bus: only Vis publishes a topic that starts with 'vis.': {topic:?}"),
             ));
         }
-        let data = if let Some(raw) = obj.get("data_json") {
-            let raw = raw
-                .as_str()
-                .filter(|s| s.len() <= MAX_DATA)
-                .ok_or_else(invalid)?;
-            serde_json::from_str(raw).map_err(|_| invalid())?
-        } else {
-            let data = obj.get("data").ok_or_else(invalid)?;
-            if vis_codec::wire::canonical_json_str(data).len() > MAX_DATA {
-                return Err(invalid());
+        let data = match body.data_json {
+            Sent::Value(raw) if raw.len() <= MAX_DATA => {
+                serde_json::from_str(&raw).map_err(|_| invalid())?
             }
-            data.clone()
+            Sent::Value(_) | Sent::Null | Sent::Wrong => return Err(invalid()),
+            Sent::Absent => {
+                let data = body.data.ok_or_else(invalid)?;
+                if vis_codec::wire::canonical_json_str(&data).len() > MAX_DATA {
+                    return Err(invalid());
+                }
+                data
+            }
         };
         let signal = Arc::new(json!({"topic": topic, "data": data, "scope": scope,
             "published_at": self.ports().clock.wall_ms()}));
@@ -188,8 +212,8 @@ fn extension_peer(row: &Row, peer: &str, call: Option<&str>) -> bool {
         if connection == peer && call.is_none_or(|id| token.as_deref() == Some(id)))
 }
 
-fn parse_scope<'a>(value: &'a Value, session: Option<&str>) -> Result<&'a str, ApiError> {
-    match value.as_str() {
+fn parse_scope(scope: &Sent<String>, session: Option<&str>) -> Result<&'static str, ApiError> {
+    match scope.value().map(String::as_str) {
         Some("global") => Ok("global"),
         Some("session") if session.is_some() => Ok("session"),
         _ => Err(invalid()),

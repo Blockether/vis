@@ -1,16 +1,30 @@
 use super::{
-    common::{field, invalid, not_found, path_id, with_account},
+    common::{invalid, not_found, path_id, with_account},
     providers, sessions,
 };
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response, services::ApiFuture, store::ModelPin,
+    ApiError, Gateway, Method, Params, Request, Response,
+    services::{ApiFuture, Catalog},
+    store::ModelPin,
+    views::{Sent, fields},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
+use vis_contract::foreign;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/models", providers::catalog),
     (Method::Patch, "/v1/sessions/:sid/model", patch),
 ];
+
+/// The model that a person chose for a session.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ModelBody {
+    provider: Sent<String>,
+    model: Sent<String>,
+    account: Value,
+}
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
@@ -20,7 +34,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             .ok_or_else(|| not_found("session", &id))?;
         let host = &g.services().providers;
         let model = {
-            let body = req.body_json().await?;
+            let body: ModelBody = fields(req.body_json().await?);
             if found.session.archived_at.is_some() {
                 return Err(ApiError::new(
                     409,
@@ -29,19 +43,13 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 )
                 .extra("session_id", id));
             }
-            let provider = pin_text(&body["provider"])?;
-            let model = pin_text(&body["model"])?;
+            let provider = pin_text(&body.provider)?;
+            let model = pin_text(&body.model)?;
             let account = match (provider, model) {
                 (Some(provider), Some(_)) => {
-                    pin_account(
-                        g,
-                        Some(&found.session.id),
-                        provider,
-                        field(&body, "account"),
-                    )
-                    .await?
+                    pin_account(g, Some(&found.session.id), provider, &body.account).await?
                 }
-                _ if field(&body, "account").is_null() => None,
+                _ if body.account.is_null() => None,
                 _ => return Err(invalid("account needs a provider and a model")),
             };
             if let Some(provider) = provider {
@@ -124,19 +132,24 @@ async fn creation_snapshot(
             configured
         }
     };
-    let model = json!({"model":facts.session.model_pref,"default":default});
-    let active = match &facts.session.model_pref {
-        Some(_) => &model["model"],
-        None => &model["default"],
+    let detail = match (&facts.session.model_pref, &default) {
+        (Some(pref), _) => model_detail(&fleet, &pref.provider, &pref.model),
+        (None, Some(pin)) => model_detail(&fleet, &pin.provider, &pin.model),
+        (None, None) => None,
     };
-    let detail = fleet["providers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|row| row["id"] == active["provider"])
-        .and_then(|row| row["model_details"].as_array())
-        .and_then(|models| models.iter().find(|row| row["name"] == active["model"]));
-    Ok((model, json!({"settings":settings.controls,"detail":detail})))
+    let controls = json!({"settings":settings.controls,"detail":detail});
+    let model = json!({"model":facts.session.model_pref,"default":default});
+    Ok((model, controls))
+}
+
+/// The catalog row of a model, as the router gives it.
+fn model_detail<'a>(fleet: &'a Value, provider: &str, model: &str) -> Option<&'a Value> {
+    let Catalog { providers } = foreign::view(fleet);
+    let mut rows = providers.iter().enumerate();
+    let (provider, row) = rows.find(|(_, row)| row.id.as_deref() == Some(provider))?;
+    let mut models = row.model_details.iter();
+    let model = models.position(|row| row.name.as_deref() == Some(model))?;
+    fleet.pointer(&format!("/providers/{provider}/model_details/{model}"))
 }
 
 pub(super) async fn model_snapshot(
@@ -178,15 +191,13 @@ pub(super) async fn pin_account(
         }
         None => router.snapshot(crate::services::Probe::None).await?,
     };
-    let listed = field(&fleet, "providers")
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| row["id"] == provider)
-        .filter_map(|row| row["accounts"].as_array())
-        .flatten()
-        .any(|row| row["account"] == account);
-    if listed {
+    let Catalog { providers } = foreign::view(&fleet);
+    let is_listed = providers
+        .iter()
+        .filter(|row| row.id.as_deref() == Some(provider))
+        .flat_map(|row| &row.accounts)
+        .any(|row| row.account.as_deref() == Some(account));
+    if is_listed {
         Ok(Some(account.to_owned()))
     } else {
         Err(ApiError::new(
@@ -198,12 +209,9 @@ pub(super) async fn pin_account(
     }
 }
 
-fn pin_text(value: &Value) -> Result<Option<&str>, ApiError> {
-    if value.is_null() {
-        return Ok(None);
+fn pin_text(sent: &Sent<String>) -> Result<Option<&str>, ApiError> {
+    if matches!(sent, Sent::Wrong) {
+        return Err(invalid("provider and model must be text"));
     }
-    value
-        .as_str()
-        .map(|s| Some(s.trim()).filter(|s| !s.is_empty()))
-        .ok_or_else(|| invalid("provider and model must be text"))
+    Ok(sent.text())
 }

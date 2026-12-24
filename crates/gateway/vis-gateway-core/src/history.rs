@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, ops::Range};
 use vis_contract::{
     gateway::{ModelRoute, RequestKind, Step, StepStatus, TurnCouncil},
+    ids::SessionId,
+    nullable::Nullable,
     open::or_default,
 };
 
@@ -431,26 +433,63 @@ fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> Value {
         part: part.to_owned(),
     };
     let answer = saved.answer();
-    let mut turn = json!({"position": position, "status": saved.status,
-        "duration_ms": saved.duration_ms,
-        "usage": {"input_tokens": saved.input_tokens, "output_tokens": saved.output_tokens,
-            "cache_read_tokens": saved.input_cache_read_tokens, "cost": saved.total_cost},
-        "iteration_count": saved.iteration_count, "block_count": saved.block_count,
-        "failed_block_count": saved.failed_block_count,
-        "request": handle(&at("request"), saved.request(), None),
-        "answer": (!answer.trim().is_empty()).then(|| handle(&at("answer"), &answer, None)),
-        "error": saved.error().map(|text| handle(&at("error"), text, None))});
-    if let Some(logs) = logs {
-        turn["iterations"] = row
-            .steps
-            .iter()
-            .map(|it| iteration_row(position, it, &row.calls, logs))
-            .collect();
-    }
-    if saved.request_kind == Some(RequestKind::Council) {
-        turn["author"] = json!(saved.council.map(|council| council.author_session_id));
-    }
-    turn
+    json!(TurnRow {
+        position,
+        status: saved.status,
+        duration_ms: saved.duration_ms,
+        usage: TurnUsage {
+            input_tokens: saved.input_tokens,
+            output_tokens: saved.output_tokens,
+            cache_read_tokens: saved.input_cache_read_tokens,
+            cost: saved.total_cost,
+        },
+        iteration_count: saved.iteration_count,
+        block_count: saved.block_count,
+        failed_block_count: saved.failed_block_count,
+        request: handle(&at("request"), saved.request(), None),
+        answer: (!answer.trim().is_empty()).then(|| handle(&at("answer"), &answer, None)),
+        error: saved.error().map(|text| handle(&at("error"), text, None)),
+        iterations: logs.map(|logs| {
+            let steps = row.steps.iter();
+            steps
+                .map(|it| iteration_row(position, it, &row.calls, logs))
+                .collect()
+        }),
+        author: match (saved.request_kind, saved.council) {
+            (Some(RequestKind::Council), Some(council)) => {
+                Nullable::Value(council.author_session_id)
+            }
+            (Some(RequestKind::Council), None) => Nullable::Null,
+            _ => Nullable::Absent,
+        },
+    })
+}
+
+#[derive(Serialize)]
+struct TurnRow {
+    position: i64,
+    status: Status,
+    duration_ms: Option<i64>,
+    usage: TurnUsage,
+    iteration_count: i64,
+    block_count: i64,
+    failed_block_count: i64,
+    request: Value,
+    answer: Option<Value>,
+    error: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    iterations: Option<Vec<Value>>,
+    /// The session that sent a Council turn.
+    #[serde(skip_serializing_if = "Nullable::is_absent")]
+    author: Nullable<SessionId>,
+}
+
+#[derive(Serialize)]
+struct TurnUsage {
+    input_tokens: i64,
+    output_tokens: i64,
+    cache_read_tokens: i64,
+    cost: f64,
 }
 
 /// The session and its turns in `turns`. A selected range of at most `DETAIL`
@@ -485,7 +524,33 @@ struct Search {
     words: Vec<String>,
     score: usize,
     count: usize,
-    rows: Vec<Value>,
+    rows: Vec<Match>,
+}
+
+/// One line that has the most words of a search.
+#[derive(Serialize)]
+struct Match {
+    #[serde(flatten)]
+    place: Place,
+    line: usize,
+    text: String,
+    source: Value,
+}
+
+/// Where a text of a session is.
+#[derive(Clone, Copy, Serialize)]
+#[serde(untagged)]
+enum Place {
+    Turn {
+        turn: i64,
+        part: &'static str,
+    },
+    Block {
+        turn: i64,
+        iteration: i64,
+        block: i64,
+        part: &'static str,
+    },
 }
 
 impl Search {
@@ -504,7 +569,7 @@ impl Search {
         }
     }
 
-    fn text(&mut self, place: Value, address: &Address, text: &str) {
+    fn text(&mut self, place: Place, address: &Address, text: &str) {
         let mut source = None;
         for (number, line) in text.lines().enumerate() {
             let mut rest = line;
@@ -531,11 +596,54 @@ impl Search {
                     let source = source
                         .get_or_insert_with(|| handle(address, text, None))
                         .clone();
-                    let mut row = place.clone();
-                    row["line"] = json!(number + 1);
-                    row["text"] = json!(piece.trim());
-                    row["source"] = source;
-                    self.rows.push(row);
+                    self.rows.push(Match {
+                        place,
+                        line: number + 1,
+                        text: piece.trim().into(),
+                        source,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Search the texts of one turn and its blocks.
+    fn turn(&mut self, row: &TranscriptTurn) {
+        let saved = Saved::read(row);
+        let turn = saved.position;
+        for (part, text) in [
+            ("request", saved.request()),
+            ("answer", &saved.answer()),
+            ("error", saved.error().unwrap_or_default()),
+        ] {
+            let address = Address::Turn {
+                turn,
+                part: part.to_owned(),
+            };
+            self.text(Place::Turn { turn, part }, &address, text);
+        }
+        for it in &row.steps {
+            let iteration = signed(it.position);
+            for (block, form) in (1..).zip(&it.blocks) {
+                for (part, text) in [
+                    ("code", form.code.value()),
+                    ("stdout", form.stdout.as_ref()),
+                    ("error", form.error.as_ref()),
+                ] {
+                    let Some(text) = text else { continue };
+                    let address = Address::Block {
+                        turn,
+                        iteration,
+                        block,
+                        part: part.to_owned(),
+                    };
+                    let place = Place::Block {
+                        turn,
+                        iteration,
+                        block,
+                        part,
+                    };
+                    self.text(place, &address, text);
                 }
             }
         }
@@ -563,39 +671,7 @@ async fn search(
     while at < turns.end {
         let end = (at + LOAD).min(turns.end);
         for row in load(g, sid, at..end, true).await? {
-            let saved = Saved::read(&row);
-            let turn = saved.position;
-            for (part, text) in [
-                ("request", saved.request()),
-                ("answer", &saved.answer()),
-                ("error", saved.error().unwrap_or_default()),
-            ] {
-                let address = Address::Turn {
-                    turn,
-                    part: part.to_owned(),
-                };
-                hits.text(json!({"turn": turn, "part": part}), &address, text);
-            }
-            for it in &row.steps {
-                let iteration = signed(it.position);
-                for (block, form) in (1..).zip(&it.blocks) {
-                    for (part, text) in [
-                        ("code", form.code.value()),
-                        ("stdout", form.stdout.as_ref()),
-                        ("error", form.error.as_ref()),
-                    ] {
-                        let Some(text) = text else { continue };
-                        let address = Address::Block {
-                            turn,
-                            iteration,
-                            block,
-                            part: part.to_owned(),
-                        };
-                        let place = json!({"turn": turn, "iteration": iteration, "block": block, "part": part});
-                        hits.text(place, &address, text);
-                    }
-                }
-            }
+            hits.turn(&row);
         }
         at = end;
     }

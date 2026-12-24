@@ -220,11 +220,15 @@ pub(super) async fn transcript_page(
     default_limit: Option<i64>,
 ) -> Result<Value, ApiError> {
     let page = window(g, req, id, default_limit, |turn| (size(&turn), turn)).await?;
-    let mut answer = json!({"turns":null,"total":page.total,"offset":page.offset,
-        "has_more":page.offset>0});
     // `json!` copies a value that it gets.
-    answer["turns"] = Value::Array(page.turns.into());
-    Ok(answer)
+    let answer = [
+        ("turns", Value::Array(page.turns.into())),
+        ("total", page.total.into()),
+        ("offset", page.offset.into()),
+        ("has_more", (page.offset > 0).into()),
+    ];
+    let answer = answer.map(|(key, value)| (key.to_owned(), value));
+    Ok(Value::Object(answer.into_iter().collect()))
 }
 
 /// Read a window of turns. `turn` gives the length of a turn as JSON, and the turn to keep.

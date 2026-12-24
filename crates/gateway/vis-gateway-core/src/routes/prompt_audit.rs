@@ -4,13 +4,23 @@
 use super::common::*;
 use super::sessions;
 use crate::{
-    ApiError, Body, Gateway, Method, Params, Request, Response, prompt_audit as audit,
+    ApiError, Body, Gateway, Method, Params, Request, Response,
+    prompt_audit::{self as audit, ChangeRequest, Decision},
     services::{ApiFuture, AuditLedger, AuditWrite, PromptOptions},
     store::{ModelPin, NewSession, SessionFacts, SettingOwner},
     turns::{Call, Operation, Query},
 };
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use vis_contract::{
+    foreign,
+    gateway::{
+        PromptAudit, PromptAuditAccepted, PromptAuditAuditor, PromptAuditAuthor,
+        PromptAuditDecision, PromptAuditPart, PromptAuditSent, PromptAuditVariant,
+        PromptAuditVerdict, SessionPrompt, SessionRole,
+    },
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions/:sid/prompt-audit", read),
@@ -59,99 +69,111 @@ struct Audit {
     facts: SessionFacts,
     ledger: AuditLedger,
     auditor: Option<String>,
-    variants: Vec<Value>,
+    variants: Vec<PromptAuditVariant>,
 }
 
 impl Audit {
-    fn part(&self, variant: &str, key: &str) -> Option<&Value> {
+    fn part(&self, variant: &str, key: &str) -> Option<&PromptAuditPart> {
         audit::part(&self.variants, variant, key)
     }
 
-    fn stale(&self, row: &Value) -> bool {
-        let variant = row["variant"].as_str().unwrap_or_default();
-        let key = row["key"].as_str().unwrap_or_default();
-        audit::digest_of(&self.variants, variant, key) != row["digest"].as_str()
+    fn stale(&self, row: &Decision) -> bool {
+        let part = self.part(&row.variant, &row.key);
+        part.map(|part| part.digest.as_str()) != Some(row.digest.as_str())
     }
 
     /// The decisions of the ledger, oldest first.
-    fn decisions(&self) -> Vec<Value> {
+    fn decisions(&self) -> Vec<Decision> {
         audit::folded(self.ledger.decisions.as_deref().unwrap_or_default())
     }
 
     /// The decisions on the wire, oldest first.
-    fn decided(&self) -> Vec<Value> {
+    fn decided(&self) -> Vec<PromptAuditDecision> {
         self.decisions()
             .iter()
             .map(|row| audit::decision(row, self.stale(row)))
             .collect()
     }
 
-    /// The decisions without a closing note.
-    fn open(&self) -> Vec<Value> {
-        self.decided()
-            .into_iter()
-            .filter(|row| row["resolved"].is_null())
-            .collect()
-    }
-
-    fn body(&self) -> Value {
+    fn body(self) -> PromptAudit {
         let decisions = self.decided();
-        let open = decisions
-            .iter()
-            .filter(|row| row["resolved"].is_null())
-            .count();
-        json!({
-            "root": self.facts.root.as_deref().unwrap_or_default(),
-            "verdicts": audit::VERDICTS,
-            "variants": self.variants,
-            "decisions": decisions,
-            "open": open,
-            "auditor": self.auditor.as_ref().map(|id| json!({"session_id":id})),
-        })
+        let open = decisions.iter().filter(|row| row.resolved.is_none());
+        PromptAudit {
+            root: self.facts.root.unwrap_or_default(),
+            verdicts: PromptAuditVerdict::ALL.to_vec(),
+            open: u64::try_from(open.count()).unwrap_or(u64::MAX),
+            variants: self.variants,
+            decisions,
+            auditor: self.auditor.map(|id| PromptAuditAuditor {
+                session_id: id.into(),
+            }),
+        }
     }
+}
+
+/// The body of a decision or of its closing note. A value of another type counts as absent.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Asked {
+    #[serde(deserialize_with = "audit::text")]
+    variant: String,
+    #[serde(deserialize_with = "audit::text")]
+    key: String,
+    #[serde(deserialize_with = "audit::verdict")]
+    verdict: Option<PromptAuditVerdict>,
+    #[serde(deserialize_with = "audit::text")]
+    note: String,
+    #[serde(deserialize_with = "ids")]
+    ids: Option<Vec<String>>,
+}
+
+/// The texts of a list. Nothing when there is no list.
+fn ids<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<String>>, D::Error> {
+    let Value::Array(ids) = Value::deserialize(from)? else {
+        return Ok(None);
+    };
+    foreign::words(Value::Array(ids))
+        .map(Some)
+        .map_err(serde::de::Error::custom)
 }
 
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, "sid")).await?;
-        Ok(Response::json(200, &audit.body()))
+        answer(200, audit.body())
     })
 }
 
 fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, "sid")).await?;
-        let b = req.body_json().await?;
-        let verdict = required(
-            &b,
-            "verdict",
-            "verdict must be keep, rewrite, move or question",
-        )?;
-        if !audit::VERDICTS.contains(&verdict.as_str()) {
-            return Err(unknown_verdict());
-        }
-        let variant = required(&b, "variant", "variant must name a variant of this audit")?;
-        let key = required(&b, "key", "key must name a part key")?;
+        let b: Asked = foreign::view(req.body_json().await?);
+        let verdict = b
+            .verdict
+            .ok_or_else(|| invalid("verdict must be keep, rewrite, move or question"))?;
+        let variant = required(b.variant, "variant must name a variant of this audit")?;
+        let key = required(b.key, "key must name a part key")?;
         let part = audit.part(&variant, &key).ok_or_else(|| {
             ApiError::new(400, "unknown-part", "This audit has no such part.")
                 .extra("variant", json!(variant))
                 .extra("key", json!(key))
         })?;
-        let row = json!({
-            "id": crate::council::call_id(g)?,
-            "at": now(g),
-            "by": by(req),
-            "key": key,
-            "variant": variant,
-            "digest": part["digest"],
-            "verdict": verdict,
-            "note": audit::text(&b, "note"),
-        });
+        let row = Decision {
+            id: crate::council::call_id(g)?,
+            at: now(g),
+            by: Some(by(req)),
+            digest: part.digest.clone(),
+            key,
+            variant,
+            verdict: Some(verdict),
+            note: b.note,
+            ..Decision::default()
+        };
         g.services()
             .audit
-            .audit_write(audit.facts.clone(), AuditWrite::Decision(row.clone()))
+            .audit_write(audit.facts.clone(), AuditWrite::Decision(json!(row)))
             .await?;
-        Ok(Response::json(200, &audit::decision(&row, false)))
+        answer(200, audit::decision(&row, false))
     })
 }
 
@@ -160,44 +182,40 @@ fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         dev(g)?;
         let id = path_id(p.clone(), "id");
         let audit = load(g, req, &path_id(p, "sid")).await?;
-        let b = req.body_json().await?;
-        let note = required(&b, "note", "note must say what closed the decision")?;
-        let rows = audit.decisions();
-        let Some(row) = rows.iter().find(|row| row["id"] == id.as_str()) else {
+        let b: Asked = foreign::view(req.body_json().await?);
+        let note = required(b.note, "note must say what closed the decision")?;
+        let rows = audit.decisions().into_iter();
+        let Some(mut row) = rows.into_iter().find(|row| row.id == id) else {
             return Err(ApiError::new(404, "unknown-decision", "Unknown decision.")
                 .extra("decision_id", json!(id))
                 .public("Unknown decision."));
         };
-        let mut closed = row.clone();
-        audit::set(&mut closed, "resolved", json!(note));
-        let write = json!({
-            "type": "resolve",
-            "id": id,
-            "note": note,
-            "at": now(g),
+        let write = json!(audit::Resolve {
+            id: &id,
+            note: &note,
+            at: now(g),
         });
+        row.resolved = Some(note);
         g.services()
             .audit
             .audit_write(audit.facts.clone(), AuditWrite::Decision(write))
             .await?;
-        Ok(Response::json(
-            200,
-            &audit::decision(&closed, audit.stale(row)),
-        ))
+        answer(200, audit::decision(&row, audit.stale(&row)))
     })
 }
 
 fn accept<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, "sid")).await?;
-        let b = req.body_json().await.unwrap_or(Value::Null);
-        let doc = audit::baseline(&audit.variants, now(g), audit::text(&b, "note"));
+        let b: Asked = foreign::view(req.body_json().await.unwrap_or_default());
+        let doc = audit::baseline(&audit.variants, now(g), &b.note);
         g.services()
             .audit
             .audit_write(audit.facts.clone(), AuditWrite::Baseline(doc))
             .await?;
-        let variants: Vec<&Value> = audit.variants.iter().map(|row| &row["variant"]).collect();
-        Ok(Response::json(200, &json!({"variants": variants})))
+        let names = audit.variants.into_iter().map(|row| row.variant);
+        let variants = names.collect();
+        answer(200, PromptAuditAccepted { variants })
     })
 }
 
@@ -213,7 +231,8 @@ fn auditor<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         if let Some(id) = &stored
             && g.services().store.session_get(id.clone()).await?.is_some()
         {
-            return Ok(Response::json(200, &json!({"session_id": id})));
+            let session_id = id.as_str().into();
+            return answer(200, PromptAuditAuditor { session_id });
         }
         let pin = match (&session.session.provider, &session.session.model) {
             (Some(provider), Some(model)) => Some(ModelPin {
@@ -248,24 +267,26 @@ fn auditor<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         if stored.as_deref() != Some(auditor.as_str()) {
             set_auditor(g, &session.session.id, &auditor).await?;
         }
-        Ok(Response::json(200, &json!({"session_id": auditor})))
+        let session_id = auditor.into();
+        answer(200, PromptAuditAuditor { session_id })
     })
 }
 
 fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, "sid")).await?;
-        let b = req.body_json().await.unwrap_or(Value::Null);
-        let only: Option<Vec<&str>> = b
-            .get("ids")
-            .and_then(Value::as_array)
-            .map(|ids| ids.iter().filter_map(Value::as_str).collect());
-        let mut chosen: Vec<Value> = audit
-            .open()
-            .into_iter()
-            .filter(|row| {
-                only.as_ref()
-                    .is_none_or(|ids| ids.iter().any(|id| *id == audit::text(row, "id")))
+        let b: Asked = foreign::view(req.body_json().await.unwrap_or_default());
+        let is_asked = |id: &String| b.ids.as_ref().is_none_or(|ids| ids.contains(id));
+        let decided = audit.decided().into_iter();
+        let open = decided.filter(|row| row.resolved.is_none() && is_asked(&row.id));
+        let chosen: Vec<_> = open
+            .map(|decision| {
+                let part = audit.part(&decision.variant, &decision.key);
+                ChangeRequest {
+                    path: part.and_then(|part| part.path.clone()),
+                    content: part.map(|part| part.content.clone()).unwrap_or_default(),
+                    decision,
+                }
             })
             .collect();
         if chosen.is_empty() {
@@ -275,20 +296,10 @@ fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
                 "There is no open change request to send.",
             ));
         }
-        for row in &mut chosen {
-            let variant = row["variant"].as_str().unwrap_or_default();
-            let key = row["key"].as_str().unwrap_or_default();
-            let part = audit.part(variant, key);
-            row["content"] = part.map_or(Value::Null, |part| part["content"].clone());
-            if let Some(path) = part.and_then(|part| part["path"].as_str()) {
-                row["path"] = json!(path);
-            }
-        }
         let sid = audit.facts.session.id.clone();
         let mut request = audit::change_request(&sid, &chosen);
-        let note = audit::text(&b, "note");
-        if !note.is_empty() {
-            request.push_str(&format!("\nNote from the person: {note}\n"));
+        if !b.note.is_empty() {
+            request.push_str(&format!("\nNote from the person: {}\n", b.note));
         }
         let count = chosen.len();
         let reply = g
@@ -308,10 +319,9 @@ fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         let Body::Bytes(bytes) = reply.body else {
             return Err(ApiError::new(502, "invalid-reply", "Cannot read the turn."));
         };
-        let turn: Value = serde_json::from_slice(&bytes)
+        let turn: PromptAuditSent = serde_json::from_slice(&bytes)
             .map_err(|_| ApiError::new(502, "invalid-reply", "Cannot read the turn."))?;
-        let turn_id = turn.get("turn_id").cloned().unwrap_or(Value::Null);
-        Ok(Response::json(202, &json!({ "turn_id": turn_id })))
+        answer(202, turn)
     })
 }
 
@@ -339,55 +349,43 @@ async fn load(g: &Gateway, req: &Request, id: &str) -> Result<Audit, ApiError> {
     })
 }
 
-/// The audited baseline of the ledger, empty when the project has none.
-fn baseline(ledger: &AuditLedger) -> Value {
-    ledger
-        .baseline
-        .as_deref()
-        .and_then(|text| serde_json::from_str(text).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}))
+/// The audited variants of the ledger by their names, empty when the project has none.
+fn baseline(ledger: &AuditLedger) -> Map<String, Value> {
+    let text = ledger.baseline.as_deref();
+    text.and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_default()
 }
 
 /// Every runtime as leader and as subagent, for the interactive flag of the session.
 /// The runtime of the session as leader comes first.
-async fn variants(g: &Gateway, facts: &SessionFacts, base: &Value) -> Result<Vec<Value>, ApiError> {
-    let first = rendered(g, facts, None, None, None).await?;
-    let interactive = first
-        .get("interactive")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let own = first
-        .get("runtime")
-        .and_then(|row| row.get("id"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let mut runtimes = vec![own.clone()];
-    for id in first
-        .get("runtimes")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        if !runtimes.iter().any(|known| known == id) {
-            runtimes.push(id.to_owned());
+async fn variants(
+    g: &Gateway,
+    facts: &SessionFacts,
+    base: &Map<String, Value>,
+) -> Result<Vec<PromptAuditVariant>, ApiError> {
+    let first = rendered(g, facts, PromptOptions::default()).await?;
+    let mut runtimes = vec![&first.runtime.id];
+    for id in &first.runtimes {
+        if !runtimes.contains(&id) {
+            runtimes.push(id);
         }
     }
     let mut out = Vec::new();
-    for (index, runtime) in runtimes.iter().enumerate() {
-        for audience in audit::AUDIENCES {
-            let prompt = if index == 0 && audience == "leader" {
-                first.clone()
-            } else {
-                rendered(g, facts, Some(runtime), Some(audience), Some(interactive)).await?
+    for (index, runtime) in runtimes.into_iter().enumerate() {
+        for &audience in SessionRole::ALL {
+            let name = audit::variant(runtime, audience, first.interactive);
+            let audited = base.get(&name).map(foreign::view).unwrap_or_default();
+            if index == 0 && audience == SessionRole::Leader {
+                out.push(audit::snapshot(&first, &audited));
+                continue;
+            }
+            let options = PromptOptions {
+                runtime: Some(runtime.clone()),
+                audience: Some(audience.wire().into()),
+                interactive: Some(first.interactive),
             };
-            let name = audit::variant(runtime, audience, interactive);
-            out.push(audit::snapshot(
-                &prompt,
-                base.get(&name).unwrap_or(&Value::Null),
-            ));
+            let prompt = rendered(g, facts, options).await?;
+            out.push(audit::snapshot(&prompt, &audited));
         }
     }
     Ok(out)
@@ -396,21 +394,12 @@ async fn variants(g: &Gateway, facts: &SessionFacts, base: &Value) -> Result<Vec
 async fn rendered(
     g: &Gateway,
     facts: &SessionFacts,
-    runtime: Option<&str>,
-    audience: Option<&str>,
-    interactive: Option<bool>,
-) -> Result<Value, ApiError> {
+    options: PromptOptions,
+) -> Result<SessionPrompt, ApiError> {
     let reply = g
         .services()
         .sessions
-        .prompt(
-            facts.clone(),
-            PromptOptions {
-                runtime: runtime.map(str::to_owned),
-                audience: audience.map(str::to_owned),
-                interactive,
-            },
-        )
+        .prompt(facts.clone(), options)
         .await?
         .ok_or_else(|| not_found("session", &facts.session.id))?;
     serde_json::from_slice(&reply.json)
@@ -431,29 +420,26 @@ fn caller(req: &Request, facts: &SessionFacts, auditor: Option<&str>) -> Result<
 }
 
 /// The current time in Unix seconds. The ledger keeps no milliseconds.
-fn now(g: &Gateway) -> u64 {
-    g.ports().clock.wall_ms().saturating_div(1000)
+fn now(g: &Gateway) -> i64 {
+    let seconds = g.ports().clock.wall_ms().saturating_div(1000);
+    i64::try_from(seconds).unwrap_or(i64::MAX)
 }
 
 /// A call of a runtime or an extension bound to a session is a call of an agent.
-fn by(req: &Request) -> &'static str {
+fn by(req: &Request) -> PromptAuditAuthor {
     if req.agent_session().is_some() {
-        "agent"
+        PromptAuditAuthor::Agent
     } else {
-        "human"
+        PromptAuditAuthor::Human
     }
 }
 
 /// The text of a body field, refused when it is missing.
-fn required(body: &Value, key: &str, why: &'static str) -> Result<String, ApiError> {
-    match audit::text(body, key) {
-        "" => Err(invalid(why)),
-        value => Ok(value.to_owned()),
+fn required(text: String, why: &'static str) -> Result<String, ApiError> {
+    if text.is_empty() {
+        return Err(invalid(why));
     }
-}
-
-fn unknown_verdict() -> ApiError {
-    invalid("verdict must be keep, rewrite, move or question")
+    Ok(text)
 }
 
 /// The role of the auditor session, in its own system prompt.

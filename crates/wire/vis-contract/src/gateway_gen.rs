@@ -90,6 +90,35 @@ crate::vocab::vocabulary! {
         Warn => "warn",
         Error => "error",
     }
+    /// `gateway.json` `/$defs/prompt_audit_decision/properties/by`.
+    PromptAuditAuthor {
+        Human => "human",
+        Agent => "agent",
+    }
+    /// new: the baseline has no such key. changed: its digest differs. same: the baseline holds
+    /// this text.
+    /// `gateway.json` `/$defs/prompt_audit_part/properties/status`.
+    PromptAuditStatus {
+        New => "new",
+        Changed => "changed",
+        Same => "same",
+    }
+    /// keep: the part stays as it is. rewrite: change its text. move: another owner or another
+    /// message. question: ask the auditor about it.
+    /// `gateway.json` `/$defs/prompt_audit_verdict`.
+    PromptAuditVerdict {
+        Keep => "keep",
+        Rewrite => "rewrite",
+        Move => "move",
+        Question => "question",
+    }
+    /// provider: the session's provider counted the whole prompt, and each section and part keeps
+    /// its share of the byte estimate. estimate: every count is bytes / 4.
+    /// `gateway.json` `/$defs/prompt_token_source`.
+    PromptTokenSource {
+        Provider => "provider",
+        Estimate => "estimate",
+    }
     /// Why the queue waits: the last turn failed, or the gateway stopped during it.
     /// `gateway.json` `/$defs/queue_pause_reason`.
     QueuePauseReason {
@@ -129,7 +158,9 @@ crate::vocab::vocabulary! {
     SessionOriginKind {
         Extension => "extension",
     }
-    /// `gateway.json` `/$defs/session_agent/properties/role`.
+    /// leader: a session that a person or an API client started. subagent: a session that a leader
+    /// started.
+    /// `gateway.json` `/$defs/session_role`.
     SessionRole {
         Leader => "leader",
         Subagent => "subagent",
@@ -326,6 +357,13 @@ impl AttachmentPreview {
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DecisionModel {
+    /// Bounds: `minLength` 1.
+    pub model_ref: String,
+    /// Bounds: `pattern` `^[0-9a-f]{40}$`.
+    pub revision: String,
+    pub installed: bool,
+    pub residency: DecisionModelResidency,
+    pub variants: DecisionModelVariants,
     /// On D3 Edge, whether the optional image projector is installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projector_installed: Option<bool>,
@@ -335,13 +373,6 @@ pub struct DecisionModel {
     pub license_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
-    /// Bounds: `minLength` 1.
-    pub model_ref: String,
-    /// Bounds: `pattern` `^[0-9a-f]{40}$`.
-    pub revision: String,
-    pub installed: bool,
-    pub residency: DecisionModelResidency,
-    pub variants: DecisionModelVariants,
 }
 
 impl DecisionModel {
@@ -355,15 +386,15 @@ impl DecisionModel {
         variants: DecisionModelVariants,
     ) -> Self {
         Self {
-            projector_installed: None,
-            license: None,
-            license_url: None,
-            notice: None,
             model_ref,
             revision,
             installed,
             residency,
             variants,
+            projector_installed: None,
+            license: None,
+            license_url: None,
+            notice: None,
         }
     }
 }
@@ -387,6 +418,13 @@ pub struct DecisionModelVariantsInt8 {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DecisionModels {
     pub models: Vec<DecisionModel>,
+}
+
+/// `gateway.json` `/$defs/dictation_start`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DictationStart {
+    pub media_path: String,
+    pub ticket: String,
 }
 
 /// `gateway.json` `/$defs/session_fork_turns/properties/turns/items`.
@@ -712,6 +750,163 @@ pub struct ProjectSummary {
     pub unread_count: i64,
 }
 
+/// The system prompt of each variant, part by part, against the audited baseline, with the
+/// decisions of the ledger in `.vis/prompt-audit`.
+/// `gateway.json` `/$defs/prompt_audit`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptAudit {
+    /// The folder that holds `.vis/prompt-audit`.
+    pub root: String,
+    pub verdicts: Vec<PromptAuditVerdict>,
+    /// Every runtime as leader and as subagent, for the interactive flag of the session. The
+    /// session's own runtime as leader comes first.
+    pub variants: Vec<PromptAuditVariant>,
+    /// The decisions of the ledger, oldest first.
+    pub decisions: Vec<PromptAuditDecision>,
+    /// The decisions that no one has closed yet.
+    pub open: u64,
+    pub auditor: Option<PromptAuditAuditor>,
+}
+
+/// `gateway.json` `/$defs/prompt_audit_accept`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptAuditAccepted {
+    pub variants: Vec<String>,
+}
+
+/// `gateway.json` `/$defs/prompt_audit_auditor`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptAuditAuditor {
+    pub session_id: crate::ids::SessionId,
+}
+
+/// One decision about one part. `digest` is the text that it is about; a decision is `stale` once
+/// that text changes.
+/// `gateway.json` `/$defs/prompt_audit_decision`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptAuditDecision {
+    pub id: String,
+    /// Unix milliseconds.
+    pub at: u64,
+    pub by: PromptAuditAuthor,
+    pub key: String,
+    pub variant: String,
+    /// Bounds: `pattern` `^[0-9a-f]{16}$`.
+    pub digest: String,
+    pub verdict: PromptAuditVerdict,
+    pub note: String,
+    /// The note that closed the decision: the commit that applied it, or why it was rejected.
+    pub resolved: Option<String>,
+    /// The text of the part changed after this decision.
+    pub stale: bool,
+}
+
+/// `gateway.json` `/$defs/prompt_audit_owner`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptAuditOwner {
+    pub owner: String,
+    pub tokens: u64,
+}
+
+/// One part of one variant. `key` is `owner | label`, and `status` compares the text with the
+/// audited baseline.
+/// `gateway.json` `/$defs/prompt_audit_part`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptAuditPart {
+    pub key: String,
+    /// The tag of the system message that holds the part.
+    pub message: String,
+    pub owner: String,
+    pub label: String,
+    pub tokens: u64,
+    pub chars: u64,
+    /// Bounds: `pattern` `^[0-9a-f]{16}$`.
+    pub digest: String,
+    pub content: String,
+    pub status: PromptAuditStatus,
+    /// The source file of the part, when the gateway knows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audience: Option<SessionRole>,
+}
+
+/// `gateway.json` `/$defs/prompt_audit_send`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptAuditSent {
+    pub turn_id: crate::ids::TurnId,
+}
+
+/// One system prompt: a runtime, a role and the interactive flag.
+/// `gateway.json` `/$defs/prompt_audit_variant`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptAuditVariant {
+    /// `<runtime>/<leader|subagent>/<interactive|cli>`.
+    pub variant: String,
+    pub runtime: String,
+    pub audience: SessionRole,
+    pub interactive: bool,
+    pub tokens: u64,
+    pub chars: u64,
+    /// Bounds: `pattern` `^[0-9a-f]{16}$`.
+    pub digest: String,
+    pub token_source: PromptTokenSource,
+    /// The time of the accepted baseline of this variant in Unix milliseconds, or null when it has
+    /// none.
+    pub baseline_at: Option<u64>,
+    /// Tokens per owner, largest first.
+    pub by_owner: Vec<PromptAuditOwner>,
+    pub parts: Vec<PromptAuditPart>,
+    /// The keys that the baseline holds and this prompt does not.
+    pub removed: Vec<String>,
+}
+
+/// `gateway.json` `/$defs/session_prompt/properties/messages/items`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptMessage {
+    pub chars: u64,
+    pub lines: u64,
+    pub tokens: u64,
+    /// Bounds: `pattern` `^[0-9a-f]{16}$`.
+    pub digest: String,
+    pub tag: String,
+    pub role: String,
+    pub parts: Vec<PromptPart>,
+}
+
+/// `gateway.json` `/$defs/session_prompt_part`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptPart {
+    pub chars: u64,
+    pub lines: u64,
+    /// Estimated tokens; see token_source.
+    pub tokens: u64,
+    /// The first 16 hex digits of the SHA-256 of the text.
+    /// Bounds: `pattern` `^[0-9a-f]{16}$`.
+    pub digest: String,
+    /// The tag of the message and the position of the part, such as `system-prompt/0`.
+    pub id: String,
+    /// Who writes the part: `runtime:<id>`, `extension:<name>`, `project`, `session`, `turn`,
+    /// `config`, `file`, `custom` or `unknown`.
+    pub owner: String,
+    pub label: String,
+    pub content: String,
+    /// The file that the part comes from, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Present when only this role gets the part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audience: Option<SessionRole>,
+}
+
+/// `gateway.json` `/$defs/session_prompt/properties/runtime`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptRuntime {
+    pub id: String,
+    pub display_name: String,
+    pub tool_name: String,
+}
+
 /// The live hold of the turn queue: held turns wait for reason.
 /// `gateway.json` `/$defs/queue_paused_marker`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -946,6 +1141,24 @@ impl SessionOrigin {
             session_id: None,
         }
     }
+}
+
+/// The stable system messages of one session, part by part.
+/// `gateway.json` `/$defs/session_prompt`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SessionPrompt {
+    pub chars: u64,
+    pub lines: u64,
+    pub tokens: u64,
+    /// Bounds: `pattern` `^[0-9a-f]{16}$`.
+    pub digest: String,
+    pub runtime: PromptRuntime,
+    /// The runtimes that this gateway can render.
+    pub runtimes: Vec<String>,
+    pub audience: SessionRole,
+    pub interactive: bool,
+    pub messages: Vec<PromptMessage>,
+    pub token_source: PromptTokenSource,
 }
 
 /// `gateway.json` `/$defs/session_read`.
@@ -1714,4 +1927,34 @@ pub struct WebLaunch {
     pub expires_at: i64,
     /// Bounds: `minLength` 1.
     pub gateway_id: String,
+}
+
+/// What a redeemed launch code gives the browser: the gateway it reached and the token for its API.
+/// `gateway.json` `/$defs/web_launch_grant`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WebLaunchGrant {
+    /// Bounds: `minLength` 1.
+    pub gateway_id: String,
+    pub token: String,
+    pub require_token: bool,
+    /// Name of this machine that the gateway reports to its clients. The environment variable
+    /// VIS_MACHINE_NAME overrides it. Without a name, a client shows the host of the gateway
+    /// address.
+    /// Bounds: `minLength` 1, `maxLength` 64, `pattern` `^(?=.*\S)[^\u0000-\u001f\u007f-\u009f]+$`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_name: Option<String>,
+}
+
+impl WebLaunchGrant {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(gateway_id: String, token: String, require_token: bool) -> Self {
+        Self {
+            gateway_id,
+            token,
+            require_token,
+            machine_name: None,
+        }
+    }
 }

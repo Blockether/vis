@@ -3,8 +3,9 @@ use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
     store::{Archive, Space, SpacePatch},
+    views::{Sent, fields},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const ROUTES: super::Area = &[
@@ -84,17 +85,26 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct NewSpace {
+    name: Sent<String>,
+    color: Value,
+    owner_id: Sent<String>,
+}
+
 fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let b = req.body_json().await?;
-        let name = text(&b["name"]).ok_or_else(|| invalid("name must be a non-blank string"))?;
-        let color = (!b["color"].is_null())
-            .then(|| color(&b["color"]))
+        let body: NewSpace = fields(req.body_json().await?);
+        let filled = |text: Sent<String>| text.into_value().filter(|text| !text.trim().is_empty());
+        let name = filled(body.name).ok_or_else(|| invalid("name must be a non-blank string"))?;
+        let color = (!body.color.is_null())
+            .then(|| color(&body.color))
             .transpose()?;
         let space = g
             .services()
             .store
-            .space_create(text(&b["owner_id"]), name, color)
+            .space_create(filled(body.owner_id), name, color)
             .await?;
         answer(201, space)
     })

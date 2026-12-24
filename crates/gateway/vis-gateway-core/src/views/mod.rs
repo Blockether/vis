@@ -31,7 +31,7 @@ pub(crate) use materialize::{
     invalid, invalid_patch, invalid_view, log_page_size, matches as matches_view, nonblank,
 };
 pub(crate) use ops::{Patch, PatchBody};
-pub(crate) use sent::{Exact, Sent, fields};
+pub(crate) use sent::{Exact, Sent, fields, strict};
 
 use crate::{
     ApiError, Gateway, events::ViewReader, ports::Clock, services::ApiFuture, signal::Signal,
@@ -373,9 +373,10 @@ impl Entry {
 
     /// The JSON of `event` for a worker, which can own more views.
     fn owner_event(&self, event: &ViewEvent) -> Value {
-        let mut row = json!(event);
-        row["view_id"] = json!(self.id);
-        row
+        json!(OwnerEvent {
+            event,
+            view_id: &self.id,
+        })
     }
 
     /// Change the open view under its lock. See [`ViewRegistry::edit`].
@@ -539,11 +540,21 @@ impl Entry {
         state.result.clone_from(&row.result);
         let view = row.picture(is_owner_gone);
         let mut state = json!(state);
-        if row.result.is_none() || view.is_app() {
-            state["view"] = view.into_json();
+        // The nodes move. `json!` would copy them.
+        if (row.result.is_none() || view.is_app())
+            && let Some(state) = state.as_object_mut()
+        {
+            state.insert("view".into(), view.into_json());
         }
         state
     }
+}
+
+#[derive(Serialize)]
+struct OwnerEvent<'a> {
+    #[serde(flatten)]
+    event: &'a ViewEvent,
+    view_id: &'a str,
 }
 
 impl Delta {
@@ -965,9 +976,14 @@ impl ViewRegistry {
         if is_new_picture {
             publish_opened(gw, &entry, view.clone()).await?;
         }
-        let mut answer = json!({"view_id":entry.id(),"is_open":true,"events_cursor":events_cursor});
-        answer["view"] = view.into_json();
-        Ok((answer, entry))
+        let answer = [
+            ("view_id", json!(entry.id())),
+            ("is_open", true.into()),
+            ("events_cursor", json!(events_cursor)),
+            ("view", view.into_json()),
+        ];
+        let answer = answer.map(|(key, value)| (key.to_owned(), value));
+        Ok((Value::Object(answer.into_iter().collect()), entry))
     }
 
     /// Put a new view in the registry. An open app with the same scope, owner and

@@ -96,15 +96,11 @@ impl Handles {
 
     pub(super) fn resolve_specs(&self, args: &mut Value) -> Result<(), ApiError> {
         let spec = |row: &mut Value| self.resolve_children(row, "after");
-        let tasks = &mut args["tasks"];
-        if let Some(rows) = tasks.as_array_mut() {
-            for row in rows {
-                spec(row)?;
-            }
-        } else {
-            spec(tasks)?;
+        match args.get_mut("tasks") {
+            Some(Value::Array(rows)) => rows.iter_mut().try_for_each(spec),
+            Some(task) => spec(task),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 

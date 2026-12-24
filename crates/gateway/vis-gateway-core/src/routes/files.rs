@@ -180,8 +180,10 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
                 "/v1/sessions/{sid}/fs/file/content?path={}&expires={expires}&ticket={mac}",
                 tickets::url_encode(&path)
             );
-            reply["content_url"] = url.into();
-            reply["expires_at"] = expires.into();
+            if let Some(preview) = reply.as_object_mut() {
+                preview.insert("content_url".into(), url.into());
+                preview.insert("expires_at".into(), expires.into());
+            }
         }
         answer(200, reply)
     })

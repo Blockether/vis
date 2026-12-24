@@ -3,7 +3,9 @@
 use hyper::Uri;
 use serde::{Deserialize as _, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use shapes::{Client, ClientAuth, Earlier, ResourceMeta, ServerMeta, SignIn, TokenAnswer};
+use shapes::{
+    Client, ClientAuth, Earlier, Registration, ResourceMeta, ServerMeta, SignIn, TokenAnswer,
+};
 use std::{
     collections::BTreeMap,
     future::poll_fn,
@@ -617,17 +619,15 @@ impl Login {
                 has_origin(url) && found.server.token_endpoint.as_ref().is_some_and(has_origin)
             })
             .ok_or_else(|| refuse("set auth.client_id or publish a registration endpoint"))?;
-        let mut body = json!({
-            "client_name": target.auth.client_name.as_deref().unwrap_or("Claude Code"),
-            "application_type": "native",
-            "redirect_uris": [redirect],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"],
-            "token_endpoint_auth_method": "none",
+        let body = json!(Registration {
+            client_name: target.auth.client_name.as_deref().unwrap_or("Claude Code"),
+            application_type: "native",
+            redirect_uris: [redirect],
+            grant_types: ["authorization_code", "refresh_token"],
+            response_types: ["code"],
+            token_endpoint_auth_method: "none",
+            scope,
         });
-        if let Some(scope) = scope {
-            body["scope"] = scope.into();
-        }
         let json = Headers::from([("content-type".into(), "application/json".into())]);
         self.request::<Client>(Method::Post, endpoint, json, body.to_string().into_bytes())
             .await?

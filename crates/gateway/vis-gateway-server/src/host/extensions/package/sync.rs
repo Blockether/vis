@@ -16,20 +16,18 @@ fn directory(path: &Path) -> PathBuf {
 
 fn add_layers(out: &mut Declarations, config: &Config, layers: &[(Tier, &Path)]) {
     for (tier, base) in layers {
-        if let Some(rows) = config.layer(*tier)["extensions"].as_object() {
-            for (name, spec) in rows {
-                let mut spec = Declared::read(spec);
-                if let Some(Declared { source, .. }) = &mut spec
-                    && !source.contains("://")
-                    && !source.starts_with('~')
-                    && !source.is_empty()
-                {
-                    // A path that is not text cannot be a source.
-                    let path = directory(&base.join(&*source));
-                    *source = path.to_str().unwrap_or_default().to_owned();
-                }
-                out.insert(name.clone(), spec);
+        for (name, spec) in record::declared(config.layer(*tier)) {
+            let mut spec = Declared::read(spec);
+            if let Some(Declared { source, .. }) = &mut spec
+                && !source.contains("://")
+                && !source.starts_with('~')
+                && !source.is_empty()
+            {
+                // A path that is not text cannot be a source.
+                let path = directory(&base.join(&*source));
+                *source = path.to_str().unwrap_or_default().to_owned();
             }
+            out.insert(name.clone(), spec);
         }
     }
 }

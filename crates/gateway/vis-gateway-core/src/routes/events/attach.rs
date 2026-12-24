@@ -1,4 +1,5 @@
 use super::*;
+use crate::views::Sent;
 use std::collections::HashSet;
 use vis_events::{ATTACH_CONTROL_BODY_BYTES, ATTACH_MAX_WIRE_INTEGER, AttachError, AttachRequest};
 
@@ -161,20 +162,31 @@ pub(super) fn control<'a>(
     })
 }
 
+/// A session to attach. `after` and `epoch` resume an earlier stream.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachRow {
+    session_id: Value,
+    attach_id: Value,
+    #[serde(default)]
+    after: Sent<Value>,
+    #[serde(default)]
+    epoch: Sent<String>,
+}
+
 /// One attach row. Each session occurs once in the request.
 fn parse_attach_row(row: &Value, seen: &mut HashSet<String>) -> Option<AttachRequest> {
-    let sid = parse_sid(&row["session_id"])?;
-    let known = |k: &String| matches!(k.as_str(), "session_id" | "attach_id" | "after" | "epoch");
-    if !seen.insert(sid.clone()) || !row.as_object()?.keys().all(known) {
+    let row = AttachRow::deserialize(row.as_object()?).ok()?;
+    let sid = parse_sid(&row.session_id)?;
+    if !seen.insert(sid.clone()) {
         return None;
     }
-    let attach_id = wire_integer(&row["attach_id"]).filter(|n| *n > 0)?;
-    let resume = match (row.get("after"), row.get("epoch")) {
-        (None, None) => None,
-        (Some(after), Some(epoch)) => Some((
-            wire_integer(after)?,
-            epoch.as_str().filter(|s| !s.is_empty())?.into(),
-        )),
+    let attach_id = wire_integer(&row.attach_id).filter(|n| *n > 0)?;
+    let resume = match (row.after, row.epoch) {
+        (Sent::Absent, Sent::Absent) => None,
+        (Sent::Value(after), Sent::Value(epoch)) if !epoch.is_empty() => {
+            Some((wire_integer(&after)?, epoch))
+        }
         _ => return None,
     };
     Some(AttachRequest {

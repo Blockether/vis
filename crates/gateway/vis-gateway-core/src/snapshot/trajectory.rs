@@ -84,11 +84,208 @@ struct WarmTokens {
     cache_created: Option<u64>,
 }
 
-/// A finished trajectory.
-#[derive(Debug)]
+/// A finished trajectory: the ATIF file of a session.
+#[derive(Debug, Serialize)]
 pub struct Document {
-    pub json: Value,
-    cost: f64,
+    schema_version: &'static str,
+    session_id: String,
+    trajectory_id: String,
+    agent: Agent,
+    steps: Vec<Value>,
+    final_metrics: Totals,
+    extra: SessionExtra,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    subagent_trajectories: Vec<Self>,
+}
+
+#[derive(Debug, Serialize)]
+struct Agent {
+    name: &'static str,
+    version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_name: Option<String>,
+    #[serde(skip_serializing_if = "AgentExtra::is_empty")]
+    extra: AgentExtra,
+}
+
+#[derive(Debug, Serialize)]
+struct AgentExtra {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    depth: Option<usize>,
+}
+
+impl AgentExtra {
+    const fn is_empty(&self) -> bool {
+        self.provider.is_none() && self.parent_session_id.is_none() && self.depth.is_none()
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct Totals {
+    total_steps: usize,
+    total_prompt_tokens: i64,
+    total_completion_tokens: i64,
+    total_cached_tokens: i64,
+    total_cost_usd: f64,
+}
+
+#[derive(Debug, Serialize)]
+struct SessionExtra {
+    started_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_activity_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
+}
+
+/// A step that has only a message: a request of the user, or an answer without a model call.
+#[derive(Serialize)]
+struct MessageStep {
+    step_id: usize,
+    source: Source,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timestamp: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extra: Option<Attached>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    User,
+    Agent,
+}
+
+#[derive(Serialize)]
+struct Attached {
+    attachments: Vec<File>,
+}
+
+/// A step of a model call.
+#[derive(Serialize)]
+struct CallStep<'a> {
+    step_id: usize,
+    source: Source,
+    message: String,
+    timestamp: String,
+    extra: CallStepExtra,
+    metrics: &'a Metrics,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_content: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tool_calls: Vec<ToolCall<'a>>,
+    #[serde(skip_serializing_if = "Observation::is_empty")]
+    observation: Observation,
+}
+
+#[derive(Serialize)]
+struct CallStepExtra {
+    iteration: i64,
+    is_final: bool,
+    finished_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<File>,
+}
+
+#[derive(Serialize)]
+struct ToolCall<'a> {
+    tool_call_id: String,
+    function_name: &'a str,
+    arguments: Arguments,
+    extra: ToolCallExtra<'a>,
+}
+
+#[derive(Serialize)]
+struct Arguments {
+    code: String,
+}
+
+#[derive(Serialize)]
+struct ToolCallExtra<'a> {
+    r#ref: String,
+    is_repaired: bool,
+    is_timeout: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repaired_source: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stdout_chars: Option<u64>,
+}
+
+#[derive(Default, Serialize)]
+struct Observation {
+    results: Vec<Observed>,
+}
+
+impl Observation {
+    const fn is_empty(&self) -> bool {
+        self.results.is_empty()
+    }
+}
+
+#[derive(Serialize)]
+struct Observed {
+    source_call_id: String,
+    content: String,
+}
+
+/// A step that only kept the prompt cache warm.
+#[derive(Serialize)]
+struct WarmStep<'a> {
+    step_id: usize,
+    source: Source,
+    message: &'static str,
+    extra: WarmExtra<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timestamp: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "WarmMetrics::is_empty")]
+    metrics: WarmMetrics,
+}
+
+#[derive(Serialize)]
+struct WarmExtra<'a> {
+    is_cache_warm: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<&'a str>,
+}
+
+#[derive(PartialEq, Default, Serialize)]
+struct WarmMetrics {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    completion_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cached_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extra: Option<CacheCreated>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost_usd: Option<f64>,
+}
+
+impl WarmMetrics {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(PartialEq, Serialize)]
+struct CacheCreated {
+    cache_creation_tokens: u64,
 }
 
 #[derive(Debug)]
@@ -122,11 +319,16 @@ impl<'a> Trajectory<'a> {
         }
         let answer = markdown(&turn.answer);
         if let Some(request) = &turn.request {
-            let mut user = json!({"step_id":self.steps.len()+1,"source":"user","message":clip(request),"timestamp":iso_timestamp(turn.created_at)});
-            if !turn.files.is_empty() {
-                user["extra"] = json!({"attachments":turn.files});
-            }
-            budget.step(&mut self.steps, user)?;
+            let user = MessageStep {
+                step_id: self.steps.len() + 1,
+                source: Source::User,
+                message: clip(request),
+                timestamp: Some(iso_timestamp(turn.created_at)),
+                extra: (!turn.files.is_empty()).then_some(Attached {
+                    attachments: turn.files,
+                }),
+            };
+            budget.step(&mut self.steps, json!(user))?;
             self.latest = Some(turn.created_at);
         }
         let count = turn.calls.len();
@@ -136,9 +338,14 @@ impl<'a> Trajectory<'a> {
             self.model_call(budget, turn.position, call, answer)?;
         }
         if count == 0 && !answer.is_empty() {
-            let step =
-                json!({"step_id":self.steps.len()+1,"source":"agent","message":clip(&answer)});
-            budget.step(&mut self.steps, step)?;
+            let step = MessageStep {
+                step_id: self.steps.len() + 1,
+                source: Source::Agent,
+                message: clip(&answer),
+                timestamp: None,
+                extra: None,
+            };
+            budget.step(&mut self.steps, json!(step))?;
         }
         Ok(())
     }
@@ -154,28 +361,36 @@ impl<'a> Trajectory<'a> {
         for warm in &call.warms {
             let step = warm.step(self.steps.len() + 1);
             self.cost += warm.cost().unwrap_or_default();
-            budget.step(&mut self.steps, step)?;
+            budget.step(&mut self.steps, json!(step))?;
         }
-        let mut extra = json!({"iteration":call.position,"is_final":answer.is_some(),"finished_at":call.finished_at.unwrap_or(call.created_at)});
-        if let Some(provider) = call.provider {
-            extra["provider"] = json!(provider);
-            self.provider.get_or_insert(provider);
+        if self.provider.is_none() {
+            self.provider.clone_from(&call.provider);
         }
-        if !call.files.is_empty() {
-            extra["attachments"] = json!(call.files);
+        if self.model.is_none() {
+            self.model.clone_from(&call.model);
         }
         let message = answer.or(call.prose.as_deref()).unwrap_or_default();
-        let mut step = json!({"step_id":self.steps.len()+1,"source":"agent","message":clip(message),
-            "timestamp":iso_timestamp(call.created_at),"extra":extra,"metrics":call.metrics});
-        if let Some(model) = call.model {
-            step["model_name"] = json!(model);
-            self.model.get_or_insert(model);
-        }
-        if let Some(thought) = call.thinking.filter(|text| !text.is_empty()) {
-            step["reasoning_content"] = clip(&thought).into();
-        }
-        budget.tools(&mut step, &call.calls, turn, call.position);
-        budget.step(&mut self.steps, step)?;
+        let thought = call.thinking.filter(|text| !text.is_empty());
+        let (tool_calls, observation) = budget.tools(&call.calls, turn, call.position);
+        let step = CallStep {
+            step_id: self.steps.len() + 1,
+            source: Source::Agent,
+            message: clip(message),
+            timestamp: iso_timestamp(call.created_at),
+            extra: CallStepExtra {
+                iteration: call.position,
+                is_final: answer.is_some(),
+                finished_at: call.finished_at.unwrap_or(call.created_at),
+                provider: call.provider,
+                attachments: call.files,
+            },
+            metrics: &call.metrics,
+            model_name: call.model,
+            reasoning_content: thought.map(|thought| clip(&thought)),
+            tool_calls,
+            observation,
+        };
+        budget.step(&mut self.steps, json!(step))?;
         self.latest = Some(call.created_at);
         self.cost += call.metrics.cost_usd;
         Ok(())
@@ -189,41 +404,46 @@ impl<'a> Trajectory<'a> {
         parent: Option<Parent<'_>>,
     ) -> Result<Document, ApiError> {
         if self.steps.is_empty() {
-            budget.step(&mut self.steps, json!({"step_id":1,"source":"user","message":clip(parent.as_ref().map_or("", |a| a.task))}))?;
-        }
-        let mut agent = json!({"name":"vis","version":version});
-        if let Some(model) = self.model {
-            agent["model_name"] = model.into();
-        }
-        let mut agent_extra = json!({});
-        if let Some(provider) = self.provider {
-            agent_extra["provider"] = provider.into();
-        }
-        if let Some(info) = parent {
-            agent_extra["parent_session_id"] = info.id.into();
-            agent_extra["depth"] = json!(info.depth);
-        }
-        if agent_extra != json!({}) {
-            agent["extra"] = agent_extra;
+            let step = MessageStep {
+                step_id: 1,
+                source: Source::User,
+                message: clip(parent.as_ref().map_or("", |a| a.task)),
+                timestamp: None,
+                extra: None,
+            };
+            budget.step(&mut self.steps, json!(step))?;
         }
         let session = self.session;
-        let mut extra = json!({"started_at":iso_timestamp(session.created_at)});
-        if let Some(title) = &session.title {
-            extra["title"] = json!(title);
-        }
-        if let Some(when) = self.latest {
-            extra["last_activity_at"] = iso_timestamp(when).into();
-        }
-        if let Some(root) = cwd {
-            extra["cwd"] = root.into();
-        }
         let [input, output, cached] = self.tokens;
-        let totals = json!({"total_steps":self.steps.len(),"total_prompt_tokens":input,
-            "total_completion_tokens":output,"total_cached_tokens":cached,"total_cost_usd":self.cost});
         Ok(Document {
-            json: json!({"schema_version":"ATIF-v1.8","session_id":session.id,"trajectory_id":session.id,
-                "agent":agent,"steps":self.steps,"final_metrics":totals,"extra":extra}),
-            cost: self.cost,
+            schema_version: "ATIF-v1.8",
+            session_id: session.id.clone(),
+            trajectory_id: session.id.clone(),
+            agent: Agent {
+                name: "vis",
+                version: version.into(),
+                model_name: self.model,
+                extra: AgentExtra {
+                    provider: self.provider,
+                    parent_session_id: parent.as_ref().map(|info| info.id.into()),
+                    depth: parent.map(|info| info.depth),
+                },
+            },
+            final_metrics: Totals {
+                total_steps: self.steps.len(),
+                total_prompt_tokens: input,
+                total_completion_tokens: output,
+                total_cached_tokens: cached,
+                total_cost_usd: self.cost,
+            },
+            steps: self.steps,
+            extra: SessionExtra {
+                started_at: iso_timestamp(session.created_at),
+                title: session.title.clone(),
+                last_activity_at: self.latest.map(iso_timestamp),
+                cwd: cwd.map(str::to_owned),
+            },
+            subagent_trajectories: Vec::new(),
         })
     }
 }
@@ -238,14 +458,10 @@ pub struct Parent<'a> {
 impl Document {
     /// Add the trajectories of the subagents, with their costs.
     pub fn add_children(&mut self, children: Vec<Self>) {
-        if children.is_empty() {
-            return;
-        }
         for child in &children {
-            self.cost += child.cost;
+            self.final_metrics.total_cost_usd += child.final_metrics.total_cost_usd;
         }
-        self.json["final_metrics"]["total_cost_usd"] = json!(self.cost);
-        self.json["subagent_trajectories"] = children.into_iter().map(|child| child.json).collect();
+        self.subagent_trajectories = children;
     }
 }
 
@@ -255,34 +471,30 @@ impl CacheWarm {
             .filter(|cost| cost.is_finite() && *cost >= 0.0)
     }
 
-    fn step(&self, id: usize) -> Value {
-        let mut step =
-            json!({"step_id":id,"source":"agent","message":"","extra":{"is_cache_warm":true}});
-        if let Some(at) = self.created_at {
-            step["timestamp"] = iso_timestamp(at).into();
+    fn step(&self, id: usize) -> WarmStep<'_> {
+        WarmStep {
+            step_id: id,
+            source: Source::Agent,
+            message: "",
+            extra: WarmExtra {
+                is_cache_warm: true,
+                provider: self.provider.as_deref(),
+            },
+            timestamp: self.created_at.map(iso_timestamp),
+            model_name: self.model.as_deref(),
+            metrics: WarmMetrics {
+                prompt_tokens: self.tokens.input,
+                completion_tokens: self.tokens.output,
+                cached_tokens: self.tokens.cached,
+                extra: self
+                    .tokens
+                    .cache_created
+                    .map(|cache_creation_tokens| CacheCreated {
+                        cache_creation_tokens,
+                    }),
+                cost_usd: self.cost(),
+            },
         }
-        if let Some(model) = &self.model {
-            step["model_name"] = json!(model);
-        }
-        if let Some(provider) = &self.provider {
-            step["extra"]["provider"] = json!(provider);
-        }
-        for (count, name) in [
-            (self.tokens.input, "prompt_tokens"),
-            (self.tokens.output, "completion_tokens"),
-            (self.tokens.cached, "cached_tokens"),
-        ] {
-            if let Some(count) = count {
-                step["metrics"][name] = count.into();
-            }
-        }
-        if let Some(count) = self.tokens.cache_created {
-            step["metrics"]["extra"]["cache_creation_tokens"] = count.into();
-        }
-        if let Some(cost) = self.cost() {
-            step["metrics"]["cost_usd"] = cost.into();
-        }
-        step
     }
 }
 
@@ -311,43 +523,46 @@ impl Budget {
         Ok(())
     }
 
-    fn tools(&mut self, step: &mut Value, rows: &[StoredCall], turn: i64, iteration: i64) {
+    fn tools<'a>(
+        &mut self,
+        rows: &'a [StoredCall],
+        turn: i64,
+        iteration: i64,
+    ) -> (Vec<ToolCall<'a>>, Observation) {
         let mut calls = Vec::new();
-        let mut results = Vec::new();
+        let mut observation = Observation::default();
         for (call, index) in rows.iter().take(128).zip(1..) {
             let Some(name) = &call.tool_name else {
                 continue;
             };
             self.calls += 1;
             let id = format!("vis-{}", self.calls);
-            let mut extra = json!({
-                "ref":format!("t{turn}/i{iteration}/f{index}"),
-                "is_repaired":call.is_repaired,
-                "is_timeout":call.is_timeout,
-            });
-            if let Some(error) = &call.error {
-                extra["error"] = json!(error);
-            }
-            if let Some(source) = &call.repaired_source {
-                extra["repaired_source"] = json!(source);
-            }
             let stdout = call.stdout.as_deref();
             let chars = call.atif_stdout_chars;
-            if let Some(chars) = chars.or_else(|| Some(stdout?.chars().count() as u64)) {
-                extra["stdout_chars"] = json!(chars);
-            }
             let code = call.src.as_deref().unwrap_or_default();
-            calls.push(json!({"tool_call_id":id,"function_name":name,"arguments":{"code":clip(code)},"extra":extra}));
+            calls.push(ToolCall {
+                tool_call_id: id.clone(),
+                function_name: name,
+                arguments: Arguments { code: clip(code) },
+                extra: ToolCallExtra {
+                    r#ref: format!("t{turn}/i{iteration}/f{index}"),
+                    is_repaired: call.is_repaired,
+                    is_timeout: call.is_timeout,
+                    error: call.error.as_deref(),
+                    repaired_source: call.repaired_source.as_deref(),
+                    stdout_chars: chars.or_else(|| Some(stdout?.chars().count() as u64)),
+                },
+            });
             let shown = [stdout, call.error.as_deref()].into_iter().flatten();
             let shown = shown.filter(|text| !text.trim().is_empty());
             let output = call.atif_output.clone();
             let output = output.unwrap_or_else(|| shown.collect::<Vec<_>>().join("\n"));
-            results.push(json!({"source_call_id":id,"content":clip(&output)}));
+            observation.results.push(Observed {
+                source_call_id: id,
+                content: clip(&output),
+            });
         }
-        if !calls.is_empty() {
-            step["tool_calls"] = calls.into();
-            step["observation"] = json!({"results":results});
-        }
+        (calls, observation)
     }
 }
 

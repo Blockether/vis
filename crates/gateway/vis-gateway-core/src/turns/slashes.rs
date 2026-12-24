@@ -5,8 +5,10 @@ use crate::{
     extensions::{Channel, Reload},
     store::SessionFacts,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::event::TurnProgress;
+use std::borrow::Cow;
+use vis_contract::{event::TurnProgress, foreign};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -86,17 +88,25 @@ pub async fn catalog(
     }
     // A skill read fault must not hide the other commands.
     let skills = crate::skills::available(g, facts).await.unwrap_or_default();
-    for row in crate::skills::slash_rows(&skills) {
-        if !commands.iter().any(|local| local["name"] == row["name"]) {
-            commands.push(row);
-        }
-    }
-    for row in g.services().extensions.commands(facts, channel).await? {
-        if !commands.iter().any(|local| local["name"] == row["name"]) {
+    let skills = crate::skills::slash_rows(&skills);
+    let rows = g.services().extensions.commands(facts, channel).await?;
+    for row in skills.into_iter().chain(rows) {
+        if !commands.iter().any(|known| name(known) == name(&row)) {
             commands.push(row);
         }
     }
     Ok(json!({"commands":commands}))
+}
+
+/// The name in a command row. The rest goes to the clients as its owner wrote it.
+fn name(row: &Value) -> Cow<'_, str> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Named<'a> {
+        #[serde(borrow, deserialize_with = "foreign::text")]
+        name: Cow<'a, str>,
+    }
+    foreign::view::<Named<'_>>(row).name
 }
 
 pub async fn read(
@@ -180,6 +190,18 @@ pub async fn reload(g: &Gateway, sid: &str, args: &str) -> Result<String, ApiErr
     Ok(reload_report(&report, args == "--all", took))
 }
 
+/// The extensions of one scope after a reload.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ScopeReport<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    scope: Cow<'a, str>,
+    #[serde(deserialize_with = "foreign::count")]
+    loaded: Option<u64>,
+    #[serde(deserialize_with = "foreign::count")]
+    failed: Option<u64>,
+}
+
 /// One short table: a row for each extension scope, then the configuration and the
 /// prompt inputs that the reload reads again.
 fn reload_report(report: &Reload, all: bool, took_ms: u64) -> String {
@@ -195,12 +217,12 @@ fn reload_report(report: &Reload, all: bool, took_ms: u64) -> String {
     let _ = write!(body, " · {}", seconds(took_ms));
     body.push_str("\n\n| Part | State |\n| --- | --- |");
     for scope in &report.scopes {
-        let name = scope["scope"].as_str().unwrap_or_default();
-        let mut state = format!("{} loaded", scope["loaded"].as_u64().unwrap_or_default());
-        if let Some(n) = scope["failed"].as_u64().filter(|n| *n != 0) {
+        let scope: ScopeReport<'_> = foreign::view(scope);
+        let mut state = format!("{} loaded", scope.loaded.unwrap_or_default());
+        if let Some(n) = scope.failed.filter(|n| *n != 0) {
             let _ = write!(state, ", {n} failed");
         }
-        let _ = write!(body, "\n| Extensions, {name} | {state} |");
+        let _ = write!(body, "\n| Extensions, {} | {state} |", scope.scope);
     }
     body.push_str("\n| Configuration | read again |");
     body.push_str("\n| Skills and guidance | read again |");

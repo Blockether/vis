@@ -1,6 +1,7 @@
 //! Parts and exact text of the common system prompt. Hosts supply runtime text.
 
 use serde::Serialize;
+use vis_contract::gateway::SessionRole;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,6 +16,15 @@ impl Audience {
         match self {
             Self::Leader => "leader",
             Self::Subagent => "subagent",
+        }
+    }
+}
+
+impl From<Audience> for SessionRole {
+    fn from(audience: Audience) -> Self {
+        match audience {
+            Audience::Leader => Self::Leader,
+            Audience::Subagent => Self::Subagent,
         }
     }
 }

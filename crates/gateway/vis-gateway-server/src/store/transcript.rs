@@ -1,9 +1,11 @@
 use super::steps;
 use super::*;
+use serde::Serialize;
 use vis_contract::{
+    agents::{Agent, TeamClock},
     gateway::{
         AttachmentAudience, AttachmentOrigin, IterationAttachment, IterationAttachmentStorage,
-        TranscriptionStatus, TurnAttachment, TurnAttachmentSource,
+        TranscriptionStatus, TurnAttachment, TurnAttachmentSource, TurnStatus,
     },
     nullable::Nullable,
     view::LiveOwner,
@@ -107,7 +109,7 @@ pub(super) fn load(
             ..Default::default()
         },
     )?;
-    let mut by_turn = BTreeMap::<String, Vec<Value>>::new();
+    let mut by_turn = BTreeMap::<String, Vec<Agent>>::new();
     let mut agents = db.agent_list(Some(sid))?;
     agents.retain_mut(|agent| {
         // A row without turn_ids worked only in the turn that started it.
@@ -116,20 +118,12 @@ pub(super) fn load(
         }
         agent.turn_ids.iter().any(|id| turns.contains_key(id))
     });
-    for mut row in agents::display_rows(db, agents)? {
-        if let Some(fields) = row.as_object_mut() {
-            fields.remove("spawn_key");
-            fields.remove("spawn_fingerprint");
-        }
-        let agent_ids = row
-            .get("turn_ids")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str);
-        for id in agent_ids {
+    for agent in agents::with_notes(db, agents)? {
+        for id in agent.turn_ids.iter().flatten() {
+            let id = id.as_str();
             if turns.contains_key(id) {
-                by_turn.entry(id.to_owned()).or_default().push(row.clone());
+                let team = by_turn.entry(id.to_owned()).or_default();
+                team.push(agent.clone());
             }
         }
     }
@@ -139,30 +133,19 @@ pub(super) fn load(
         .filter_map(|id| {
             let turn = turns.remove(&id)?;
             let found = steps.remove(&id).unwrap_or_default();
-            let mut fields = turn_fields(&turn);
-            fields["request"] = json!(turn_request(&turn));
-            // `display_request` stays when it is set: the request with each paste folded.
-            if let Some(a) = attachments.remove(&id) {
-                let visible: Vec<_> = a
-                    .into_iter()
-                    .filter(|a| {
-                        a.info.audience != "model"
-                            && !tool_output::is_output(a.info.storage_uri.as_deref())
-                    })
-                    .collect();
-                if !visible.is_empty() {
-                    fields["attachments"] = json!(visible);
-                }
-            }
-            if let Some(agents) = by_turn.remove(&id) {
-                fields["agents"] = json!(agents);
-                if let Some(clock) = clocks.remove(&id) {
-                    fields["team_clock"] = json!(clock);
-                }
-            }
+            let mut files = attachments.remove(&id).unwrap_or_default();
+            files.retain(|a| {
+                a.info.audience != "model" && !tool_output::is_output(a.info.storage_uri.as_deref())
+            });
+            let agents = by_turn.remove(&id);
+            let extra = Extra {
+                attachments: files,
+                team_clock: clocks.remove(&id).filter(|_| agents.is_some()),
+                agents,
+            };
             Some(TranscriptTurn {
                 id,
-                fields,
+                fields: turn_fields(turn, extra),
                 revisions: found.revisions,
                 steps: found.steps,
                 calls: found.calls,
@@ -176,16 +159,50 @@ pub(super) fn load(
     })
 }
 
+/// What a transcript adds to a stored turn.
+#[derive(Serialize)]
+struct Extra {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<db::Attachment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agents: Option<Vec<Agent>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    team_clock: Option<TeamClock>,
+}
+
+/// What `read_session` adds to a stored turn.
+#[derive(Serialize)]
+struct Counts {
+    block_count: i64,
+    failed_block_count: i64,
+}
+
+#[derive(Serialize)]
+struct Shown<T> {
+    #[serde(flatten)]
+    turn: db::Turn,
+    /// `display_request` stays when it is set: the request with each paste folded.
+    request: Option<String>,
+    #[serde(flatten)]
+    more: T,
+}
+
 /// The stored turn, with the status that every other read gives.
-fn turn_fields(turn: &db::Turn) -> Value {
-    let mut fields = json!(turn);
-    if turn.is_cancelled() {
-        fields["status"] = json!("cancelled");
-    } else if turn.meta.status == db::TurnStatus::Interrupted
-        && let Some(fields) = fields.as_object_mut()
-    {
+fn turn_fields(mut turn: db::Turn, more: impl Serialize) -> Value {
+    let is_cancelled = turn.is_cancelled();
+    if turn.meta.status == db::TurnStatus::Interrupted && !is_cancelled {
         // An old row of a stopped gateway also names a cancel.
-        fields.remove("prior_outcome");
+        turn.prior_outcome = None;
+    }
+    let request = turn_request(&turn);
+    let mut fields = json!(Shown {
+        turn,
+        request,
+        more
+    });
+    // The store has no such status: it keeps a cancelled turn as an interrupted one.
+    if is_cancelled && let Some(fields) = fields.as_object_mut() {
+        fields.insert("status".into(), TurnStatus::Cancelled.wire().into());
     }
     fields
 }
@@ -214,13 +231,13 @@ pub(super) fn history(
             let turn = turns.remove(&id)?;
             let count = counts.remove(&id).unwrap_or_default();
             let found = steps.remove(&id).unwrap_or_default();
-            let mut fields = turn_fields(&turn);
-            fields["request"] = json!(turn_request(&turn));
-            fields["block_count"] = json!(count.blocks);
-            fields["failed_block_count"] = json!(count.failed);
+            let counts = Counts {
+                block_count: count.blocks,
+                failed_block_count: count.failed,
+            };
             Some(TranscriptTurn {
                 id,
-                fields,
+                fields: turn_fields(turn, counts),
                 revisions: found.revisions,
                 steps: found.steps,
                 calls: found.calls,
@@ -338,6 +355,17 @@ pub(super) fn descriptors(
         .collect()
 }
 
+/// A file that a tool of a session made, and its turn.
+#[derive(Serialize)]
+struct Artifact {
+    #[serde(flatten)]
+    file: IterationAttachment,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<db::AttachmentOrigin>,
+    turn: usize,
+    turn_id: String,
+}
+
 pub(super) fn artifacts(db: &dyn db::Store, sid: &str) -> db::Result<Vec<Value>> {
     let ordinal: BTreeMap<_, _> = db
         .session_turns_meta(sid)?
@@ -365,14 +393,12 @@ pub(super) fn artifacts(db: &dyn db::Store, sid: &str) -> db::Result<Vec<Value>>
                     .then(a.info.position.cmp(&b.info.position))
             });
             visible(group).map(move |(index, mut info)| {
-                let origin = info.origin.take();
-                let mut row = json!(descriptor(&iteration, index, info));
-                if let Some(origin) = origin {
-                    row["origin"] = json!(origin);
-                }
-                row["turn"] = json!(turn);
-                row["turn_id"] = json!(id);
-                row
+                json!(Artifact {
+                    origin: info.origin.take(),
+                    file: descriptor(&iteration, index, info),
+                    turn,
+                    turn_id: id.clone(),
+                })
             })
         })
         .collect())

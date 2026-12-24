@@ -2641,6 +2641,8 @@ export interface SessionSlashes {
   commands: {
     name: string;
     doc: string;
+    /** Clients keep the command in the prompt history. */
+    saveable?: boolean;
   }[];
 }
 
@@ -3305,8 +3307,18 @@ export interface HistoryText {
   next: number | null;
 }
 
+/** leader: a session that a person or an API client started. */
+export type SessionRole = 'leader' | 'subagent';
+
+/** provider: the session's provider counted the whole prompt, and each section and part keeps its share of the byte estimate. */
+export type PromptTokenSource = 'provider' | 'estimate';
+
 /** The stable system messages of one session, part by part. */
 export interface SessionPrompt {
+  chars: number;
+  lines: number;
+  tokens: number;
+  digest: string;
   runtime: {
     id: string;
     display_name: string;
@@ -3314,42 +3326,37 @@ export interface SessionPrompt {
   };
   /** The runtimes that this gateway can render. */
   runtimes: string[];
-  audience: 'leader' | 'subagent';
+  audience: SessionRole;
   interactive: boolean;
   messages: {
-    tag: string;
-    role: string;
-    parts: SessionPromptPart[];
     chars: number;
     lines: number;
     tokens: number;
     digest: string;
+    tag: string;
+    role: string;
+    parts: SessionPromptPart[];
   }[];
-  chars: number;
-  lines: number;
-  tokens: number;
-  /** provider: the session's provider counted the whole prompt, and each section and part keeps its share of the byte estimate. */
-  token_source: 'provider' | 'estimate';
-  digest: string;
+  token_source: PromptTokenSource;
 }
 
 export interface SessionPromptPart {
-  /** The tag of the message and the position of the part, such as `system-prompt/0`. */
-  id: string;
-  /** Who writes the part: `runtime:<id>`, `extension:<name>`, `project`, `session`, `turn`, `config`, `file`, `custom` or `unknown`. */
-  owner: string;
-  label: string;
-  /** The file that the part comes from, when there is one. */
-  path?: string;
-  /** Present when only this role gets the part. */
-  audience?: 'leader' | 'subagent';
-  content: string;
   chars: number;
   lines: number;
   /** Estimated tokens; see token_source. */
   tokens: number;
   /** The first 16 hex digits of the SHA-256 of the text. */
   digest: string;
+  /** The tag of the message and the position of the part, such as `system-prompt/0`. */
+  id: string;
+  /** Who writes the part: `runtime:<id>`, `extension:<name>`, `project`, `session`, `turn`, `config`, `file`, `custom` or `unknown`. */
+  owner: string;
+  label: string;
+  content: string;
+  /** The file that the part comes from, when there is one. */
+  path?: string;
+  /** Present when only this role gets the part. */
+  audience?: SessionRole;
 }
 
 /** The system prompt of each variant, part by part, against the audited baseline, with the decisions of the ledger in `.vis/prompt-audit`. */
@@ -3375,12 +3382,12 @@ export interface PromptAuditVariant {
   /** `<runtime>/<leader|subagent>/<interactive|cli>`. */
   variant: string;
   runtime: string;
-  audience: 'leader' | 'subagent';
+  audience: SessionRole;
   interactive: boolean;
   tokens: number;
   chars: number;
   digest: string;
-  token_source: 'provider' | 'estimate';
+  token_source: PromptTokenSource;
   /** The time of the accepted baseline of this variant in Unix milliseconds, or null when it has none. */
   baseline_at: number | null;
   /** Tokens per owner, largest first. */
@@ -3406,11 +3413,11 @@ export interface PromptAuditPart {
   chars: number;
   digest: string;
   content: string;
-  /** The source file of the part, when the gateway knows it. */
-  path?: string;
-  audience?: 'leader' | 'subagent';
   /** new: the baseline has no such key. */
   status: 'new' | 'changed' | 'same';
+  /** The source file of the part, when the gateway knows it. */
+  path?: string;
+  audience?: SessionRole;
 }
 
 /** One decision about one part. */
@@ -3620,11 +3627,6 @@ export interface DecisionLoad {
 }
 
 export interface DecisionModel {
-  /** On D3 Edge, whether the optional image projector is installed. */
-  projector_installed?: boolean;
-  license?: string;
-  license_url?: string;
-  notice?: string;
   model_ref: string;
   revision: string;
   installed: boolean;
@@ -3635,6 +3637,11 @@ export interface DecisionModel {
       residency: 'cold' | 'loading' | 'ready';
     };
   };
+  /** On D3 Edge, whether the optional image projector is installed. */
+  projector_installed?: boolean;
+  license?: string;
+  license_url?: string;
+  notice?: string;
 }
 
 export interface DecisionAnswer {
@@ -4047,7 +4054,7 @@ export type SessionOrigin =
 
 /** The agent context of the session: a leader, or a subagent with its task. */
 export interface SessionAgent {
-  role: 'leader' | 'subagent';
+  role: SessionRole;
   session_id: string;
   leader_id: string;
   interactive: boolean;

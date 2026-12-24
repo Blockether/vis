@@ -1,14 +1,17 @@
 //! Native delivery over the provider HTTP port. No credential is logged.
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     path::PathBuf,
     sync::{Arc, Weak},
     time::Duration,
 };
 use vis_codec::lock::Lock;
+use vis_contract::foreign;
 use vis_gateway_core::{
     Gateway,
-    devices::{Alert, Device, PushSender, Verdict, usable_relay},
+    devices::{Alert, AlertData, Device, PushSender, Verdict, usable_relay},
     services::ApiFuture,
 };
 use vis_llm::native::NativeHttp;
@@ -22,6 +25,36 @@ mod mobile;
 pub(crate) mod web;
 
 pub const DEFAULT_RELAY: &str = "https://vis.relay.blockether.com";
+
+/// The body of a push over the relay.
+#[derive(Serialize)]
+struct RelayPush<'a> {
+    title: &'a str,
+    body: &'a str,
+    data: &'a AlertData,
+    is_mutable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<Cow<'a, str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collapse_id: Option<Cow<'a, str>>,
+}
+
+/// The answer of Apple or Google, or the error of the relay itself.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RelayAnswer {
+    #[serde(deserialize_with = "foreign::filled")]
+    reason: Option<String>,
+    #[serde(deserialize_with = "foreign::object")]
+    error: RelayError,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RelayError {
+    #[serde(deserialize_with = "foreign::filled")]
+    code: Option<String>,
+}
 
 pub struct NativePush {
     http: Arc<dyn HttpPort>,
@@ -62,14 +95,14 @@ impl NativePush {
     }
 
     async fn relay(&self, url: &str, grant: &str, alert: &Alert) -> Verdict {
-        let mut payload =
-            json!({"title":alert.title,"body":alert.body,"data":alert.data,"is_mutable":true});
-        if let Some(thread) = alert.thread_id() {
-            payload["thread_id"] = json!(thread);
-        }
-        if let Some(collapse) = alert.collapse_id() {
-            payload["collapse_id"] = json!(collapse);
-        }
+        let payload = json!(RelayPush {
+            title: &alert.title,
+            body: &alert.body,
+            data: &alert.data,
+            is_mutable: true,
+            thread_id: alert.thread_id(),
+            collapse_id: alert.collapse_id(),
+        });
         let headers = Headers::from([
             ("authorization".into(), format!("Bearer {grant}")),
             ("content-type".into(), "application/json".into()),
@@ -89,14 +122,11 @@ impl NativePush {
     }
 
     async fn post(&self, req: HttpRequest, grant: &str) -> Verdict {
-        let Some((status, v)) = mobile::request(&*self.http, req).await else {
+        let Some((status, answer)) = mobile::request::<RelayAnswer>(&*self.http, req).await else {
             return failed("transport-error");
         };
         // A relay response is not trusted to echo a grant or arbitrary text.
-        let reason = v["reason"]
-            .as_str()
-            .or_else(|| v["error"]["code"].as_str())
-            .unwrap_or_default();
+        let reason = answer.reason.or(answer.error.code).unwrap_or_default();
         let reason = if reason.len() <= 96
             && !reason.contains(grant)
             && reason
@@ -105,11 +135,11 @@ impl NativePush {
         {
             reason
         } else {
-            "relay-error"
+            "relay-error".into()
         };
         Verdict {
             status,
-            reason: reason.into(),
+            reason,
             evict: matches!(status, 404 | 410),
             environment: None,
         }

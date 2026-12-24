@@ -27,7 +27,8 @@ pub(crate) fn project(root: &Path) -> Vec<u8> {
         .map(|name| (name, super::openapi::read_schema(root, name)))
         .collect();
     let mut defs = BTreeMap::<(&str, String), Value>::new();
-    let config = rule(&schemas["config"], "config", &schemas, &mut defs);
+    let config = schemas.get("config").expect("the config schema");
+    let config = rule(config, "config", &schemas, &mut defs);
     for &name in GATEWAY {
         let reference = json!({"$ref":format!("#/$defs/{name}")});
         rule(&reference, "gateway", &schemas, &mut defs);

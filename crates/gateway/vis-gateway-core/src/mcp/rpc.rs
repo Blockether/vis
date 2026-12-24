@@ -2,22 +2,36 @@
 
 use super::fault;
 use crate::ApiError;
-use serde::{Deserialize, Deserializer, de::IgnoredAny};
+use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use vis_contract::foreign::{self, filled, given, integer, present, word};
 
+/// A message to a server. A notification has no id.
+#[derive(Serialize)]
+struct Outgoing<'a> {
+    jsonrpc: &'static str,
+    method: &'a str,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    params: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<u64>,
+}
+
 pub fn request(id: u64, method: &str, params: Value) -> Value {
-    let mut message = notification(method, params);
-    message["id"] = json!(id);
-    message
+    outgoing(Some(id), method, params)
 }
 
 pub fn notification(method: &str, params: Value) -> Value {
-    let mut message = json!({"jsonrpc":"2.0","method":method});
-    if !params.is_null() {
-        message["params"] = params;
-    }
-    message
+    outgoing(None, method, params)
+}
+
+fn outgoing(id: Option<u64>, method: &str, params: Value) -> Value {
+    json!(Outgoing {
+        jsonrpc: "2.0",
+        method,
+        params,
+        id,
+    })
 }
 
 /// A message of a server: an answer, a request or a notification. JSON that is not an object is

@@ -1,6 +1,6 @@
 //! Native request health and serving tier.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 pub(crate) use vis_engine::request_health::utilization;
 pub(super) use vis_engine::request_health::{CacheMeter, health, observe_cache};
 
@@ -9,6 +9,16 @@ pub(crate) struct RequestHealth {
     pub fields: Value,
     pub cache: Option<(i64, &'static str)>,
     pub tier: Option<vis_llm_providers::presets::CodexTier>,
+}
+
+/// Add one measurement to a request health. An empty health is null.
+pub(super) fn add(health: &mut Value, name: &str, value: Value) {
+    if health.is_null() {
+        *health = Value::Object(Map::new());
+    }
+    if let Some(fields) = health.as_object_mut() {
+        fields.insert(name.into(), value);
+    }
 }
 
 #[cfg(test)]

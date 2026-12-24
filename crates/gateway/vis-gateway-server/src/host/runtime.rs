@@ -32,6 +32,7 @@ pub(crate) mod store_cleanup;
 #[cfg(windows)]
 use crate::compat::fs::{DirBuilderExt, canonicalize};
 use crate::{policy_settings, server::NativeRandom};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -48,7 +49,9 @@ use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigSources, Sandboxes};
-use vis_contract::{activity::Projection, agents::Agent, calls::Unfinished, config::Sandbox};
+use vis_contract::{
+    activity::Projection, agents::Agent, calls::Unfinished, config::Sandbox, foreign,
+};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_contract::{
     event::{Notification, Payload},
@@ -88,6 +91,7 @@ use {vis_guest::native::LaunchPurpose, vis_policy::WorkerPaths};
 use crate::store::{
     BlockInputs, NativeStore,
     guest_files::{Active as AttachmentOwner, GuestFiles},
+    turns::OpenRequest,
 };
 
 /// Keep a session's gate alive only while a load holds or awaits it.
@@ -468,21 +472,20 @@ impl Installed {
                     installed.provider_ids().find(|id| {
                         installed
                             .provider(id)
-                            .is_some_and(|row| row["is_managed"] == true)
+                            .is_some_and(|row| Offer::read(row).is_managed == Some(true))
                             || config.providers.iter().any(|entry| entry.id == *id)
                     })
                 });
                 if let Some(provider) = provider
                     && let Some(row) = installed.provider(provider)
-                    && let Some(model) = config.default_model.as_deref().or_else(|| {
-                        row["preset"]["default_models"]
-                            .get(0)
-                            .and_then(Value::as_str)
-                    })
+                    && let Some(model) = config
+                        .default_model
+                        .clone()
+                        .or_else(|| Offer::read(row).preset.default_models.into_iter().next())
                 {
                     input.model = Some(ModelPin {
                         provider: provider.into(),
-                        model: model.into(),
+                        model,
                     });
                 }
             }
@@ -705,13 +708,11 @@ impl Installed {
             .prompt_parts(facts, &scope.extensions.guidance_roots)
             .await?;
         if lazy.automation
-            && let Some(agent) = standing.get_mut("agent")
+            && let Some(agent) = standing.get_mut("agent").and_then(Value::as_object_mut)
         {
-            agent["interactive"] = Value::Bool(false);
+            agent.insert("interactive".into(), false.into());
         }
-        let child = standing
-            .get("agent")
-            .is_some_and(|agent| agent.get("role").and_then(Value::as_str) == Some("subagent"));
+        let child = prompt_inspector::is_subagent(&standing);
         input.extensions = scope.extensions.prompts(facts, child).await;
         if let Some(catalog) = &scope.catalog {
             catalog.prompts.replace(Some(input.extensions.clone()));
@@ -1728,11 +1729,64 @@ pub(crate) fn worker_log_dir(home: &Path) -> Option<PathBuf> {
     )
 }
 
+/// A Council request that waits for this session, and the step that must answer it.
+#[derive(Serialize)]
+struct DueReply {
+    #[serde(flatten)]
+    reply: OpenRequest,
+    due_iteration: u64,
+}
+
+/// The requests that the next step after `iteration` must answer.
+fn due(pending: Vec<OpenRequest>, iteration: u64) -> Vec<Value> {
+    let due_iteration = iteration.saturating_add(1);
+    let rows = pending.into_iter().map(|reply| DueReply {
+        reply,
+        due_iteration,
+    });
+    rows.map(|row| json!(row)).collect()
+}
+
+/// The settings of each runtime, by its id. A runtime names its own keys.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RuntimeSettings {
+    #[serde(deserialize_with = "foreign::fields")]
+    runtime_settings: Option<Object>,
+}
+
+/// The part of a provider declaration that gives a new session its model and its sign-in.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Offer {
+    #[serde(deserialize_with = "foreign::flag")]
+    is_managed: Option<bool>,
+    #[serde(deserialize_with = "foreign::fields")]
+    callbacks: Option<Object>,
+    #[serde(deserialize_with = "foreign::object")]
+    preset: OfferPreset,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OfferPreset {
+    #[serde(deserialize_with = "foreign::words")]
+    default_models: Vec<String>,
+}
+
+impl Offer {
+    fn read(declaration: &Value) -> Self {
+        foreign::view(declaration)
+    }
+}
+
 /// Add the boolean settings of one runtime to its worker hello limits. Other
 /// values can hold credentials or host paths, so they stay in the host.
 pub(crate) fn worker_settings(raw: &Value, runtime: &str, limits: &mut Object) {
-    let Some(settings) = raw["runtime_settings"]
-        .get(runtime)
+    let raw: RuntimeSettings = foreign::view(raw);
+    let settings = raw.runtime_settings.as_ref();
+    let Some(settings) = settings
+        .and_then(|settings| settings.get(runtime))
         .and_then(Value::as_object)
     else {
         return;
@@ -2069,15 +2123,12 @@ impl LazyWorker {
             child,
         );
         if let Ok(council) = council {
-            let mut pending = self
+            let pending = self
                 .store
                 .guest_council_replies(sid.clone(), self.activation.clone(), council.active())
                 .await
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
-            for reply in &mut pending {
-                reply["due_iteration"] = call.iteration.saturating_add(1).into();
-            }
-            data.set_council(council.spaces, pending);
+            data.set_council(council.spaces, due(pending, call.iteration));
         }
         data.set_environment(
             environment,

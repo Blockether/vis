@@ -106,13 +106,10 @@ impl Save {
             return Ok(());
         }
         let mut next = self.raw.clone();
-        #[expect(
-            clippy::indexing_slicing,
-            reason = "raw passed validate: it is a map, and extensions is a map or missing"
-        )]
-        {
-            next["extensions"][name] = json!(row);
-        }
+        let fields = next.as_object_mut().ok_or_else(invalid)?;
+        let extensions = fields.entry("extensions").or_insert_with(|| json!({}));
+        let extensions = extensions.as_object_mut().ok_or_else(invalid)?;
+        extensions.insert(name.into(), json!(row));
         vis_config::validate(&next).map_err(|_| invalid())?;
         let text = if self.project {
             project_text(

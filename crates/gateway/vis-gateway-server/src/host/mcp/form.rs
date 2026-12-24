@@ -425,17 +425,32 @@ fn request(server: &str, params: Value) -> Option<(Value, Vec<Field>)> {
         .collect::<Option<Vec<_>>>()?;
     let nodes = fields.iter().map(Field::node).collect::<Option<Vec<_>>>()?;
     let message = filled(params.message.as_ref()).map(str::trim);
-    let mut body = json!({"title":format!("MCP server {server} asks for input"),"submit_label":"Send","cancel_label":"Decline"});
-    if nodes.is_empty() {
+    let (nodes, description) = if nodes.is_empty() {
         let text = message.unwrap_or("Continue?");
-        body["nodes"] = json!([{"id":"question","type":"paragraph","text":text}]);
+        let question = json!([{"id":"question","type":"paragraph","text":text}]);
+        (question, None)
     } else {
-        body["nodes"] = json!(nodes);
-        if let Some(message) = message {
-            body["description"] = message.into();
-        }
-    }
+        (json!(nodes), message)
+    };
+    let body = json!(Asked {
+        title: format!("MCP server {server} asks for input"),
+        submit_label: "Send",
+        cancel_label: "Decline",
+        nodes,
+        description,
+    });
     Some((body, fields))
+}
+
+/// The View that asks for the input.
+#[derive(Serialize)]
+struct Asked<'a> {
+    title: String,
+    submit_label: &'static str,
+    cancel_label: &'static str,
+    nodes: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
 }
 
 fn content(fields: &[Field], values: &Map<String, Value>) -> Option<Value> {

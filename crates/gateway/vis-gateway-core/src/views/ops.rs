@@ -229,13 +229,16 @@ impl Op {
             Self::Submission(row) => json!({"op":"submission","submission":row}),
             Self::Shortcuts(rows) => json!({"op":"shortcuts","shortcuts":rows}),
             Self::AgentNote(text) => json!({"op":"agent-note","text":text}),
-            Self::Log(line) => {
-                let mut op = json!(line);
-                op["op"] = "log".into();
-                op
-            }
+            Self::Log(line) => json!(Tagged { line, op: "log" }),
         }
     }
+}
+
+#[derive(Serialize)]
+struct Tagged<T> {
+    #[serde(flatten)]
+    line: T,
+    op: &'static str,
 }
 
 fn read<T: DeserializeOwned>(row: Value) -> Option<T> {

@@ -1,6 +1,8 @@
 use super::{Repository, checked};
+use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::HashMap, path::Path};
+use std::{borrow::Cow, collections::HashMap, path::Path};
+use vis_contract::foreign;
 
 /// Git is optional. Only decorate rows already authorized by the file picker.
 pub(crate) fn file_badges(root: &Path, rows: &mut Value) {
@@ -9,11 +11,24 @@ pub(crate) fn file_badges(root: &Path, rows: &mut Value) {
     };
     if let Some(statuses) = statuses(root, rows) {
         for row in rows {
-            if let Some(status) = row["name"].as_str().and_then(|name| statuses.get(name)) {
-                row["status"] = Value::from(*status);
+            let status = name(row).and_then(|name| statuses.get(&*name));
+            if let (Some(status), Some(fields)) = (status, row.as_object_mut()) {
+                fields.insert("status".into(), Value::from(*status));
             }
         }
     }
+}
+
+/// A row of the file picker. The picker owns its other keys.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Row<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    name: Option<Cow<'a, str>>,
+}
+
+fn name(row: &Value) -> Option<Cow<'_, str>> {
+    foreign::view::<Row<'_>>(row).name
 }
 
 fn statuses(root: &Path, rows: &[Value]) -> Option<HashMap<String, &'static str>> {
@@ -35,7 +50,8 @@ fn statuses(root: &Path, rows: &[Value]) -> Option<HashMap<String, &'static str>
         "--ignore-submodules=all",
         "--",
     ];
-    args.extend(rows.iter().filter_map(|row| row["name"].as_str()));
+    let names: Vec<_> = rows.iter().filter_map(name).collect();
+    args.extend(names.iter().map(|name| &**name));
     let bytes = checked(git.run(&args).ok()?, "Git status").ok()?;
     let mut statuses = HashMap::new();
     for record in bytes.split(|byte| *byte == 0) {

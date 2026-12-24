@@ -1,3 +1,4 @@
+use crate::schema::LegacySettings;
 use serde_json::{Map, Value};
 
 fn map_slot<'a>(map: &'a mut Map<String, Value>, key: &str) -> Option<&'a mut Map<String, Value>> {
@@ -14,9 +15,7 @@ pub(crate) fn migrate(config: &mut Value) {
     migrate_filesystem_roots(config);
     migrate_models(config);
     let spec = crate::schema::legacy_runtime_settings();
-    let Some(group) = spec["group"].as_str() else {
-        return;
-    };
+    let group = spec.group.as_str();
     if let Some(owner) = config.as_object_mut()
         && let Some(mut old) = owner.shift_remove(group)
         && let Some(settings) = map_slot(owner, "runtime_settings")
@@ -33,8 +32,8 @@ pub(crate) fn migrate(config: &mut Value) {
     migrate_roots(config, spec, group);
 }
 
-fn migrate_roots(config: &mut Value, spec: &Value, group: &str) {
-    let Some(old_key) = spec["root_alias_key"].as_str() else {
+fn migrate_roots(config: &mut Value, spec: &LegacySettings, group: &str) {
+    let Some(old_key) = &spec.root_alias_key else {
         return;
     };
     let Some(roots) = config

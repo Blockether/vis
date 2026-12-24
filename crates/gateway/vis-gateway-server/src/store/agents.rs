@@ -1,5 +1,4 @@
 use super::{NativeStore, db};
-use serde_json::{Value, json};
 use vis_contract::agents::{Agent, AgentCreate, AgentPatch, SpawnedAgent, TeamClock};
 use vis_gateway_core::store::StoreFuture;
 
@@ -8,7 +7,7 @@ pub(super) fn get(store: &NativeStore, id: String) -> StoreFuture<'_, Option<Age
 }
 
 /// The agents with the last prose of each as its note.
-fn with_notes(db: &dyn db::Store, rows: Vec<db::AgentRow>) -> db::Result<Vec<Agent>> {
+pub(super) fn with_notes(db: &dyn db::Store, rows: Vec<db::AgentRow>) -> db::Result<Vec<Agent>> {
     let ids: Vec<_> = rows.iter().map(|row| row.session_id.clone()).collect();
     let mut notes = db.agent_latest_notes(&ids)?;
     let agents = rows.into_iter().map(|row| {
@@ -16,15 +15,6 @@ fn with_notes(db: &dyn db::Store, rows: Vec<db::AgentRow>) -> db::Result<Vec<Age
         Agent { note, ..row.into() }
     });
     Ok(agents.collect())
-}
-
-/// The agents in the wire form of a transcript.
-pub(super) fn display_rows(
-    db: &dyn db::Store,
-    agents: Vec<db::AgentRow>,
-) -> db::Result<Vec<Value>> {
-    let agents = with_notes(db, agents)?.into_iter();
-    Ok(agents.map(|agent| json!(agent)).collect())
 }
 
 pub(super) fn list(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Agent>> {

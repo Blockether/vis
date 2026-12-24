@@ -3,8 +3,13 @@ mod extension;
 pub use extension::ExtensionSignalOwner;
 
 use super::{ByteStream, no_caller, raw_query};
-use crate::{ApiError, Gateway, Params, Request, Response, services::ApiFuture};
+use crate::{
+    ApiError, Gateway, Params, Request, Response,
+    services::ApiFuture,
+    views::{Sent, strict},
+};
 use futures_core::Stream;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -312,21 +317,31 @@ impl Stream for TopicStream {
     }
 }
 
+/// A signal of an SDK program.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignalBody {
+    topic: String,
+    scope: String,
+    #[serde(default)]
+    session: Sent<String>,
+    #[serde(default)]
+    data: Value,
+}
+
 pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, ApiError> {
     let lease = lease(g, request)?;
     g.subscriptions.sweep();
-    let body = request.body_json().await?;
-    let obj = object(&body, &["topic", "scope", "session", "data"])?;
-    let topic = obj
-        .get("topic")
-        .and_then(Value::as_str)
-        .filter(|s| valid_topic(s, false))
-        .ok_or_else(invalid)?;
-    let scope = obj
-        .get("scope")
-        .and_then(Value::as_str)
-        .filter(|s| matches!(*s, "session" | "global"))
-        .ok_or_else(invalid)?;
+    let SignalBody {
+        topic,
+        scope,
+        session: named,
+        data,
+    } = strict(request.body_json().await?).map_err(|_| invalid())?;
+    let (topic, scope) = (topic.as_str(), scope.as_str());
+    if !valid_topic(topic, false) || !matches!(scope, "session" | "global") {
+        return Err(invalid());
+    }
     if topic.split('.').next() == Some("vis") {
         return Err(public(
             403,
@@ -334,16 +349,17 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
             "The SDK caller does not have permission for this operation.",
         ));
     }
-    let raw = optional(obj, "session", usize::MAX)?;
-    let session = session(g, raw).await?;
+    if !named.is_absent_or_long() {
+        return Err(invalid());
+    }
+    let session = session(g, named.value().map(String::as_str)).await?;
     if session.is_none() && scope == "session" {
         return Err(refused());
     }
     if !g.has_named_lease(request) {
         return Err(no_caller());
     }
-    let data = &body["data"];
-    if vis_codec::wire::canonical_json_str(data).len() > MAX_DATA {
+    if vis_codec::wire::canonical_json_str(&data).len() > MAX_DATA {
         return Err(refused());
     }
     let signal = Arc::new(

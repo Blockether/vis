@@ -1,8 +1,10 @@
 //! Inspect the installed runtime's prompt without starting a worker or model.
 
 use super::{Installed, can_run, package_tool, prompt_cache};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     fs::File,
     io::Read,
@@ -10,6 +12,7 @@ use std::{
     sync::Arc,
 };
 use vis_config::{Config, ConfigSources, SESSION_SOURCES};
+use vis_contract::{foreign, gateway::SessionPrompt};
 use vis_engine::{context, prompt};
 use vis_gateway_core::{
     ApiError,
@@ -76,10 +79,7 @@ impl BuiltinGuides {
                 "- On wake, resume only the related unfinished task. Ask the user only for decisions they must make.\n",
             ),
         ));
-        let child = requested_child
-            || standing
-                .get("agent")
-                .is_some_and(|agent| agent["role"] == "subagent");
+        let child = requested_child || is_subagent(standing);
         let role = self.council.then(|| {
             let guide = if child {
                 Guide::CouncilChild
@@ -192,22 +192,14 @@ impl Installed {
             .get(&id)
             .and_then(|entry| entry.upgrade().and_then(|entry| entry.lock().clone()))
             .or_else(|| self.retained.prompt(&facts));
-        let audience = audience.or_else(|| {
-            standing
-                .get("agent")
-                .filter(|agent| agent["role"] == "subagent")
-                .map(|_| "subagent".into())
-        });
+        let audience = audience.or_else(|| is_subagent(&standing).then(|| "subagent".into()));
         let shell_on = self.shell_on(&id).await;
         let query = prompt::Query {
             runtime: opts.runtime.filter(|s| !s.is_empty()),
             audience,
             interactive: opts.interactive,
         };
-        let subagent = query.audience.as_deref() == Some("subagent")
-            || standing
-                .get("agent")
-                .is_some_and(|agent| agent["role"] == "subagent");
+        let subagent = query.audience.as_deref() == Some("subagent") || is_subagent(&standing);
         let default_interactive =
             vis_gateway_core::store::context::interactive(&facts.session.channel, subagent);
         rendered.overrides.caller = Some(vis_engine::goal::rules().to_owned());
@@ -259,7 +251,7 @@ impl Installed {
             })?;
             let (value, whole) = shown.map_err(api_error)?;
             let shown = prompt_cache::Shown {
-                bytes: vis_codec::wire::canonical_json_str(&value)
+                bytes: vis_codec::wire::canonical_json_str(&json!(value))
                     .into_bytes()
                     .into(),
                 whole: whole.into(),
@@ -270,12 +262,12 @@ impl Installed {
         let Some(tokens) = self.provider_count(&facts, &shown.whole).await else {
             return Ok(Some(shown.bytes));
         };
-        let mut document: Value = serde_json::from_slice(&shown.bytes).map_err(|_| {
+        let mut document: SessionPrompt = serde_json::from_slice(&shown.bytes).map_err(|_| {
             ApiError::new(500, "internal-error", "Cannot count the session prompt.")
         })?;
         prompt::apply_count(&mut document, tokens);
         Ok(Some(
-            vis_codec::wire::canonical_json_str(&document)
+            vis_codec::wire::canonical_json_str(&json!(document))
                 .into_bytes()
                 .into(),
         ))
@@ -376,16 +368,63 @@ pub(super) fn apply_standing(
         context::session_snapshot(standing, runtime.presentation.context_intro.as_deref());
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Caller<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    role: Cow<'a, str>,
+}
+
+/// True when the session facts say that a subagent runs this session.
+pub(super) fn is_subagent(standing: &context::Fields) -> bool {
+    let agent = standing.get("agent");
+    agent.is_some_and(|agent| foreign::view::<Caller<'_>>(agent).role == "subagent")
+}
+
+/// The part of the configuration that shapes the prompt.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PromptConfig {
+    #[serde(deserialize_with = "foreign::given")]
+    system_prompt: Option<Value>,
+    #[serde(deserialize_with = "foreign::filled")]
+    agent_name: Option<String>,
+}
+
+/// `system_prompt`: the text alone, or this object.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SystemPrompt {
+    #[serde(deserialize_with = "foreign::given")]
+    text: Option<Value>,
+    #[serde(deserialize_with = "foreign::flag")]
+    is_replace: Option<bool>,
+}
+
+impl SystemPrompt {
+    fn read(raw: Value) -> Self {
+        if raw.is_string() {
+            return Self {
+                text: Some(raw),
+                is_replace: None,
+            };
+        }
+        foreign::view(raw)
+    }
+
+    fn text(&self) -> Option<&str> {
+        self.text.as_ref()?.as_str()
+    }
+}
+
 fn prompt_input(home: &Path, root: Option<&Path>, config: Option<&Value>) -> prompt::PromptInput {
-    let system = config.and_then(|cfg| cfg.get("system_prompt"));
+    let config: PromptConfig = config.map(foreign::view).unwrap_or_default();
+    let system = config.system_prompt.map(SystemPrompt::read);
+    let system = system.unwrap_or_default();
     let agent_name = std::env::var("VIS_AGENT_NAME")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            config
-                .and_then(|cfg| cfg["agent_name"].as_str())
-                .map(str::to_owned)
-        })
+        .or(config.agent_name)
         .unwrap_or_else(|| "Vis".into());
     let project = root.map(|root| root.join(".vis"));
     let read = |dir: &Path, name| guidance_text(&dir.join(name));
@@ -394,10 +433,8 @@ fn prompt_input(home: &Path, root: Option<&Path>, config: Option<&Value>) -> pro
         overrides: prompt::Overrides {
             project_replace: project.as_deref().and_then(|dir| read(dir, "SYSTEM.md")),
             global_replace: read(home, "SYSTEM.md"),
-            config: system
-                .and_then(|s| s.as_str().or_else(|| s["text"].as_str()))
-                .map(str::to_owned),
-            config_replaces: system.is_some_and(|s| s["is_replace"] == true),
+            config: system.text().map(str::to_owned),
+            config_replaces: system.is_replace == Some(true),
             global_append: read(home, "APPEND_SYSTEM.md"),
             project_append: project
                 .as_deref()

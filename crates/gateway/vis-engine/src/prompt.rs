@@ -2,8 +2,9 @@
 
 use crate::{queue::blank, transcript::text_message};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_codec::etag::sha256_hex;
+use vis_contract::gateway::{self, PromptMessage, PromptRuntime, PromptTokenSource, SessionPrompt};
 pub use vis_gateway_core::prompt::{Audience, Overrides, PromptPart, Section, normalize};
 use vis_gateway_core::prompt::{
     add_turn_rules, join_parts, normalized, system_section, turn_rules, wrap,
@@ -286,7 +287,7 @@ pub fn handle_session_prompt(
     audience: Option<&str>,
     interactive: Option<&str>,
     saved: impl FnOnce() -> Option<SavedPrompt>,
-) -> Result<Value, (u16, PromptError)> {
+) -> Result<SessionPrompt, (u16, PromptError)> {
     let query = Query::parse(runtime, audience, interactive).map_err(|error| (400, error))?;
     let saved = saved().ok_or_else(|| {
         (
@@ -316,7 +317,7 @@ pub fn session_prompt(
     own_runtime: &str,
     default_interactive: bool,
     variants: &[(Runtime, PromptInput)],
-) -> Result<(Value, String), PromptError> {
+) -> Result<(SessionPrompt, String), PromptError> {
     let id = query.runtime.as_deref().unwrap_or(own_runtime);
     let (runtime, input) = variants
         .iter()
@@ -348,28 +349,20 @@ fn whole(sections: &[Section]) -> String {
 
 /// Replace the byte estimates with the provider's count of the whole prompt.
 /// Each section and part keeps its share of the estimate.
-pub fn apply_count(document: &mut Value, tokens: u64) {
-    let estimate = document
-        .get("tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(1)
-        .max(1);
-    let scale = |value: &mut Value| {
-        if let Some(n) = value.get("tokens").and_then(Value::as_u64) {
-            let scaled = u128::from(n) * u128::from(tokens) / u128::from(estimate);
-            value["tokens"] = Value::from(u64::try_from(scaled).unwrap_or(u64::MAX));
-        }
+pub fn apply_count(document: &mut SessionPrompt, tokens: u64) {
+    let estimate = document.tokens.max(1);
+    let scale = |count: &mut u64| {
+        let scaled = u128::from(*count) * u128::from(tokens) / u128::from(estimate);
+        *count = u64::try_from(scaled).unwrap_or(u64::MAX);
     };
-    for row in document["messages"].as_array_mut().into_iter().flatten() {
-        scale(row);
-        for part in row["parts"].as_array_mut().into_iter().flatten() {
-            scale(part);
+    for message in &mut document.messages {
+        scale(&mut message.tokens);
+        for part in &mut message.parts {
+            scale(&mut part.tokens);
         }
     }
-    if let Some(map) = document.as_object_mut() {
-        map.insert("tokens".into(), Value::from(tokens));
-        map.insert("token_source".into(), Value::from("provider"));
-    }
+    document.tokens = tokens;
+    document.token_source = PromptTokenSource::Provider;
 }
 
 pub fn inspect_audience(requested: Option<&str>) -> Result<Audience, PromptError> {
@@ -390,7 +383,7 @@ pub fn inspect_sections<'a>(
     mut runtimes: impl Iterator<Item = &'a str>,
     audience: Audience,
     interactive: bool,
-) -> Value {
+) -> SessionPrompt {
     prompt_document(sections, runtime, &mut runtimes, audience, interactive)
 }
 
@@ -401,62 +394,80 @@ fn prompt_document(
     runtimes: &mut dyn Iterator<Item = &str>,
     audience: Audience,
     interactive: bool,
-) -> Value {
-    let mut rows = Vec::with_capacity(sections.len());
-    for section in sections {
-        let mut row = text_stats(&section.content);
-        let mut parts = Vec::new();
-        for part in section.parts.iter().filter(|p| !blank(&p.content)) {
-            let mut item = text_stats(&part.content);
-            item["id"] = Value::String(format!("{}/{}", section.tag, parts.len()));
-            item["owner"] = Value::from(part.owner.as_str());
-            item["label"] = Value::from(part.label.as_str());
-            item["content"] = Value::from(part.content.as_str());
-            if let Some(path) = &part.path {
-                item["path"] = Value::from(path.as_str());
-            }
-            if let Some(audience) = part.audience {
-                item["audience"] = Value::from(audience.as_str());
-            }
-            parts.push(item);
-        }
-        row["tag"] = Value::from(section.tag);
-        row["role"] = Value::from("system");
-        row["parts"] = Value::Array(parts);
-        rows.push(row);
+) -> SessionPrompt {
+    let stats = TextStats::of(&whole(sections));
+    SessionPrompt {
+        chars: stats.chars,
+        lines: stats.lines,
+        tokens: stats.tokens,
+        digest: stats.digest,
+        runtime: PromptRuntime {
+            id: runtime.id.clone(),
+            display_name: runtime.display_name.clone(),
+            tool_name: runtime.tool_name.clone(),
+        },
+        runtimes: runtimes.map(str::to_owned).collect(),
+        audience: audience.into(),
+        interactive,
+        messages: sections.iter().map(prompt_message).collect(),
+        token_source: PromptTokenSource::Estimate,
     }
-    let mut reply = text_stats(&whole(sections));
-    reply["runtime"] = json!(runtime);
-    reply["runtimes"] = Value::Array(runtimes.map(Value::from).collect());
-    reply["audience"] = Value::from(audience.as_str());
-    reply["interactive"] = Value::Bool(interactive);
-    reply["messages"] = Value::Array(rows);
-    if let Some(map) = reply.as_object_mut() {
-        map.insert("token_source".into(), Value::from("estimate"));
-    }
-    reply
 }
 
-fn text_stats(text: &str) -> Value {
-    let tokens = crate::request_health::estimate_text(text);
-    let lines = if text.is_empty() {
-        1
-    } else {
-        text.trim_end_matches(['\r', '\n']).lines().count()
-    };
-    let mut row = serde_json::Map::new();
-    row.insert("chars".into(), Value::from(text.encode_utf16().count()));
-    row.insert("lines".into(), Value::from(lines));
-    row.insert("tokens".into(), Value::from(tokens));
-    row.insert(
-        "digest".into(),
-        Value::from({
-            let mut digest = sha256_hex(text.as_bytes());
-            digest.truncate(16);
-            digest
-        }),
-    );
-    Value::Object(row)
+fn prompt_message(section: &Section) -> PromptMessage {
+    let parts = section.parts.iter().filter(|p| !blank(&p.content));
+    let parts = parts.enumerate().map(|(index, part)| {
+        let stats = TextStats::of(&part.content);
+        gateway::PromptPart {
+            chars: stats.chars,
+            lines: stats.lines,
+            tokens: stats.tokens,
+            digest: stats.digest,
+            id: format!("{}/{index}", section.tag),
+            owner: part.owner.clone(),
+            label: part.label.clone(),
+            content: part.content.clone(),
+            path: part.path.clone(),
+            audience: part.audience.map(Into::into),
+        }
+    });
+    let stats = TextStats::of(&section.content);
+    PromptMessage {
+        chars: stats.chars,
+        lines: stats.lines,
+        tokens: stats.tokens,
+        digest: stats.digest,
+        tag: section.tag.into(),
+        role: "system".into(),
+        parts: parts.collect(),
+    }
+}
+
+/// The size of a text and the start of its SHA-256.
+struct TextStats {
+    chars: u64,
+    lines: u64,
+    tokens: u64,
+    digest: String,
+}
+
+impl TextStats {
+    fn of(text: &str) -> Self {
+        let lines = if text.is_empty() {
+            1
+        } else {
+            text.trim_end_matches(['\r', '\n']).lines().count()
+        };
+        let size = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        let mut digest = sha256_hex(text.as_bytes());
+        digest.truncate(16);
+        Self {
+            chars: size(text.encode_utf16().count()),
+            lines: size(lines),
+            tokens: crate::request_health::estimate_text(text),
+            digest,
+        }
+    }
 }
 
 fn project(input: &PromptInput, runtime: &Runtime) -> Option<Section> {

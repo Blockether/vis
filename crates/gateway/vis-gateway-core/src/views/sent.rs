@@ -1,7 +1,7 @@
 //! Fields as an owner of a view sent them. Each door has its own answer to a wrong one.
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 #[derive(Debug, Default)]
 pub(crate) enum Sent<T> {
@@ -56,7 +56,7 @@ impl Sent<String> {
     }
 
     /// True for a field that an SDK program may leave out, but not send empty.
-    pub(super) fn is_absent_or_long(&self) -> bool {
+    pub(crate) fn is_absent_or_long(&self) -> bool {
         self.is_absent() || self.value().is_some_and(|text| !text.is_empty())
     }
 }
@@ -93,11 +93,45 @@ impl<'de, T: Serialize + DeserializeOwned> Deserialize<'de> for Exact<T> {
     }
 }
 
+/// An object that has all keys of a strict type and no others.
+/// A derived type alone also reads a list of its fields.
+pub(crate) fn strict<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    from: D,
+) -> Result<T, D::Error> {
+    let row = Map::<String, Value>::deserialize(from)?;
+    T::deserialize(row).map_err(serde::de::Error::custom)
+}
+
 /// The known keys of an object. JSON of another type has none.
 pub(crate) fn fields<T: Default + DeserializeOwned>(row: Value) -> T {
     if row.is_object() {
         serde_json::from_value(row).unwrap_or_default()
     } else {
         T::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Row {
+        id: String,
+    }
+
+    #[test]
+    fn a_strict_type_reads_only_an_object_with_its_keys() {
+        let read = |row: Value| strict::<_, Row>(row).ok();
+        assert_eq!(read(json!({"id": "a"})), Some(Row { id: "a".into() }));
+        for other in [
+            json!(["a"]),
+            json!({"id": "a", "x": 1}),
+            json!({}),
+            json!(null),
+        ] {
+            assert_eq!(read(other), None);
+        }
     }
 }

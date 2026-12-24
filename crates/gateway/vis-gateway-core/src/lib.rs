@@ -150,6 +150,36 @@ pub enum AwakeStatus {
     Unavailable,
 }
 
+/// The state of the gateway, as the health and administration routes give it.
+#[derive(serde::Serialize)]
+struct Status<'a> {
+    status: &'static str,
+    id: &'a str,
+    protocol: Value,
+    pid: Option<u32>,
+    host: &'a str,
+    port: u16,
+    db: Option<&'a str>,
+    require_token: bool,
+    managed: bool,
+    clients: usize,
+    client_leases: usize,
+    sse_clients: usize,
+    client_registrations_total: u64,
+    client_releases_total: u64,
+    client_replacements_total: u64,
+    client_leases_reaped_total: u64,
+    keep_awake: AwakeStatus,
+    running_turns: usize,
+    speech_models: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extensions: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secret_match: Option<bool>,
+}
+
 #[derive(Debug)]
 pub struct Gateway {
     block_instance: Arc<()>,
@@ -559,7 +589,7 @@ impl Gateway {
         self.awake.set(status);
     }
 
-    async fn status(&self) -> Value {
+    async fn status(&self) -> Status<'_> {
         let service = &self.services.configuration;
         let mut paths = service.paths.clone();
         paths.root = None;
@@ -574,30 +604,33 @@ impl Gateway {
         let (sse, _) = self.services.events.hub().activity_counts();
         let running_turns = self.services.turns.status_running_count();
         let leases = self.leases.lock();
-        let mut result = json!({
-            "status": "running", "id": self.id, "protocol": self.protocol(), "pid": self.config.pid,
-            "host": self.config.host, "port": self.config.port, "db": self.config.db,
-            "require_token": self.requires_token(), "managed": self.config.managed,
-            "clients": leases.len() + sse, "client_leases": leases.len(), "sse_clients": sse,
-            "client_registrations_total": leases.registrations, "client_releases_total": leases.releases,
-            "client_replacements_total": leases.replacements, "client_leases_reaped_total": leases.reaped,
-            "keep_awake": self.awake.get(),
-            "running_turns": running_turns, "speech_models": {"models": [], "bytes": 0, "limit_bytes": 4294967296u64}
-        });
-        drop(leases);
-        if let Some(models) = self
-            .services
-            .inference
-            .as_ref()
-            .and_then(|port| port.speech_models())
-            && let Some(row) = result.as_object_mut()
-        {
-            row.insert("speech_models".into(), models);
+        let inference = self.services.inference.as_ref();
+        Status {
+            status: "running",
+            id: &self.id,
+            protocol: self.protocol(),
+            pid: self.config.pid,
+            host: &self.config.host,
+            port: self.config.port,
+            db: self.config.db.as_deref(),
+            require_token: self.requires_token(),
+            managed: self.config.managed,
+            clients: leases.len() + sse,
+            client_leases: leases.len(),
+            sse_clients: sse,
+            client_registrations_total: leases.registrations,
+            client_releases_total: leases.releases,
+            client_replacements_total: leases.replacements,
+            client_leases_reaped_total: leases.reaped,
+            keep_awake: self.awake.get(),
+            running_turns,
+            speech_models: inference
+                .and_then(|port| port.speech_models())
+                .unwrap_or_else(|| json!({"models": [], "bytes": 0, "limit_bytes": 4294967296u64})),
+            machine_name: name.or_else(|| self.config.machine_name.clone()),
+            extensions: None,
+            secret_match: None,
         }
-        if let Some(name) = name.as_ref().or(self.config.machine_name.as_ref()) {
-            result["machine_name"] = json!(name);
-        }
-        result
     }
 }
 

@@ -57,7 +57,7 @@ impl Retrieve for LocalSchemas {
             .strip_prefix(SCHEMA_BASE)
             .ok_or_else(|| format!("A Vis schema cannot refer to {uri}"))?;
         let schema = read("schema", file)?;
-        if schema["$id"].as_str() != Some(uri.as_str()) {
+        if schema.get("$id").and_then(Value::as_str) != Some(uri.as_str()) {
             return Err(format!("Schema $id does not match {uri}").into());
         }
         Ok(schema)

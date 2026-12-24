@@ -3,7 +3,7 @@ use super::{Endpoint, SLOW, attached, escaped};
 use crate::argument;
 use hyper::Method;
 use serde::{
-    Deserialize,
+    Deserialize, Serialize,
     de::{DeserializeOwned, IgnoredAny},
 };
 use serde_json::{Map, Value, json};
@@ -19,7 +19,7 @@ use words::Words;
 
 const SERVERS: &str = "/v1/mcp/servers";
 
-#[derive(Clone, Copy, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Transport {
     Stdio,
@@ -491,22 +491,38 @@ fn text_arg<'a>(args: &'a Arguments, key: &str) -> io::Result<&'a str> {
         .ok_or_else(|| argument(&format!("A {} is required.", key.to_ascii_uppercase())))
 }
 
+/// Turn a server on or off, at one place or where it is defined.
+#[derive(Serialize)]
+struct Enable<'a> {
+    enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<&'a str>,
+}
+
+/// A step of a sign-in that runs.
+#[derive(Serialize)]
+struct SignIn<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flow_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input: Option<&'a str>,
+}
+
 fn action(op: &str, args: &Arguments) -> io::Result<(String, Value)> {
     let name = escaped(text_arg(args, "name")?);
     let root = format!("{SERVERS}/{name}");
     if matches!(op, "enable" | "disable") {
-        let mut body = json!({"enabled":op == "enable"});
-        let scope = args.value("scope");
-        if let Some(id) = args.value("target-id") {
-            if scope.is_none() {
-                return Err(argument("--target-id requires --scope"));
-            }
-            body["target_id"] = json!(id);
+        let body = Enable {
+            enabled: op == "enable",
+            target_id: args.value("target-id"),
+            scope: args.value("scope"),
+        };
+        if body.target_id.is_some() && body.scope.is_none() {
+            return Err(argument("--target-id requires --scope"));
         }
-        if let Some(scope) = scope {
-            body["scope"] = json!(scope);
-        }
-        return Ok((format!("{root}/actions/enable"), body));
+        return Ok((format!("{root}/actions/enable"), json!(body)));
     }
     if matches!(op, "start" | "kill") {
         return Ok((format!("{root}/actions/{op}"), json!({})));
@@ -514,14 +530,19 @@ fn action(op: &str, args: &Arguments) -> io::Result<(String, Value)> {
     let operation = op
         .strip_prefix("auth-")
         .ok_or_else(|| argument("Unknown MCP command"))?;
-    let mut body = json!({});
-    if matches!(operation, "complete" | "poll" | "cancel") {
-        body["flow_id"] = json!(text_arg(args, "flow-id")?);
-    }
-    if operation == "complete" {
-        body["input"] = json!(text_arg(args, "input")?);
-    }
-    Ok((format!("{root}/auth/{operation}"), body))
+    let body = SignIn {
+        flow_id: if matches!(operation, "complete" | "poll" | "cancel") {
+            Some(text_arg(args, "flow-id")?)
+        } else {
+            None
+        },
+        input: if operation == "complete" {
+            Some(text_arg(args, "input")?)
+        } else {
+            None
+        },
+    };
+    Ok((format!("{root}/auth/{operation}"), json!(body)))
 }
 
 fn post<T: DeserializeOwned>(endpoint: &Endpoint, path: &str, body: Value) -> io::Result<T> {

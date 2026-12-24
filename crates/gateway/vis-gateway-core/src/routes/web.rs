@@ -1,6 +1,13 @@
-use crate::{ApiError, Gateway, Method, Params, Request, Response, services::ApiFuture};
+use super::common::answer;
+use crate::{
+    ApiError, Gateway, Method, Params, Request, Response,
+    services::ApiFuture,
+    views::{Sent, fields, strict},
+};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use vis_contract::gateway::WebLaunchGrant;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/web/launches", mint),
@@ -75,27 +82,34 @@ fn mint<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Redeemed {
+    code: Sent<String>,
+}
+
 fn redeem<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let code = req
             .body_json()
             .await
             .ok()
-            .and_then(|body| body["code"].as_str().map(|s| s.trim().to_owned()));
+            .and_then(|body| fields::<Redeemed>(body).code.into_value());
         let now = g.ports.clock.wall_ms();
-        if !code.is_some_and(|code| g.web.lock().redeem(&code, now)) {
+        if !code.is_some_and(|code| g.web.lock().redeem(code.trim(), now)) {
             return Err(ApiError::new(
                 404,
                 "launch-not-found",
                 "This launch link was already used or has expired. Run `vis-agent web` again.",
             ));
         }
-        let mut grant =
-            json!({"gateway_id":g.id,"token":g.config.token,"require_token":g.requires_token()});
-        if let Some(name) = g.status().await.get("machine_name") {
-            grant["machine_name"] = name.clone();
-        }
-        let mut response = Response::json(200, &grant);
+        let grant = WebLaunchGrant {
+            gateway_id: g.id.clone(),
+            token: g.config.token.clone(),
+            require_token: g.requires_token(),
+            machine_name: g.status().await.machine_name,
+        };
+        let mut response = answer(200, grant)?;
         response.headers.insert("cache-control", "no-store");
         Ok(response)
     })
@@ -149,7 +163,11 @@ fn string(value: &Value, min: usize, max: usize) -> Option<&str> {
 }
 
 fn href(value: &Value) -> bool {
-    string(value, 1, 2048).is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
+    value.as_str().is_some_and(is_href)
+}
+
+fn is_href(text: &str) -> bool {
+    text.chars().count() <= 2048 && (text.starts_with("https://") || text.starts_with("http://"))
 }
 
 fn logo(value: &Value) -> bool {
@@ -256,14 +274,20 @@ fn theme_fault(value: &Value) -> Option<String> {
 
 fn link(value: &Value) -> bool {
     const ICONS: &str = "app review code terminal files search git branch checklist chart dashboard activity calendar clock mail chat users globe database cloud server shield lock key settings tools rocket flask music image book lightning board";
-    value.as_object().is_some_and(|row| {
-        row.len() == 3
-            && string(&value["label"], 1, 40).is_some()
-            && href(&value["href"])
-            && value["icon"]
-                .as_str()
-                .is_some_and(|icon| ICONS.split_ascii_whitespace().any(|name| name == icon))
+    strict(value).is_ok_and(|Link { label, href, icon }| {
+        (1..=40).contains(&label.chars().count())
+            && is_href(&href)
+            && ICONS.split_ascii_whitespace().any(|name| name == icon)
     })
+}
+
+/// A link of the web brand.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Link {
+    label: String,
+    href: String,
+    icon: String,
 }
 
 fn brand_fault(value: &Value) -> Option<String> {

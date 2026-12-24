@@ -590,13 +590,22 @@ fn output(answer: Answer, sid: &str, args: &Arguments, streamed: bool) -> Output
     }
 }
 
+#[derive(Serialize)]
+struct Refused<'a> {
+    status: &'static str,
+    error: &'a str,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    schema_errors: &'a [String],
+}
+
 /// Report an unusable `--json-schema` value. With `--json`, the report is the envelope on stdout.
 fn schema_error(json: bool, error: &structured::SchemaArgError) -> Output {
     if json {
-        let mut envelope = json!({"status":"error","error":error.error});
-        if !error.schema_errors.is_empty() {
-            envelope["schema_errors"] = json!(error.schema_errors);
-        }
+        let envelope = json!(Refused {
+            status: "error",
+            error: &error.error,
+            schema_errors: &error.schema_errors,
+        });
         return Output {
             stdout: format!("{envelope}\n"),
             code: 2,
@@ -699,17 +708,30 @@ fn toggle_value(name: &str, raw: &str, setting: &Setting) -> io::Result<Value> {
     }
 }
 
+/// The body of a write to `/v1/settings`.
+#[derive(Serialize)]
+struct SettingWrite<'a> {
+    scope: &'static str,
+    target_id: &'a str,
+    id: &'a str,
+    action: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<&'a Value>,
+}
+
 fn setting_write(
     endpoint: &Endpoint,
     sid: &str,
     id: &str,
     value: Option<&Value>,
 ) -> io::Result<()> {
-    let mut body = json!({"scope":"session","target_id":sid,"id":id,"action":"inherit"});
-    if let Some(value) = value {
-        body["action"] = json!("value");
-        body["value"] = value.clone();
-    }
+    let body = json!(SettingWrite {
+        scope: "session",
+        target_id: sid,
+        id,
+        action: if value.is_some() { "value" } else { "inherit" },
+        value,
+    });
     endpoint
         .request::<IgnoredAny>(Method::POST, "/v1/settings", Some(body))
         .map(drop)

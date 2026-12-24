@@ -1,8 +1,10 @@
 //! MCP inventory and the host boundary. Credentials are not public inventory.
 
 use crate::{ApiError, services::ApiFuture, store::SettingOwner};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     sync::{
         Arc,
@@ -12,6 +14,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::{
     config::McpServer,
+    foreign,
     gateway::{
         McpAuthFlow, McpAuthStatus, McpCallbackMode, McpServerRow, McpServerStatus, McpTokenStatus,
     },
@@ -671,7 +674,7 @@ impl Registry {
         let tools: Vec<_> = catalog
             .tools
             .iter()
-            .map(|t| json!({"name":t["name"],"description":t["description"]}))
+            .map(|tool| json!(foreign::view::<ProbedTool<'_>>(tool)))
             .collect();
         let reply = json!({"name":name,"is_connected":!catalog.needs_auth,"needs_auth":catalog.needs_auth,"tools":tools});
         let _ = connection.close().await;
@@ -893,15 +896,15 @@ impl Registry {
             );
         }
         if method == "tools/call" {
-            let tool_name = params["name"]
-                .as_str()
+            let ToolCall { name, .. } = foreign::view(&params);
+            let name = name
                 .ok_or_else(|| fault(403, "mcp-app/forbidden", "tools/call needs a tool name."))?;
-            let quoted = json!(tool_name);
+            let quoted = json!(name);
             let tool = conn
                 .catalog()
                 .tools
                 .iter()
-                .find(|t| t["name"] == tool_name)
+                .find(|tool| ToolView::read(tool).name.as_ref() == Some(&name))
                 .ok_or_else(|| {
                     fault(
                         403,
@@ -919,8 +922,8 @@ impl Registry {
             }
         }
         let params = if app && method == "tools/call" {
-            let arguments = params["arguments"].as_object().cloned().unwrap_or_default();
-            json!({"name":params["name"],"arguments":arguments})
+            let ToolCall { name, arguments } = foreign::view(&params);
+            json!({"name":name,"arguments":arguments.unwrap_or_default()})
         } else {
             params
         };
@@ -957,9 +960,59 @@ pub(crate) fn require_method(method: &str, app: bool) -> Result<(), ApiError> {
 
 /// Check the audiences declared for an MCP tool.
 pub fn visible_to(tool: &Value, audience: &str) -> bool {
-    tool["_meta"]["ui"]["visibility"]
-        .as_array()
-        .is_none_or(|a| a.is_empty() || a.iter().any(|v| v == audience))
+    let visibility = ToolView::read(tool).meta.ui.visibility;
+    visibility.is_empty() || visibility.iter().any(|v| v == audience)
+}
+
+/// A tool in the answer of a probe.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+struct ProbedTool<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    name: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    description: Option<Cow<'a, str>>,
+}
+
+/// The parameters of `tools/call` that Vis checks for an app.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ToolCall<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    name: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "foreign::fields")]
+    arguments: Option<Map<String, Value>>,
+}
+
+/// The part of a server's tool that Vis reads. Clients get the tool as it came.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ToolView<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    name: Option<Cow<'a, str>>,
+    #[serde(rename = "_meta", deserialize_with = "foreign::object")]
+    meta: ToolMeta,
+}
+
+impl<'a> ToolView<'a> {
+    fn read(tool: &'a Value) -> Self {
+        foreign::view(tool)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ToolMeta {
+    #[serde(deserialize_with = "foreign::object")]
+    ui: ToolUi,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ToolUi {
+    /// A value that is no text still limits the audience.
+    #[serde(deserialize_with = "foreign::values")]
+    visibility: Vec<Value>,
 }
 
 pub fn unknown() -> ApiError {

@@ -55,7 +55,9 @@ fn parse(body: &[u8]) -> Result<Request> {
     let input: Request = serde_json::from_slice(body).map_err(|_| Error::Closed)?;
     match &input.action {
         Action::Save { text, .. }
-            if fields["action"]["save"]["format"].is_string()
+            if fields
+                .pointer("/action/save/format")
+                .is_some_and(Value::is_string)
                 && !text.is_empty()
                 && text.len() <= 2 * 1024 * 1024
                 && !text.contains('\0') =>

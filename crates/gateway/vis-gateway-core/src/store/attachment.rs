@@ -1,5 +1,6 @@
 //! Validate an inline attachment supplied by a runtime.
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 pub const INLINE_LIMIT: usize = 128 * 1024;
@@ -84,13 +85,29 @@ impl Inline {
     }
 
     pub fn descriptor(&self, id: &str, call: &str) -> Value {
-        let mut row = json!({"attachment_id":id,"tool_call_id":call,"media_type":self.media_type,
-            "kind":self.kind(),"size":self.bytes.len(),"audience":"user"});
-        if let Some(name) = &self.filename {
-            row["filename"] = json!(name);
-        }
-        row
+        json!(Descriptor {
+            attachment_id: id,
+            tool_call_id: call,
+            media_type: &self.media_type,
+            kind: self.kind(),
+            size: self.bytes.len(),
+            audience: "user",
+            filename: self.filename.as_deref(),
+        })
     }
+}
+
+/// An attachment of a tool call, without its bytes.
+#[derive(Serialize)]
+struct Descriptor<'a> {
+    attachment_id: &'a str,
+    tool_call_id: &'a str,
+    media_type: &'a str,
+    kind: &'static str,
+    size: usize,
+    audience: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filename: Option<&'a str>,
 }
 
 #[cfg(test)]

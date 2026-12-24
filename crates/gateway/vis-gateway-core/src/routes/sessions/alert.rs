@@ -5,8 +5,21 @@ use crate::{
     services::ApiFuture,
     store::{TranscriptAttachments, TranscriptQuery},
 };
-use serde_json::json;
-use vis_contract::content::{self, Block};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use vis_contract::{
+    content::{self, Block},
+    foreign,
+};
+
+/// The part of a turn that an alert shows.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Answered {
+    #[serde(deserialize_with = "foreign::filled")]
+    request_kind: Option<String>,
+    content: Value,
+}
 
 pub(super) fn route<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
@@ -38,8 +51,9 @@ pub(super) fn route<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFut
             .ok();
         let prose = page
             .and_then(|mut p| p.rows.pop())
-            .filter(|row| row.fields["request_kind"] != "council")
-            .and_then(|mut row| Block::read_all(row.fields["content"].take()))
+            .map(|row| foreign::view::<Answered>(row.fields))
+            .filter(|turn| turn.request_kind.as_deref() != Some("council"))
+            .and_then(|turn| Block::read_all(turn.content))
             .map(|blocks| content::text(&blocks));
         let (title, body) = answer_banner(facts.session.title.as_deref(), prose.as_deref(), false);
         answer(200, json!({"title":title,"body":body}))

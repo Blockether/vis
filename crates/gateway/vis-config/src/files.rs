@@ -1,7 +1,9 @@
 use crate::{Problem, ProviderConfig, schema::removed_runtime_setting, validate};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, fmt, path::Path, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, fmt, path::Path, sync::Arc};
 use vis_codec::{future::BoxFuture, lock::Lock};
+use vis_contract::foreign;
 
 pub(crate) const ROUTER_KEYS: [&str; 4] = [
     "default_provider",
@@ -536,7 +538,7 @@ impl Config {
             let mut after = before.clone();
             edit(&mut after);
             if tier == Tier::Overlay
-                && after["toggles"].as_object().is_some_and(Map::is_empty)
+                && toggles(&after).is_some_and(Map::is_empty)
                 && let Some(after) = after.as_object_mut()
             {
                 after.shift_remove("toggles");
@@ -587,6 +589,11 @@ impl Config {
             .await?;
         Ok(true)
     }
+}
+
+/// The values of the built-in settings in one config file.
+pub(crate) fn toggles(raw: &Value) -> Option<&Map<String, Value>> {
+    raw.get("toggles")?.as_object()
 }
 
 fn expand(value: &mut Value, host: &dyn ConfigFiles, defaults: bool) {
@@ -644,51 +651,120 @@ fn expand_text(mut text: &str, host: &dyn ConfigFiles, defaults: bool) -> String
 fn scalar(v: &Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), str::to_owned)
 }
-fn strings(value: &Value) -> Option<Value> {
-    let map = value.as_object()?;
-    (!map.is_empty()).then(|| {
-        Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), Value::String(scalar(v))))
-                .collect(),
-        )
-    })
+
+/// An object whose values become text. `None` when it is empty.
+fn strings<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Map<String, Value>>, D::Error> {
+    let mut map = foreign::fields(from)?.filter(|map| !map.is_empty());
+    for value in map.iter_mut().flat_map(Map::values_mut) {
+        *value = Value::String(scalar(value));
+    }
+    Ok(map)
 }
+
+fn arguments<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    Ok(foreign::values(from)?.iter().map(scalar).collect())
+}
+
+/// One server entry of Claude Code (`.mcp.json`) or Claude Desktop.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ClaudeServer<'a> {
+    #[serde(borrow, rename = "type", deserialize_with = "foreign::word")]
+    kind: Option<Cow<'a, str>>,
+    command: Value,
+    #[serde(deserialize_with = "arguments")]
+    args: Vec<String>,
+    #[serde(deserialize_with = "strings")]
+    env: Option<Map<String, Value>>,
+    url: Value,
+    #[serde(deserialize_with = "strings")]
+    headers: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "foreign::object")]
+    oauth: ClaudeOauth,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ClaudeOauth {
+    #[serde(deserialize_with = "foreign::given")]
+    client_id: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    callback_port: Option<Value>,
+}
+
+/// The same server as Vis defines it. Nothing has checked the values.
+#[derive(Serialize)]
+#[serde(tag = "transport", rename_all = "snake_case")]
+enum Spec {
+    Stdio {
+        command: Value,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        args: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        env: Option<Map<String, Value>>,
+    },
+    StreamableHttp(RemoteSpec),
+    Sse(RemoteSpec),
+}
+
+#[derive(Serialize)]
+struct RemoteSpec {
+    url: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    headers: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth: Option<AuthSpec>,
+}
+
+#[derive(Serialize)]
+struct AuthSpec {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    callback_port: Option<Value>,
+}
+
+impl ClaudeServer<'_> {
+    fn stdio(self) -> Spec {
+        Spec::Stdio {
+            command: self.command,
+            args: self.args,
+            env: self.env,
+        }
+    }
+
+    fn remote(self) -> RemoteSpec {
+        let ClaudeOauth {
+            client_id,
+            callback_port,
+        } = self.oauth;
+        let has_auth = client_id.is_some() || callback_port.is_some();
+        RemoteSpec {
+            url: self.url,
+            headers: self.headers,
+            auth: has_auth.then(|| AuthSpec {
+                client_id: client_id.as_ref().map(scalar),
+                callback_port,
+            }),
+        }
+    }
+}
+
 /// The Vis server spec of one Claude Code server entry (`.mcp.json` or Claude
 /// Desktop), or none when the entry names no transport of Vis. `type` defaults
 /// to stdio for a `command` and to Streamable HTTP for a `url`. The spec is not
 /// validated.
 fn claude_spec(entry: &Value) -> Option<Value> {
-    let transport = match entry["type"].as_str() {
-        Some("stdio") => "stdio",
-        Some("http") => "streamable_http",
-        Some("sse") => "sse",
-        None if !entry["command"].is_null() => "stdio",
-        None if !entry["url"].is_null() => "streamable_http",
+    let server: ClaudeServer = foreign::view(entry);
+    let spec = match server.kind.as_deref() {
+        Some("stdio") => server.stdio(),
+        Some("http") => Spec::StreamableHttp(server.remote()),
+        Some("sse") => Spec::Sse(server.remote()),
+        None if !server.command.is_null() => server.stdio(),
+        None if !server.url.is_null() => Spec::StreamableHttp(server.remote()),
         _ => return None,
     };
-    let mut spec = json!({"transport":transport});
-    if transport == "stdio" {
-        spec["command"] = entry["command"].clone();
-        if let Some(args) = entry["args"].as_array().filter(|a| !a.is_empty()) {
-            spec["args"] = json!(args.iter().map(scalar).collect::<Vec<_>>());
-        }
-        if let Some(env) = strings(&entry["env"]) {
-            spec["env"] = env;
-        }
-    } else {
-        spec["url"] = entry["url"].clone();
-        if let Some(headers) = strings(&entry["headers"]) {
-            spec["headers"] = headers;
-        }
-        if let Some(client) = entry["oauth"].get("clientId") {
-            spec["auth"]["client_id"] = json!(scalar(client));
-        }
-        if let Some(port) = entry["oauth"].get("callbackPort") {
-            spec["auth"]["callback_port"] = port.clone();
-        }
-    }
-    Some(spec)
+    Some(json!(spec))
 }
 
 /// [`claude_spec`] after the `${NAME:-default}` values of `entry` are expanded
@@ -702,30 +778,41 @@ pub fn mcp_json_spec(entry: &Value, host: &dyn ConfigFiles) -> Option<Value> {
     claude_spec(&entry)
 }
 
+/// The servers of `.mcp.json`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ClaudeFile {
+    #[serde(rename = "mcpServers", deserialize_with = "foreign::fields")]
+    servers: Option<Map<String, Value>>,
+}
+
 fn merge_mcp(project: &mut Value, text: &str, host: &dyn ConfigFiles) {
     let Ok::<Value, _>(mut document) = serde_json::from_str(text) else {
         return;
     };
     expand(&mut document, host, true);
-    let Some(entries) = document["mcpServers"].as_object() else {
-        return;
-    };
+    let file: ClaudeFile = foreign::view(&document);
     let mut shared = Map::new();
-    for (name, entry) in entries {
-        let Some(spec) = claude_spec(entry) else {
+    for (name, entry) in file.servers.into_iter().flatten() {
+        let Some(spec) = claude_spec(&entry) else {
             continue;
         };
-        if validate(&json!({"mcp":{"servers":{name:spec}}})).is_ok() {
-            shared.insert(name.clone(), spec);
+        if validate(&json!({"mcp":{"servers":{&name:spec}}})).is_ok() {
+            shared.insert(name, spec);
         }
     }
-    if !shared.is_empty() {
-        if let Some(configured) = project["mcp"]["servers"].as_object() {
+    let Some(project) = project.as_object_mut().filter(|_| !shared.is_empty()) else {
+        return;
+    };
+    let mcp = project.entry("mcp").or_insert(Value::Null);
+    if mcp.is_null() {
+        *mcp = object();
+    }
+    if let Some(mcp) = mcp.as_object_mut() {
+        if let Some(configured) = mcp.get("servers").and_then(Value::as_object) {
             shared.extend(configured.clone());
         }
-        if project["mcp"].is_null() || project["mcp"].is_object() {
-            project["mcp"]["servers"] = Value::Object(shared);
-        }
+        mcp.insert("servers".into(), Value::Object(shared));
     }
 }
 

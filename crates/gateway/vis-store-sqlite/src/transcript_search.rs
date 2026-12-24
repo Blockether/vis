@@ -5,8 +5,10 @@ use crate::{
 };
 use memchr::memmem;
 use rusqlite::{Row, Statement};
+use serde::Deserialize;
 use serde_json::Value;
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
+use vis_contract::foreign;
 use vis_schema::FindRegex;
 
 impl SqliteStore {
@@ -135,14 +137,29 @@ fn read_steps(
 }
 
 fn read_block(block: &Value, target: Target<'_>, page: &mut Page) {
-    let key = match block["type"].as_str() {
-        Some("prose") => "markdown",
-        Some("speech" | "conversation") => "text",
+    let block: SpokenBlock = foreign::view(block);
+    let text = match block.kind.as_ref() {
+        "prose" => block.markdown,
+        "speech" | "conversation" => block.text,
         _ => return,
     };
-    if let Some(text) = block[key].as_str() {
-        page.add(target, SearchSide::Reply, block["id"].as_str(), text);
+    if let Some(text) = text {
+        page.add(target, SearchSide::Reply, block.id.as_deref(), &text);
     }
+}
+
+/// The fields of a content block that a search reads.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SpokenBlock<'a> {
+    #[serde(borrow, rename = "type", deserialize_with = "foreign::text")]
+    kind: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    markdown: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    text: Option<Cow<'a, str>>,
 }
 
 #[derive(Clone, Copy)]

@@ -1,6 +1,7 @@
 //! Select stored pictures for this request and report omissions in memory.
 use super::pictures::{Loader, Picture, Pictures, Raw};
 use super::*;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use vis_engine::{
     driver::Run,
@@ -13,12 +14,30 @@ const MAX_IMAGES: usize = 96;
 const MAX_BASE64_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES: i64 = 5 * 1024 * 1024;
 
+const OVER_BUDGET: &str = "image replay budget";
+
+/// A stored picture that a request does not have, as the session facts list it.
+#[derive(Serialize)]
+pub(super) struct Omitted {
+    id: String,
+    filename: Option<String>,
+    scope: String,
+    reason: &'static str,
+}
+
+/// The step that showed a stored picture again.
+#[derive(Deserialize)]
+struct Shown<'a> {
+    turn_id: &'a str,
+    iteration: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct ImageReplay {
     images: Vec<(Scope, String, [Part; 2])>,
     /// The places of the pictures that the user sent into a running turn, by picture.
     delivered: BTreeMap<String, delivered::Place>,
-    pub(super) omitted: Vec<(Scope, Value)>,
+    pub(super) omitted: Vec<(Scope, Omitted)>,
     /// The pictures that a fold already hides, newest first. A new summary names them again.
     hidden: Vec<(Scope, String)>,
     paired: BTreeSet<Anchor>,
@@ -109,7 +128,7 @@ impl ImageReplay {
                 self.omitted
                     .iter()
                     .filter(|(s, _)| folded(*s))
-                    .filter_map(|(_, row)| row["id"].as_str()),
+                    .map(|(_, row)| row.id.as_str()),
             )
             .take(MAX_IMAGES)
             .chain(
@@ -205,6 +224,16 @@ impl ImageReplay {
         request.history = None;
     }
 
+    fn omit(&mut self, info: &db::AttachmentInfo, scope: Scope, reason: &'static str) {
+        let row = Omitted {
+            id: info.id.clone(),
+            filename: info.filename.clone(),
+            scope: scope_label(scope),
+            reason,
+        };
+        self.omitted.push((scope, row));
+    }
+
     /// Add a picture. `reopened` has its earlier description when `show_attachment` asked for it.
     fn show(
         &mut self,
@@ -243,7 +272,7 @@ impl ImageReplay {
     /// The note about the omitted images.
     fn note<'a>(
         &self,
-        rows: impl Iterator<Item = &'a Value>,
+        rows: impl Iterator<Item = &'a Omitted>,
         reopening: Option<&Scope>,
     ) -> Option<Note<'a>> {
         let mut caption = None;
@@ -256,31 +285,25 @@ impl ImageReplay {
         let mut length = header.len();
         let rows = rows
             .map(|row| {
-                let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
+                let filename = row.filename.as_deref().unwrap_or("?");
                 let source = if reopening.is_some() {
-                    format!("attached at {}, omitted now", field("scope"))
+                    format!("attached at {}, omitted now", row.scope)
                 } else {
-                    field("scope").to_owned()
+                    row.scope.clone()
                 };
                 let text = format!(
                     "{} ({}, {source}, {}){}",
-                    field("id"),
-                    vis_engine::context::inline(field("filename")),
-                    field("reason"),
-                    self.descriptions
-                        .get(field("id"))
-                        .map_or("", String::as_str)
+                    row.id,
+                    vis_engine::context::inline(filename),
+                    row.reason,
+                    self.descriptions.get(&row.id).map_or("", String::as_str)
                 );
                 length += text.len();
-                if self
-                    .caption
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == field("id"))
-                {
+                if self.caption.as_ref().is_some_and(|(id, _)| *id == row.id) {
                     caption = Some(Caption {
                         end: length,
-                        id: field("id"),
-                        filename: field("filename"),
+                        id: &row.id,
+                        filename,
                     });
                 }
                 length += 2;
@@ -350,7 +373,7 @@ impl ImageReplay {
         let visible = |s: &Anchor| !self.paired.contains(s) || positions.contains_key(s);
         let omitted = || {
             self.omitted.iter().filter_map(|(scope, row)| {
-                let place = self.anchor(*scope, row["id"].as_str().unwrap_or_default());
+                let place = self.anchor(*scope, &row.id);
                 visible(&place).then_some((scope, place, row))
             })
         };
@@ -430,9 +453,11 @@ fn replay(
         .iter()
         .filter(|(id, _)| !discarded.contains(id.as_str()))
         .filter_map(|(id, at)| {
-            let turn = at["turn_id"].as_str()?;
-            let index = at["iteration"].as_u64()?;
-            (turn != run.turn_id || index < iteration).then_some((id.as_str(), turn, index))
+            let Shown {
+                turn_id,
+                iteration: at,
+            } = Shown::deserialize(at).ok()?;
+            (turn_id != run.turn_id || at < iteration).then_some((id.as_str(), turn_id, at))
         })
         .collect();
     // Only committed, visible reinspections replace the original scope.
@@ -527,11 +552,9 @@ fn replay(
     let missing: BTreeSet<_> = current
         .omitted
         .iter()
-        .filter_map(|(_, row)| {
-            let id = row["id"].as_str()?;
-            (row["reason"] == "image replay budget" && !current.descriptions.contains_key(id))
-                .then_some(id)
-        })
+        .filter(|(_, row)| row.reason == OVER_BUDGET)
+        .map(|(_, row)| row.id.as_str())
+        .filter(|id| !current.descriptions.contains_key(*id))
         .collect();
     // Hold new attachments and folds fixed. Only undo this step's show_attachment calls.
     if !missing.is_empty() {
@@ -692,7 +715,7 @@ fn select(
                     .descriptions
                     .extend(note.map(|note| (info.id.clone(), note)));
             }
-            Some("image replay budget")
+            Some(OVER_BUDGET)
         } else {
             match loader.load(info)? {
                 None => Some("bytes unavailable"),
@@ -711,7 +734,7 @@ fn select(
             }
         };
         if let Some(reason) = reason {
-            replay.omitted.push((scope,json!({"id":info.id,"filename":info.filename,"scope":scope_label(scope),"reason":reason})));
+            replay.omit(info, scope, reason);
         }
     }
     Ok(replay)
@@ -896,7 +919,7 @@ mod tests {
         append(&db, &run, vec![image("recent"); MAX_IMAGES]);
         let before = replay_at(3);
         assert!(before.caption.is_none());
-        let target = before.omitted[1].1["id"].as_str().unwrap();
+        let target = before.omitted[1].1.id.as_str();
         assert!(
             db.save_reinspection(&run.turn_id, &run.run_id, target, 3)
                 .unwrap()
@@ -1468,7 +1491,12 @@ mod tests {
                     turn: 1,
                     iteration: 0,
                 },
-                json!({"id":"a","filename":"x","reason":"budget"}),
+                Omitted {
+                    id: "a".into(),
+                    filename: Some("x".into()),
+                    scope: "t1".into(),
+                    reason: "budget",
+                },
             )],
             ..Default::default()
         };
@@ -1581,8 +1609,8 @@ mod tests {
         let replay = plan(&db, &run, 3, &[]);
         assert_eq!(labels(&replay).len(), 1);
         assert!(labels(&replay)[0].contains("new"));
-        assert_eq!(replay.omitted[0].1["filename"], "old");
-        assert_eq!(replay.omitted[0].1["reason"], "image replay budget");
+        assert_eq!(replay.omitted[0].1.filename.as_deref(), Some("old"));
+        assert_eq!(replay.omitted[0].1.reason, OVER_BUDGET);
     }
 
     #[test]

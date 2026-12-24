@@ -1,6 +1,7 @@
 //! Finds utterances in the microphone stream. The detector gives the speech probability of each 10 ms;
 //! this module decides where an utterance starts and ends.
 
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::VecDeque;
 use vis_gateway_core::voice_pcm::FRAME_SAMPLES;
@@ -21,6 +22,16 @@ pub(super) enum Event {
     End,
 }
 
+/// The part of the wire limits that finds an utterance.
+#[derive(Deserialize)]
+struct Wire {
+    sample_rate: u64,
+    preroll_ms: u64,
+    min_speech_ms: u64,
+    endpoint_silence_ms: u64,
+    max_utterance_ms: u64,
+}
+
 /// Wire limits from `contract/schema/voice.json`, in samples.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Limits {
@@ -36,16 +47,16 @@ impl Limits {
         reason = "the limits are compiled in from the contract and a test reads them"
     )]
     pub(super) fn from_contract(limits: &Value) -> Self {
-        let rate = limits["sample_rate"].as_u64().expect("voice sample rate");
-        let samples = |key: &str| {
-            let ms = limits[key].as_u64().expect("voice limit");
-            usize::try_from(rate.saturating_mul(ms) / 1000).expect("voice limit fits")
+        let limits = Wire::deserialize(limits).expect("voice limits");
+        let samples = |ms: u64| {
+            let samples = limits.sample_rate.saturating_mul(ms) / 1000;
+            usize::try_from(samples).expect("voice limit fits")
         };
         Self {
-            preroll: samples("preroll_ms"),
-            min_speech: samples("min_speech_ms"),
-            endpoint_silence: samples("endpoint_silence_ms"),
-            max_utterance: samples("max_utterance_ms"),
+            preroll: samples(limits.preroll_ms),
+            min_speech: samples(limits.min_speech_ms),
+            endpoint_silence: samples(limits.endpoint_silence_ms),
+            max_utterance: samples(limits.max_utterance_ms),
         }
     }
 }

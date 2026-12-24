@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::discovery::pid_alive;
+use serde::{Deserialize, Serialize};
+use vis_contract::open::or_default;
 use vis_engine::{
     driver::Run,
     queue::{Submission, Turn},
@@ -14,6 +16,23 @@ pub(crate) struct Checkpoint {
     input: Submission,
     pub route: Option<Route>,
     clean: bool,
+    publisher_parked: bool,
+    resumes: u64,
+    crashes: u64,
+}
+
+/// The format of the saved row below.
+const FORMAT: u64 = 1;
+
+/// The payload of a pending turn in the store.
+#[derive(Deserialize, Serialize)]
+struct Saved<T, I, R> {
+    format: u64,
+    turn: T,
+    input: I,
+    route: Option<R>,
+    clean: bool,
+    #[serde(default, deserialize_with = "or_default")]
     publisher_parked: bool,
     resumes: u64,
     crashes: u64,
@@ -33,9 +52,16 @@ impl Checkpoint {
     }
 
     fn encode(&self) -> Value {
-        json!({"format":1,"turn":self.turn,"input":self.input,
-            "route":self.route,"clean":self.clean,"publisher_parked":self.publisher_parked,
-            "resumes":self.resumes,"crashes":self.crashes})
+        json!(Saved {
+            format: FORMAT,
+            turn: &self.turn,
+            input: &self.input,
+            route: self.route.as_ref(),
+            clean: self.clean,
+            publisher_parked: self.publisher_parked,
+            resumes: self.resumes,
+            crashes: self.crashes,
+        })
     }
 
     pub(super) fn pending(&self) -> db::PendingTurnInput {
@@ -46,26 +72,23 @@ impl Checkpoint {
     }
 
     fn read(row: &db::PendingTurn) -> Option<Self> {
-        let mut body = row.payload.clone();
-        if body["format"] != 1 {
+        let saved: Saved<Turn, Submission, Route> = Saved::deserialize(&row.payload).ok()?;
+        let mut turn = saved.turn;
+        if saved.format != FORMAT
+            || turn.turn_id != row.turn_id
+            || turn.session_id != row.session_id
+        {
             return None;
         }
-        let mut turn: Turn = serde_json::from_value(body["turn"].take()).ok()?;
-        if turn.turn_id != row.turn_id || turn.session_id != row.session_id {
-            return None;
-        }
-        turn.input = serde_json::from_value(body["input"].take()).ok()?;
+        turn.input = saved.input.clone();
         Some(Self {
-            input: turn.input.clone(),
+            input: saved.input,
             turn,
-            route: serde_json::from_value(body["route"].take()).ok()?,
-            clean: body["clean"].as_bool()?,
-            publisher_parked: body
-                .get("publisher_parked")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            resumes: body["resumes"].as_u64()?,
-            crashes: body["crashes"].as_u64()?,
+            route: saved.route,
+            clean: saved.clean,
+            publisher_parked: saved.publisher_parked,
+            resumes: saved.resumes,
+            crashes: saved.crashes,
         })
     }
 }

@@ -7,7 +7,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request, Uri, body::Bytes};
 use hyper_util::rt::TokioIo;
 use serde::{
-    Deserialize,
+    Deserialize, Serialize,
     de::{DeserializeOwned, IgnoredAny},
 };
 use serde_json::{Value, json};
@@ -126,6 +126,14 @@ struct Endpoint {
     lease: Option<String>,
 }
 
+/// A process that keeps the gateway up.
+#[derive(Serialize)]
+struct NewClient {
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pid: Option<u32>,
+}
+
 impl Endpoint {
     /// The error of a gateway that does not accept the connection, as Vis words it.
     fn unanswered(&self, error: &io::Error) -> io::Error {
@@ -218,10 +226,10 @@ impl Endpoint {
 
     /// Tell the gateway about this process, so that it stays up. Gives the id of the client.
     fn register(&self) -> io::Result<String> {
-        let mut client = json!({"kind": "cli-client"});
-        if self.local_pid.is_some() {
-            client["pid"] = json!(process::id());
-        }
+        let client = json!(NewClient {
+            kind: "cli-client",
+            pid: self.local_pid.map(|_| process::id()),
+        });
         let lease: Lease = self.request(Method::POST, "/v1/clients", Some(client))?;
         Some(lease.client_id)
             .filter(|id| is_uuid(id))

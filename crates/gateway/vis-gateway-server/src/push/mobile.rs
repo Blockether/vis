@@ -1,6 +1,7 @@
 //! Shared native push credential and bounded response helpers.
 use super::web::url64;
 use ring::{digest, rand, signature};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
     fs,
@@ -10,14 +11,13 @@ use std::{
 };
 use vis_codec::base64::base64_decode;
 use vis_codec::lock::Lock;
+use vis_contract::foreign;
 use vis_llm_providers::ports::{BoxFuture, HttpPort, HttpRequest};
 
-pub(super) fn setting(side: &Value, key: &str) -> Option<String> {
-    side[key]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+/// The known keys of a credential file or of an answer. Other JSON gives the default.
+pub(super) fn known<T: DeserializeOwned + Default>(json: &[u8]) -> T {
+    let value = serde_json::from_slice::<Value>(json);
+    value.map(foreign::view).unwrap_or_default()
 }
 
 pub(super) fn discover(dir: &Path, extension: &str) -> Option<PathBuf> {
@@ -106,10 +106,10 @@ pub(super) fn stamp(values: &[&str]) -> digest::Digest {
     hash.finish()
 }
 
-pub(super) fn request(
+pub(super) fn request<T: DeserializeOwned + Default + Send + 'static>(
     http: &dyn HttpPort,
     req: HttpRequest,
-) -> BoxFuture<'_, Option<(u16, Value)>> {
+) -> BoxFuture<'_, Option<(u16, T)>> {
     Box::pin(async move {
         tokio::time::timeout(Duration::from_secs(15), async {
             let mut response = http.send(req).await.ok()?;
@@ -122,10 +122,7 @@ pub(super) fn request(
                 }
                 bytes.extend(chunk);
             }
-            Some((
-                response.status,
-                serde_json::from_slice(&bytes).unwrap_or_default(),
-            ))
+            Some((response.status, known(&bytes)))
         })
         .await
         .ok()

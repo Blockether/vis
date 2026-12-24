@@ -1,21 +1,70 @@
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-static SCHEMAS: LazyLock<Value> =
+static SCHEMAS: LazyLock<Schemas> =
     LazyLock::new(|| super::read_generated(include_bytes!("schema.gen.json.zst")));
+
+/// The rules that `vis-gen` keeps of the contract, one JSON Schema document for each file.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Schemas {
+    distribution: Distribution,
+    config: Value,
+    gateway: Value,
+    toggle: Value,
+    #[serde(default)]
+    runtime: Value,
+    #[serde(default)]
+    runtime_package: Value,
+}
+
+/// A part of `distribution.json`.
+#[derive(Deserialize)]
+struct Distribution {
+    runtime: Option<String>,
+    legacy_runtime_settings: LegacySettings,
+}
+
+/// The old places of the settings of a runtime.
+#[derive(Deserialize)]
+pub(crate) struct LegacySettings {
+    pub(crate) group: String,
+    pub(crate) root_alias_key: Option<String>,
+    removed_setting: RemovedSetting,
+}
+
+#[derive(Deserialize)]
+struct RemovedSetting {
+    key: String,
+    value: String,
+    hint: String,
+}
+
+impl Schemas {
+    fn document(&self, file: &str) -> Option<&Value> {
+        match file {
+            "config.json" => Some(&self.config),
+            "gateway.json" => Some(&self.gateway),
+            "toggle.json" => Some(&self.toggle),
+            "runtime.json" => Some(&self.runtime),
+            "runtime-package.json" => Some(&self.runtime_package),
+            _ => None,
+        }
+    }
+}
 
 #[expect(
     clippy::expect_used,
     reason = "the build embeds the distribution file with a runtime"
 )]
 pub fn distribution_runtime() -> &'static str {
-    SCHEMAS["distribution"]["runtime"]
-        .as_str()
-        .expect("Default runtime in Vis distribution")
+    let runtime = SCHEMAS.distribution.runtime.as_deref();
+    runtime.expect("Default runtime in Vis distribution")
 }
 
-pub(crate) fn legacy_runtime_settings() -> &'static Value {
-    &SCHEMAS["distribution"]["legacy_runtime_settings"]
+pub(crate) fn legacy_runtime_settings() -> &'static LegacySettings {
+    &SCHEMAS.distribution.legacy_runtime_settings
 }
 
 /// A config violation. It names the field, never its value.
@@ -30,17 +79,14 @@ pub(crate) fn removed_runtime_setting(
     expand: impl FnOnce(&str) -> String,
 ) -> Option<Problem> {
     let spec = legacy_runtime_settings();
-    let runtime = spec["group"].as_str()?;
-    let removed = &spec["removed_setting"];
-    let key = removed["key"].as_str()?;
-    let value = removed["value"].as_str()?;
-    let hint = removed["hint"].as_str()?;
+    let runtime = &spec.group;
+    let RemovedSetting { key, value, hint } = &spec.removed_setting;
     let configured = config
         .get("runtime_settings")?
         .get(runtime)?
         .get(key)?
         .as_str()?;
-    (expand(configured) == value).then(|| Problem {
+    (expand(configured) == *value).then(|| Problem {
         path: format!("runtime_settings.{runtime}.{key}"),
         message: format!("{runtime}.{key}: {value} was removed. {hint}"),
     })
@@ -49,7 +95,7 @@ pub(crate) fn removed_runtime_setting(
 /// Validate a raw YAML map before it is written. Reads can keep some invalid maps.
 pub fn validate(config: &Value) -> Result<(), Vec<Problem>> {
     let mut errors = Vec::new();
-    let schema = &SCHEMAS["config"];
+    let schema = &SCHEMAS.config;
     check(schema, schema, config, "", &mut errors);
     errors.extend(removed_runtime_setting(config, str::to_owned));
     if errors.is_empty() {
@@ -61,9 +107,10 @@ pub fn validate(config: &Value) -> Result<(), Vec<Problem>> {
 
 /// Check a setting value or envelope against a definition in the wire contract.
 pub fn validate_setting_value(def: &str, value: &Value) -> bool {
-    let gateway = &SCHEMAS["gateway"];
-    gateway["$defs"]
-        .get(def)
+    let gateway = &SCHEMAS.gateway;
+    let rules = gateway.get("$defs");
+    rules
+        .and_then(|rules| rules.get(def))
         .is_some_and(|rule| matches(gateway, rule, value))
 }
 
@@ -114,20 +161,15 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 #[expect(
     clippy::expect_used,
-    clippy::panic,
     reason = "each reference comes from the embedded schemas"
 )]
 fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) {
     if let Some(reference) = s["$ref"].as_str() {
         let (file, pointer) = reference.split_once('#').expect("Vis contract reference");
-        let doc = match file {
-            "" => doc,
-            "config.json" => &SCHEMAS["config"],
-            "gateway.json" => &SCHEMAS["gateway"],
-            "toggle.json" => &SCHEMAS["toggle"],
-            "runtime.json" => &SCHEMAS["runtime"],
-            "runtime-package.json" => &SCHEMAS["runtime-package"],
-            _ => panic!("Unknown Vis schema: {file}"),
+        let doc = if file.is_empty() {
+            doc
+        } else {
+            SCHEMAS.document(file).expect("Vis schema")
         };
         check(
             doc,
@@ -314,14 +356,10 @@ mod tests {
                             && let Some(reference) = child.as_str()
                         {
                             let (file, pointer) = reference.split_once('#').unwrap();
-                            let target = match file {
-                                "" => doc,
-                                "config.json" => &SCHEMAS["config"],
-                                "gateway.json" => &SCHEMAS["gateway"],
-                                "toggle.json" => &SCHEMAS["toggle"],
-                                "runtime.json" => &SCHEMAS["runtime"],
-                                "runtime-package.json" => &SCHEMAS["runtime-package"],
-                                _ => panic!("Unknown Vis schema: {file}"),
+                            let target = if file.is_empty() {
+                                doc
+                            } else {
+                                SCHEMAS.document(file).unwrap()
                             };
                             assert!(target.pointer(pointer).is_some(), "{reference}");
                         }
@@ -332,7 +370,15 @@ mod tests {
                 _ => {}
             }
         }
-        for doc in SCHEMAS.as_object().unwrap().values() {
+        let Schemas {
+            config,
+            gateway,
+            toggle,
+            runtime,
+            runtime_package,
+            ..
+        } = &*SCHEMAS;
+        for doc in [config, gateway, toggle, runtime, runtime_package] {
             walk(doc, doc);
         }
         assert!(!distribution_runtime().is_empty());

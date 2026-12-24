@@ -15,11 +15,6 @@ pub(super) fn answer(status: u16, data: impl Serialize + 'static) -> Result<Resp
     ))
 }
 
-/// The value at `key`, or null. Like `value[key]`, but never indexes.
-pub(super) fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
-    value.get(key).unwrap_or(&Value::Null)
-}
-
 /// `value` with `account` set when there is one. A value that is no object becomes one.
 pub(super) fn with_account(value: Value, account: Option<String>) -> Value {
     let Some(account) = account else {

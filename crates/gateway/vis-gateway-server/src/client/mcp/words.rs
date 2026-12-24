@@ -1,7 +1,40 @@
 //! Parse MCP options before `--`. Pass the words after `--` unchanged.
+use super::Transport;
 use crate::argument;
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, io};
+
+/// A server that the gateway starts.
+#[derive(Serialize)]
+struct Stdio<'a> {
+    transport: Transport,
+    command: &'a str,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    args: &'a [&'a str],
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    env: Map<String, Value>,
+}
+
+/// A server at a URL.
+#[derive(Serialize)]
+struct Remote<'a> {
+    transport: Transport,
+    url: &'a str,
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    headers: Map<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth: Option<Client<'a>>,
+}
+
+/// The OAuth client of a server at a URL.
+#[derive(Serialize)]
+struct Client<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    callback_port: Option<u16>,
+}
 
 #[derive(Default)]
 pub(super) struct Words<'a> {
@@ -127,14 +160,12 @@ impl<'a> Words<'a> {
                         )));
                     }
                 }
-                let mut spec = json!({"transport":"stdio","command":target});
-                if !args.is_empty() {
-                    spec["args"] = json!(args);
-                }
-                if !env.is_empty() {
-                    spec["env"] = json!(env);
-                }
-                Ok(spec)
+                Ok(json!(Stdio {
+                    transport: Transport::Stdio,
+                    command: target,
+                    args,
+                    env,
+                }))
             }
             "http" | "sse" => {
                 if !args.is_empty() {
@@ -146,22 +177,21 @@ impl<'a> Words<'a> {
                 if !env.is_empty() {
                     return Err(argument("--env applies only to stdio servers."));
                 }
-                let transport = if transport == "http" {
-                    "streamable_http"
-                } else {
-                    "sse"
+                let auth = Client {
+                    client_id: self.get("client-id"),
+                    callback_port: port,
                 };
-                let mut spec = json!({"transport":transport,"url":target});
-                if !headers.is_empty() {
-                    spec["headers"] = json!(headers);
-                }
-                if let Some(id) = self.get("client-id") {
-                    spec["auth"]["client_id"] = json!(id);
-                }
-                if let Some(port) = port {
-                    spec["auth"]["callback_port"] = json!(port);
-                }
-                Ok(spec)
+                let has_client = auth.client_id.is_some() || port.is_some();
+                Ok(json!(Remote {
+                    transport: if transport == "http" {
+                        Transport::StreamableHttp
+                    } else {
+                        Transport::Sse
+                    },
+                    url: target,
+                    headers,
+                    auth: has_client.then_some(auth),
+                }))
             }
             _ => Err(argument(&format!(
                 "Invalid transport type: {transport}. Must be one of: stdio, sse, http"

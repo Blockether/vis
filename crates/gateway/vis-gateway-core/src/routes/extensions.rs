@@ -10,9 +10,11 @@ use crate::{
     extensions::{Channel, Keybinding, client},
     services::ApiFuture,
     store::SessionFacts,
+    views::Sent,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::settings::SettingScope;
+use vis_contract::{foreign, settings::SettingScope};
 
 pub(super) const ROUTES: Area = &[
     (Method::Post, "/v1/extensions/reload", reload),
@@ -220,50 +222,58 @@ pub(super) fn slash_channel(r: &Request) -> Result<Channel, ApiError> {
     }
 }
 
+/// The run binding that a person pressed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeybindingRun {
+    extension: String,
+    key: String,
+    #[serde(default = "default_group")]
+    group: String,
+}
+
+fn default_group() -> String {
+    "Extensions".into()
+}
+
+impl KeybindingRun {
+    fn checked(self) -> Option<Keybinding> {
+        let is_valid = !self.extension.is_empty()
+            && matches!(self.key.as_bytes(), [b'!'..=b'~'])
+            && (1..=24).contains(&self.group.chars().count());
+        is_valid.then_some(Keybinding {
+            extension: self.extension,
+            group: self.group,
+            key: self.key,
+        })
+    }
+}
+
+/// What a reload names. Another scope has no meaning here.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ReloadBody {
+    scope: Sent<SettingScope>,
+    target_id: Sent<String>,
+}
+
 fn keybindings<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = session(g, p).await?;
         let host = &g.services().extensions;
-        let b = r.body_json().await?;
-        let invalid = || ApiError::new(400, "invalid-request", "Supply a valid keybinding run");
-        if b.as_object().is_none_or(|m| {
-            m.keys()
-                .any(|k| !matches!(k.as_str(), "extension" | "key" | "group"))
-        }) {
-            return Err(invalid());
-        }
-        let extension = b["extension"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(invalid)?;
-        let key = b["key"]
-            .as_str()
-            .filter(|s| {
-                s.len() == 1
-                    && s.as_bytes()
-                        .first()
-                        .is_some_and(|c| (b'!'..=b'~').contains(c))
-            })
-            .ok_or_else(invalid)?;
-        let group = match b.get("group") {
-            None => "Extensions",
-            Some(v) => v
-                .as_str()
-                .filter(|s| (1..=24).contains(&s.chars().count()))
-                .ok_or_else(invalid)?,
-        };
-        let binding = Keybinding {
-            extension: extension.into(),
-            group: group.into(),
-            key: key.into(),
-        };
+        let binding = KeybindingRun::deserialize(r.body_json().await?)
+            .ok()
+            .and_then(KeybindingRun::checked)
+            .ok_or_else(|| {
+                ApiError::new(400, "invalid-request", "Supply a valid keybinding run")
+            })?;
         host.keybinding(&facts, &binding)
             .await?
             .map(ok)
             .ok_or_else(|| {
                 ApiError::new(404, "keybinding-not-found", "no such run key binding")
-                    .extra("extension", extension)
-                    .extra("key", key)
+                    .extra("extension", binding.extension.as_str())
+                    .extra("key", binding.key.as_str())
             })
     })
 }
@@ -276,13 +286,15 @@ fn reload<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 .extra("id", Value::Null)
                 .extra("field_errors", Value::Null)
         };
-        let scope = b["scope"].as_str().ok_or_else(invalid)?;
-        let valid_target = if scope == "global" {
-            b.get("target_id").is_none()
-        } else {
-            b["target_id"].as_str().is_some_and(|id| !id.is_empty())
+        let ReloadBody { scope, target_id } = foreign::view(&b);
+        let is_valid = match scope.into_value().ok_or_else(invalid)? {
+            SettingScope::Global => target_id.is_absent(),
+            SettingScope::Project | SettingScope::Session => {
+                target_id.value().is_some_and(|id| !id.is_empty())
+            }
+            SettingScope::Group => false,
         };
-        if !matches!(scope, "global" | "project" | "session") || !valid_target {
+        if !is_valid {
             return Err(invalid());
         }
         let t = settings::request_target(g, r, &b).await?;

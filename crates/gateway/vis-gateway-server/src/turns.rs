@@ -1,12 +1,14 @@
 //! One local turn owner per session. The store thread owns all SQLite calls.
 
-use std::collections::BTreeMap;
+use serde::Deserialize;
+use std::{borrow::Cow, collections::BTreeMap};
 use vis_codec::lock::Lock;
 use vis_contract::{
     agents::{Agent, AgentStatus},
     content::Block,
     council::{CouncilEntry, CouncilMemberState, CouncilOrigin, CouncilScope, CouncilSource},
     event::{GoalUpdated, Payload, TurnEnded, TurnFile},
+    foreign,
     gateway::{
         self, IterationAttachment, StepRevision, StepUserInput, TurnCost, TurnList,
         TurnSettledStatus as Settled,
@@ -1241,7 +1243,7 @@ fn mark_audio(row: &mut serde_json::Map<String, Value>, accepts: &(dyn Fn(&str) 
 
 /// The file as the events name it, without its bytes.
 fn turn_file(row: &serde_json::Map<String, Value>) -> TurnFile {
-    serde::Deserialize::deserialize(row).unwrap_or_default()
+    TurnFile::deserialize(row).unwrap_or_default()
 }
 
 /// Add the files of a message: first the sounds, then the pictures, as the history does.
@@ -2002,8 +2004,7 @@ impl NativeTurns {
                         ));
                     }
                     Operation::CancelActiveChild => queue.cancel_turn(&actual, now),
-                    _ => queue
-                        .cancel_current(body["idempotency_key"].as_str().unwrap_or_default(), now),
+                    _ => queue.cancel_current(&CancelCurrent::read(&body).idempotency_key, now),
                 };
                 let result = match result {
                     Err(QueueError::Missing) => {
@@ -2180,6 +2181,20 @@ type Observed = (
     Option<Vec<StepUserInput>>,
 );
 
+/// The body of a cancel of the turn that runs.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CancelCurrent<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    idempotency_key: Cow<'a, str>,
+}
+
+impl<'a> CancelCurrent<'a> {
+    fn read(body: &'a Value) -> Self {
+        foreign::view(body)
+    }
+}
+
 /// Add the costs of the cache warms and of the side calls to the request health.
 fn with_side_costs(
     health: Option<usage::RequestHealth>,
@@ -2187,7 +2202,8 @@ fn with_side_costs(
     side: &[compaction::usage::SideCall],
 ) -> Option<usage::RequestHealth> {
     let mut health = health.or_else(|| (!warms.is_empty()).then(Default::default))?;
-    health.fields["cache-warms"] = Value::Array(warms.iter().map(|warm| warm.fields()).collect());
+    let warms = warms.iter().map(|warm| warm.fields()).collect();
+    usage::add(&mut health.fields, "cache-warms", Value::Array(warms));
     compaction::usage::attach(&mut health.fields, side);
     Some(health)
 }
@@ -2642,17 +2658,15 @@ impl TurnPolicy {
                 tokens.input,
                 reply.continuation.exact_input_count.as_ref(),
             );
-            if let Some(before) = before_fold.filter(|_| tokens.input > 0)
-                && let Some(map) = fields.as_object_mut()
-            {
-                map.insert("before_fold_input_tokens".into(), json!(before));
+            if let Some(before) = before_fold.filter(|_| tokens.input > 0) {
+                usage::add(&mut fields, "before_fold_input_tokens", json!(before));
             }
             let estimate = reply.continuation.estimated_input_tokens;
             vis_engine::request_health::add_diagnostics(&mut fields, &self.roots, estimate);
             let cache = route.filter(|_| tokens.input > 0).map(|route| {
-                fields["prompt_cache"] =
-                    slot.cache_meter
-                        .record(route, tokens, self.sent_at.get().unwrap_or(now), now);
+                let sent_at = self.sent_at.get().unwrap_or(now);
+                let measured = slot.cache_meter.record(route, tokens, sent_at, now);
+                usage::add(&mut fields, "prompt_cache", measured);
                 usage::observe_cache(&mut slot.cache, request, route, tokens, now)
             });
             if let Some((reusable, _)) = cache {
@@ -3180,7 +3194,7 @@ impl driver::Policy for TurnPolicy {
         else {
             return gate;
         };
-        let open: Vec<i64> = rows.iter().filter_map(|r| r["entry_id"].as_i64()).collect();
+        let open: Vec<i64> = rows.iter().map(|row| row.entry_id).collect();
         open_requests_gate(&open, &mut self.refused_requests.lock())
     }
 

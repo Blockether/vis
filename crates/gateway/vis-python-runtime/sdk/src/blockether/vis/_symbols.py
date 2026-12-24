@@ -1849,9 +1849,7 @@ class SessionApp:
         if self.roles is not None:
             from blockether.vis import _contracts
 
-            known = _contracts.definition("gateway", "session_agent")["properties"][
-                "role"
-            ]["enum"]
+            known = _contracts.definition("gateway", "session_role")["enum"]
             roles = (self.roles,) if isinstance(self.roles, str) else tuple(self.roles)
             if not roles or any(role not in known for role in roles):
                 raise ValueError(

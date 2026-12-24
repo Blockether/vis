@@ -5,12 +5,14 @@ use crate::{
     turns::{latest_run, latest_turn},
 };
 use rusqlite::{Connection, Row, params};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::etag::sha256_hex;
 use vis_contract::{
     calls::StoredCall,
     council::{CouncilOrigin, CouncilPublication},
+    foreign,
     gateway::StepUserInput,
 };
 
@@ -206,10 +208,7 @@ pub(crate) fn latest_for_turn(
     id: &str,
     options: IterationReadOptions,
 ) -> Result<Vec<Iteration>> {
-    match latest_turn(db, id)? {
-        Some(state) => in_state(db, &state, options),
-        None => Ok(Vec::new()),
-    }
+    latest_turn(db, id)?.map_or_else(|| Ok(Vec::new()), |state| in_state(db, &state, options))
 }
 
 fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String>> {
@@ -363,17 +362,28 @@ impl SqliteStore {
     }
 }
 
+/// The part of a request health with the calls that kept the prompt cache of the provider warm.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct WarmedHealth {
+    #[serde(deserialize_with = "foreign::rows")]
+    cache_warms: Vec<Warm>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct Warm {
+    #[serde(deserialize_with = "foreign::number")]
+    cost_usd: Option<f64>,
+}
+
 /// Cache warm cost that a step's request health carries.
 fn cache_warm_cost(health: Option<&Value>) -> f64 {
-    let cost = health
-        .and_then(|health| health["cache-warms"].as_array())
-        .map_or(0.0, |warms| {
-            warms
-                .iter()
-                .filter_map(|warm| warm["cost-usd"].as_f64())
-                .filter(|cost| cost.is_finite() && *cost >= 0.0)
-                .sum()
-        });
+    let health: WarmedHealth = health.map(foreign::view).unwrap_or_default();
+    let costs = health.cache_warms.iter().filter_map(|warm| warm.cost_usd);
+    let cost = costs
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+        .sum::<f64>();
     if cost.is_finite() { cost } else { 0.0 }
 }
 

@@ -5,7 +5,10 @@ use crate::{
     services::ApiFuture,
     turns::{Call, Operation, Query},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
+use vis_contract::foreign;
 
 pub(super) const ROUTES: super::Area = &[(Method::Post, "/v1/sessions/:sid/review", review)];
 
@@ -72,28 +75,54 @@ fn review<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     })
 }
 
+/// The comments of a person on the diff that they saw.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Comments<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    revision: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::rows")]
+    threads: Vec<Thread<'a>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Thread<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    path: Cow<'a, str>,
+    #[serde(deserialize_with = "foreign::count")]
+    line: Option<u64>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    body: Cow<'a, str>,
+}
+
+/// The part of a review that names its diff.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Shown<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    revision: Option<Cow<'a, str>>,
+}
+
 fn comments(input: &Value, view: &Value) -> Result<String, ApiError> {
-    if input["revision"].as_str().is_none() || input["revision"] != view["revision"] {
+    let input: Comments<'_> = foreign::view(input);
+    let shown: Shown<'_> = foreign::view(view);
+    if input.revision.is_none() || input.revision != shown.revision {
         return Err(invalid("Refresh Review before sending comments."));
     }
-    let rows = input["threads"]
-        .as_array()
-        .filter(|rows| !rows.is_empty() && rows.len() <= 256)
-        .ok_or_else(|| invalid("Choose 1 to 256 comments."))?;
+    if input.threads.is_empty() || input.threads.len() > 256 {
+        return Err(invalid("Choose 1 to 256 comments."));
+    }
     let mut message = String::from("Please address these review comments:\n");
-    for row in rows {
-        let path = row["path"]
-            .as_str()
-            .filter(|p| !p.is_empty() && !p.contains(['\n', '\r']))
-            .ok_or_else(|| invalid("Missing file path."))?;
-        let line = row["line"]
-            .as_u64()
-            .ok_or_else(|| invalid("Missing line number."))?;
-        let body = row["body"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| invalid("Empty comment."))?;
+    for Thread { path, line, body } in &input.threads {
+        if path.is_empty() || path.contains(['\n', '\r']) {
+            return Err(invalid("Missing file path."));
+        }
+        let line = line.ok_or_else(|| invalid("Missing line number."))?;
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(invalid("Empty comment."));
+        }
         message.push_str(&format!("\n{path}:{line}: {body}\n"));
         if message.len() > 65536 {
             return Err(invalid("Review comments exceed 64 KiB."));

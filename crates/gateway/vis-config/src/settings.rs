@@ -69,13 +69,9 @@ pub struct SettingSpec {
 
 /// Built-in declarations, in registry traversal order.
 pub fn builtins() -> &'static [SettingSpec] {
-    #[expect(
-        clippy::expect_used,
-        reason = "the build embeds these declarations and the tests read them"
-    )]
     static SPECS: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| {
-        let raw = super::read_generated(include_bytes!("builtins.gen.json.zst"));
-        let specs: Vec<SettingSpec> = serde_json::from_value(raw).expect("Setting declarations");
+        let specs: Vec<SettingSpec> =
+            super::read_generated(include_bytes!("builtins.gen.json.zst"));
         specs.into_iter().map(windows_shell).collect()
     });
     &SPECS
@@ -372,7 +368,7 @@ impl<'a> Layer<'a> {
         if spec.is_external {
             return None;
         }
-        let values = &self.raw["toggles"];
+        let values = super::files::toggles(self.raw)?;
         let v = values
             .get(&spec.id)
             .or_else(|| (spec.id == "bash").then(|| values.get("shell")).flatten())?;
@@ -577,31 +573,28 @@ impl ToggleRow {
             }
         };
         let mut row = json!({"id":s.id,"label":s.label,"type":s.kind,"scopes":s.scopes,"owner":s.owner,"inheritance":s.inheritance,"is_persist":true,"is_experimental":s.is_experimental,"is_settings":s.is_settings,"default":s.default,"scope":scope,"source":v.source,"is_override":v.own.is_some(),"value":digest(&v.value),"inherited_value":digest(&v.inherited),"inherited_source":v.inherited_source,"own_value":v.own.as_ref().map(digest)});
+        let mut channels = s.channels.clone();
+        if let Some(channels) = &mut channels {
+            channels.sort();
+        }
         for (k, value) in [
-            ("description", s.description.as_deref()),
-            ("parent", s.parent.as_deref()),
-            ("group", s.group.as_deref()),
-            ("editor", s.editor.map(SettingEditor::wire)),
+            ("description", s.description.as_ref().map(|v| json!(v))),
+            ("parent", s.parent.as_ref().map(|v| json!(v))),
+            ("group", s.group.as_ref().map(|v| json!(v))),
+            ("editor", s.editor.map(|v| json!(v))),
+            ("choices", s.choices.as_ref().map(|v| json!(v))),
+            (
+                "editor_options",
+                s.editor_options.as_ref().map(|v| json!(v)),
+            ),
+            ("channels", channels.map(|v| json!(v))),
+            ("is_secret", s.is_secret.then(|| json!(true))),
         ] {
             if let Some(value) = value
                 && let Some(row) = row.as_object_mut()
             {
-                row.insert(k.into(), json!(value));
+                row.insert(k.into(), value);
             }
-        }
-        if let Some(choices) = &s.choices {
-            row["choices"] = json!(choices);
-        }
-        if let Some(options) = &s.editor_options {
-            row["editor_options"] = json!(options);
-        }
-        if let Some(channels) = &s.channels {
-            let mut channels = channels.clone();
-            channels.sort();
-            row["channels"] = json!(channels);
-        }
-        if s.is_secret {
-            row["is_secret"] = json!(true);
         }
         row
     }
@@ -747,9 +740,8 @@ pub fn global_value(config: &Config, id: &str) -> Option<Value> {
     [Tier::State, Tier::GlobalYaml]
         .into_iter()
         .find_map(|tier| {
-            config.layer(tier)["toggles"]
-                .get(id)
-                .and_then(|v| spec.coerce(v))
+            let value = super::files::toggles(config.layer(tier))?.get(id)?;
+            spec.coerce(value)
         })
         .or_else(|| Some(spec.default.clone()))
 }

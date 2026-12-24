@@ -7,8 +7,13 @@
 //! between two requests.
 
 use crate::{ApiError, Gateway, store::SessionFacts};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
-use vis_contract::settings::{SettingInheritance, SettingType};
+use std::borrow::Cow;
+use vis_contract::{
+    foreign,
+    settings::{SettingInheritance, SettingType},
+};
 
 /// The prefix of the setting ID of a skill switch.
 pub const SETTING_PREFIX: &str = "skills_";
@@ -151,14 +156,35 @@ pub fn parse(request: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then(|| (name, task.trim()))
 }
 
+/// The texts of a turn request that a skill replaces.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Asked {
+    #[serde(deserialize_with = "owned")]
+    request: Option<String>,
+    #[serde(deserialize_with = "owned")]
+    display_request: Option<String>,
+}
+
+/// A text with characters. A command name never starts in an empty one.
+fn owned<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    let text = foreign::word(from)?.filter(|text| !text.is_empty());
+    Ok(text.map(Cow::into_owned))
+}
+
 /// Replace a `/skill:<name> [task]` request with the text for the model. The
 /// person continues to see the request that they wrote.
 pub async fn expand(g: &Gateway, facts: &SessionFacts, body: &mut Value) -> Result<(), ApiError> {
     // Only a skill of a nested project sets the root of a turn.
-    if let Some(input) = body.as_object_mut() {
-        input.remove(TURN_ROOT);
-    }
-    let Some(request) = body["request"].as_str().map(str::to_owned) else {
+    let Some(input) = body.as_object_mut() else {
+        return Ok(());
+    };
+    input.remove(TURN_ROOT);
+    let Asked {
+        request: Some(request),
+        display_request,
+    } = foreign::view(&*input)
+    else {
         return Ok(());
     };
     let Some((name, task)) = parse(&request) else {
@@ -184,13 +210,11 @@ pub async fn expand(g: &Gateway, facts: &SessionFacts, body: &mut Value) -> Resu
         }
     }
     let text = request_text(skill, task, facts.root.as_deref());
-    if body["display_request"].as_str().is_none_or(str::is_empty) {
-        body["display_request"] = Value::String(request);
+    if display_request.is_none() {
+        input.insert("display_request".into(), Value::String(request));
     }
-    body["request"] = Value::String(text);
-    if let Some(project) = nested(skill, facts.root.as_deref())
-        && let Some(input) = body.as_object_mut()
-    {
+    input.insert("request".into(), Value::String(text));
+    if let Some(project) = nested(skill, facts.root.as_deref()) {
         input.insert(TURN_ROOT.into(), Value::String(project.to_owned()));
     }
     Ok(())

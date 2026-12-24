@@ -335,8 +335,10 @@ impl mcp::Host for Host {
                 .flatten()
                 .filter_map(|(name, spec)| {
                     let mut spec = spec.clone();
-                    if spec["transport"] == "streamable-http" {
-                        spec["transport"] = "streamable_http".into();
+                    if let Some(transport) = spec.get_mut("transport")
+                        && *transport == "streamable-http"
+                    {
+                        *transport = "streamable_http".into();
                     }
                     Some(Definition {
                         name: name.clone(),
@@ -624,11 +626,26 @@ pub(super) async fn tool_call(
         )
         .await?;
     let reply: ToolReply = serde_json::from_value(reply).unwrap_or_default();
-    let mut result = json!({"op":"mcp/call","server":server,"tool":binding.tool,"content":reply.content,"is_error":reply.is_error});
-    if let Some(content) = reply.structured_content {
-        result["structured_content"] = content;
-    }
-    Ok(result)
+    Ok(json!(CallResult {
+        op: "mcp/call",
+        server,
+        tool: &binding.tool,
+        content: reply.content,
+        is_error: reply.is_error,
+        structured_content: reply.structured_content,
+    }))
+}
+
+/// What the model gets from an MCP tool.
+#[derive(Serialize)]
+struct CallResult<'a> {
+    op: &'static str,
+    server: &'a str,
+    tool: &'a str,
+    content: Value,
+    is_error: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structured_content: Option<Value>,
 }
 
 /// The answer of `tools/call`.

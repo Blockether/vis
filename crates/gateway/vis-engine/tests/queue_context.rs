@@ -478,6 +478,7 @@ fn inspection_and_send_share_order_parts_and_audience() {
         })
     })
     .unwrap();
+    let wire = json!(wire);
     assert_schema("gateway", "session_prompt", &wire);
     assert_eq!(wire["token_source"], "estimate");
     assert_eq!(wire["audience"], "subagent");

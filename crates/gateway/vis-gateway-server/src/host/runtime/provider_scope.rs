@@ -175,11 +175,11 @@ impl Lease {
     }
 
     fn managed(&self, id: &str) -> bool {
-        self.provider(id).is_some_and(|row| {
-            row["is_managed"] == true
-                && row["callbacks"].get("auth_fn").is_some()
-                && row["callbacks"].get("get_token_fn").is_some()
-        })
+        let offer = self.provider(id).map(Offer::read).unwrap_or_default();
+        offer.is_managed == Some(true)
+            && offer.callbacks.is_some_and(|callbacks| {
+                callbacks.contains_key("auth_fn") && callbacks.contains_key("get_token_fn")
+            })
     }
 
     pub(in crate::host) async fn first_use_auth(&self, id: &str) -> Result<bool, ApiError> {
@@ -325,14 +325,9 @@ impl ProviderBindings for Lease {
                 return Ok(Value::Null);
             }
             let args = if callback == ProviderCallback::EnrichModels {
-                let names = self
-                    .provider(id)
-                    .and_then(|row| row["preset"]["default_models"].as_array());
-                let models: Vec<_> = names
-                    .into_iter()
-                    .flatten()
-                    .map(|name| json!({"name":name}))
-                    .collect();
+                let offer = self.provider(id).map(Offer::read).unwrap_or_default();
+                let names = offer.preset.default_models.iter();
+                let models: Vec<_> = names.map(|name| json!({"name":name})).collect();
                 vec![
                     json!({"id":id,"models":models}),
                     Value::Object(Object::new()),

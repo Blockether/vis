@@ -2055,7 +2055,8 @@ impl Extensions {
             let _ = write!(
                 text,
                 ". {}\nParameters: {}",
-                tool.summary, tool.contract["parameters"]
+                tool.summary,
+                tool.contract.get("parameters").unwrap_or(&Value::Null)
             );
         }
     }
@@ -2302,8 +2303,8 @@ fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
 // Schema order can put a required argument after a default, as in py.repl_refresh.
 fn project_parameters(contract: &mut Object) {
     if let Some(params) = contract.get_mut("parameters").and_then(Value::as_array_mut) {
-        for param in params {
-            param["kind"] = json!("keyword_only");
+        for param in params.iter_mut().filter_map(Value::as_object_mut) {
+            param.insert("kind".into(), "keyword_only".into());
         }
     }
 }

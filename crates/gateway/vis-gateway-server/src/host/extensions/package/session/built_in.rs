@@ -2,7 +2,9 @@
 //! behind a [`Door`]. Compilers, REPLs and JVMs are shells of the session.
 use super::*;
 use crate::host::extensions::package::native;
+use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
+use vis_contract::foreign;
 use vis_guest::jail::files::{self, Authority, FileDoor, Identity};
 
 /// The entry the declaration names. A built-in never launches it.
@@ -40,14 +42,42 @@ const PACKAGES: [(&str, Declaration, Make); 4] = [
 /// The kind of a built-in package in `vis-agent extension list`.
 pub const KIND: &str = "built-in";
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Versioned {
+    #[serde(deserialize_with = "foreign::filled")]
+    version: Option<String>,
+}
+
+/// How a built-in package runs: the gateway itself is its program.
+#[derive(Serialize)]
+struct Implementations {
+    native: NativeEntry,
+}
+
+impl Implementations {
+    const BUILT_IN: Self = Self {
+        native: NativeEntry {
+            entry: ENTRY,
+            protocol: manifest::ProtocolRange {
+                min: PROTOCOL_VERSION,
+                max: PROTOCOL_VERSION,
+            },
+        },
+    };
+}
+
+#[derive(Serialize)]
+struct NativeEntry {
+    entry: &'static str,
+    protocol: manifest::ProtocolRange,
+}
+
 /// The name and version of each built-in package.
 pub(crate) fn versions() -> impl Iterator<Item = (String, String)> {
     PACKAGES.iter().map(|(name, declaration, _)| {
-        let version = declaration()["version"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        ((*name).to_owned(), version)
+        let declaration: Versioned = foreign::view(declaration());
+        ((*name).to_owned(), declaration.version.unwrap_or_default())
     })
 }
 
@@ -238,9 +268,9 @@ fn snapshot(
     let scratch = Scratch(path);
     let frozen = scratch.0.join("snapshot");
     fs::create_dir(&frozen)?;
-    declaration["implementations"] = json!({
-        "native": {"entry": ENTRY, "protocol": {"min": PROTOCOL_VERSION, "max": PROTOCOL_VERSION}}
-    });
+    if let Some(fields) = declaration.as_object_mut() {
+        fields.insert("implementations".into(), json!(Implementations::BUILT_IN));
+    }
     let installed = frozen.join("vis-extension.json");
     fs::write(
         &installed,

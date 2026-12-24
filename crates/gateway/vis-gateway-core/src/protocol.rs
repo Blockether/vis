@@ -125,13 +125,12 @@ impl<'a> Verdict<'a> {
             ),
         };
         let message = format!("{title} — {summary}");
-        let mut body = ApiError::new(426, "incompatible_protocol", "Protocol mismatch")
+        let error = ApiError::new(426, "incompatible_protocol", "Protocol mismatch")
             .public(message)
             .extra("title", title)
             .extra("remedy", json!(remedy))
-            .envelope();
-        body["protocol"] = protocol;
-        body["compatibility"] = self.wire();
+            .fields();
+        let body = json!({"error": error, "protocol": protocol, "compatibility": self.wire()});
         Response::json(426, &body)
     }
 }

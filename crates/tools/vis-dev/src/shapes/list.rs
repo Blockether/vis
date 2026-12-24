@@ -303,11 +303,59 @@ pub(super) const SHAPES: &[Shape] = &[
         ],
         ..shape("gateway", "/$defs/session_agent", "SessionAgent")
     },
+    shape("gateway", "/$defs/session_role", "SessionRole"),
+    shape("gateway", "/$defs/session_prompt", "SessionPrompt"),
     shape(
         "gateway",
-        "/$defs/session_agent/properties/role",
-        "SessionRole",
+        "/$defs/session_prompt/properties/runtime",
+        "PromptRuntime",
     ),
+    shape(
+        "gateway",
+        "/$defs/session_prompt/properties/messages/items",
+        "PromptMessage",
+    ),
+    shape("gateway", "/$defs/session_prompt_part", "PromptPart"),
+    shape("gateway", "/$defs/prompt_token_source", "PromptTokenSource"),
+    shape("gateway", "/$defs/prompt_audit", "PromptAudit"),
+    shape(
+        "gateway",
+        "/$defs/prompt_audit_verdict",
+        "PromptAuditVerdict",
+    ),
+    shape(
+        "gateway",
+        "/$defs/prompt_audit_variant",
+        "PromptAuditVariant",
+    ),
+    shape("gateway", "/$defs/prompt_audit_owner", "PromptAuditOwner"),
+    shape("gateway", "/$defs/prompt_audit_part", "PromptAuditPart"),
+    shape(
+        "gateway",
+        "/$defs/prompt_audit_part/properties/status",
+        "PromptAuditStatus",
+    ),
+    shape(
+        "gateway",
+        "/$defs/prompt_audit_decision",
+        "PromptAuditDecision",
+    ),
+    shape(
+        "gateway",
+        "/$defs/prompt_audit_decision/properties/by",
+        "PromptAuditAuthor",
+    ),
+    shape(
+        "gateway",
+        "/$defs/prompt_audit_auditor",
+        "PromptAuditAuditor",
+    ),
+    shape(
+        "gateway",
+        "/$defs/prompt_audit_accept",
+        "PromptAuditAccepted",
+    ),
+    shape("gateway", "/$defs/prompt_audit_send", "PromptAuditSent"),
     shape(
         "gateway",
         "/$defs/session_created_minimal",
@@ -461,6 +509,8 @@ pub(super) const SHAPES: &[Shape] = &[
         )
     },
     shape("gateway", "/$defs/web_launch", "WebLaunch"),
+    shape("gateway", "/$defs/web_launch_grant", "WebLaunchGrant"),
+    shape("gateway", "/$defs/dictation_start", "DictationStart"),
     shape(
         "gateway",
         "/$defs/transcript_turn/properties/status",

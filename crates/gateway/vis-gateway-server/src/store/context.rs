@@ -192,7 +192,10 @@ fn utilization(db: &dyn db::Store, sid: &str) -> db::Result<Option<Value>> {
             })
     };
     if pressure.stale {
-        view.get_or_insert_with(|| json!({}))["stale"] = Value::Bool(true);
+        let view = view.get_or_insert_with(|| json!({}));
+        if let Some(fields) = view.as_object_mut() {
+            fields.insert("stale".into(), true.into());
+        }
     }
     Ok(view)
 }

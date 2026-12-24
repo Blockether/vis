@@ -1,14 +1,129 @@
 //! Firebase Cloud Messaging HTTP v1 with the service-account OAuth grant.
 use super::{failed, mobile};
 use ring::{rand, signature};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
-use vis_contract::push::FcmStatus;
+use std::{borrow::Cow, fs, path::Path};
+use vis_contract::{foreign, push::FcmStatus};
 use vis_gateway_core::devices::{Alert, Verdict, usable_relay};
 use vis_llm_providers::ports::{BoxFuture, Headers, HttpPort, HttpRequest, Method};
 
 const OAUTH: &str = "https://oauth2.googleapis.com/token";
 const FCM: &str = "https://fcm.googleapis.com";
+
+/// A key file of a Google service account.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ServiceAccount {
+    #[serde(deserialize_with = "foreign::trimmed")]
+    project_id: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    client_email: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    private_key: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    token_uri: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Grant {
+    #[serde(deserialize_with = "foreign::trimmed")]
+    access_token: Option<String>,
+    #[serde(deserialize_with = "foreign::count")]
+    expires_in: Option<u64>,
+}
+
+/// The answer to a message. It has no error when Google took the message.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Answer {
+    #[serde(deserialize_with = "foreign::object")]
+    error: Refusal,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Refusal {
+    #[serde(deserialize_with = "foreign::rows")]
+    details: Vec<Detail>,
+    #[serde(deserialize_with = "foreign::filled")]
+    status: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Detail {
+    #[serde(rename = "errorCode", deserialize_with = "foreign::filled")]
+    error_code: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Envelope<'a> {
+    message: Message<'a>,
+}
+
+#[derive(Serialize)]
+struct Message<'a> {
+    token: &'a str,
+    notification: Notification<'a>,
+    /// Google takes only texts.
+    data: serde_json::Map<String, Value>,
+    android: Android<'a>,
+}
+
+#[derive(Serialize)]
+struct Notification<'a> {
+    title: &'a str,
+    body: &'a str,
+}
+
+#[derive(Serialize)]
+struct Android<'a> {
+    priority: &'static str,
+    notification: AndroidNotification<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collapse_key: Option<Cow<'a, str>>,
+}
+
+#[derive(Serialize)]
+struct AndroidNotification<'a> {
+    sound: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag: Option<Cow<'a, str>>,
+}
+
+impl<'a> Message<'a> {
+    fn new(token: &'a str, alert: &'a Alert) -> Self {
+        let data = json!(alert.data);
+        let data = data.as_object().into_iter().flatten().map(|(key, value)| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                Value::Null => String::new(),
+                Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
+                    value.to_string()
+                }
+            };
+            (key.clone(), Value::String(text))
+        });
+        Self {
+            token,
+            notification: Notification {
+                title: &alert.title,
+                body: &alert.body,
+            },
+            data: data.collect(),
+            android: Android {
+                priority: "HIGH",
+                notification: AndroidNotification {
+                    sound: "default",
+                    tag: alert.thread_id(),
+                },
+                collapse_key: alert.collapse_id(),
+            },
+        }
+    }
+}
 
 struct Config {
     project: Option<String>,
@@ -29,16 +144,12 @@ impl Config {
         } else {
             (None, None)
         };
-        let sa: Value = raw
-            .as_deref()
-            .and_then(|s| serde_json::from_str(s).ok())
-            .unwrap_or_default();
+        let account: ServiceAccount = mobile::known(raw.unwrap_or_default().as_bytes());
         Self {
-            project: crate::nonblank("VIS_FCM_PROJECT_ID")
-                .or_else(|| mobile::setting(&sa, "project_id")),
-            email: mobile::setting(&sa, "client_email"),
-            key: mobile::setting(&sa, "private_key"),
-            oauth: mobile::setting(&sa, "token_uri"),
+            project: crate::nonblank("VIS_FCM_PROJECT_ID").or(account.project_id),
+            email: account.client_email,
+            key: account.private_key,
+            oauth: account.token_uri,
             source,
         }
     }
@@ -83,7 +194,7 @@ async fn access(http: &dyn HttpPort, cache: &mobile::Token, config: &Config) -> 
         json!({"iss":email,"scope":"https://www.googleapis.com/auth/firebase.messaging","aud":uri,"iat":now,"exp":now+3600}),
         mobile::JwtKey::Rs256(&pair),
     )?;
-    let (status, response) = mobile::request(http, HttpRequest {
+    let (status, grant): (_, Grant) = mobile::request(http, HttpRequest {
         method: Method::Post,
         url: uri.into(),
         headers: Headers::from([("content-type".into(), "application/x-www-form-urlencoded".into())]),
@@ -92,9 +203,9 @@ async fn access(http: &dyn HttpPort, cache: &mobile::Token, config: &Config) -> 
     if status != 200 {
         return None;
     }
-    let token = mobile::setting(&response, "access_token")?;
-    let ttl = response["expires_in"]
-        .as_u64()
+    let token = grant.access_token?;
+    let ttl = grant
+        .expires_in
         .unwrap_or(3600)
         .saturating_sub(60)
         .min(3000);
@@ -102,11 +213,12 @@ async fn access(http: &dyn HttpPort, cache: &mobile::Token, config: &Config) -> 
     Some(token)
 }
 
-fn reason(v: &Value) -> &str {
-    let code = v["error"]["details"]
-        .get(0)
-        .and_then(|detail| detail["errorCode"].as_str())
-        .or_else(|| v["error"]["status"].as_str())
+fn reason(answer: &Answer) -> &str {
+    let refusal = &answer.error;
+    let detail = refusal.details.first();
+    let code = detail
+        .and_then(|detail| detail.error_code.as_deref())
+        .or(refusal.status.as_deref())
         .unwrap_or_default();
     // Do not return an arbitrary error string. It can contain a registration ID.
     match code {
@@ -149,30 +261,10 @@ pub(super) fn send<'a>(
         };
         let endpoint = crate::nonblank("VIS_FCM_ENDPOINT");
         let base = endpoint.as_deref().and_then(usable_relay).unwrap_or(FCM);
-        let mut android = json!({"priority":"HIGH","notification":{"sound":"default"}});
-        if let Some(thread) = alert.thread_id() {
-            android["notification"]["tag"] = json!(thread);
-        }
-        if let Some(collapse) = alert.collapse_id() {
-            android["collapse_key"] = json!(collapse);
-        }
-        let data: serde_json::Map<String, Value> = json!(alert.data)
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(k, v)| {
-                let text = if let Some(s) = v.as_str() {
-                    s.into()
-                } else if v.is_null() {
-                    String::new()
-                } else {
-                    v.to_string()
-                };
-                (k.clone(), Value::String(text))
-            })
-            .collect();
-        let body = json!({"message":{"token":token,"notification":{"title":alert.title,"body":alert.body},"data":data,"android":android}});
-        let Some((status, v)) = mobile::request(
+        let body = json!(Envelope {
+            message: Message::new(token, alert)
+        });
+        let Some((status, answer)) = mobile::request(
             http,
             HttpRequest {
                 method: Method::Post,
@@ -188,7 +280,7 @@ pub(super) fn send<'a>(
         else {
             return failed("transport-error");
         };
-        let reason = reason(&v);
+        let reason = reason(&answer);
         Verdict {
             status,
             reason: reason.into(),

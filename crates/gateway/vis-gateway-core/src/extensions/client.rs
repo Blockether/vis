@@ -4,8 +4,10 @@ mod validate;
 
 use super::Names;
 use crate::ApiError;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
     pin::Pin,
@@ -13,6 +15,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::lock::Lock;
+use vis_contract::foreign;
 
 pub const RESULT_LIMIT: usize = 1_048_576;
 const PENDING_LIMIT: usize = 64;
@@ -202,28 +205,62 @@ impl Manifest {
     }
 }
 
-fn by_name(specs: &[Value]) -> BTreeMap<&str, &Value> {
-    specs
-        .iter()
-        .map(|s| (s["name"].as_str().unwrap_or_default(), s))
-        .collect()
+/// The names in a client extension. The gateway checks them and serves the extension as it came.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Declared<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    alias: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::rows")]
+    symbols: Vec<DeclaredTool<'a>>,
+    #[serde(borrow, deserialize_with = "foreign::rows")]
+    gates: Vec<DeclaredGate<'a>>,
 }
 
-fn check_names(
-    specs: &[Value],
-    by_name: &BTreeMap<&str, &Value>,
-    existing: &Names,
-) -> Result<(), ApiError> {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DeclaredTool<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::texts")]
+    params: Vec<Cow<'a, str>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DeclaredGate<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    op: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    symbol: Cow<'a, str>,
+}
+
+impl<'a> Declared<'a> {
+    fn read(spec: &'a Value) -> Self {
+        foreign::view(spec)
+    }
+
+    fn has_callable(&self, name: &str) -> bool {
+        self.symbols.iter().any(|tool| tool.name == name)
+            || self.gates.iter().any(|gate| gate.symbol == name)
+    }
+}
+
+type ByName<'a> = BTreeMap<Cow<'a, str>, &'a Value>;
+
+fn by_name(specs: &[Value]) -> ByName<'_> {
+    let rows = specs.iter();
+    rows.map(|spec| (Declared::read(spec).name, spec)).collect()
+}
+
+fn check_names(specs: &[Value], by_name: &ByName<'_>, existing: &Names) -> Result<(), ApiError> {
     validate::symbol_metadata(specs)?;
-    let aliases: BTreeSet<_> = specs
-        .iter()
-        .map(|s| s["alias"].as_str().unwrap_or_default())
-        .collect();
-    let tools: Vec<_> = specs
-        .iter()
-        .flat_map(|s| s["symbols"].as_array().into_iter().flatten())
-        .map(|s| s["name"].as_str().unwrap_or_default())
-        .collect();
+    let declared: Vec<_> = specs.iter().map(Declared::read).collect();
+    let aliases: BTreeSet<_> = declared.iter().map(|spec| &spec.alias).collect();
+    let tools = declared.iter().flat_map(|spec| &spec.symbols);
+    let tools: Vec<_> = tools.map(|tool| tool.name.as_ref()).collect();
     if aliases.len() != specs.len()
         || existing
             .extensions
@@ -270,7 +307,7 @@ impl Registry {
             || prior.as_ref().is_some_and(|r| {
                 r.specs.iter().any(|before| {
                     by_name
-                        .get(before["name"].as_str().unwrap_or_default())
+                        .get(&Declared::read(before).name)
                         .is_none_or(|after| without_prompt(before) != without_prompt(after))
                 })
             })
@@ -370,17 +407,8 @@ impl Registry {
             .get_mut(sid)
             .filter(|r| Arc::ptr_eq(&r.era, &binding.era))
             .ok_or_else(gone)?;
-        if !r.specs.iter().any(|d| {
-            d["symbols"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|t| t["name"] == name)
-                || d["gates"]
-                    .as_array()
-                    .is_some_and(|gates| gates.iter().any(|g| g["symbol"] == name))
-        }) || r.calls.contains_key(&id)
-        {
+        let mut declared = r.specs.iter().map(Declared::read);
+        if !declared.any(|spec| spec.has_callable(name)) || r.calls.contains_key(&id) {
             return Err(gone());
         }
         if r.calls.len() - r.finished.len() >= PENDING_LIMIT {

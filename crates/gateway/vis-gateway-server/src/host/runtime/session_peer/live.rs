@@ -3,6 +3,7 @@
 use super::super::{LazyWorker, Package, Scope, checkpoint::ledger, session_prompt};
 use crate::host::callbacks::{Bindings, session_peer as callbacks};
 use crate::host::runtime::catalog::{Catalog, CatalogCache};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     io,
@@ -592,12 +593,18 @@ fn append_display(stdout: &mut String, display: String) {
     }
 }
 
+/// The bytes of the source that the runtime replaced.
+#[derive(Deserialize)]
+struct Repair {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
 fn repair(mut source: String, change: &Value) -> Option<String> {
-    let start = usize::try_from(change["start"].as_u64()?).ok()?;
-    let end = usize::try_from(change["end"].as_u64()?).ok()?;
-    let text = change["text"].as_str()?;
+    let Repair { start, end, text } = Repair::deserialize(change).ok()?;
     source.get(start..end)?;
-    source.replace_range(start..end, text);
+    source.replace_range(start..end, &text);
     Some(source)
 }
 

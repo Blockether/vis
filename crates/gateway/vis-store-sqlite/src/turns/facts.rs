@@ -1,6 +1,9 @@
 //! Folds and pressure inherit across retries. Image scopes belong to one run.
 
 use super::*;
+use serde::Deserialize;
+use std::borrow::Cow;
+use vis_contract::foreign;
 
 pub(super) fn active_session(db: &Connection, turn: &str, state: &str) -> Result<Option<String>> {
     one(
@@ -71,10 +74,22 @@ pub(super) fn local_reinspections(db: &Connection, state: &str) -> Result<Reinsp
 }
 
 pub(super) fn owned_iteration(scope: &Value, turn: &str, state: &str) -> Option<u64> {
-    if scope["turn_id"] != turn || scope["state_id"] != state {
-        return None;
-    }
-    scope["iteration"].as_u64()
+    let scope: Shown = foreign::view(scope);
+    let is_owned =
+        scope.turn_id.as_deref() == Some(turn) && scope.state_id.as_deref() == Some(state);
+    scope.iteration.filter(|_| is_owned)
+}
+
+/// The step that showed an image again.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Shown<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    turn_id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    state_id: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "foreign::count")]
+    iteration: Option<u64>,
 }
 
 fn iteration_done(db: &Connection, state: &str, position: u64) -> Result<Option<bool>> {

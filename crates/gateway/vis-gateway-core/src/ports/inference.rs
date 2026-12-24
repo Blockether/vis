@@ -2,6 +2,7 @@
 
 use crate::{ApiError, services::ApiFuture};
 use futures_core::Stream;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::pin::Pin;
 use vis_contract::voice::{SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit};
@@ -215,6 +216,22 @@ impl From<DecisionRefusal> for ApiError {
     }
 }
 
+/// The live voice limits that the engines need.
+#[derive(Default, Deserialize)]
+struct AudioLimits {
+    sample_rate: u64,
+    max_utterance_ms: u64,
+}
+
+#[derive(Serialize)]
+struct LiveEngines {
+    available: bool,
+    asr: Value,
+    tts: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+}
+
 pub type DecisionFuture<'a, T> = super::BoxFuture<'a, Result<T, DecisionRefusal>>;
 
 #[derive(Clone, Debug, Default)]
@@ -244,8 +261,11 @@ impl LiveReadiness {
     pub fn capabilities(&self) -> Value {
         let tts = self.tts;
         let limits: Value = Self::limits();
-        let rate = limits["sample_rate"].as_u64().unwrap_or_default();
-        let max_samples = rate * limits["max_utterance_ms"].as_u64().unwrap_or_default() / 1000;
+        let AudioLimits {
+            sample_rate: rate,
+            max_utterance_ms,
+        } = AudioLimits::deserialize(&limits).unwrap_or_default();
+        let max_samples = rate * max_utterance_ms / 1000;
         let asr = self.asr || (self.detector && !self.asr_providers.is_empty());
         let speaks = tts.is_some() || !self.tts_providers.is_empty();
         let available = asr && speaks;
@@ -255,16 +275,16 @@ impl LiveReadiness {
             (true, false) => Some("Install ZONOS3-Mini for live speech output."),
             (false, false) => Some("Install GigaAM with FireRedVAD and ZONOS3-Mini."),
         };
-        let mut engines = json!({"available": available,
-            "asr": {"available": asr, "engine": "gigaam-local", "sample_rate": rate,
+        let engines = LiveEngines {
+            available,
+            asr: json!({"available": asr, "engine": "gigaam-local", "sample_rate": rate,
                 "max_samples": max_samples, "concurrency": 1, "providers": self.asr_providers,
-                "languages": ASR_LANGUAGES, "abort_bound_ms": null},
-            "tts": {"available": speaks, "engine": tts.unwrap_or("zonos3-local"), "sample_rate": rate,
+                "languages": ASR_LANGUAGES, "abort_bound_ms": null}),
+            tts: json!({"available": speaks, "engine": tts.unwrap_or("zonos3-local"), "sample_rate": rate,
                 "providers": self.tts_providers,
-                "max_characters": 600, "concurrency": 1, "abort_bound_ms": null}});
-        if let Some(reason) = reason {
-            engines["reason"] = json!(reason);
-        }
+                "max_characters": 600, "concurrency": 1, "abort_bound_ms": null}),
+            reason,
+        };
         json!({"enabled": true, "available": available, "reason": reason,
             "limits": limits, "engines": engines,
             "profile": {"language": "en", "privacy": "local_speech", "concurrency": 1,

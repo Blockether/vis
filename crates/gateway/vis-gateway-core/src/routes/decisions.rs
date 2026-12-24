@@ -1,7 +1,7 @@
 //! Local decision catalog and typed inference.
 
 use super::{
-    common::path_id,
+    common::{answer, path_id},
     decisions_catalog::{DEFAULT_MODEL, OMNI, PINNED},
     inference_media::{self, MAX_BODY as MAX_INFER_BODY},
 };
@@ -13,7 +13,16 @@ use crate::{
     },
     services::ApiFuture,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
+use vis_contract::{
+    foreign,
+    gateway::{
+        DecisionModel, DecisionModelResidency, DecisionModelVariants, DecisionModelVariantsInt8,
+        DecisionModels,
+    },
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/decisions/models", models),
@@ -33,34 +42,30 @@ async fn residency(g: &Gateway, model: &str) -> Result<Residency, ApiError> {
     }
 }
 
-async fn local_row(g: &Gateway, name: &str, revision: &str) -> Result<Value, ApiError> {
+async fn local_row(g: &Gateway, name: &str, revision: &str) -> Result<DecisionModel, ApiError> {
     let Residency { installed, state } = residency(g, name).await?;
     let state = match state {
-        ResidencyState::Cold => "cold",
-        ResidencyState::Loading => "loading",
-        ResidencyState::Ready => "ready",
+        ResidencyState::Cold => DecisionModelResidency::Cold,
+        ResidencyState::Loading => DecisionModelResidency::Loading,
+        ResidencyState::Ready => DecisionModelResidency::Ready,
     };
-    let mut row = json!({
-        "model_ref": name,
-        "revision": revision,
-        "installed": installed,
-        "residency": state,
-        "variants": {"int8": {"installed": installed, "residency": state}},
-    });
+    let int8 = DecisionModelVariantsInt8 {
+        installed,
+        residency: state,
+    };
+    let variants = DecisionModelVariants { int8 };
+    let mut row = DecisionModel::new(name.into(), revision.into(), installed, state, variants);
     if name == DEFAULT_MODEL {
-        row["projector_installed"] = json!(
-            g.services()
-                .inference
-                .as_deref()
-                .is_some_and(|local| local.d3_projector_installed())
-        );
+        let local = g.services().inference.as_deref();
+        row.projector_installed = Some(local.is_some_and(|local| local.d3_projector_installed()));
     } else {
-        row["license"] = json!("LFM Open License");
-        row["license_url"] = json!(format!(
+        row.license = Some("LFM Open License".into());
+        row.license_url = Some(format!(
             "https://huggingface.co/LiquidAI/{name}-GGUF/blob/{revision}/LICENSE"
         ));
-        row["notice"] = json!(
+        row.notice = Some(
             "Read the LFM Open License before downloading. Commercial terms include a USD 10 million annual revenue threshold."
+                .into(),
         );
     }
     Ok(row)
@@ -68,11 +73,11 @@ async fn local_row(g: &Gateway, name: &str, revision: &str) -> Result<Value, Api
 
 fn models<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let mut rows = Vec::new();
+        let mut models = Vec::new();
         for (name, revision) in PINNED {
-            rows.push(local_row(g, name, revision).await?);
+            models.push(local_row(g, name, revision).await?);
         }
-        Ok(Response::json(200, &json!({"models": rows})))
+        answer(200, DecisionModels { models })
     })
 }
 
@@ -83,7 +88,7 @@ fn model<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
             .iter()
             .find(|row| row.0 == name)
             .ok_or(Refusal::UnknownModel)?;
-        Ok(Response::json(200, &local_row(g, name, revision).await?))
+        answer(200, local_row(g, name, revision).await?)
     })
 }
 
@@ -118,7 +123,7 @@ fn load<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             Refusal::Unavailable("Decision model runtime is not available".into())
         })?;
         local.load_decision((*name).into(), accepted).await?;
-        Ok(Response::json(200, &local_row(g, name, revision).await?))
+        answer(200, local_row(g, name, revision).await?)
     })
 }
 
@@ -248,6 +253,16 @@ fn input(model: String, request: &Value) -> Result<DecisionInput, Refusal> {
     })
 }
 
+/// A question of a request. A model reads instructions and criteria of each JSON type.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Question<'a> {
+    #[serde(borrow, rename = "type", deserialize_with = "foreign::word")]
+    kind: Option<Cow<'a, str>>,
+    instructions: Value,
+    criteria: Value,
+}
+
 fn custom_questions(questions: &Value) -> Result<Vec<DecisionQuestion>, Refusal> {
     questions
         .as_object()
@@ -255,16 +270,19 @@ fn custom_questions(questions: &Value) -> Result<Vec<DecisionQuestion>, Refusal>
         .ok_or(Refusal::InvalidRequest)?
         .iter()
         .map(|(id, q)| {
-            if id.trim().is_empty() || !q.is_object() || q["instructions"].is_null() {
+            let Question {
+                kind,
+                instructions,
+                criteria,
+            } = foreign::view(q);
+            if id.trim().is_empty() || instructions.is_null() {
                 return Err(Refusal::InvalidRequest);
             }
-            let instructions = text(&q["instructions"]);
-            if instructions.encode_utf16().count() > 4096 {
+            if text(&instructions).encode_utf16().count() > 4096 {
                 return Err(Refusal::InvalidRequest);
             }
-            let criteria = &q["criteria"];
             let bound = |items: &[Value]| (1..=64).contains(&items.len());
-            let kind = match q["type"].as_str() {
+            let kind = match kind.as_deref() {
                 Some("choice")
                     if criteria
                         .as_array()
@@ -301,8 +319,8 @@ fn custom_questions(questions: &Value) -> Result<Vec<DecisionQuestion>, Refusal>
             Ok(DecisionQuestion {
                 id: id.into(),
                 kind,
-                instructions: q["instructions"].clone(),
-                criteria: criteria.clone(),
+                instructions,
+                criteria,
             })
         })
         .collect()

@@ -18,7 +18,7 @@
       "vis-engine": 57,
       "vis-events": 12,
       "vis-gateway-core": 110,
-      "vis-gateway-server": 109,
+      "vis-gateway-server": 108,
       "vis-guest": 19,
       "vis-inference": 66,
       "vis-inference-c": 3,
@@ -40,7 +40,7 @@
       "vis-engine": 34,
       "vis-events": 11,
       "vis-gateway-core": 75,
-      "vis-gateway-server": 98,
+      "vis-gateway-server": 95,
       "vis-guest": 16,
       "vis-inference": 54,
       "vis-inference-c": 6,
@@ -84,7 +84,7 @@
     "clippy::cast_possible_wrap": {
       "vis-engine": 2,
       "vis-gateway-core": 7,
-      "vis-gateway-server": 6,
+      "vis-gateway-server": 4,
       "vis-inference-c": 3,
       "vis-lang-python": 29,
       "vis-llm": 3,
@@ -146,8 +146,8 @@
       "vis-dev": 9,
       "vis-engine": 38,
       "vis-events": 9,
-      "vis-gateway-core": 90,
-      "vis-gateway-server": 211,
+      "vis-gateway-core": 88,
+      "vis-gateway-server": 208,
       "vis-guest": 21,
       "vis-inference": 25,
       "vis-lang-javascript": 18,
@@ -158,7 +158,7 @@
       "vis-mcp": 19,
       "vis-policy": 5,
       "vis-schema": 34,
-      "vis-store-sqlite": 33,
+      "vis-store-sqlite": 32,
       "vis-tools": 34
     },
     "clippy::exit": {
@@ -174,7 +174,7 @@
       "vis-codec": 19,
       "vis-dev": 1,
       "vis-events": 1,
-      "vis-gateway-core": 7,
+      "vis-gateway-core": 3,
       "vis-guest": 5,
       "vis-inference": 65,
       "vis-inference-c": 1,
@@ -182,16 +182,6 @@
       "vis-policy": 2,
       "vis-schema": 32,
       "vis-tools": 7
-    },
-    "clippy::indexing_slicing_keyed": {
-      "vis-config": 24,
-      "vis-dev": 2,
-      "vis-engine": 20,
-      "vis-gateway-core": 116,
-      "vis-gateway-server": 109,
-      "vis-llm": 2,
-      "vis-store-sqlite": 4,
-      "vis-testkit": 1
     },
     "clippy::items_after_statements": {
       "vis-gateway-core": 6,
@@ -261,7 +251,7 @@
       "vis-engine": 4,
       "vis-events": 1,
       "vis-gateway-core": 14,
-      "vis-gateway-server": 20,
+      "vis-gateway-server": 19,
       "vis-guest": 1,
       "vis-inference": 1,
       "vis-lang-clojure": 6,
@@ -274,7 +264,6 @@
       "vis-tools": 5
     },
     "clippy::option_option": {
-      "vis-config": 1,
       "vis-gateway-server": 2
     },
     "clippy::print_stderr": {
@@ -314,7 +303,7 @@
       "vis-dev": 10,
       "vis-engine": 12,
       "vis-gateway-core": 35,
-      "vis-gateway-server": 97,
+      "vis-gateway-server": 96,
       "vis-guest": 11,
       "vis-inference": 5,
       "vis-lang-javascript": 5,
@@ -382,7 +371,7 @@
     },
     "unused_qualifications": {
       "vis-gateway-core": 2,
-      "vis-gateway-server": 29,
+      "vis-gateway-server": 28,
       "vis-guest": 3,
       "vis-lang-python": 4,
       "vis-llm-providers": 1

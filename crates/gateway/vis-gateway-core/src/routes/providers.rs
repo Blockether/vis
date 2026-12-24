@@ -4,7 +4,7 @@ use crate::{
     services::{ApiFuture, ProviderOp},
     views::{Sent, fields},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const ROUTES: super::Area = &[
@@ -209,14 +209,23 @@ fn new_provider(body: ProviderBody) -> Result<Value, ApiError> {
     let id = body.id.text();
     let id = id.ok_or_else(|| invalid("id must be a non-blank provider id"))?;
     let base = body.base_url.text().map(|url| url.trim_end_matches('/'));
-    let mut entry = json!({"id": id, "base_url": base.filter(|url| !url.is_empty())});
-    if let Some(style) = body.api_style {
-        entry["api_style"] = style;
-    }
-    if let Some(models) = body.models {
-        entry["models"] = models;
-    }
-    Ok(entry)
+    Ok(json!(NewProvider {
+        id,
+        base_url: base.filter(|url| !url.is_empty()),
+        api_style: body.api_style,
+        models: body.models,
+    }))
+}
+
+/// A provider to add, as the host reads it.
+#[derive(Serialize)]
+struct NewProvider<'a> {
+    id: &'a str,
+    base_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    api_style: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    models: Option<Value>,
 }
 
 fn flow(req: &Request, sent: Sent<String>) -> Option<String> {
@@ -229,15 +238,25 @@ fn auth_answer(req: &Request, body: AuthBody) -> Result<Value, ApiError> {
         .into_iter()
         .find_map(Sent::into_value)
         .or_else(|| req.query_str("redirect_url"));
-    let mut input = json!({"flow_id": flow(req, body.flow_id), "input": answer});
-    match body.confirm {
-        Sent::Absent | Sent::Null => {}
-        Sent::Value(confirm) if matches!(confirm.as_str(), "same" | "new") => {
-            input["confirm"] = json!(confirm);
-        }
+    let confirm = match body.confirm {
+        Sent::Absent | Sent::Null => None,
+        Sent::Value(confirm) if matches!(confirm.as_str(), "same" | "new") => Some(confirm),
         Sent::Value(_) | Sent::Wrong => return Err(invalid("confirm must be same or new")),
-    }
-    Ok(input)
+    };
+    Ok(json!(AuthAnswer {
+        flow_id: flow(req, body.flow_id),
+        input: answer,
+        confirm,
+    }))
+}
+
+/// The end of a sign-in, as the provider host reads it.
+#[derive(Serialize)]
+struct AuthAnswer {
+    flow_id: Option<String>,
+    input: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confirm: Option<String>,
 }
 
 /// A Vis account id: a lowercase UUID. Any other text names no account.

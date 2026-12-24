@@ -1,5 +1,6 @@
 use super::{Endpoint, argument};
 use hyper::{Method, body::Bytes};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     fs::File,
@@ -66,6 +67,58 @@ fn request_state(args: &Arguments, has_media: bool) -> io::Result<Value> {
     Ok(state)
 }
 
+/// The body of `/v1/systemone`.
+#[derive(Serialize)]
+struct Request<'a> {
+    state: Value,
+    model: &'a str,
+    #[serde(flatten)]
+    ask: Ask<'a>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    files: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<String>,
+}
+
+/// One task, or named questions.
+#[derive(Default, Serialize)]
+struct Ask<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    criteria: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    questions: Option<Value>,
+}
+
+impl<'a> Ask<'a> {
+    fn read(args: &'a Arguments) -> io::Result<Self> {
+        let criteria = args.value("criteria");
+        match (args.value("task"), args.value("questions")) {
+            (Some(task), None) => Ok(Self {
+                task: Some(task),
+                criteria: criteria
+                    .map(|criteria| parse_json("criteria", criteria))
+                    .transpose()?,
+                ..Self::default()
+            }),
+            (None, Some(questions)) if criteria.is_none() => {
+                let questions = parse_json("questions", questions)?;
+                if !questions.is_object() {
+                    return Err(argument("--questions needs a JSON object"));
+                }
+                Ok(Self {
+                    questions: Some(questions),
+                    ..Self::default()
+                })
+            }
+            _ => Err(argument(
+                "Use --task with optional --criteria, or --questions alone",
+            )),
+        }
+    }
+}
+
 pub(super) fn body(args: &Arguments) -> io::Result<Bytes> {
     let images = args.repeated("image");
     let audio = args.value("audio");
@@ -85,42 +138,20 @@ pub(super) fn body(args: &Arguments) -> io::Result<Bytes> {
             "Use d1-omni-600M for WAV; d3-edge does not accept audio",
         ));
     }
-    let mut body = json!({"state": state, "model": model});
-    match (
-        args.value("task"),
-        args.value("questions"),
-        args.value("criteria"),
-    ) {
-        (Some(task), None, criteria) => {
-            body["task"] = json!(task);
-            if let Some(criteria) = criteria {
-                body["criteria"] = parse_json("criteria", criteria)?;
-            }
-        }
-        (None, Some(questions), None) => {
-            let questions = parse_json("questions", questions)?;
-            if !questions.is_object() {
-                return Err(argument("--questions needs a JSON object"));
-            }
-            body["questions"] = questions;
-        }
-        _ => {
-            return Err(argument(
-                "Use --task with optional --criteria, or --questions alone",
-            ));
-        }
-    }
-
+    let ask = Ask::read(args)?;
     let mut remaining = REQUEST_LIMIT / 4 * 3;
-    if let Some(path) = audio {
-        body["files"] = json!([data_url(path, true, &mut remaining)?]);
-    } else if !images.is_empty() {
-        let images = images
-            .iter()
-            .map(|path| data_url(path, false, &mut remaining))
-            .collect::<io::Result<Vec<_>>>()?;
-        body["images"] = json!(images);
-    }
+    let mut url = |path: &str, is_audio| data_url(path, is_audio, &mut remaining);
+    let files = audio.map(|path| url(path, true));
+    let files = files.into_iter().collect::<io::Result<_>>()?;
+    let images = images.iter().map(|path| url(path, false));
+    let images = images.collect::<io::Result<_>>()?;
+    let body = json!(Request {
+        state,
+        model,
+        ask,
+        files,
+        images,
+    });
     let body = body.to_string();
     if body.len() > REQUEST_LIMIT {
         return Err(oversized());

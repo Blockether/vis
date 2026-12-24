@@ -1,5 +1,6 @@
 //! Public host facts for the session context. Read no project file contents.
 
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -8,18 +9,46 @@ use std::{
 use vis_gateway_core::snapshot::trajectory::iso_timestamp;
 
 pub(super) async fn environment(root: Option<PathBuf>, now: u64) -> Value {
-    let mut result = json!({"host":{"os":env::consts::OS,"clock":iso_timestamp(now.min(i64::MAX as u64) as i64)}});
-    if let Some(shell) = env::var_os("SHELL")
-        && let Some(name) = Path::new(&shell).file_name().and_then(|part| part.to_str())
-    {
-        result["host"]["shell"] = json!(name.to_lowercase());
-    }
-    if let Some(root) = root
-        && let Ok(Some(project)) = crate::host::spawn_blocking(move || project(&root)).await
-    {
-        result["project"] = project;
-    }
-    result
+    let shell = env::var_os("SHELL");
+    let shell = shell.as_deref().and_then(|shell| {
+        let name = Path::new(shell).file_name()?.to_str()?;
+        Some(name.to_lowercase())
+    });
+    let project = match root {
+        Some(root) => crate::host::spawn_blocking(move || project(&root)).await,
+        None => Ok(None),
+    };
+    json!(Facts {
+        host: Host {
+            os: env::consts::OS,
+            clock: iso_timestamp(now.min(i64::MAX as u64) as i64),
+            shell,
+        },
+        project: project.unwrap_or_default(),
+    })
+}
+
+/// The part of the session environment that this host knows.
+#[derive(Serialize)]
+struct Facts {
+    host: Host,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<Project>,
+}
+
+#[derive(Serialize)]
+struct Host {
+    os: &'static str,
+    clock: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shell: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Project {
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary_language: Option<&'static str>,
 }
 
 const LANGUAGES: &[(&str, &[&str])] = &[
@@ -31,7 +60,7 @@ const LANGUAGES: &[(&str, &[&str])] = &[
     ("java", &["pom.xml", "build.gradle"]),
 ];
 
-fn project(root: &Path) -> Option<Value> {
+fn project(root: &Path) -> Option<Project> {
     let names = fs::read_dir(root).ok()?;
     // Use real entry names even on a case-insensitive file system. For a very
     // large directory, omit the digest instead of guessing its markers.
@@ -61,12 +90,10 @@ fn project(root: &Path) -> Option<Value> {
     } else {
         "single"
     };
-    let mut result = json!({"kind":kind});
-    if let Some((language, _)) = LANGUAGES
-        .iter()
-        .find(|(_, files)| files.iter().copied().any(has))
-    {
-        result["primary_language"] = json!(language);
-    }
-    Some(result)
+    let mut languages = LANGUAGES.iter();
+    let language = languages.find(|(_, files)| files.iter().copied().any(has));
+    Some(Project {
+        kind,
+        primary_language: language.map(|(language, _)| *language),
+    })
 }

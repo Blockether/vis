@@ -18517,6 +18517,10 @@
               },
               "doc": {
                 "type": "string"
+              },
+              "saveable": {
+                "type": "boolean",
+                "description": "Clients keep the command in the prompt history."
               }
             },
             "required": [
@@ -21009,6 +21013,22 @@
         }
       }
     },
+    "session_role": {
+      "type": "string",
+      "enum": [
+        "leader",
+        "subagent"
+      ],
+      "description": "leader: a session that a person or an API client started. subagent: a session that a leader started."
+    },
+    "prompt_token_source": {
+      "type": "string",
+      "enum": [
+        "provider",
+        "estimate"
+      ],
+      "description": "provider: the session's provider counted the whole prompt, and each section and part keeps its share of the byte estimate. estimate: every count is bytes / 4."
+    },
     "session_prompt": {
       "type": "object",
       "additionalProperties": false,
@@ -21026,6 +21046,22 @@
         "digest"
       ],
       "properties": {
+        "chars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
         "runtime": {
           "type": "object",
           "additionalProperties": false,
@@ -21054,11 +21090,7 @@
           "description": "The runtimes that this gateway can render."
         },
         "audience": {
-          "type": "string",
-          "enum": [
-            "leader",
-            "subagent"
-          ]
+          "$ref": "#/$defs/session_role"
         },
         "interactive": {
           "type": "boolean"
@@ -21078,18 +21110,6 @@
               "digest"
             ],
             "properties": {
-              "tag": {
-                "type": "string"
-              },
-              "role": {
-                "type": "string"
-              },
-              "parts": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/session_prompt_part"
-                }
-              },
               "chars": {
                 "type": "integer",
                 "minimum": 0
@@ -21105,33 +21125,24 @@
               "digest": {
                 "type": "string",
                 "pattern": "^[0-9a-f]{16}$"
+              },
+              "tag": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/session_prompt_part"
+                }
               }
             }
           }
         },
-        "chars": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "lines": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "tokens": {
-          "type": "integer",
-          "minimum": 0
-        },
         "token_source": {
-          "type": "string",
-          "enum": [
-            "provider",
-            "estimate"
-          ],
-          "description": "provider: the session's provider counted the whole prompt, and each section and part keeps its share of the byte estimate. estimate: every count is bytes / 4."
-        },
-        "digest": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{16}$"
+          "$ref": "#/$defs/prompt_token_source"
         }
       }
     },
@@ -21149,32 +21160,6 @@
         "digest"
       ],
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "The tag of the message and the position of the part, such as `system-prompt/0`."
-        },
-        "owner": {
-          "type": "string",
-          "description": "Who writes the part: `runtime:<id>`, `extension:<name>`, `project`, `session`, `turn`, `config`, `file`, `custom` or `unknown`."
-        },
-        "label": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string",
-          "description": "The file that the part comes from, when there is one."
-        },
-        "audience": {
-          "type": "string",
-          "enum": [
-            "leader",
-            "subagent"
-          ],
-          "description": "Present when only this role gets the part."
-        },
-        "content": {
-          "type": "string"
-        },
         "chars": {
           "type": "integer",
           "minimum": 0
@@ -21192,6 +21177,28 @@
           "type": "string",
           "pattern": "^[0-9a-f]{16}$",
           "description": "The first 16 hex digits of the SHA-256 of the text."
+        },
+        "id": {
+          "type": "string",
+          "description": "The tag of the message and the position of the part, such as `system-prompt/0`."
+        },
+        "owner": {
+          "type": "string",
+          "description": "Who writes the part: `runtime:<id>`, `extension:<name>`, `project`, `session`, `turn`, `config`, `file`, `custom` or `unknown`."
+        },
+        "label": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "The file that the part comes from, when there is one."
+        },
+        "audience": {
+          "$ref": "#/$defs/session_role",
+          "description": "Present when only this role gets the part."
         }
       }
     },
@@ -21287,11 +21294,7 @@
           "type": "string"
         },
         "audience": {
-          "type": "string",
-          "enum": [
-            "leader",
-            "subagent"
-          ]
+          "$ref": "#/$defs/session_role"
         },
         "interactive": {
           "type": "boolean"
@@ -21309,11 +21312,7 @@
           "pattern": "^[0-9a-f]{16}$"
         },
         "token_source": {
-          "type": "string",
-          "enum": [
-            "provider",
-            "estimate"
-          ]
+          "$ref": "#/$defs/prompt_token_source"
         },
         "baseline_at": {
           "anyOf": [
@@ -21410,17 +21409,6 @@
         "content": {
           "type": "string"
         },
-        "path": {
-          "type": "string",
-          "description": "The source file of the part, when the gateway knows it."
-        },
-        "audience": {
-          "type": "string",
-          "enum": [
-            "leader",
-            "subagent"
-          ]
-        },
         "status": {
           "type": "string",
           "enum": [
@@ -21429,6 +21417,13 @@
             "same"
           ],
           "description": "new: the baseline has no such key. changed: its digest differs. same: the baseline holds this text."
+        },
+        "path": {
+          "type": "string",
+          "description": "The source file of the part, when the gateway knows it."
+        },
+        "audience": {
+          "$ref": "#/$defs/session_role"
         }
       }
     },
@@ -22107,19 +22102,6 @@
     "decision_model": {
       "type": "object",
       "properties": {
-        "projector_installed": {
-          "type": "boolean",
-          "description": "On D3 Edge, whether the optional image projector is installed."
-        },
-        "license": {
-          "type": "string"
-        },
-        "license_url": {
-          "type": "string"
-        },
-        "notice": {
-          "type": "string"
-        },
         "model_ref": {
           "type": "string",
           "minLength": 1
@@ -22161,6 +22143,19 @@
               }
             }
           }
+        },
+        "projector_installed": {
+          "type": "boolean",
+          "description": "On D3 Edge, whether the optional image projector is installed."
+        },
+        "license": {
+          "type": "string"
+        },
+        "license_url": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
         }
       },
       "required": [
@@ -23552,10 +23547,7 @@
       "description": "The agent context of the session: a leader, or a subagent with its task.",
       "properties": {
         "role": {
-          "enum": [
-            "leader",
-            "subagent"
-          ]
+          "$ref": "#/$defs/session_role"
         },
         "session_id": {
           "type": "string",

@@ -1,10 +1,12 @@
 //! Resolve loose source names without executing runtime code.
 
 use super::*;
-use crate::host::extensions::package::legacy;
+use crate::host::extensions::package::{legacy, record::declared};
 use crate::server::Canonical;
-use std::{io::Read, path::Component};
+use serde::Deserialize;
+use std::{borrow::Cow, io::Read, path::Component};
 use vis_config::Tier;
+use vis_contract::foreign;
 use vis_guest::runtime::{DISCOVER_BYTES, discovery_entry, package::Discovery};
 
 const MAX_SOURCES: usize = 256;
@@ -122,26 +124,29 @@ fn directory_entry(discovery: &Discovery, root: &Path) -> Option<PathBuf> {
         })
 }
 
+/// A declaration whose source can name many files.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Glob<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    source: Option<Cow<'a, str>>,
+}
+
 fn globs(config: &[Value; 4], user: &Path, tiers: &[(Tier, &Path)]) -> Vec<io::Result<PathBuf>> {
     let mut map = BTreeMap::new();
     for &(tier, base) in tiers {
-        if let Some(rows) = config
-            .get(tier as usize)
-            .and_then(|tier| tier["extensions"].as_object())
-        {
-            for (name, spec) in rows {
-                map.insert(name, (base, spec));
-            }
+        for (name, spec) in config.get(tier as usize).into_iter().flat_map(declared) {
+            map.insert(name, (base, spec));
         }
     }
     map.into_values()
         .filter_map(|(base, spec)| {
-            let value = spec["source"].as_str()?;
+            let value = foreign::view::<Glob<'_>>(spec).source?;
             if value.contains("://") || !value.contains(['*', '?', '[']) {
                 return None;
             }
             Some(if spec.as_object().is_some_and(|row| row.len() == 1) {
-                let path = expand(Path::new(value), user);
+                let path = expand(Path::new(&*value), user);
                 Ok(base.join(path))
             } else {
                 Err(bad("A glob source cannot have other extension keys."))

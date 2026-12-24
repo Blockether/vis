@@ -4,12 +4,13 @@ use super::{Get, Level, Message};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
 };
 use vis_config::{ConfiguredProvider, ProviderConfig};
-use vis_contract::{config::Sandbox, open::or_default};
+use vis_contract::{config::Sandbox, foreign, open::or_default};
 
 /// Byte counts with a space: `441 B`, `1.2 KB`, `150 KB`, `2.4 GB`.
 pub(super) fn format_bytes(n: u64) -> String {
@@ -404,7 +405,8 @@ pub(super) fn speech(gateway: Option<&Get<'_>>) -> Vec<Message> {
         targets
             .iter()
             .map(|(.., path)| {
-                get(path).map(|row| row["status"].as_str().unwrap_or("unavailable").to_owned())
+                let state = get(path).map(foreign::view::<ModelState>)?;
+                Ok(state.status.unwrap_or_else(|| "unavailable".into()))
             })
             .collect::<io::Result<_>>()
             .ok()
@@ -505,16 +507,37 @@ fn env_refs(value: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
+/// The state of a speech model, as the gateway tells it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ModelState {
+    #[serde(deserialize_with = "foreign::filled")]
+    status: Option<String>,
+}
+
+/// The providers of a configuration. Any of their texts can name a variable.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Providers {
+    #[serde(deserialize_with = "foreign::values")]
+    providers: Vec<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Provider<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    id: Option<Cow<'a, str>>,
+}
+
 /// Each provider that still names an unset `${NAME}` after interpolation.
 pub(super) fn provider_env(config: &Value) -> Vec<Message> {
     let mut gaps = BTreeMap::new();
-    for provider in config["providers"].as_array().into_iter().flatten() {
+    for provider in foreign::view::<Providers>(config).providers {
         let mut names = BTreeSet::new();
-        env_refs(provider, &mut names);
-        if let (Some(id), false) = (
-            provider["id"].as_str().and_then(provider_id),
-            names.is_empty(),
-        ) {
+        env_refs(&provider, &mut names);
+        let id = foreign::view::<Provider<'_>>(&provider).id;
+        if let (Some(id), false) = (id.as_deref().and_then(provider_id), names.is_empty()) {
             gaps.insert(id, names.into_iter().collect::<Vec<_>>());
         }
     }

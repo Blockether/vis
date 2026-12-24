@@ -154,12 +154,7 @@ pub(super) async fn run(
                     Ok(_) => format!(
                         "**Can't change root to '{path}': The path is outside the session root.**"
                     ),
-                    Err(error) => format!(
-                        "**Can't change root to '{path}': {}**",
-                        error.envelope()["error"]["message"]
-                            .as_str()
-                            .unwrap_or("Cannot resolve this path.")
-                    ),
+                    Err(error) => format!("**Can't change root to '{path}': {}**", error.message()),
                 }
             } else {
                 "**Send a message first, then /cd <path> (session not ready yet)**".into()

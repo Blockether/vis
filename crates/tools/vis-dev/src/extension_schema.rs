@@ -21,7 +21,8 @@ pub(crate) fn project(root: &Path) -> Vec<u8> {
     .map(|name| (name, super::openapi::read_schema(root, name)))
     .collect();
     let mut reached = BTreeMap::new();
-    let body = rule(&schemas["extension"], "extension", &schemas, &mut reached);
+    let extension = schemas.get("extension").expect("the extension schema");
+    let body = rule(extension, "extension", &schemas, &mut reached);
     serde_json::to_vec(&json!({"body":body,"refs":reached})).expect("encode extension rules")
 }
 

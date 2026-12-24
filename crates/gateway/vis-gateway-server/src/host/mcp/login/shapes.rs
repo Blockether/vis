@@ -75,6 +75,19 @@ pub(super) struct TokenAnswer {
     pub error: Option<String>,
 }
 
+/// The body that registers a client (RFC 7591).
+#[derive(Serialize)]
+pub(super) struct Registration<'a> {
+    pub client_name: &'a str,
+    pub application_type: &'static str,
+    pub redirect_uris: [&'a str; 1],
+    pub grant_types: [&'static str; 2],
+    pub response_types: [&'static str; 1],
+    pub token_endpoint_auth_method: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<&'a str>,
+}
+
 /// How a client proves itself at the token endpoint (RFC 7591).
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]

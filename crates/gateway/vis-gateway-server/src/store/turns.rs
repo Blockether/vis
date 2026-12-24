@@ -1,7 +1,9 @@
 use super::{restart, *};
+use serde::{Deserialize, Serialize};
 use vis_contract::{
     calls::StoredCall,
     content::Block,
+    foreign,
     gateway::{
         self, IterationAttachment, RequestKind, StepError, StepStatus, StepUserInput,
         TurnSettledStatus as Settled, TurnUtilization,
@@ -67,9 +69,26 @@ pub(super) const RECEIPT_OWNER: &str = "com.blockether.vis.internal.gateway.stat
 pub(super) const SENT: &str = "sent-turn";
 const LAUNCHED: &str = "rust-launched-turn";
 
+/// The index of a launched-turn receipt.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LaunchIndex {
+    #[serde(deserialize_with = "foreign::integer")]
+    owner_pid: Option<i64>,
+}
+
+/// Name this process as the owner of the turn in a receipt.
+fn own(row: &mut db::NewAggregate) {
+    let index = row.index_data.get_or_insert_with(|| json!({}));
+    if let Some(index) = index.as_object_mut() {
+        index.insert("owner_pid".into(), std::process::id().into());
+    }
+}
+
 /// The owner and the run of a launched-turn receipt.
 fn launched(row: db::Aggregate) -> Option<(i64, (String, String, String))> {
-    let pid = row.index_data.as_ref()?["owner_pid"].as_i64()?;
+    let index: LaunchIndex = foreign::view(row.index_data.as_ref()?);
+    let pid = index.owner_pid?;
     let tid = row.aggregate_key.as_str()?.to_owned();
     Some((
         pid,
@@ -425,6 +444,14 @@ fn reply_text(row: &db::TurnHistory) -> String {
     prose.join("\n\n")
 }
 
+/// A Council request that a session saw and did not answer.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct OpenRequest {
+    pub entry_id: i64,
+    thread_id: i64,
+    author_session_id: String,
+}
+
 impl NativeStore {
     /// End the obligations this turn saw, and its own task entry.
     pub(crate) fn interrupt_council(
@@ -469,13 +496,15 @@ impl NativeStore {
         sid: String,
         turn: String,
         logs: Vec<String>,
-    ) -> StoreFuture<'_, Vec<Value>> {
+    ) -> StoreFuture<'_, Vec<OpenRequest>> {
         self.read_now(move |r| {
             let mut rows = Vec::new();
             for log in &logs {
                 rows.extend(r.db.council_guest_replies(&sid, &turn, log)?);
             }
-            rows.sort_by_key(|row| row["entry_id"].as_i64());
+            let rows = rows.into_iter().map(OpenRequest::deserialize);
+            let mut rows: Vec<_> = rows.filter_map(Result::ok).collect();
+            rows.sort_by_key(|row| row.entry_id);
             Ok(rows)
         })
     }
@@ -772,8 +801,7 @@ impl NativeStore {
                 let pending = checkpoint.pending();
                 let turn = checkpoint.turn;
                 let mut row = receipt(&turn, LAUNCHED)?;
-                row.index_data.get_or_insert_with(|| json!({}))["owner_pid"] =
-                    json!(std::process::id());
+                own(&mut row);
                 w.db.claim_recoverable_turn(
                     &db::NewTurn {
                         id: Some(turn.turn_id),
@@ -1271,11 +1299,7 @@ impl NativeStore {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    pub(crate) fn extension_caller(
-        &self,
-        sid: String,
-        run: Option<String>,
-    ) -> vis_gateway_core::store::StoreResult<Value> {
+    pub(crate) fn extension_caller(&self, sid: String, run: Option<String>) -> StoreResult<Value> {
         self.call_blocking(move |w| {
             let turn = match run {
                 Some(turn) => {

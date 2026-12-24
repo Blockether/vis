@@ -150,6 +150,11 @@ pub fn words<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error
     Ok(texts.collect())
 }
 
+/// The same, and a text that needs no change is not copied.
+pub fn texts<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Cow<'de, str>>, D::Error> {
+    from.deserialize_any(Texts).map(Option::unwrap_or_default)
+}
+
 /// The rows of a list as they are. Empty when the list is absent.
 pub fn values<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Value>, D::Error> {
     let Value::Array(rows) = Value::deserialize(from)? else {
@@ -310,6 +315,44 @@ impl<'de, T: Deserialize<'de> + Default> Visitor<'de> for Rows<T> {
 
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
         skip_map(map).map(|()| None)
+    }
+}
+
+struct Texts;
+
+impl<'de> Visitor<'de> for Texts {
+    type Value = Option<Vec<Cow<'de, str>>>;
+
+    absent!(
+        visit_bool(bool),
+        visit_i64(i64),
+        visit_u64(u64),
+        visit_i128(i128),
+        visit_u128(u128),
+        visit_f64(f64),
+        visit_str(&str)
+    );
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut texts = Vec::new();
+        while let Some(text) = seq.next_element_seed(Text)? {
+            texts.extend(text);
+        }
+        Ok(Some(texts))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        skip_map(map).map(|()| None)
+    }
+}
+
+struct Text;
+
+impl<'de> DeserializeSeed<'de> for Text {
+    type Value = Option<Cow<'de, str>>;
+
+    fn deserialize<D: Deserializer<'de>>(self, from: D) -> Result<Self::Value, D::Error> {
+        word(from)
     }
 }
 

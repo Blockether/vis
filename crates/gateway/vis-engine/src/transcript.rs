@@ -26,6 +26,19 @@ use vis_llm_providers::canonical::{
     ToolCall, Usage,
 };
 
+/// The routing event of a provider that answered with another model after a refusal.
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct FallbackEvent<'a> {
+    #[serde(rename = "event/type")]
+    kind: &'static str,
+    reason: &'static str,
+    from_model: &'a str,
+    to_model: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<&'a str>,
+}
+
 pub fn text_message(role: Role, text: impl Into<String>) -> Message {
     Message::new(role, vec![Content::Text { text: text.into() }.into()])
 }
@@ -215,12 +228,13 @@ impl Step {
     pub fn routing_events(&self) -> Vec<Value> {
         let mut events = self.routing_trace.clone();
         if let Some(fallback) = &self.model_fallback {
-            let mut event = json!({"event/type":"llm.routing/model-fallback","reason":"refusal",
-                "from-model":fallback.from,"to-model":fallback.to});
-            if let Some(category) = &fallback.category {
-                event["category"] = json!(category);
-            }
-            events.push(event);
+            events.push(json!(FallbackEvent {
+                kind: "llm.routing/model-fallback",
+                reason: "refusal",
+                from_model: &fallback.from,
+                to_model: &fallback.to,
+                category: fallback.category.as_deref(),
+            }));
         }
         events
     }

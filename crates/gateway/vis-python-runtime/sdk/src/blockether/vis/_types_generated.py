@@ -2583,13 +2583,16 @@ class SessionTeam(TypedDict):
     total: int
 
 
+SessionRole: TypeAlias = Literal["leader", "subagent"]
+
+
 CouncilEntryId: TypeAlias = int
 
 
 class SessionAgent(TypedDict):
     """The agent context of the session: a leader, or a subagent with its task."""
 
-    role: Literal["leader", "subagent"]
+    role: SessionRole
     session_id: str
     leader_id: str
     interactive: bool
@@ -3652,6 +3655,7 @@ class SessionResponseControls(TypedDict):
 class SessionSlashesCommandsItem(TypedDict):
     name: str
     doc: str
+    saveable: NotRequired[bool]
 
 
 class SessionSlashes(TypedDict):
@@ -4110,41 +4114,44 @@ class SessionPromptRuntime(TypedDict):
 
 
 class SessionPromptPart(TypedDict):
+    chars: int
+    lines: int
+    tokens: int
+    digest: str
     id: str
     owner: str
     label: str
-    path: NotRequired[str]
-    audience: NotRequired[Literal["leader", "subagent"]]
     content: str
-    chars: int
-    lines: int
-    tokens: int
-    digest: str
+    path: NotRequired[str]
+    audience: NotRequired[SessionRole]
 
 
 class SessionPromptMessagesItem(TypedDict):
-    tag: str
-    role: str
-    parts: list[SessionPromptPart]
     chars: int
     lines: int
     tokens: int
     digest: str
+    tag: str
+    role: str
+    parts: list[SessionPromptPart]
+
+
+PromptTokenSource: TypeAlias = Literal["provider", "estimate"]
 
 
 class SessionPrompt(TypedDict):
     """The stable system messages of one session, part by part."""
 
-    runtime: SessionPromptRuntime
-    runtimes: list[str]
-    audience: Literal["leader", "subagent"]
-    interactive: bool
-    messages: list[SessionPromptMessagesItem]
     chars: int
     lines: int
     tokens: int
-    token_source: Literal["provider", "estimate"]
     digest: str
+    runtime: SessionPromptRuntime
+    runtimes: list[str]
+    audience: SessionRole
+    interactive: bool
+    messages: list[SessionPromptMessagesItem]
+    token_source: PromptTokenSource
 
 
 PromptAuditVerdict: TypeAlias = Literal["keep", "rewrite", "move", "question"]
@@ -4168,9 +4175,9 @@ class PromptAuditPart(TypedDict):
     chars: int
     digest: str
     content: str
-    path: NotRequired[str]
-    audience: NotRequired[Literal["leader", "subagent"]]
     status: Literal["new", "changed", "same"]
+    path: NotRequired[str]
+    audience: NotRequired[SessionRole]
 
 
 class PromptAuditVariant(TypedDict):
@@ -4178,12 +4185,12 @@ class PromptAuditVariant(TypedDict):
 
     variant: str
     runtime: str
-    audience: Literal["leader", "subagent"]
+    audience: SessionRole
     interactive: bool
     tokens: int
     chars: int
     digest: str
-    token_source: Literal["provider", "estimate"]
+    token_source: PromptTokenSource
     baseline_at: int | None
     by_owner: list[PromptAuditOwner]
     parts: list[PromptAuditPart]
@@ -5567,15 +5574,15 @@ class DecisionModelVariants(TypedDict):
 
 
 class DecisionModel(TypedDict):
-    projector_installed: NotRequired[bool]
-    license: NotRequired[str]
-    license_url: NotRequired[str]
-    notice: NotRequired[str]
     model_ref: str
     revision: str
     installed: bool
     residency: Literal["cold", "loading", "ready"]
     variants: DecisionModelVariants
+    projector_installed: NotRequired[bool]
+    license: NotRequired[str]
+    license_url: NotRequired[str]
+    notice: NotRequired[str]
 
 
 class DecisionModels(TypedDict):

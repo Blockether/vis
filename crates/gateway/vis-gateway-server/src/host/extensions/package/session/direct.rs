@@ -205,7 +205,10 @@ async fn execute(
     );
     if !is_native
         // This path has no review, so it also refuses a permission that it does not know.
-        || declaration.json["jail"] == false
+        || declaration
+            .json
+            .get("jail")
+            .is_some_and(|jail| *jail == false)
         || serde_json::from_slice::<Value>(&bytes).map_err(|_| denied())? != declaration.json
         || snapshot.name() != permit.package.name
         || declaration.version.as_ref() != Some(&permit.version)

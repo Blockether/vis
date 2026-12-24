@@ -2,7 +2,8 @@
 use super::mobile::{self, ES256};
 use hyper::Uri;
 use ring::{aead, agreement, hmac, rand, signature};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
     fs,
     io::{self, Read},
@@ -146,6 +147,30 @@ pub(crate) fn status(home: &Path) -> WebPushStatus {
     }
 }
 
+/// `PushSubscription` of a browser.
+#[derive(Deserialize)]
+struct Registration {
+    endpoint: String,
+    keys: Keys,
+}
+
+#[derive(Deserialize)]
+struct Keys {
+    p256dh: String,
+    auth: String,
+}
+
+/// What the service worker of the Companion shows.
+#[derive(Serialize)]
+struct Notice<'a> {
+    title: &'a str,
+    body: &'a str,
+    data: &'a AlertData,
+    /// A later notice with the same tag replaces this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag: Option<String>,
+}
+
 struct Subscription {
     endpoint: Uri,
     public: Vec<u8>,
@@ -153,16 +178,16 @@ struct Subscription {
 }
 
 fn subscription(token: &str) -> Option<Subscription> {
-    let value: Value = serde_json::from_str(token).ok()?;
-    let endpoint: Uri = value["endpoint"].as_str()?.trim().parse().ok()?;
+    let given: Registration = serde_json::from_str(token).ok()?;
+    let endpoint: Uri = given.endpoint.trim().parse().ok()?;
     if endpoint.scheme_str() != Some("https")
         || endpoint.authority()?.as_str().contains(['@', '%'])
-        || value["endpoint"].as_str()?.contains('#')
+        || given.endpoint.contains('#')
     {
         return None;
     }
-    let public = decode_url64(value["keys"]["p256dh"].as_str()?, 65)?;
-    let auth = decode_url64(value["keys"]["auth"].as_str()?, 16)?;
+    let public = decode_url64(&given.keys.p256dh, 65)?;
+    let auth = decode_url64(&given.keys.auth, 16)?;
     (public.first() == Some(&4)).then_some(Subscription {
         endpoint,
         public,
@@ -263,10 +288,17 @@ fn request(home: &Path, token: &str, alert: &Alert) -> Result<HttpRequest, Verdi
         .filter(|_| valid_subject(&subject))
         .ok_or_else(|| result(0, "not-configured"))?;
     let target = subscription(token).ok_or_else(|| result(400, "invalid-subscription"))?;
-    let mut payload = json!({"title":alert.title,"body":alert.body,"data":alert.data});
-    if let AlertData::AutomationRun { run_id, .. } = &alert.data {
-        payload["tag"] = format!("automation:{run_id}").into();
-    }
+    let tag = if let AlertData::AutomationRun { run_id, .. } = &alert.data {
+        Some(format!("automation:{run_id}"))
+    } else {
+        None
+    };
+    let payload = json!(Notice {
+        title: &alert.title,
+        body: &alert.body,
+        data: &alert.data,
+        tag,
+    });
     let payload = payload.to_string();
     if payload.len() > MAX_PAYLOAD {
         return Err(result(413, "payload-too-large"));
@@ -340,7 +372,7 @@ mod tests {
         let claims = message.split_once('.').unwrap().1;
         let bytes = base64_decode(&claims.replace('-', "+").replace('_', "/")).unwrap();
         assert_eq!(
-            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
             json!({
                 "aud":"https://push.example", "sub":SUBJECT, "exp":243_200,
             })

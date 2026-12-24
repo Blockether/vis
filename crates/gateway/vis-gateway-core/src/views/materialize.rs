@@ -593,18 +593,22 @@ pub(super) fn log_window(node: &mut Value) {
 
 fn target(op: Verb, kind: &str, key: Option<&str>) -> bool {
     contract(|defs| {
-        defs["live_op"]["x-vis-patch-targets"][op.wire()][kind]
-            .as_array()
+        patch_targets(defs, op.wire(), kind)
             .is_some_and(|a| key.is_none_or(|key| a.iter().any(|v| v == key)))
     })
+}
+
+/// The keys of a node of the type `kind` that the contract lets an operation change.
+fn patch_targets<'a>(defs: &'a Value, op: &str, kind: &str) -> Option<&'a Vec<Value>> {
+    let targets = defs.get("live_op")?.get("x-vis-patch-targets")?;
+    targets.get(op)?.get(kind)?.as_array()
 }
 
 /// The key of the items that a node of the type `kind` collects.
 fn collection(kind: &str) -> Option<String> {
     contract(|defs| {
-        defs["live_op"]["x-vis-patch-targets"]["append"][kind][0]
-            .as_str()
-            .map(str::to_owned)
+        let first = patch_targets(defs, "append", kind)?.first()?;
+        first.as_str().map(str::to_owned)
     })
 }
 
@@ -839,9 +843,12 @@ fn check_logic(view: &mut LiveView) -> Result<(), String> {
 pub(super) fn is_live_view(view: &mut LiveView) -> bool {
     let nodes = std::mem::take(&mut view.nodes);
     let mut row = json!(view);
-    row["nodes"] = nodes.into();
+    if let Some(row) = row.as_object_mut() {
+        row.insert("nodes".into(), nodes.into());
+    }
     let is_valid = matches("live_view", &row);
-    if let Value::Array(nodes) = row["nodes"].take() {
+    let nodes = row.as_object_mut().and_then(|row| row.remove("nodes"));
+    if let Some(Value::Array(nodes)) = nodes {
         view.nodes = nodes;
     }
     is_valid

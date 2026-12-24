@@ -1,15 +1,84 @@
 //! Deliver an Apple alert over HTTP/2 using a cached ES256 provider token.
 use super::{failed, mobile};
 use ring::{rand, signature::EcdsaKeyPair};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
+    borrow::Cow,
     fs,
     path::{Path, PathBuf},
 };
-use vis_contract::push::ApnsStatus;
-use vis_gateway_core::devices::{Alert, Device, Verdict, usable_relay};
+use vis_contract::{foreign, push::ApnsStatus};
+use vis_gateway_core::devices::{Alert, AlertData, Device, Verdict, usable_relay};
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::ports::{BoxFuture, Headers, HttpRequest, Method};
+
+/// `apns.json`. An environment variable goes before its key.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Settings {
+    #[serde(deserialize_with = "foreign::trimmed")]
+    key_id: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    key_path: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    team_id: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    topic: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    environment: Option<String>,
+}
+
+/// The answer of Apple. It is empty when Apple took the alert.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Answer {
+    #[serde(deserialize_with = "foreign::filled")]
+    reason: Option<String>,
+}
+
+/// The data of the alert is beside `aps`.
+#[derive(Serialize)]
+struct Push<'a> {
+    #[serde(flatten)]
+    data: &'a AlertData,
+    aps: Aps<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct Aps<'a> {
+    alert: Banner<'a>,
+    sound: &'static str,
+    interruption_level: &'static str,
+    mutable_content: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<Cow<'a, str>>,
+}
+
+#[derive(Serialize)]
+struct Banner<'a> {
+    title: &'a str,
+    body: &'a str,
+}
+
+impl<'a> Push<'a> {
+    fn new(alert: &'a Alert) -> Self {
+        Self {
+            data: &alert.data,
+            aps: Aps {
+                alert: Banner {
+                    title: &alert.title,
+                    body: &alert.body,
+                },
+                sound: "default",
+                interruption_level: "active",
+                mutable_content: 1,
+                thread_id: alert.thread_id(),
+            },
+        }
+    }
+}
 
 struct Config {
     path: Option<PathBuf>,
@@ -22,25 +91,24 @@ struct Config {
 impl Config {
     fn read(home: &Path) -> Self {
         let dir = home.join("apns");
-        let side: Value = fs::read(dir.join("apns.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let side = fs::read(dir.join("apns.json")).unwrap_or_default();
+        let side: Settings = mobile::known(&side);
         let discovered = mobile::discover(&dir, "p8");
-        let setting = |env, key| crate::nonblank(env).or_else(|| mobile::setting(&side, key));
-        let kid = setting("VIS_APNS_KEY_ID", "key_id").or_else(|| {
+        let setting = |env, side| crate::nonblank(env).or(side);
+        let kid = setting("VIS_APNS_KEY_ID", side.key_id).or_else(|| {
             let stem = discovered.as_ref()?.file_stem()?.to_str()?;
             let (prefix, id) = stem.split_once('_')?;
             (prefix.eq_ignore_ascii_case("AuthKey") && !id.is_empty()).then(|| id.to_owned())
         });
         Self {
-            path: setting("VIS_APNS_KEY_PATH", "key_path")
+            path: setting("VIS_APNS_KEY_PATH", side.key_path)
                 .map(PathBuf::from)
                 .or(discovered),
             kid,
-            team: setting("VIS_APNS_TEAM_ID", "team_id"),
-            topic: setting("VIS_APNS_TOPIC", "topic"),
-            environment: if setting("VIS_APNS_ENV", "environment").as_deref() == Some("sandbox") {
+            team: setting("VIS_APNS_TEAM_ID", side.team_id),
+            topic: setting("VIS_APNS_TOPIC", side.topic),
+            environment: if setting("VIS_APNS_ENV", side.environment).as_deref() == Some("sandbox")
+            {
                 "sandbox"
             } else {
                 "production"
@@ -95,8 +163,8 @@ fn provider(config: &Config, cache: &mobile::Token) -> Option<String> {
 }
 
 fn verdict(status: u16, body: &[u8]) -> Verdict {
-    let value: Value = serde_json::from_slice(body).unwrap_or_default();
-    let reason = match value["reason"].as_str().unwrap_or_default() {
+    let answer: Answer = mobile::known(body);
+    let reason = match answer.reason.as_deref().unwrap_or_default() {
         code @ (""
         | "BadDeviceToken"
         | "BadEnvironmentKeyInToken"
@@ -146,11 +214,6 @@ pub(super) fn send<'a>(
         }) else {
             return failed("invalid-device-token");
         };
-        let mut body = json!(alert.data);
-        body["aps"] = json!({"alert":{"title":alert.title,"body":alert.body},"sound":"default","interruption-level":"active","mutable-content":1});
-        if let Some(thread) = alert.thread_id() {
-            body["aps"]["thread-id"] = json!(thread);
-        }
         let mut headers = Headers::from([
             ("authorization".into(), format!("bearer {jwt}")),
             ("apns-topic".into(), topic.into()),
@@ -166,7 +229,7 @@ pub(super) fn send<'a>(
             let collapse = collapse.get(..end).unwrap_or_default();
             headers.insert("apns-collapse-id".into(), collapse.into());
         }
-        let body = body.to_string().into_bytes();
+        let body = json!(Push::new(alert)).to_string().into_bytes();
         let mut environment = if device.environment.is_empty() {
             config.environment
         } else {

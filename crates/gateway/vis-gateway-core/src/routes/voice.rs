@@ -1,16 +1,18 @@
 //! Batch transcription and authenticated live voice admission.
 
 use super::{
-    common::{path_id, valid_uuid},
+    common::{answer, path_id, valid_uuid},
     speech,
 };
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     ports::{LiveReadiness, remote_engine},
     services::{ApiFuture, LiveStart, VoiceTicket},
+    views::Sent,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::routes::match_path;
+use vis_contract::{gateway::DictationStart, routes::match_path};
 
 pub(crate) const MEDIA_PATH: &str = "/v1/sessions/:sid/voice/live/:vid/media";
 const MEDIA_PROTOCOL: &str = "vis-voice.v1";
@@ -112,12 +114,9 @@ fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'
                 readiness: LiveReadiness::default(),
             })
             .await?;
-        let mut response = Response::json(
-            201,
-            &json!({
-                "media_path":data["media_path"], "ticket":data["ticket"]
-            }),
-        );
+        let started: DictationStart = serde_json::from_value(data)
+            .map_err(|_| ApiError::new(500, "engine-error", "Cannot start the dictation."))?;
+        let mut response = answer(201, started)?;
         response.headers.insert("cache-control", "no-store");
         Ok(response)
     })
@@ -154,42 +153,44 @@ pub(crate) fn speech_tag(tag: &str) -> bool {
     }
 }
 
-fn valid_start(body: &Value) -> bool {
-    body.as_object().is_some_and(|obj| {
-        let known = obj.keys().all(|k| {
-            matches!(
-                k.as_str(),
-                "schema"
-                    | "client_id"
-                    | "language"
-                    | "privacy"
-                    | "muted"
-                    | "voice_id"
-                    | "asr_engine"
-                    | "tts_engine"
-            )
-        });
-        let short = |key: &str| {
-            obj.get(key).is_none_or(|v| {
-                v.as_str()
-                    .is_some_and(|s| (1..=128).contains(&s.chars().count()))
-            })
+/// The body of a live start. Null is not a value of an optional field.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartBody {
+    schema: f64,
+    client_id: String,
+    language: String,
+    privacy: String,
+    #[serde(rename = "muted")]
+    _muted: bool,
+    #[serde(default)]
+    voice_id: Sent<String>,
+    #[serde(default)]
+    asr_engine: Sent<String>,
+    #[serde(default)]
+    tts_engine: Sent<String>,
+}
+
+impl StartBody {
+    fn is_valid(&self) -> bool {
+        let is_short = |text: &Sent<String>| {
+            let length = text.value().map(|text| text.chars().count());
+            text.is_absent() || length.is_some_and(|length| (1..=128).contains(&length))
         };
-        let provider = [body["asr_engine"].as_str(), body["tts_engine"].as_str()]
-            .into_iter()
-            .flatten()
-            .any(remote_engine);
-        known
-            && body["schema"].as_f64() == Some(1.0)
-            && body["client_id"].as_str().is_some_and(valid_uuid)
-            && body["language"].as_str().is_some_and(speech_tag)
-            && (body["privacy"] == "provider_speech"
-                || (body["privacy"] == "local_speech" && !provider))
-            && body["muted"].is_boolean()
-            && short("voice_id")
-            && short("asr_engine")
-            && short("tts_engine")
-    })
+        let is_remote = |engine: &Sent<String>| engine.value().is_some_and(|e| remote_engine(e));
+        let is_private = match self.privacy.as_str() {
+            "provider_speech" => true,
+            "local_speech" => !is_remote(&self.asr_engine) && !is_remote(&self.tts_engine),
+            _ => false,
+        };
+        is_private
+            && self.schema == 1.0
+            && valid_uuid(&self.client_id)
+            && speech_tag(&self.language)
+            && is_short(&self.voice_id)
+            && is_short(&self.asr_engine)
+            && is_short(&self.tts_engine)
+    }
 }
 
 fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -200,14 +201,14 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let refusal = |status, kind| {
             ApiError::new(status, kind, "Live voice is not available for this request")
         };
-        if !valid_start(&body) {
+        let form = StartBody::deserialize(&body).ok();
+        let Some(form) = form.filter(StartBody::is_valid) else {
             return Err(refusal(400, "invalid_request"));
-        }
-        let Some(host) =
-            g.services().voice_media.as_deref().filter(|_| {
-                readiness.admits(body["asr_engine"].as_str(), body["tts_engine"].as_str())
-            })
-        else {
+        };
+        let Some(host) = g.services().voice_media.as_deref().filter(|_| {
+            let asr = form.asr_engine.value().map(String::as_str);
+            readiness.admits(asr, form.tts_engine.value().map(String::as_str))
+        }) else {
             return Err(refusal(425, "engines_not_ready"));
         };
         let data = host

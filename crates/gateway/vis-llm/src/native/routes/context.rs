@@ -54,7 +54,7 @@ impl Routes {
                     return Ok(None);
                 };
                 let mut input = input.clone();
-                input["flow_id"] = json!(flow.upstream_id);
+                set_flow(&mut input, flow.upstream_id);
                 flow.adapter
                     .provider(op, Some(flow.owner), None, input)
                     .await
@@ -113,11 +113,18 @@ impl Routes {
                         expires,
                     },
                 );
-                result["flow_id"] = json!(key);
+                set_flow(&mut result, key);
                 Ok(Some(result))
             }
             _ => Ok(None),
         }
+    }
+}
+
+/// Name the flow in the input or the answer of an adapter. Its other keys are open.
+fn set_flow(body: &mut Value, id: String) {
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert("flow_id".into(), Value::String(id));
     }
 }
 

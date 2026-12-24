@@ -230,10 +230,8 @@ impl NativeTurns {
         .await
         .ok()
         .map(|config| config.global_raw());
-        let hours = match raw
-            .as_ref()
-            .and_then(|cfg| cfg["toggles"]["turn_resume_limit"].as_str())
-        {
+        let settings: Settings = raw.map(foreign::view).unwrap_or_default();
+        let hours = match settings.toggles.turn_resume_limit.as_deref() {
             Some("no limit") => return None,
             Some("1 hour") => 1,
             Some("4 hours") => 4,
@@ -242,4 +240,19 @@ impl NativeTurns {
         };
         self.wall_ms().checked_sub(hours * 3_600_000)
     }
+}
+
+/// The setting that limits which turns resume after a restart.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Settings {
+    #[serde(deserialize_with = "foreign::object")]
+    toggles: Toggles,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Toggles {
+    #[serde(deserialize_with = "foreign::filled")]
+    turn_resume_limit: Option<String>,
 }

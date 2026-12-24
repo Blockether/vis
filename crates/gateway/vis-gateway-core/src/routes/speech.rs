@@ -10,7 +10,7 @@ use crate::{
     services::ApiFuture,
     views::{Exact, Sent, fields},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::task::Poll;
 use vis_codec::sse;
@@ -128,19 +128,60 @@ pub(super) async fn caps(g: &Gateway, dir: Direction) -> Value {
     } else {
         "transcribing"
     };
-    let mut answer = json!({"transport": "audio/wav", "is_async": true, "progress": "sse",
-        "phases": ["uploading", "queued", "preparing", work, "done", "failed"],
-        "progress_event": batch_event(dir), "model": model, "engines": engines, "selected": chosen});
-    if synthesis {
-        answer["is_enabled"] = json!(chosen.is_some());
-        answer["synthesis"] = json!("gateway-local");
-        answer["inline_max_chars"] = json!(INLINE_LIMIT);
-        answer["max_chars"] = json!(TEXT_LIMIT);
-    } else {
-        answer["enabled"] = json!(chosen.is_some());
-        answer["transcription"] = json!("gateway-local");
-    }
-    answer
+    let is_enabled = chosen.is_some();
+    json!(Capability {
+        transport: "audio/wav",
+        is_async: true,
+        progress: "sse",
+        phases: ["uploading", "queued", "preparing", work, "done", "failed"],
+        progress_event: batch_event(dir),
+        model,
+        engines,
+        selected: chosen,
+        work: if synthesis {
+            CapabilityWork::Synthesis {
+                is_enabled,
+                synthesis: "gateway-local",
+                inline_max_chars: INLINE_LIMIT,
+                max_chars: TEXT_LIMIT,
+            }
+        } else {
+            CapabilityWork::Transcription {
+                enabled: is_enabled,
+                transcription: "gateway-local",
+            }
+        },
+    })
+}
+
+/// What the gateway tells a client about batch speech in one direction.
+#[derive(Serialize)]
+struct Capability {
+    transport: &'static str,
+    is_async: bool,
+    progress: &'static str,
+    phases: [&'static str; 6],
+    progress_event: &'static str,
+    model: SpeechModelState,
+    engines: Vec<SynthesisEngine>,
+    selected: Option<String>,
+    #[serde(flatten)]
+    work: CapabilityWork,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum CapabilityWork {
+    Synthesis {
+        is_enabled: bool,
+        synthesis: &'static str,
+        inline_max_chars: usize,
+        max_chars: usize,
+    },
+    Transcription {
+        enabled: bool,
+        transcription: &'static str,
+    },
 }
 
 fn keyword(value: &str) -> Option<&str> {

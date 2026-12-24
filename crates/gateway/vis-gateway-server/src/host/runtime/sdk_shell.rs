@@ -108,6 +108,7 @@ mod native {
         runtime::{ShellEnv, ToolClock, turn_scratch},
     };
     use crate::server::NativeRandom;
+    use serde::Deserialize;
     use std::{
         collections::BTreeMap,
         path::{Path, PathBuf},
@@ -115,6 +116,7 @@ mod native {
         time::{Duration, Instant},
     };
     use vis_codec::lock::Lock;
+    use vis_contract::foreign;
     use vis_gateway_core::Gateway;
     use vis_gateway_core::services::ShellStart;
     #[cfg(unix)]
@@ -270,6 +272,23 @@ mod native {
         }
     }
 
+    /// The answer to `WorkCall::Resources`. A row goes to the client as it is.
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Resources {
+        #[serde(deserialize_with = "foreign::values")]
+        resources: Vec<Value>,
+    }
+
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Resource {
+        #[serde(deserialize_with = "foreign::filled")]
+        id: Option<String>,
+        #[serde(deserialize_with = "foreign::count")]
+        created_at: Option<u64>,
+    }
+
     type Source = Arc<dyn Authority + Send + Sync>;
     struct LivePolicy(RwLock<Source>);
     impl Authority for LivePolicy {
@@ -377,30 +396,29 @@ mod native {
             match &call {
                 WorkCall::Tasks => list_tasks(entries).await,
                 WorkCall::Resources | WorkCall::ResourceLogs(_) | WorkCall::ResourceStop(_) => {
-                    let mut by_alias = BTreeMap::<String, (Value, Arc<Entry>)>::new();
+                    let mut by_alias = BTreeMap::<String, (Option<u64>, Value, Arc<Entry>)>::new();
                     for entry in entries {
-                        let mut answer = entry.actor.work(WorkCall::Resources).await?;
-                        if let Some(rows) = answer["resources"].as_array_mut() {
-                            for row in rows.drain(..) {
-                                if let Some(alias) = row["id"].as_str()
-                                    && by_alias.get(alias).is_none_or(|(saved, _)| {
-                                        saved["created_at"].as_u64() <= row["created_at"].as_u64()
-                                    })
-                                {
-                                    by_alias.insert(alias.to_owned(), (row, Arc::clone(&entry)));
-                                }
+                        let answer = entry.actor.work(WorkCall::Resources).await?;
+                        for row in foreign::view::<Resources>(answer).resources {
+                            let Resource { id, created_at } = foreign::view(&row);
+                            if let Some(alias) = id
+                                && by_alias
+                                    .get(&alias)
+                                    .is_none_or(|(saved, ..)| *saved <= created_at)
+                            {
+                                by_alias.insert(alias, (created_at, row, Arc::clone(&entry)));
                             }
                         }
                     }
                     match &call {
                         WorkCall::ResourceLogs(id) | WorkCall::ResourceStop(id) => {
                             match by_alias.remove(id) {
-                                Some((_, entry)) => entry.work(call).await,
+                                Some((.., entry)) => entry.work(call).await,
                                 None => call.offline(),
                             }
                         }
                         _ => Ok(
-                            json!({"resources": by_alias.into_values().map(|(row, _)| row).collect::<Vec<_>>()}),
+                            json!({"resources": by_alias.into_values().map(|(_, row, _)| row).collect::<Vec<_>>()}),
                         ),
                     }
                 }

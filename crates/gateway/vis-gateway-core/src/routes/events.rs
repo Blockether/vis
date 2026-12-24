@@ -10,6 +10,7 @@ use miniz_oxide::{
     DataFormat, MZFlush, MZStatus,
     deflate::{core::CompressorOxide, stream::deflate},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -20,6 +21,7 @@ use std::{
 use vis_codec::sse;
 use vis_contract::{
     event::{Notification, Payload},
+    foreign,
     view::{ViewEvent, ViewEvents},
 };
 use vis_events::{JobKind, Sleep, Sse, StreamClock, StreamOptions, session_id, since_cursor};
@@ -737,6 +739,14 @@ impl Stream for IdleStream {
     }
 }
 
+/// The part of a job row that ends its stream.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct JobEnd {
+    #[serde(deserialize_with = "foreign::flag")]
+    is_done: Option<bool>,
+}
+
 struct JobFrames {
     kind: JobKind,
     watch: JobWatch,
@@ -760,7 +770,8 @@ impl Stream for JobFrames {
             self.closed = true;
             return Poll::Ready(None);
         };
-        self.closed = job["is_done"] == true;
+        let JobEnd { is_done } = foreign::view(&job);
+        self.closed = is_done == Some(true);
         let encoded = self.kind.frame(&job).ok();
         self.closed |= encoded.is_none();
         Poll::Ready(encoded)

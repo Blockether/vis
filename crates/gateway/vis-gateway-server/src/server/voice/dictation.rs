@@ -4,6 +4,7 @@ use super::{
     Lease,
     socket::{self, Frames, Message},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{io, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -16,6 +17,14 @@ const STEP: usize = 1280;
 
 /// The sample offset a reading covers, and its text.
 type Reading<'a> = vis_codec::future::BoxFuture<'a, io::Result<(usize, String)>>;
+
+/// The end of a phrase: the client heard the speaker stop here.
+#[derive(Deserialize)]
+struct Cut {
+    sample_offset: usize,
+    #[serde(rename = "final")]
+    is_final: bool,
+}
 
 #[derive(Default)]
 struct Phrase {
@@ -52,12 +61,13 @@ impl Phrase {
 
     /// Takes the audio of a final. The rest starts the next phrase.
     fn cut(&mut self, request: &[u8]) -> io::Result<Vec<i16>> {
-        let control: Value = serde_json::from_slice(request)?;
-        let end = control["sample_offset"]
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .filter(|&n| n > 0 && n <= self.pcm.len() && control["final"] == true)
-            .ok_or(io::ErrorKind::InvalidData)?;
+        let Cut {
+            sample_offset: end,
+            is_final,
+        } = serde_json::from_slice(request)?;
+        if end == 0 || end > self.pcm.len() || !is_final {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         self.read = 0;
         self.shown.clear();
         Ok(self.pcm.drain(..end).collect())

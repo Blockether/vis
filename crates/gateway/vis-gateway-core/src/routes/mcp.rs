@@ -7,7 +7,7 @@ use crate::{
     services::ApiFuture,
     store::SettingOwner,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vis_contract::{
     gateway::{McpCallbackMode, McpServerRow},
@@ -221,6 +221,20 @@ async fn public_row(
     Ok(row)
 }
 
+/// The servers that a scope sees.
+#[derive(Serialize)]
+struct Inventory {
+    servers: Vec<McpServerRow>,
+    #[serde(flatten)]
+    target: Option<InventoryTarget>,
+}
+
+#[derive(Serialize)]
+struct InventoryTarget {
+    scope: SettingScope,
+    target_id: Option<String>,
+}
+
 fn inventory<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let s = Scope::read(g, r, &Value::Null).await?;
@@ -229,12 +243,13 @@ fn inventory<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a,
         for (owner, def) in registry.effective(&s.owners).await?.values() {
             rows.push(s.row(registry, owner, def).await?);
         }
-        let mut result = json!({"servers":rows});
-        if s.kind != SettingScope::Global {
-            result["scope"] = json!(s.kind);
-            result["target_id"] = json!(s.id);
-        }
-        Ok(ok(result))
+        Ok(ok(json!(Inventory {
+            servers: rows,
+            target: (s.kind != SettingScope::Global).then_some(InventoryTarget {
+                scope: s.kind,
+                target_id: s.id,
+            }),
+        })))
     })
 }
 
@@ -452,7 +467,7 @@ fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
         Ok(ok(match answer {
             Ok(value) => json!({"result":value}),
             Err(e) => {
-                json!({"error":{"code":e.envelope()["error"]["rpc_code"].as_i64().unwrap_or(-32000),"message":e.message()}})
+                json!({"error":{"code":e.fields().get("rpc_code").and_then(Value::as_i64).unwrap_or(-32000),"message":e.message()}})
             }
         }))
     })

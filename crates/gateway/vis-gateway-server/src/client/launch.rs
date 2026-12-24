@@ -1,5 +1,5 @@
 use super::*;
-use vis_contract::gateway::WebLaunch;
+use vis_contract::{foreign, gateway::WebLaunch};
 
 mod pairing;
 
@@ -9,10 +9,26 @@ pub(crate) fn advertise(args: &Arguments) -> Option<String> {
         .or_else(|| nonblank("VIS_GATEWAY_ADVERTISE"))
 }
 
+/// The part of `config.yml` about this gateway.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Global {
+    #[serde(deserialize_with = "foreign::object")]
+    gateway: GatewayConfig,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GatewayConfig {
+    #[serde(deserialize_with = "foreign::given")]
+    advertise: Option<Value>,
+}
+
 // A checkout must never select the recipient of a pairing link.
 pub(crate) fn host_address(home: &Path) -> io::Result<Option<String>> {
     let (_, config) = set::read_at(home, None)?;
-    let Some(value) = config.layer(vis_config::Tier::GlobalYaml)["gateway"].get("advertise") else {
+    let global: Global = foreign::view(config.layer(vis_config::Tier::GlobalYaml));
+    let Some(value) = global.gateway.advertise else {
         return Ok(None);
     };
     let address = value

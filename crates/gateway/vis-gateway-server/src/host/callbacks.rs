@@ -6,6 +6,7 @@ pub(in crate::host) mod secrets;
 pub(in crate::host) mod session_peer;
 mod tasks;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     sync::{Arc, Weak},
@@ -20,6 +21,7 @@ use tokio::{
 use vis_contract::{
     agents::SubagentTask,
     council::{CouncilTask, CouncilWatchTask},
+    foreign,
     ids::{AgentRef, SessionId},
 };
 use vis_gateway_core::{
@@ -305,19 +307,38 @@ pub(super) struct FoldBinding {
     pub block: Arc<crate::store::folds::BlockFolds>,
 }
 
+/// What a client extension declares.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Declared {
+    #[serde(deserialize_with = "foreign::rows")]
+    symbols: Vec<Symbol>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Symbol {
+    #[serde(deserialize_with = "foreign::filled")]
+    name: Option<String>,
+    #[serde(deserialize_with = "foreign::fields")]
+    contract: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "foreign::filled")]
+    doc: Option<String>,
+}
+
 impl Bindings {
     pub fn from_client(gw: &Gateway, sid: &str) -> Self {
         let registry = &gw.services().client_extensions;
         let mut tools = Vec::new();
         for declaration in registry.declarations(sid) {
-            for symbol in declaration["symbols"].as_array().into_iter().flatten() {
-                let Some(tool) = symbol["name"].as_str() else {
+            for symbol in foreign::view::<Declared>(declaration).symbols {
+                let Some(tool) = symbol.name else {
                     continue;
                 };
                 tools.push(ToolBinding {
-                    tool: tool.into(),
-                    contract: symbol["contract"].as_object().cloned().unwrap_or_default(),
-                    summary: symbol["doc"].as_str().unwrap_or_default().into(),
+                    tool,
+                    contract: symbol.contract.unwrap_or_default(),
+                    summary: symbol.doc.unwrap_or_default(),
                     public_contract: None,
                 });
             }
@@ -370,22 +391,19 @@ impl Bindings {
                 "Fold completed work. Pass a gist to keep a short summary.",
             )))
             .map(|(name, fields, summary)| {
-                let parameters = Value::Array(
-                    fields
-                        .iter()
-                        .filter(|field| !matches!(**field, "outcome"))
-                        .map(|field| (*field, name != GOAL))
-                        .chain(council_options(name).iter().map(|field| (*field, false)))
-                        .map(|(field, required)| json!({"name":field,"required":required}))
-                        .collect(),
-                );
-                let mut contract =
-                    vis_guest::runtime::Object::from_iter([("parameters".into(), parameters)]);
-                if name == PACKAGE_FOLD
-                    && let Some(fields) = contract["parameters"].as_array_mut()
-                {
-                    fields.push(json!({"name":"gist","required":false}));
-                }
+                let gist = (name == PACKAGE_FOLD).then_some(("gist", false));
+                let parameters = fields
+                    .iter()
+                    .filter(|field| !matches!(**field, "outcome"))
+                    .map(|field| (*field, name != GOAL))
+                    .chain(council_options(name).iter().map(|field| (*field, false)))
+                    .chain(gist)
+                    .map(|(field, required)| json!({"name":field,"required":required}))
+                    .collect();
+                let contract = vis_guest::runtime::Object::from_iter([(
+                    "parameters".into(),
+                    Value::Array(parameters),
+                )]);
                 ToolBinding {
                     tool: name.into(),
                     contract,

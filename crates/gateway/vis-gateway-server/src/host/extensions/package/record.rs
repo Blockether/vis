@@ -4,6 +4,12 @@ use super::version_ok;
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Value, json};
 
+/// The packages that a configuration layer declares, by the name that the user gave.
+pub(super) fn declared(layer: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    let rows = layer.get("extensions").and_then(Value::as_object);
+    rows.into_iter().flatten()
+}
+
 /// One package that the configuration declares, or that the old sync recorded.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub(super) struct Declared {

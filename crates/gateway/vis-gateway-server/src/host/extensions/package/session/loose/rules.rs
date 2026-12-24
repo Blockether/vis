@@ -1,13 +1,21 @@
 //! Check the extension declaration before it can claim a name or bind.
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Map, Value};
 use std::sync::LazyLock;
+
+/// The rules of the declaration. Each rule is a JSON Schema, so its keywords stay JSON.
+#[derive(Deserialize)]
+struct Rules {
+    body: Value,
+    refs: Map<String, Value>,
+}
 
 #[expect(
     clippy::expect_used,
     reason = "the build embeds these rules and a test reads them"
 )]
-static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
+static RULES: LazyLock<Rules> = LazyLock::new(|| {
     let source =
         vis_codec::compression::decompress(include_bytes!("rules.gen.json.zst"), 128 << 10)
             .expect("compressed extension rules");
@@ -15,14 +23,14 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
 });
 
 pub(in crate::host::extensions::package) fn accepts(value: &Value) -> bool {
-    check(&SCHEMA["body"], value)
+    check(&RULES.body, value)
 }
 
 /// Name the part of a refused declaration that breaks its rule, without its value.
 pub(super) fn broken_part(value: &Value) -> String {
-    let rules = &SCHEMA["body"]["properties"];
+    let rules = RULES.body.get("properties");
     for (field, part) in value.as_object().into_iter().flatten() {
-        let Some(rule) = rules.get(field) else {
+        let Some(rule) = rules.and_then(|rules| rules.get(field)) else {
             return format!("The field {field:?}");
         };
         if check(rule, part) {
@@ -71,7 +79,7 @@ fn check(rule: &Value, value: &Value) -> bool {
     }
     if rule["$ref"]
         .as_str()
-        .is_some_and(|key| SCHEMA["refs"].get(key).is_none_or(|r| !check(r, value)))
+        .is_some_and(|key| RULES.refs.get(key).is_none_or(|r| !check(r, value)))
         || rule["meta"] == true && !result_schema(value)
         || rule.get("const").is_some_and(|c| c != value)
         || rule["enum"]

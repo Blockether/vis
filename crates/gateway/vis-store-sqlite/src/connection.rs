@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
+use vis_contract::foreign;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
@@ -1069,6 +1070,18 @@ fn migrate_turn_facts(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The step that showed an image again. An old row can lack its state.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OldShown<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    turn_id: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "foreign::given")]
+    state_id: Option<serde_json::Value>,
+    #[serde(deserialize_with = "foreign::integer")]
+    iteration: Option<i64>,
+}
+
 fn migrate_reinspections(
     db: &Connection,
     id: i64,
@@ -1091,16 +1104,16 @@ fn migrate_reinspections(
     )?;
     let mut delta = serde_json::Map::new();
     for (attachment, scope) in scopes {
-        if scope["turn_id"] != turn {
+        let scope: OldShown = foreign::view(scope);
+        if scope.turn_id.as_deref() != Some(turn.as_str()) {
             continue;
         }
         // A retry can inherit a scope and reuse its iteration number.
-        match scope.get("state_id") {
-            Some(owner) if owner.as_str() != Some(state.as_str()) => continue,
-            None if version != 0 => continue,
-            _ => {}
-        }
-        let Some(position) = scope["iteration"].as_i64() else {
+        let is_own = match &scope.state_id {
+            Some(owner) => owner.as_str() == Some(state.as_str()),
+            None => version == 0,
+        };
+        let Some(position) = scope.iteration.filter(|_| is_own) else {
             continue;
         };
         if committed.exists(rusqlite::params![state, position])? {

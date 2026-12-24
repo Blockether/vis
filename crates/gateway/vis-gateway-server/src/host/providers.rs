@@ -1,6 +1,6 @@
 use crate::store::NativeStore;
-use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
 use std::{borrow::Cow, collections::BTreeMap, io, path::PathBuf, sync::Arc};
 
 const REMOVED: &str = "removed_providers";
@@ -121,12 +121,11 @@ fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
         set_app_client(&mut options, provider, id, secret);
     }
     {
-        let config = config.expanded();
-        let router = &config["router"];
-        options.timeouts = options
-            .timeouts
-            .overlay(&vis_llm::NetworkTimeouts::read(&router["network"]));
-        options.retry = options.retry.overlay(&router["rate_limit"]).router(router);
+        let RouterConfig { router } = foreign::view(config.expanded());
+        let limits: RouterLimits = foreign::view(&router);
+        let timeouts = vis_llm::NetworkTimeouts::read(&limits.network);
+        options.timeouts = options.timeouts.overlay(&timeouts);
+        options.retry = options.retry.overlay(&limits.rate_limit).router(&router);
     }
     options
 }
@@ -511,45 +510,32 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
     }
     // Adding or removing changes the machine store, not lower-priority YAML.
     let membership = matches!(change, ConfigChange::Add(_) | ConfigChange::Remove(_));
-    let mut providers = (if membership { &*state } else { raw })["providers"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let mut removed = raw
-        .get(REMOVED)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let saved: Saved = foreign::view(raw);
+    let mut providers = if membership {
+        foreign::view::<Saved>(&*state).providers
+    } else {
+        saved.providers
+    };
+    let mut removed = saved.removed_providers.clone().unwrap_or_default();
     match change {
         ConfigChange::Add(entry) => {
             removed.retain(|v| v != &entry.id);
-            let mut item = json!({"id":entry.id});
-            if let Some(base) = entry.base_url {
-                item["base_url"] = json!(base);
-            }
-            if let Some(style) = entry.api_style {
-                item["api_style"] = json!(style);
-            }
-            if !entry.models.is_empty() {
-                item["models"] =
-                    json!(entry.models.into_iter().map(|m| m.name).collect::<Vec<_>>());
-            }
-            providers.push(item);
+            let models = entry.models.into_iter().map(|model| model.name);
+            providers.push(json!(NewProvider {
+                id: entry.id,
+                base_url: entry.base_url,
+                api_style: entry.api_style,
+                models: models.collect(),
+            }));
         }
         ConfigChange::Remove(id) => {
-            let fallback = state["fallback_model"]
-                .as_str()
-                .and_then(|model| model.split_once('/'))
-                .map(|(prefix, _)| prefix.trim())
-                .filter(|prefix| providers.iter().any(|entry| entry["id"] == *prefix))
-                .or_else(|| state["fallback_provider"].as_str().map(str::trim));
-            if fallback == Some(id.as_str())
+            if foreign::view::<Fallback<'_>>(&*state).provider(&providers) == Some(&id)
                 && let Some(fields) = state.as_object_mut()
             {
                 fields.remove("fallback_provider");
                 fields.remove("fallback_model");
             }
-            providers.retain(|entry| entry["id"] != id);
+            providers.retain(|entry| !is_provider(entry, &id));
             if !removed.iter().any(|v| v == &id) {
                 removed.push(json!(id));
             }
@@ -573,20 +559,108 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
             fields.remove("providers");
         }
     } else {
-        state["providers"] = json!(providers);
+        set(state, "providers", Value::Array(providers));
     }
-    if Some(&removed) != raw[REMOVED].as_array()
+    if saved.removed_providers.as_ref() != Some(&removed)
         && (!removed.is_empty() || raw.get(REMOVED).is_some())
     {
-        state[REMOVED] = json!(removed);
+        set(state, REMOVED, Value::Array(removed));
+    }
+}
+
+/// `router` of the configuration. The router reads its other keys itself.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RouterConfig {
+    router: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RouterLimits {
+    network: Value,
+    rate_limit: Value,
+}
+
+/// The provider lists of `state.yml`. An entry keeps the keys that Vis does not know.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Saved {
+    #[serde(deserialize_with = "foreign::values")]
+    providers: Vec<Value>,
+    #[serde(deserialize_with = "listed")]
+    removed_providers: Option<Vec<Value>>,
+}
+
+/// The rows of a list as they are. `None` when it is not a list.
+fn listed<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<Value>>, D::Error> {
+    let Value::Array(rows) = Value::deserialize(from)? else {
+        return Ok(None);
+    };
+    Ok(Some(rows))
+}
+
+/// A provider that the user adds in Settings.
+#[derive(Serialize)]
+struct NewProvider {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    api_style: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    models: Vec<String>,
+}
+
+/// The model that Vis takes when the default does not answer.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Fallback<'a> {
+    /// `provider/model`.
+    #[serde(borrow, deserialize_with = "word")]
+    fallback_model: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    fallback_provider: Option<Cow<'a, str>>,
+}
+
+impl Fallback<'_> {
+    /// The provider of the fallback, when `providers` can name it.
+    fn provider(&self, providers: &[Value]) -> Option<&str> {
+        let model = self.fallback_model.as_deref();
+        model
+            .and_then(|model| model.split_once('/'))
+            .map(|(prefix, _)| prefix.trim())
+            .filter(|prefix| providers.iter().any(|entry| is_provider(entry, prefix)))
+            .or_else(|| self.fallback_provider.as_deref().map(str::trim))
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    id: Option<Cow<'a, str>>,
+}
+
+fn is_provider(entry: &Value, id: &str) -> bool {
+    foreign::view::<Named<'_>>(entry).id.as_deref() == Some(id)
+}
+
+/// Set one key of `state.yml`. The file keeps the keys that Vis does not know.
+fn set(state: &mut Value, key: &str, value: Value) {
+    if state.is_null() {
+        *state = Value::Object(Map::new());
+    }
+    if let Some(fields) = state.as_object_mut() {
+        fields.insert(key.into(), value);
     }
 }
 
 fn set_accounts(state: &mut Value, provider: &str, rows: &[AccountEntry]) {
-    if !state[ACCOUNTS].is_object() {
-        state[ACCOUNTS] = json!({});
+    if !state.get(ACCOUNTS).is_some_and(Value::is_object) {
+        set(state, ACCOUNTS, Value::Object(Map::new()));
     }
-    let Some(all) = state[ACCOUNTS].as_object_mut() else {
+    let Some(all) = state.get_mut(ACCOUNTS).and_then(Value::as_object_mut) else {
         return;
     };
     if rows.is_empty() {
@@ -606,15 +680,24 @@ fn set_accounts(state: &mut Value, provider: &str, rows: &[AccountEntry]) {
 }
 
 fn set_provider(providers: &mut Vec<Value>, id: &str, key: &str, value: Option<String>) {
-    if let Some(entry) = providers.iter_mut().find(|p| p["id"] == id) {
+    if let Some(entry) = providers.iter_mut().find(|entry| is_provider(entry, id)) {
         if let Some(value) = value {
-            entry[key] = json!(value);
+            set(entry, key, Value::String(value));
         } else if let Some(fields) = entry.as_object_mut() {
             fields.remove(key);
         }
     } else if let Some(value) = value {
         providers.push(json!({"id":id, (key):value}));
     }
+}
+
+/// The measurements of one request, and the step that sent it.
+#[derive(Serialize)]
+struct Traffic<'a> {
+    #[serde(flatten)]
+    data: Value,
+    turn_id: &'a str,
+    iteration: u64,
 }
 
 struct Journal;
@@ -627,10 +710,13 @@ impl Observer for Journal {
         }
     }
 
-    fn traffic(&self, run: &Run, iteration: u64, mut data: Value) {
-        data["turn_id"] = json!(run.turn_id);
-        data["iteration"] = json!(iteration);
-        glog!(session = run.session_id; "LLM transport {data}");
+    fn traffic(&self, run: &Run, iteration: u64, data: Value) {
+        let report = json!(Traffic {
+            data,
+            turn_id: &run.turn_id,
+            iteration,
+        });
+        glog!(session = run.session_id; "LLM transport {report}");
     }
 }
 

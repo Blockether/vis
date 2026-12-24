@@ -1,6 +1,6 @@
 use super::*;
 use crate::{host::mcp::resources as mcp_resources, turns::task_wait::Waited};
-use std::{num::NonZeroU64, time::Instant};
+use std::{borrow::Cow, num::NonZeroU64, time::Instant};
 use vis_gateway_core::{
     agents::{GuestOutcome, GuestState},
     views::Owner,
@@ -9,6 +9,16 @@ use vis_guest::native::{session_arguments, session_result};
 
 const WAIT_MAX: Duration = Duration::from_secs(1_800);
 const POLL: Duration = Duration::from_millis(50);
+
+/// A file target as the row that a listing gave.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    filename: Option<Cow<'a, str>>,
+}
 
 impl Services {
     pub(super) async fn invoke(
@@ -145,12 +155,16 @@ impl Services {
         let Some(owners) = self.dispatch.bindings.mcp.as_deref() else {
             return Ok(None);
         };
-        let target = args.get("target").unwrap_or(&Value::Null);
-        let Some(id) = target
-            .as_str()
-            .or_else(|| target["id"].as_str())
-            .or_else(|| target["filename"].as_str())
-        else {
+        let named: Named<'_>;
+        let id = match args.get("target") {
+            Some(Value::String(id)) => Some(id.as_str()),
+            Some(target) => {
+                named = foreign::view(target);
+                named.id.as_deref().or(named.filename.as_deref())
+            }
+            None => None,
+        };
+        let Some(id) = id else {
             return Ok(None);
         };
         let registry = &request.gw.services().mcp;

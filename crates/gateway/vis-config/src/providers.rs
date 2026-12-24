@@ -1,15 +1,21 @@
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
+use vis_contract::foreign;
 
 /// The configured fleet, before the router adds built-in provider metadata.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ProviderConfig {
+    #[serde(deserialize_with = "providers")]
     pub providers: Vec<ConfiguredProvider>,
+    #[serde(deserialize_with = "word")]
     pub default_provider: Option<String>,
+    #[serde(deserialize_with = "word")]
     pub default_model: Option<String>,
+    #[serde(deserialize_with = "word")]
     pub fallback_provider: Option<String>,
+    #[serde(deserialize_with = "word")]
     pub fallback_model: Option<String>,
 }
 
@@ -59,108 +65,6 @@ impl std::fmt::Debug for ConfiguredModel {
     }
 }
 
-fn pick(value: &Value, key: &str) -> Option<String> {
-    value[key].as_str().map(str::to_owned)
-}
-
-/// `Some(None)` for null or absent, `None` when `read` refuses the value.
-pub(crate) fn field<T>(value: &Value, read: impl FnOnce(&Value) -> Option<T>) -> Option<Option<T>> {
-    if value.is_null() {
-        Some(None)
-    } else {
-        read(value).map(Some)
-    }
-}
-
-fn text(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_owned)
-}
-
-fn model(v: &Value) -> Option<ConfiguredModel> {
-    let (name, options) = if let Some(name) = v.as_str() {
-        (name.to_owned(), BTreeMap::new())
-    } else {
-        (
-            text(&v["name"])?,
-            options(
-                v,
-                &[
-                    "name",
-                    "api_style",
-                    "context",
-                    "input_limit",
-                    "output_limit",
-                ],
-            )?,
-        )
-    };
-    Some(ConfiguredModel {
-        name,
-        api_style: field(&v["api_style"], text)?,
-        context: field(&v["context"], Value::as_u64)?,
-        input_limit: field(&v["input_limit"], Value::as_u64)?,
-        output_limit: field(&v["output_limit"], Value::as_u64)?,
-        options,
-    })
-}
-
-fn options(v: &Value, known: &[&str]) -> Option<BTreeMap<String, Value>> {
-    Some(
-        v.as_object()?
-            .iter()
-            .filter(|(k, _)| !known.contains(&k.as_str()))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-    )
-}
-
-fn provider(v: &Value) -> Option<ConfiguredProvider> {
-    let models = if let Some(models) = v.get("models") {
-        models
-            .as_array()?
-            .iter()
-            .map(model)
-            .collect::<Option<_>>()?
-    } else {
-        Vec::new()
-    };
-    Some(ConfiguredProvider {
-        id: text(&v["id"])?,
-        base_url: field(&v["base_url"], text)?,
-        api_style: field(&v["api_style"], text)?,
-        compatibility: field(&v["compatibility"], text)?,
-        api_key: field(&v["api_key"], text)?,
-        api_key_command: field(&v["api_key_command"], |c| {
-            if let Some(command) = text(c) {
-                Some(Command::Shell(command))
-            } else {
-                c.as_array()?
-                    .iter()
-                    .map(text)
-                    .collect::<Option<_>>()
-                    .map(Command::Args)
-            }
-        })?,
-        models,
-        reasoning_level: field(&v["reasoning_level"], text)?,
-        reasoning_effort: field(&v["reasoning_effort"], text)?,
-        options: options(
-            v,
-            &[
-                "id",
-                "base_url",
-                "api_style",
-                "compatibility",
-                "api_key",
-                "api_key_command",
-                "models",
-                "reasoning_level",
-                "reasoning_effort",
-            ],
-        )?,
-    })
-}
-
 impl ProviderConfig {
     pub(crate) fn reasoning_defaults(&self, provider: Option<&str>) -> [Option<String>; 2] {
         let wanted = provider
@@ -187,19 +91,7 @@ impl ProviderConfig {
 
     /// Read provider settings without resolving environment values.
     pub fn read(value: &Value) -> Self {
-        // A bad entry does not hide the rest of the fleet on a lenient read.
-        Self {
-            providers: value["providers"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(provider)
-                .collect(),
-            default_provider: pick(value, "default_provider"),
-            default_model: pick(value, "default_model"),
-            fallback_provider: pick(value, "fallback_provider"),
-            fallback_model: pick(value, "fallback_model"),
-        }
+        foreign::view(value)
     }
 }
 
@@ -215,7 +107,19 @@ impl std::fmt::Debug for Command {
         out.write_str("Command(..)")
     }
 }
-fn models<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ConfiguredModel>, D::Error> {
+fn word<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Ok(foreign::word(from)?.map(Cow::into_owned))
+}
+
+/// A bad entry does not hide the rest of the fleet.
+fn providers<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<ConfiguredProvider>, D::Error> {
+    let rows = foreign::values(from)?.into_iter();
+    Ok(rows
+        .filter_map(|row| serde_json::from_value(row).ok())
+        .collect())
+}
+
+fn models<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ConfiguredModel>, D::Error> {
     let values = Vec::<Value>::deserialize(d)?;
     values
         .into_iter()
@@ -242,7 +146,7 @@ mod tests {
             "fallback_model": "second/other", "providers": [
                 {"id":"test", "base_url":"https://example.test", "api_style":"chat",
                  "compatibility":"other", "api_key_command":["test", "arg"],
-                 "reasoning_level":"high", "reasoning_effort":"medium", "extra":true,
+                 "reasoning_level":"high", "reasoning_effort":"medium", "extra":true, "weight":0.5,
                  "models":["simple", {"name":"full", "api_style":"responses", "context":10,
                      "input_limit":6,"output_limit":4,"extra":{"nested":true}}]},
                 {"id":"second", "api_key":null, "api_key_command":"test", "models":[]},
@@ -251,6 +155,7 @@ mod tests {
         });
         let typed = serde_json::from_value::<ProviderConfig>(expected.clone()).unwrap();
         assert_eq!(ProviderConfig::read(&expected), typed);
+        assert_eq!(typed.providers[0].options["weight"], json!(0.5));
 
         let mut mixed = expected;
         let providers = mixed["providers"].as_array_mut().unwrap();

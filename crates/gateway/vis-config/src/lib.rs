@@ -37,7 +37,7 @@ pub use settings::SettingSpec;
     clippy::expect_used,
     reason = "the build embeds these tables and the tests read them"
 )]
-fn read_generated(bytes: &[u8]) -> serde_json::Value {
+fn read_generated<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> T {
     let body = vis_codec::compression::decompress(bytes, 128 * 1024)
         .expect("Valid generated settings data");
     serde_json::from_slice(&body).expect("Valid generated settings JSON")

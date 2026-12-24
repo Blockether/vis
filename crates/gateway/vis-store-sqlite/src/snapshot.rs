@@ -5,6 +5,7 @@ use crate::{
     sessions::latest_state, turns::latest_turn,
 };
 use rusqlite::{Connection, params_from_iter, types::Value as Sql};
+use serde::Serialize;
 use serde_json::{Map, Value as S, json};
 use std::collections::BTreeMap;
 
@@ -12,6 +13,20 @@ const INVALID: Error = Error::Invalid("The session snapshot tree is damaged");
 const INCOMPLETE: Error = Error::Invalid("An attachment payload is not readable");
 
 use crate::snapshot_plan::{Fields, Invalid, Plan, s, set, text};
+
+/// Where an imported session comes from: a snapshot or an ATIF file.
+#[derive(Serialize)]
+struct Imported<'a> {
+    session_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    atif_sha256: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    atif_model_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot_sha256: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<&'a str>,
+}
 
 impl From<Invalid> for Error {
     fn from(Invalid(reason): Invalid) -> Self {
@@ -225,18 +240,16 @@ impl SqliteStore {
             }
             let now = now_ms();
             let (sid, state_id) = (new_id(db)?,new_id(db)?);
-            let mut imported = serde_json::json!({"session_id":plan.original});
-            if input.is_atif {
-                imported["atif_sha256"] = serde_json::json!(input.sha256);
-                if let Some(model) = plan.atif_model_name() {
-                    imported["atif_model_name"] = serde_json::json!(model);
-                }
-            } else {
-                imported["snapshot_sha256"] = serde_json::json!(input.sha256);
-            }
-            if let Some(key) = &input.key { imported["key"] = serde_json::json!(key); }
+            let digest = Some(input.sha256.as_str());
+            let imported = serde_json::to_string(&Imported {
+                session_id: &plan.original,
+                atif_sha256: digest.filter(|_| input.is_atif),
+                atif_model_name: plan.atif_model_name().filter(|_| input.is_atif),
+                snapshot_sha256: digest.filter(|_| !input.is_atif),
+                key: input.key.as_deref(),
+            })?;
             let mut target_soul = plan.soul();
-            set(&mut target_soul,&[("id",s(&sid)),("claimed_at",json!(now)),("owner_id",s("local")),("imported_from",s(&imported.to_string()))]);
+            set(&mut target_soul,&[("id",s(&sid)),("claimed_at",json!(now)),("owner_id",s("local")),("imported_from",s(&imported))]);
             insert(db,"session_soul",target_soul,None)?;
             let root_id = crate::roots::insert_root(db, &input.root)?;
             let mut target_state = plan.state();

@@ -8,11 +8,12 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
 pub use vis_contract::shell::ShellStart;
 use vis_contract::{
     config::Sandbox,
     event::Payload,
+    foreign,
     gateway::{QueuePaused, Turn},
     open::or_default,
     provider::AuthStatus,
@@ -57,24 +58,60 @@ pub struct RouteRow {
 impl RouteRow {
     /// The rows of a whole catalog snapshot, with the models that `wanted` names.
     pub fn from_snapshot(snapshot: &Value, wanted: &[ModelPin]) -> Vec<Self> {
-        let rows = snapshot["providers"].as_array().into_iter().flatten();
+        let Catalog { providers } = foreign::view(snapshot);
+        let rows = providers.into_iter();
         rows.filter_map(|row| {
-            let provider = row["id"].as_str()?;
-            let offered = row["models"].as_array().into_iter().flatten();
+            let provider = row.id?;
             Some(Self {
-                provider: provider.to_owned(),
-                is_usable: AuthStatus::deserialize(&row["status"])
+                is_usable: AuthStatus::deserialize(&row.status)
                     .map_or(true, |status| status.is_usable()),
                 models: wanted
                     .iter()
                     .filter(|pin| pin.provider == provider)
-                    .filter(|pin| offered.clone().any(|model| *model == pin.model))
+                    .filter(|pin| row.models.iter().any(|model| *model == pin.model))
                     .map(|pin| pin.model.clone())
                     .collect(),
+                provider: provider.into_owned(),
             })
         })
         .collect()
     }
+}
+
+/// The part of a catalog snapshot that the gateway reads. The rest goes to the clients as it is.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Catalog<'a> {
+    #[serde(borrow, deserialize_with = "foreign::rows")]
+    pub(crate) providers: Vec<CatalogProvider<'a>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct CatalogProvider<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    pub(crate) id: Option<Cow<'a, str>>,
+    status: Value,
+    #[serde(borrow, deserialize_with = "foreign::texts")]
+    models: Vec<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::rows")]
+    pub(crate) accounts: Vec<CatalogAccount<'a>>,
+    #[serde(borrow, deserialize_with = "foreign::rows")]
+    pub(crate) model_details: Vec<CatalogDetail<'a>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct CatalogAccount<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    pub(crate) account: Option<Cow<'a, str>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct CatalogDetail<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    pub(crate) name: Option<Cow<'a, str>>,
 }
 
 /// The router owns the model catalog and makes no live call for `Probe::None`.

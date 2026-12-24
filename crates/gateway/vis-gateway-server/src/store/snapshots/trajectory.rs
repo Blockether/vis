@@ -1,6 +1,8 @@
 use super::*;
-use serde::Deserialize as _;
+use serde::Deserialize;
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use vis_contract::foreign;
 use vis_gateway_core::snapshot::trajectory::{
     Budget, CacheWarm, Document, ExtraMetrics, File, Metrics, ModelCall, Parent, StoredTurn,
     Trajectory,
@@ -42,13 +44,21 @@ pub(super) fn run(
         scrub: &mut scrub,
         budget: Budget::new(limit),
     };
-    let mut value = build.document(&top, info.as_ref(), 0)?.json;
+    let mut value = json!(build.document(&top, info.as_ref(), 0)?);
     scrub.json(&mut value);
     Ok(Some(value))
 }
 
+/// The part of a request health that a trajectory shows.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Health {
+    #[serde(rename = "cache-warms", deserialize_with = "foreign::values")]
+    cache_warms: Vec<Value>,
+}
+
 fn warms(health: &Value) -> Vec<CacheWarm> {
-    let warms = health["cache-warms"].as_array().into_iter().flatten();
+    let warms = foreign::view::<Health>(health).cache_warms.into_iter();
     warms
         .filter_map(|warm| CacheWarm::deserialize(warm).ok())
         .collect()

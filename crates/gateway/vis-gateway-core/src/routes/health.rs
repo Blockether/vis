@@ -3,6 +3,7 @@ pub(super) const ROUTES: super::Area = &[
     (crate::Method::Get, "/readyz", health),
 ];
 
+use super::common::answer;
 use crate::{ApiError, Gateway, Params, Request, Response, ports::BoxFuture, secret_eq};
 use serde_json::json;
 
@@ -19,14 +20,10 @@ pub(super) fn health<'a>(
                 "The gateway is starting.",
             ));
         }
-        let mut data = gateway.status().await;
-        data["status"] = json!("ok");
-        data["secret_match"] = json!(
-            request
-                .headers
-                .get("x-vis-gateway-secret")
-                .is_some_and(|s| secret_eq(&gateway.config.token, s))
-        );
-        Ok(Response::json(200, &data))
+        let mut status = gateway.status().await;
+        status.status = "ok";
+        let secret = request.headers.get("x-vis-gateway-secret");
+        status.secret_match = Some(secret.is_some_and(|s| secret_eq(&gateway.config.token, s)));
+        answer(200, json!(status))
     })
 }

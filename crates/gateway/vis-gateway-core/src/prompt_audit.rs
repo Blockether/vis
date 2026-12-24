@@ -11,13 +11,18 @@
 //! A part key is `owner | label`, so a part keeps its key when another part moves.
 //! A variant is `runtime/leader|subagent/interactive|cli`.
 
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
+use vis_contract::{
+    foreign,
+    gateway::{
+        PromptAuditAuthor, PromptAuditDecision, PromptAuditOwner, PromptAuditPart,
+        PromptAuditStatus, PromptAuditVariant, PromptAuditVerdict, PromptPart, SessionPrompt,
+        SessionRole,
+    },
+};
 
-/// The verdicts of a decision.
-pub const VERDICTS: [&str; 4] = ["keep", "rewrite", "move", "question"];
-/// The roles of a variant.
-pub const AUDIENCES: [&str; 2] = ["leader", "subagent"];
 /// The longest part text that a change request quotes.
 const QUOTE_CHARS: usize = 4000;
 /// Times above this are milliseconds, not Unix seconds: 10^11 seconds is the year 5138.
@@ -34,38 +39,105 @@ pub fn seconds(value: i64) -> i64 {
 }
 
 /// A ledger time as the wire gives it: Unix milliseconds.
-pub fn wire_ms(value: i64) -> i64 {
-    seconds(value).saturating_mul(1000)
+fn wire_ms(value: i64) -> u64 {
+    u64::try_from(seconds(value).saturating_mul(1000)).unwrap_or_default()
 }
 
-/// The text of a field, empty when the row has none.
-pub fn text<'a>(row: &'a Value, key: &str) -> &'a str {
-    row.get(key).and_then(Value::as_str).unwrap_or_default()
+/// The audited baseline of one variant in `baseline.json`.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Audited {
+    #[serde(deserialize_with = "foreign::integer")]
+    at: Option<i64>,
+    #[serde(deserialize_with = "text")]
+    digest: String,
+    #[serde(deserialize_with = "foreign::count")]
+    tokens: Option<u64>,
+    #[serde(deserialize_with = "text")]
+    note: String,
+    /// The audited parts by their keys.
+    #[serde(deserialize_with = "foreign::fields")]
+    parts: Option<Map<String, Value>>,
 }
 
-/// The number of a field, zero when the row has none.
-pub fn int(row: &Value, key: &str) -> i64 {
-    row.get(key).and_then(Value::as_i64).unwrap_or(0)
+/// One audited part in `baseline.json`.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+struct AuditedPart<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    digest: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "foreign::count")]
+    tokens: Option<u64>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    owner: Cow<'a, str>,
 }
 
-/// The rows of an array field, empty when the row has none.
-fn array<'a>(row: &'a Value, key: &str) -> &'a [Value] {
-    row.get(key)
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
+/// One row of `decisions.jsonl`. A person can edit the file, so a value of another type or an
+/// unknown word counts as absent.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Decision {
+    #[serde(deserialize_with = "text")]
+    pub id: String,
+    #[serde(deserialize_with = "time")]
+    pub at: i64,
+    #[serde(deserialize_with = "author")]
+    pub by: Option<PromptAuditAuthor>,
+    #[serde(deserialize_with = "text")]
+    pub key: String,
+    #[serde(deserialize_with = "text")]
+    pub variant: String,
+    #[serde(deserialize_with = "text")]
+    pub digest: String,
+    #[serde(deserialize_with = "verdict")]
+    pub verdict: Option<PromptAuditVerdict>,
+    #[serde(deserialize_with = "text")]
+    pub note: String,
+    /// The note that closed the decision. A later `resolve` row has it.
+    #[serde(skip_serializing, deserialize_with = "word")]
+    pub resolved: Option<String>,
+    #[serde(rename = "type", skip_serializing, deserialize_with = "text")]
+    pub(crate) kind: String,
 }
 
-/// Put a field into a JSON object.
-pub fn set(row: &mut Value, key: &str, value: Value) {
-    if let Some(fields) = row.as_object_mut() {
-        fields.insert(key.to_owned(), value);
-    }
+/// The row of `decisions.jsonl` that closes a decision.
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename = "resolve")]
+pub struct Resolve<'a> {
+    pub id: &'a str,
+    pub note: &'a str,
+    pub at: i64,
+}
+
+fn word<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Ok(foreign::word(from)?.map(Cow::into_owned))
+}
+
+/// A text, empty when it is absent.
+pub fn text<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    foreign::text(from).map(Cow::into_owned)
+}
+
+fn time<'de, D: Deserializer<'de>>(from: D) -> Result<i64, D::Error> {
+    foreign::integer(from).map(Option::unwrap_or_default)
+}
+
+fn author<'de, D: Deserializer<'de>>(from: D) -> Result<Option<PromptAuditAuthor>, D::Error> {
+    Ok(foreign::word(from)?.and_then(|word| PromptAuditAuthor::from_wire(&word)))
+}
+
+/// The word of a verdict, or nothing when it is not one.
+pub fn verdict<'de, D>(from: D) -> Result<Option<PromptAuditVerdict>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(foreign::word(from)?.and_then(|word| PromptAuditVerdict::from_wire(&word)))
 }
 
 /// The name of a variant: a runtime, a role and the interactive flag.
-pub fn variant(runtime: &str, audience: &str, interactive: bool) -> String {
+pub fn variant(runtime: &str, audience: SessionRole, interactive: bool) -> String {
     let mode = if interactive { "interactive" } else { "cli" };
-    format!("{runtime}/{audience}/{mode}")
+    format!("{runtime}/{}/{mode}", audience.wire())
 }
 
 /// The key of a part: its owner and its label.
@@ -73,216 +145,169 @@ pub fn key(owner: &str, label: &str) -> String {
     format!("{owner} | {label}")
 }
 
-/// `new` when the baseline has no such key, `changed` when its digest differs.
-pub fn status(audited: &Value, key: &str, digest: &str) -> &'static str {
-    match audited
-        .get(key)
-        .and_then(|row| row.get("digest"))
-        .and_then(Value::as_str)
-    {
-        None => "new",
-        Some(before) if before == digest => "same",
-        Some(_) => "changed",
+impl Audited {
+    /// `new` when the baseline has no such key, `changed` when its digest differs.
+    fn status(&self, key: &str, digest: &str) -> PromptAuditStatus {
+        let part = self.parts.as_ref().and_then(|parts| parts.get(key));
+        let AuditedPart { digest: before, .. } = part.map(foreign::view).unwrap_or_default();
+        match before {
+            None => PromptAuditStatus::New,
+            Some(before) if before == digest => PromptAuditStatus::Same,
+            Some(_) => PromptAuditStatus::Changed,
+        }
     }
 }
 
 /// One variant of the audit: the parts of a rendered prompt against the baseline
 /// entry of the same variant.
-pub fn snapshot(prompt: &Value, audited: &Value) -> Value {
-    let audited_parts = audited.get("parts");
-    let runtime = prompt
-        .get("runtime")
-        .and_then(|row| row.get("id"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let audience = match text(prompt, "audience") {
-        "" => "leader",
-        audience => audience,
-    };
-    let interactive = prompt
-        .get("interactive")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+pub fn snapshot(prompt: &SessionPrompt, audited: &Audited) -> PromptAuditVariant {
     let mut parts = Vec::new();
-    let mut owners: BTreeMap<String, i64> = BTreeMap::new();
-    for message in array(prompt, "messages") {
-        let tag = text(message, "tag");
-        for part in array(message, "parts") {
-            let owner = text(part, "owner");
-            let tokens = int(part, "tokens");
+    let mut owners: BTreeMap<&str, u64> = BTreeMap::new();
+    for message in &prompt.messages {
+        for part in &message.parts {
             owners
-                .entry(owner.to_owned())
-                .and_modify(|sum| *sum = sum.saturating_add(tokens))
-                .or_insert(tokens);
-            parts.push(part_row(part, tag, audited_parts));
+                .entry(&part.owner)
+                .and_modify(|sum| *sum = sum.saturating_add(part.tokens))
+                .or_insert(part.tokens);
+            parts.push(part_row(part, &message.tag, audited));
         }
     }
-    let mut removed: Vec<String> = audited_parts
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .map(|(key, _)| key.clone())
-        .filter(|key| !parts.iter().any(|row| text(row, "key") == key.as_str()))
+    let mut removed: Vec<String> = audited
+        .parts
+        .iter()
+        .flat_map(Map::keys)
+        .filter(|key| !parts.iter().any(|row| row.key == **key))
+        .cloned()
         .collect();
     removed.sort();
-    let mut owners: Vec<(String, i64)> = owners.into_iter().collect();
-    owners.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    json!({
-        "variant": variant(runtime, audience, interactive),
-        "runtime": runtime,
-        "audience": audience,
-        "interactive": interactive,
-        "tokens": int(prompt, "tokens"),
-        "chars": int(prompt, "chars"),
-        "digest": text(prompt, "digest"),
-        "token_source": match text(prompt, "token_source") {
-            "" => "estimate",
-            source => source,
-        },
-        "baseline_at": audited.get("at").and_then(Value::as_i64).map(wire_ms),
-        "by_owner": owners
-            .into_iter()
-            .map(|(owner, tokens)| json!({"owner":owner,"tokens":tokens}))
-            .collect::<Vec<_>>(),
-        "parts": parts,
-        "removed": removed,
-    })
+    let mut by_owner: Vec<_> = owners
+        .into_iter()
+        .map(|(owner, tokens)| PromptAuditOwner {
+            owner: owner.into(),
+            tokens,
+        })
+        .collect();
+    // The owners are in the order of their names, and the sort keeps it for equal counts.
+    by_owner.sort_by_key(|row| std::cmp::Reverse(row.tokens));
+    PromptAuditVariant {
+        variant: variant(&prompt.runtime.id, prompt.audience, prompt.interactive),
+        runtime: prompt.runtime.id.clone(),
+        audience: prompt.audience,
+        interactive: prompt.interactive,
+        tokens: prompt.tokens,
+        chars: prompt.chars,
+        digest: prompt.digest.clone(),
+        token_source: prompt.token_source,
+        baseline_at: audited.at.map(wire_ms),
+        by_owner,
+        parts,
+        removed,
+    }
 }
 
 /// One part of a variant, with its status against the baseline.
-fn part_row(part: &Value, message: &str, audited: Option<&Value>) -> Value {
-    let owner = match text(part, "owner") {
+fn part_row(part: &PromptPart, message: &str, audited: &Audited) -> PromptAuditPart {
+    let owner = match part.owner.as_str() {
         "" => "unknown",
         owner => owner,
     };
-    let label = text(part, "label");
-    let key = key(owner, label);
-    let digest = text(part, "digest");
-    let mut row = json!({
-        "key": key,
-        "message": message,
-        "owner": owner,
-        "label": label,
-        "tokens": int(part, "tokens"),
-        "chars": int(part, "chars"),
-        "digest": digest,
-        "content": text(part, "content"),
-        "status": audited.map_or("new", |audited| status(audited, &key, digest)),
-    });
-    if let Some(path) = part.get("path").and_then(Value::as_str) {
-        set(&mut row, "path", json!(path));
+    let key = key(owner, &part.label);
+    PromptAuditPart {
+        status: audited.status(&key, &part.digest),
+        key,
+        message: message.into(),
+        owner: owner.into(),
+        label: part.label.clone(),
+        tokens: part.tokens,
+        chars: part.chars,
+        digest: part.digest.clone(),
+        content: part.content.clone(),
+        path: part.path.clone(),
+        audience: part.audience,
     }
-    if let Some(scope) = part.get("audience").and_then(Value::as_str) {
-        set(&mut row, "audience", json!(scope));
-    }
-    row
 }
 
 /// Read the rows of `decisions.jsonl`. A `resolve` row closes the decision that it
 /// names, so the earlier decision carries `resolved`.
-pub fn folded(log: &str) -> Vec<Value> {
-    let mut rows: Vec<Value> = Vec::new();
+pub fn folded(log: &str) -> Vec<Decision> {
+    let mut rows: Vec<Decision> = Vec::new();
     for line in log.lines().filter(|line| !line.trim().is_empty()) {
-        let Ok(row) = serde_json::from_str::<Value>(line) else {
+        let Ok(row) = foreign::read::<Decision>(line) else {
             continue;
         };
-        if text(&row, "type") != "resolve" {
+        if row.kind != "resolve" {
             rows.push(row);
             continue;
         }
-        let id = text(&row, "id").to_owned();
-        if id.is_empty() {
-            continue;
-        }
-        let note = text(&row, "note");
-        if let Some(prior) = rows.iter_mut().find(|prior| text(prior, "id") == id) {
-            set(prior, "resolved", json!(note));
+        let mut priors = rows.iter_mut().filter(|_| !row.id.is_empty());
+        if let Some(prior) = priors.find(|prior| prior.id == row.id) {
+            prior.resolved = Some(row.note);
         }
     }
     rows
 }
 
 /// One decision on the wire. `stale` tells that the text of its part changed since.
-pub fn decision(row: &Value, stale: bool) -> Value {
-    json!({
-        "id": text(row, "id"),
-        "at": wire_ms(int(row, "at")),
-        "by": match text(row, "by") {
-            "" => "human",
-            by => by,
-        },
-        "key": text(row, "key"),
-        "variant": text(row, "variant"),
-        "digest": text(row, "digest"),
-        "verdict": match text(row, "verdict") {
-            "" => "keep",
-            verdict => verdict,
-        },
-        "note": text(row, "note"),
-        "resolved": row.get("resolved").cloned().unwrap_or(Value::Null),
-        "stale": stale,
-    })
-}
-
-/// The digest of a part now, when the audit holds it.
-pub fn digest_of<'a>(variants: &'a [Value], variant: &str, key: &str) -> Option<&'a str> {
-    variants
-        .iter()
-        .find(|row| row["variant"] == variant)?
-        .get("parts")?
-        .as_array()?
-        .iter()
-        .find(|part| part["key"] == key)?
-        .get("digest")?
-        .as_str()
+pub fn decision(row: &Decision, stale: bool) -> PromptAuditDecision {
+    PromptAuditDecision {
+        id: row.id.clone(),
+        at: wire_ms(row.at),
+        by: row.by.unwrap_or(PromptAuditAuthor::Human),
+        key: row.key.clone(),
+        variant: row.variant.clone(),
+        digest: row.digest.clone(),
+        verdict: row.verdict.unwrap_or(PromptAuditVerdict::Keep),
+        note: row.note.clone(),
+        resolved: row.resolved.clone(),
+        stale,
+    }
 }
 
 /// The part of a variant, when the audit holds it.
-pub fn part<'a>(variants: &'a [Value], variant: &str, key: &str) -> Option<&'a Value> {
-    variants
-        .iter()
-        .find(|row| row["variant"] == variant)?
-        .get("parts")?
-        .as_array()?
-        .iter()
-        .find(|part| part["key"] == key)
+pub fn part<'a>(
+    variants: &'a [PromptAuditVariant],
+    variant: &str,
+    key: &str,
+) -> Option<&'a PromptAuditPart> {
+    let variant = variants.iter().find(|row| row.variant == variant)?;
+    variant.parts.iter().find(|part| part.key == key)
 }
 
 /// The new `baseline.json` document: the current parts of each variant.
-pub fn baseline(variants: &[Value], at: u64, note: &str) -> Value {
-    let mut doc = Map::new();
-    for row in variants {
-        let parts: Map<String, Value> = row["parts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|part| {
-                (
-                    part["key"].as_str().unwrap_or_default().to_owned(),
-                    json!({
-                        "digest": part["digest"],
-                        "tokens": part["tokens"],
-                        "owner": part["owner"],
-                    }),
-                )
-            })
-            .collect();
-        doc.insert(
-            row["variant"].as_str().unwrap_or_default().to_owned(),
-            json!({
-                "at": at,
-                "digest": row["digest"],
-                "tokens": row["tokens"],
-                "note": note,
-                "parts": parts,
-            }),
-        );
-    }
-    Value::Object(doc)
+pub fn baseline(variants: &[PromptAuditVariant], at: i64, note: &str) -> Value {
+    let audited = |row: &PromptAuditVariant| Audited {
+        at: Some(at),
+        digest: row.digest.clone(),
+        tokens: Some(row.tokens),
+        note: note.into(),
+        parts: Some(row.parts.iter().map(audited_part).collect()),
+    };
+    let rows = variants.iter();
+    Value::Object(
+        rows.map(|row| (row.variant.clone(), json!(audited(row))))
+            .collect(),
+    )
+}
+
+fn audited_part(part: &PromptAuditPart) -> (String, Value) {
+    let audited = AuditedPart {
+        digest: Some(Cow::Borrowed(&part.digest)),
+        tokens: Some(part.tokens),
+        owner: Cow::Borrowed(&part.owner),
+    };
+    (part.key.clone(), json!(audited))
+}
+
+/// A decision to send to the agent, with the text of its part now.
+#[derive(Debug)]
+pub struct ChangeRequest {
+    pub decision: PromptAuditDecision,
+    pub path: Option<String>,
+    pub content: String,
 }
 
 /// The text of the turn that sends the change requests of a session, ready to queue.
-pub fn change_request(sid: &str, rows: &[Value]) -> String {
+pub fn change_request(sid: &str, rows: &[ChangeRequest]) -> String {
     let mut text = String::from(
         "The prompt audit sent change requests for the system prompt of this project. \
          Apply each one in the source of its part, then close it.\n\n\
@@ -293,26 +318,25 @@ pub fn change_request(sid: &str, rows: &[Value]) -> String {
         "/prompt-audit/decisions/<id>/resolve and the body {\"note\": \"done in <sha>\"}, \
          or {\"note\": \"rejected: <why>\"} when you do not apply it.\n",
     );
-    for (index, row) in rows.iter().enumerate() {
-        let verdict = row["verdict"].as_str().unwrap_or("rewrite");
-        let key = row["key"].as_str().unwrap_or_default();
-        let position = index.saturating_add(1);
-        text.push_str(&format!("\n### {position}. {verdict} — `{key}`\n"));
+    for (row, position) in rows.iter().zip(1..) {
+        let decision = &row.decision;
         text.push_str(&format!(
-            "- id: {}\n- variant: {}\n",
-            row["id"].as_str().unwrap_or_default(),
-            row["variant"].as_str().unwrap_or_default()
+            "\n### {position}. {} — `{}`\n- id: {}\n- variant: {}\n",
+            decision.verdict.wire(),
+            decision.key,
+            decision.id,
+            decision.variant
         ));
-        if let Some(path) = row["path"].as_str() {
+        if let Some(path) = &row.path {
             text.push_str(&format!("- source: {path}\n"));
         }
-        if let Some(note) = row["note"].as_str().filter(|note| !note.is_empty()) {
-            text.push_str(&format!("- note: {note}\n"));
+        if !decision.note.is_empty() {
+            text.push_str(&format!("- note: {}\n", decision.note));
         }
-        if row["stale"].as_bool() == Some(true) {
+        if decision.stale {
             text.push_str("- the text changed after this request\n");
         }
-        let content = row["content"].as_str().unwrap_or_default().trim();
+        let content = row.content.trim();
         let quoted: String = content.chars().take(QUOTE_CHARS).collect();
         text.push_str("\n```text\n");
         text.push_str(&quoted);
@@ -328,13 +352,28 @@ pub fn change_request(sid: &str, rows: &[Value]) -> String {
 mod tests {
     use super::*;
 
+    fn request(note: &str, path: Option<&str>, content: &str) -> ChangeRequest {
+        ChangeRequest {
+            decision: PromptAuditDecision {
+                id: "a".into(),
+                at: 0,
+                by: PromptAuditAuthor::Human,
+                key: "vis | Common rules".into(),
+                variant: "alpha/leader/interactive".into(),
+                digest: String::new(),
+                verdict: PromptAuditVerdict::Rewrite,
+                note: note.into(),
+                resolved: None,
+                stale: true,
+            },
+            path: path.map(str::to_owned),
+            content: content.into(),
+        }
+    }
+
     #[test]
     fn a_change_request_names_the_part_its_source_and_how_to_close_it() {
-        let rows = vec![json!({
-            "id":"a","key":"vis | Common rules","variant":"alpha/leader/interactive",
-            "verdict":"rewrite","note":"too long","path":"rules.md","stale":true,
-            "content":"rules",
-        })];
+        let rows = [request("too long", Some("rules.md"), "rules")];
         let text = change_request("sid-1", &rows);
         assert!(text.starts_with("The prompt audit sent change requests"));
         assert!(text.contains("/v1/sessions/sid-1/prompt-audit/decisions/<id>/resolve"));
@@ -348,8 +387,7 @@ mod tests {
     #[test]
     fn a_long_part_is_quoted_up_to_the_limit() {
         let content = "x".repeat(QUOTE_CHARS + 10);
-        let rows =
-            vec![json!({"id":"a","key":"k","variant":"v","verdict":"keep","content":content})];
+        let rows = [request("", None, &content)];
         let text = change_request("sid", &rows);
         assert!(text.contains(&format!("{}\n…", "x".repeat(QUOTE_CHARS))));
     }

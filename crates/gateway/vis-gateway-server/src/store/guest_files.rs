@@ -1,8 +1,13 @@
 //! The confined host stages tool artifacts until the corresponding iteration commits.
 use super::{NativeStore, Worker, db};
 use crate::server::NativeRandom;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
+use vis_contract::{
+    foreign,
+    gateway::{IterationAttachmentStorage, TurnAttachmentSource},
+};
 use vis_engine::driver::{Invocation, Run};
 use vis_gateway_core::ports::Random;
 use vis_tools::{AttachmentData, AttachmentDraft, Attachments, Caller, Error, MediaInfo};
@@ -100,7 +105,7 @@ impl Active {
 
 pub(super) struct Pending {
     owner: InvocationOwner,
-    row: Value,
+    row: PendingFile,
     input: db::NewAttachment,
 }
 
@@ -127,31 +132,178 @@ fn failed<T>(_: T) -> Error {
     Error::tool("Cannot access session attachments.")
 }
 
+/// A file row that came back from a tool.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named {
+    #[serde(deserialize_with = "foreign::filled")]
+    id: Option<String>,
+}
+
+/// The limit of all pending files, in base64.
+const MAX_PENDING_BASE64: usize = 96 * 1024 * 1024;
+
+/// Where the bytes of a new file are.
+struct Bytes {
+    base64: Option<String>,
+    storage_uri: Option<String>,
+    size: i64,
+    /// The path of a file that stays on this machine.
+    path: Option<String>,
+}
+
+impl Worker {
+    /// Check the limits of the pending files and take the bytes of one more.
+    fn hold(&self, data: AttachmentData) -> db::Result<Bytes> {
+        let held = match data {
+            AttachmentData::Bytes(bytes) => {
+                let pending = self.guest_attachments.iter();
+                let total = pending
+                    .filter_map(|p| p.input.base64.as_ref())
+                    .fold(0, |total: usize, base64| total.saturating_add(base64.len()));
+                let encoded = bytes.len().div_ceil(3).saturating_mul(4);
+                if total.saturating_add(encoded) > MAX_PENDING_BASE64 {
+                    return Err(db::Error::Invalid("The pending attachments are too large."));
+                }
+                Bytes {
+                    base64: Some(vis_codec::base64::base64_encode(&bytes)),
+                    storage_uri: None,
+                    size: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+                    path: None,
+                }
+            }
+            AttachmentData::Reference { path, size } => Bytes {
+                base64: None,
+                storage_uri: Some(format!("vis-ref://{path}")),
+                size: i64::try_from(size).unwrap_or(i64::MAX),
+                path: Some(path),
+            },
+        };
+        if self.guest_attachments.len() >= 256 {
+            return Err(db::Error::Invalid("Too many pending attachments."));
+        }
+        Ok(held)
+    }
+
+    /// The version after the last file with this name, stored or pending.
+    fn next_version(&self, owner: &InvocationOwner, filename: &str) -> db::Result<i64> {
+        let stored = self.db.session_attachments_meta(&owner.run.session_id)?;
+        let stored = stored.iter().map(|row| &row.attachment.info);
+        let stored = stored
+            .filter(|info| info.filename.as_deref() == Some(filename))
+            .map(|info| info.version);
+        let pending = self.guest_attachments.iter();
+        let pending = pending
+            .filter(|p| p.owner.run == owner.run && p.input.filename.as_deref() == Some(filename))
+            .filter_map(|p| p.input.version);
+        let last = stored.chain(pending).max().unwrap_or_default();
+        Ok(last.saturating_add(1))
+    }
+
+    /// The place of the next file of this tool call.
+    fn position(&self, owner: &InvocationOwner) -> i64 {
+        let same = self.guest_attachments.iter().filter(|p| {
+            p.owner.run == owner.run
+                && p.owner.iteration == owner.iteration
+                && p.owner.tool_call == owner.tool_call
+        });
+        i64::try_from(same.count()).unwrap_or(i64::MAX)
+    }
+}
+
+/// What a guest reads about each file of the session.
+#[derive(Clone, Serialize)]
+struct FileRow {
+    id: String,
+    source: TurnAttachmentSource,
+    filename: Option<String>,
+    version: i64,
+    media_type: String,
+    kind: String,
+    size: i64,
+    position: i64,
+    turn_id: String,
+}
+
+/// A file of a stored turn or step.
+#[derive(Serialize)]
+struct StoredFile {
+    #[serde(flatten)]
+    file: FileRow,
+    is_pending: bool,
+    audience: String,
+    #[serde(flatten)]
+    call: Option<MadeBy>,
+    #[serde(flatten)]
+    reference: Option<Reference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    view_id: Option<String>,
+}
+
+/// The call that made the file.
+#[derive(Serialize)]
+struct MadeBy {
+    iteration_id: String,
+    tool_call_id: Option<String>,
+}
+
+/// A file that the running step added.
+#[derive(Clone, Serialize)]
+struct PendingFile {
+    #[serde(flatten)]
+    file: FileRow,
+    tool_call_id: String,
+    is_pending: bool,
+    audience: String,
+    #[serde(flatten)]
+    reference: Option<Reference>,
+}
+
+/// The file stays where it is on the gateway machine.
+#[derive(Clone, Serialize)]
+struct Reference {
+    storage: IterationAttachmentStorage,
+    path: String,
+}
+
+impl Reference {
+    const fn to(path: String) -> Self {
+        Self {
+            storage: IterationAttachmentStorage::Reference,
+            path,
+        }
+    }
+}
+
 fn descriptor(row: db::SessionAttachment<db::AttachmentMeta>) -> Value {
     let info = row.attachment.info;
-    let source = if row.iteration_id.is_some() {
-        "tool"
-    } else {
-        "user"
-    };
-    let mut value = json!({"id":info.id,"source":source,"filename":info.filename,"version":info.version,"media_type":info.media_type,
-        "kind":info.kind,"size":info.size,"position":info.position,"turn_id":row.turn_soul_id,"is_pending":false,"audience":info.audience});
-    if let Some(iteration) = row.iteration_id {
-        value["iteration_id"] = json!(iteration);
-        value["tool_call_id"] = json!(info.tool_call_id);
-    }
-    if let Some(path) = info
-        .storage_uri
-        .as_deref()
-        .and_then(|u| u.strip_prefix("vis-ref://"))
-    {
-        value["storage"] = "reference".into();
-        value["path"] = path.into();
-    }
-    if let Some(view) = info.view_id {
-        value["view_id"] = view.into();
-    }
-    value
+    let path = info.storage_uri.as_deref();
+    let path = path.and_then(|uri| uri.strip_prefix("vis-ref://"));
+    json!(StoredFile {
+        reference: path.map(|path| Reference::to(path.to_owned())),
+        file: FileRow {
+            id: info.id,
+            source: if row.iteration_id.is_some() {
+                TurnAttachmentSource::Tool
+            } else {
+                TurnAttachmentSource::User
+            },
+            filename: info.filename,
+            version: info.version,
+            media_type: info.media_type,
+            kind: info.kind,
+            size: info.size,
+            position: info.position,
+            turn_id: row.turn_soul_id,
+        },
+        is_pending: false,
+        audience: info.audience,
+        call: row.iteration_id.map(|iteration_id| MadeBy {
+            iteration_id,
+            tool_call_id: info.tool_call_id,
+        }),
+        view_id: info.view_id,
+    })
 }
 
 pub(crate) fn classify(filename: &str, data: &[u8], explicit: Option<&str>) -> MediaInfo {
@@ -249,42 +401,63 @@ impl Attachments for GuestFiles {
         draft: AttachmentDraft,
     ) -> Result<(Value, Option<String>), Error> {
         let owner = self.active.owner(caller)?;
-        self.store.call_blocking(move |w| {
-            if !w.db.turn_run_is_active(&owner.run.turn_id, &owner.run.run_id)? {
-                return Err(db::Error::Invalid("Attachment owner stopped."));
-            }
-            let (base64, storage_uri, size, path) = match draft.data {
-                AttachmentData::Bytes(bytes) => {
-                    let size = bytes.len() as i64;
-                    let total = w.guest_attachments.iter().filter_map(|p| p.input.base64.as_ref()).map(String::len).sum::<usize>();
-                    if total + bytes.len().div_ceil(3) * 4 > 96 * 1024 * 1024 {
-                        return Err(db::Error::Invalid("The pending attachments are too large."));
-                    }
-                    (Some(vis_codec::base64::base64_encode(&bytes)), None, size, None)
+        self.store
+            .call_blocking(move |w| {
+                if !w
+                    .db
+                    .turn_run_is_active(&owner.run.turn_id, &owner.run.run_id)?
+                {
+                    return Err(db::Error::Invalid("Attachment owner stopped."));
                 }
-                AttachmentData::Reference { path, size } => (None, Some(format!("vis-ref://{path}")), size.min(i64::MAX as u64) as i64, Some(path)),
-            };
-            if w.guest_attachments.len() >= 256 {
-                return Err(db::Error::Invalid("Too many pending attachments."));
-            }
-            let stored = w.db.session_attachments_meta(&owner.run.session_id)?;
-            let version = stored.iter().filter(|a| a.attachment.info.filename.as_deref() == Some(&draft.filename))
-                .map(|a| a.attachment.info.version)
-                .chain(w.guest_attachments.iter().filter(|p| p.owner.run == owner.run && p.input.filename.as_deref() == Some(&draft.filename))
-                    .filter_map(|p| p.input.version)).max().unwrap_or_default().saturating_add(1);
-            let id = NativeRandom.uuid().ok_or(db::Error::Invalid("Cannot allocate an attachment ID."))?;
-            let index = w.guest_attachments.iter().filter(|p| p.owner.run == owner.run && p.owner.iteration == owner.iteration && p.owner.tool_call == owner.tool_call).count();
-            let mut row = json!({"id":id,"source":"tool","filename":draft.filename,"version":version,"media_type":draft.media_type,
-                "kind":draft.kind,"size":size,"position":index,"turn_id":owner.run.turn_id,"tool_call_id":owner.tool_call,"is_pending":true,"audience":draft.audience});
-            if let Some(path) = path {
-                row["storage"] = "reference".into();
-                row["path"] = path.into();
-            }
-            let print = Some(format!("Attached {}.", draft.label.as_deref().unwrap_or(&draft.filename)));
-            let input = db::NewAttachment { id: Some(id), version: Some(version), media_type: draft.media_type, kind: Some(draft.kind), filename: Some(draft.filename), audience: Some(draft.audience), base64, storage_uri, size: Some(size), tool_call_id: Some(owner.tool_call.clone()), ..Default::default() };
-            w.guest_attachments.push(Pending { owner, row: row.clone(), input });
-            Ok((row, print))
-        }).map_err(failed)
+                let Bytes {
+                    base64,
+                    storage_uri,
+                    size,
+                    path,
+                } = w.hold(draft.data)?;
+                let version = w.next_version(&owner, &draft.filename)?;
+                let id = NativeRandom
+                    .uuid()
+                    .ok_or(db::Error::Invalid("Cannot allocate an attachment ID."))?;
+                let row = PendingFile {
+                    file: FileRow {
+                        id: id.clone(),
+                        source: TurnAttachmentSource::Tool,
+                        filename: Some(draft.filename.clone()),
+                        version,
+                        media_type: draft.media_type.clone(),
+                        kind: draft.kind.clone(),
+                        size,
+                        position: w.position(&owner),
+                        turn_id: owner.run.turn_id.clone(),
+                    },
+                    tool_call_id: owner.tool_call.clone(),
+                    is_pending: true,
+                    audience: draft.audience.clone(),
+                    reference: path.map(Reference::to),
+                };
+                let shown = json!(row);
+                let print = Some(format!(
+                    "Attached {}.",
+                    draft.label.as_deref().unwrap_or(&draft.filename)
+                ));
+                let input = db::NewAttachment {
+                    id: Some(id),
+                    version: Some(version),
+                    media_type: draft.media_type,
+                    kind: Some(draft.kind),
+                    filename: Some(draft.filename),
+                    audience: Some(draft.audience),
+                    base64,
+                    storage_uri,
+                    size: Some(size),
+                    tool_call_id: Some(owner.tool_call.clone()),
+                    ..Default::default()
+                };
+                w.guest_attachments.push(Pending { owner, row, input });
+                Ok((shown, print))
+            })
+            .map_err(failed)
     }
 
     fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<Value>, Error> {
@@ -303,7 +476,7 @@ impl Attachments for GuestFiles {
                     w.guest_attachments
                         .iter()
                         .filter(|p| p.owner.run == owner.run)
-                        .map(|p| p.row.clone()),
+                        .map(|p| json!(p.row)),
                 );
                 Ok(rows)
             })
@@ -312,7 +485,7 @@ impl Attachments for GuestFiles {
 
     fn bytes(&self, caller: &Caller, row: &Value) -> Result<Option<Vec<u8>>, Error> {
         let owner = self.active.owner(caller)?;
-        let Some(id) = row["id"].as_str().map(str::to_owned) else {
+        let Some(id) = foreign::view::<Named>(row).id else {
             return Ok(None);
         };
         self.store
@@ -348,7 +521,7 @@ impl Attachments for GuestFiles {
             return Ok(false);
         }
         let owner = self.active.owner(caller)?;
-        let Some(id) = row["id"].as_str().map(str::to_owned) else {
+        let Some(id) = foreign::view::<Named>(row).id else {
             return Ok(false);
         };
         self.store

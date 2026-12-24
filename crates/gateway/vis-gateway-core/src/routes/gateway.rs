@@ -8,10 +8,16 @@ pub(super) const ROUTES: super::Area = &[
     (crate::Method::Delete, "/v1/clients/:cid", release),
 ];
 
+use super::common::answer;
 use crate::{
-    ApiError, Gateway, Params, Request, Response, contract_data::*, http::decode, leases,
+    ApiError, Gateway, Params, Request, Response, Status,
+    contract_data::*,
+    http::decode,
+    leases,
     ports::BoxFuture,
+    views::{Sent, fields},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 fn proxy<'a>(
@@ -28,16 +34,32 @@ fn proxy<'a>(
     })
 }
 
+/// The body of a client that asks for a lease.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ClientBody {
+    pid: Sent<i64>,
+    kind: Sent<String>,
+    name: Sent<String>,
+}
+
+#[derive(Serialize)]
+struct ClientLease<'a> {
+    client_id: &'a str,
+    status: Status<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extensions: Option<Value>,
+}
+
 pub(super) fn register<'a>(
     gateway: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
-        let body = request.body_json().await?;
-        let name = &body["name"];
-        if !name.is_null() {
-            if !name.as_str().is_some_and(valid_name) {
+        let ClientBody { pid, kind, name } = fields(request.body_json().await?);
+        if !name.is_empty() {
+            if !name.value().is_some_and(|name| valid_name(name)) {
                 return Err(ApiError::new(
                     400,
                     "invalid-request",
@@ -64,17 +86,20 @@ pub(super) fn register<'a>(
             .ok_or_else(|| ApiError::new(500, "engine-error", "Cannot allocate a client id"))?;
         let effects = gateway.leases.lock().step(leases::Input::Register {
             id: id.clone(),
-            pid: body["pid"].as_i64(),
-            kind: body["kind"].as_str().map(str::to_owned),
-            name: name.as_str().map(str::to_owned),
+            pid: pid.into_value(),
+            kind: kind.into_value(),
+            name: name.into_value(),
             now: gateway.ports.clock.monotonic_ms(),
         });
         gateway.release_lease_resources(effects.removed).await;
-        let mut answer = json!({"client_id": id, "status": gateway.status().await});
-        if gateway.ready() {
-            answer["extensions"] = super::extensions();
-        }
-        Ok(Response::json(200, &answer))
+        answer(
+            200,
+            json!(ClientLease {
+                client_id: &id,
+                status: gateway.status().await,
+                extensions: gateway.ready().then(super::extensions),
+            }),
+        )
     })
 }
 

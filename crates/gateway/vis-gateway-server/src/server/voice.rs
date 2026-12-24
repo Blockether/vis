@@ -11,8 +11,10 @@ use ring::{
     digest::{SHA256, digest},
     hmac,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     sync::{
         Arc, OnceLock,
@@ -23,8 +25,9 @@ use std::{
 use tokio::{sync::watch, task::JoinSet, time::Instant};
 use vis_codec::lock::Lock;
 use vis_codec::{base64::base64_encode, id::is_uuid};
-use vis_contract::voice::{
-    VoiceReceipt, VoiceSnapshot, VoiceState, VoiceStateCapture, VoiceStateUtterance,
+use vis_contract::{
+    foreign,
+    voice::{VoiceReceipt, VoiceSnapshot, VoiceState, VoiceStateCapture, VoiceStateUtterance},
 };
 use vis_gateway_core::{
     ApiError, Gateway,
@@ -48,12 +51,30 @@ fn asr_language(tag: &str) -> Option<String> {
     ASR_LANGUAGES.contains(&primary).then(|| primary.to_owned())
 }
 
+/// The body of a voice start. The route has checked it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Start<'a> {
+    #[serde(deserialize_with = "foreign::flag")]
+    dictation: Option<bool>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    title: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "foreign::flag")]
+    muted: Option<bool>,
+    /// The answer repeats it. A dictation has none.
+    client_id: Value,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    asr_engine: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    tts_engine: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    language: Cow<'a, str>,
+}
+
 /// A provider engine named in the start body; local engine ids stay `None`.
-fn provider_engine(body: &Value, key: &str) -> Option<String> {
-    body[key]
-        .as_str()
-        .filter(|id| vis_gateway_core::ports::remote_engine(id))
-        .map(str::to_owned)
+fn provider_engine(id: Option<Cow<'_, str>>) -> Option<String> {
+    id.filter(|id| vis_gateway_core::ports::remote_engine(id))
+        .map(Cow::into_owned)
 }
 
 struct Lease {
@@ -224,7 +245,8 @@ impl VoiceMedia for Registry {
         Box::pin(async move {
             self.prune();
             let mut rows = self.sessions.lock();
-            let dictation = request.body["dictation"] == true;
+            let start: Start<'_> = foreign::view(&request.body);
+            let dictation = start.dictation == Some(true);
             if rows.values().any(|row| {
                 (!dictation || !row.dictation) && (row.live() || row.active.load(Ordering::SeqCst))
             }) {
@@ -251,7 +273,7 @@ impl VoiceMedia for Registry {
             let until = Instant::now() + LEASE;
             let lease = Lease {
                 dictation,
-                dictation_title: request.body["title"].as_str().map(str::to_owned),
+                dictation_title: start.title.map(Cow::into_owned),
                 sid: request.session,
                 id: id.clone(),
                 ticket_key,
@@ -261,21 +283,15 @@ impl VoiceMedia for Registry {
                 active: AtomicBool::new(false),
                 deadline: Lock::new(until),
                 closed: watch::channel(None).0,
-                state: Lock::new(initial_state(&id, request.body["muted"] == true)),
+                state: Lock::new(initial_state(&id, start.muted == Some(true))),
                 receipts: Lock::default(),
                 capabilities: request.readiness.capabilities(),
                 limits: LiveReadiness::limits(),
-                asr_engine: provider_engine(&request.body, "asr_engine"),
-                tts_engine: provider_engine(&request.body, "tts_engine"),
-                language: asr_language(
-                    request
-                        .body
-                        .get("language")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                ),
+                asr_engine: provider_engine(start.asr_engine),
+                tts_engine: provider_engine(start.tts_engine),
+                language: asr_language(&start.language),
             };
-            let created = json!({"voice_session_id": id, "client_id": request.body["client_id"],
+            let created = json!({"voice_session_id": id, "client_id": start.client_id,
                 "media_path": format!("{PATH_PREFIX}{}{PATH_MARKER}{id}/media", lease.sid),
                 "ticket": ticket, "state": lease.state(), "limits": lease.limits,
                 "capabilities": lease.capabilities});

@@ -1,8 +1,13 @@
 //! Small matchers for the client extension and callback schemas.
 
-use super::{invalid_manifest, names_overlap, public};
-use crate::{ApiError, views::matches_view};
+use super::{Declared, invalid_manifest, names_overlap, public};
+use crate::{
+    ApiError,
+    views::{matches_view, strict},
+};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 const ROOT: &[&str] = &["extensions"];
 const DECL: &[&str] = &[
@@ -76,15 +81,13 @@ fn gate_pattern(v: &Value) -> bool {
     }
 }
 
-fn broad(v: &Value) -> bool {
-    v.as_str()
-        .and_then(|op| op.split_once('*'))
-        .is_some_and(|(prefix, _)| {
-            let mut b = prefix.bytes();
-            !(b.next().is_some_and(|c| c.is_ascii_alphabetic())
-                && b.find(|c| !c.is_ascii_alphanumeric() && !b"_-".contains(c))
-                    .is_some_and(|c| b"./".contains(&c)))
-        })
+fn broad(op: &str) -> bool {
+    op.split_once('*').is_some_and(|(prefix, _)| {
+        let mut b = prefix.bytes();
+        !(b.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && b.find(|c| !c.is_ascii_alphanumeric() && !b"_-".contains(c))
+                .is_some_and(|c| b"./".contains(&c)))
+    })
 }
 
 fn cast(
@@ -122,11 +125,12 @@ fn assert_field(name: &'static str, ok: bool) -> Result<(), ApiError> {
 }
 
 pub(super) fn manifest(mut v: Value) -> Result<Vec<Value>, ApiError> {
-    let specs = v["extensions"].as_array().into_iter().flatten();
+    let list = v.get("extensions").unwrap_or(&Value::Null);
+    let specs = list.as_array().into_iter().flatten();
     if specs
         .clone()
-        .flat_map(|d| d["gates"].as_array().into_iter().flatten())
-        .any(|gate| broad(&gate["op"]))
+        .flat_map(|spec| Declared::read(spec).gates)
+        .any(|gate| broad(&gate.op))
     {
         return Err(public(
             400,
@@ -135,7 +139,7 @@ pub(super) fn manifest(mut v: Value) -> Result<Vec<Value>, ApiError> {
         ));
     }
     cast(&v, ROOT, ROOT, "extensions")?;
-    assert_field("extensions", array(&v["extensions"], 1, 32, |_| true))?;
+    assert_field("extensions", array(list, 1, 32, |_| true))?;
     for d in specs {
         cast(
             d,
@@ -188,57 +192,41 @@ pub(super) fn manifest(mut v: Value) -> Result<Vec<Value>, ApiError> {
             assert_field("symbol", tool_name(&g["symbol"]))?;
         }
     }
-    let Some(specs) = v["extensions"].as_array_mut() else {
+    let Some(Value::Array(specs)) = v.get_mut("extensions").map(Value::take) else {
         return Err(invalid_manifest(Some(("extensions", true))));
     };
-    let tools: Vec<_> = specs
-        .iter()
-        .flat_map(|d| d["symbols"].as_array().into_iter().flatten())
-        .map(|t| t["name"].as_str().unwrap_or_default())
-        .collect();
-    if specs
-        .iter()
-        .flat_map(|d| d["gates"].as_array().into_iter().flatten())
-        .any(|gate| {
-            tools
-                .iter()
-                .any(|t| names_overlap(t, gate["symbol"].as_str().unwrap_or_default()))
-        })
-    {
+    let declared: Vec<_> = specs.iter().map(Declared::read).collect();
+    let tools = declared.iter().flat_map(|spec| &spec.symbols);
+    let mut gates = declared.iter().flat_map(|spec| &spec.gates);
+    if gates.any(|gate| {
+        let mut tools = tools.clone();
+        tools.any(|tool| names_overlap(&tool.name, &gate.symbol))
+    }) {
         return Err(public(
             400,
             "invalid_client_gate",
             "A gate callable must have its own name, not the name of a tool",
         ));
     }
-    Ok(std::mem::take(specs))
+    Ok(specs)
 }
 
 /// One load warning per tool parameter whose name carries a time unit, as
 /// `(extension name, text)`. The extension still loads.
 pub(super) fn duration_warnings(specs: &[Value]) -> Vec<(String, String)> {
-    specs
-        .iter()
-        .flat_map(|d| {
-            let extension = d["name"].as_str().unwrap_or_default();
-            d["symbols"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(move |t| {
-                    let tool = t["name"].as_str().unwrap_or_default();
-                    t["params"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .filter_map(vis_contract::naming::duration_parameter)
-                        .map(move |problem| {
-                            (extension.to_owned(), format!("Tool {tool}: {problem}"))
-                        })
-                })
-        })
-        .collect()
+    let mut warnings = Vec::new();
+    for spec in specs.iter().map(Declared::read) {
+        for tool in &spec.symbols {
+            let problems = tool.params.iter();
+            let problems =
+                problems.filter_map(|name| vis_contract::naming::duration_parameter(name));
+            warnings.extend(problems.map(|problem| {
+                let text = format!("Tool {}: {problem}", tool.name);
+                (spec.name.clone().into_owned(), text)
+            }));
+        }
+    }
+    warnings
 }
 
 pub(super) fn symbol_metadata(specs: &[Value]) -> Result<(), ApiError> {
@@ -395,46 +383,55 @@ fn activity_declaration(v: &Value) -> bool {
         })
 }
 
+/// How a client ended a call.
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+enum CallEnd {
+    Success {
+        #[serde(rename = "result")]
+        _result: IgnoredAny,
+        #[serde(default)]
+        attachments: Vec<String>,
+    },
+    Failure {
+        #[serde(deserialize_with = "strict")]
+        error: CallError,
+        #[serde(default)]
+        attachments: Vec<String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CallError {
+    #[serde(rename = "type")]
+    kind: String,
+    message: String,
+}
+
+/// The attachments of an ended call.
 pub(super) fn result(v: &Value) -> Result<Vec<String>, ApiError> {
-    let error = || invalid_manifest(None);
-    let required = match v["status"].as_str() {
-        Some("success") => "result",
-        Some("failure") => "error",
-        _ => return Err(error()),
+    let wrong = || invalid_manifest(None);
+    let is_within =
+        |text: &str, min: usize, max: usize| (min..=max).contains(&text.chars().count());
+    let end = v.as_object().ok_or_else(wrong)?;
+    let attachments = match CallEnd::deserialize(end).map_err(|_| wrong())? {
+        CallEnd::Success { attachments, .. } => attachments,
+        CallEnd::Failure { error, attachments } => {
+            if !is_within(&error.kind, 1, 128) || !is_within(&error.message, 0, 8192) {
+                return Err(wrong());
+            }
+            attachments
+        }
     };
-    let m = rules(
-        v,
-        &["status", required, "attachments"],
-        &["status", required],
-    )
-    .ok_or_else(error)?;
-    if required == "error"
-        && (rules(&v["error"], &["type", "message"], &["type", "message"]).is_none()
-            || !length(&v["error"]["type"], 1, 128)
-            || !length(&v["error"]["message"], 0, 8192))
+    let distinct: BTreeSet<_> = attachments.iter().collect();
+    if attachments.len() > 64
+        || distinct.len() != attachments.len()
+        || !attachments.iter().all(|id| is_within(id, 1, 128))
     {
-        return Err(error());
+        return Err(wrong());
     }
-    let Some(list) = m.get("attachments") else {
-        return Ok(vec![]);
-    };
-    if !array(list, 0, 64, |v| length(v, 1, 128)) {
-        return Err(error());
-    }
-    let Some(list) = list.as_array() else {
-        return Err(error());
-    };
-    if list
-        .iter()
-        .enumerate()
-        .any(|(i, id)| list.iter().take(i).any(|seen| seen == id))
-    {
-        return Err(error());
-    }
-    Ok(list
-        .iter()
-        .map(|id| id.as_str().unwrap_or_default().into())
-        .collect())
+    Ok(attachments)
 }
 
 fn plain(v: &Value, min: usize, max: usize, tab: bool) -> bool {
