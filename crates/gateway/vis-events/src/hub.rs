@@ -120,19 +120,21 @@ impl Hub {
     }
 
     /// Forget a quiet session, but keep notices intended for its next subscriber.
-    pub fn forget_idle(&self, sid: &str) {
+    /// True when the hub has nothing left of the session.
+    pub fn forget_idle(&self, sid: &str) -> bool {
         let mut state = self.state.lock();
-        if Self::watched(&state, sid) {
-            return;
-        }
-        if state
-            .sessions
-            .get(sid)
-            .is_some_and(|s| s.current_turn().is_none())
-            && let Some(session) = state.sessions.remove(sid)
+        if Self::watched(&state, sid)
+            || state
+                .sessions
+                .get(sid)
+                .is_some_and(|session| session.current_turn().is_some())
         {
+            return false;
+        }
+        if let Some(session) = state.sessions.remove(sid) {
             state.replay_bytes = state.replay_bytes.saturating_sub(session.ring_bytes());
         }
+        true
     }
 
     /// Drop idle replay buffers without forgetting their sequence heads.
@@ -632,6 +634,8 @@ impl Subscription {
                 let mut queue = self.queue.lock();
                 match queue.pending.pop_front() {
                     Some(event) => event,
+                    // A close since the first check found no waker to wake.
+                    None if queue.closed => return Poll::Ready(None),
                     None => {
                         if queue
                             .waker

@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex, Semaphore, SemaphorePermit},
+    sync::{Mutex, MutexGuard, Semaphore, SemaphorePermit},
     time,
 };
 use vis_codec::lock::Lock;
@@ -130,9 +130,9 @@ pub(crate) struct NativeEvents {
     home: PathBuf,
     locks: Lock<HashMap<String, Weak<Mutex<()>>>>,
     tails: Lock<HashMap<String, (JournalCursor, FileStamp)>>,
-    fleet_refresh: Mutex<()>,
     fleet: Lock<FleetSnapshot>,
-    delivered_fleet: Lock<FleetSnapshot>,
+    /// The fleet that subscribers saw last. One refresh holds it at a time.
+    delivered_fleet: Mutex<FleetSnapshot>,
     queues: Lock<HashMap<String, QueueSnapshot>>,
     resumed: Lock<HashMap<String, String>>,
     running_turns: Lock<HashMap<String, Value>>,
@@ -171,9 +171,8 @@ impl NativeEvents {
             home: home.to_owned(),
             locks: Lock::default(),
             tails: Lock::default(),
-            fleet_refresh: Mutex::default(),
             fleet: Lock::default(),
-            delivered_fleet: Lock::default(),
+            delivered_fleet: Mutex::default(),
             queues: Lock::default(),
             resumed: Lock::default(),
             running_turns: Lock::default(),
@@ -224,7 +223,7 @@ impl NativeEvents {
         self.idle.lock().remove(sid);
     }
 
-    pub(crate) fn session_busy(&self, sid: &str) -> bool {
+    fn has_turn(&self, sid: &str) -> bool {
         self.hub.current_turn(sid).is_some()
             || self.resumed.lock().contains_key(sid)
             || self
@@ -232,6 +231,10 @@ impl NativeEvents {
                 .lock()
                 .get(sid)
                 .is_some_and(|status| status.is_live)
+    }
+
+    pub(crate) fn session_busy(&self, sid: &str) -> bool {
+        self.has_turn(sid)
             || self
                 .locks
                 .lock()
@@ -261,14 +264,21 @@ impl NativeEvents {
 
     /// Throw away caches, not the transcript or pending queue snapshot.
     pub(crate) fn release_session(&self, sid: &str) -> bool {
-        if self.session_busy(sid) {
+        // The session lock keeps every publisher and reader out until the end.
+        let lock = self.lock(sid);
+        let Ok(_order) = lock.try_lock() else {
+            return false;
+        };
+        // Another owner waits for the lock or for the journal.
+        if Arc::strong_count(&lock) > 1 || self.has_turn(sid) {
             return false;
         }
         self.clear_session_metrics(sid);
-        if !self.hub.is_watched(sid) && self.journal.release_reservation(sid) {
-            self.hub.forget_idle(sid);
+        if !self.hub.is_watched(sid)
+            && self.journal.release_reservation(sid)
+            && self.hub.forget_idle(sid)
+        {
             self.tails.lock().remove(sid);
-            self.locks.lock().remove(sid);
         } else {
             self.hub.discard_replay(sid);
         }
@@ -331,6 +341,23 @@ impl NativeEvents {
         &self,
         sid: &str,
         kind: Kind,
+        fields: Fields,
+        stored: bool,
+        mirror: bool,
+    ) -> Result<bool, JournalError> {
+        let lock = self.lock(sid);
+        let order = lock.lock().await;
+        self.publish_locked(order, sid, kind, fields, stored, mirror)
+            .await
+    }
+
+    /// `order` is the lock of the session. A caller that changes state and publishes the
+    /// change holds it for both, so that the events keep the order of the changes.
+    async fn publish_locked(
+        &self,
+        order: MutexGuard<'_, ()>,
+        sid: &str,
+        kind: Kind,
         mut fields: Fields,
         stored: bool,
         mirror: bool,
@@ -349,7 +376,7 @@ impl NativeEvents {
             .filter(|gw| gw.team().tracks_progress(sid))
             .and_then(|_| vis_gateway_core::agents::progress_field(kind, &fields));
         let written = self
-            .publish_with(sid, stored, mirror, |seq| {
+            .publish_with(order, sid, stored, mirror, |seq| {
                 Event::new(kind, sid, seq, self.clock.wall_ms(), fields)
             })
             .await?;
@@ -366,7 +393,9 @@ impl NativeEvents {
         sid: &str,
         fields: Fields,
     ) -> Result<bool, JournalError> {
-        self.publish_with(sid, true, true, |seq| {
+        let lock = self.lock(sid);
+        let order = lock.lock().await;
+        self.publish_with(order, sid, true, true, |seq| {
             Event::response_parse(sid, seq, self.clock.wall_ms(), fields)
         })
         .await
@@ -374,15 +403,14 @@ impl NativeEvents {
 
     async fn publish_with(
         &self,
+        order: MutexGuard<'_, ()>,
         sid: &str,
         stored: bool,
         mirror: bool,
         make: impl FnOnce(u64) -> Event,
     ) -> Result<bool, JournalError> {
-        let lock = self.lock(sid);
-        let guard = lock.lock().await;
         let receipt = self.admit_with(sid, stored, mirror, make).await?;
-        drop(guard);
+        drop(order);
         match receipt {
             Some(receipt) => receipt.await,
             None => Ok(false),
@@ -618,7 +646,7 @@ impl NativeEvents {
     }
 
     async fn refresh_fleet(&self) {
-        let _guard = self.fleet_refresh.lock().await;
+        let mut before = self.delivered_fleet.lock().await;
         let home = self.home.clone();
         let Ok(mut after) = tokio::task::spawn_blocking(move || read_fleet(&home)).await else {
             return;
@@ -632,16 +660,16 @@ impl NativeEvents {
         {
             after.retain(|sid, _| known.contains(sid));
         }
-        let mut before = self.delivered_fleet.lock();
+        // A client that reads after the event must see the new state.
+        self.fleet.set(after.clone());
         if self.hub.has_fleet_subscriber() {
             let _ = self
                 .hub
                 .publish_fleet_changes(&before, &after, self.clock.wall_ms());
-            before.clone_from(&after);
+            *before = after;
         } else {
             before.clear();
         }
-        *self.fleet.lock() = after;
     }
 }
 
@@ -765,6 +793,8 @@ impl Events for NativeEvents {
             let Some(steps) = self.steps.lock().get(sid).cloned() else {
                 return Ok(());
             };
+            let lock = self.lock(sid);
+            let order = lock.lock().await;
             let change = fields["iteration"]
                 .as_u64()
                 .zip(
@@ -785,7 +815,7 @@ impl Events for NativeEvents {
             else {
                 return Err(failed());
             };
-            self.publish(sid, kind, payload, true, true)
+            self.publish_locked(order, sid, kind, payload, true, true)
                 .await
                 .map(|_| ())
                 .map_err(|_| failed())

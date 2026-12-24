@@ -2,7 +2,7 @@ use super::*;
 use crate::{server::NativeRandom, store::NativeStore};
 use std::{
     fs,
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicBool, Ordering},
     task::{Context, Poll, Waker},
 };
 use vis_events::{Sleep, Sse, StreamClock, Subscription};
@@ -401,6 +401,57 @@ async fn session_release_drops_usage_but_keeps_live_recovery_state() {
     assert!(!native.resumed.lock().contains_key(sid));
 }
 
+/// Retention runs on another thread. It must not take the state of a session in use.
+#[tokio::test]
+async fn a_release_keeps_the_session_of_a_publisher() {
+    let (native, facts, _home) = setup().await;
+    let (native, sid) = (Arc::new(native), facts.session.id);
+    let done = Arc::new(AtomicBool::new(false));
+    let release = std::thread::spawn({
+        let (native, sid, done) = (native.clone(), sid.clone(), done.clone());
+        move || {
+            while !done.load(Ordering::SeqCst) {
+                native.release_session(&sid);
+            }
+        }
+    });
+    let mut lost = 0;
+    for _ in 0..20_000 {
+        let lock = native.lock(&sid);
+        let _order = lock.lock().await;
+        native.hub.ensure_session(&sid, 0);
+        let same = Arc::ptr_eq(&lock, &native.lock(&sid));
+        lost += usize::from(!same || native.hub.head(&sid).is_none());
+    }
+    done.store(true, Ordering::SeqCst);
+    release.join().unwrap();
+    assert_eq!(lost, 0);
+}
+
+#[tokio::test]
+async fn a_block_changes_only_when_its_event_can_go_out() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    let steps = vis_engine::step_view::Steps::new(Lock::new(
+        vis_engine::step_view::StepViews::new("t".into(), &[]),
+    ));
+    steps.lock().open(1, 0, Vec::new());
+    steps.lock().block(0, json!({}), false);
+    native.set_steps(sid, steps.clone());
+    let before = steps.lock().current();
+    let lock = native.lock(sid);
+    let order = lock.lock().await;
+    let activity = fields(json!({"iteration": 1, "form_index": 0, "activity": [{"id": "a"}]}));
+    let mut send = native.block_activity(sid, activity);
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(send.as_mut().poll(&mut cx).is_pending());
+    // An event that goes out first must not follow a change that it does not know.
+    assert_eq!(steps.lock().current(), before);
+    drop(order);
+    send.await.unwrap();
+    assert_ne!(steps.lock().current(), before);
+}
+
 #[tokio::test]
 async fn turn_slots_wait_in_order_and_release_cancelled_waiters() {
     assert_eq!(TurnSlots::new(None).limit, 50);
@@ -586,6 +637,42 @@ async fn a_live_sibling_hydrates_once_and_tails_without_mirroring_back() {
             .len(),
         2
     );
+}
+
+/// Reads the fleet at the moment of an event, as a client on another thread can.
+struct ReadOnWake {
+    native: Arc<NativeEvents>,
+    sid: String,
+    seen: Lock<Option<usize>>,
+}
+
+impl std::task::Wake for ReadOnWake {
+    fn wake(self: Arc<Self>) {
+        self.seen.set(Some(self.native.awaiting_count(&self.sid)));
+    }
+}
+
+#[tokio::test]
+async fn a_fleet_event_never_comes_before_the_state_it_reports() {
+    let (native, facts, _home) = setup().await;
+    let (native, sid) = (Arc::new(native), facts.session.id);
+    let mut stream = open_fleet(&native);
+    assert_eq!(fleet_next(&mut stream)["type"], "stream.ready");
+    let question = fields(json!({"kind":"input", "view":{"id":"a"}}));
+    native
+        .publish(&sid, Kind::ViewOpen, question, true, true)
+        .await
+        .unwrap();
+    let reader = Arc::new(ReadOnWake {
+        native: native.clone(),
+        sid,
+        seen: Lock::default(),
+    });
+    let waker = Waker::from(reader.clone());
+    let mut cx = Context::from_waker(&waker);
+    assert!(stream.as_mut().poll_next(&mut cx).is_pending());
+    native.refresh_fleet().await;
+    assert_eq!(reader.seen.get(), Some(1));
 }
 
 #[tokio::test]
