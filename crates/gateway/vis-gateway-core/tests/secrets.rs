@@ -1,11 +1,14 @@
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
     secrets::{Origin, SecretRow, Source},
-    services::Services,
+    services::{ApiFuture, Events, Services},
     store::{Session, SessionFacts, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
 };
@@ -268,4 +271,182 @@ fn a_reset_never_lets_a_secret_through() {
         |gw| gw.secrets().lock().reset(),
         |_| (),
     );
+}
+
+type Act = Box<dyn FnOnce() + Send>;
+
+/// A store where another thread acts during the next read of rows or the next write.
+#[derive(Default)]
+struct Shared {
+    host: Host,
+    is_jailed: AtomicBool,
+    act: Lock<Option<Act>>,
+}
+
+impl Shared {
+    fn next(&self, act: impl FnOnce() + Send + 'static) {
+        self.act.set(Some(Box::new(act)));
+    }
+
+    fn act(&self) {
+        if let Some(act) = self.act.take() {
+            act();
+        }
+    }
+}
+
+impl Store for Shared {
+    fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.host.session_get(id)
+    }
+
+    fn secret_jail(&self, _: String) -> StoreFuture<'_, bool> {
+        let is_jailed = self.is_jailed.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(is_jailed) })
+    }
+
+    fn secret_rows(&self, session: String) -> StoreFuture<'_, Vec<SecretRow>> {
+        Box::pin(async move {
+            let rows = self.host.secret_rows(session).await?;
+            self.act();
+            Ok(rows)
+        })
+    }
+
+    fn secret_put(&self, row: SecretRow) -> StoreFuture<'_, ()> {
+        self.act();
+        self.host.secret_put(row)
+    }
+
+    fn secret_delete(&self, session: Option<String>, name: String) -> StoreFuture<'_, bool> {
+        self.act();
+        self.host.secret_delete(session, name)
+    }
+}
+
+/// Keeps the kinds of the events that take their number from the sequencer.
+#[derive(Default)]
+struct Sequencer {
+    hub: vis_events::Hub,
+    kinds: Lock<Vec<vis_events::Kind>>,
+}
+
+impl Events for Sequencer {
+    fn hub(&self) -> &vis_events::Hub {
+        &self.hub
+    }
+
+    fn publish_view<'a>(
+        &'a self,
+        _: Option<&'a str>,
+        kind: vis_events::Kind,
+        _: u64,
+        _: vis_events::Fields,
+        _: bool,
+    ) -> ApiFuture<'a, ()> {
+        self.kinds.lock().push(kind);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn shared() -> (Arc<Shared>, Arc<Sequencer>, Arc<Gateway>) {
+    let store = Arc::new(Shared::default());
+    let events = Arc::new(Sequencer::default());
+    let gateway = Gateway::with_services(
+        Config {
+            token: "test-token".into(),
+            ..Config::default()
+        },
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            events: events.clone(),
+            ..Services::default()
+        },
+    );
+    (store, events, Arc::new(gateway))
+}
+
+fn put(gateway: &Gateway, value: &str, scope: &str) {
+    let body = json!({"value":value,"scope":scope});
+    let (status, info) = call(gateway, "PUT", &secrets_route("TOKEN"), Some(body));
+    assert_eq!(status, 200, "{info}");
+}
+
+fn value(gateway: &Gateway, session: &str) -> Option<String> {
+    let read = gateway.with_secrets(session, |secrets| {
+        secrets.value(session, "TOKEN").map(str::to_owned)
+    });
+    ready(read).unwrap()
+}
+
+/// A settings read on another thread, and a tool call that needs the secrets at once.
+fn reset_and_read(gateway: &Arc<Gateway>) -> impl FnOnce() + Send + 'static {
+    let gateway = gateway.clone();
+    move || {
+        gateway.secrets().lock().reset();
+        ready(gateway.secrets_load(SID)).unwrap();
+    }
+}
+
+#[test]
+fn a_change_during_the_load_is_not_lost() {
+    let (store, _, gateway) = shared();
+    let other = gateway.clone();
+    store.next(move || put(&other, "new-global-value", "global"));
+    assert_eq!(
+        value(&gateway, OTHER).as_deref(),
+        Some("new-global-value"),
+        "a secret for every session, stored while this one loads"
+    );
+
+    let (store, _, gateway) = shared();
+    put(&gateway, "hunter2-long-value", "session");
+    gateway.secrets().lock().reset();
+    let (jail, other) = (store.clone(), gateway.clone());
+    store.next(move || {
+        jail.is_jailed.store(true, Ordering::SeqCst);
+        other.secrets().lock().reset();
+    });
+    let masked = ready(gateway.secrets_mask(SID, "pw hunter2-long-value", Origin::Tool));
+    assert_eq!(masked.unwrap(), "pw [secret:TOKEN]");
+}
+
+#[test]
+fn a_reset_during_the_write_keeps_the_new_state() {
+    let (store, _, gateway) = shared();
+    put(&gateway, "old-value", "session");
+    store.next(reset_and_read(&gateway));
+    put(&gateway, "new-value", "session");
+    assert_eq!(value(&gateway, SID).as_deref(), Some("new-value"));
+
+    store.next(reset_and_read(&gateway));
+    let gone = call(&gateway, "DELETE", &secrets_route("TOKEN"), None);
+    assert_eq!(gone, (200, json!(true)));
+    assert_eq!(value(&gateway, SID), None);
+}
+
+// The hub refuses a number that is not higher than the last one. A notice that took its number
+// beside the sequencer made an event of the running turn fail.
+#[test]
+fn a_found_secret_is_stored_and_its_notice_takes_a_number_from_the_sequencer() {
+    let (store, events, gateway) = shared();
+    let found = SecretRow {
+        session: Some(SID.into()),
+        name: "TOKEN".into(),
+        kind: "password".into(),
+        source: Source::Detected,
+        value: "found-value".into(),
+        hosts: None,
+        created_at: 1,
+    };
+    store.next(reset_and_read(&gateway));
+    ready(gateway.secrets_announce(SID, vec![found], Origin::Tool)).unwrap();
+    assert_eq!(value(&gateway, SID).as_deref(), Some("found-value"));
+    assert_eq!(*events.kinds.lock(), [vis_events::Kind::SecretsStored]);
 }

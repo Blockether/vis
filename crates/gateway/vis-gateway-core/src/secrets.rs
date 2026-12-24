@@ -203,6 +203,8 @@ pub struct Secrets {
     /// Sessions whose processes run in the jail. Only they get values.
     jailed: std::collections::HashSet<String>,
     globals: Option<BTreeMap<String, SecretRow>>,
+    /// Counts the changes that rows read from the store before them do not have.
+    revision: u64,
 }
 
 impl std::fmt::Debug for Secrets {
@@ -244,9 +246,24 @@ impl Secrets {
         self.loaded.insert(session.to_owned());
     }
 
+    /// The revision before a read of the store, or `None` when `session` is loaded.
+    fn unloaded(&self, session: &str) -> Option<u64> {
+        (!self.is_loaded(session)).then_some(self.revision)
+    }
+
+    /// Load what the store gave for `session` at `revision`. After a change on another
+    /// thread it can be old: then nothing loads and the caller reads again.
+    fn load_read(&mut self, session: &str, revision: u64, rows: Vec<SecretRow>, jailed: bool) {
+        if self.unloaded(session) == Some(revision) {
+            self.load(session, rows);
+            self.set_jailed(session, jailed);
+        }
+    }
+
     /// Store `row`: in its session, or in every loaded session when it is global.
     /// Configuration rows can only be replaced by configuration rows.
     pub fn put(&mut self, row: SecretRow) -> Result<(), SecretError> {
+        self.revision = self.revision.wrapping_add(1);
         if !vis_secrets_masking::is_name(&row.name) {
             return Err(SecretError::Invalid(InsertError::Name));
         }
@@ -291,6 +308,7 @@ impl Secrets {
     /// Forget `name` in `session`, or everywhere when `session` is `None`. Returns
     /// whether a row went. Configuration rows stay.
     pub fn delete(&mut self, session: Option<&str>, name: &str) -> Result<bool, SecretError> {
+        self.revision = self.revision.wrapping_add(1);
         let mut gone = false;
         let mut forget = |entry: &mut Entry, global: bool| -> Result<(), SecretError> {
             match entry.rows.get(name) {
@@ -323,6 +341,7 @@ impl Secrets {
     /// Drop the values of every session, so the next use reads the store and the
     /// jail setting again.
     pub fn reset(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.sessions.clear();
         self.loaded.clear();
         self.jailed.clear();
@@ -331,6 +350,7 @@ impl Secrets {
 
     /// Drop a session, for example after it was deleted.
     pub fn unload(&mut self, session: &str) {
+        self.revision = self.revision.wrapping_add(1);
         self.sessions.remove(session);
         self.loaded.remove(session);
         self.jailed.remove(session);
@@ -583,19 +603,24 @@ impl Gateway {
         }
         let infos: Vec<Value> = found.iter().map(SecretRow::info).collect();
         for row in found {
-            self.services().store.secret_put(row).await?;
+            self.services().store.secret_put(row.clone()).await?;
+            // A reset during the write emptied the memory and can have read the old rows.
+            drop(self.secrets.lock().put(row));
         }
         let mut fields = vis_events::Fields::new();
         fields.insert("secrets".into(), Value::Array(infos));
         fields.insert("origin".into(), Value::from(origin.as_str()));
-        // The secret is stored; a lost notice only hides it from the client list.
-        drop(self.events().publish(
+        // The sequencer of the turn events gives the number. A number taken beside it makes a
+        // turn event fail.
+        let notice = self.services().events.publish_view(
+            Some(session),
             vis_events::Kind::SecretsStored,
-            session,
             self.ports().clock.wall_ms(),
             fields,
             true,
-        ));
+        );
+        // The secret is stored; a lost notice only hides it from the client list.
+        drop(notice.await);
         Ok(())
     }
 
@@ -630,20 +655,16 @@ impl Gateway {
     /// Load the stored secrets of `session`, and whether it runs jailed, unless they
     /// are loaded. Later calls read only memory.
     pub async fn secrets_load(&self, session: &str) -> Result<(), StoreError> {
-        if self.secrets.lock().is_loaded(session) {
-            return Ok(());
-        }
         let store = &self.services().store;
-        let jailed = store.secret_jail(session.to_owned()).await.unwrap_or(false);
-        let rows = store.secret_rows(session.to_owned()).await?;
-        let mut secrets = self.secrets.lock();
-        if !secrets.is_loaded(session) {
-            secrets.load(session, rows);
-            if jailed {
-                secrets.set_jailed(session, true);
-            }
+        loop {
+            let Some(revision) = self.secrets.lock().unloaded(session) else {
+                return Ok(());
+            };
+            let jailed = store.secret_jail(session.to_owned()).await.unwrap_or(false);
+            let rows = store.secret_rows(session.to_owned()).await?;
+            let mut secrets = self.secrets.lock();
+            secrets.load_read(session, revision, rows, jailed);
         }
-        Ok(())
     }
 }
 

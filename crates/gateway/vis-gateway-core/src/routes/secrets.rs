@@ -100,6 +100,8 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
             .await?
             .map_err(refused)?;
         g.services().store.secret_put(row.clone()).await?;
+        // A reset during the write emptied the memory and can have read the old rows.
+        drop(g.secrets().lock().put(row.clone()));
         answer(200, row.info())
     })
 }
@@ -116,14 +118,14 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
             })
             .await?
             .map_err(refused)?;
-        let gone = if own {
-            g.services()
-                .store
-                .secret_delete(Some(sid), name.clone())
-                .await?
-        } else {
-            global && g.services().store.secret_delete(None, name.clone()).await?
-        };
+        if !own && !global {
+            return answer(200, json!(false));
+        }
+        let owner = own.then_some(sid);
+        let store = &g.services().store;
+        let gone = store.secret_delete(owner.clone(), name.clone()).await?;
+        // A reset during the write emptied the memory and can have read the old rows.
+        drop(g.secrets().lock().delete(owner.as_deref(), &name));
         answer(200, json!(gone))
     })
 }
