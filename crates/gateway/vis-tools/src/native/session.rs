@@ -14,7 +14,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    task::{Poll, Waker},
+    task::{Context, Poll, Waker},
     thread,
 };
 use vis_codec::{future::BoxFuture, lock::Lock};
@@ -127,6 +127,25 @@ impl BlockActivity {
 }
 
 impl PendingActivity {
+    /// The next event. The result of the evaluation comes as the error, after all events.
+    fn next<T>(
+        queue: &Mutex<Self>,
+        result: &mut Option<T>,
+        cx: &Context<'_>,
+    ) -> Poll<Result<ActivityRecord, T>> {
+        let mut pending = queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(event) = pending.events.pop_front() {
+            return Poll::Ready(Ok(event));
+        }
+        if let Some(value) = result.take() {
+            return Poll::Ready(Err(value));
+        }
+        pending.waiter = Some(cx.waker().clone());
+        Poll::Pending
+    }
+
     async fn follow<'a, T>(
         queue: &Mutex<Self>,
         evaluation: impl Future<Output = T>,
@@ -136,34 +155,22 @@ impl PendingActivity {
         let mut activity = BlockActivity::default();
         let mut result = None;
         loop {
-            let next = std::future::poll_fn(|cx| {
+            let poll = |cx: &mut Context<'_>| {
                 if result.is_none()
                     && let Poll::Ready(value) = evaluation.as_mut().poll(cx)
                 {
                     result = Some(value);
                 }
-                let mut pending = queue
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(event) = pending.events.pop_front() {
-                    return Poll::Ready(Ok(event));
-                }
-                if let Some(value) = result.take() {
-                    return Poll::Ready(Err(value));
-                }
-                pending.waiter = Some(cx.waker().clone());
-                Poll::Pending
-            })
-            .await;
-            match next {
-                Ok(event) => {
-                    if activity.record(&event)
-                        && let Some(view) = crate::activity_rows::projection(activity.0.clone())
-                    {
-                        publish(view).await;
-                    }
-                }
+                Self::next(queue, &mut result, cx)
+            };
+            let event = match std::future::poll_fn(poll).await {
+                Ok(event) => event,
                 Err(value) => return (value, activity.finish()),
+            };
+            if activity.record(&event)
+                && let Some(view) = crate::activity_rows::projection(activity.0.clone())
+            {
+                publish(view).await;
             }
         }
     }

@@ -230,9 +230,11 @@ fn unfinished(position: i64, mut view: Value) -> ReplayIteration {
     if is_running(&view) {
         closed(&mut view, "interrupted");
     }
-    let list = |value: Value| match value {
-        Value::Array(items) => items,
-        _ => Vec::new(),
+    let list = |value: Value| {
+        let Value::Array(items) = value else {
+            return Vec::new();
+        };
+        items
     };
     let mut blocks = list(take(&mut view, "blocks"));
     // The calls that never started are after the ones that ran.

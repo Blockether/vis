@@ -48,10 +48,12 @@ pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
             };
             let failed = kind != Kind::TurnCompleted;
             let (title, body) = answer_banner(title.as_deref(), Some(&answer), failed);
-            let status = match kind {
-                Kind::TurnFailed => "failed",
-                Kind::TurnInterrupted => "interrupted",
-                _ => "completed",
+            let status = if kind == Kind::TurnFailed {
+                "failed"
+            } else if kind == Kind::TurnInterrupted {
+                "interrupted"
+            } else {
+                "completed"
             };
             let data = json!({"session_id":sid,"turn_id":wire["turn_id"],"status":status,"type":"turn.end","gateway_id":gateway_id});
             Alert { title, body, data }

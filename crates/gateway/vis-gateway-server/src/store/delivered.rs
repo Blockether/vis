@@ -18,26 +18,16 @@ fn queued_id(row: &Value) -> Option<&str> {
     row["queued_turn_id"].as_str()
 }
 
-/// Leave each message once, at the first step that names it, and add the messages that no
-/// step names. The receipt of a delivery is written with the queue, before the step: a stop
-/// in between leaves only the receipt. A message that is still in the queue, or that ran as
-/// its own turn, is not part of these turns.
-pub(super) fn complete(
+/// A saved receipt: the step, the time, the message, its turn and its content.
+type Receipt = (i64, i64, String, String, Value);
+
+/// The receipts of the messages that no step names, in the order of delivery.
+fn receipts(
     db: &dyn db::Store,
     sid: &str,
     turns: &[String],
-    steps: &mut Steps,
-) -> db::Result<()> {
-    if turns.is_empty() {
-        return Ok(());
-    }
-    let mut named = BTreeSet::new();
-    let mut is_unsure = false;
-    for step in steps.values_mut().flatten() {
-        step.user_input
-            .retain(|row| queued_id(row).is_none_or(|id| named.insert(id.to_owned())));
-        is_unsure |= step.is_unfinished && !step.user_input.is_empty();
-    }
+    named: &BTreeSet<String>,
+) -> db::Result<Vec<Receipt>> {
     let mut receipts: Vec<_> = db
         .extension_aggregate_list(&db::AggregateFilter {
             extension_id: Some(turns::RECEIPT_OWNER.into()),
@@ -65,6 +55,54 @@ pub(super) fn complete(
         })
         .collect();
     receipts.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    Ok(receipts)
+}
+
+/// Leave out a message that is still in the queue, or that ran as its own turn.
+fn drop_other_turns(db: &dyn db::Store, steps: &mut Steps) -> db::Result<()> {
+    let queued: BTreeSet<_> = db
+        .list_pending_turns()?
+        .turns
+        .into_iter()
+        .filter(|row| row.kind == db::PendingKind::Queued)
+        .map(|row| row.turn_id)
+        .collect();
+    for step in steps.values_mut().flatten() {
+        let mut kept = Vec::with_capacity(step.user_input.len());
+        for row in std::mem::take(&mut step.user_input) {
+            if let Some(id) = queued_id(&row)
+                && (queued.contains(id) || !db.turn_states(id)?.is_empty())
+            {
+                continue;
+            }
+            kept.push(row);
+        }
+        step.user_input = kept;
+    }
+    Ok(())
+}
+
+/// Leave each message once, at the first step that names it, and add the messages that no
+/// step names. The receipt of a delivery is written with the queue, before the step: a stop
+/// in between leaves only the receipt. A message that is still in the queue, or that ran as
+/// its own turn, is not part of these turns.
+pub(super) fn complete(
+    db: &dyn db::Store,
+    sid: &str,
+    turns: &[String],
+    steps: &mut Steps,
+) -> db::Result<()> {
+    if turns.is_empty() {
+        return Ok(());
+    }
+    let mut named = BTreeSet::new();
+    let mut is_unsure = false;
+    for step in steps.values_mut().flatten() {
+        step.user_input
+            .retain(|row| queued_id(row).is_none_or(|id| named.insert(id.to_owned())));
+        is_unsure |= step.is_unfinished && !step.user_input.is_empty();
+    }
+    let receipts = receipts(db, sid, turns, &named)?;
     is_unsure |= !receipts.is_empty();
     for (position, _, id, into, sent) in receipts {
         let mut row = json!({"queued_turn_id": id, "request": sent["request"]});
@@ -89,26 +127,7 @@ pub(super) fn complete(
     if !is_unsure {
         return Ok(());
     }
-    let queued: BTreeSet<_> = db
-        .list_pending_turns()?
-        .turns
-        .into_iter()
-        .filter(|row| row.kind == db::PendingKind::Queued)
-        .map(|row| row.turn_id)
-        .collect();
-    for step in steps.values_mut().flatten() {
-        let mut kept = Vec::with_capacity(step.user_input.len());
-        for row in std::mem::take(&mut step.user_input) {
-            if let Some(id) = queued_id(&row)
-                && (queued.contains(id) || !db.turn_states(id)?.is_empty())
-            {
-                continue;
-            }
-            kept.push(row);
-        }
-        step.user_input = kept;
-    }
-    Ok(())
+    drop_other_turns(db, steps)
 }
 
 /// The messages of one step of a settled turn. Pictures come later, by the place of the
@@ -130,7 +149,7 @@ pub(super) fn messages(
         }
         message
             .parts
-            .mark_delivered(turn, step.position.max(0) as u64, index);
+            .mark_delivered(turn, step.position.max(0).unsigned_abs(), index);
         messages.push(message);
     }
     Ok(messages)
@@ -217,7 +236,10 @@ pub(super) fn places(
         for step in steps {
             for (row, index) in step.user_input.iter().zip(0_u64..) {
                 if let Some(id) = queued_id(row) {
-                    places.insert(id.to_owned(), (turn, step.position.max(0) as u64, index));
+                    places.insert(
+                        id.to_owned(),
+                        (turn, step.position.max(0).unsigned_abs(), index),
+                    );
                 }
             }
         }

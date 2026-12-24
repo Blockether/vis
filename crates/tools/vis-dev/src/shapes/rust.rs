@@ -90,9 +90,10 @@ fn kind(module: &str, value: &Kind) -> String {
 
 /// Wrap a note into doc lines of at most 100 columns.
 fn doc(out: &mut String, indent: &str, text: Option<&str>) {
+    let width = 95_usize.saturating_sub(indent.len());
     let mut line = String::new();
     for word in text.unwrap_or_default().split_whitespace() {
-        if !line.is_empty() && indent.len() + 4 + line.len() + 1 + word.len() > 100 {
+        if !line.is_empty() && line.len().saturating_add(word.len()) > width {
             out.push_str(&format!("{indent}/// {line}\n"));
             line.clear();
         }

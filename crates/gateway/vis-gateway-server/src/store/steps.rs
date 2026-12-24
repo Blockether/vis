@@ -62,7 +62,70 @@ pub(super) fn load(
     let ids: Vec<_> = turns.keys().cloned().collect();
     let mut stored = db.turns_steps(&ids, newest)?;
     let calls = db.turns_iteration_usage(&ids)?;
-    // Only a turn of an earlier Vis has calls without a stored step.
+    let mut old = calls_without_steps(db, &ids, turns, &stored, &calls, newest)?;
+    let call_ids: Vec<_> = calls.values().flatten().map(|it| it.id.clone()).collect();
+    let mut attachments: BTreeMap<String, Vec<Value>> = db
+        .iterations_attachments_meta(&call_ids)?
+        .into_iter()
+        .map(|(id, rows)| (id.clone(), descriptors(&id, rows)))
+        .collect();
+    let mut found = BTreeMap::new();
+    for (id, turn) in turns {
+        let stored = stored.remove(id).unwrap_or_default();
+        let calls = calls.get(id).map_or(&[][..], Vec::as_slice);
+        let earlier: Vec<_> = old
+            .remove(id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|call| is_unstored(&stored, &call.id, call.position))
+            .collect();
+        let first = earlier.first().map(|call| call.position);
+        let steps = calls
+            .iter()
+            .filter(|call| {
+                first.is_some_and(|first| call.position < first)
+                    && is_unstored(&stored, &call.id, call.position)
+            })
+            .map(|call| {
+                json!({"id":format!("{id}:{}", call.position),"position":call.position,
+                    "revision":1,"status":call_status(call.status, left_open(turn))})
+            })
+            .collect();
+        let mut result = TurnSteps {
+            steps,
+            calls: usages(calls, &stored),
+        };
+        let read = from_calls(db, sid, turn, earlier, &mut attachments)?;
+        result.steps.extend(read);
+        for row in stored {
+            let mut step = row.step;
+            // A copy of a session names its files anew, so read their rows again.
+            if let Some(rows) = row
+                .iteration_id
+                .as_ref()
+                .and_then(|id| attachments.remove(id))
+                .filter(|rows| !rows.is_empty())
+                // A crash can save the files of a step and lose its last form.
+                && (step.get("attachments").is_some() || step["status"] == "interrupted")
+            {
+                step["attachments"] = rows.into();
+            }
+            result.steps.push(step);
+        }
+        found.insert(id.clone(), result);
+    }
+    Ok(found)
+}
+
+/// The model calls that have no stored step. Only a turn of an earlier Vis has them.
+fn calls_without_steps(
+    db: &dyn db::Store,
+    ids: &[String],
+    turns: &BTreeMap<String, db::Turn>,
+    stored: &BTreeMap<String, Vec<db::StoredStep>>,
+    calls: &BTreeMap<String, Vec<db::IterationUsage>>,
+    newest: Option<usize>,
+) -> db::Result<BTreeMap<String, Vec<db::Iteration>>> {
     let old: Vec<_> = ids
         .iter()
         .filter(|id| {
@@ -88,7 +151,7 @@ pub(super) fn load(
                     first.is_some_and(|first| first.position < read.position)
                         && !trace_run::opens(&from_call(
                             &turns[*id],
-                            read.clone(),
+                            read,
                             Vec::new(),
                             &BTreeMap::new(),
                         ))
@@ -98,66 +161,20 @@ pub(super) fn load(
             .collect();
         old.extend(db.turns_iterations(&cut, options, None)?);
     }
-    let call_ids: Vec<_> = calls.values().flatten().map(|it| it.id.clone()).collect();
-    let mut attachments: BTreeMap<String, Vec<Value>> = db
-        .iterations_attachments_meta(&call_ids)?
-        .into_iter()
-        .map(|(id, rows)| (id.clone(), descriptors(&id, rows)))
+    Ok(old)
+}
+
+/// The usage of each call, at the position of its stored step.
+fn usages(calls: &[db::IterationUsage], stored: &[db::StoredStep]) -> Vec<Value> {
+    let linked: BTreeMap<_, _> = stored
+        .iter()
+        .filter_map(|row| Some((row.iteration_id.as_deref()?, row.position)))
         .collect();
-    let mut found = BTreeMap::new();
-    for (id, turn) in turns {
-        let stored = stored.remove(id).unwrap_or_default();
-        let calls = calls.get(id).map_or(&[][..], Vec::as_slice);
-        let linked: BTreeMap<_, _> = stored
-            .iter()
-            .filter_map(|row| Some((row.iteration_id.as_deref()?, row.position)))
-            .collect();
-        let mut result = TurnSteps::default();
-        for call in calls {
-            let position = linked
-                .get(call.id.as_str())
-                .copied()
-                .unwrap_or(call.position);
-            result.calls.push(usage(call, position));
-        }
-        let earlier: Vec<_> = old
-            .remove(id)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|call| is_unstored(&stored, &call.id, call.position))
-            .collect();
-        let first = earlier.first().map(|call| call.position);
-        result.steps = calls
-            .iter()
-            .filter(|call| {
-                first.is_some_and(|first| call.position < first)
-                    && is_unstored(&stored, &call.id, call.position)
-            })
-            .map(|call| {
-                json!({"id":format!("{id}:{}", call.position),"position":call.position,
-                    "revision":1,"status":call_status(call.status, left_open(turn))})
-            })
-            .collect();
-        let read = from_calls(db, sid, turn, earlier, &mut attachments)?;
-        result.steps.extend(read);
-        for row in stored {
-            let mut step = row.step;
-            // A copy of a session names its files anew, so read their rows again.
-            if let Some(rows) = row
-                .iteration_id
-                .as_ref()
-                .and_then(|id| attachments.remove(id))
-                .filter(|rows| !rows.is_empty())
-                // A crash can save the files of a step and lose its last form.
-                && (step.get("attachments").is_some() || step["status"] == "interrupted")
-            {
-                step["attachments"] = rows.into();
-            }
-            result.steps.push(step);
-        }
-        found.insert(id.clone(), result);
-    }
-    Ok(found)
+    let position = |call: &db::IterationUsage| linked.get(call.id.as_str()).copied();
+    calls
+        .iter()
+        .map(|call| usage(call, position(call).unwrap_or(call.position)))
+        .collect()
 }
 
 /// The route of the last model call of a turn: every key, also when it has no call yet.
@@ -240,7 +257,7 @@ fn from_calls(
         .into_iter()
         .map(|call| {
             let files = attachments.remove(&call.id).unwrap_or_default();
-            from_call(turn, call, files, &pages)
+            from_call(turn, &call, files, &pages)
         })
         .collect();
     trace_run::stamp_turn_error(&mut steps, turn.error.as_ref());
@@ -254,7 +271,7 @@ fn text(value: Option<&str>) -> Option<&str> {
 
 fn from_call(
     turn: &db::Turn,
-    call: db::Iteration,
+    call: &db::Iteration,
     attachments: Vec<Value>,
     pages: &BTreeMap<String, Value>,
 ) -> Value {

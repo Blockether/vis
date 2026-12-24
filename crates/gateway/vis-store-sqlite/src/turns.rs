@@ -296,7 +296,7 @@ impl SqliteStore {
                     TurnStatus::Error => "failed",
                     TurnStatus::Interrupted if finish.prior_outcome.as_deref() == Some("cancelled") => "cancelled",
                     TurnStatus::Done => "done",
-                    _ => "interrupted",
+                    TurnStatus::Running | TurnStatus::Interrupted => "interrupted",
                 };
                 crate::steps::close(db, status, &state)?;
                 after(db)?;

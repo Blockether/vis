@@ -1538,6 +1538,58 @@ impl<P: Policy> Driver<'_, P> {
         block
     }
 
+    /// Show the block of a call before the call runs.
+    async fn announce(
+        &mut self,
+        call: &Invocation,
+        started: u64,
+        formatted: Option<&str>,
+        step: &Step,
+    ) -> Result<(), RunError> {
+        let origin = step.assistant.origin.as_ref();
+        let model = origin.map(|route| route.model.as_str());
+        let block = self.starting_block(call, started, formatted, model);
+        let change = self.steps.lock().block(call.index, block, true);
+        self.step(change).await?;
+        let mut progress = json!({"progress":"running-block"});
+        let language = self.plan.display_language.as_deref();
+        if let Some(language) = language.filter(|value| !crate::queue::blank(value)) {
+            progress["display_language"] = json!(language);
+        }
+        self.state_event("turn.progress", progress).await
+    }
+
+    /// The result of a call, or nothing when a stop interrupted it. Then `cut` has its start
+    /// and the output so far.
+    async fn run_call(
+        &mut self,
+        call: Invocation,
+        started: u64,
+        cut: &mut Option<(u64, Option<String>)>,
+    ) -> Result<Option<ToolResult>, RunError> {
+        let (iteration, index) = (call.iteration, call.index);
+        let result = self.ports.tools.run_cancellable(call, self.cancel).await;
+        if let Some(result) = &result
+            && result.unfinished.is_some()
+        {
+            *cut = Some((started, result.stdout.clone()));
+        }
+        let result = result.filter(|result| result.unfinished.is_none());
+        if result.is_some() {
+            return Ok(result);
+        }
+        cut.get_or_insert((started, None));
+        let is_draining = self.cancel.draining.load(Ordering::SeqCst);
+        let tools = &self.ports.tools;
+        if !is_draining
+            && let Some(activity) = tools.cancelled_activity(&self.run, iteration, index)
+        {
+            let change = self.steps.lock().activity(iteration, index, activity);
+            self.step(change).await?;
+        }
+        Ok(None)
+    }
+
     /// `cut` gets the start and the output so far of the call that a stop interrupted.
     async fn run_calls(
         &mut self,
@@ -1558,7 +1610,6 @@ impl<P: Policy> Driver<'_, P> {
             if self.cancel.stopped() {
                 return Ok(false);
             }
-            let language = self.plan.display_language.as_deref();
             let index = call.index;
             let source = call.source.clone();
             let identity = call.call.clone();
@@ -1583,41 +1634,11 @@ impl<P: Policy> Driver<'_, P> {
                 };
                 let started = self.ports.clock.wall_ms();
                 started_at = Some(started);
-                let model = step
-                    .assistant
-                    .origin
-                    .as_ref()
-                    .map(|route| route.model.as_str());
-                let block = self.starting_block(&call, started, formatted.as_deref(), model);
-                let change = self.steps.lock().block(index, block, true);
-                self.step(change).await?;
-                let mut progress = json!({"progress":"running-block"});
-                if let Some(language) = language.filter(|value| !crate::queue::blank(value)) {
-                    progress["display_language"] = json!(language);
-                }
-                self.state_event("turn.progress", progress).await?;
-                let iteration = call.iteration;
-                let result = self.ports.tools.run_cancellable(call, self.cancel).await;
-                let Some(result) = result.filter(|result| {
-                    let is_cut = result.unfinished.is_some();
-                    if is_cut {
-                        *cut = Some((started, result.stdout.clone()));
-                    }
-                    !is_cut
-                }) else {
-                    cut.get_or_insert((started, None));
-                    if !self.cancel.draining.load(Ordering::SeqCst)
-                        && let Some(activity) = self
-                            .ports
-                            .tools
-                            .cancelled_activity(&self.run, iteration, index)
-                    {
-                        let change = self.steps.lock().activity(iteration, index, activity);
-                        self.step(change).await?;
-                    }
+                self.announce(&call, started, formatted.as_deref(), step)
+                    .await?;
+                let Some(mut result) = self.run_call(call, started, cut).await? else {
                     return Ok(false);
                 };
-                let mut result = result;
                 if !result.fatal && result.display_code.is_none() {
                     result.display_code = formatted;
                 }
@@ -1628,7 +1649,7 @@ impl<P: Policy> Driver<'_, P> {
             let mut form = Form {
                 call: identity,
                 code: source,
-                display_language: language.map(str::to_owned),
+                display_language: self.plan.display_language.clone(),
                 started_at,
                 finished_at: self.ports.clock.wall_ms(),
                 result,

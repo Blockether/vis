@@ -108,7 +108,7 @@ fn keep_steps(mut steps: Vec<Value>, limit: Option<usize>) -> Vec<Value> {
             bytes <= STEP_BYTES
         })
         .count();
-    steps.split_off(steps.len() - keep)
+    steps.split_off(steps.len().saturating_sub(keep))
 }
 
 fn transcript<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -436,9 +436,8 @@ fn merge_live(steps: &mut Vec<Value>, live: Value) {
         .find(|step| step["position"].as_u64() == position)
     {
         Some(step) if step["revision"].as_u64() < revision => *step = live,
-        Some(_) => {}
         None if is_next => steps.push(live),
-        None => {}
+        Some(_) | None => {}
     }
 }
 

@@ -594,7 +594,7 @@ pub async fn read_text(
                 .steps
                 .iter()
                 .find(|it| it["position"].as_i64() == Some(*iteration))
-                .and_then(|it| it["blocks"].get(usize::try_from(block - 1).ok()?))
+                .and_then(|it| it["blocks"].get(usize::try_from(block.checked_sub(1)?).ok()?))
                 .ok_or_else(gone)?;
             match part.as_str() {
                 "code" => code(form),

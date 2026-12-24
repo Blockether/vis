@@ -12,6 +12,11 @@ use std::{
 
 const STOP_LIMIT: Duration = Duration::from_secs(10);
 const TERM_GRACE: Duration = Duration::from_millis(200);
+
+fn after(limit: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(limit).unwrap_or(now)
+}
 const POLL: Duration = Duration::from_millis(10);
 
 include!("launch.rs");
@@ -116,18 +121,18 @@ impl Process {
             close_peer();
             return Ok(None);
         };
-        let deadline = Instant::now() + STOP_LIMIT;
+        let deadline = after(STOP_LIMIT);
         #[cfg(target_os = "linux")]
         let spawn_thread = self.spawn_thread.take();
         let captured = child.capture_descendants(scope);
         close_peer();
         if scope == StopScope::Worker
-            && let Some(status) = wait_reaped(&mut *child, Instant::now() + TERM_GRACE)
+            && let Some(status) = wait_reaped(&mut *child, after(TERM_GRACE))
         {
             return captured.map(|()| Some(status)).map_err(Error::Io);
         }
         let term = child.signal(scope, false);
-        let mut status = wait_reaped(&mut *child, Instant::now() + TERM_GRACE);
+        let mut status = wait_reaped(&mut *child, after(TERM_GRACE));
         // Force remaining descendants even when the worker already exited.
         let kill = if status.is_none() || scope == StopScope::Tree {
             child.signal(scope, true)

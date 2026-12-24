@@ -1747,9 +1747,9 @@ impl ModelDriver {
             if needs_preflight {
                 let learned = &self.0.calibration;
                 prediction = learned.predict(call, &route, &request, call.history.as_ref());
-                if call.request.max_tokens.is_none() {
-                    request.max_tokens = model.output_tokens(style, prediction.tokens);
-                }
+            }
+            if needs_preflight && call.request.max_tokens.is_none() {
+                request.max_tokens = model.output_tokens(style, prediction.tokens);
             }
             if id == "opencode-go" && !call.run.session_id.is_empty() {
                 facts
@@ -1765,11 +1765,11 @@ impl ModelDriver {
                 .history
                 .as_ref()
                 .filter(|_| std::ptr::eq(sent, &request));
+            if needs_preflight && !std::ptr::eq(sent, &request) {
+                let learned = &self.0.calibration;
+                prediction = learned.predict(call, &route, sent, None);
+            }
             if needs_preflight {
-                if !std::ptr::eq(sent, &request) {
-                    let learned = &self.0.calibration;
-                    prediction = learned.predict(call, &route, sent, None);
-                }
                 exact_count = self
                     .preflight(sent, &facts, style, model, prediction.tokens)
                     .await?;

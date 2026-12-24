@@ -175,7 +175,7 @@ fn replay_steps(
         }
     }
     steps.sort_unstable_by_key(|step| step.position);
-    if steps.len() as i64 != expected {
+    if i64::try_from(steps.len()) != Ok(expected) {
         return Ok(None);
     }
     // Each position has a saved step or the view of a step that did not finish.
@@ -183,7 +183,11 @@ fn replay_steps(
     let mut positions: Vec<_> = steps
         .iter()
         .map(|step| step.position)
-        .chain(unfinished.iter().map(|step| step.position.max(0) as u64))
+        .chain(
+            unfinished
+                .iter()
+                .map(|step| step.position.max(0).unsigned_abs()),
+        )
         .collect();
     positions.sort_unstable();
     let complete = positions

@@ -2209,67 +2209,17 @@ impl driver::Journal for NativeTurns {
             }
             let position = match &record {
                 Record::Step(step) => Some(step.position),
-                _ => None,
-            };
-            let (mut health, side, user_input) =
-                if matches!(&record, Record::Step(_) | Record::End { .. }) {
-                    let session = self.session(&run.session_id);
-                    let mut slot = session.lock().await;
-                    // A read shows the stored end before the event of it goes out. A message
-                    // that answers the end waits for the queue, so a failure does not hold it.
-                    if matches!(&record, Record::End { .. })
-                        && slot.live.as_ref().is_some_and(|(id, _)| *id == run.turn_id)
-                    {
-                        slot.settling.get_or_insert_with(Default::default);
-                    }
-                    slot.observations
-                        .get_mut(&run.turn_id)
-                        .map(|row| {
-                            let (health, side) = row.take_usage(&record);
-                            (health, side, row.user_input.take())
-                        })
-                        .unwrap_or_default()
-                } else {
-                    Default::default()
-                };
-            let cost = match &record {
-                Record::Step(step) => {
-                    let route = step
-                        .assistant
-                        .origin
-                        .as_ref()
-                        .or(step.selected_route.as_ref());
-                    route.zip(step.usage.as_ref()).and_then(|(route, usage)| {
-                        self.0
-                            .factories
-                            .pricing(route)
-                            .and_then(|rates| cost::price(&rates, usage))
-                            .map(|cost| cost.scaled(health.as_ref().and_then(|row| row.tier)))
-                    })
+                Record::Start(_) | Record::View(_) | Record::End { .. } | Record::Park { .. } => {
+                    None
                 }
-                _ => None,
             };
-            let mut cost = cost;
-            if let Record::Step(step) = &record
-                && let Some(fallback) = &step.model_fallback
-                && let Some(route) = step
-                    .assistant
-                    .origin
-                    .as_ref()
-                    .or(step.selected_route.as_ref())
-            {
-                for (model, usage) in &fallback.declined {
-                    let prior = canonical::Route {
-                        provider: route.provider.clone(),
-                        model: model.clone(),
-                    };
-                    if let Some(rates) = self.0.factories.pricing(&prior)
-                        && let Some(price) = cost::price(&rates, usage)
-                    {
-                        cost.get_or_insert_default().add(price);
-                    }
+            let (mut health, side, user_input) = self.take_observed(run, &record).await;
+            let mut cost = match &record {
+                Record::Step(step) => self.step_cost(step, health.as_ref()),
+                Record::Start(_) | Record::View(_) | Record::End { .. } | Record::Park { .. } => {
+                    None
                 }
-            }
+            };
             for price in side.iter().filter_map(compaction::usage::SideCall::cost) {
                 cost.get_or_insert_default().add(price);
             }
@@ -2330,17 +2280,9 @@ impl driver::Journal for NativeTurns {
                     });
                 }
             };
-            if let Some(position) = position
-                && !attachments.is_empty()
-            {
-                self.session(&run.session_id)
-                    .lock()
-                    .await
-                    .observations
-                    .entry(run.turn_id.clone())
-                    .or_default()
-                    .attachments
-                    .insert(position, Value::Array(attachments));
+            let files = position.filter(|_| !attachments.is_empty());
+            if let Some(position) = files {
+                self.keep_files(run, position, attachments).await;
             }
             if suspended {
                 self.0
@@ -2359,18 +2301,92 @@ impl driver::Journal for NativeTurns {
                 total
             });
             if let Some(cost) = cost {
-                self.session(&run.session_id)
-                    .lock()
-                    .await
-                    .observations
-                    .entry(run.turn_id.clone())
-                    .or_default()
-                    .cost
-                    .get_or_insert_with(Default::default)
-                    .add(cost);
+                self.add_cost(run, cost).await;
             }
             Ok(())
         })
+    }
+}
+
+/// What a record takes with it: its request health, side calls and delivered messages.
+type Observed = (
+    Option<usage::RequestHealth>,
+    Vec<compaction::usage::SideCall>,
+    Option<Value>,
+);
+
+impl NativeTurns {
+    async fn take_observed(&self, run: &Run, record: &Record) -> Observed {
+        let has_ended = matches!(record, Record::End { .. });
+        if !has_ended && !matches!(record, Record::Step(_)) {
+            return Observed::default();
+        }
+        let session = self.session(&run.session_id);
+        let mut slot = session.lock().await;
+        // A read shows the stored end before the event of it goes out. A message
+        // that answers the end waits for the queue, so a failure does not hold it.
+        if has_ended && slot.live.as_ref().is_some_and(|(id, _)| *id == run.turn_id) {
+            slot.settling.get_or_insert_with(Default::default);
+        }
+        slot.observations
+            .get_mut(&run.turn_id)
+            .map(|row| {
+                let (health, side) = row.take_usage(record);
+                (health, side, row.user_input.take())
+            })
+            .unwrap_or_default()
+    }
+
+    /// The price of a step, with the models that declined it before.
+    fn step_cost(
+        &self,
+        step: &vis_engine::transcript::Step,
+        health: Option<&usage::RequestHealth>,
+    ) -> Option<cost::Breakdown> {
+        let route = step
+            .assistant
+            .origin
+            .as_ref()
+            .or(step.selected_route.as_ref())?;
+        let pricing = |route: &canonical::Route| self.0.factories.pricing(route);
+        let mut total = step.usage.as_ref().and_then(|usage| {
+            let price = cost::price(&pricing(route)?, usage)?;
+            Some(price.scaled(health.and_then(|row| row.tier)))
+        });
+        let declined = step.model_fallback.iter();
+        for (model, usage) in declined.flat_map(|fallback| &fallback.declined) {
+            let prior = canonical::Route {
+                provider: route.provider.clone(),
+                model: model.clone(),
+            };
+            if let Some(price) = pricing(&prior).and_then(|rates| cost::price(&rates, usage)) {
+                total.get_or_insert_default().add(price);
+            }
+        }
+        total
+    }
+
+    async fn keep_files(&self, run: &Run, position: u64, files: Vec<Value>) {
+        self.session(&run.session_id)
+            .lock()
+            .await
+            .observations
+            .entry(run.turn_id.clone())
+            .or_default()
+            .attachments
+            .insert(position, Value::Array(files));
+    }
+
+    async fn add_cost(&self, run: &Run, cost: cost::Breakdown) {
+        self.session(&run.session_id)
+            .lock()
+            .await
+            .observations
+            .entry(run.turn_id.clone())
+            .or_default()
+            .cost
+            .get_or_insert_with(Default::default)
+            .add(cost);
     }
 }
 impl driver::Events for NativeTurns {
