@@ -5,7 +5,8 @@ use crate::{
     store::{ForkOutcome, TranscriptAttachments, TranscriptFind, TranscriptQuery, TranscriptTurn},
 };
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, fmt::Write as _};
+use vis_codec::wire::{canonical_json_len, canonical_json_str};
 
 mod activity;
 mod attachments;
@@ -90,7 +91,7 @@ const COMPACT_PAGE_BYTES: usize = 256 * 1024;
 const STEP_BYTES: usize = 128 * 1024;
 
 fn size(row: &Value) -> usize {
-    vis_codec::wire::canonical_json_str(row).len()
+    canonical_json_len(row)
 }
 
 fn keep_steps(mut steps: Vec<Value>, limit: Option<usize>) -> Vec<Value> {
@@ -113,7 +114,27 @@ fn keep_steps(mut steps: Vec<Value>, limit: Option<usize>) -> Vec<Value> {
 fn transcript<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "sid");
-        answer(200, transcript_page(g, req, &id, None).await?)
+        // The length of a turn counts toward its page, so write each turn once and join them.
+        let page = window(g, req, &id, None, |turn| {
+            let text = canonical_json_str(&turn);
+            (text.len(), text)
+        })
+        .await?;
+        let mut text = String::from("{\"turns\":[");
+        for (index, turn) in page.turns.iter().enumerate() {
+            if index > 0 {
+                text.push(',');
+            }
+            text.push_str(turn);
+        }
+        let (total, offset) = (page.total, page.offset);
+        let end = write!(
+            text,
+            "],\"total\":{total},\"offset\":{offset},\"has_more\":{}}}",
+            offset > 0
+        );
+        debug_assert!(end.is_ok(), "a String takes each write");
+        Ok(Response::bytes(200, "application/json", text.into_bytes()))
     })
 }
 
@@ -176,12 +197,35 @@ fn search_bound(req: &Request, key: &str) -> Result<Option<usize>, ApiError> {
         .transpose()
 }
 
+/// The newest turns that fit in one page, and where they start.
+struct Window<T> {
+    turns: VecDeque<T>,
+    total: i64,
+    offset: i64,
+}
+
 pub(super) async fn transcript_page(
     g: &Gateway,
     req: &Request,
     id: &str,
     default_limit: Option<i64>,
 ) -> Result<Value, ApiError> {
+    let page = window(g, req, id, default_limit, |turn| (size(&turn), turn)).await?;
+    let mut answer = json!({"turns":null,"total":page.total,"offset":page.offset,
+        "has_more":page.offset>0});
+    // `json!` copies a value that it gets.
+    answer["turns"] = Value::Array(page.turns.into());
+    Ok(answer)
+}
+
+/// Read a window of turns. `turn` gives the length of a turn as JSON, and the turn to keep.
+async fn window<T>(
+    g: &Gateway,
+    req: &Request,
+    id: &str,
+    default_limit: Option<i64>,
+    turn: impl Fn(Value) -> (usize, T),
+) -> Result<Window<T>, ApiError> {
     if !valid_uuid(id) {
         return Err(not_found("session", id));
     }
@@ -204,15 +248,19 @@ pub(super) async fn transcript_page(
     let count = page.rows.len();
     for mut row in page.rows.into_iter().rev() {
         overlay_live(g, &id.to_ascii_lowercase(), &row.id, &mut row.steps);
-        let fields = hydrate(row, iteration_limit);
-        bytes += size(&fields) + 1;
+        let (length, fields) = turn(hydrate(row, iteration_limit));
+        bytes += length + 1;
         if limit.is_some() && bytes > cap && !turns.is_empty() {
             break;
         }
         turns.push_front(fields);
     }
     start += (count - turns.len()) as i64;
-    Ok(json!({"turns":turns,"total":total,"offset":start,"has_more":start>0}))
+    Ok(Window {
+        turns,
+        total,
+        offset: start,
+    })
 }
 
 pub(super) fn transcript_window(
@@ -639,7 +687,7 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
     }
     // A window omits earlier steps, never their revisions.
     fields["revisions"] = row.steps.iter().map(step_revision).collect();
-    fields["steps"] = json!(keep_steps(row.steps, limit));
+    fields["steps"] = Value::Array(keep_steps(row.steps, limit));
     fields
 }
 

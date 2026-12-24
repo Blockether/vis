@@ -1,8 +1,13 @@
 use crate::{ApiError, Params, Request, Response, store::Archive};
 use serde::Serialize;
 use serde_json::Value;
+use std::any::Any;
 
-pub(super) fn answer(status: u16, data: impl Serialize) -> Result<Response, ApiError> {
+pub(super) fn answer(status: u16, data: impl Serialize + 'static) -> Result<Response, ApiError> {
+    // Write a value as it is. `to_value` copies it first.
+    if let Some(value) = (&data as &dyn Any).downcast_ref() {
+        return Ok(Response::json(status, value));
+    }
     Ok(Response::json(
         status,
         &serde_json::to_value(data)

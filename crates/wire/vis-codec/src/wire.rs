@@ -380,8 +380,10 @@ fn write_value(out: &mut impl Write, value: &Value, ordered: bool, aggregate: bo
 
 fn write_string(out: &mut impl Write, text: &str, aggregate: bool) -> fmt::Result {
     out.write_char('"')?;
-    let mut start = 0;
-    for (i, c) in text.char_indices() {
+    // `text` up to `start` is written, and up to `next` it needs no escape.
+    let (mut start, mut next) = (0, 0);
+    while let Some((at, c)) = next_special(text, next) {
+        next = at.saturating_add(c.len_utf8());
         let escape = match c {
             '"' => "\\\"",
             '\\' => "\\\\",
@@ -395,21 +397,61 @@ fn write_string(out: &mut impl Write, text: &str, aggregate: bool) -> fmt::Resul
                 || (!aggregate && !c.is_ascii())
                 || matches!(c, '\u{2028}' | '\u{2029}') =>
             {
-                out.write_str(text.get(start..i).unwrap_or_default())?;
+                out.write_str(text.get(start..at).unwrap_or_default())?;
                 for unit in c.encode_utf16(&mut [0; 2]) {
-                    write!(out, "\\u{unit:04x}")?;
+                    write_unit(out, *unit)?;
                 }
-                start = i + c.len_utf8();
+                start = next;
                 continue;
             }
             _ => continue,
         };
-        out.write_str(text.get(start..i).unwrap_or_default())?;
+        out.write_str(text.get(start..at).unwrap_or_default())?;
         out.write_str(escape)?;
-        start = i + c.len_utf8();
+        start = next;
     }
     out.write_str(text.get(start..).unwrap_or_default())?;
     out.write_char('"')
+}
+
+/// Write `\uXXXX`.
+fn write_unit(out: &mut impl Write, unit: u16) -> fmt::Result {
+    out.write_str("\\u")?;
+    [12, 8, 4, 0].into_iter().try_for_each(|shift| {
+        out.write_char(char::from_digit(u32::from(unit >> shift & 0xf), 16).unwrap_or('0'))
+    })
+}
+
+/// The first character of `text` from `from` that some writer escapes, and its position.
+/// Most text has none for a long way, so this reads eight bytes at a time.
+fn next_special(text: &str, from: usize) -> Option<(usize, char)> {
+    let (words, tail) = text.as_bytes().get(from..)?.as_chunks::<8>();
+    let whole = words
+        .iter()
+        .take_while(|word| !has_special(u64::from_le_bytes(**word)))
+        .count();
+    let rest = words.get(whole).map_or(tail, |word| word.as_slice());
+    let inside = rest
+        .iter()
+        .position(|byte| matches!(byte, b'"' | b'\\' | b'/' | ..b' ' | 0x80..))?;
+    let at = from
+        .saturating_add(whole.saturating_mul(8))
+        .saturating_add(inside);
+    Some((at, text.get(at..)?.chars().next()?))
+}
+
+/// True when one of the eight bytes is a quote, a backslash, a slash, a control byte or not ASCII.
+const fn has_special(word: u64) -> bool {
+    const ONES: u64 = u64::from_le_bytes([1; 8]);
+    const HIGH: u64 = u64::from_le_bytes([0x80; 8]);
+    // The high bit of a byte is set when the byte is below `limit`, which is at most 0x80.
+    const fn below(word: u64, limit: u64) -> u64 {
+        word.wrapping_sub(ONES.wrapping_mul(limit)) & !word
+    }
+    const fn is(word: u64, byte: u64) -> u64 {
+        below(word ^ ONES.wrapping_mul(byte), 1)
+    }
+    (word | below(word, 0x20) | is(word, 0x22) | is(word, 0x5c) | is(word, 0x2f)) & HIGH != 0
 }
 
 /// Get the text of canonical content blocks for search, alerts, and run receipts.
@@ -437,7 +479,34 @@ pub fn text_projection(content: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::utf16_cmp;
+    use super::{aggregate_json_str, canonical_json_str, utf16_cmp};
+    use serde_json::Value;
+
+    #[test]
+    fn each_character_is_escaped_at_each_place_of_a_word() {
+        let marks = (0..0x100)
+            .chain([
+                0x7ff, 0x800, 0x2027, 0x2028, 0x2029, 0x202a, 0xffff, 0x1_f600,
+            ])
+            .filter_map(char::from_u32);
+        for mark in marks {
+            for before in 0..17 {
+                let text = format!("{}{mark}{mark}ab{mark}", "x".repeat(before));
+                let wire = canonical_json_str(&Value::from(text.as_str()));
+                assert_eq!(serde_json::from_str::<String>(&wire).unwrap(), text);
+                assert!(wire.bytes().all(|byte| (b' '..=0x7f).contains(&byte)));
+                assert_eq!(wire.matches('/').count(), wire.matches("\\/").count());
+                let stored = aggregate_json_str(&Value::from(text.as_str()).into()).unwrap();
+                assert_eq!(serde_json::from_str::<String>(&stored).unwrap(), text);
+                let is_plain = mark >= ' ' && !['"', '\\', '\u{2028}', '\u{2029}'].contains(&mark);
+                assert_eq!(stored == format!("\"{text}\""), is_plain, "{mark:?}");
+            }
+        }
+        assert_eq!(
+            canonical_json_str(&Value::from("ł/😀\u{1}")),
+            r#""\u0142\/\ud83d\ude00\u0001""#
+        );
+    }
 
     #[test]
     fn utf16_order_from_utf8_bytes() {

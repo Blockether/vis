@@ -3798,6 +3798,7 @@ dependencies = [
 name = "vis-gateway-core"
 version = "1.10.0"
 dependencies = [
+ "crc32fast",
  "futures-core",
  "jiff",
  "jsonschema 0.46.10",

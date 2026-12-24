@@ -7,6 +7,7 @@
 | `serde_json` | Construct and inspect JSON values | Shared with `vis-codec` |
 | `vis-codec` | Gateway wire JSON, identity, and SSE | JSON writer, SHA-256, and SSE framing |
 | `miniz_oxide` | Bound gzip inflate and compress eligible answers | DEFLATE, with allocation only |
+| `crc32fast` | Checksum of a gzip body | Already linked through `png`. It uses the CRC instructions of the processor |
 | `futures-core` | Poll local response streams | Trait only |
 | `jsonschema` | Validate route answers against the contract | No release cost |
 | `jiff` | Time zones for cron automation | Native Unix reads `/usr/share/zoneinfo`; Windows links the bundled database |

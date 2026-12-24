@@ -1,6 +1,7 @@
 //! Request and response gzip. Limits apply to the decoded bytes.
 
 use crate::{ApiError, Body, Request, Response};
+use crc32fast::hash as crc32;
 use miniz_oxide::{
     DataFormat, MZError, MZFlush, MZStatus,
     deflate::compress_to_vec,
@@ -30,39 +31,6 @@ const MEDIA: &[&str] = &[
     "text/tab-separated-values",
     "text/xml",
 ];
-
-const CRC_TABLE: [u32; 256] = {
-    let mut table = [0; 256];
-    let mut n = 0;
-    while n < 256 {
-        let mut b = n as u32;
-        let mut i = 0;
-        while i < 8 {
-            b = (b >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(b & 1));
-            i += 1;
-        }
-        #[expect(
-            clippy::indexing_slicing,
-            reason = "const evaluation: a bad index fails the build"
-        )]
-        {
-            table[n] = b;
-        }
-        n += 1;
-    }
-    table
-};
-
-fn crc32(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(!0, |crc, &b| {
-        #[expect(
-            clippy::indexing_slicing,
-            reason = "a u8 index is below the table length 256"
-        )]
-        let entry = CRC_TABLE[usize::from(crc as u8 ^ b)];
-        (crc >> 8) ^ entry
-    })
-}
 
 fn invalid() -> ApiError {
     ApiError::new(
