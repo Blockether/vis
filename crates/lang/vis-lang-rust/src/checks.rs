@@ -216,7 +216,9 @@ impl Tool for FormatTool {
     }
 }
 
-pub(crate) fn diagnostics(output: &str) -> Result<LintResult, Error> {
+/// Read each error, and the warnings of the package `own` or of all packages. Cargo also
+/// reports the warnings of the workspace crates that `own` depends on.
+pub(crate) fn diagnostics(output: &str, own: Option<&str>) -> Result<LintResult, Error> {
     let mut findings = Vec::new();
     let mut files = BTreeSet::new();
     for line in output.lines() {
@@ -231,6 +233,9 @@ pub(crate) fn diagnostics(output: &str) -> Result<LintResult, Error> {
             Some("error") => Level::Error,
             _ => continue,
         };
+        if matches!(level, Level::Warning) && own.is_some_and(|own| event["package_id"] != own) {
+            continue;
+        }
         let span = msg["spans"]
             .as_array()
             .and_then(|spans| spans.iter().find(|s| s["is_primary"] == true))
@@ -320,7 +325,7 @@ mod tests {
     #[test]
     fn clippy_uses_the_primary_span() {
         let event = json!({"reason":"compiler-message","message":{"level":"warning","message":"unused","code":{"code":"unused_variables"},"spans":[{}, {"is_primary":true,"line_start":4,"column_start":7,"file_name":"src/lib.rs"}]}});
-        let result = diagnostics(&event.to_string()).unwrap();
+        let result = diagnostics(&event.to_string(), None).unwrap();
         assert_eq!(result.warnings, 1);
         assert_eq!(result.diagnostics[0].line, 4);
         assert_eq!(result.diagnostics[0].rule, "unused_variables");

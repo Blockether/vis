@@ -73,6 +73,31 @@ impl CargoArgs {
         argv
     }
 
+    /// No `--no-deps`: Clippy then never lints a crate that it built as a dependency before.
+    /// Each argument of Clippy itself also makes Cargo check all crates again.
+    fn lint_argv(&self) -> Vec<String> {
+        self.argv("clippy")
+    }
+
+    fn package_argv(&self) -> Vec<String> {
+        let mut argv = ["cargo", "pkgid", "--color=never"]
+            .map(str::to_owned)
+            .to_vec();
+        if !self.package.is_empty() {
+            argv.push(format!("--package={}", self.package));
+        }
+        argv
+    }
+
+    /// The ID of the one package that Cargo selects. A workspace root can select several.
+    async fn own_package(&self, cx: &CallContext) -> Result<Option<String>, Error> {
+        if self.workspace {
+            return Ok(None);
+        }
+        let done = self.run(cx, self.package_argv()).await?;
+        Ok(done.is_ok().then(|| done.out.trim().to_owned()))
+    }
+
     fn target_error(&self, stderr: &str) -> Option<Error> {
         if self.platform.is_empty()
             || !stderr.contains(&format!(
@@ -216,11 +241,10 @@ impl Tool for CheckTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: CargoArgs = vis_extension::decode_args(given)?;
-            let mut argv = args.argv("clippy");
-            argv.push("--no-deps".into());
-            let done = args.run(cx, argv).await?;
+            let done = args.run(cx, args.lint_argv()).await?;
+            let own = args.own_package(cx).await?;
             let parsed = CargoOutput::parse(&done.out);
-            let mut result = diagnostics(&parsed.messages)?;
+            let mut result = diagnostics(&parsed.messages, own.as_deref())?;
             if !done.is_ok() && result.errors == 0 {
                 return Err(failed(format!(
                     "cargo clippy exited with {}: {}",
@@ -393,7 +417,7 @@ impl CargoOutput {
 
 fn build_result(args: &CargoArgs, done: &ToolRun) -> Result<BuildResult, Error> {
     let parsed = CargoOutput::parse(&done.out);
-    let checked = diagnostics(&parsed.messages)?;
+    let checked = diagnostics(&parsed.messages, None)?;
     let artifacts = parsed
         .artifacts
         .into_iter()
@@ -487,6 +511,65 @@ fn output_tail(stderr: &str, stdout: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crate_checked_first_as_a_dependency_keeps_its_findings() {
+        let root = std::env::temp_dir().join(format!("vis-rust-check-{}", std::process::id()));
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nresolver = \"3\"\nmembers = [\"low\", \"top\"]\n",
+        );
+        let package = |name: &str, rest: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{rest}")
+        };
+        write("low/Cargo.toml", &package("low", ""));
+        write(
+            "low/src/lib.rs",
+            "pub fn size(x: &[u8]) -> usize {\n    return x.len();\n}\n",
+        );
+        write(
+            "top/Cargo.toml",
+            &package("top", "[dependencies]\nlow = { path = \"../low\" }\n"),
+        );
+        write(
+            "top/src/lib.rs",
+            "pub fn twice(x: &[u8]) -> usize {\n    return low::size(x) * 2;\n}\n",
+        );
+        let cargo = |argv: Vec<String>| {
+            let done = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .arg("--offline")
+                .current_dir(&root)
+                .env("CARGO_TARGET_DIR", root.join("target"))
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{argv:?}: {done:?}");
+            String::from_utf8(done.stdout).unwrap()
+        };
+        let check = |name: &str| {
+            let args = CargoArgs {
+                package: name.into(),
+                ..Default::default()
+            };
+            let parsed = CargoOutput::parse(&cargo(args.lint_argv()));
+            let own = cargo(args.package_argv());
+            let result = diagnostics(&parsed.messages, Some(own.trim())).unwrap();
+            let found = result.diagnostics.iter();
+            found
+                .map(|d| (d.path.replace('\\', "/"), d.rule.clone()))
+                .collect::<Vec<_>>()
+        };
+        let finding = |path: &str| vec![(path.to_owned(), "clippy::needless_return".to_owned())];
+        let (top, low) = (check("top"), check("low"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(top, finding("top/src/lib.rs"));
+        assert_eq!(low, finding("low/src/lib.rs"));
+    }
 
     #[test]
     fn unknown_target_explains_test_selection() {
