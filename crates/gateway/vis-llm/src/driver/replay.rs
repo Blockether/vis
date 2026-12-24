@@ -109,8 +109,10 @@ pub(super) fn settled(history: &[Message], incoming: &[Message]) -> bool {
 use vis_engine::cache::{MESSAGE_LIMIT, Namespace, ttl_ms};
 use vis_llm_providers::canonical::MessageKind;
 
-const LIMIT: usize = 4;
+const LIMIT: usize = 64;
 const MAX_PAYLOAD: usize = 12 * 1024 * 1024;
+/// The bytes of all kept histories.
+const MAX_TOTAL: usize = 64 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct Pool(BTreeMap<String, Saved>);
@@ -119,6 +121,7 @@ struct Saved {
     turn: String,
     namespace: Namespace,
     at: u64,
+    bytes: usize,
     history: Vec<Message>,
 }
 
@@ -216,24 +219,38 @@ impl Pool {
             };
             remaining = left;
         }
-        if self.0.len() >= LIMIT
-            && let Some(key) = self
-                .0
-                .iter()
-                .min_by_key(|(_, s)| s.at)
-                .map(|(k, _)| k.clone())
-        {
-            self.0.remove(&key);
-        }
+        let bytes = MAX_PAYLOAD.saturating_sub(remaining);
+        self.make_room(bytes, now);
         self.0.insert(
             thread.to_owned(),
             Saved {
                 turn: turn.into(),
                 at: now,
+                bytes,
                 namespace,
                 history,
             },
         );
+    }
+
+    /// Drop the histories that the provider forgot, then the oldest ones, until `bytes`
+    /// more have a place.
+    fn make_room(&mut self, bytes: usize, now: u64) {
+        self.0
+            .retain(|_, saved| now.saturating_sub(saved.at) <= ttl_ms("anthropic"));
+        let mut total = self
+            .0
+            .values()
+            .fold(bytes, |sum, saved| sum.saturating_add(saved.bytes));
+        while self.0.len() >= LIMIT || total > MAX_TOTAL {
+            let oldest = self.0.iter().min_by_key(|(_, saved)| saved.at);
+            let Some(key) = oldest.map(|(key, _)| key.clone()) else {
+                return;
+            };
+            if let Some(saved) = self.0.remove(&key) {
+                total = total.saturating_sub(saved.bytes);
+            }
+        }
     }
 }
 

@@ -1770,10 +1770,14 @@ impl ModelDriver {
                 pinned_api_key,
             );
             let sent = prepared.as_ref().map_or(&request, |cache| &*cache.request);
-            let image_namespace = if prepared.is_none() && !repaired {
-                replay::namespace(sent, &facts, style)
-            } else {
+            // The store keeps no checkpoint with an image, so the driver keeps that history.
+            let is_resumed = prepared
+                .as_ref()
+                .is_some_and(prompt_cache::Prepared::is_resumed);
+            let image_namespace = if is_resumed || repaired {
                 None
+            } else {
+                replay::namespace(sent, &facts, style)
             };
             let restored = image_namespace.as_ref().and_then(|ns| {
                 self.0
@@ -2625,6 +2629,8 @@ struct Reduction<'a> {
 mod account_tests;
 #[cfg(test)]
 mod output_tests;
+#[cfg(test)]
+mod prefix_tests;
 #[cfg(test)]
 mod recovery_tests;
 

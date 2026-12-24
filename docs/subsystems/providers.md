@@ -12,6 +12,12 @@ The gateway enables `vis-llm/native-websocket`, so `openai-codex` tries a WebSoc
 
 Codex HTTP sends the cache key in `session-id` and `prompt_cache_key`. A caller header wins. ChatGPT keys on `session-id`. The repeated 43,000-token prefix got 43,008 cache reads with the header and zero without it. A requested stream uses SSE unless the response declares JSON, even without `Content-Type`.
 
+## Prompt cache across turns
+
+A new turn sends the bytes of the last turn again, with its signed thinking and call ids, and adds the new messages. The provider then reads the old part from its cache. `driver/prompt_cache.rs` does this from the checkpoint in the store. The store keeps no images, so `driver/replay.rs` keeps the history of a session with images in memory.
+
+A request can carry four cache marks. The shared rules and the newest messages get them first, and the old turns get the rest. A step without a mark at its end sends all steps before it as new input.
+
 ## Prompt cache keepalive
 
 On an active turn, the host warms explicit-breakpoint routes that report cache reads or writes. It resends the prompt and tools to the same route with one output token. It skips Responses, server threads and budget thinking, with no retry or fallback.

@@ -70,30 +70,8 @@ pub(super) fn prepare<'a>(
     );
     let request = match carried {
         Some(mut messages) => {
-            let old = pending.prior.as_ref()?;
-            let used = old
-                .messages
-                .iter()
-                .flat_map(|m| &m.parts)
-                .filter(|p| p.cache.is_some())
-                .count();
-            // Old anchors keep their positions. The suffix uses only free slots.
-            let mut free = 4usize.saturating_sub(used);
-            for (_, mark) in messages
-                .get_mut(old.messages.len()..)
-                .unwrap_or_default()
-                .iter_mut()
-                .rev()
-                .filter(|m| m.parts.iter().any(|p| p.cache.is_some()))
-                .flat_map(|m| m.parts.cache_marks().rev())
-                .filter(|(_, mark)| mark.is_some())
-            {
-                if free == 0 {
-                    *mark = None;
-                } else {
-                    free = free.saturating_sub(1);
-                }
-            }
+            let split = pending.prior.as_ref()?.messages.len();
+            keep_marks(&mut messages, pending.stable_count, split);
             let mut resumed = request.clone();
             resumed.messages = messages;
             Cow::Owned(resumed)
@@ -107,6 +85,36 @@ pub(super) fn prepare<'a>(
         context,
         at_ms,
     })
+}
+
+/// The marks that one request can carry.
+const MARKS: usize = 4;
+
+/// Keep the marks of the shared rules and of the new turn. The old turns get the places
+/// that stay free, the newest first. A mark is not part of the cached text, so the
+/// provider still finds the old prefix. Without a mark in the new turn, each of its
+/// steps would send all steps before it again as new input.
+fn keep_marks(messages: &mut [Message], stable: usize, split: usize) {
+    let marks = |messages: &[Message]| {
+        let parts = messages.iter().flat_map(|m| &m.parts);
+        parts.filter(|p| p.cache.is_some()).count()
+    };
+    let (old, new) = messages.split_at_mut(split.min(messages.len()));
+    let (rules, old) = old.split_at_mut(stable.min(old.len()));
+    let mut free = MARKS.saturating_sub(marks(rules).saturating_add(marks(new)));
+    for (_, mark) in old
+        .iter_mut()
+        .rev()
+        .filter(|m| m.parts.iter().any(|p| p.cache.is_some()))
+        .flat_map(|m| m.parts.cache_marks().rev())
+        .filter(|(_, mark)| mark.is_some())
+    {
+        if free == 0 {
+            *mark = None;
+        } else {
+            free = free.saturating_sub(1);
+        }
+    }
 }
 
 pub(super) fn namespace(
@@ -151,6 +159,11 @@ pub(super) fn namespace(
 }
 
 impl Prepared<'_> {
+    /// The request continues the saved messages of the last turn.
+    pub(super) fn is_resumed(&self) -> bool {
+        matches!(self.request, Cow::Owned(_))
+    }
+
     pub fn confirm(self, reply: &FinalResponse) -> Option<Checkpoint> {
         if reply.finish != Some(FinishReason::Stop)
             || reply.continuation.model_fallback.is_some()
