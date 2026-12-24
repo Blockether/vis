@@ -34,7 +34,7 @@ const IDLE: Duration = Duration::from_secs(600);
 /// Longest time for one git status.
 const LIMIT: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Kick {
     /// A client read a cold or old cache: read the status now.
     Read,
@@ -47,8 +47,8 @@ struct Snapshot {
     state: Option<Value>,
     computed_at: Option<u64>,
     at: Option<Instant>,
-    stale: bool,
-    computing: bool,
+    /// The read that is still to come. After a change the kept state is stale.
+    next: Option<Kick>,
     /// Sessions that read this root.
     sessions: BTreeSet<String>,
     /// The last read or turn end.
@@ -63,12 +63,9 @@ struct Root {
 
 impl Root {
     /// Ask for a new read. The refresher looks for a waiting kick under the same
-    /// lock, so `computing` never stays set without a read to come.
+    /// lock, so `next` never stays set without a read to come.
     fn send(&self, snapshot: &mut Snapshot, kick: Kick) {
-        snapshot.computing = true;
-        if kick == Kick::Changed {
-            snapshot.stale = true;
-        }
+        snapshot.next = snapshot.next.max(Some(kick));
         let _ = self.kick.send(kick);
     }
 }
@@ -115,7 +112,7 @@ impl VcWatch {
         }
         let mut snapshot = entry.snapshot.lock();
         let old = !snapshot.watched && snapshot.at.is_some_and(|at| at.elapsed() >= FRESH);
-        if (snapshot.state.is_none() || old) && !snapshot.computing {
+        if (snapshot.state.is_none() || old) && snapshot.next.is_none() {
             entry.send(&mut snapshot, Kick::Read);
         }
         wire(&snapshot)
@@ -209,8 +206,8 @@ fn wire(snapshot: &Snapshot) -> Value {
         None => serde_json::Map::from_iter([("kind".to_owned(), json!("git"))]),
     };
     value.insert("computed_at".into(), json!(snapshot.computed_at));
-    value.insert("stale".into(), json!(snapshot.stale));
-    value.insert("computing".into(), json!(snapshot.computing));
+    value.insert("stale".into(), json!(snapshot.next == Some(Kick::Changed)));
+    value.insert("computing".into(), json!(snapshot.next.is_some()));
     Value::Object(value)
 }
 
@@ -248,9 +245,7 @@ async fn refresh(
             snapshot.computed_at = Some(crate::server::wall_ms());
             snapshot.at = Some(Instant::now());
             // A kick that came during the read starts the next read.
-            let pending = !receive.is_empty();
-            snapshot.stale = pending;
-            snapshot.computing = pending;
+            snapshot.next = (!receive.is_empty()).then_some(Kick::Changed);
             changed
         };
         if changed {
