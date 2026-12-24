@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,6 +31,15 @@ pub(super) struct Plan {
 const OPEN: &str = "[load:";
 
 impl Plan {
+    /// The name of the turns with this plan in the results.
+    pub(super) fn name(self) -> &'static str {
+        match self.steps {
+            1 => "stream",
+            _ if self.gap_us >= 10_000 => "tools",
+            _ => "heavy",
+        }
+    }
+
     pub(super) fn prompt(self, turn: u64) -> String {
         let Self {
             steps,
@@ -57,14 +67,37 @@ impl Plan {
     }
 }
 
-/// The time that the model took in each turn, by the number of the turn.
-type Spent = Arc<Mutex<BTreeMap<u64, Duration>>>;
+/// The requests of one turn: when each came in and when its reply was complete.
+pub(super) type Requests = Vec<(Instant, Instant)>;
+
+/// What the model got until now. A gateway that keeps its connections opens few.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Counts {
+    pub(super) connections: u32,
+    pub(super) requests: u32,
+}
+
+impl Counts {
+    pub(super) fn since(self, first: Self) -> Self {
+        Self {
+            connections: self.connections.saturating_sub(first.connections),
+            requests: self.requests.saturating_sub(first.requests),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Shared {
+    turns: Mutex<BTreeMap<u64, Requests>>,
+    connections: AtomicU32,
+    requests: AtomicU32,
+}
 
 #[derive(Debug)]
 pub(super) struct Model {
     pub(super) addr: SocketAddr,
     pub(super) epoch: Instant,
-    spent: Spent,
+    shared: Arc<Shared>,
 }
 
 impl Model {
@@ -72,21 +105,34 @@ impl Model {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
         let epoch = Instant::now();
-        let spent = Spent::default();
-        let shared = Arc::clone(&spent);
+        let shared = Arc::<Shared>::default();
+        let state = Arc::clone(&shared);
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let spent = Arc::clone(&shared);
-                thread::spawn(move || serve(stream, epoch, &spent));
+                state.connections.fetch_add(1, Ordering::Relaxed);
+                let state = Arc::clone(&state);
+                thread::spawn(move || serve(stream, epoch, &state));
             }
         });
-        Ok(Self { addr, epoch, spent })
+        Ok(Self {
+            addr,
+            epoch,
+            shared,
+        })
     }
 
-    /// Take the time that the model took in `turn`.
-    pub(super) fn spent(&self, turn: u64) -> Duration {
-        let mut spent = self.spent.lock().unwrap_or_else(PoisonError::into_inner);
-        spent.remove(&turn).unwrap_or_default()
+    pub(super) fn counts(&self) -> Counts {
+        Counts {
+            connections: self.shared.connections.load(Ordering::Relaxed),
+            requests: self.shared.requests.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Take the requests of `turn`.
+    pub(super) fn requests(&self, turn: u64) -> Requests {
+        let turns = &self.shared.turns;
+        let mut turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
+        turns.remove(&turn).unwrap_or_default()
     }
 }
 
@@ -100,7 +146,7 @@ pub(super) fn stamps(text: &str) -> impl Iterator<Item = u64> + '_ {
         .filter_map(|part| part.split_once(';')?.0.parse().ok())
 }
 
-fn serve(stream: TcpStream, epoch: Instant, spent: &Spent) -> io::Result<()> {
+fn serve(stream: TcpStream, epoch: Instant, shared: &Shared) -> io::Result<()> {
     stream.set_nodelay(true)?;
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::with_capacity(1 << 16, stream);
@@ -109,6 +155,7 @@ fn serve(stream: TcpStream, epoch: Instant, spent: &Spent) -> io::Result<()> {
         let begin = Instant::now();
         headers.push(("x-bench-request".into(), String::new()));
         let body = read_body(&mut reader, &headers)?;
+        shared.requests.fetch_add(1, Ordering::Relaxed);
         let Ok(request) = serde_json::from_slice::<Value>(&body) else {
             let models = json!({"object":"list","data":[{"id":MODEL,"object":"model"}]});
             let text = models.to_string();
@@ -130,9 +177,9 @@ fn serve(stream: TcpStream, epoch: Instant, spent: &Spent) -> io::Result<()> {
             found.map(|(_, plan, step)| (plan, step)),
         )?;
         if let Some((turn, ..)) = found {
-            let mut spent = spent.lock().unwrap_or_else(PoisonError::into_inner);
-            let total = spent.entry(turn).or_default();
-            *total = total.saturating_add(begin.elapsed());
+            let turns = &shared.turns;
+            let mut turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
+            turns.entry(turn).or_default().push((begin, Instant::now()));
         }
         writer.write_all(b"0\r\n\r\n")?;
     }

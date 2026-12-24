@@ -50,6 +50,11 @@ Each session starts its next turn when the last one ends.
 | `list_ms`, `open_ms` | The session list each 100 ms, and the open of a long session |
 | `text_ms` | From the time the model sends a piece to the time the client has it |
 | `turn_extra_ms` | Turn time without the time that the model took |
+| `turn_extra.<kind>_ms` | The same for `stream`, `tools` and `heavy` turns |
+| `turn_start.<kind>_ms` | From the request of the client to the first model request |
+| `turn_step.<kind>_ms` | From a model reply with a tool call to the next model request |
+| `turn_end.<kind>_ms` | From the last model reply to the end of the turn |
+| `model.requests`, `model.connections` | Requests that the model got, and new connections. A gateway that keeps its connections opens few |
 | `store.work`, `store.reads` | Jobs of the store thread and of the readers: wait in the queue, then run |
 | `cpu.*` | Cores used by the main thread, store threads, pool (worker threads and blocking jobs), whole gateway and its children |
 | `stalls` | Log lines that say no gateway thread was free |

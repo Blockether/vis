@@ -19,7 +19,7 @@ use super::gateway::{self, Gateway, Setup};
 use super::http::{Client, Events, at};
 use super::{Options, build_id, create_session, say, session_events, temp_home};
 use machine::Reading;
-use model::{Model, Plan, micros, stamps};
+use model::{Counts, Model, Plan, Requests, micros, stamps};
 use results::Metrics;
 
 /// Change it when the workload changes, so that old results are not compared.
@@ -255,6 +255,53 @@ struct Samples {
     open: Vec<f64>,
     text: Vec<f64>,
     turn: Vec<f64>,
+    /// The parts of a turn that the gateway takes, for each kind of turn.
+    parts: BTreeMap<String, Vec<f64>>,
+}
+
+/// The times of one turn in ms.
+#[derive(Debug, Default)]
+struct Turn {
+    texts: Vec<(u64, f64)>,
+    /// All time that the model did not take.
+    extra: f64,
+    /// From the request of the client to the first request to the model.
+    start: f64,
+    /// From the end of each reply with a tool call to the next request.
+    steps: Vec<f64>,
+    /// From the end of the last reply to the end of the turn.
+    end: f64,
+}
+
+impl Turn {
+    fn new(texts: Texts, begin: Instant, requests: &Requests, end: Instant) -> Self {
+        let between = |from: Instant, to: Instant| ms(to.saturating_duration_since(from));
+        let first = requests.first().map_or(end, |(at, _)| *at);
+        let last = requests.last().map_or(end, |(_, done)| *done);
+        let mut turn = Self {
+            texts: texts.late,
+            start: between(begin, first),
+            steps: requests
+                .windows(2)
+                .filter_map(|pair| match pair {
+                    [(_, done), (next, _)] => Some(between(*done, *next)),
+                    _ => None,
+                })
+                .collect(),
+            end: between(last, end),
+            ..Self::default()
+        };
+        turn.extra = turn.start + turn.steps.iter().sum::<f64>() + turn.end;
+        turn
+    }
+}
+
+/// What the gateway did in one window.
+#[derive(Debug)]
+struct Seen {
+    used: machine::Use,
+    log: String,
+    model: Counts,
 }
 
 /// The delay of each text piece of a turn, with the time that the model sent it.
@@ -350,8 +397,7 @@ impl Bench<'_> {
         *turns
     }
 
-    /// Run one turn. Return the delay of each text and the time that the model did not take.
-    fn turn(&self, session: &mut Session, plan: Plan) -> io::Result<(Vec<(u64, f64)>, f64)> {
+    fn turn(&self, session: &mut Session, plan: Plan) -> io::Result<Turn> {
         let number = self.next_turn();
         let begin = Instant::now();
         let reply = session
@@ -376,8 +422,8 @@ impl Bench<'_> {
                     texts.add(at(&event.data, "text").as_str().unwrap_or_default(), now);
                 }
                 "turn.completed" => {
-                    let extra = begin.elapsed().saturating_sub(self.model.spent(number));
-                    return Ok((texts.late, ms(extra)));
+                    let end = Instant::now();
+                    return Ok(Turn::new(texts, begin, &self.model.requests(number), end));
                 }
                 kind @ ("turn.failed" | "turn.cancelled" | "turn.interrupted"
                 | "turn.suspended") => {
@@ -398,10 +444,23 @@ impl Bench<'_> {
         thread::sleep(task.delay);
         let mut samples = Samples::default();
         while Instant::now() < window.end {
-            let (texts, extra) = self.turn(task.session, task.plan)?;
-            let texts = texts.into_iter().filter(|(at, _)| measured.contains(at));
+            let turn = self.turn(task.session, task.plan)?;
+            let texts = turn
+                .texts
+                .into_iter()
+                .filter(|(at, _)| measured.contains(at));
             samples.text.extend(texts.map(|(_, late)| late));
-            samples.turn.push(extra);
+            samples.turn.push(turn.extra);
+            let kind = task.plan.name();
+            for (part, times) in [
+                ("turn_extra", vec![turn.extra]),
+                ("turn_start", vec![turn.start]),
+                ("turn_step", turn.steps),
+                ("turn_end", vec![turn.end]),
+            ] {
+                let part = samples.parts.entry(format!("{part}.{kind}"));
+                part.or_default().extend(times);
+            }
         }
         Ok(if task.counts {
             samples
@@ -431,16 +490,21 @@ impl Bench<'_> {
         })
     }
 
-    /// The CPU use and the log lines of the window.
-    fn watch(&self, window: Window) -> (machine::Use, String) {
+    /// The CPU use, the log lines and the model requests of the window.
+    fn watch(&self, window: Window) -> Seen {
         let log = self.gateway.home.join("gateway.log");
         let lines = || fs::read_to_string(&log).unwrap_or_default();
         thread::sleep(window.start.saturating_duration_since(Instant::now()));
         let before = lines().len();
+        let asked = self.model.counts();
         let first = Reading::take(self.gateway.pid());
         thread::sleep(window.end.saturating_duration_since(Instant::now()));
         let used = Reading::take(self.gateway.pid()).since(&first);
-        (used, lines().get(before..).unwrap_or_default().to_owned())
+        Seen {
+            used,
+            log: lines().get(before..).unwrap_or_default().to_owned(),
+            model: self.model.counts().since(asked),
+        }
     }
 
     /// Run the turns and the clients of one window at the same time.
@@ -450,7 +514,7 @@ impl Bench<'_> {
         window: Window,
         (clients, opens): (u32, u32),
         ids: &[String],
-    ) -> io::Result<(Samples, machine::Use, String)> {
+    ) -> io::Result<(Samples, Seen)> {
         thread::scope(|scope| {
             let turns: Vec<_> = tasks
                 .into_iter()
@@ -471,7 +535,7 @@ impl Bench<'_> {
                     scope.spawn(move || self.opens(window, gap, ids))
                 })
                 .collect();
-            let (used, log) = self.watch(window);
+            let seen = self.watch(window);
             let mut samples = Samples {
                 probe: join(probe)?,
                 list: join(list)?,
@@ -484,8 +548,11 @@ impl Bench<'_> {
                 let found = join(turns)?;
                 samples.text.extend(found.text);
                 samples.turn.extend(found.turn);
+                for (name, times) in found.parts {
+                    samples.parts.entry(name).or_default().extend(times);
+                }
             }
-            Ok((samples, used, log))
+            Ok((samples, seen))
         })
     }
 
@@ -519,14 +586,17 @@ impl Bench<'_> {
                 counts: !(is_heavy && cell.scene == Scene::Heavy),
             });
         }
-        let (samples, used, log) = self.run(tasks, window, cell.opens(), &ids)?;
-        Ok((metrics(samples, &used, &log), used.foreign))
+        let (samples, seen) = self.run(tasks, window, cell.opens(), &ids)?;
+        Ok((metrics(samples, &seen), seen.used.foreign))
     }
 }
 
-fn metrics(samples: Samples, used: &machine::Use, log: &str) -> Metrics {
+fn metrics(samples: Samples, seen: &Seen) -> Metrics {
+    let Seen { used, log, model } = seen;
     let mut metrics = Metrics::new();
     metrics.insert("turns".into(), count(samples.turn.len()));
+    metrics.insert("model.requests".into(), f64::from(model.requests));
+    metrics.insert("model.connections".into(), f64::from(model.connections));
     // An older baseline has one gateway thread and names it in another sentence.
     let stalls = ["No gateway thread was free", "gateway thread was blocked"]
         .map(|line| log.matches(line).count());
@@ -541,6 +611,9 @@ fn metrics(samples: Samples, used: &machine::Use, log: &str) -> Metrics {
         ("turn_extra", samples.turn),
     ] {
         results::percentiles(&mut metrics, name, list);
+    }
+    for (name, list) in samples.parts {
+        results::percentiles(&mut metrics, &name, list);
     }
     for (group, share) in &used.groups {
         metrics.insert(format!("cpu.{group}"), results::round(*share));
@@ -879,6 +952,16 @@ mod tests {
             samples.iter().filter(|late| **late > 9.0).count() >= 5,
             "{samples:?}"
         );
+    }
+
+    #[test]
+    fn a_turn_has_the_time_before_between_and_after_the_requests() {
+        let begin = Instant::now();
+        let at = |ms| later(begin, Duration::from_millis(ms));
+        let requests = vec![(at(3), at(100)), (at(107), at(200)), (at(211), at(300))];
+        let turn = Turn::new(Texts::default(), begin, &requests, at(302));
+        assert_eq!((turn.start, turn.end, turn.extra), (3.0, 2.0, 23.0));
+        assert_eq!(turn.steps, [7.0, 11.0]);
     }
 
     #[test]
