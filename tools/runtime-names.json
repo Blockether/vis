@@ -507,6 +507,7 @@
     "tools/bench/language-size": 1,
     "tools/bench/test_compact_bench.py": 1,
     "tools/font-arena/README.md": 2,
+    "tools/lint-ratchet.json": 34,
     "tools/release/manual-id": 2,
     "tools/release/notices.py": 2,
     "tools/release/release": 3,
