@@ -1590,6 +1590,24 @@ impl<P: Policy> Driver<'_, P> {
         Ok(None)
     }
 
+    /// Show and keep a finished call. True when the calls after it must not run.
+    async fn settle_call(
+        &mut self,
+        index: usize,
+        mut form: Form,
+        step: &mut Step,
+    ) -> Result<bool, RunError> {
+        let is_fatal = form.result.fatal;
+        let is_repeat = self.is_repeat_stop(&mut form);
+        let origin = step.assistant.origin.as_ref();
+        let model = origin.map(|route| route.model.as_str());
+        let block = form_block(&form, Some(self.scope(index)), model);
+        let change = self.steps.lock().block(index, block, true);
+        self.step(change).await?;
+        step.forms.push(form);
+        Ok(is_fatal || is_repeat)
+    }
+
     /// `cut` gets the start and the output so far of the call that a stop interrupted.
     async fn run_calls(
         &mut self,
@@ -1645,8 +1663,7 @@ impl<P: Policy> Driver<'_, P> {
                 result
             };
             self.settle_text(&mut result).await;
-            let fatal = result.fatal;
-            let mut form = Form {
+            let form = Form {
                 call: identity,
                 code: source,
                 display_language: self.plan.display_language.clone(),
@@ -1654,19 +1671,7 @@ impl<P: Policy> Driver<'_, P> {
                 finished_at: self.ports.clock.wall_ms(),
                 result,
             };
-            let stop = self.is_repeat_stop(&mut form);
-            let block = form_block(
-                &form,
-                Some(self.scope(index)),
-                step.assistant
-                    .origin
-                    .as_ref()
-                    .map(|route| route.model.as_str()),
-            );
-            let change = self.steps.lock().block(index, block, true);
-            self.step(change).await?;
-            step.forms.push(form);
-            if fatal || stop {
+            if self.settle_call(index, form, step).await? {
                 break;
             }
         }

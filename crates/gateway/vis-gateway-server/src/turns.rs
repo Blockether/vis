@@ -64,7 +64,7 @@ use vis_gateway_core::{
     store::{ModelPin, SessionFacts, SettingOwner, Store as _},
     turns::{Call, Drain, Operation, Turns},
 };
-use vis_llm::cache_warmer::CacheWarmer;
+use vis_llm::cache_warmer::{CacheWarmer, WarmCost};
 use vis_llm_providers::{
     canonical::{self, Message, MessageKind, Role},
     ports::BoxFuture,
@@ -2191,120 +2191,8 @@ impl driver::Journal for NativeTurns {
         true
     }
 
-    fn write<'a>(
-        &'a self,
-        run: &'a Run,
-        mut record: Record,
-    ) -> BoxFuture<'a, Result<(), RunError>> {
-        Box::pin(async move {
-            if let Record::View(step) = &mut record
-                && let Some(row) = self
-                    .session(&run.session_id)
-                    .lock()
-                    .await
-                    .observations
-                    .get(&run.turn_id)
-            {
-                row.place_files(step);
-            }
-            let position = match &record {
-                Record::Step(step) => Some(step.position),
-                Record::Start(_) | Record::View(_) | Record::End { .. } | Record::Park { .. } => {
-                    None
-                }
-            };
-            let (mut health, side, user_input) = self.take_observed(run, &record).await;
-            let mut cost = match &record {
-                Record::Step(step) => self.step_cost(step, health.as_ref()),
-                Record::Start(_) | Record::View(_) | Record::End { .. } | Record::Park { .. } => {
-                    None
-                }
-            };
-            for price in side.iter().filter_map(compaction::usage::SideCall::cost) {
-                cost.get_or_insert_default().add(price);
-            }
-            let warmer = self.0.warmers.lock().get(&run.session_id).cloned();
-            let warms = if matches!(&record, Record::Step(step) if step.usage.is_some()) {
-                warmer
-                    .as_ref()
-                    .map(CacheWarmer::take_costs)
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            if !warms.is_empty() {
-                health.get_or_insert_with(Default::default);
-            }
-            if let Some(health) = &mut health {
-                health.fields["cache-warms"] =
-                    Value::Array(warms.iter().map(|warm| warm.fields()).collect());
-                compaction::usage::attach(&mut health.fields, &side);
-            }
-            let suspended = matches!(&record, Record::End { outcome, .. }
-                if outcome.status == Status::Suspended);
-            let selected = if matches!(&record, Record::End { outcome, .. }
-                if outcome.status == Status::Cancelled)
-            {
-                self.session(&run.session_id)
-                    .lock()
-                    .await
-                    .observations
-                    .get(&run.turn_id)
-                    .and_then(|row| row.selected.clone())
-            } else {
-                None
-            };
-            let result = self
-                .0
-                .store
-                .turn_record(
-                    run.clone(),
-                    record,
-                    cost.map(cost::Breakdown::total),
-                    health,
-                    selected,
-                    user_input,
-                )
-                .await;
-            let (finish, attachments) = match result {
-                Ok((true, finish, attachments)) => (finish, attachments),
-                result => {
-                    if let Some(warmer) = warmer
-                        && !warms.is_empty()
-                    {
-                        warmer.restore_costs(warms);
-                    }
-                    return Err(match result {
-                        Err(error) => RunError::Store(format!("{error:?}")),
-                        Ok(_) => RunError::StaleRun,
-                    });
-                }
-            };
-            let files = position.filter(|_| !attachments.is_empty());
-            if let Some(position) = files {
-                self.keep_files(run, position, attachments).await;
-            }
-            if suspended {
-                self.0
-                    .suspended
-                    .lock()
-                    .insert(run.session_id.clone(), run.turn_id.clone());
-            }
-            if let Some(finish) = finish {
-                self.0.events.record_turn(&run.session_id, &finish);
-            }
-            let costs = cost
-                .into_iter()
-                .chain(warms.into_iter().filter_map(|warm| warm.cost));
-            let cost = costs.reduce(|mut total, cost| {
-                total.add(cost);
-                total
-            });
-            if let Some(cost) = cost {
-                self.add_cost(run, cost).await;
-            }
-            Ok(())
-        })
+    fn write<'a>(&'a self, run: &'a Run, record: Record) -> BoxFuture<'a, Result<(), RunError>> {
+        Box::pin(self.save(run, record))
     }
 }
 
@@ -2315,7 +2203,112 @@ type Observed = (
     Option<Value>,
 );
 
+/// Add the costs of the cache warms and of the side calls to the request health.
+fn with_side_costs(
+    health: Option<usage::RequestHealth>,
+    warms: &[WarmCost],
+    side: &[compaction::usage::SideCall],
+) -> Option<usage::RequestHealth> {
+    let mut health = health.or_else(|| (!warms.is_empty()).then(Default::default))?;
+    health.fields["cache-warms"] = Value::Array(warms.iter().map(|warm| warm.fields()).collect());
+    compaction::usage::attach(&mut health.fields, side);
+    Some(health)
+}
+
 impl NativeTurns {
+    async fn save(&self, run: &Run, mut record: Record) -> Result<(), RunError> {
+        if let Record::View(step) = &mut record
+            && let Some(row) = self
+                .session(&run.session_id)
+                .lock()
+                .await
+                .observations
+                .get(&run.turn_id)
+        {
+            row.place_files(step);
+        }
+        let (health, side, user_input) = self.take_observed(run, &record).await;
+        let step = match &record {
+            Record::Step(step) => Some(step),
+            Record::Start(_) | Record::View(_) | Record::End { .. } | Record::Park { .. } => None,
+        };
+        let position = step.map(|step| step.position);
+        let mut cost = step.and_then(|step| self.step_cost(step, health.as_ref()));
+        for price in side.iter().filter_map(compaction::usage::SideCall::cost) {
+            cost.get_or_insert_default().add(price);
+        }
+        let warmer = self.0.warmers.lock().get(&run.session_id).cloned();
+        let warms = warmer
+            .as_ref()
+            .filter(|_| step.is_some_and(|step| step.usage.is_some()))
+            .map(CacheWarmer::take_costs)
+            .unwrap_or_default();
+        let health = with_side_costs(health, &warms, &side);
+        let suspended = matches!(&record, Record::End { outcome, .. }
+            if outcome.status == Status::Suspended);
+        let selected = self.cancelled_route(run, &record).await;
+        let result = self
+            .0
+            .store
+            .turn_record(
+                run.clone(),
+                record,
+                cost.map(cost::Breakdown::total),
+                health,
+                selected,
+                user_input,
+            )
+            .await;
+        let (finish, attachments) = match result {
+            Ok((true, finish, attachments)) => (finish, attachments),
+            result => {
+                if let Some(warmer) = warmer
+                    && !warms.is_empty()
+                {
+                    warmer.restore_costs(warms);
+                }
+                return Err(match result {
+                    Err(error) => RunError::Store(format!("{error:?}")),
+                    Ok(_) => RunError::StaleRun,
+                });
+            }
+        };
+        let files = position.filter(|_| !attachments.is_empty());
+        if let Some(position) = files {
+            self.keep_files(run, position, attachments).await;
+        }
+        if suspended {
+            self.0
+                .suspended
+                .lock()
+                .insert(run.session_id.clone(), run.turn_id.clone());
+        }
+        if let Some(finish) = finish {
+            self.0.events.record_turn(&run.session_id, &finish);
+        }
+        let warm = warms.into_iter().filter_map(|warm| warm.cost);
+        let cost = cost.into_iter().chain(warm).reduce(|mut total, cost| {
+            total.add(cost);
+            total
+        });
+        if let Some(cost) = cost {
+            self.add_cost(run, cost).await;
+        }
+        Ok(())
+    }
+
+    /// The route that the user selected, for a turn that ends as cancelled.
+    async fn cancelled_route(&self, run: &Run, record: &Record) -> Option<canonical::Route> {
+        let is_cancelled = matches!(record, Record::End { outcome, .. }
+            if outcome.status == Status::Cancelled);
+        if !is_cancelled {
+            return None;
+        }
+        let session = self.session(&run.session_id);
+        let slot = session.lock().await;
+        slot.observations.get(&run.turn_id)?.selected.clone()
+    }
+
     async fn take_observed(&self, run: &Run, record: &Record) -> Observed {
         let has_ended = matches!(record, Record::End { .. });
         if !has_ended && !matches!(record, Record::Step(_)) {

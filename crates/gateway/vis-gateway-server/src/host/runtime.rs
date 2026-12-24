@@ -2213,7 +2213,7 @@ impl LazyWorker {
         key: &retained::Key,
         global: &Value,
         raw: &Value,
-    ) -> io::Result<Option<(PathBuf, vis_policy::Policy)>> {
+    ) -> io::Result<Option<(PathBuf, Policy)>> {
         let root = self.facts.root.as_ref().map(PathBuf::from);
         let (saved_root, state) = (key.root.clone(), self.home.clone());
         let (global, raw) = (global.clone(), raw.clone());

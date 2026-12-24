@@ -729,15 +729,27 @@ impl Printer<'_> {
             let needed = rule.get("required").and_then(Value::as_array);
             let needed = needed.into_iter().flatten().filter_map(Value::as_str);
             let places = [around, std::slice::from_ref(at)].concat();
-            for name in fields.chain(needed) {
-                let Some(_) = self.field(&places, name)? else {
-                    return at
-                        .child(branch)
-                        .refuse(format_args!("it adds the field {name:?}"));
-                };
+            if let Some(name) = self.first_new(&places, fields.chain(needed))? {
+                return at
+                    .child(branch)
+                    .refuse(format_args!("it adds the field {name:?}"));
             }
         }
         Ok(())
+    }
+
+    /// The first name that no place has as a field.
+    fn first_new<'n>(
+        &self,
+        places: &[At],
+        names: impl Iterator<Item = &'n str>,
+    ) -> Result<Option<&'n str>> {
+        for name in names {
+            if self.field(places, name)?.is_none() {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
     }
 }
 

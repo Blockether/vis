@@ -40,23 +40,7 @@ pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
             if quiet(&gateway, sid, wire).await {
                 return;
             }
-            let title = services.store.session_get(sid.into()).await.ok().flatten().and_then(|f| f.session.title);
-            let answer = if kind == Kind::TurnInterrupted {
-                wire["error"].as_str().unwrap_or_default().to_owned()
-            } else {
-                vis_codec::wire::text_projection(&wire["content"])
-            };
-            let failed = kind != Kind::TurnCompleted;
-            let (title, body) = answer_banner(title.as_deref(), Some(&answer), failed);
-            let status = if kind == Kind::TurnFailed {
-                "failed"
-            } else if kind == Kind::TurnInterrupted {
-                "interrupted"
-            } else {
-                "completed"
-            };
-            let data = json!({"session_id":sid,"turn_id":wire["turn_id"],"status":status,"type":"turn.end","gateway_id":gateway_id});
-            Alert { title, body, data }
+            turn_alert(&gateway, sid, kind, wire).await
         };
         for mut device in devices {
             if let Ok(verdict) = sender.send(device.clone(), alert.clone()).await {
@@ -69,6 +53,27 @@ pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
             }
         }
     }));
+}
+
+async fn turn_alert(gateway: &Gateway, sid: &str, kind: Kind, wire: &Value) -> Alert {
+    let facts = gateway.services().store.session_get(sid.into()).await;
+    let title = facts.ok().flatten().and_then(|f| f.session.title);
+    let answer = if kind == Kind::TurnInterrupted {
+        wire["error"].as_str().unwrap_or_default().to_owned()
+    } else {
+        vis_codec::wire::text_projection(&wire["content"])
+    };
+    let failed = kind != Kind::TurnCompleted;
+    let (title, body) = answer_banner(title.as_deref(), Some(&answer), failed);
+    let status = if kind == Kind::TurnFailed {
+        "failed"
+    } else if kind == Kind::TurnInterrupted {
+        "interrupted"
+    } else {
+        "completed"
+    };
+    let data = json!({"session_id":sid,"turn_id":wire["turn_id"],"status":status,"type":"turn.end","gateway_id":gateway.instance_id()});
+    Alert { title, body, data }
 }
 
 async fn quiet(gateway: &Gateway, sid: &str, wire: &Value) -> bool {

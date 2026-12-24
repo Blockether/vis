@@ -9,6 +9,7 @@ use std::{
     fmt,
     future::Future,
     io,
+    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -130,9 +131,15 @@ impl PendingActivity {
     /// The next event. The result of the evaluation comes as the error, after all events.
     fn next<T>(
         queue: &Mutex<Self>,
+        evaluation: Pin<&mut impl Future<Output = T>>,
         result: &mut Option<T>,
-        cx: &Context<'_>,
+        cx: &mut Context<'_>,
     ) -> Poll<Result<ActivityRecord, T>> {
+        if result.is_none()
+            && let Poll::Ready(value) = evaluation.poll(cx)
+        {
+            *result = Some(value);
+        }
         let mut pending = queue
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -155,14 +162,8 @@ impl PendingActivity {
         let mut activity = BlockActivity::default();
         let mut result = None;
         loop {
-            let poll = |cx: &mut Context<'_>| {
-                if result.is_none()
-                    && let Poll::Ready(value) = evaluation.as_mut().poll(cx)
-                {
-                    result = Some(value);
-                }
-                Self::next(queue, &mut result, cx)
-            };
+            let poll =
+                |cx: &mut Context<'_>| Self::next(queue, evaluation.as_mut(), &mut result, cx);
             let event = match std::future::poll_fn(poll).await {
                 Ok(event) => event,
                 Err(value) => return (value, activity.finish()),
