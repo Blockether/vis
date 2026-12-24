@@ -105,7 +105,7 @@ impl AttachQueue {
         let Some(&id) = self.watches.get(event.sid()) else {
             return Vec::new();
         };
-        if event.kind() != Some(Kind::SessionDeleted) {
+        if event.kind() != Kind::SessionDeleted {
             let item = reference.map_or_else(
                 || AttachItem::Live(event.clone()),
                 |stub| AttachItem::Reference(Arc::downgrade(event), stub.clone()),
@@ -162,19 +162,10 @@ impl Attachment {
         self.queue.lock().epoch.clone()
     }
 
-    pub(crate) fn current(&self, cx: &Context<'_>, sid: &str, id: u64) -> bool {
-        let mut queue = self.queue.lock();
-        if queue.closed || queue.watches.get(sid) != Some(&id) {
-            return false;
-        }
-        queue.writer = Some(cx.waker().clone());
-        true
-    }
-
-    pub(crate) fn poll_item(&mut self, cx: &mut Context<'_>) -> Poll<Option<(u64, AttachItem)>> {
+    pub(crate) fn poll_item(&mut self, cx: &mut Context<'_>) -> Poll<Option<AttachItem>> {
         let mut queue = self.queue.lock();
         if let Some(first) = queue.first.take() {
-            return Poll::Ready(Some((0, AttachItem::Ready(first))));
+            return Poll::Ready(Some(AttachItem::Ready(first)));
         }
         while let Some((id, item)) = queue.queue.pop_front() {
             if id == 0
@@ -182,7 +173,7 @@ impl Attachment {
                     .sid()
                     .is_some_and(|sid| queue.watches.get(sid) == Some(&id))
             {
-                return Poll::Ready(Some((id, item)));
+                return Poll::Ready(Some(item));
             }
         }
         if queue.closed {

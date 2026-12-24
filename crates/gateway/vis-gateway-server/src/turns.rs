@@ -596,7 +596,7 @@ impl NativeTurns {
     fn publish<'a>(&'a self, sid: &'a str, event: Payload) -> BoxFuture<'a, Result<(), RunError>> {
         let is_kept = !matches!(event, Payload::TurnProgress(_));
         Box::pin(async move {
-            let sent = self.0.events.publish_turn(sid, event, is_kept).await;
+            let sent = self.0.events.publish(sid, event, is_kept).await;
             sent.map_err(|e| RunError::Events(format!("{e:?}")))
         })
     }
@@ -985,7 +985,6 @@ impl NativeTurns {
                     (Landing::Failed, 0, vec![])
                 }
             };
-            this.0.events.clear_resumed(&sid);
             if landing != Landing::Suspended {
                 this.0.suspended.lock().remove(&sid);
                 let _ = this
@@ -1574,7 +1573,8 @@ impl Turns for NativeTurns {
                 warmer.close();
             }
             // No provider can still write after dropping the run tasks.
-            self.0.store.recover_turns(true).await?;
+            let abandoned = self.0.store.recover_turns(true).await?;
+            self.0.events.end_dead_turns(abandoned.closed).await;
             Ok(())
         })
     }
@@ -3531,12 +3531,7 @@ mod tests {
             .id;
         let store = Arc::new(store);
         let clock = Arc::new(ManualClock::new(900));
-        let events = Arc::new(NativeEvents::new(
-            &home,
-            "local".into(),
-            store.clone(),
-            clock.clone(),
-        ));
+        let events = Arc::new(NativeEvents::new(store.clone(), clock.clone()));
         let turns = NativeTurns::with_factories(store, events, clock, Arc::new(NoExecution));
         let before = turns.active_activation(&sid, "block");
         turns.begin_block(&sid, "block");
@@ -3589,12 +3584,7 @@ mod tests {
             .id;
         let store = Arc::new(store);
         let clock = Arc::new(ManualClock::new(900));
-        let events = Arc::new(NativeEvents::new(
-            &home,
-            "local".into(),
-            store.clone(),
-            clock.clone(),
-        ));
+        let events = Arc::new(NativeEvents::new(store.clone(), clock.clone()));
         let turns =
             NativeTurns::with_factories(store, events, clock.clone(), Arc::new(NoExecution));
         drop(turns.session("idle"));

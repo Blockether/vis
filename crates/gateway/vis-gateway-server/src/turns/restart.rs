@@ -92,9 +92,6 @@ impl NativeTurns {
             // Hold the claim until the resumed turn is active.
             let claimed = self.claim();
             if live_foreign.contains(&row.session_id) || claimed.is_none() {
-                if row.kind == PendingKind::Parked && row.owner.owner_pid.is_some_and(pid_alive) {
-                    self.0.events.resuming(&row.session_id, &row.turn_id);
-                }
                 continue;
             }
             let sid = row.session_id.clone();
@@ -136,7 +133,6 @@ impl NativeTurns {
                     .build(&facts, &turn, self.warmer(&sid))
                     .await?;
                 execution.route = recovered.checkpoint.route;
-                self.0.events.resuming(&sid, &turn.turn_id);
                 self.launch(
                     facts,
                     state.clone(),

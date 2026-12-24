@@ -2,7 +2,7 @@
 //!
 //! Diagnostic and execution logs live in separate trees. The gateway runs a
 //! sweep after its store opens and then every six hours. `vis-agent doctor --purge` runs
-//! the same sweep.
+//! the same sweep, and deletes the event files that older gateways left.
 
 use std::{
     fs,
@@ -17,6 +17,9 @@ const ACTIVE_MS: u64 = 600_000;
 pub(crate) const DEFAULT_DAYS: u64 = 14;
 pub(crate) const OUTPUT_DAYS: u64 = 30;
 pub(crate) const OUTPUT_DIR: &str = "tool-output";
+/// The session events of older gateways. Nothing writes or reads them now. They can be the
+/// last trace of a deleted session, so only `doctor --purge` deletes them.
+const OLD_EVENTS: [&str; 3] = ["gateway/events", "gateway/live", "gateway/waiting"];
 
 fn output_policy() -> Policy {
     Policy {
@@ -204,6 +207,33 @@ pub(crate) fn sweep(root: &Path, policy: Policy, now: u64, dry_run: bool) -> Swe
     }
 }
 
+/// Delete the event files of older gateways that did not change for `days`. Zero takes all.
+/// For `doctor` only.
+pub(crate) fn sweep_old_events(home: &Path, days: u64, now: u64, dry_run: bool) -> Sweep {
+    let cutoff = now.saturating_sub(days.saturating_mul(DAY_MS));
+    let mut out = Sweep::default();
+    for root in OLD_EVENTS.map(|dir| home.join(dir)) {
+        for file in files(&root) {
+            let is_old = file.modified <= cutoff;
+            if is_old && (dry_run || fs::remove_file(&file.path).is_ok()) {
+                out.removed.push(Removed {
+                    path: file.path,
+                    bytes: file.bytes,
+                    why: Why::Age,
+                });
+            } else {
+                out.kept_bytes = out.kept_bytes.saturating_add(file.bytes);
+            }
+        }
+        if !dry_run {
+            prune(&root);
+            // Only an empty folder goes.
+            let _ = fs::remove_dir(root);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,6 +324,30 @@ mod tests {
         assert_eq!(left, (false, false, true, true));
         assert!(!emptied, "a dated folder without files goes");
         assert!(again.removed.is_empty());
+    }
+
+    #[test]
+    fn the_event_files_of_older_gateways_go_by_age() {
+        let home = temp();
+        let now = now_ms();
+        let events = home.join("gateway/events");
+        write(&events.join("a.ndjson"), 5000, 15 * DAY_MS, now);
+        write(&events.join("a.seq"), 5, 15 * DAY_MS, now);
+        write(&home.join("gateway/live/a.json"), 5, 2 * DAY_MS, now);
+        write(&home.join("gateway/registry/a.json"), 5, 15 * DAY_MS, now);
+        let dry = sweep_old_events(&home, 14, now, true);
+        assert!(events.exists());
+        let done = sweep_old_events(&home, 14, now, false);
+        let there =
+            || ["events", "live", "registry"].map(|dir| home.join("gateway").join(dir).exists());
+        let left = there();
+        let all = sweep_old_events(&home, 0, now, false);
+        let after_all = there();
+        let _ = fs::remove_dir_all(&home);
+        assert_eq!(dry, done);
+        assert_eq!((done.freed(), done.kept_bytes), (5005, 5));
+        assert_eq!(left, [false, true, true]);
+        assert_eq!((all.freed(), after_all), (5, [false, false, true]));
     }
 
     #[test]

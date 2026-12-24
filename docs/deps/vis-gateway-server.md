@@ -33,7 +33,6 @@
 | `serde_json` | Shared cross-host discovery record | Shares the core's existing JSON dependency |
 | `libc` | Use POSIX record file locks, local PID checks, and interface addresses | POSIX calls only, shared with Tokio |
 | `vis-events` | Session and fleet event hub | Shared with `vis-gateway-core` |
-| `vis-events` (feature `native`) | Journal files and sequence range reservations | Includes the host file adapter and POSIX record lock |
 | `vis-engine` | Run turns and maintain the session queue | Adds the turn loop to the host |
 | `vis-injection-guard` (`native`) | Apply rules and the optional classifier to tool text | Reuses the existing classifier and runtime |
 | `vis-llm-providers` | Canonical requests and responses at the turn boundary | Shared with the turn engine; no transport |

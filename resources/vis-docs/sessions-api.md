@@ -659,8 +659,8 @@ async client, `await text.read()`.
 | `search` | Words to find. The answer is a list of matches with `turn`, `iteration`, `block`, `part`, `line`, `text`, and a `source` handle |
 
 Other parameters return 400 `invalid-request`. A block lists the `shells` it started, with
-`state`, `exit`, and `output`. An iteration lists its routing failures in `routing`. Raw events
-stay in `~/.vis/gateway/events/<session>.ndjson`, logs in [`~/.vis/logs`](logging.md#find-the-right-file).
+`state`, `exit`, and `output`. An iteration lists its routing failures in `routing`. Logs are in
+[`~/.vis/logs`](logging.md#find-the-right-file).
 
 ## Fork a session
 

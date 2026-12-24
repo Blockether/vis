@@ -22,8 +22,7 @@ use vis_contract::{
 };
 
 pub use crate::attach_limits::{
-    ATTACH_CONTROL_BODY_BYTES, ATTACH_MATERIALIZE_MS, ATTACH_MATERIALIZE_READS,
-    ATTACH_MAX_SESSIONS, ATTACH_MAX_WIRE_INTEGER,
+    ATTACH_CONTROL_BODY_BYTES, ATTACH_MAX_SESSIONS, ATTACH_MAX_WIRE_INTEGER,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -320,19 +319,17 @@ impl LiveTurn {
     }
 
     pub fn apply(state: &mut Option<Arc<Self>>, event: &Arc<Event>, limits: AttachLimits) {
-        if event.kind() == Some(Kind::TurnStarted) {
+        if event.kind() == Kind::TurnStarted {
             if let Some(turn) = Self::start(event, limits) {
                 *state = Some(Arc::new(turn));
             }
             return;
         }
-        if event.kind() == Some(Kind::SessionDeleted) {
+        if event.kind() == Kind::SessionDeleted {
             *state = None;
             return;
         }
-        let Some(kind) = event.kind() else {
-            return;
-        };
+        let kind = event.kind();
         let turn = event.turn_id();
         let Some(held) = state
             .as_mut()

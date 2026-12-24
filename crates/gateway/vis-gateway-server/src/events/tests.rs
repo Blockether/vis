@@ -2,12 +2,13 @@ use super::*;
 use crate::{server::NativeRandom, store::NativeStore};
 use std::{
     fs,
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     task::{Context, Poll, Waker},
 };
 use vis_contract::{
     activity::{Projection, Row, Signal},
-    gateway::{QueuePauseReason, RequestKind, TurnCouncil},
+    gateway::{QueuePauseReason, RequestKind, TurnCouncil, TurnStatus},
     nullable::Nullable,
 };
 use vis_events::{Sleep, Sse, StreamClock, Subscription};
@@ -47,12 +48,7 @@ async fn setup() -> (NativeEvents, SessionFacts, Home) {
         .await
         .unwrap();
     drop(worker);
-    let native = NativeEvents::new(
-        &home.0,
-        "local".into(),
-        Arc::new(store),
-        Arc::new(ManualClock::new(900)),
-    );
+    let native = NativeEvents::new(Arc::new(store), Arc::new(ManualClock::new(900)));
     (native, facts.facts, home)
 }
 
@@ -66,12 +62,6 @@ async fn event_session_checks_use_scope_without_loading_transcript_stats() {
     }
 
     impl EventStore for ScopeOnly {
-        fn publisher_parked(&self, _: String, _: String) -> StoreFuture<'_, bool> {
-            panic!("a new session has no publisher state");
-        }
-        fn close_dead_turns(&self) -> StoreFuture<'_, Vec<i64>> {
-            panic!("a new session has no turns");
-        }
         fn sessions_known(&self, ids: Vec<String>) -> StoreFuture<'_, BTreeSet<String>> {
             let known = ids.into_iter().filter(|id| *id == self.0.session.id);
             Box::pin(std::future::ready(Ok(known.collect())))
@@ -158,6 +148,7 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
         testing::{CountedIds, InlineSpawner},
     };
     let (native, facts, _home) = setup().await;
+    native.created(&facts);
     let sid = &facts.session.id;
     let g = Gateway::with_services(
         Config::default(),
@@ -249,6 +240,7 @@ async fn extension_stream_replays_only_the_bound_session_after_the_cursor() {
         testing::{CountedIds, InlineSpawner},
     };
     let (native, facts, home) = setup().await;
+    native.created(&facts);
     let sid = &facts.session.id;
     let foreign = native
         .store
@@ -271,7 +263,6 @@ async fn extension_stream_replays_only_the_bound_session_after_the_cursor() {
                 session,
                 payload(Kind::TurnStarted, json!({"turn_id":turn})),
                 true,
-                false,
             )
             .await
             .unwrap();
@@ -327,7 +318,7 @@ async fn metrics_count_finished_turns_and_their_persisted_usage() {
     let notice = json!({"text":"Saved.","level":"info","scope":"session"});
     let notice = payload(Kind::Notification, notice);
     for (event, stored) in [(started, true), (notice, false)] {
-        native.publish(sid, event, stored, false).await.unwrap();
+        native.publish(sid, event, stored).await.unwrap();
     }
     assert_eq!(native.metrics()["sessions_tracked"], 1);
     assert_eq!(native.metrics()["replay_events_retained"], 1);
@@ -384,7 +375,6 @@ async fn deletion_reclaims_session_usage_and_keeps_fleet_totals() {
         for _ in 0..4 {
             native.record_turn(&sid, &finish);
         }
-        native.resuming(&sid, "turn");
         native.deleted(std::slice::from_ref(&sid)).await;
     }
     let metrics = native.metrics();
@@ -392,23 +382,23 @@ async fn deletion_reclaims_session_usage_and_keeps_fleet_totals() {
     assert_eq!(metrics["turns_total"], 164);
     assert_eq!(metrics["sessions_tracked"], 0);
     assert!(rows.is_empty());
-    assert!(native.resumed.lock().is_empty());
 }
 
 #[tokio::test]
-async fn session_release_drops_usage_but_keeps_live_recovery_state() {
+async fn session_release_drops_usage_but_keeps_a_running_turn() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
     native.record_turn(sid, &vis_store::FinishTurn::default());
-    native.resuming(sid, "turn");
+    let publish = |kind, body| native.publish(sid, payload(kind, body), true);
+    let start = json!({"turn_id":"t"});
+    publish(Kind::TurnStarted, start).await.unwrap();
     native.clear_session_metrics(sid);
     assert!(!native.release_session(sid));
     assert!(native.metrics()["per_session"][sid].is_null());
     assert_eq!(native.metrics()["turns_total"], 1);
-    assert!(native.resumed.lock().contains_key(sid));
-    native.clear_resumed(sid);
+    let end = json!({"turn_id":"t","status":"completed"});
+    publish(Kind::TurnCompleted, end).await.unwrap();
     assert!(native.release_session(sid));
-    assert!(!native.resumed.lock().contains_key(sid));
 }
 
 /// A release between the load and the subscription would tell the reader that the
@@ -449,7 +439,7 @@ async fn a_release_keeps_the_session_of_a_publisher() {
     for _ in 0..20_000 {
         let lock = native.lock(&sid);
         let _order = lock.lock().await;
-        native.hub.ensure_session(&sid, 0);
+        native.hub.ensure_session(&sid);
         let same = Arc::ptr_eq(&lock, &native.lock(&sid));
         lost += usize::from(!same || native.hub.head(&sid).is_none());
     }
@@ -516,205 +506,34 @@ async fn turn_slots_wait_in_order_and_release_cancelled_waiters() {
 }
 
 #[tokio::test]
-async fn startup_reaps_a_dead_producer_without_replaying_the_torn_turn() {
-    let (native, facts, home) = setup().await;
-    let sid = &facts.session.id;
-    let dead = i64::from(i32::MAX);
-    assert!(!pid_alive(dead));
-    let foreign = FileJournal::new(&home.0, "gone".into(), dead);
-    let seq = foreign.reserve(sid, 0).await.unwrap();
-    assert!(
-        foreign
-            .append(
-                Event::new(
-                    sid,
-                    seq,
-                    1,
-                    &payload(Kind::TurnStarted, json!({"turn_id":"dead"}))
-                ),
-                true
-            )
-            .await
-            .unwrap()
-    );
-    use std::io::Write;
-    let file = home.0.join("gateway/events").join(format!("{sid}.ndjson"));
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(file)
-        .unwrap()
-        .write_all(b"{\"type\":\"turn.completed\",")
-        .unwrap();
-    native.recover().await;
-    native.recover().await;
-    assert!(native.load_session(sid).await.unwrap().is_some());
-    assert_eq!(native.current_turn(sid), None);
-    let snapshot = native.journal.read(sid).await.unwrap();
-    let disk = snapshot.after(&mut JournalCursor::default(), sid, "reader");
-    assert_eq!(disk.len(), 2);
-    let terminal = disk[1].event.as_wire();
-    assert_eq!(terminal["type"], "turn.interrupted");
-    assert_eq!(terminal["turn_id"], "dead");
-    assert_eq!(terminal["status"], "interrupted");
-    assert_schema("gateway.json", "session_event", terminal);
-    let head = native.hub.head(sid).unwrap();
-    assert!(head > seq);
-    let replay = native.hub.raw_since(sid, (head - 1) as i64, 900).unwrap();
-    assert_eq!(replay.events, vec![terminal.clone()]);
-}
-
-// After a crash the row of the start is the only sign of the turn. Without it no client gets the end.
-#[tokio::test]
-async fn a_turn_waits_for_the_journal_only_at_its_start_and_end() {
-    let (native, facts, home) = setup().await;
-    let sid = &facts.session.id;
-    let file = home.0.join("gateway/events").join(format!("{sid}.ndjson"));
-    // The writer runs only while this test waits, so the file shows what a call waited for.
-    let rows = || {
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        let kind = |row: &str| serde_json::from_str::<Value>(row).unwrap()["type"].take();
-        text.lines().map(kind).collect::<Vec<_>>()
-    };
-    let publish = |kind, body: Value| native.publish_turn(sid, payload(kind, body), true);
-    let text = json!({"turn_id":"t","step_id":"t:1","base_revision":1,"revision":2,
-        "field":"assistant_prose","offset":0,"text":"Hi"});
-    let step = json!({"turn_id":"t","step":{"id":"t:1","position":1,"revision":2,
-        "status":"running","blocks":[]}});
-    let start = json!({"turn_id":"t"});
-    publish(Kind::TurnStarted, start).await.unwrap();
-    assert_eq!(rows(), ["turn.started"]);
-    publish(Kind::StepText, text).await.unwrap();
-    publish(Kind::StepUpdated, step).await.unwrap();
-    assert_eq!(rows(), ["turn.started"]);
-    let end = json!({"turn_id":"t","status":"completed"});
-    publish(Kind::TurnCompleted, end).await.unwrap();
-    let turn = [
-        "turn.started",
-        "step.text",
-        "step.updated",
-        "turn.completed",
-    ];
-    assert_eq!(rows(), turn);
-    let context = json!({"utilization":{}});
-    publish(Kind::ContextUpdated, context).await.unwrap();
-    assert_eq!(rows(), turn);
-    native.flush().await;
-    assert_eq!(rows().last().unwrap(), "context.updated");
-}
-
-#[tokio::test]
-async fn a_dead_turn_ends_with_its_closed_steps_and_its_stored_end() {
+async fn a_dead_turn_ends_with_its_closed_steps() {
     let home = Home::new();
     let (store, opened, _worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
+    let facts = store.session_create(NewSession::default()).await.unwrap();
+    let sid = facts.facts.session.id;
     let dead = i64::from(i32::MAX);
-    let mut ends = Vec::new();
-    for is_saved in [false, true] {
-        let facts = store.session_create(NewSession::default()).await.unwrap();
-        let sid = facts.facts.session.id;
-        let tid = store.running_turn(sid.clone(), dead).await.unwrap();
-        store.dead_step(tid.clone(), is_saved).await.unwrap();
-        let foreign = FileJournal::new(&home.0, "gone".into(), dead);
-        let started = Event::new(
-            &sid,
-            foreign.reserve(&sid, 0).await.unwrap(),
-            1,
-            &payload(Kind::TurnStarted, json!({"turn_id":tid})),
-        );
-        assert!(foreign.append(started, true).await.unwrap());
-        ends.push((sid, tid));
-    }
-    let native = NativeEvents::new(
-        &home.0,
-        "local".into(),
-        Arc::new(store.clone()),
-        Arc::new(ManualClock::new(900)),
-    );
-    native.recover().await;
-    let expected = [
-        ("turn.interrupted", "interrupted", "interrupted"),
-        ("turn.completed", "completed", "done"),
-    ];
-    for ((sid, tid), (kind, status, step)) in ends.iter().zip(expected) {
-        let snapshot = native.journal.read(sid).await.unwrap();
-        let rows = snapshot.after(&mut JournalCursor::default(), sid, "reader");
-        let end = rows.last().unwrap().event.as_wire();
-        assert_schema("gateway.json", "session_event", end);
-        assert_eq!(
-            (&end["type"], &end["status"]),
-            (&json!(kind), &json!(status))
-        );
-        assert_eq!(end["steps"][0]["status"], step, "{end}");
-        let row = store.session_turn(sid.clone(), tid.clone()).await.unwrap();
-        let row = row.unwrap();
-        assert_eq!(row.status.wire(), status);
-        assert_eq!(json!(row).get("error"), end.get("error"));
-    }
-}
-
-#[tokio::test]
-async fn a_live_sibling_hydrates_once_and_tails_without_mirroring_back() {
-    let (native, facts, home) = setup().await;
-    let sid = &facts.session.id;
-    let foreign = FileJournal::new(&home.0, "peer".into(), i64::from(std::process::id()));
-    let start = foreign.reserve(sid, 0).await.unwrap();
-    assert!(
-        foreign
-            .append(
-                Event::new(
-                    sid,
-                    start,
-                    1,
-                    &payload(Kind::TurnStarted, json!({"turn_id":"running"}))
-                ),
-                true
-            )
-            .await
-            .unwrap()
-    );
-    native.recover().await;
-    assert!(native.load_session(sid).await.unwrap().is_some());
-    assert!(native.load_session(sid).await.unwrap().is_some());
-    assert_eq!(native.current_turn(sid).as_deref(), Some("running"));
-    let start_cursor = native.hub.turn_start_seq(sid, "running").unwrap() - 1;
-    let mut stream = native
-        .hub
-        .subscribe_raw((sid.clone(), start_cursor as i64), 900, None);
-    assert_eq!(next(&mut stream)["type"], "subscription.ready");
-    let mirrored_start = next(&mut stream);
-    assert_eq!(mirrored_start["type"], "turn.started");
-    assert!(mirrored_start["seq"].as_u64().unwrap() > start);
-    let end = foreign.reserve(sid, start).await.unwrap();
-    assert!(
-        foreign
-            .append(
-                Event::new(
-                    sid,
-                    end,
-                    2,
-                    &payload(
-                        Kind::TurnCompleted,
-                        json!({"turn_id":"running", "status":"completed"})
-                    )
-                ),
-                true
-            )
-            .await
-            .unwrap()
-    );
-    assert!(native.tail(sid).await.unwrap());
-    assert!(!native.tail(sid).await.unwrap());
-    let completed = next(&mut stream);
-    assert_eq!(completed["type"], "turn.completed");
-    assert!(completed["seq"].as_u64().unwrap() > mirrored_start["seq"].as_u64().unwrap());
-    assert_eq!(native.hub().current_turn(sid), None);
-    let snapshot = native.journal.read(sid).await.unwrap();
-    assert_eq!(
-        snapshot
-            .after(&mut JournalCursor::default(), sid, "reader")
-            .len(),
-        2
-    );
+    let tid = store.running_turn(sid.clone(), dead).await.unwrap();
+    store.dead_step(tid.clone(), false).await.unwrap();
+    let native = NativeEvents::new(Arc::new(store.clone()), Arc::new(ManualClock::new(900)));
+    let abandoned = store.recover_turns(false).await.unwrap();
+    assert!(abandoned.owners.is_empty());
+    native.end_dead_turns(abandoned.closed).await;
+    let page = native.hub.raw_since(&sid, 900, 900);
+    let [end] = page.events.as_slice() else {
+        panic!("expected one event: {:?}", page.events)
+    };
+    assert_schema("gateway.json", "session_event", end);
+    assert_eq!(end["type"], "turn.interrupted");
+    assert_eq!(end["turn_id"], json!(tid));
+    assert_eq!(end["status"], "interrupted");
+    assert_eq!(end["steps"][0]["status"], "interrupted", "{end}");
+    let row = store.session_turn(sid.clone(), tid).await.unwrap().unwrap();
+    assert_eq!(row.status.wire(), "interrupted");
+    assert_eq!(json!(row).get("error"), end.get("error"));
+    // The store tells of each turn once.
+    let again = store.recover_turns(false).await.unwrap();
+    assert!(again.closed.is_empty());
 }
 
 /// Reads the fleet at the moment of an event, as a client on another thread can.
@@ -736,24 +555,21 @@ async fn a_fleet_event_never_comes_before_the_state_it_reports() {
     let (native, sid) = (Arc::new(native), facts.session.id);
     let mut stream = open_fleet(&native);
     assert_eq!(fleet_next(&mut stream)["type"], "stream.ready");
-    native
-        .publish(&sid, question(&sid, "a"), true, true)
-        .await
-        .unwrap();
+    let question = question(&sid, "a");
     let reader = Arc::new(ReadOnWake {
         native: native.clone(),
-        sid,
+        sid: sid.clone(),
         seen: Lock::default(),
     });
     let waker = Waker::from(reader.clone());
     let mut cx = Context::from_waker(&waker);
     assert!(stream.as_mut().poll_next(&mut cx).is_pending());
-    native.refresh_fleet().await;
+    native.publish(&sid, question, true).await.unwrap();
     assert_eq!(reader.seen.get(), Some(1));
 }
 
 #[tokio::test]
-async fn fleet_reports_store_lifecycle_and_durable_busy_markers() {
+async fn fleet_reports_store_lifecycle_and_busy_sessions() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
     let mut stream = open_fleet(&native);
@@ -762,44 +578,18 @@ async fn fleet_reports_store_lifecycle_and_durable_busy_markers() {
     let created = fleet_next(&mut stream);
     assert_eq!(created["type"], "session.created");
     assert_eq!(created["project_id"], json!(facts.session.project_id));
-    assert!(
-        native
-            .publish(
-                sid,
-                payload(Kind::TurnStarted, json!({"turn_id":"t"})),
-                true,
-                true
-            )
-            .await
-            .unwrap()
-    );
-    assert!(
-        native
-            .publish(sid, question(sid, "a"), true, true)
-            .await
-            .unwrap()
-    );
-    native.refresh_fleet().await;
+    let publish = |payload| native.publish(sid, payload, true);
+    let start = payload(Kind::TurnStarted, json!({"turn_id":"t"}));
+    publish(start).await.unwrap();
     let busy = fleet_next(&mut stream);
     assert_eq!(busy["type"], "session.status");
     assert_eq!(busy["current_turn_id"], "t");
-    assert_eq!(busy["awaiting_input_count"], 1);
+    assert_eq!(busy["awaiting_input_count"], 0);
+    publish(question(sid, "a")).await.unwrap();
+    assert_eq!(fleet_next(&mut stream)["awaiting_input_count"], 1);
     assert_eq!(native.awaiting_count(sid), 1);
-    assert!(
-        native
-            .publish(
-                sid,
-                payload(
-                    Kind::TurnCompleted,
-                    json!({"turn_id":"t", "status":"completed"})
-                ),
-                true,
-                true
-            )
-            .await
-            .unwrap()
-    );
-    native.refresh_fleet().await;
+    let end = json!({"turn_id":"t", "status":"completed"});
+    publish(payload(Kind::TurnCompleted, end)).await.unwrap();
     let idle = fleet_next(&mut stream);
     assert_eq!(idle["is_live"], false);
     assert_eq!(idle["awaiting_input_count"], 0);
@@ -809,53 +599,28 @@ async fn fleet_reports_store_lifecycle_and_durable_busy_markers() {
     assert_eq!(title["title"], "Next");
     native.deleted(std::slice::from_ref(sid)).await;
     assert_eq!(fleet_next(&mut stream)["type"], "session.deleted");
-    assert_eq!(native.journal.high_water(sid).await.unwrap(), 0);
 }
 
 #[tokio::test]
-async fn concurrent_publishers_share_one_session_sequence_and_journal_order() {
+async fn concurrent_publishers_share_one_session_sequence() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
+    let title = |title: &str| payload(Kind::SessionTitleUpdated, json!({"title":title}));
     let (a, b, c) = tokio::join!(
-        native.publish(
-            sid,
-            payload(Kind::SessionTitleUpdated, json!({"title":"A"})),
-            true,
-            true
-        ),
-        native.publish(
-            sid,
-            payload(Kind::SessionTitleUpdated, json!({"title":"B"})),
-            true,
-            true
-        ),
-        native.publish(
-            sid,
-            payload(Kind::SessionTitleUpdated, json!({"title":"C"})),
-            true,
-            true
-        ),
+        native.publish(sid, title("A"), true),
+        native.publish(sid, title("B"), true),
+        native.publish(sid, title("C"), true),
     );
-    assert!(a.unwrap() && b.unwrap() && c.unwrap());
-    let records =
-        native
-            .journal
-            .read(sid)
-            .await
-            .unwrap()
-            .after(&mut JournalCursor::default(), sid, "reader");
-    assert_eq!(
-        records
-            .iter()
-            .map(|row| row.event.seq())
-            .collect::<Vec<_>>(),
-        vec![1, 2, 3]
-    );
-    assert_eq!(native.cursor(sid), 3);
+    a.and(b).and(c).unwrap();
+    // The numbers start at the start of the process.
+    let page = native.hub.raw_since(sid, 900, 900);
+    let seqs: Vec<_> = page.events.iter().map(|event| &event["seq"]).collect();
+    assert_eq!(seqs, [901, 902, 903]);
+    assert_eq!(native.cursor(sid), 903);
 }
 
 #[tokio::test]
-async fn input_receipts_publish_waiting_status_without_a_poll() {
+async fn an_open_question_publishes_the_waiting_status() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
     let mut fleet = open_fleet(&native);
@@ -891,7 +656,7 @@ async fn extension_reload_reaches_fleet_and_replays_for_each_session() {
     native.created(&facts);
     let sid = &facts.session.id;
     let idle = "00000000-0000-4000-8000-000000000033";
-    native.hub.ensure_session(idle, 0);
+    native.hub.ensure_session(idle);
     let mut fleet = open_fleet(&native);
     let mut session = native.hub.subscribe_raw((sid.clone(), 0), 900, None);
     assert_eq!(fleet_next(&mut fleet)["type"], "stream.ready");
@@ -919,8 +684,8 @@ async fn extension_reload_reaches_fleet_and_replays_for_each_session() {
     assert_schema("gateway", "session_event", &frame);
     assert_eq!(frame["session_id"], *sid);
     assert_eq!(frame["reload_id"], id);
-    for id in [sid.as_str(), idle] {
-        let page = native.hub.raw_since(id, 0, 900).unwrap().into_wire();
+    for (id, cursor) in [(sid.as_str(), 0), (idle, 900)] {
+        let page = native.hub.raw_since(id, cursor, 900).into_wire();
         let events = page["events"].as_array().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["type"], "extensions.reloaded");
@@ -930,7 +695,7 @@ async fn extension_reload_reaches_fleet_and_replays_for_each_session() {
 }
 
 #[tokio::test]
-async fn inline_view_events_replay_but_app_events_do_not_enter_the_journal() {
+async fn inline_view_events_replay_but_app_events_do_not() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
     assert!(native.load_session(sid).await.unwrap().is_some());
@@ -956,20 +721,19 @@ async fn inline_view_events_replay_but_app_events_do_not_enter_the_journal() {
         assert_eq!(frame["type"], "view.open");
         assert_schema("gateway", "session_event", &frame);
     }
-    let rows =
-        native
-            .journal
-            .read(sid)
-            .await
-            .unwrap()
-            .after(&mut JournalCursor::default(), sid, "reader");
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].stored);
-    assert_eq!(rows[0].event.as_wire()["view"], live);
+    let page = native.hub.raw_since(sid, 900, 900);
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(page.events[0]["view"], live);
 }
 
 fn turn(sid: &str, id: &str) -> Turn {
-    Turn::new(id.into(), sid.into(), Status::Queued, RequestKind::User, 1)
+    Turn::new(
+        id.into(),
+        sid.into(),
+        TurnStatus::Queued,
+        RequestKind::User,
+        1,
+    )
 }
 
 #[tokio::test]
@@ -990,7 +754,6 @@ async fn live_council_start_carries_the_sending_session_title() {
                 json!({"turn_id":"task", "request_kind":"council", "council":null}),
             ),
             true,
-            false,
         )
         .await
         .unwrap();
@@ -1000,27 +763,6 @@ async fn live_council_start_carries_the_sending_session_title() {
         .subscribe_raw((sid.clone(), cursor as i64), 900, None);
     assert_eq!(next(&mut stream)["type"], "subscription.ready");
     assert_eq!(next(&mut stream)["council"], json!(council));
-}
-
-#[tokio::test]
-async fn a_terminal_event_takes_precedence_over_a_stale_fleet_turn() {
-    let (native, facts, _home) = setup().await;
-    let sid = &facts.session.id;
-    native.hub.ensure_session(sid, 0);
-    let start = payload(Kind::TurnStarted, json!({"turn_id":"old"}));
-    let end = json!({"turn_id":"old","status":"completed"});
-    let end = payload(Kind::TurnCompleted, end);
-    native.hub.publish(sid, 10, &start, true).unwrap();
-    assert_eq!(native.current_turn(sid).as_deref(), Some("old"));
-    native.fleet.lock().insert(
-        sid.clone(),
-        vis_events::FleetStatus {
-            current_turn_id: Some("old".into()),
-            ..Default::default()
-        },
-    );
-    native.hub.publish(sid, 20, &end, true).unwrap();
-    assert_eq!(native.current_turn(sid), None);
 }
 
 #[tokio::test]
@@ -1068,7 +810,7 @@ async fn a_task_that_starts_during_the_load_is_newer_than_the_snapshot() {
             Box::pin(async move {
                 let start = json!({"task":task("new")});
                 let start = payload(Kind::TaskStarted, start);
-                self.0.publish(&sid, start, false, false).await.unwrap();
+                self.0.publish(&sid, start, false).await.unwrap();
                 Ok(json!({"tasks":self.1}))
             })
         }

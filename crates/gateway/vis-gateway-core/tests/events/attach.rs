@@ -112,8 +112,8 @@ fn publish(gw: &Gateway, sid: &str, kind: Kind, payload: Value, store: bool) -> 
 #[test]
 fn sends_open_step_before_detail_and_changes_watches() {
     let (gw, clock) = setup();
-    gw.events().ensure_session(A, 0);
-    gw.events().ensure_session(B, 0);
+    gw.events().ensure_session(A);
+    gw.events().ensure_session(B);
     let (mut stream, hello) = start(&gw, true, None);
     assert!(poll(&mut stream).is_pending());
     clock.advance(sse::HEARTBEAT_MS);
@@ -201,8 +201,8 @@ fn sends_open_step_before_detail_and_changes_watches() {
 #[test]
 fn rejects_malformed_unordered_and_over_limit_controls_atomically() {
     let (gw, _) = setup();
-    gw.events().ensure_session(A, 0);
-    gw.events().ensure_session(B, 0);
+    gw.events().ensure_session(A);
+    gw.events().ensure_session(B);
     let (mut stream, hello) = start(&gw, false, None);
     assert_eq!(
         control(&gw, &hello, json!({"attach":[selector(A,7)]})).status,
@@ -246,7 +246,7 @@ fn rejects_malformed_unordered_and_over_limit_controls_atomically() {
 #[test]
 fn drops_queued_snapshots_for_replaced_and_detached_generations() {
     let (gw, _) = setup();
-    gw.events().ensure_session(A, 0);
+    gw.events().ensure_session(A);
     let (mut stream, hello) = start(&gw, false, None);
     assert_eq!(
         control(&gw, &hello, json!({"attach":[selector(A,1)]})).status,
@@ -267,7 +267,7 @@ fn drops_queued_snapshots_for_replaced_and_detached_generations() {
 #[test]
 fn fleet_and_session_share_the_owner_connection() {
     let (gw, _) = setup();
-    gw.events().ensure_session(A, 0);
+    gw.events().ensure_session(A);
     let lease = || {
         let mut req = Request::new("POST", "/v1/clients");
         req.headers.insert("x-vis-protocol", "26");
@@ -412,10 +412,10 @@ fn resumes_stored_queue_and_terminal_before_open_next_turn() {
 }
 
 #[test]
-fn mirrored_delete_removes_sink() {
+fn a_delete_removes_the_sink() {
     let (gw, _) = setup();
     let (mut stream, hello) = start(&gw, false, None);
-    gw.events().ensure_session(A, 0);
+    gw.events().ensure_session(A);
     assert_eq!(
         control(&gw, &hello, json!({"attach":[selector(A,1)]})).status,
         200
@@ -423,14 +423,10 @@ fn mirrored_delete_removes_sink() {
     wire(&mut stream);
     wire(&mut stream);
     gw.events()
-        .ingest(
-            vis_events::Event::new(A, 999, 1, &Payload::SessionDeleted(SessionDeleted {})),
-            true,
-            None,
-        )
+        .publish(A, 1, &Payload::SessionDeleted(SessionDeleted {}), true)
         .unwrap();
     assert_eq!(wire(&mut stream)["type"], "session.deleted");
-    let raw = gw.events().raw_since(A, 0, 1000).unwrap();
+    let raw = gw.events().raw_since(A, 0, 1000);
     assert_eq!(raw.events[0]["type"], "session.deleted");
     let reply = json_body(control(&gw, &hello, json!({"attach":[selector(A,2)]})));
     assert_eq!(reply["missing"], json!([A]));
@@ -440,7 +436,7 @@ fn mirrored_delete_removes_sink() {
 #[test]
 fn projects_live_and_missed_app_frames_before_measuring() {
     let (gw, _) = setup();
-    gw.events().ensure_session(A, 0);
+    gw.events().ensure_session(A);
     let mut stream = open(ready(
         gw.handle(get("/v1/attach?app_opens=summary&app_patches=elided", &[])),
     ));
@@ -493,7 +489,7 @@ fn slow_reader_is_closed_without_affecting_other_streams() {
         queue_count: 4,
         ..Default::default()
     }));
-    service.ensure_session(A, 0);
+    service.ensure_session(A);
     let (gw, _) = setup_with(vis_gateway_core::services::Services {
         events: service,
         ..Default::default()
@@ -554,7 +550,7 @@ fn delete_tree_fences_descendants_and_failed_delete_releases_fence() {
         ..Default::default()
     });
     for sid in [A, B, TURN] {
-        gw.events().ensure_session(sid, 0);
+        gw.events().ensure_session(sid);
     }
     let (mut stream, hello) = start(&gw, false, None);
     let mut delete = Request::new("DELETE", &format!("/v1/sessions/{A}"));
@@ -784,7 +780,7 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
         store: Arc::new(Sessions),
         ..Default::default()
     });
-    hub.ensure_session(A, 0);
+    hub.ensure_session(A);
     let post = |body: Value| {
         let mut r = Request::new("POST", &format!("/v1/sessions/{A}/turns"))
             .with_body(serde_json::to_vec(&body).unwrap());
@@ -927,7 +923,7 @@ fn a_queued_capture_does_not_keep_evicted_frames_alive() {
     }
     assert!(weak.upgrade().is_none());
     assert_eq!(
-        hub.raw_since(A, 1, 0).unwrap().into_wire()["events"]
+        hub.raw_since(A, 1, 0).into_wire()["events"]
             .as_array()
             .unwrap()
             .len(),
@@ -941,204 +937,8 @@ fn a_queued_capture_does_not_keep_evicted_frames_alive() {
     assert_eq!(wire(&mut stream)["seq"], 3);
 }
 
-#[derive(Default)]
-struct HeldJournal {
-    hub: vis_events::Hub,
-    workers: Arc<vis_codec::lock::Lock<Vec<vis_events::AttachReadPermit>>>,
-    outcome: Arc<vis_codec::lock::Lock<ReadOutcome>>,
-}
-
-#[derive(Default)]
-enum ReadOutcome {
-    #[default]
-    Held,
-    Damaged,
-    Ready(Vec<vis_events::Event>),
-}
-
-impl vis_gateway_core::services::Events for HeldJournal {
-    fn hub(&self) -> &vis_events::Hub {
-        &self.hub
-    }
-
-    fn attach_reader(&self) -> Option<vis_events::AttachReader> {
-        let workers = self.workers.clone();
-        let outcome = self.outcome.clone();
-        Some(Arc::new(move |read, permit| match read {
-            vis_events::AttachRead::Range { .. } => {
-                // The worker stays stuck after the wait future is dropped.
-                workers.lock().push(permit);
-                let outcome = outcome.clone();
-                Some(Box::pin(std::future::poll_fn(
-                    move |_| match std::mem::take(&mut *outcome.lock()) {
-                        ReadOutcome::Held => Poll::Pending,
-                        ReadOutcome::Damaged => Poll::Ready(None),
-                        ReadOutcome::Ready(rows) => Poll::Ready(Some(rows)),
-                    },
-                )))
-            }
-            vis_events::AttachRead::Reference { .. } => None,
-        }))
-    }
-}
-
-fn held_read() -> (Arc<HeldJournal>, Gateway, Arc<ManualClock>) {
-    let journal = Arc::new(HeldJournal::default());
-    let (gw, clock) = setup_with(vis_gateway_core::services::Services {
-        events: journal.clone(),
-        ..Default::default()
-    });
-    publish(
-        &gw,
-        A,
-        Kind::SessionTitleUpdated,
-        json!({"title":"Saved"}),
-        true,
-    );
-    gw.events().ensure_session(B, 0);
-    (journal, gw, clock)
-}
-
-fn resume(gw: &Gateway, hello: &Value, id: u64) {
-    assert_eq!(
-        control(
-            gw,
-            hello,
-            json!({"attach":[{
-                "session_id":A,"attach_id":id,"after":0,"epoch":hello["epoch"]
-            }]})
-        )
-        .status,
-        200
-    );
-}
-
 #[test]
-fn resets_a_slow_read_and_sends_the_other_session_within_the_read_limit() {
-    let (journal, gw, clock) = held_read();
-    let (mut stream, hello) = start(&gw, false, None);
-    assert_eq!(
-        control(&gw, &hello, json!({"attach":[selector(B,1)]})).status,
-        200
-    );
-    wire(&mut stream);
-    wire(&mut stream);
-    resume(&gw, &hello, 2);
-    assert!(poll(&mut stream).is_pending());
-    let end = (0..100)
-        .map(|i| {
-            publish(
-                &gw,
-                B,
-                Kind::SessionTitleUpdated,
-                json!({"title":i.to_string()}),
-                false,
-            )
-        })
-        .last()
-        .unwrap();
-    clock.advance(vis_events::ATTACH_MATERIALIZE_MS - 1);
-    assert!(poll(&mut stream).is_pending());
-    clock.advance(1);
-    let snapshot = wire(&mut stream);
-    assert_eq!(snapshot["session_id"], A);
-    assert_eq!(snapshot["reset"], true);
-    assert!(snapshot.get("missed").is_none());
-    assert!(journal.workers.lock()[0].cancelled());
-    assert_eq!(wire(&mut stream)["type"], "session.detail");
-    for seq in end - 99..=end {
-        let event = wire(&mut stream);
-        assert_eq!(event["session_id"], B);
-        assert_eq!(event["seq"], seq);
-    }
-}
-
-#[test]
-fn completed_read_precedes_all_queued_live_frames_and_damage_only_resets_attach() {
-    let (journal, gw, _) = held_read();
-    let (mut stream, hello) = start(&gw, false, None);
-    resume(&gw, &hello, 1);
-    assert!(poll(&mut stream).is_pending());
-    let good =
-        vis_events::Event::from_wire(gw.events().raw_since(A, 0, 0).unwrap().events[0].clone())
-            .unwrap();
-    let live = (0..100)
-        .map(|i| {
-            publish(
-                &gw,
-                A,
-                Kind::SessionTitleUpdated,
-                json!({"title":i.to_string()}),
-                false,
-            )
-        })
-        .collect::<Vec<_>>();
-    *journal.outcome.lock() = ReadOutcome::Ready(vec![good.clone()]);
-    let snapshot = wire(&mut stream);
-    assert_eq!(snapshot["reset"], false);
-    assert_eq!(snapshot["missed"], json!([good.as_wire()]));
-    assert_eq!(wire(&mut stream)["type"], "session.detail");
-    for seq in live {
-        assert_eq!(wire(&mut stream)["seq"], seq);
-    }
-    *journal.outcome.lock() = ReadOutcome::Damaged;
-    resume(&gw, &hello, 2);
-    let reset = wire(&mut stream);
-    assert_eq!(reset["reset"], true);
-    assert!(reset.get("missed").is_none());
-    let raw = gw.events().raw_since(A, 0, 0).unwrap();
-    assert_eq!(raw.events, [good.into_wire()]);
-}
-
-#[test]
-fn bounds_reads_that_ignore_cancellation_through_ten_generations() {
-    let (journal, gw, _) = held_read();
-    let (mut stream, hello) = start(&gw, false, None);
-    resume(&gw, &hello, 1);
-    assert!(poll(&mut stream).is_pending());
-    resume(&gw, &hello, 2);
-    assert!(poll(&mut stream).is_pending());
-    assert!(journal.workers.lock()[0].cancelled());
-    assert!(!journal.workers.lock()[1].cancelled());
-    for id in 3..=10 {
-        resume(&gw, &hello, id);
-        let snapshot = wire(&mut stream);
-        assert_eq!(snapshot["attach_id"], id);
-        assert_eq!(snapshot["reset"], true);
-        assert_eq!(wire(&mut stream)["type"], "session.detail");
-    }
-    assert_eq!(
-        journal.workers.lock().len(),
-        vis_events::ATTACH_MATERIALIZE_READS
-    );
-    assert!(
-        journal
-            .workers
-            .lock()
-            .iter()
-            .all(vis_events::AttachReadPermit::cancelled)
-    );
-    let (mut other, other_id) = start(&gw, false, None);
-    resume(&gw, &other_id, 1);
-    assert!(poll(&mut other).is_pending());
-    assert_eq!(journal.workers.lock().len(), 3, "The limit is per stream.");
-    drop(other);
-    assert!(journal.workers.lock()[2].cancelled());
-    journal.workers.lock().remove(0);
-    resume(&gw, &hello, 11);
-    assert!(
-        poll(&mut stream).is_pending(),
-        "A worker exit returns its slot."
-    );
-    assert_eq!(control(&gw, &hello, json!({"detach":[A]})).status, 200);
-    assert!(poll(&mut stream).is_pending());
-    assert!(journal.workers.lock().last().unwrap().cancelled());
-    drop(stream);
-    assert_eq!(gw.events().activity_counts().0, 0);
-}
-
-#[test]
-fn a_full_ring_resumes_after_a_diagnostic_and_terminal() {
+fn a_full_ring_resumes_after_its_oldest_row_goes() {
     let (gw, _) = setup();
     let (mut stream, hello) = start(&gw, false, None);
     publish(&gw, A, Kind::TurnStarted, json!({"turn_id":TURN}), true);
@@ -1153,11 +953,13 @@ fn a_full_ring_resumes_after_a_diagnostic_and_terminal() {
     }
     let after = gw.events().head(A).unwrap();
     assert_eq!(after, 2000);
-    // An older gateway wrote this row.
-    let diagnostic =
-        json!({"schema":1,"seq":0,"ts":10_000,"session_id":A,"type":"chunk.response-parse"});
-    let diagnostic = vis_events::Event::from_wire(diagnostic).unwrap();
-    gw.events().ingest(diagnostic, true, None).unwrap();
+    publish(
+        &gw,
+        A,
+        Kind::ContextUpdated,
+        json!({"utilization":{}}),
+        true,
+    );
     publish(
         &gw,
         A,
@@ -1182,14 +984,15 @@ fn a_full_ring_resumes_after_a_diagnostic_and_terminal() {
     let snapshot = wire(&mut stream);
     assert_eq!(snapshot["reset"], false);
     assert_eq!(snapshot["turn"], Value::Null);
-    assert_eq!(snapshot["missed"].as_array().unwrap().len(), 1);
-    assert_eq!(snapshot["missed"][0]["seq"], terminal);
+    let missed = snapshot["missed"].as_array().unwrap();
+    let seqs: Vec<_> = missed.iter().map(|event| &event["seq"]).collect();
+    assert_eq!(seqs, [2001, terminal]);
 }
 
 #[test]
 fn live_close_loses_only_the_picture_on_attach_and_raw_sockets() {
     let (gw, _) = setup();
-    gw.events().ensure_session(A, 0);
+    gw.events().ensure_session(A);
     let (mut first, hello) = start(&gw, false, None);
     let (mut second, other) = start(&gw, false, None);
     for (stream, id) in [(&mut first, &hello), (&mut second, &other)] {
@@ -1245,10 +1048,7 @@ fn live_close_loses_only_the_picture_on_attach_and_raw_sockets() {
     let snapshot = wire(&mut first);
     assert_eq!(snapshot["reset"], false);
     check(&snapshot["missed"][0]);
-    assert_eq!(
-        gw.events().raw_since(A, 0, 0).unwrap().events[0]["result"],
-        result
-    );
+    assert_eq!(gw.events().raw_since(A, 0, 0).events[0]["result"], result);
 }
 
 #[test]
@@ -1269,7 +1069,7 @@ fn live_close_with_artifact_keeps_explicit_null_on_all_sockets() {
             ..Default::default()
         },
     );
-    gw.events().ensure_session(A, 0);
+    gw.events().ensure_session(A);
     let post = |path: &str, body: Value, client: Option<&str>, status| {
         let mut req = Request::new("POST", path).with_body(serde_json::to_vec(&body).unwrap());
         req.headers.insert("x-vis-protocol", "26");
@@ -1347,7 +1147,7 @@ fn stale_lease_ends_attach_before_ready() {
 #[test]
 fn attach_accepts_integer_values_spelled_with_a_decimal() {
     let (gw, _) = setup();
-    gw.events().ensure_session(A, 0);
+    gw.events().ensure_session(A);
     let (mut stream, hello) = start(&gw, false, None);
     let body = |id: &str| {
         format!(

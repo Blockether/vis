@@ -11,7 +11,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
-    event::{Notification, SessionDeleted, TitleUpdated},
+    event::{Notification, SessionDeleted},
     gateway::{Step, StepRevision},
 };
 
@@ -28,10 +28,12 @@ pub enum SequenceError {
 }
 
 /// The session owner calls `ensure_session` on read/create and `forget` on delete.
-/// The event owner calls `publish` or `publish_reserved` with a canonical payload.
+/// The event owner calls `publish` with a canonical payload.
 #[derive(Clone)]
 pub struct Hub {
     limits: Limits,
+    /// The sequence number before the first event of a session that is older than the hub.
+    start: u64,
     /// Lock it before the queue of a subscriber or of a connection, never after.
     state: Arc<Lock<State>>,
 }
@@ -39,6 +41,8 @@ pub struct Hub {
 #[derive(Debug, Default)]
 struct State {
     sessions: HashMap<String, Session>,
+    /// The last sequence numbers of the idle sessions that the hub no longer holds.
+    heads: HashMap<String, u64>,
     replay_bytes: usize,
     fleet_seq: u64,
     subscribers: Vec<Weak<Lock<Queue>>>,
@@ -46,6 +50,23 @@ struct State {
     attach: HashMap<String, Weak<Lock<attach::AttachQueue>>>,
     attach_epoch: Option<Arc<str>>,
     fenced: HashMap<String, usize>,
+}
+
+impl State {
+    /// Hold a session unless a delete runs.
+    fn admit(&mut self, sid: &str, start: u64) {
+        if !self.fenced.contains_key(sid) {
+            self.session(sid, start);
+        }
+    }
+
+    /// The session, with its old head when the hub had it before.
+    fn session(&mut self, sid: &str, start: u64) -> &mut Session {
+        self.sessions.entry(sid.into()).or_insert_with(|| {
+            let head = self.heads.remove(sid).unwrap_or(start);
+            Session::seeded(head)
+        })
+    }
 }
 
 impl std::fmt::Debug for Hub {
@@ -61,24 +82,30 @@ impl Default for Hub {
 }
 
 impl Hub {
-    pub fn new(mut limits: Limits) -> Self {
+    pub fn new(limits: Limits) -> Self {
+        Self::starting_at(0, limits)
+    }
+
+    /// Number the events of an older session from `start`. A process gives its start time. Its
+    /// numbers are then above those of the process before it, so a client that comes back
+    /// with an old cursor is below the floor and repairs.
+    pub fn starting_at(start: u64, mut limits: Limits) -> Self {
         limits.page_count = limits.page_count.max(1);
         Self {
             limits,
+            start,
             state: Arc::default(),
         }
     }
 
-    /// Seed a new session from its journal high-water. After a restart the
-    /// ring has no older data, so a client below this floor must repair.
-    pub fn ensure_session(&self, sid: &str, high_water: u64) {
-        let mut state = self.state.lock();
-        if !state.fenced.contains_key(sid) {
-            state
-                .sessions
-                .entry(sid.into())
-                .or_insert_with(|| Session::seeded(high_water));
-        }
+    /// Hold a session that nobody had before. Its numbers start at zero, so the cursor
+    /// zero gives a client all its events.
+    pub fn create_session(&self, sid: &str) {
+        self.state.lock().admit(sid, 0);
+    }
+
+    pub fn ensure_session(&self, sid: &str) {
+        self.state.lock().admit(sid, self.start);
     }
 
     pub fn set_metadata(&self, sid: &str, metadata: ReadyMetadata) -> bool {
@@ -90,22 +117,12 @@ impl Hub {
         true
     }
 
-    pub fn set_recovered_task_ends(&self, sid: &str, mut events: Vec<Event>) -> bool {
-        let mut state = self.state.lock();
-        let Some(session) = state.sessions.get_mut(sid) else {
-            return false;
-        };
-        events.retain(|e| e.sid() == sid && e.kind() == Some(Kind::TaskEnded));
-        events.sort_by_key(Event::seq);
-        session.recovered_task_ends = events.into_iter().map(Arc::new).collect();
-        true
-    }
-
     pub fn forget(&self, sid: &str) {
         let mut state = self.state.lock();
         if let Some(session) = state.sessions.remove(sid) {
             state.replay_bytes = state.replay_bytes.saturating_sub(session.ring_bytes());
         }
+        state.heads.remove(sid);
         state.held_notices.remove(sid);
         let wakes = Self::forget_attach(&mut state, sid);
         drop(state);
@@ -137,6 +154,7 @@ impl Hub {
         }
         if let Some(session) = state.sessions.remove(sid) {
             state.replay_bytes = state.replay_bytes.saturating_sub(session.ring_bytes());
+            state.heads.insert(sid.into(), session.head);
         }
         true
     }
@@ -243,6 +261,17 @@ impl Hub {
         Some(self.state.lock().sessions.get(sid)?.head)
     }
 
+    /// The last sequence number of a session, also when the hub does not hold it.
+    pub fn cursor(&self, sid: &str) -> u64 {
+        let state = self.state.lock();
+        let held = state.sessions.get(sid).map(|session| session.head);
+        held.unwrap_or_else(|| self.idle_head(&state, sid))
+    }
+
+    fn idle_head(&self, state: &State, sid: &str) -> u64 {
+        state.heads.get(sid).copied().unwrap_or(self.start)
+    }
+
     /// The open step of the running turn `turn_id`, or its last closed one.
     pub fn live_step(&self, sid: &str, turn_id: &str) -> Option<Step> {
         let state = self.state.lock();
@@ -299,9 +328,13 @@ impl Hub {
     }
 
     /// Read one unfiltered page with a gap at the storage boundary, without a rewind field.
-    pub fn raw_since(&self, sid: &str, cursor: i64, ts: u64) -> Option<Page> {
+    /// A session that the hub does not hold has no events: its page only tells to repair.
+    pub fn raw_since(&self, sid: &str, cursor: i64, ts: u64) -> Page {
         let state = self.state.lock();
-        Some(state.sessions.get(sid)?.since(sid, cursor, ts, self.limits))
+        state.sessions.get(sid).map_or_else(
+            || Session::seeded(self.idle_head(&state, sid)).since(sid, cursor, ts, self.limits),
+            |session| session.since(sid, cursor, ts, self.limits),
+        )
     }
 
     pub fn tasks_since(&self, sid: &str, cursor: i64, ts: u64) -> Option<Page> {
@@ -324,26 +357,18 @@ impl Hub {
         store: bool,
     ) -> Result<Arc<Event>, SequenceError> {
         let seq = self
-            .head(sid)
-            .unwrap_or(0)
+            .cursor(sid)
             .checked_add(1)
             .ok_or(SequenceError::Exhausted)?;
-        self.publish_reserved(Event::new(sid, seq, ts, payload), store)
-    }
-
-    /// Apply an externally reserved number. The publisher must serialize
-    /// reserve and publish for one session. Forwarded records must not be re-journaled.
-    pub fn publish_reserved(&self, event: Event, store: bool) -> Result<Arc<Event>, SequenceError> {
-        let own_title = own_title(&event);
-        let event = self.deliver(event, store)?;
-        if let Some(title) = own_title.filter(|_| self.has_fleet_subscriber()) {
-            let payload = Payload::SessionTitleUpdated(title);
+        let event = self.deliver(Event::new(sid, seq, ts, payload), store)?;
+        if let Payload::SessionTitleUpdated(title) = payload
+            && title.titled_session_id.is_none()
+        {
             // A fleet error cannot undo a session publication.
-            let _ = self.publish_fleet(Some(event.sid()), event.ts(), &payload);
+            let _ = self.publish_fleet(Some(sid), ts, payload);
         }
         Ok(event)
     }
-
     fn deliver(&self, event: Event, store: bool) -> Result<Arc<Event>, SequenceError> {
         // All sessions share the lock, so do the work on the content of the event before it.
         let entry = Entry::new(event, store);
@@ -353,7 +378,7 @@ impl Hub {
         let message = Message::Session(event.clone());
         let (wakes, over) = {
             let mut state = self.state.lock();
-            let session = state.sessions.entry(event.sid().into()).or_default();
+            let session = state.session(event.sid(), self.start);
             if event.seq() <= session.head {
                 return Err(SequenceError::NotIncreasing);
             }
@@ -366,7 +391,7 @@ impl Hub {
                 .saturating_add(bytes);
             let mut wakes = self.offer(&mut state, &event);
             wakes.extend(Self::offer_attach(&mut state, &message, reference.as_ref()));
-            if event.kind() == Some(Kind::SessionDeleted) {
+            if event.kind() == Kind::SessionDeleted {
                 state.held_notices.remove(event.sid());
             }
             (wakes, state.replay_bytes > self.limits.total_ring_bytes)
@@ -376,24 +401,6 @@ impl Hub {
         }
         wake(wakes);
         Ok(event)
-    }
-
-    /// Apply a record of a foreign producer to a known session. Keep its time,
-    /// but assign a local sequence. Supply a durable reservation when available.
-    pub fn ingest(
-        &self,
-        mut event: Event,
-        store: bool,
-        reserved: Option<u64>,
-    ) -> Result<Option<Arc<Event>>, SequenceError> {
-        let Some(head) = self.head(event.sid()) else {
-            return Ok(None);
-        };
-        let seq = reserved
-            .or_else(|| head.checked_add(1))
-            .ok_or(SequenceError::Exhausted)?;
-        event.resequence(seq);
-        self.deliver(event, store).map(Some)
     }
 
     /// The fleet owner calls this for changes to its snapshot. Fleet sequence
@@ -484,7 +491,7 @@ impl Hub {
         }
     }
 
-    /// Count tracked sessions and retained replay frames, not journal rows.
+    /// Count tracked sessions and retained replay frames, not stored rows.
     pub fn retention_counts(&self) -> (usize, usize) {
         let state = self.state.lock();
         (
@@ -546,17 +553,6 @@ impl Hub {
             .get(sid)?
             .attach_range(after, head, limit)
     }
-}
-
-/// The new title of the session that sent `event`, not of another one that it named.
-fn own_title(event: &Event) -> Option<TitleUpdated> {
-    if event.kind() != Some(Kind::SessionTitleUpdated) {
-        return None;
-    }
-    let Payload::SessionTitleUpdated(title) = event.payload()? else {
-        return None;
-    };
-    title.titled_session_id.is_none().then_some(title)
 }
 
 fn wake(wakers: Vec<Waker>) {

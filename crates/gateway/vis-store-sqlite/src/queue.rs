@@ -145,7 +145,7 @@ impl SqliteStore {
     }
 }
 
-fn interrupt_runs(db: &Connection, runs: &[(String, String, String)]) -> Result<usize> {
+fn interrupt_runs(db: &Connection, runs: &[AbandonedRun]) -> Result<Vec<AbandonedRun>> {
     // Only a running state can change. Most receipts are of finished turns.
     let running = rows(
         db,
@@ -155,10 +155,12 @@ fn interrupt_runs(db: &Connection, runs: &[(String, String, String)]) -> Result<
     )?
     .into_iter()
     .collect::<std::collections::BTreeSet<_>>();
-    let mut changed = 0_usize;
-    for (sid, tid, state) in runs.iter().filter(|(_, _, state)| running.contains(state)) {
-        if interrupt_run(db, sid, tid, state)? {
-            changed = changed.saturating_add(1);
+    let mut changed = Vec::new();
+    for run in runs {
+        if running.contains(&run.state_id)
+            && interrupt_run(db, &run.session_id, &run.turn_id, &run.state_id)?
+        {
+            changed.push(run.clone());
         }
     }
     Ok(changed)
@@ -399,14 +401,14 @@ impl QueueStore for SqliteStore {
         self.write(|db| interrupt_run(db, sid, tid, state))
     }
 
-    /// Interrupt each abandoned run in one write transaction. Return how many changed.
+    /// Interrupt each abandoned run in one write transaction. Return the ones that changed.
     ///
     /// A store keeps a launch receipt for each turn, so startup can check
     /// thousands of runs. Check only the runs whose state is still running.
     fn interrupt_abandoned_runs(
         &self,
-        runs: &[(String, String, String)],
-    ) -> vis_store::Result<usize> {
+        runs: &[AbandonedRun],
+    ) -> vis_store::Result<Vec<AbandonedRun>> {
         self.write(|db| interrupt_runs(db, runs))
     }
 

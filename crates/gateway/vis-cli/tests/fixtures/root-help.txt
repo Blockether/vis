@@ -40,7 +40,7 @@ COMMANDS
   sessions        List, show, fork, delete, search, export or import persisted sessions.
   projects        List projects, or delete one (optionally with every session in it).
   automations     List, show, create, run, pause, resume or delete automations.
-  doctor          Diagnose config and extensions, and reclaim stale session journals.
+  doctor          Diagnose config and extensions, and delete stale snapshots and old logs.
   speech          Manage the gateway's built-in local speech models and voices.
   infer           Run a local decision model on text, images or audio.
   decisions       Install and inspect pinned decision models.

@@ -143,7 +143,7 @@ enum Slot {
 
 impl Slot {
     fn of(event: &Event) -> Option<Self> {
-        let kind = event.kind()?;
+        let kind = event.kind();
         if kind == Kind::TurnProgress {
             return Some(Self::Progress);
         }
@@ -161,7 +161,6 @@ pub(crate) struct Session {
     pub head: u64,
     pub floor: u64,
     pub metadata: ReadyMetadata,
-    pub recovered_task_ends: Vec<Arc<Event>>,
     pub live_turn: Option<Arc<crate::LiveTurn>>,
     pub attach_deleted: bool,
     pub last_publish: Option<Instant>,
@@ -173,20 +172,21 @@ pub(crate) struct Session {
 }
 
 fn is_terminal(event: &Event) -> bool {
-    event.kind().is_some_and(Kind::is_terminal)
+    event.kind().is_terminal()
 }
 
 fn retained(event: Arc<Event>, store: bool) -> Option<Arc<Event>> {
-    let materialized = || match event.kind() {
-        Some(Kind::TurnProgress) => {
+    let kind = event.kind();
+    let materialized = || {
+        if kind == Kind::TurnProgress {
             matches!(event.payload(), Some(Payload::TurnProgress(progress)) if !is_tick(&progress))
+        } else {
+            kind == Kind::BlockUpdated && event.subject().block.id.is_some()
         }
-        Some(Kind::BlockUpdated) => event.subject().block.id.is_some(),
-        _ => false,
     };
     if store || materialized() {
         Some(event)
-    } else if event.name().starts_with("turn.queued") {
+    } else if kind.wire().starts_with("turn.queued") {
         let mut body = event.as_wire().clone();
         body.as_object_mut()?.shift_remove("attachments");
         Event::from_wire(body).map(Arc::new)
@@ -256,8 +256,8 @@ impl Session {
         self.head = event.seq();
         self.last_publish = Some(Instant::now());
         crate::LiveTurn::apply(&mut self.live_turn, event, crate::AttachLimits::default());
-        self.attach_deleted |= event.kind() == Some(Kind::SessionDeleted);
-        if event.kind() == Some(Kind::TurnStarted) {
+        self.attach_deleted |= event.kind() == Kind::SessionDeleted;
+        if event.kind() == Kind::TurnStarted {
             self.running = event.turn_id().map(|id| (id.into_owned(), event.seq()));
         } else if is_terminal(event)
             && self
@@ -367,29 +367,16 @@ impl Session {
     }
 
     pub fn tasks_since(&self, sid: &str, requested: i64, ts: u64, limits: Limits) -> Page {
-        if let Ok(cursor) = u64::try_from(requested) {
-            if cursor >= self.floor && cursor <= self.head {
-                let frames: Vec<_> = self
-                    .ring
-                    .iter()
-                    .filter(|f| f.event.kind() == Some(Kind::TaskEnded) && f.event.seq() > cursor)
-                    .collect();
-                return self.page(&frames, limits);
-            }
-            if cursor < self.floor {
-                let frames: Vec<_> = self
-                    .recovered_task_ends
-                    .iter()
-                    .filter(|e| e.seq() > cursor)
-                    .take(limits.page_count)
-                    .collect();
-                if let Some(last) = frames.last() {
-                    return Page {
-                        cursor: last.seq(),
-                        events: frames.iter().map(|frame| frame.as_wire().clone()).collect(),
-                    };
-                }
-            }
+        if let Ok(cursor) = u64::try_from(requested)
+            && cursor >= self.floor
+            && cursor <= self.head
+        {
+            let frames: Vec<_> = self
+                .ring
+                .iter()
+                .filter(|f| f.event.kind() == Kind::TaskEnded && f.event.seq() > cursor)
+                .collect();
+            return self.page(&frames, limits);
         }
         let tasks = self.metadata.tasks.clone();
         let (cursor, tasks) = tasks.unwrap_or((self.head, Vec::new()));

@@ -78,9 +78,10 @@ Share only relevant lines. [Report a bug](reporting-bugs.md).
 
 ## Session state is separate
 
-`~/.vis/gateway/events/<session-id>.ndjson` holds conversation and tool data. Configuration,
-credentials, and session databases also live outside the log tree. On open, Vis moves any
+Session databases, configuration, and credentials live outside the log tree. Live events stay in
+memory. An older Vis kept them in `~/.vis/gateway/events/`; nothing reads these files now, and
+`vis-agent doctor --purge` deletes them by the age limit. `--days 0` deletes all of them. On open, Vis moves any
 routing trace table to `routing/` files and drops the table.
 
 Share a reviewed [session export](sessions.md#export-a-session) for context. Keep raw
-journals, databases, and credentials private.
+databases and credentials private.

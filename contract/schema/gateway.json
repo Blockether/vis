@@ -14925,27 +14925,6 @@
         "type"
       ]
     },
-    "journal_metadata": {
-      "type": "object",
-      "properties": {
-        "_pid": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "_producer": {
-          "type": "string",
-          "minLength": 1
-        },
-        "_store": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "_pid",
-        "_producer",
-        "_store"
-      ]
-    },
     "turn_metadata": {
       "type": "object",
       "additionalProperties": false,
@@ -25757,8 +25736,6 @@
     "max_seed_bytes": 65536,
     "max_missed_events": 512,
     "max_missed_bytes": 2097152,
-    "control_body_bytes": 65536,
-    "materialize_ms": 2000,
-    "materialize_reads": 2
+    "control_body_bytes": 65536
   }
 }

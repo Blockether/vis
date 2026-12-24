@@ -3751,10 +3751,8 @@ name = "vis-events"
 version = "1.10.0"
 dependencies = [
  "futures-core",
- "rustix",
  "serde",
  "serde_json",
- "tokio",
  "vis-codec",
  "vis-contract",
  "vis-testkit",

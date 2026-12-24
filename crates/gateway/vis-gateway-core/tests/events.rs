@@ -134,7 +134,7 @@ fn ending_a_lease_discards_unread_replay_and_live_frames() {
             for drained in 0..=2 {
                 let case = format!("replace={replace} replay={replay} drained={drained}");
                 let (gw, _) = setup();
-                gw.events().ensure_session(A, 0);
+                gw.events().ensure_session(A);
                 let first = register_client(&gw, 101);
                 let second = register_client(&gw, 102);
                 let subscribe = |id: &str, cursor| {
@@ -248,7 +248,7 @@ fn ahead_cursor_gets_ready_and_gap_then_live_and_heartbeat() {
 #[test]
 fn raw_pages_refuse_snapshot_and_keep_task_repair() {
     let (gw, _) = setup();
-    gw.events().ensure_session(A, 0);
+    gw.events().ensure_session(A);
     let path = format!("/v1/sessions/{A}/events-since");
     let empty = json_body(ready(gw.handle(get(&path, &[]))));
     assert_schema("gateway.json", "session_events", &empty);
@@ -283,8 +283,7 @@ fn raw_pages_refuse_snapshot_and_keep_task_repair() {
 }
 
 #[test]
-fn a_cold_raw_page_uses_the_durable_replay_floor() {
-    #[derive(Default)]
+fn a_cold_raw_page_uses_the_start_of_the_process() {
     struct ColdEvents(vis_events::Hub);
     impl vis_gateway_core::services::Events for ColdEvents {
         fn hub(&self) -> &vis_events::Hub {
@@ -296,15 +295,12 @@ fn a_cold_raw_page_uses_the_durable_replay_floor() {
         ) -> vis_gateway_core::services::ApiFuture<'a, bool> {
             Box::pin(async { Ok(true) })
         }
-        fn snapshot_cursor<'a>(
-            &'a self,
-            _: &'a str,
-        ) -> vis_gateway_core::services::ApiFuture<'a, i64> {
-            Box::pin(async { Ok(42) })
-        }
     }
     let (gw, _) = setup_with(vis_gateway_core::services::Services {
-        events: Arc::new(ColdEvents::default()),
+        events: Arc::new(ColdEvents(vis_events::Hub::starting_at(
+            42,
+            vis_events::Limits::default(),
+        ))),
         ..Default::default()
     });
     let path = format!("/v1/sessions/{A}/events-since?cursor=0");
@@ -355,7 +351,7 @@ fn missing_event_resources_report_public_errors() {
 #[test]
 fn gzip_flushes_ready_and_live_frames_without_waiting_for_close() {
     let (gw, _) = setup();
-    gw.events().ensure_session(A, 0);
+    gw.events().ensure_session(A);
     let path = format!("/v1/events?sids={A}");
     let request = get(&path, &[("Accept-Encoding", "gzip"), ("CF-Ray", "example")]);
     let resp = ready(gw.handle(request));

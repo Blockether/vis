@@ -23,7 +23,7 @@ Public reports stay online and can be found by search. Remove these before posti
 | Remove | Examples or replacement |
 |---|---|
 | Secrets | API keys, tokens, `state.yml`, `gateway.token`, `devices.json` |
-| Session data | `vis.mdb` and raw journals in `~/.vis/gateway/events/` |
+| Session data | `vis.mdb`, and `~/.vis/gateway/events/` of an older Vis |
 | Private work | Code, diffs, and API details. Use a minimal public example. |
 | Identifying details | Employer, client, and product names, internal hosts, private URLs, and personal data. Replace home paths such as `/Users/jane/work/acme/…` with `<project>/…`. |
 

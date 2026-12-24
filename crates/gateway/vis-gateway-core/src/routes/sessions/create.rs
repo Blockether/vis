@@ -346,7 +346,7 @@ pub(super) fn create<'a>(
             facts.session.model_pref = Some(pref);
         }
         if !include.0.is_empty() {
-            let attach = snapshot_cursor(g, None, &include).await?;
+            let attach = snapshot_cursor(g, None, &include)?;
             let mut open = open_session(g, req, &facts, &include, attach).await?;
             open.external_id = facts.session.external_id.into();
             return answer(201, open);

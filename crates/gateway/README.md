@@ -6,7 +6,7 @@
 | [`vis-gateway-server`](vis-gateway-server/) | Native gateway and executable entry points |
 | [`vis-config`](vis-config/) | Configuration and settings |
 | [`vis-engine`](vis-engine/) | Turn and prompt state |
-| [`vis-events`](vis-events/) | Event streams and replay. The `native` feature adds the file journal. |
+| [`vis-events`](vis-events/) | Event streams and replay, in memory. |
 | [`vis-injection-guard`](vis-injection-guard/) | Inspect tool results, withhold unsafe text and restrict secret access for the run |
 | [`vis-llm`](vis-llm/) | Model driver and turn requests. The `native` feature adds the provider transport. |
 | [`vis-llm-providers`](vis-llm-providers/) | Provider protocols and routing |

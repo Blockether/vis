@@ -795,7 +795,7 @@ fn a_retired_worker_closes_only_its_inline_views() {
     drop(first);
     ready(worker.close_inline(&g, sid)).unwrap();
     ready(worker.close_inline(&g, sid)).unwrap();
-    let page = g.services().events.hub().raw_since(sid, cursor, 1).unwrap();
+    let page = g.services().events.hub().raw_since(sid, cursor, 1);
     let closes: Vec<_> = page
         .events
         .iter()

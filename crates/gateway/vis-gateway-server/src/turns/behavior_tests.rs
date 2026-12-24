@@ -522,12 +522,7 @@ impl Harness {
         std::fs::write(home.0.join("config.yml"), config).unwrap();
         let store = Arc::new(store);
         let clock = Arc::new(TestClock(AtomicU64::new(1_000)));
-        let events = Arc::new(NativeEvents::new(
-            &home.0,
-            "local".into(),
-            store.clone(),
-            clock.clone(),
-        ));
+        let events = Arc::new(NativeEvents::new(store.clone(), clock.clone()));
         let turns =
             NativeTurns::with_factories(store.clone(), events.clone(), clock.clone(), factories);
         let (routing, providers) = host(store.clone());

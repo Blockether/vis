@@ -288,7 +288,7 @@ fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
-        let attach = snapshot_cursor(g, Some(&id.to_ascii_lowercase()), &include).await?;
+        let attach = snapshot_cursor(g, Some(&id.to_ascii_lowercase()), &include)?;
         let s = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
@@ -332,7 +332,7 @@ impl OpenSections {
     }
 }
 
-async fn snapshot_cursor(
+fn snapshot_cursor(
     g: &Gateway,
     sid: Option<&str>,
     include: &OpenSections,
@@ -347,13 +347,11 @@ async fn snapshot_cursor(
         .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate event epoch"))?;
     let epoch = g.events().snapshot_epoch(fresh.into());
     // Capture before reads. Creation receipts keep the original facts.
-    let cursor = match sid {
-        Some(sid) => g.services().events.snapshot_cursor(sid).await?,
-        None => 0,
-    };
+    let hub = g.events();
+    let cursor = sid.map_or(0, |sid| hub.cursor(sid));
     Ok(Some(AttachCursor {
         epoch: epoch.to_string(),
-        cursor: u64::try_from(cursor).unwrap_or_default(),
+        cursor,
     }))
 }
 

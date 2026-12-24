@@ -13,10 +13,6 @@ The gateway uses installed runtime packages. A missing package fails without an 
 | Paths | Registry uses native Windows paths. Unix file tools are not available. Session and extension peers use inherited pipes. | Unix paths and inherited pipes. | Unix paths and inherited pipes. |
 | Session package | Select `windows-x64` overrides. [Built-in runtime support](../resources/vis-docs/gateway-service.md#runtime-interpreters). | Select `linux-arm64` overrides. | Select `darwin-arm64` overrides. |
 
-## Windows journal
-
-The journal uses Windows locks for sequence ranges and live markers. Cross-process replay is untested there.
-
 ## Windows jail
 
 The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job Object cleanup. The CI text turn runs without confinement. No AppContainer can open the NUL device. The jailed shell supplies a `sitecustomize` shim: `os.devnull` names a scratch file, and `os.mkdir(mode=0o700)` keeps the inherited ACL. [Windows copy-in policy](subsystems/guest.md#windows-x64-copy-in-and-project-grants)

@@ -762,15 +762,7 @@ pub(crate) async fn build_gateway(
 ) -> io::Result<(Arc<Gateway>, Arc<NativeEvents>, Arc<NativeStore>)> {
     let home = &options.home;
     let store = Arc::new(store);
-    let producer = NativeRandom
-        .uuid()
-        .ok_or_else(|| io::Error::other("Cannot generate an event producer ID"))?;
-    let events = Arc::new(NativeEvents::new(
-        home,
-        producer,
-        store.clone(),
-        clock.clone(),
-    ));
+    let events = Arc::new(NativeEvents::new(store.clone(), clock.clone()));
     let (services, turns, speech) = crate::host::join(
         home.clone(),
         store.clone(),
@@ -1014,10 +1006,10 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                             let addresses = crate::client_proof::portal::pages::reachable_live(&options, port).await?;
                             identity::attach(opening, &startup_store, addresses).await?;
                         }
-                        let owners = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
-                        if !owners.is_empty() {
+                        let abandoned = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
+                        if !abandoned.owners.is_empty() {
                             // An updated gateway can start while the old one still exits.
-                            event_tasks.spawn(settle_old_owners(startup_store.clone()));
+                            event_tasks.spawn(settle_old_owners(startup_store.clone(), events.clone()));
                         }
                         gateway.services().turns.restore().await.map_err(|error| io::Error::other(format!("Cannot restore pending turns: {error:?}")))?;
                         let at = gateway.ports().clock.wall_ms();
@@ -1028,7 +1020,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                                 let _ = vis_gateway_core::automation::deliver_terminal(&deliveries, &automation, &run).await;
                             }
                         });
-                        events.recover().await;
+                        events.end_dead_turns(abandoned.closed).await;
                         #[cfg(target_os = "macos")]
                         release_recovery_memory();
                         // Log maintenance: delete old logs by age and total size.
@@ -1056,10 +1048,6 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                                 keeper.ports().clock.sleep(SECRET_MAINTENANCE_MS).await;
                             }
                         });
-                        let tail = events.clone();
-                        event_tasks.spawn(async move { tail.tails_loop().await });
-                        let fleet = events.clone();
-                        event_tasks.spawn(async move { fleet.fleet_loop().await });
                         gateway.set_readiness(Readiness::Ready);
                         if gateway.services().automation_io.is_some() {
                             let callbacks=gateway.clone();
@@ -1147,7 +1135,6 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     }
     event_tasks.shutdown().await;
     let shutdown = gateway.services().turns.shutdown().await;
-    events.flush().await;
     // Sessions can outlive this function in worker threads: end their background programs now.
     crate::host::extensions::end_host_programs();
     // A detached task, such as an early worker start, can hold the store. The store worker
@@ -1186,15 +1173,24 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
 }
 
 /// Interrupt the running turns of an old gateway once it exits, for at most 24 seconds.
-async fn settle_old_owners(store: Arc<NativeStore>) {
-    let message = match store.settle_owners(Duration::from_secs(2), 12).await {
-        Ok(left) if left.is_empty() => return,
-        Ok(left) => format!(
-            "Turns of gateway processes {left:?} stay running: they did not exit within 24 seconds."
-        ),
-        Err(error) => format!("Cannot reconcile abandoned turns: {error:?}"),
-    };
-    glog!("{message}");
+async fn settle_old_owners(store: Arc<NativeStore>, events: Arc<NativeEvents>) {
+    let mut left = Vec::new();
+    for _ in 0..12 {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let abandoned = match store.recover_turns(false).await {
+            Ok(abandoned) => abandoned,
+            Err(error) => {
+                glog!("Cannot reconcile abandoned turns: {error:?}");
+                return;
+            }
+        };
+        events.end_dead_turns(abandoned.closed).await;
+        left = abandoned.owners;
+        if left.is_empty() {
+            return;
+        }
+    }
+    glog!("Turns of gateway processes {left:?} stay running: they did not exit within 24 seconds.");
 }
 
 async fn accept(

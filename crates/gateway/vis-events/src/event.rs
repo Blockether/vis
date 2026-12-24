@@ -36,13 +36,12 @@ impl JobKind {
 
 pub const TURN_END_PUSH: &str = "turn.end";
 
-/// Canonical session event. The journal reader also accepts legacy names, which have no `Kind`.
+/// Canonical session event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     wire: Value,
     // Read once from `wire`: the hub asks for them many times under its lock.
     envelope: Envelope,
-    kind: Option<Kind>,
 }
 
 /// The keys that every event has beside its payload.
@@ -53,7 +52,7 @@ struct Envelope {
     ts: u64,
     session_id: String,
     #[serde(rename = "type")]
-    name: String,
+    kind: Kind,
 }
 
 /// What a frame is about. A frame of another shape is about nothing.
@@ -142,21 +141,15 @@ impl Event {
                 seq,
                 ts,
                 session_id: sid.to_owned(),
-                name: kind.wire().to_owned(),
+                kind,
             },
-            kind: Some(kind),
         }
     }
 
     pub fn from_wire(wire: Value) -> Option<Self> {
         let envelope = Envelope::deserialize(&wire).ok()?;
-        let is_whole =
-            envelope.schema == 1 && !envelope.name.is_empty() && !envelope.session_id.is_empty();
-        is_whole.then(|| Self {
-            kind: Kind::from_wire(&envelope.name),
-            wire,
-            envelope,
-        })
+        let is_whole = envelope.schema == 1 && !envelope.session_id.is_empty();
+        is_whole.then_some(Self { wire, envelope })
     }
 
     pub fn as_wire(&self) -> &Value {
@@ -179,17 +172,13 @@ impl Event {
         &self.envelope.session_id
     }
 
-    pub fn name(&self) -> &str {
-        &self.envelope.name
+    pub fn kind(&self) -> Kind {
+        self.envelope.kind
     }
 
-    pub fn kind(&self) -> Option<Kind> {
-        self.kind
-    }
-
-    /// `None` for a row of an older gateway that does not fit the contract.
+    /// `None` when the event does not fit the contract.
     pub fn payload(&self) -> Option<Payload> {
-        Payload::read(self.kind?, &self.wire).ok()
+        Payload::read(self.kind(), &self.wire).ok()
     }
 
     /// The id of the turn that the event names.
@@ -201,13 +190,6 @@ impl Event {
         foreign::view(&self.wire)
     }
 
-    pub(crate) fn resequence(&mut self, seq: u64) {
-        if let Some(fields) = self.wire.as_object_mut() {
-            fields.insert("seq".into(), json!(seq));
-        }
-        self.envelope.seq = seq;
-    }
-
     pub(crate) fn replay_elision(&self) -> Self {
         let subject = self.subject();
         let step = subject.step_id.or(subject.step.id);
@@ -215,7 +197,10 @@ impl Event {
             turn_id: subject.turn_id.map(|id| id.as_ref().into()),
             step_id: step.map(|id| id.as_ref().into()),
             view_id: subject.view_id.map(Cow::into_owned),
-            ..EventElided::new(self.name().to_owned(), EventElidedReason::ReplayUnavailable)
+            ..EventElided::new(
+                self.kind().wire().to_owned(),
+                EventElidedReason::ReplayUnavailable,
+            )
         };
         let marker = Payload::EventElided(marker);
         Self::new(self.sid(), self.seq(), self.ts(), &marker)
@@ -252,7 +237,7 @@ pub(crate) fn ready_frame(sid: &str, ready: &SubscriptionReady) -> Value {
 
 // A stored string map becomes a hash trie after eight entries. Its sequence
 // walks five-bit hash groups from the least significant group first. Equal
-// hashes keep admission order. Journal lines and frames keep this wire order.
+// hashes keep admission order. Frames keep this wire order.
 pub(crate) fn hash_map_order(fields: &mut Fields) {
     if fields.len() <= 8 {
         return;

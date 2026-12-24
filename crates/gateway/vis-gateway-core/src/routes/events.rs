@@ -133,10 +133,6 @@ impl StreamClock for EventClock {
         self.0.wall_ms()
     }
 
-    fn monotonic_ms(&self) -> u64 {
-        self.0.monotonic_ms()
-    }
-
     fn sleep(&self, ms: u64) -> Sleep {
         let clock = self.0.clone();
         let until = clock.monotonic_ms().saturating_add(ms);
@@ -479,18 +475,11 @@ pub fn events_since<'a>(
         }
         let ts = gw.ports().clock.wall_ms();
         let page = if tasks {
-            gw.events().tasks_since(&sid, cursor, ts)
-        } else if let Some(page) = gw.events().raw_since(&sid, cursor, ts) {
-            Some(page)
+            let page = gw.events().tasks_since(&sid, cursor, ts);
+            page.ok_or_else(|| unknown_session(params.get("sid")))?
         } else {
-            // An idle session has no in-memory head. The journal's durable
-            // high-water still tells a polling client when to repair.
-            let head = u64::try_from(service.snapshot_cursor(&sid).await?).unwrap_or_default();
-            let empty = vis_events::Hub::default();
-            empty.ensure_session(&sid, head);
-            empty.raw_since(&sid, cursor, ts)
-        }
-        .ok_or_else(|| unknown_session(params.get("sid")))?;
+            gw.events().raw_since(&sid, cursor, ts)
+        };
         drop(loaded);
         let bytes = vis_codec::wire::canonical_json_str(&page.into_wire()).into_bytes();
         Ok(Response::bytes(200, "application/json", bytes))

@@ -427,7 +427,7 @@ const B: &str = "00000000-0000-0000-0000-000000000002";
 fn sessions() -> (Gateway, Arc<Source>) {
     let (gw, source) = fixture();
     for sid in [A, B] {
-        gw.events().ensure_session(sid, 0);
+        gw.events().ensure_session(sid);
     }
     (gw, source)
 }

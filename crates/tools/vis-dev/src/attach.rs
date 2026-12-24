@@ -13,19 +13,14 @@ pub(crate) fn limits(schema: &Value) -> io::Result<String> {
         if !field.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
             return Err(missing(field));
         }
-        let kind = if field == "materialize_ms" {
-            "u64"
-        } else {
-            "usize"
-        };
         let visibility = match field.as_str() {
-            "control_body_bytes" | "materialize_ms" | "materialize_reads" | "max_sessions" => "pub",
+            "control_body_bytes" | "max_sessions" => "pub",
             _ => "pub(crate)",
         };
         let number = value.as_u64().ok_or_else(|| missing(field))?;
         writeln!(
             out,
-            "{visibility} const ATTACH_{}: {kind} = {number};",
+            "{visibility} const ATTACH_{}: usize = {number};",
             field.to_uppercase()
         )
         .map_err(io::Error::other)?;

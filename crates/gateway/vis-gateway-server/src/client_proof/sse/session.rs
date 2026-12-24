@@ -49,7 +49,7 @@ impl<R: Approved> Sessions<'_, R> {
             let generation = access.epoch(target)?;
             Ok(move || {
                 let hub = Hub::default();
-                hub.ensure_session(sid, 0);
+                hub.ensure_session(sid);
                 Ok(Attachment {
                     sessions: self,
                     credential,

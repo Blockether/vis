@@ -86,18 +86,24 @@ fn own(row: &mut db::NewAggregate) {
 }
 
 /// The owner and the run of a launched-turn receipt.
-fn launched(row: db::Aggregate) -> Option<(i64, (String, String, String))> {
+fn launched(row: db::Aggregate) -> Option<(i64, db::AbandonedRun)> {
     let index: LaunchIndex = foreign::view(row.index_data.as_ref()?);
     let pid = index.owner_pid?;
-    let tid = row.aggregate_key.as_str()?.to_owned();
-    Some((
-        pid,
-        (
-            row.scope.session_soul_id?,
-            tid,
-            row.scope.session_turn_state_id?,
-        ),
-    ))
+    let run = db::AbandonedRun {
+        turn_id: row.aggregate_key.as_str()?.to_owned(),
+        session_id: row.scope.session_soul_id?,
+        state_id: row.scope.session_turn_state_id?,
+    };
+    Some((pid, run))
+}
+
+/// What a check of the running turns found.
+#[derive(Debug, Default)]
+pub(crate) struct Abandoned {
+    /// The runs that the store closed now, because their gateway is gone.
+    pub(crate) closed: Vec<db::AbandonedRun>,
+    /// The other gateway processes that still run a turn.
+    pub(crate) owners: Vec<i64>,
 }
 
 /// The turn and its input of a stored queued payload.
@@ -112,11 +118,10 @@ pub(super) fn queued_turn(mut payload: Value) -> Option<Turn> {
 }
 
 /// Whether the run is still the running, newest state of its turn.
-fn running(db: &dyn db::Store, (_, tid, state): &(String, String, String)) -> db::Result<bool> {
-    Ok(db
-        .turn_states(tid)?
-        .last()
-        .is_some_and(|last| &last.state_id == state && last.status == db::TurnStatus::Running))
+fn running(db: &dyn db::Store, run: &db::AbandonedRun) -> db::Result<bool> {
+    Ok(db.turn_states(&run.turn_id)?.last().is_some_and(|last| {
+        last.state_id == run.state_id && last.status == db::TurnStatus::Running
+    }))
 }
 
 fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
@@ -875,9 +880,8 @@ impl NativeStore {
         })
     }
 
-    /// Interrupt the running turns whose owner process is gone. Returns the live
-    /// owners of other processes that still hold a running turn.
-    pub(crate) fn recover_turns(&self, include_this_process: bool) -> StoreFuture<'_, Vec<i64>> {
+    /// Interrupt the running turns whose owner process is gone.
+    pub(crate) fn recover_turns(&self, include_this_process: bool) -> StoreFuture<'_, Abandoned> {
         self.call(move |w| {
             let active = w.db.extension_aggregate_list(&db::AggregateFilter {
                 extension_id: Some(RECEIPT_OWNER.into()),
@@ -887,43 +891,25 @@ impl NativeStore {
             })?;
             let this = i64::from(std::process::id());
             let mut abandoned = Vec::new();
-            let mut alive = Vec::new();
+            let mut owners = Vec::new();
             let mut kept = Vec::new();
             for (pid, run) in active.into_iter().filter_map(launched) {
                 let live = pid != this && crate::discovery::pid_alive(pid);
                 // Most receipts are of finished turns; a reused PID must not hold the wait.
-                if live && !alive.contains(&pid) && running(&*w.db, &run)? {
-                    alive.push(pid);
+                if live && !owners.contains(&pid) && running(&*w.db, &run)? {
+                    owners.push(pid);
                 }
                 if live || (pid == this && !include_this_process) {
-                    kept.push(run.2);
+                    kept.push(run.state_id);
                     continue;
                 }
                 abandoned.push(run);
             }
-            w.db.interrupt_abandoned_runs(&abandoned)?;
+            let closed = w.db.interrupt_abandoned_runs(&abandoned)?;
             // Before a client can attach: no dead run leaves an open step.
             w.db.interrupt_open_steps(&kept)?;
-            Ok(alive)
+            Ok(Abandoned { closed, owners })
         })
-    }
-
-    /// Interrupt the running turns of an old gateway that still exits while this one
-    /// starts. Checks every `period`, at most `checks` times; returns the owners still alive.
-    pub(crate) async fn settle_owners(
-        &self,
-        period: Duration,
-        checks: u32,
-    ) -> StoreResult<Vec<i64>> {
-        let mut alive = Vec::new();
-        for _ in 0..checks {
-            tokio::time::sleep(period).await;
-            alive = self.recover_turns(false).await?;
-            if alive.is_empty() {
-                break;
-            }
-        }
-        Ok(alive)
     }
 
     /// The running state of a turn that no live process owns: its launch receipt
@@ -947,8 +933,8 @@ impl NativeStore {
                 ..Default::default()
             })?;
             let owned_elsewhere = receipts.into_iter().filter_map(launched).any(|(pid, run)| {
-                run.1 == tid
-                    && run.2 == state.state_id
+                run.turn_id == tid
+                    && run.state_id == state.state_id
                     && pid != this
                     && crate::discovery::pid_alive(pid)
             });
@@ -1460,19 +1446,14 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(store.recover_turns(false).await.unwrap(), vec![owner]);
+        let held = store.recover_turns(false).await.unwrap();
+        assert_eq!((held.closed, held.owners), (Vec::new(), vec![owner]));
         assert_eq!(status(&store, &tid).await.unwrap(), db::TurnStatus::Running);
-        let exit = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            old.kill().unwrap();
-            old.wait().unwrap();
-        });
-        let left = store
-            .settle_owners(std::time::Duration::from_millis(50), 100)
-            .await
-            .unwrap();
-        exit.join().unwrap();
-        assert!(left.is_empty());
+        old.kill().unwrap();
+        old.wait().unwrap();
+        let left = store.recover_turns(false).await.unwrap();
+        assert!(left.owners.is_empty());
+        assert_eq!(left.closed[0].turn_id, tid);
         assert_eq!(
             status(&store, &tid).await.unwrap(),
             db::TurnStatus::Interrupted

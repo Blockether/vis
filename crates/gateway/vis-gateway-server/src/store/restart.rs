@@ -3,7 +3,6 @@
 use super::*;
 use crate::discovery::pid_alive;
 use serde::{Deserialize, Serialize};
-use vis_contract::open::or_default;
 use vis_engine::{
     driver::Run,
     queue::{Submission, Turn},
@@ -16,7 +15,6 @@ pub(crate) struct Checkpoint {
     input: Submission,
     pub route: Option<Route>,
     clean: bool,
-    publisher_parked: bool,
     resumes: u64,
     crashes: u64,
 }
@@ -32,8 +30,6 @@ struct Saved<T, I, R> {
     input: I,
     route: Option<R>,
     clean: bool,
-    #[serde(default, deserialize_with = "or_default")]
-    publisher_parked: bool,
     resumes: u64,
     crashes: u64,
 }
@@ -45,7 +41,6 @@ impl Checkpoint {
             input: turn.input.clone(),
             route,
             clean: false,
-            publisher_parked: false,
             resumes: 0,
             crashes: 0,
         }
@@ -58,7 +53,6 @@ impl Checkpoint {
             input: &self.input,
             route: self.route.as_ref(),
             clean: self.clean,
-            publisher_parked: self.publisher_parked,
             resumes: self.resumes,
             crashes: self.crashes,
         })
@@ -86,7 +80,6 @@ impl Checkpoint {
             turn,
             route: saved.route,
             clean: saved.clean,
-            publisher_parked: saved.publisher_parked,
             resumes: saved.resumes,
             crashes: saved.crashes,
         })
@@ -233,21 +226,11 @@ pub(super) fn park(db: &dyn db::Store, run: &Run, clean: bool) -> db::Result<boo
         return Ok(false);
     };
     checkpoint.clean = clean;
-    checkpoint.publisher_parked = true;
     checkpoint.crashes = 0;
     db.swap_parked_run(&row, &run.run_id, row.owner, &checkpoint.encode())
 }
 
 impl NativeStore {
-    pub(crate) fn publisher_parked(&self, sid: String, tid: String) -> StoreFuture<'_, bool> {
-        self.call(move |w| {
-            let Some(row) = w.db.parked_run(&tid)?.filter(|row| row.session_id == sid) else {
-                return Ok(false);
-            };
-            Ok(Checkpoint::read(&row).is_some_and(|checkpoint| checkpoint.publisher_parked))
-        })
-    }
-
     pub(crate) fn pending_turns(&self) -> StoreFuture<'_, db::PendingTurns> {
         self.call(|w| w.db.list_pending_turns())
     }
@@ -322,7 +305,6 @@ impl NativeStore {
             };
             checkpoint.turn.position = u64::try_from(stored.meta.position).ok();
             checkpoint.clean = false;
-            checkpoint.publisher_parked = false;
             checkpoint.resumes = checkpoint.resumes.saturating_add(1);
             checkpoint.crashes = checkpoint.crashes.saturating_add(1);
             if !w

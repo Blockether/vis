@@ -96,7 +96,7 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
         tail: &mut Option<Arc<LiveTurn>>,
         seq: &mut u64,
     ) {
-        let Poll::Ready(Some((_, item))) = stream.poll_item(cx) else {
+        let Poll::Ready(Some(item)) = stream.poll_item(cx) else {
             panic!("expected captured or live frame")
         };
         match item {
@@ -133,7 +133,7 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
         let mut cx = Context::from_waker(Waker::noop());
         assert!(matches!(
             sse.poll_item(&mut cx),
-            Poll::Ready(Some((0, AttachItem::Ready(_))))
+            Poll::Ready(Some(AttachItem::Ready(_)))
         ));
         let cut = u64::from(next() % 80) + 1;
         let mut pending = 0;
@@ -235,7 +235,7 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
         ring_count: 1,
         ..Limits::default()
     });
-    hub.ensure_session("A", 0);
+    hub.ensure_session("A");
     let mut stream = hub
         .open_attach("key".into(), "epoch".into(), None, false, 0)
         .unwrap();
@@ -243,7 +243,7 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
     let mut cx = Context::from_waker(Waker::noop());
     assert!(matches!(
         stream.poll_item(&mut cx),
-        Poll::Ready(Some((0, AttachItem::Ready(_))))
+        Poll::Ready(Some(AttachItem::Ready(_)))
     ));
     let mut permit = std::pin::pin!(handle.control());
     let Poll::Ready(Ok(permit)) = permit.as_mut().poll(&mut cx) else {
@@ -258,7 +258,7 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
     assert!(permit.register(&hub, request, true, false).unwrap());
     assert!(matches!(
         stream.poll_item(&mut cx),
-        Poll::Ready(Some((1, AttachItem::Snapshot(_))))
+        Poll::Ready(Some(AttachItem::Snapshot(_)))
     ));
     let large = hub
         .publish(
@@ -278,8 +278,7 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
     let title = Payload::SessionTitleUpdated(TitleUpdated::new("Next".into()));
     hub.publish("A", 2, &title, true).unwrap();
     assert!(reference.upgrade().is_none());
-    let Poll::Ready(Some((1, AttachItem::Reference(body, marker)))) = stream.poll_item(&mut cx)
-    else {
+    let Poll::Ready(Some(AttachItem::Reference(body, marker))) = stream.poll_item(&mut cx) else {
         panic!("expected a reference, not a queued event body")
     };
     assert!(body.upgrade().is_none());

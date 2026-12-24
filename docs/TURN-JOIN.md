@@ -1,6 +1,6 @@
 # Native turn join
 
-The native loop takes HTTP turns, runs the engine in one task, saves turns and iterations on the SQLite worker and publishes through the Hub journal. The default binary builds the provider fleet from machine settings. Turn, Queue and State routes are registered. `routed` means the route is registered.
+The native loop takes HTTP turns, runs the engine in one task, saves turns and iterations on the SQLite worker and publishes through the event hub. The default binary builds the provider fleet from machine settings. Turn, Queue and State routes are registered. `routed` means the route is registered.
 
 ## Installed runtime checks
 

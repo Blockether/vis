@@ -377,20 +377,30 @@ fn one_batch_interrupts_each_abandoned_running_turn() {
         let run = db
             .claim_session_turn(&turn, &QueueUpdate::default(), None)
             .unwrap();
-        runs.push((sid.clone(), id.to_owned(), run.state_id));
+        runs.push(AbandonedRun {
+            session_id: sid,
+            turn_id: id.to_owned(),
+            state_id: run.state_id,
+        });
     }
     // A stale receipt for a state that is not the latest changes nothing.
-    let sid = runs[0].0.clone();
-    runs.push((sid, "first".into(), "old-state".into()));
-    assert_eq!(db.interrupt_abandoned_runs(&runs).unwrap(), 2);
-    for (sid, id, _) in &runs[..2] {
-        let turn = db.session_turn(sid, id).unwrap().unwrap();
+    let abandoned = runs.clone();
+    runs.push(AbandonedRun {
+        state_id: "old-state".into(),
+        ..runs[0].clone()
+    });
+    assert_eq!(db.interrupt_abandoned_runs(&runs).unwrap(), abandoned);
+    for run in &abandoned {
+        let turn = db
+            .session_turn(&run.session_id, &run.turn_id)
+            .unwrap()
+            .unwrap();
         assert_eq!(turn.meta.status, TurnStatus::Interrupted);
     }
     assert_eq!(
         db.interrupt_abandoned_runs(&runs).unwrap(),
-        0,
+        [],
         "a second pass changes nothing"
     );
-    assert_eq!(db.interrupt_abandoned_runs(&[]).unwrap(), 0);
+    assert_eq!(db.interrupt_abandoned_runs(&[]).unwrap(), []);
 }

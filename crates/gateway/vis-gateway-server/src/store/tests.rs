@@ -615,7 +615,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
         .unwrap();
     let store = Arc::new(store);
     let hub = Arc::new(vis_events::Hub::default());
-    hub.ensure_session(&sid, 0);
+    hub.ensure_session(&sid);
     let g = Gateway::with_services(
         Config::default(),
         Ports {
@@ -3407,12 +3407,7 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
     assert_eq!(opened.await.unwrap(), Ok(()));
     let store = Arc::new(store);
     let clock = Arc::new(ManualClock::default());
-    let events = Arc::new(NativeEvents::new(
-        &home.0,
-        "local".into(),
-        store.clone(),
-        clock.clone(),
-    ));
+    let events = Arc::new(NativeEvents::new(store.clone(), clock.clone()));
     let turns = NativeTurns::with_factories(store.clone(), events, clock.clone(), Arc::new(Rates));
     let g = Gateway::with_services(
         Config::default(),

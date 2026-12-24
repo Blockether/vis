@@ -163,7 +163,11 @@ pub(crate) fn purge(
             .ok_or_else(refused)?;
         let report = housekeeping::scan(home, Some(&store), days).await;
         let done = if dry_run {
-            report.items().map(|item| (item.clone(), false)).collect()
+            report
+                .sandbox
+                .iter()
+                .map(|item| (item.clone(), false))
+                .collect()
         } else {
             housekeeping::purge(&report)
         };

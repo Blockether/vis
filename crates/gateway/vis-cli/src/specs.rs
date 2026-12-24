@@ -313,14 +313,14 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["doctor"],
-        doc: "Diagnose config and extensions, and reclaim stale session journals.",
+        doc: "Diagnose config and extensions, and delete stale snapshots and old logs.",
         usage: Some("vis-agent doctor [--purge] [--dry-run] [--days N]"),
         raw: false,
         runnable: true,
         args: &[
             Arg {
                 name: "purge",
-                doc: "Delete the stale session journals, sandbox snapshots, and old logs the report lists.",
+                doc: "Delete the stale sandbox snapshots and old logs that the report lists.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,

@@ -31,20 +31,15 @@ pub(super) fn open<'a>(
             .ok_or_else(random_error)?;
         let producers = gw.services().events.sources();
         let registry = gw.views().clone();
-        let mut stream = Sse::attach(attachment, clock)
-            .with_reader(gw.services().events.attach_reader())
-            .with_options(
-                StreamOptions {
-                    elide_app_patches: request.query_str("app_patches").as_deref()
-                        == Some("elided"),
-                    summarize_app_opens: request.query_str("app_opens").as_deref()
-                        == Some("summary"),
-                },
-                Arc::new(move |sid, id| {
-                    registry.is_app(sid, id)
-                        || producers.as_ref().is_some_and(|p| p.is_app(sid, id))
-                }),
-            );
+        let mut stream = Sse::attach(attachment, clock).with_options(
+            StreamOptions {
+                elide_app_patches: request.query_str("app_patches").as_deref() == Some("elided"),
+                summarize_app_opens: request.query_str("app_opens").as_deref() == Some("summary"),
+            },
+            Arc::new(move |sid, id| {
+                registry.is_app(sid, id) || producers.as_ref().is_some_and(|p| p.is_app(sid, id))
+            }),
+        );
         let gzip = accepts_gzip(request);
         if ["cf-ray", "cf-connecting-ip", "x-forwarded-for", "via"]
             .iter()

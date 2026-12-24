@@ -531,11 +531,11 @@ pub trait QueueStore {
     fn abandon_parked_run(&self, row: &PendingTurn, state: Option<&str>) -> Result<bool>;
     /// Interrupt the latest run left by a dead gateway and hold its queue.
     fn interrupt_abandoned_run(&self, sid: &str, tid: &str, state: &str) -> Result<bool>;
-    /// Interrupt each abandoned run in one write transaction. Return how many changed.
+    /// Interrupt each abandoned run in one write transaction. Return the ones that changed.
     ///
     /// A store keeps a launch receipt for each turn, so startup can check
     /// thousands of runs. Check only the runs whose state is still running.
-    fn interrupt_abandoned_runs(&self, runs: &[(String, String, String)]) -> Result<usize>;
+    fn interrupt_abandoned_runs(&self, runs: &[AbandonedRun]) -> Result<Vec<AbandonedRun>>;
     fn delete_pending_turn(&self, id: &str) -> Result<bool>;
     fn parked_run(&self, id: &str) -> Result<Option<PendingTurn>>;
     fn queued_turn(&self, sid: &str, id: &str) -> Result<Option<PendingTurn>>;

@@ -717,7 +717,7 @@ impl Media {
         let Some(payload) = event.payload() else {
             return Ok(());
         };
-        let turn = event.turn_id().unwrap_or_default();
+        let (name, turn) = (event.kind().wire(), event.turn_id().unwrap_or_default());
         let turn = turn.as_ref();
         let is_owned = self.turns.contains_key(turn);
         match payload {
@@ -747,20 +747,20 @@ impl Media {
                     .await?;
             }
             Payload::SpeechCommitted(speech) => {
-                self.skip_speech(turn, event.name(), &speech.text);
+                self.skip_speech(turn, name, &speech.text);
                 return Ok(());
             }
             Payload::TurnCompleted(_) if !is_owned => {
-                self.skip_speech(turn, event.name(), "");
+                self.skip_speech(turn, name, "");
                 return Ok(());
             }
             _ if !is_owned => return Ok(()),
             Payload::TurnQueuedDeleted(_) => self.set_agent(turn, Agent::Terminal),
             Payload::TurnStarted(_) => self.set_agent(turn, Agent::Running),
-            Payload::SpeechInvalidated(_) => self.abort_turn(turn, event.name(), events).await,
+            Payload::SpeechInvalidated(_) => self.abort_turn(turn, name, events).await,
             Payload::TurnFailed(_) | Payload::TurnCancelled(_) | Payload::TurnInterrupted(_) => {
                 self.set_agent(turn, Agent::Terminal);
-                self.abort_turn(turn, event.name(), events).await;
+                self.abort_turn(turn, name, events).await;
             }
             Payload::TurnCompleted(end) => {
                 self.speak_answer(turn, end.content.unwrap_or_default(), events)

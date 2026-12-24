@@ -6,6 +6,14 @@ pub struct PendingOwner {
     pub owner_started_at: Option<i64>,
 }
 
+/// A run of a turn that no gateway holds any more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AbandonedRun {
+    pub session_id: String,
+    pub turn_id: String,
+    pub state_id: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PendingKind {

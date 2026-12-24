@@ -122,7 +122,7 @@ fn each_payload_keeps_its_json_and_matches_the_schema() {
         let event = Event::new(SID, 7, 11, &payload);
         assert_eq!(
             (event.kind(), event.sid(), event.seq(), event.ts()),
-            (Some(kind), SID, 7, 11)
+            (kind, SID, 7, 11)
         );
         assert_eq!(event.payload(), Some(payload));
         assert_schema("gateway.json", "session_event", event.as_wire());

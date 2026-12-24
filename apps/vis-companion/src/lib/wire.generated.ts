@@ -1716,12 +1716,6 @@ export interface SessionEvent {
   type: SessionEventType;
 }
 
-export interface JournalMetadata {
-  _pid: number;
-  _producer: string;
-  _store: boolean;
-}
-
 export interface TurnMetadata {
   model?: string | null;
   provider?: string | null;

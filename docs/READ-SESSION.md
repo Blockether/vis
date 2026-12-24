@@ -4,9 +4,8 @@ Status: built.
 
 ## Decisions
 
-- No events and no log list in `read_session`. Raw gateway events stay in
-  `~/.vis/gateway/events/<session>.ndjson` and logs in `~/.vis/logs`; the model
-  reads those files directly when it needs them.
+- No events and no log list in `read_session`. Logs stay in `~/.vis/logs`; the
+  model reads those files directly when it needs them.
 - `stdout` is one handle. `chars` is the full length. `read()` reads the whole
   runtime output file under `~/.vis/tool-output` when it is kept, else the text
   in the transcript.
@@ -167,7 +166,7 @@ The runtime manifest and the binding describe how to read a session.
 The `history` guide says:
 
 ```text
-History: `s = await read_session()` lists turns: status, counts, request, answer and error. `turn=N`, or `from_turn=A, to_turn=B` up to 10 turns, adds s.turns[i].iterations[j].blocks[k]. `id` reads another session, `search="words"` gives matches. code, stdout, error, answer and request are handles: `await x.read()` gives the whole text. A block's shells[n].output is its process log; iteration.routing lists model fallbacks. Raw events and logs: ~/.vis/gateway/events, ~/.vis/logs.
+History: `s = await read_session()` lists turns: status, counts, request, answer and error. `turn=N`, or `from_turn=A, to_turn=B` up to 10 turns, adds s.turns[i].iterations[j].blocks[k]. `id` reads another session, `search="words"` gives matches. code, stdout, error, answer and request are handles: `await x.read()` gives the whole text. A block's shells[n].output is its process log; iteration.routing lists model fallbacks. Logs: ~/.vis/logs.
 ```
 
 ## search
@@ -249,7 +248,6 @@ The views `diagnosis`, `events`, `full`, `council` and `usage` go away.
 - Usage stays as the `usage` field on `Turn`.
 - Council input stays on `Turn.request`, with the author.
 - Errors stay on `Block.error`, so `diagnosis` is a list comprehension.
-- Raw events stay in `~/.vis/gateway/events/<session>.ndjson`.
 
 ## Tests
 

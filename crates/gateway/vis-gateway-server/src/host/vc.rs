@@ -175,7 +175,7 @@ impl VcWatch {
         let hub = self.events.hub();
         for sid in sessions.iter().filter(|sid| hub.head(sid).is_some()) {
             let payload = Payload::SessionVc(facts.clone());
-            let _ = self.events.publish(sid, payload, false, false).await;
+            let _ = self.events.publish(sid, payload, false).await;
         }
     }
 }
@@ -446,8 +446,6 @@ mod tests {
         let (store, ..) = crate::store::NativeStore::start(":memory:".into(), home.clone())
             .expect("a store in memory");
         Arc::new(NativeEvents::new(
-            &home,
-            "vc-test".into(),
             Arc::new(store),
             Arc::new(vis_gateway_core::testing::ManualClock::new(1)),
         ))
@@ -464,7 +462,7 @@ mod tests {
             ..Snapshot::default()
         };
         let hub = vis_events::Hub::default();
-        hub.ensure_session("s1", 0);
+        hub.ensure_session("s1");
         let open = hub.subscribe_raw(("s1".into(), 0), 0, None);
         assert!(!idle(&root, &hub));
         drop(open);

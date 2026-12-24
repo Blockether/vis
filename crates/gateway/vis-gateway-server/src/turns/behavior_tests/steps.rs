@@ -243,7 +243,7 @@ fn a_crash_in_a_block_leaves_no_open_step_at_the_next_start() {
 
         let h = harness(&dead, Arc::default()).await;
         // Start-up does this before the gateway is ready. The owner here is this process.
-        assert!(h.store.recover_turns(true).await.unwrap().is_empty());
+        assert!(h.store.recover_turns(true).await.unwrap().owners.is_empty());
         let end = read(&h, &sid, &tid, "").await;
         let step = &end["steps"][0];
         assert_eq!(statuses(step), ("interrupted", vec!["interrupted"]));

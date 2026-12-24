@@ -454,7 +454,7 @@ mod tests {
     fn open_views(gw: &Gateway) -> usize {
         let mut open = std::collections::BTreeSet::new();
         let page = gw.services().events.hub().raw_since(SID, 0, 1);
-        for event in page.iter().flat_map(|page| &page.events) {
+        for event in &page.events {
             let id = event["view_id"].as_str().unwrap();
             if event["type"] == "view.open" {
                 open.insert(id);
@@ -569,7 +569,7 @@ mod tests {
         let end = TurnEnded::new("turn".into(), TurnSettledStatus::Cancelled);
         hub.publish(sid, 1, &end.into(), true).unwrap();
         ready(close);
-        let page = hub.raw_since(sid, cursor, 1).unwrap();
+        let page = hub.raw_since(sid, cursor, 1);
         assert_eq!(page.events.len(), 3);
         assert_eq!(page.events[0]["type"], "turn.cancelled");
         for (closed, id) in page.events[1..].iter().zip([&input, &live["view_id"]]) {

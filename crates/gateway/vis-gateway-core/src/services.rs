@@ -203,7 +203,7 @@ pub struct BlockActivity {
     pub activity: vis_contract::activity::Projection,
 }
 
-/// Running work, journal cursors and event delivery use one event hub.
+/// Running work, cursors and event delivery use one event hub.
 pub trait Events: Send + Sync {
     fn hub(&self) -> &vis_events::Hub;
     fn metrics(&self) -> serde_json::Map<String, Value> {
@@ -248,15 +248,10 @@ pub trait Events: Send + Sync {
     fn load_session<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Option<LoadedSession>> {
         Box::pin(async move { Ok(self.hub().head(session).map(|_| LoadedSession::default())) })
     }
-    /// Prepare a session and hydrate any active producer before the attach capture.
+    /// Prepare a session before the attach capture.
     fn load_attach<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Option<LoadedSession>> {
         self.load_session(session)
     }
-    /// Optional reads of journal-backed attach frames. The writer owns the deadline.
-    fn attach_reader(&self) -> Option<vis_events::AttachReader> {
-        None
-    }
-
     /// Update the slow metadata for a generation after its capture is queued.
     fn load_attach_detail<'a>(&'a self, _session: &'a str) -> ApiFuture<'a, ()> {
         Box::pin(async { Ok(()) })
@@ -268,15 +263,9 @@ pub trait Events: Send + Sync {
     fn renamed<'a>(&'a self, _session: &'a str, _title: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
+    /// The replay floor for a new snapshot.
     fn cursor(&self, session: &str) -> i64 {
-        self.hub()
-            .head(session)
-            .unwrap_or_default()
-            .min(i64::MAX as u64) as i64
-    }
-    /// The replay floor for a new HTTP snapshot.
-    fn snapshot_cursor<'a>(&'a self, session: &'a str) -> ApiFuture<'a, i64> {
-        Box::pin(async move { Ok(self.cursor(session)) })
+        i64::try_from(self.hub().cursor(session)).unwrap_or(i64::MAX)
     }
     fn working(&self, session: &str) -> bool {
         self.current_turn(session).is_some()

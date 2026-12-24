@@ -27,7 +27,7 @@ vis-store = { path = "../vis-store" }
 vis-store-sqlite = { path = "../vis-store-sqlite" }
 vis-codec = { path = "../../wire/vis-codec" }
 vis-schema = { path = "../../wire/vis-schema" }
-vis-events = { path = "../vis-events", features = ["native"] }
+vis-events = { path = "../vis-events" }
 vis-gateway-core = { path = "../vis-gateway-core" }
 vis-contract = { path = "../../wire/vis-contract" }
 vis-inference = { path = "../vis-inference" }

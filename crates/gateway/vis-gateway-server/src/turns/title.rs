@@ -32,7 +32,7 @@ impl NativeTurns {
                     turn_id: tid.into(),
                     text,
                 });
-                let _ = events.publish(&sid, suggested, false, false).await;
+                let _ = events.publish(&sid, suggested, false).await;
             }
         }))
     }

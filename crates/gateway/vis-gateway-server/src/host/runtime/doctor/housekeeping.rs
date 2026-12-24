@@ -1,4 +1,4 @@
-//! Report stale session journals and sandbox snapshots.
+//! Report stale sandbox snapshots and old logs.
 
 use super::{Level, Message, checks::format_bytes};
 use std::{
@@ -130,7 +130,6 @@ fn temps_in(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    Journal,
     Sandbox,
     SandboxTemp,
 }
@@ -146,19 +145,11 @@ pub(crate) struct Item {
     pub bytes: u64,
 }
 
-/// The stale items under the journal and sandbox folders.
+/// The stale items under the sandbox folder.
 pub(crate) struct Report {
     pub days: u64,
-    pub journals_root: PathBuf,
     pub sandbox_root: PathBuf,
-    pub journals: Vec<Item>,
     pub sandbox: Vec<Item>,
-}
-
-impl Report {
-    pub(crate) fn items(&self) -> impl Iterator<Item = &Item> {
-        self.journals.iter().chain(&self.sandbox)
-    }
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -167,30 +158,6 @@ fn canonical(path: &Path) -> PathBuf {
 
 fn by_size(items: &mut [Item]) {
     items.sort_by_key(|item| std::cmp::Reverse(item.bytes));
-}
-
-fn journals(dir: &Path, cutoff: u64, now: u64) -> Vec<Item> {
-    let mut items = Vec::new();
-    for row in fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-    {
-        let path = row.path();
-        let written = modified(&path);
-        if path.to_string_lossy().ends_with(".ndjson") && written < cutoff {
-            items.push(Item {
-                kind: Kind::Journal,
-                root: canonical(&path),
-                label: row.file_name().to_string_lossy().into_owned(),
-                paths: vec![canonical(&path)],
-                age_days: now.saturating_sub(written) / DAY_MS,
-                bytes: fs::metadata(&path).map_or(0, |m| m.len()),
-            });
-        }
-    }
-    by_size(&mut items);
-    items
 }
 
 async fn session_row(store: &crate::store::NativeStore, id: &str) -> bool {
@@ -291,12 +258,10 @@ pub(crate) async fn scan(
     let days = days.unwrap_or(DEFAULT_DAYS);
     let now = millis(Ok(SystemTime::now()));
     let cutoff = now.saturating_sub(days.saturating_mul(DAY_MS));
-    let (journals_root, sandbox_root) = (home.join("gateway/events"), home.join("sandbox"));
+    let sandbox_root = home.join("sandbox");
     Report {
         days,
-        journals: journals(&journals_root, cutoff, now),
         sandbox: sandbox(&sandbox_root, store, cutoff, now).await,
-        journals_root: canonical(&journals_root),
         sandbox_root: canonical(&sandbox_root),
     }
 }
@@ -328,21 +293,13 @@ fn delete_tree(path: &Path) -> u64 {
 /// Remove each item that sits inside its own folder. Returns each item with its result.
 pub(crate) fn purge(report: &Report) -> Vec<(Item, bool)> {
     report
-        .items()
+        .sandbox
+        .iter()
         .map(|item| {
-            let done = match item.kind {
-                Kind::Journal => {
-                    under(&report.journals_root, &item.root) && fs::remove_file(&item.root).is_ok()
-                }
-                Kind::Sandbox | Kind::SandboxTemp => {
-                    !item.paths.is_empty()
-                        && item
-                            .paths
-                            .iter()
-                            .all(|path| under(&report.sandbox_root, path))
-                        && item.paths.iter().all(|path| delete_tree(path) > 0)
-                }
-            };
+            let inside = |path: &PathBuf| under(&report.sandbox_root, path);
+            let done = !item.paths.is_empty()
+                && item.paths.iter().all(inside)
+                && item.paths.iter().all(|path| delete_tree(path) > 0);
             (item.clone(), done)
         })
         .collect()
@@ -351,7 +308,6 @@ pub(crate) fn purge(report: &Report) -> Vec<(Item, bool)> {
 /// One listing line of a purge.
 pub(crate) fn line(item: &Item, purged: bool) -> String {
     let kind = match item.kind {
-        Kind::Journal => "journal ",
         Kind::Sandbox => "sandbox ",
         Kind::SandboxTemp => "temp    ",
     };
@@ -369,7 +325,7 @@ pub(crate) fn line(item: &Item, purged: bool) -> String {
 pub(crate) fn purge_text(report: &Report, done: &[(Item, bool)], dry_run: bool) -> String {
     if done.is_empty() {
         return format!(
-            "Nothing untouched for over {} days — session journals and sandbox snapshots are already tidy.",
+            "Nothing untouched for over {} days — sandbox snapshots are already tidy.",
             report.days
         );
     }
@@ -411,16 +367,38 @@ pub(crate) fn log_policy(days: Option<u64>) -> crate::log_retention::Policy {
     policy
 }
 
-/// Run the log rules on `<home>/logs`, or list what they remove with `dry_run`.
+/// Run the log rules on `<home>/logs` and delete the event files of older gateways, or list
+/// what goes with `dry_run`.
 pub(crate) fn sweep_logs(home: &Path, days: Option<u64>, dry_run: bool) -> String {
     let policy = log_policy(days);
-    let sweep = crate::log_retention::sweep(
-        &home.join("logs"),
-        policy,
-        crate::log_retention::now_ms(),
-        dry_run,
-    );
-    logs_text(&sweep, policy, dry_run)
+    let now = crate::log_retention::now_ms();
+    let logs = crate::log_retention::sweep(&home.join("logs"), policy, now, dry_run);
+    let events = old_events(home, days, dry_run);
+    let mut out = logs_text(&logs, policy, dry_run);
+    if let Some(events) = events {
+        out.push('\n');
+        out.push_str(&events);
+    }
+    out
+}
+
+/// One line about the event files of older gateways, when some are old enough to go.
+fn old_events(home: &Path, days: Option<u64>, dry_run: bool) -> Option<String> {
+    let (days, now) = (days.unwrap_or(DEFAULT_DAYS), crate::log_retention::now_ms());
+    let sweep = crate::log_retention::sweep_old_events(home, days, now, dry_run);
+    let action = if dry_run { "would remove" } else { "removed" };
+    (!sweep.removed.is_empty()).then(|| {
+        format!(
+            "Session events of an older Vis: {action} {} (age limit {days} days).",
+            files_text(&sweep)
+        )
+    })
+}
+
+fn files_text(sweep: &crate::log_retention::Sweep) -> String {
+    let n = sweep.removed.len();
+    let unit = if n == 1 { "file" } else { "files" };
+    format!("{n} {unit}, {}", format_bytes(sweep.freed()))
 }
 
 fn limit(value: u64, text: String) -> String {
@@ -444,17 +422,8 @@ pub(crate) fn logs_text(
             format_bytes(sweep.kept_bytes)
         );
     }
-    format!(
-        "Logs: {} {} {}, {} ({rules}).",
-        if dry_run { "would remove" } else { "removed" },
-        sweep.removed.len(),
-        if sweep.removed.len() == 1 {
-            "file"
-        } else {
-            "files"
-        },
-        format_bytes(sweep.freed())
-    )
+    let action = if dry_run { "would remove" } else { "removed" };
+    format!("Logs: {action} {} ({rules}).", files_text(sweep))
 }
 
 /// The `housekeeping` line: present only when some state is older than the cutoff.
@@ -465,14 +434,10 @@ pub(super) async fn messages(home: &Path, db: &str, days: Option<u64>) -> Vec<Me
         None
     };
     let report = scan(home, store.as_ref(), days).await;
-    let n = report.journals.len() + report.sandbox.len();
+    let n = report.sandbox.len();
     let policy = log_policy(days);
-    let logs = crate::log_retention::sweep(
-        &home.join("logs"),
-        policy,
-        crate::log_retention::now_ms(),
-        true,
-    );
+    let now = crate::log_retention::now_ms();
+    let logs = crate::log_retention::sweep(&home.join("logs"), policy, now, true);
     let mut out = Vec::new();
     if !logs.removed.is_empty() {
         out.push(
@@ -485,21 +450,26 @@ pub(super) async fn messages(home: &Path, db: &str, days: Option<u64>) -> Vec<Me
             .fix("The gateway removes them in its next log maintenance, or run `vis-agent doctor --purge`."),
         );
     }
+    if let Some(events) = old_events(home, days, true) {
+        out.push(
+            Message::new(Level::Info, "foundation-core", Some("events"), events).fix(
+                "Vis does not read them any more. Remove them with `vis-agent doctor --purge`.",
+            ),
+        );
+    }
     if n == 0 {
         return out;
     }
-    let bytes: u64 = report.items().map(|item| item.bytes).sum();
+    let bytes: u64 = report.sandbox.iter().map(|item| item.bytes).sum();
     out.push(
         Message::new(
             Level::Info,
             "foundation-core",
             Some("housekeeping"),
             format!(
-                "{n} {} untouched for over {} days: {} session journal(s) and {} sandbox snapshot(s), {} reclaimable.",
-                if n == 1 { "item" } else { "items" },
+                "{n} sandbox {} untouched for over {} days, {} reclaimable.",
+                if n == 1 { "snapshot" } else { "snapshots" },
                 report.days,
-                report.journals.len(),
-                report.sandbox.len(),
                 format_bytes(bytes)
             ),
         )
@@ -514,23 +484,12 @@ mod tests {
     use vis_gateway_core::ports::Random;
 
     #[tokio::test]
-    async fn stale_journals_and_temp_files_are_reported_once_with_their_size() {
+    async fn stale_temp_files_are_reported_once_with_their_size() {
         let home = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "vis-house-{}",
             crate::server::NativeRandom.uuid().unwrap()
         ));
-        fs::create_dir_all(home.join("gateway/events")).unwrap();
         fs::create_dir_all(home.join("sandbox")).unwrap();
-        let old = SystemTime::now() - std::time::Duration::from_secs(30 * 86_400);
-        let stale = home.join("gateway/events/a.ndjson");
-        fs::write(&stale, vec![b'x'; 2048]).unwrap();
-        fs::File::options()
-            .write(true)
-            .open(&stale)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-        fs::write(home.join("gateway/events/fresh.ndjson"), "x").unwrap();
         fs::write(
             home.join("sandbox/.s.py.tmp-1000000000000-abc"),
             vec![b'y'; 1024],
@@ -542,7 +501,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0].message,
-            "2 items untouched for over 14 days: 1 session journal(s) and 1 sandbox snapshot(s), 3.0 KB reclaimable."
+            "1 sandbox snapshot untouched for over 14 days, 1.0 KB reclaimable."
         );
         assert_eq!(rows[0].check, Some("housekeeping"));
         assert!(quiet.is_empty());
@@ -554,7 +513,6 @@ mod tests {
             "vis-purge-{}",
             crate::server::NativeRandom.uuid().unwrap()
         ));
-        fs::create_dir_all(home.join("gateway/events")).unwrap();
         fs::create_dir_all(home.join("sandbox")).unwrap();
         let old = SystemTime::now() - std::time::Duration::from_secs(20 * 86_400);
         let age = |path: &Path| {
@@ -565,10 +523,7 @@ mod tests {
                 .set_modified(old)
                 .unwrap();
         };
-        let journal = home.join("gateway/events/old.ndjson");
-        fs::write(&journal, vec![b'x'; 100]).unwrap();
-        age(&journal);
-        let fresh = home.join("gateway/events/new.ndjson");
+        let fresh = home.join("sandbox/00000000-0000-4000-8000-000000000002.py");
         fs::write(&fresh, "x").unwrap();
         let orphan = home.join("sandbox/00000000-0000-4000-8000-000000000001.py");
         fs::write(&orphan, vec![b'y'; 50]).unwrap();
@@ -577,12 +532,14 @@ mod tests {
         let db = db.to_str().unwrap();
         let store = open_store(&home, db).await.unwrap();
         let report = scan(&home, Some(&store), None).await;
-        let dry: Vec<_> = report.items().map(|item| (item.clone(), false)).collect();
+        let dry: Vec<_> = report
+            .sandbox
+            .iter()
+            .map(|item| (item.clone(), false))
+            .collect();
         let listing = purge_text(&report, &dry, true);
         assert!(
-            listing.starts_with(
-                "Would reclaim 2 items, 150 B (untouched for over 14 days):\n  journal old.ndjson"
-            ),
+            listing.starts_with("Would reclaim 1 item, 50 B (untouched for over 14 days):\n"),
             "{listing}"
         );
         assert!(
@@ -592,22 +549,22 @@ mod tests {
             "{listing}"
         );
         assert!(listing.ends_with("\n\nRe-run without --dry-run to reclaim."));
-        assert!(journal.exists() && orphan.exists());
+        assert!(orphan.exists());
         let done = purge(&report);
         let text = purge_text(&report, &done, false);
-        let gone = (!journal.exists(), !orphan.exists(), fresh.exists());
+        let gone = (!orphan.exists(), fresh.exists());
         let again = scan(&home, Some(&store), None).await;
         let tidy = purge_text(&again, &[], false);
         let _ = fs::remove_dir_all(&home);
-        assert_eq!(gone, (true, true, true));
+        assert_eq!(gone, (true, true));
         assert!(
-            text.starts_with("Reclaimed 2 items, 150 B (untouched for over 14 days):"),
+            text.starts_with("Reclaimed 1 item, 50 B (untouched for over 14 days):"),
             "{text}"
         );
         assert!(!text.contains("(kept)"));
         assert_eq!(
             tidy,
-            "Nothing untouched for over 14 days — session journals and sandbox snapshots are already tidy."
+            "Nothing untouched for over 14 days — sandbox snapshots are already tidy."
         );
     }
 
@@ -626,6 +583,13 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() - std::time::Duration::from_secs(30 * 86_400))
             .unwrap();
+        let events = home.join("gateway/events");
+        fs::create_dir_all(&events).unwrap();
+        fs::write(events.join("s1.ndjson"), "row").unwrap();
+        let rows = messages(&home, "/no/such/db", Some(0)).await;
+        let warned = rows.iter().any(|row| row.check == Some("events"));
+        let all = sweep_logs(&home, Some(0), false);
+        let events_gone = !events.exists();
         let rows = messages(&home, "/no/such/db", None).await;
         let dry = sweep_logs(&home, None, true);
         let kept = old.exists();
@@ -638,6 +602,13 @@ mod tests {
         assert!(
             dry.starts_with("Logs: would remove 1 file, 10 B (age limit 14 days, size limit "),
             "{dry}"
+        );
+        assert!(warned && events_gone);
+        assert!(
+            all.ends_with(
+                "\nSession events of an older Vis: removed 1 file, 3 B (age limit 0 days)."
+            ),
+            "{all}"
         );
         assert!(kept && gone);
         assert!(done.starts_with("Logs: removed 1 file, 10 B"), "{done}");

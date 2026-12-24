@@ -37,7 +37,7 @@ fn seq(events: &[Value]) -> Vec<u64> {
 #[test]
 fn activity_counts_follow_live_turns_and_owned_subscriptions() {
     let hub = Hub::default();
-    hub.ensure_session(A, 0);
+    hub.ensure_session(A);
     let _owned = hub.subscribe_raw((A.into(), 0), 100, Some("client"));
     let anonymous = hub.subscribe_raw((A.into(), 0), 100, None);
     publish(&hub, Kind::TurnStarted, json!({"turn_id":"t"}), true);
@@ -205,7 +205,7 @@ fn raw_replay_keeps_completed_turn_frames_and_live_delivery_is_not_filtered() {
     assert_eq!(item(&mut sub)["type"], "subscription.ready");
     assert_eq!(item(&mut sub)["type"], "step.text");
     assert_eq!(item(&mut sub)["type"], "turn.completed");
-    assert_eq!(seq(&hub.raw_since(A, 0, 100).unwrap().events), [1, 2, 3]);
+    assert_eq!(seq(&hub.raw_since(A, 0, 100).events), [1, 2, 3]);
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn ring_keeps_only_the_latest_progress_and_running_block() {
         json!({"turn_id":"u","request":"Send","deliver":"turn_end","attachments":[{"filename":"a.txt","media_type":"text/plain","size":1,"size_label":"1 B"}]}),
         false,
     );
-    let page = hub.raw_since(A, 0, 100).unwrap();
+    let page = hub.raw_since(A, 0, 100);
     assert_eq!(seq(&page.events), [last, second, replace, queued]);
     assert!(page.events.last().unwrap().get("attachments").is_none());
     assert_ne!(last, ticking);
@@ -264,7 +264,7 @@ fn paging_is_bounded_and_a_retired_descriptor_causes_one_gap() {
         true,
     );
     publish(&hub, Kind::SessionDeleted, json!({}), true);
-    let page = hub.raw_since(A, 0, 100).unwrap();
+    let page = hub.raw_since(A, 0, 100);
     assert_eq!(page.cursor, 1);
     assert_eq!(page.events[0]["event_type"], "session.title_updated");
     assert_eq!(page.events[0]["reason"], "replay_unavailable");
@@ -281,13 +281,14 @@ fn paging_is_bounded_and_a_retired_descriptor_causes_one_gap() {
 
 #[test]
 fn overflow_drops_only_the_slow_raw_connection() {
-    let hub = Hub::new(Limits {
+    let limits = Limits {
         queue_count: 2,
         ..Limits::default()
-    });
-    hub.ensure_session(A, 12);
-    hub.ensure_session(B, 0);
-    let repair = hub.raw_since(A, 0, 100).unwrap();
+    };
+    let hub = Hub::starting_at(12, limits);
+    hub.ensure_session(A);
+    hub.ensure_session(B);
+    let repair = hub.raw_since(A, 0, 100);
     assert_eq!(repair.events[0]["reason"], "replay_unavailable");
     assert_eq!(repair.cursor, 12);
     let mut slow = hub.subscribe_raw((A.into(), 12), 100, None);
@@ -311,4 +312,33 @@ fn overflow_drops_only_the_slow_raw_connection() {
         assert_eq!(item(&mut fast)["seq"], seq);
     }
     assert_eq!(next(&mut slow), Poll::Ready(None));
+}
+
+#[test]
+fn an_idle_session_keeps_its_numbers_and_a_new_process_goes_above_them() {
+    let hub = Hub::starting_at(1_000, Limits::default());
+    assert_eq!(hub.cursor(A), 1_000);
+    publish(&hub, Kind::SessionCreated, json!({}), true);
+    publish(&hub, Kind::SessionCreated, json!({}), true);
+    assert!(hub.forget_idle(A));
+    assert_eq!(hub.head(A), None);
+    // The client has every event, so it needs no repair.
+    assert_eq!(hub.cursor(A), 1_002);
+    assert!(hub.raw_since(A, 1_002, 0).events.is_empty());
+    hub.ensure_session(A);
+    let mut sub = hub.subscribe_raw((A.into(), 1_002), 0, None);
+    assert_eq!(item(&mut sub)["cursor"], 1_002);
+    assert!(next(&mut sub).is_pending());
+    publish(&hub, Kind::SessionCreated, json!({}), true);
+    assert_eq!(item(&mut sub)["seq"], 1_003);
+    // The next process starts later. An old cursor is below its floor.
+    let after = Hub::starting_at(5_000, Limits::default());
+    let page = after.raw_since(A, 1_003, 0);
+    assert_eq!(page.events[0]["event_type"], "replay");
+    assert_eq!(page.cursor, 5_000);
+    // Also when the clock went back.
+    let back = Hub::starting_at(500, Limits::default());
+    let page = back.raw_since(A, 1_003, 0);
+    assert_eq!(page.events[0]["event_type"], "replay");
+    assert_eq!(page.cursor, 500);
 }
