@@ -1,12 +1,18 @@
 //! `session_order` decides how `GET /v1/sessions` sorts and pages.
 
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
+};
 use vis_config::MemoryConfigFiles;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     ports::Readiness,
-    services::{Configuration, Services},
+    services::{Configuration, Events, Services},
     store::{Archive, Project, Session, SessionFacts, SessionLookup, Space, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -88,6 +94,20 @@ fn get(order: Option<&'static str>, path: &str) -> Value {
             .text
             .insert("/.vis/state.yml".into(), state);
     }
+    call(
+        Services {
+            store: Arc::new(Host),
+            configuration: Configuration {
+                files: Arc::new(files),
+                ..Configuration::default()
+            },
+            ..Services::default()
+        },
+        path,
+    )
+}
+
+fn call(services: Services, path: &str) -> Value {
     let g = Gateway::with_services(
         Config {
             token: "test-token".into(),
@@ -99,14 +119,7 @@ fn get(order: Option<&'static str>, path: &str) -> Value {
             spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
-        Services {
-            store: Arc::new(Host),
-            configuration: Configuration {
-                files: Arc::new(files),
-                ..Configuration::default()
-            },
-            ..Services::default()
-        },
+        services,
     );
     let mut req = Request::new("GET", path);
     req.headers.insert("x-vis-protocol", "26");
@@ -156,4 +169,65 @@ fn name_order_sorts_titles_without_case_and_pages_by_name() {
         &format!("/v1/sessions?limit=1&after={cursor}"),
     );
     assert_eq!(ids(&rest), [OLD]);
+}
+
+/// Turns that start and end on other threads while the list is made.
+#[derive(Default)]
+struct Busy {
+    hub: vis_events::Hub,
+    calls: AtomicU64,
+}
+
+impl Events for Busy {
+    fn hub(&self) -> &vis_events::Hub {
+        &self.hub
+    }
+    fn working(&self, _: &str) -> bool {
+        self.calls
+            .fetch_add(1, Relaxed)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            >> 63
+            == 0
+    }
+}
+
+struct Many;
+
+impl Store for Many {
+    fn session_list(&self, _: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
+        let rows = (0..200)
+            .map(|n| {
+                row(
+                    &format!("00000000-0000-4000-8000-{n:012}"),
+                    "",
+                    n,
+                    n * 7 % 200,
+                )
+            })
+            .collect();
+        Box::pin(async { Ok(rows) })
+    }
+    fn project_list(&self, _: Option<String>, _: Archive) -> StoreFuture<'_, Vec<Project>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn space_list(&self, _: Option<String>, _: Archive) -> StoreFuture<'_, Vec<Space>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn session_read_marks(&self, _: String) -> StoreFuture<'_, BTreeMap<String, i64>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+}
+
+// A sort that reads the state again for each comparison sees no order. It stopped the gateway.
+#[test]
+fn a_turn_that_starts_during_the_sort_does_not_stop_the_gateway() {
+    let page = call(
+        Services {
+            store: Arc::new(Many),
+            events: Arc::new(Busy::default()),
+            ..Services::default()
+        },
+        "/v1/sessions?limit=200",
+    );
+    assert_eq!(ids(&page).len(), 200);
 }

@@ -1059,6 +1059,8 @@ fn sort_key(s: &SessionFacts, order: Order) -> (i64, String) {
     }
 }
 
+/// The place of a session in a list. Take it once for each sort: a turn on another thread can
+/// change it, and a sort whose keys change panics.
 fn rank<'a>(g: &Gateway, s: &'a SessionFacts, dirty: &BTreeSet<String>, order: Order) -> Rank<'a> {
     let id = s.session.id.as_str();
     if let Some(at) = s.session.favorite_rank {
@@ -1242,7 +1244,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             })
             .collect();
         let order = order(g).await;
-        candidates.sort_unstable_by_key(|s| rank(g, s, &dirty, order));
+        candidates.sort_by_cached_key(|s| rank(g, s, &dirty, order));
         let awaiting: Vec<_> = candidates
             .iter()
             .copied()
@@ -1592,7 +1594,7 @@ fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFutur
                     && ids.as_ref().is_none_or(|ids| ids.contains(&s.session.id))
             })
             .collect();
-        active.sort_unstable_by_key(|s| rank(g, s, &dirty, Order::Recent));
+        active.sort_by_cached_key(|s| rank(g, s, &dirty, Order::Recent));
         let (archived, working) = archive_idle(g, active, dry).await?;
         answer(
             200,
