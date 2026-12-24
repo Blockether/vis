@@ -145,14 +145,7 @@ pub fn session_snapshot(fields: &Fields, intro: Option<&str>) -> Option<String> 
         }
         if !matches!(
             name.as_str(),
-            "root"
-                | "vc"
-                | "agent"
-                | "council"
-                | "env"
-                | "access"
-                | "goal_status"
-                | "goal_objective"
+            "root" | "vc" | "agent" | "council" | "env" | "access"
         ) {
             facts(&mut parts, &inline(name), value);
         }
@@ -164,14 +157,6 @@ pub fn session_snapshot(fields: &Fields, intro: Option<&str>) -> Option<String> 
             intro.unwrap_or("Context:"),
             parts.join(" · ")
         ));
-    }
-    if let Some(status) = text(fields, "goal_status") {
-        let mut line = format!("Goal: {}", inline(status));
-        if let Some(objective) = text(fields, "goal_objective") {
-            line.push_str(" · ");
-            line.push_str(&inline(objective));
-        }
-        lines.push(line);
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
@@ -195,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn agent_and_access_follow_environment_before_goal() {
+    fn agent_and_access_follow_environment() {
         let fields = Fields::from_iter([
             ("agent".into(), json!({"role":"worker","interactive":false})),
             (
@@ -203,11 +188,10 @@ mod tests {
                 json!({"is_jailed":true,"changes_require":"approval"}),
             ),
             ("root".into(), json!("/repo")),
-            ("goal_status".into(), json!("active")),
         ]);
         assert_eq!(
             session_snapshot(&fields, Some("Here:")).as_deref(),
-            Some("Here: /repo · worker · non-interactive · jailed\nGoal: active")
+            Some("Here: /repo · worker · non-interactive · jailed")
         );
     }
 

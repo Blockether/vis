@@ -1,6 +1,7 @@
 //! One pending boundary per iteration. Only confirmed, visible facts count.
 use super::{ShellSync, inline};
 use crate::fold::{Ledger, Scope};
+use crate::goal::Status;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_gateway_core::services::ShellUpdate;
@@ -8,7 +9,16 @@ use vis_gateway_core::services::ShellUpdate;
 #[derive(Debug, Clone, Ord, PartialOrd, Eq, PartialEq)]
 enum Key {
     Goal,
+    Objective,
     App(String),
+}
+
+/// What the context says about an open goal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalNote {
+    pub status: Status,
+    /// The words of the goal, only when the model does not see the request that set it.
+    pub objective: Option<String>,
 }
 
 type Facts = BTreeMap<Key, String>;
@@ -70,7 +80,7 @@ impl ContextSync {
     }
 
     pub fn replace_apps(&mut self, rows: Vec<Value>) {
-        self.current.retain(|key, _| *key == Key::Goal);
+        self.current.retain(|key, _| !matches!(key, Key::App(_)));
         for row in rows {
             let Some(id) = row.get("id").and_then(Value::as_str) else {
                 continue;
@@ -117,17 +127,21 @@ impl ContextSync {
         turn: u64,
         iteration: u64,
         ledger: Option<&Ledger>,
-        goal: Option<String>,
+        goal: Option<GoalNote>,
         update: ShellUpdate,
     ) -> Option<String> {
         self.draft = None;
         if let Some(ledger) = ledger {
             self.restore(turn, ledger);
         }
-        if let Some(text) = goal {
-            self.current.insert(Key::Goal, text);
-        } else {
-            self.current.remove(&Key::Goal);
+        self.current.retain(|key, _| matches!(key, Key::App(_)));
+        if let Some(goal) = goal {
+            let status = format!("Goal: {}", goal.status.name());
+            self.current.insert(Key::Goal, status);
+            if let Some(objective) = goal.objective {
+                let line = format!("Goal objective: {}", inline(&objective));
+                self.current.insert(Key::Objective, line);
+            }
         }
         let patch = changes(&self.visible, &self.current);
         let mut lines = Vec::new();
@@ -137,6 +151,10 @@ impl ContextSync {
         for (key, value) in &patch {
             lines.push(match key {
                 Key::Goal => value.clone().unwrap_or_else(|| "Goal cleared".into()),
+                Key::Objective => match value {
+                    Some(line) => line.clone(),
+                    None => continue,
+                },
                 Key::App(id) => format!(
                     "App · {}: {}",
                     inline(id),
@@ -184,26 +202,49 @@ mod tests {
     fn folds_repair_only_lost_facts_and_never_repeat_an_exit() {
         let mut sync = ContextSync::new(false);
         let ledger = Ledger::default();
-        let goal = || Some("Goal: active · build".into());
+        let goal = |status| {
+            Some(GoalNote {
+                status,
+                objective: Some("build\nit".into()),
+            })
+        };
         sync.replace_apps(vec![json!({"id":"a","agent_note":"review"})]);
         let mut update = ShellUpdate::default();
         update.finished.insert("t1".into(), json!({"exit":0}));
         let original = sync
-            .prepare(4, 1, Some(&ledger), goal(), update.clone())
+            .prepare(4, 1, Some(&ledger), goal(Status::Active), update.clone())
             .unwrap();
         assert_eq!(
             original,
-            "Shell · t1: finished · exit 0\nGoal: active · build\nApp · a: \"review\""
+            "Shell · t1: finished · exit 0\nGoal: active\nGoal objective: build\\nit\nApp · a: \"review\""
         );
         assert!(sync.confirm(1, |_| false).is_none());
         assert_eq!(
-            sync.prepare(4, 1, Some(&ledger), goal(), update),
+            sync.prepare(4, 1, Some(&ledger), goal(Status::Active), update),
             Some(original)
         );
         assert!(sync.confirm(1, |_| true).is_some());
         assert!(
-            sync.prepare(4, 2, Some(&ledger), goal(), ShellUpdate::default())
-                .is_none()
+            sync.prepare(
+                4,
+                2,
+                Some(&ledger),
+                goal(Status::Active),
+                ShellUpdate::default()
+            )
+            .is_none()
+        );
+        // A new status does not repeat the words.
+        assert_eq!(
+            sync.prepare(
+                4,
+                2,
+                Some(&ledger),
+                goal(Status::Blocked),
+                ShellUpdate::default()
+            )
+            .as_deref(),
+            Some("Goal: blocked")
         );
         sync.replace_apps(vec![]);
         let clear = "Goal cleared\nApp · a: removed";

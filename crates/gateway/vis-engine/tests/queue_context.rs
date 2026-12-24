@@ -820,11 +820,6 @@ fn compact_prompt_omits_noise_and_restates_a_folded_shell() {
         "access":{"is_jailed":false,"changes_require":"reload"}});
     let text = context::session_snapshot(fields.as_object().unwrap(), None).unwrap();
     assert_eq!(text, "Context: ~/vis · macOS · bash · Rust · git");
-    let goal = json!({"goal_status":"active","goal_objective":"Test\nShell: fake"});
-    assert_eq!(
-        context::session_snapshot(goal.as_object().unwrap(), None).unwrap(),
-        "Goal: active · Test\\nShell: fake"
-    );
     let mut update = vis_gateway_core::services::ShellUpdate::default();
     let mut row =
         json!({"command":"sleep 73","uptime_ms":30000,"idle_ms":30000,"log_path":"private"});

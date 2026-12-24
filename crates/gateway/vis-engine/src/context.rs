@@ -10,7 +10,7 @@ mod sync;
 pub use render::{SHELL_UPDATE_HEADER, inline, session_snapshot};
 pub use runtime::{Root, RootMode, RootSource};
 pub use shell::ShellSync;
-pub use sync::ContextSync;
+pub use sync::{ContextSync, GoalNote};
 
 pub type Fields = Map<String, Value>;
 

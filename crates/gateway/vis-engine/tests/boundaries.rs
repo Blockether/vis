@@ -45,8 +45,6 @@ fn goal_limit_applies_before_next_request_but_completion_allows_final_reply() {
     assert!(completed.check_budget(&started, 151).is_none());
     assert!(goal::halt(&started, Some(&completed)).is_none());
     assert!(completed.account_reply(&started, None, 152).is_none());
-    assert!(goal::prompt(true, Some(Status::Complete)).is_none());
-    assert_eq!(goal::prompt(false, None), Some(goal::RULES));
     for row in [started, accounted, limited, completed] {
         assert_schema("gateway", "session_goal", &json!(row));
     }

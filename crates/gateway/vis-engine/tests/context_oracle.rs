@@ -71,7 +71,7 @@ fn exercise(steps: u64) {
             });
         }
         if goal && !visible[1] {
-            lines.push("Goal: build");
+            lines.push("Goal: active");
         }
         if note && !visible[2] {
             lines.push("App · a: \"review\"");
@@ -89,7 +89,10 @@ fn exercise(steps: u64) {
                 7,
                 i,
                 Some(&ledger),
-                goal.then(|| "Goal: build".into()),
+                goal.then_some(vis_engine::context::GoalNote {
+                    status: vis_engine::goal::Status::Active,
+                    objective: None,
+                }),
                 sample.clone(),
             )
         };

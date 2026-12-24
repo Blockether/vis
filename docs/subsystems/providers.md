@@ -21,7 +21,7 @@ Each request starts with the messages of the last accepted request, as they were
 | Answer, tool, image, recording, stop, error, restart of the gateway | Only the new messages. |
 | Fold or summary | All after its place. |
 | More than 96 images or 8 MB of them | All after the first image. The older half leaves at once. |
-| Other model, a pause over one hour, voice on or off, start or end of a goal | All. |
+| Other model, a pause over one hour, voice on or off | All. |
 
 A request can carry four cache marks. The end of the messages that the provider already read gets one, because the provider looks only 20 blocks back from a mark. The shared rules and the newest messages get the others.
 

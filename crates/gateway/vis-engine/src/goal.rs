@@ -24,7 +24,7 @@ pub enum Status {
     Cleared,
 }
 impl Status {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Active => "active",
             Self::Paused => "paused",
@@ -43,18 +43,10 @@ impl Status {
     }
 }
 
-pub fn inspected_prompt(
-    interactive: bool,
-    saved: Option<&serde_json::Value>,
-) -> Option<&'static str> {
-    prompt(
-        interactive,
-        saved.and_then(|goal| Status::deserialize(goal.get("status")?).ok()),
-    )
-}
-
-pub fn prompt(interactive: bool, status: Option<Status>) -> Option<&'static str> {
-    (!interactive || status.is_some_and(Status::visible)).then(crate::prompt_text::goal_rules)
+/// The goal rules are in each system prompt, also without a goal. A prompt that changes at the
+/// start and the end of a goal would drop the prompt cache of the whole session.
+pub fn rules() -> &'static str {
+    crate::prompt_text::goal_rules()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,6 +225,12 @@ fn parse_args(args: &str) -> Result<Command<'_>, GoalError> {
 }
 
 impl Goal {
+    /// The user set this goal with `request`.
+    pub fn is_set_by(&self, request: &str) -> bool {
+        matches!(parse(request), Some(Ok(Command::Set { objective, .. }))
+            if trim_nonblank(objective) == Some(self.objective.as_str()))
+    }
+
     pub fn replace(
         old: Option<&Self>,
         id: String,

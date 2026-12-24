@@ -451,7 +451,6 @@ impl Tools for Work {
                     goals::update(&self.turns, sid, turn, "complete".into())
                         .await
                         .unwrap();
-                    self.vendor.edits.lock().push(RULES.into());
                     self.vendor.aim.take();
                 }
                 "blocked" => {
@@ -1051,21 +1050,18 @@ impl World {
             }
             Act::Goal => {
                 self.plan([call(1), Next::Call("goal".into()), text]);
-                self.vendor.edits.lock().push(RULES.into());
                 self.aim(format!("Do {turn}"), "completed").await;
             }
             Act::Aim => {
                 self.plan([call(1), text]);
-                self.vendor.edits.lock().push(RULES.into());
                 self.aim(
-                    format!("{AIM} {turn}\nand test all of it {turn}"),
+                    format!("{AIM} {turn}.\nand test all of it {turn}."),
                     "completed",
                 )
                 .await;
             }
             Act::Drop => {
                 steps.clear();
-                self.vendor.edits.lock().push(RULES.into());
                 self.vendor.aim.take();
                 self.turn(json!({"request":"/goal --cancel"}), "completed")
                     .await;
@@ -1120,9 +1116,18 @@ fn check(seen: &[Seen]) -> Result<(), String> {
             let goal = format!("<goal>\\n{}\\n</goal>", aim.replace('\n', "\\n"));
             s.units.iter().any(|unit| unit.contains(&goal))
         }
-        Some(aim) => aim
-            .lines()
-            .all(|line| talk(s).iter().any(|unit| unit.contains(line))),
+        // An open goal is there exactly once, in the words of the user.
+        Some(aim) => {
+            let goal = format!("/goal {}", aim.replace('\n', "\\n"));
+            let first = aim.lines().next().unwrap_or_default();
+            let count = |text: &str| {
+                talk(s)
+                    .iter()
+                    .map(|u| u.matches(text).count())
+                    .sum::<usize>()
+            };
+            count(&goal) == 1 && count(first) == 1
+        }
         None => {
             let is_old = |unit: &String| unit.contains(AIM);
             let is_end = |unit: &String| {
@@ -1428,4 +1433,34 @@ fn an_open_goal_stays_in_front_of_the_model() {
             .map(move |acts| (place, acts))
     });
     run_all(jobs.collect());
+}
+
+/// An older Vis folded the whole turn of an open goal. The context gives its words again, once
+/// in each turn. A new status does not repeat them.
+#[tokio::test]
+async fn a_goal_that_an_old_fold_hides_is_in_the_context() {
+    for place in places() {
+        let mut world = World::new(place, false).await;
+        world.run(Act::Aim).await;
+        let store = world.h().store.clone();
+        let mut goal = store.load_goal(world.sid.clone()).await.unwrap().unwrap();
+        world.run(Act::Drop).await;
+        world.run(Act::FoldTurn).await;
+        let ended = store.load_goal(world.sid.clone()).await.unwrap().unwrap();
+        goal.revision = ended.revision + 1;
+        let saved = store.save_goal(world.sid.clone(), json!(goal));
+        assert!(saved.await.unwrap());
+        drop(store);
+        let turns = [Act::Steps, Act::Text, Act::Steps];
+        for act in turns {
+            world.run(act).await;
+        }
+        world.close().await;
+        let seen = world.vendor.seen.lock().clone();
+        let words = talk(seen.last().unwrap()).join("\n");
+        let count = |text: &str| words.matches(text).count();
+        assert_eq!(count(&format!("/goal {AIM}")), 0);
+        assert_eq!(count(AIM), turns.len(), "{words}");
+        assert!(count("Goal: ") > turns.len());
+    }
 }

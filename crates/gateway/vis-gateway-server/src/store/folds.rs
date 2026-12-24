@@ -9,6 +9,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 use vis_codec::lock::Lock;
 use vis_engine::{
     fold::{self, FoldError, FoldSnapshot, Intent, Scope, Visibility},
+    goal::Goal,
     request_health::HistoryEstimate,
     transcript::{fold_message, project_mixed_folds},
 };
@@ -341,6 +342,10 @@ impl NativeStore {
         })
     }
 
+    pub(crate) fn goal_turn(&self, sid: String) -> StoreFuture<'_, Option<u64>> {
+        self.read(move |r| goal_turn(r.db, &sid, &r.db.turn_history(&sid)?))
+    }
+
     pub(crate) fn fold_session(
         &self,
         run: vis_engine::driver::Run,
@@ -396,12 +401,54 @@ fn stale() -> FoldError {
     )
 }
 
+/// The turn whose request set the goal that is still open.
+fn goal_turn(db: &dyn db::Store, sid: &str, rows: &[db::TurnHistory]) -> db::Result<Option<u64>> {
+    let Some(goal) = db.session_goal(sid)? else {
+        return Ok(None);
+    };
+    let goal: Goal = serde_json::from_value(goal)?;
+    let is_set_by = |row: &&db::TurnHistory| {
+        row.council.is_none()
+            && row
+                .user_request
+                .as_deref()
+                .is_some_and(|request| goal.is_set_by(request))
+    };
+    let turn = rows.iter().rev().find(is_set_by);
+    Ok(turn
+        .filter(|_| goal.status.visible())
+        .map(|row| row.turn_pos as u64 + 1))
+}
+
+/// What a fold can hide.
+struct Settled {
+    /// The turn that folds.
+    position: u64,
+    universe: fold::Universe,
+    /// The turn that set the open goal.
+    goal: Option<u64>,
+}
+
+impl Settled {
+    /// Leave the request that set the open goal. Its turn folds step by step, and a step fold
+    /// never hides the words of the user. A goal that an older fold hides stays there.
+    fn keep_goal(&self, intent: &mut Intent, saved: &FoldSnapshot) {
+        if let Some(turn) = self.goal
+            && !saved.visibility().hidden(turn, None)
+            && intent.turns.remove(&turn)
+        {
+            let steps = self.universe.steps.iter().filter(|step| step.turn == turn);
+            intent.scopes.extend(steps.map(Scope::to_string));
+        }
+    }
+}
+
 /// The steps that a fold issued at `iteration` of this run can hide.
 fn settled(
     db: &dyn db::Store,
     run: &vis_engine::driver::Run,
     iteration: u64,
-) -> db::Result<Option<(u64, fold::Universe)>> {
+) -> db::Result<Option<Settled>> {
     if !db.turn_run_is_active(&run.turn_id, &run.run_id)? {
         return Ok(None);
     }
@@ -414,6 +461,7 @@ fn settled(
         return Ok(None);
     };
     let position = row.turn_pos as u64 + 1;
+    let goal = goal_turn(db, &run.session_id, &rows)?;
     let mut universe = fold::Universe {
         current_turn: Some(position),
         ..Default::default()
@@ -452,7 +500,11 @@ fn settled(
             }
         }
     }
-    Ok(Some((position, universe)))
+    Ok(Some(Settled {
+        position,
+        universe,
+        goal,
+    }))
 }
 
 fn fold_session(
@@ -463,14 +515,14 @@ fn fold_session(
     key: &Value,
     gist: Option<&Value>,
 ) -> Folded {
-    let Some((_, universe)) = settled(db, run, iteration)? else {
+    let Some(settled) = settled(db, run, iteration)? else {
         return Ok(Err(stale()));
     };
     let (expected, saved) = match saved_folds(db, views, &run.session_id)? {
         Ok(snapshot) => snapshot,
         Err(error) => return Ok(Err(error)),
     };
-    let mut selection = match fold::select(&universe, key, gist) {
+    let mut selection = match fold::select(&settled.universe, key, gist) {
         Ok(Some(selection)) => selection,
         Ok(None) => {
             return Ok(Ok((
@@ -481,6 +533,13 @@ fn fold_session(
         Err(error) => return Ok(Err(error)),
     };
     selection.intent.issued_iteration = Some(iteration);
+    settled.keep_goal(&mut selection.intent, &saved);
+    if selection.intent.turns.is_empty() && selection.intent.scopes.is_empty() {
+        return Ok(Ok((
+            "fold_session: nothing to fold. The open goal stays.".into(),
+            FoldSnapshot::default(),
+        )));
+    }
     if let Err(error) = validate_intent(&selection.intent) {
         return Ok(Err(error));
     }
@@ -524,7 +583,7 @@ fn compact_session(
     gist: String,
     (expected, reason): (db::FoldHead, fold::TransportReason),
 ) -> Folded {
-    let Some((position, universe)) = settled(db, run, iteration)? else {
+    let Some(settled) = settled(db, run, iteration)? else {
         return Ok(Err(stale()));
     };
     let (head, saved) = match saved_folds(db, views, &run.session_id)? {
@@ -535,14 +594,16 @@ fn compact_session(
     if expected != head {
         return Ok(Err(stale()));
     }
-    let intent = Intent {
+    let universe = &settled.universe;
+    let mut intent = Intent {
         compaction: Some(reason),
-        issued_turn: position,
+        issued_turn: settled.position,
         issued_iteration: Some(iteration),
         gist: Some(gist),
         scopes: universe.steps.range(..cut).map(Scope::to_string).collect(),
         turns: universe.prior_turns.range(..cut.turn).copied().collect(),
     };
+    settled.keep_goal(&mut intent, &saved);
     if let Err(error) = validate_intent(&intent) {
         return Ok(Err(error));
     }
@@ -912,6 +973,92 @@ mod tests {
         let replayed = db.session_folds(&run.session_id).unwrap();
         assert_eq!(replayed.revision, selected.revision());
         assert_eq!(ledger(replayed.intents).unwrap(), selected.intents());
+    }
+
+    /// A turn that sets a goal, with one step. Then a turn that runs, and the goal.
+    fn goal_session() -> (vis_store_sqlite::SqliteStore, Run, Goal) {
+        let db = vis_store_sqlite::SqliteStore::memory().unwrap();
+        let session_id = db
+            .session_create(&db::NewSession {
+                root: "/fold-fixture".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut last = String::new();
+        for request in ["/goal --budget 9 Ship it.", "Go on"] {
+            if !last.is_empty() {
+                let done = db::FinishTurn {
+                    status: Some(db::TurnStatus::Done),
+                    ..Default::default()
+                };
+                db.turn_finish(&last, &done).unwrap();
+            }
+            last = db
+                .turn_create(&db::NewTurn {
+                    session_id: session_id.clone(),
+                    user_request: Some(request.into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            db.iteration_append(&db::NewIteration {
+                turn_id: last.clone(),
+                code: "work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        let goal = Goal::replace(None, "goal".into(), "Ship it.", Some(9), 1).unwrap();
+        let value = serde_json::to_value(&goal).unwrap();
+        assert!(
+            db.session_compare_goal(&session_id, 0, Some(&value))
+                .unwrap()
+        );
+        let run = Run {
+            session_id,
+            run_id: db.turn_states(&last).unwrap()[0].state_id.clone(),
+            turn_id: last,
+        };
+        (db, run, goal)
+    }
+
+    #[test]
+    fn a_fold_and_a_summary_leave_the_request_of_an_open_goal() {
+        for is_open in [true, false] {
+            for is_summary in [true, false] {
+                let (db, run, goal) = goal_session();
+                if !is_open {
+                    let done = goal.update_goal("complete", 2).unwrap();
+                    let value = serde_json::to_value(&done).unwrap();
+                    let saved = db.session_compare_goal(&run.session_id, 1, Some(&value));
+                    assert!(saved.unwrap());
+                }
+                let folded = if is_summary {
+                    let head = db.fold_head(&run.session_id).unwrap();
+                    super::compact_session(
+                        &db,
+                        &mut FoldViews::default(),
+                        &run,
+                        2,
+                        Scope {
+                            turn: 2,
+                            iteration: 1,
+                        },
+                        "Gist".into(),
+                        (head, fold::TransportReason::OperatingBudget),
+                    )
+                } else {
+                    fold_session(&db, &run, 2, json!("t1"), Some(json!("Gist")))
+                };
+                let (_, snapshot) = folded.unwrap().unwrap();
+                let visible = snapshot.visibility();
+                let step = Scope {
+                    turn: 1,
+                    iteration: 1,
+                };
+                assert_eq!(visible.hidden(1, None), !is_open, "{is_summary}");
+                assert!(visible.hidden(1, Some(step)), "{is_summary}");
+            }
+        }
     }
 
     #[test]

@@ -210,9 +210,7 @@ impl Installed {
                 .is_some_and(|agent| agent["role"] == "subagent");
         let default_interactive =
             vis_gateway_core::store::context::interactive(&facts.session.channel, subagent);
-        rendered.overrides.caller =
-            vis_engine::goal::inspected_prompt(default_interactive, facts.session.goal.as_ref())
-                .map(str::to_owned);
+        rendered.overrides.caller = Some(vis_engine::goal::rules().to_owned());
         let mut variants: Vec<_> = packages
             .iter()
             .filter_map(|p| {

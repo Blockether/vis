@@ -71,11 +71,24 @@ fn summary_prompt(goal: Option<&str>) -> String {
     )
 }
 
-/// A summary up to `cut` hides this place. The request of a split turn stays: a step fold
-/// never hides the words of the user.
-fn is_folded(place: Scope, cut: Scope) -> bool {
-    place.turn < cut.turn
-        || (place.turn == cut.turn && (1..cut.iteration).contains(&place.iteration))
+/// The part of the history that a summary hides.
+#[derive(Clone, Copy, Debug)]
+struct Fold {
+    /// The first place that stays.
+    cut: Scope,
+    /// The turn that set the open goal.
+    goal: Option<u64>,
+}
+
+impl Fold {
+    /// The request of a split turn and of the open goal stays: a step fold never hides the
+    /// words of the user.
+    fn hides(self, place: Scope) -> bool {
+        if place.turn < self.cut.turn {
+            return self.goal != Some(place.turn) || place.iteration > 0;
+        }
+        place.turn == self.cut.turn && (1..self.cut.iteration).contains(&place.iteration)
+    }
 }
 
 fn is_summary(message: &Message) -> bool {
@@ -96,7 +109,8 @@ struct Cut {
     at: usize,
     /// The tokens from there to the end.
     recent: u64,
-    /// The tokens before the cut that no summary hides: the words of the user in a split turn.
+    /// The tokens before the cut that no summary hides: the words of the user in a split turn
+    /// and in the turn of the open goal.
     words: u64,
 }
 
@@ -120,37 +134,51 @@ fn find_cut(
     entries: &[Entry],
     end: usize,
     tokens: &[u64],
+    goal: Option<u64>,
     keep: impl Fn(u64) -> u64,
 ) -> Option<Cut> {
     let mut recent: u64 = tokens.iter().sum();
     let mut found = None;
+    let mut goal_words = 0_u64;
     for (at, (entry, size)) in entries.iter().zip(tokens).enumerate().take(end) {
         if entry.is_start {
-            let words = entries
+            let fold = Fold {
+                cut: entry.place,
+                goal,
+            };
+            let words: u64 = entries
                 .iter()
                 .zip(tokens)
                 .take(at)
                 .rev()
                 .take_while(|(old, _)| old.place.turn == entry.place.turn)
                 .filter(|(old, _)| {
-                    !is_folded(old.place, entry.place)
+                    !fold.hides(old.place)
                         || old.message.parts.kind() == Some(MessageKind::UserRequest)
                 })
                 .map(|(_, size)| size)
                 .sum();
+            let words = if goal == Some(entry.place.turn) {
+                words
+            } else {
+                words.saturating_add(goal_words)
+            };
             let cut = Cut { at, recent, words };
-            found = Some((cut, entry.place));
+            found = Some((cut, fold));
             if recent <= keep(words) {
                 break;
             }
         }
         recent = recent.saturating_sub(*size);
+        if goal == Some(entry.place.turn) && entry.place.iteration == 0 {
+            goal_words = goal_words.saturating_add(*size);
+        }
     }
-    let (cut, place) = found?;
+    let (cut, fold) = found?;
     entries
         .get(..cut.at)?
         .iter()
-        .any(|entry| is_folded(entry.place, place) && !is_summary(&entry.message))
+        .any(|entry| fold.hides(entry.place) && !is_summary(&entry.message))
         .then_some(cut)
 }
 
@@ -499,7 +527,8 @@ impl TurnPolicy {
             KEEP_RECENT_TOKENS.min(room.saturating_sub(fixed.saturating_add(words)) / 2)
         };
         let after = |cut: &Cut| fixed.saturating_add(cut.words).saturating_add(cut.recent);
-        let found = find_cut(&entries, until_unread(&entries), &tokens, keep);
+        let goal = goals::shown_in(self);
+        let found = find_cut(&entries, until_unread(&entries), &tokens, goal, keep);
         let found = match reason {
             // A summary has a price. Pay it only when a quarter of the room becomes free, or
             // the next steps would each pay for a new one.
@@ -509,7 +538,7 @@ impl TurnPolicy {
             // Without a smaller request the turn fails. When nothing else is left to fold, an
             // unread step folds too.
             TransportReason::Overflow => {
-                found.or_else(|| find_cut(&entries, entries.len(), &tokens, keep))
+                found.or_else(|| find_cut(&entries, entries.len(), &tokens, goal, keep))
             }
         };
         let Some(found) = found else {
@@ -535,7 +564,7 @@ impl TurnPolicy {
         let ids = self
             .images
             .lock()
-            .references(|place| is_folded(place, cut))
+            .references(|place| Fold { cut, goal }.hides(place))
             .join(", ");
         if !ids.is_empty() {
             gist.push_str(&format!("\n\nImage IDs (not shown): {ids}"));
@@ -622,7 +651,7 @@ mod tests {
             .iter()
             .map(|entry| estimate_message(&entry.message))
             .collect();
-        find_cut(entries, until_unread(entries), &tokens, |_| keep).map(|cut| cut.at)
+        find_cut(entries, until_unread(entries), &tokens, None, |_| keep).map(|cut| cut.at)
     }
 
     fn cut_place(entries: &[Entry], keep: u64) -> Option<(u64, u64)> {
@@ -701,8 +730,33 @@ mod tests {
             (2, 2, false),
             (3, 0, false),
         ] {
-            assert_eq!(is_folded(Scope { turn, iteration }, cut), folded);
+            let fold = Fold { cut, goal: None };
+            assert_eq!(fold.hides(Scope { turn, iteration }), folded);
         }
+    }
+
+    #[test]
+    fn the_words_of_an_open_goal_are_not_a_reason_for_a_summary() {
+        let entries = two_turns();
+        let tokens: Vec<_> = entries
+            .iter()
+            .map(|entry| estimate_message(&entry.message))
+            .collect();
+        let find = |entries: &[Entry], tokens: &[u64], goal| {
+            find_cut(entries, entries.len(), tokens, goal, |_| 240)
+        };
+        let cut = find(&entries, &tokens, None).unwrap();
+        assert_eq!((cut.at, cut.words), (6, 0));
+        // The request and the reply of the goal turn stay.
+        let cut = find(&entries, &tokens, Some(1)).unwrap();
+        assert_eq!((cut.at, cut.words), (6, 20));
+        // Its steps are folded already, so a new summary would hide nothing.
+        let keep = |at: &usize| *at == 0 || *at > 4;
+        let at: Vec<_> = (0..entries.len()).filter(keep).collect();
+        let entries: Vec<_> = at.iter().map(|at| entries[*at].clone()).collect();
+        let tokens: Vec<_> = at.iter().map(|at| tokens[*at]).collect();
+        assert_eq!(find(&entries, &tokens, Some(1)), None);
+        assert!(find(&entries, &tokens, None).is_some());
     }
 
     #[test]

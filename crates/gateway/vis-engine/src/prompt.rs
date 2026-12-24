@@ -642,8 +642,7 @@ mod tests {
         input.overrides.config = Some("Configured rules.".into());
         let base = assemble(&input, &runtime, Audience::Leader);
         let mut request = messages(&base);
-        let goal = json!({"status":"active"});
-        let rules = crate::goal::inspected_prompt(true, Some(&goal)).unwrap();
+        let rules = crate::goal::rules();
         let projected = project_turn_rules(&mut request, &base, rules).unwrap();
         input.overrides.caller = Some(rules.into());
         let inspected = assemble(&input, &runtime, Audience::Leader);
@@ -652,7 +651,5 @@ mod tests {
         assert_eq!(projected.parts[2].label, "Communication");
         assert_eq!(projected.parts[3].label, "Turn rules (goal, voice)");
         assert_eq!(projected.parts[4].label, "Config system_prompt");
-        assert!(crate::goal::inspected_prompt(false, None).is_some());
-        assert!(crate::goal::inspected_prompt(true, None).is_none());
     }
 }

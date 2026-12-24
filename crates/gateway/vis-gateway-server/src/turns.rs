@@ -3272,7 +3272,7 @@ impl driver::Policy for TurnPolicy {
             self.turn_position,
             index,
             self.folds.as_deref(),
-            goals::snapshot(self),
+            goals::note(self),
             update,
         );
         Ok(note.map(|note| {

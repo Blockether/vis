@@ -11,6 +11,8 @@ use vis_engine::{
 pub(super) struct Active {
     owner: Option<Goal>,
     current: Option<Goal>,
+    /// The turn whose request set the goal.
+    set_in: Option<u64>,
 }
 
 type State = Arc<Lock<Active>>;
@@ -132,7 +134,16 @@ pub(super) async fn start(
             current = Some(updated);
         }
     }
+    let set_in = match &current {
+        Some(goal) if goal.is_set_by(&turn.presentation.request) => Some(policy.turn_position),
+        Some(goal) if goal.status.visible() => {
+            let found = host.0.store.goal_turn(sid.clone()).await;
+            found.map_err(store_error)?
+        }
+        _ => None,
+    };
     let mut live = policy.goal.lock();
+    live.set_in = set_in;
     live.owner = current
         .as_ref()
         .filter(|g| g.status == goal::Status::Active)
@@ -185,22 +196,16 @@ pub(super) async fn account(
     Ok(())
 }
 
-/// Add the rules of this turn to the system prompt. False when it has none.
+/// Add the goal rules, and the voice rules of a voice turn, to the system prompt.
 pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
-    let live = policy.goal.lock();
-    let goal_rules = goal::prompt(policy.interactive, live.current.as_ref().map(|g| g.status));
-    let voice_rules = policy.voice.then_some(super::voice::PROMPT);
     let combined;
-    let rules = match (voice_rules, goal_rules) {
-        (Some(voice), Some(goal)) => {
-            combined = format!("{voice}\n\n{goal}");
-            Some(combined.as_str())
-        }
-        (voice, goal) => voice.or(goal),
-    };
-    let section = rules.and_then(|rules| {
-        prompt::project_turn_rules(&mut request.request_mut().messages, &policy.sections, rules)
-    });
+    let mut rules = goal::rules();
+    if policy.voice {
+        combined = format!("{}\n\n{rules}", super::voice::PROMPT);
+        rules = &combined;
+    }
+    let messages = &mut request.request_mut().messages;
+    let section = prompt::project_turn_rules(messages, &policy.sections, rules);
     policy.turn_prompt.replace(section);
 }
 
@@ -211,21 +216,30 @@ pub(super) fn open_objective(policy: &TurnPolicy) -> Option<String> {
     Some(goal.objective.clone())
 }
 
-pub(super) fn snapshot(policy: &TurnPolicy) -> Option<String> {
+/// The turn whose request has the words of the open goal, while the model still sees it.
+pub(super) fn shown_in(policy: &TurnPolicy) -> Option<u64> {
     let live = policy.goal.lock();
-    let mut fields = context::Fields::new();
-    context_fields(&mut fields, &json!(live.current.as_ref()?));
-    context::session_snapshot(&fields, None)
+    live.current.as_ref().filter(|goal| goal.status.visible())?;
+    let turn = live.set_in?;
+    let is_old =
+        |prior: &crate::store::folds::Prior| prior.history.turns.iter().any(|(at, _)| *at == turn);
+    let is_folded =
+        |folds: &Arc<vis_engine::fold::Ledger>| folds.snapshot().visibility().hidden(turn, None);
+    (turn == policy.turn_position
+        || (policy.prior.as_ref().is_some_and(is_old)
+            && !policy.folds.as_ref().is_some_and(is_folded)))
+    .then_some(turn)
 }
 
-pub(crate) fn context_fields(fields: &mut context::Fields, goal: &Value) {
-    if matches!(
-        goal["status"].as_str(),
-        Some("active" | "blocked" | "paused" | "budget_limited")
-    ) {
-        fields.insert("goal_status".into(), goal["status"].clone());
-        fields.insert("goal_objective".into(), goal["objective"].clone());
-    }
+/// The status of an open goal. Its words are in the request that set it.
+pub(super) fn note(policy: &TurnPolicy) -> Option<context::GoalNote> {
+    let is_shown = shown_in(policy).is_some();
+    let live = policy.goal.lock();
+    let goal = live.current.as_ref().filter(|g| g.status.visible())?;
+    Some(context::GoalNote {
+        status: goal.status,
+        objective: (!is_shown).then(|| goal.objective.clone()),
+    })
 }
 
 pub(super) async fn update(
