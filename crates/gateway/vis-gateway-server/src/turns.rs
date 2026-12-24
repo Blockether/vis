@@ -601,7 +601,7 @@ impl NativeTurns {
             };
             self.0
                 .events
-                .publish(sid, kind, payload, event.kind != "turn.progress", true)
+                .publish_turn(sid, kind, payload, kind != Kind::TurnProgress)
                 .await
         };
         observed.map_err(|e| RunError::Events(format!("{e:?}")))?;

@@ -1165,6 +1165,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     }
     event_tasks.shutdown().await;
     let shutdown = gateway.services().turns.shutdown().await;
+    events.flush().await;
     // Sessions can outlive this function in worker threads: end their background programs now.
     crate::host::extensions::end_host_programs();
     // A detached task, such as an early worker start, can hold the store. The store worker

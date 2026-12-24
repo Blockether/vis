@@ -259,6 +259,26 @@ async fn size_rotation_keeps_the_first_row_without_redelivering_it() {
 }
 
 #[tokio::test]
+async fn the_first_of_several_failed_rows_is_reported() {
+    static FAILED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+    let home = Home::new();
+    let report = |event: &Event, _: &std::io::Error| FAILED.lock().unwrap().push(event.seq());
+    let adapter = FileJournal::with_host(&home.0, "worker".into(), 42, |_| true, report);
+    let progress = |seq| Event::new(Kind::TurnProgress, SID, seq, 9, serde_json::Map::new());
+    // A folder in the place of the journal: no row can be written.
+    fs::create_dir_all(home.file("ndjson")).unwrap();
+    for seq in 41..44 {
+        assert!(!adapter.append(progress(seq), true).await.unwrap());
+    }
+    fs::remove_dir(home.file("ndjson")).unwrap();
+    assert!(adapter.append(progress(44), true).await.unwrap());
+    fs::remove_file(home.file("ndjson")).unwrap();
+    fs::create_dir(home.file("ndjson")).unwrap();
+    assert!(!adapter.append(progress(45), true).await.unwrap());
+    assert_eq!(*FAILED.lock().unwrap(), [41, 45]);
+}
+
+#[tokio::test]
 async fn a_kept_journal_sees_outside_changes_and_removal() {
     let home = Home::new();
     let adapter = FileJournal::new(&home.0, "worker".into(), 42);

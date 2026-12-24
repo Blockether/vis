@@ -544,6 +544,39 @@ async fn startup_reaps_a_dead_producer_without_replaying_the_torn_turn() {
     assert_eq!(replay.events, vec![terminal.clone()]);
 }
 
+// After a crash the row of the start is the only sign of the turn. Without it no client gets the end.
+#[tokio::test]
+async fn a_turn_waits_for_the_journal_only_at_its_start_and_end() {
+    let (native, facts, home) = setup().await;
+    let sid = &facts.session.id;
+    let file = home.0.join("gateway/events").join(format!("{sid}.ndjson"));
+    // The writer runs only while this test waits, so the file shows what a call waited for.
+    let rows = || {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let kind = |row: &str| serde_json::from_str::<Value>(row).unwrap()["type"].take();
+        text.lines().map(kind).collect::<Vec<_>>()
+    };
+    let turn = || fields(json!({"turn_id":"t"}));
+    let publish = |kind| native.publish_turn(sid, kind, turn(), true);
+    publish(Kind::TurnStarted).await.unwrap();
+    assert_eq!(rows(), ["turn.started"]);
+    publish(Kind::StepText).await.unwrap();
+    publish(Kind::StepUpdated).await.unwrap();
+    assert_eq!(rows(), ["turn.started"]);
+    publish(Kind::TurnCompleted).await.unwrap();
+    let turn = [
+        "turn.started",
+        "step.text",
+        "step.updated",
+        "turn.completed",
+    ];
+    assert_eq!(rows(), turn);
+    publish(Kind::ContextUpdated).await.unwrap();
+    assert_eq!(rows(), turn);
+    native.flush().await;
+    assert_eq!(rows().last().unwrap(), "context.updated");
+}
+
 #[tokio::test]
 async fn a_dead_turn_ends_with_its_closed_steps_and_its_stored_end() {
     let home = Home::new();

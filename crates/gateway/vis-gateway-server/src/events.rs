@@ -18,7 +18,7 @@ use tokio::{
 use vis_codec::lock::Lock;
 use vis_events::{
     Event, Fields, FleetSnapshot, Hub, Kind, Limits, ReadyMetadata,
-    journal::{JournalCursor, JournalError, JournalRecord},
+    journal::{JournalCursor, JournalError, JournalReceipt, JournalRecord},
     native::{FileJournal, FileStamp},
 };
 use vis_gateway_core::{
@@ -158,11 +158,14 @@ impl NativeEvents {
                     .unwrap_or_else(|| Limits::default().total_ring_bytes),
                 ..Limits::default()
             }),
-            journal: FileJournal::with_pid_check(
+            journal: FileJournal::with_host(
                 home,
                 producer.clone(),
                 i64::from(std::process::id()),
                 pid_alive,
+                |event, error| {
+                    glog!(session = event.sid(); "Cannot write {} to the event journal: {error}", event.name());
+                },
             ),
             store,
             clock,
@@ -327,12 +330,14 @@ impl NativeEvents {
         lock
     }
 
-    async fn seed(&self, sid: &str) -> Result<(), JournalError> {
-        if self.hub.head(sid).is_none() {
-            let high_water = self.journal.high_water(sid).await?;
-            self.hub.ensure_session(sid, high_water);
+    /// Make sure that the hub knows the session. Return its last sequence number.
+    async fn seed(&self, sid: &str) -> Result<u64, JournalError> {
+        if let Some(head) = self.hub.head(sid) {
+            return Ok(head);
         }
-        Ok(())
+        let high_water = self.journal.high_water(sid).await?;
+        self.hub.ensure_session(sid, high_water);
+        Ok(self.hub.head(sid).unwrap_or_default())
     }
 
     /// Publish under the session lock, then wait for the journal outside it.
@@ -347,8 +352,38 @@ impl NativeEvents {
     ) -> Result<bool, JournalError> {
         let lock = self.lock(sid);
         let order = lock.lock().await;
-        self.publish_locked(order, sid, kind, fields, stored, mirror)
-            .await
+        let receipt = self
+            .publish_locked(order, sid, kind, fields, stored, mirror)
+            .await?;
+        written(receipt).await
+    }
+
+    /// Publish an event of a running turn. Only the start and the end wait for the journal.
+    /// After a crash the row of the start is what finds the dead turn. The journal keeps the
+    /// order, so at the end it is also done with the events between them.
+    pub(crate) async fn publish_turn(
+        &self,
+        sid: &str,
+        kind: Kind,
+        fields: Fields,
+        stored: bool,
+    ) -> Result<(), JournalError> {
+        let lock = self.lock(sid);
+        let order = lock.lock().await;
+        let receipt = self
+            .publish_locked(order, sid, kind, fields, stored, true)
+            .await?;
+        if kind == Kind::TurnStarted || kind.is_terminal() {
+            written(receipt).await?;
+        }
+        Ok(())
+    }
+
+    /// Wait until the journal is done with the events that were published before this call.
+    pub(crate) async fn flush(&self) {
+        if !self.journal.flush().await {
+            glog!("The event journal did not finish in time.");
+        }
     }
 
     /// `order` is the lock of the session. A caller that changes state and publishes the
@@ -361,7 +396,7 @@ impl NativeEvents {
         mut fields: Fields,
         stored: bool,
         mirror: bool,
-    ) -> Result<bool, JournalError> {
+    ) -> Result<Option<JournalReceipt>, JournalError> {
         if kind == Kind::TurnStarted
             && fields.get("request_kind").and_then(Value::as_str) == Some("council")
             && let Some(id) = fields.get("turn_id").and_then(Value::as_str)
@@ -375,46 +410,28 @@ impl NativeEvents {
             .as_ref()
             .filter(|gw| gw.team().tracks_progress(sid))
             .and_then(|_| vis_gateway_core::agents::progress_field(kind, &fields));
-        let written = self
-            .publish_with(order, sid, stored, mirror, |seq| {
-                Event::new(kind, sid, seq, self.clock.wall_ms(), fields)
-            })
-            .await?;
+        let receipt = self.admit(sid, kind, fields, stored, mirror).await?;
+        drop(order);
         if let (Some(gw), Some((key, text))) = (gateway, progress)
             && let Err(error) = vis_gateway_core::agents::child_progress(&gw, sid, key, text).await
         {
             glog!(session = sid; "Cannot publish child progress: {error:?}");
         }
-        Ok(written)
+        Ok(receipt)
     }
 
     pub(crate) async fn publish_parse(
         &self,
         sid: &str,
         fields: Fields,
-    ) -> Result<bool, JournalError> {
+    ) -> Result<(), JournalError> {
         let lock = self.lock(sid);
-        let order = lock.lock().await;
-        self.publish_with(order, sid, true, true, |seq| {
+        let _order = lock.lock().await;
+        self.admit_with(sid, true, true, |seq| {
             Event::response_parse(sid, seq, self.clock.wall_ms(), fields)
         })
         .await
-    }
-
-    async fn publish_with(
-        &self,
-        order: MutexGuard<'_, ()>,
-        sid: &str,
-        stored: bool,
-        mirror: bool,
-        make: impl FnOnce(u64) -> Event,
-    ) -> Result<bool, JournalError> {
-        let receipt = self.admit_with(sid, stored, mirror, make).await?;
-        drop(order);
-        match receipt {
-            Some(receipt) => receipt.await,
-            None => Ok(false),
-        }
+        .map(drop)
     }
 
     /// The caller holds the session lock until admission to the writer queue.
@@ -425,7 +442,7 @@ impl NativeEvents {
         fields: Fields,
         stored: bool,
         mirror: bool,
-    ) -> Result<Option<vis_events::journal::JournalReceipt>, JournalError> {
+    ) -> Result<Option<JournalReceipt>, JournalError> {
         self.admit_with(sid, stored, mirror, |seq| {
             Event::new(kind, sid, seq, self.clock.wall_ms(), fields)
         })
@@ -438,8 +455,8 @@ impl NativeEvents {
         stored: bool,
         mirror: bool,
         make: impl FnOnce(u64) -> Event,
-    ) -> Result<Option<vis_events::journal::JournalReceipt>, JournalError> {
-        self.seed(sid).await?;
+    ) -> Result<Option<JournalReceipt>, JournalError> {
+        let head = self.seed(sid).await?;
         if !self.tails.lock().contains_key(sid) {
             let (mut cursor, mut stamp) = (JournalCursor::default(), FileStamp::default());
             if let Some((new_stamp, snapshot)) =
@@ -450,19 +467,20 @@ impl NativeEvents {
             }
             self.tails.lock().insert(sid.to_owned(), (cursor, stamp));
         }
-        let seq = self
-            .journal
-            .reserve(sid, self.hub.head(sid).unwrap_or_default())
-            .await?;
-        let event = make(seq);
-        self.hub
-            .publish_reserved(event.clone(), stored)
+        let seq = self.journal.reserve(sid, head).await?;
+        let event = self
+            .hub
+            .publish_reserved(make(seq), stored)
             .map_err(|error| JournalError(format!("Event sequence: {error:?}")))?;
         if let Some(gateway) = self.push.lock().upgrade() {
             crate::push::on_event(gateway, &event);
         }
         if stored || mirror {
-            self.journal.submit(event, stored).await
+            let receipt = self.journal.submit(event.clone(), stored).await?;
+            if stored && receipt.is_none() {
+                glog!(session = sid; "The event journal is full or closed. It lost {}.", event.name());
+            }
+            Ok(receipt)
         } else {
             Ok(None)
         }
@@ -673,6 +691,14 @@ impl NativeEvents {
     }
 }
 
+/// Wait for the journal. True when it has the event.
+async fn written(receipt: Option<JournalReceipt>) -> Result<bool, JournalError> {
+    match receipt {
+        Some(receipt) => receipt.await,
+        None => Ok(false),
+    }
+}
+
 fn journal_unavailable(_: JournalError) -> ApiError {
     ApiError::new(500, "internal-error", "Event journal unavailable")
 }
@@ -817,7 +843,7 @@ impl Events for NativeEvents {
             };
             self.publish_locked(order, sid, kind, payload, true, true)
                 .await
-                .map(|_| ())
+                .map(drop)
                 .map_err(|_| failed())
         })
     }

@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -33,7 +33,7 @@ static REPLACEMENT_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 struct WriteRow {
-    event: Event,
+    event: Arc<Event>,
     stored: bool,
     done: Option<oneshot::Sender<bool>>,
 }
@@ -42,6 +42,7 @@ struct WriteRow {
 enum WriteWork {
     Row(WriteRow),
     Forget(String, oneshot::Sender<io::Result<()>>),
+    Flush(oneshot::Sender<()>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -65,14 +66,16 @@ pub struct FileJournal {
 
 impl FileJournal {
     pub fn new(home: &Path, producer: String, pid: i64) -> Self {
-        Self::with_pid_check(home, producer, pid, |_| true)
+        Self::with_host(home, producer, pid, |_| true, |_, _| ())
     }
 
-    pub fn with_pid_check(
+    /// `failed` gets the first row of each run of rows that the writer cannot write.
+    pub fn with_host(
         home: &Path,
         producer: String,
         pid: i64,
         pid_alive: fn(i64) -> bool,
+        failed: fn(&Event, &io::Error),
     ) -> Self {
         let dir = home.join("gateway/events");
         let (writer, mut queue) = mpsc::channel::<WriteWork>(WRITER_CAPACITY);
@@ -80,17 +83,24 @@ impl FileJournal {
         tokio::spawn(async move {
             let mut batch = Vec::with_capacity(WRITER_BATCH);
             let mut open = Appenders::default();
+            let failing = Arc::new(AtomicBool::new(false));
             while queue.recv_many(&mut batch, WRITER_BATCH).await != 0 {
                 let output = output.clone();
                 let producer = producer.clone();
+                let failing = failing.clone();
                 (batch, open) = task::spawn_blocking(move || {
                     for work in batch.drain(..) {
                         match work {
                             WriteWork::Row(row) => {
-                                let written = write_event(
+                                let result = write_event(
                                     &output, &row.event, &producer, pid, row.stored, &mut open,
-                                )
-                                .is_ok();
+                                );
+                                let written = result.is_ok();
+                                if !failing.swap(!written, Ordering::Relaxed)
+                                    && let Err(error) = result
+                                {
+                                    failed(&row.event, &error);
+                                }
                                 if let Some(gateway) = output.parent() {
                                     markers::update(gateway, &row.event, pid, written, pid_alive);
                                 }
@@ -101,6 +111,9 @@ impl FileJournal {
                             WriteWork::Forget(sid, done) => {
                                 open.forget(&sid);
                                 let _ = done.send(remove_session(&output, &sid));
+                            }
+                            WriteWork::Flush(done) => {
+                                let _ = done.send(());
                             }
                         }
                     }
@@ -321,8 +334,25 @@ impl FileJournal {
         })
     }
 
-    /// A transient write can drop on a full queue. The receipt confirms close, not fsync.
-    pub fn submit(&self, event: Event, stored: bool) -> JournalFuture<'_, Option<JournalReceipt>> {
+    /// Wait until the writer is done with the rows that it got before this call. False if it
+    /// takes too long.
+    pub async fn flush(&self) -> bool {
+        let (done, flushed) = oneshot::channel();
+        let drained = async {
+            self.writer.send(WriteWork::Flush(done)).await.is_ok() && flushed.await.is_ok()
+        };
+        time::timeout(WRITE_TIMEOUT, drained).await == Ok(true)
+    }
+
+    /// A transient write can drop on a full queue. The receipt confirms the write, not fsync.
+    /// The writer takes rows in the order of these calls. After a receipt it is also done with
+    /// the earlier rows. `None` for a stored row: the queue stayed full, and the row is lost.
+    pub fn submit(
+        &self,
+        event: impl Into<Arc<Event>>,
+        stored: bool,
+    ) -> JournalFuture<'_, Option<JournalReceipt>> {
+        let event = event.into();
         if !stored {
             let _ = self.writer.try_send(WriteWork::Row(WriteRow {
                 event,
@@ -361,7 +391,7 @@ impl FileJournal {
         })
     }
 
-    pub fn append(&self, event: Event, stored: bool) -> JournalFuture<'_, bool> {
+    pub fn append(&self, event: impl Into<Arc<Event>>, stored: bool) -> JournalFuture<'_, bool> {
         let admitted = self.submit(event, stored);
         Box::pin(async move {
             match admitted.await? {
@@ -520,7 +550,11 @@ fn read_open_snapshot(
 /// appends to a journal, so a file with the expected length and a name can
 /// take the next row without a new open and a tail check.
 #[derive(Debug, Default)]
-struct Appenders(HashMap<String, Appender>);
+struct Appenders {
+    files: HashMap<String, Appender>,
+    /// Counts the rows, to find the file that waits the longest.
+    clock: u64,
+}
 
 #[derive(Debug)]
 #[cfg_attr(
@@ -530,21 +564,25 @@ struct Appenders(HashMap<String, Appender>);
 struct Appender {
     file: File,
     len: u64,
+    used: u64,
 }
 
-/// Open journals kept by the writer task. Older sessions open their file again.
-const APPENDERS: usize = 32;
+/// Open journals kept by the writer task. The session that was quiet the longest gives its
+/// place away. With more running turns than places, each row would open its file again.
+const APPENDERS: usize = 64;
 
 impl Appenders {
     fn forget(&mut self, sid: &str) {
-        self.0.remove(sid);
+        self.files.remove(sid);
     }
 
     /// Append to a kept file. Return `None` if the file must be opened again.
     #[cfg(unix)]
     fn append(&mut self, sid: &str, row: &[u8]) -> Option<io::Result<()>> {
         use std::os::unix::fs::{FileExt, MetadataExt};
-        let kept = self.0.get_mut(sid)?;
+        self.clock += 1;
+        let kept = self.files.get_mut(sid)?;
+        kept.used = self.clock;
         let current = kept.file.metadata().ok().filter(|meta| {
             // A removed or replaced journal has no name. Another writer changes the length.
             meta.nlink() != 0 && meta.len() == kept.len && kept.len <= MAX_JOURNAL_BYTES
@@ -553,14 +591,14 @@ impl Appenders {
             .and_then(|_| u64::try_from(row.len()).ok())
             .and_then(|row| kept.len.checked_add(row))
         else {
-            self.0.remove(sid);
+            self.files.remove(sid);
             return None;
         };
         let result = kept.file.write_all_at(row, kept.len);
         if result.is_ok() {
             kept.len = end;
         } else {
-            self.0.remove(sid);
+            self.files.remove(sid);
         }
         Some(result)
     }
@@ -568,7 +606,7 @@ impl Appenders {
     /// Only Unix keeps files. Drop any entry and open the file again.
     #[cfg(not(unix))]
     fn append(&mut self, sid: &str, _: &[u8]) -> Option<io::Result<()>> {
-        self.0.remove(sid);
+        self.files.remove(sid);
         None
     }
 
@@ -576,10 +614,19 @@ impl Appenders {
         if !cfg!(unix) {
             return;
         }
-        if self.0.len() >= APPENDERS && !self.0.contains_key(sid) {
-            self.0.clear();
+        if self.files.len() >= APPENDERS
+            && !self.files.contains_key(sid)
+            && let Some(quiet) = self
+                .files
+                .iter()
+                .min_by_key(|(_, kept)| kept.used)
+                .map(|(sid, _)| sid.clone())
+        {
+            self.files.remove(&quiet);
         }
-        self.0.insert(sid.to_owned(), Appender { file, len });
+        let used = self.clock;
+        self.files
+            .insert(sid.to_owned(), Appender { file, len, used });
     }
 }
 
@@ -596,7 +643,9 @@ fn write_event(
     if event.name() == "turn.started" {
         open.forget(event.sid());
         fs::create_dir_all(dir)?;
-        return rotate(&base.with_extension("ndjson"), &[], &row);
+        let (file, len) = rotate(&base.with_extension("ndjson"), &[], &row)?;
+        open.keep(event.sid(), file, len);
+        return Ok(());
     }
     if let Some(result) = open.append(event.sid(), &row) {
         return result;
@@ -616,7 +665,9 @@ fn write_event(
         if head.last() != Some(&b'\n') {
             head.clear();
         }
-        return rotate(&file, &head, &row);
+        let (file, len) = rotate(&file, &head, &row)?;
+        open.keep(event.sid(), file, len);
+        return Ok(());
     }
     let complete = complete_length(&mut handle, len)?;
     if complete < len {
@@ -658,7 +709,8 @@ fn complete_length(file: &mut File, len: u64) -> io::Result<u64> {
     Ok(0)
 }
 
-fn rotate(file: &Path, head: &[u8], row: &[u8]) -> io::Result<()> {
+/// Replace a journal with two rows. Return the open new file and its length.
+fn rotate(file: &Path, head: &[u8], row: &[u8]) -> io::Result<(File, u64)> {
     let dir = file
         .parent()
         .ok_or_else(|| io::Error::other("The journal path has no directory"))?;
@@ -672,12 +724,17 @@ fn rotate(file: &Path, head: &[u8], row: &[u8]) -> io::Result<()> {
         };
         let result = replacement
             .write_all(head)
-            .and_then(|_| replacement.write_all(row));
+            .and_then(|_| replacement.write_all(row))
+            .and_then(|_| Ok(replacement.metadata()?.len()));
+        // Windows cannot rename an open file, and only Unix keeps files.
+        #[cfg(not(unix))]
         drop(replacement);
-        let result = result.and_then(|_| fs::rename(&tmp, file));
+        let result = result.and_then(|len| fs::rename(&tmp, file).map(|()| len));
         if result.is_err() {
-            let _ = fs::remove_file(tmp);
+            let _ = fs::remove_file(&tmp);
         }
-        return result;
+        #[cfg(not(unix))]
+        let replacement = File::open(file)?;
+        return result.map(|len| (replacement, len));
     }
 }
