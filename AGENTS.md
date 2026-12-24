@@ -55,7 +55,7 @@
 - One dev instance: gateway on `127.0.0.1:17890`, Companion (Vite) on `127.0.0.1:15273`. Home: `~/.local/share/vis-dev-main/`.
 - Try changes on this instance and its real database. Never copy the database or home, and never start a second gateway to test.
 - Companion follows the checkout. The gateway keeps its old build until a restart. After gateway or contract changes,
-  run `cargo build --bin vis` and stop the gateway on 17890. launchd (`local.vis.dev.gateway`) starts it again
+  run `cargo build -p vis-gateway-server --bin vis` and stop the gateway on 17890. launchd (`local.vis.dev.gateway`) starts it again
   from `target/debug/vis`. Never start it by hand or from a copy of the binary.
   Its job file is `gateway.plist` in the dev home, with `ProcessType` `Interactive`. Never use `launchctl submit`:
   macOS then runs the gateway and its builds like a background service, about four times slower.
@@ -82,6 +82,9 @@ Use these tools, not `cargo test` or `npm test` in the shell. Use named argument
   `cargo run --bin vis-gen` in `bash`. Commit outputs with inputs.
 - Leave workspace checks and `.github/scripts/` to CI. Each `main` run finishes.
   The next covers all commits pushed during it.
+- Clippy in the shell: `cargo clippy -p <crate> --all-targets`. No `--no-deps` and nothing after `--`: each other
+  form makes the next one check all crates again (13-22 s, not 0.2 s). To fail on warnings, set `CARGO_BUILD_WARNINGS=deny`.
+- Name the crate with `-p` in each `cargo` command. Without it Cargo builds the libraries with other features, once more.
 - Share one `target/`. Logs and scratch files go in `/tmp`, never in `~/.cache`.
 - Never commit ad hoc tests. Use `tests/local/` or list exact paths in `.git/info/exclude` if they must live elsewhere.
 

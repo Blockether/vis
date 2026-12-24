@@ -192,7 +192,8 @@ for tool in deny shear; do
         skip "$tool" "cargo install --locked cargo-$tool"
     fi
 done
-cargo clippy --workspace --all-targets -- -D warnings
+# An argument after `--` would make Cargo check all crates again for the next plain Clippy run.
+CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets
 cargo run -q --bin vis-lint-ratchet
 cargo test --workspace
 # Workspace integration tests already build the gateway.
@@ -238,7 +239,7 @@ if command -v rustup >/dev/null 2>&1; then
         if printf '%s\n' "$windows_targets" | grep -Fxq "$target"; then
             if command -v "${target%%-*}-w64-mingw32-clang" >/dev/null 2>&1; then
                 cargo check --target "$target" --workspace --all-targets --all-features
-                cargo clippy --target "$target" --workspace --all-targets --all-features -- -D warnings
+                CARGO_BUILD_WARNINGS=deny cargo clippy --target "$target" --workspace --all-targets --all-features
                 if [ "$target" = x86_64-pc-windows-gnullvm ]; then
                     cargo run -q --bin vis-lint-ratchet -- --target "$target"
                 fi
