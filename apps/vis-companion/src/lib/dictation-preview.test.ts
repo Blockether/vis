@@ -1,19 +1,67 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
-import { createReading, paintReading } from './dictation-preview';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Reading } from './dictation-preview';
 
-it('keeps earlier words and reveals each addition in order', () => {
-  const host = createReading();
-  paintReading(host, ' Dobra, słu');
-  const first = host.firstChild;
-  const partial = host.lastChild;
-  paintReading(host, ' Dobra, słuchaj teraz mnie');
-  expect(host.firstChild).toBe(first);
-  expect(host.children[1]).toBe(partial);
-  expect(host.textContent).toBe(' Dobra, słuchaj teraz mnie');
-  expect(host.querySelectorAll('[data-dictation-change]')).toHaveLength(3);
-  expect(host.querySelector('[data-dictation-change]')?.textContent).toBe(' słuchaj');
-  paintReading(host, ' Dobra, słuchaj');
-  expect(host.textContent).toBe(' Dobra, słuchaj');
-  expect(host.firstChild).toBe(first);
+let frames: FrameRequestCallback[] = [];
+let clock = 0;
+let highlights: Map<string, Set<Range>>;
+let reading: Reading;
+
+const run = async (count: number) => {
+  // The mutation observer reports before the next frame.
+  await Promise.resolve();
+  for (let i = 0; i < count; i += 1) {
+    clock += 16;
+    frames.splice(0).forEach((frame) => frame(clock));
+  }
+};
+const hidden = () => [...(highlights.get('reveal-hidden') ?? [])].map(String).join('');
+
+beforeEach(() => {
+  clock += 10_000;
+  highlights = new Map();
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  vi.stubGlobal('CSS', { highlights });
+  vi.stubGlobal('Highlight', class extends Set<Range> {
+    constructor(...ranges: Range[]) { super(ranges); }
+  });
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
+  vi.stubGlobal('cancelAnimationFrame', () => { frames = []; });
+  reading = new Reading();
+  document.body.append(reading.host);
+});
+afterEach(() => {
+  reading.remove();
+  frames = [];
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('writes in the words of a phrase like an answer', async () => {
+  reading.paint(' Dobra, słu');
+  expect(hidden()).toBe(' Dobra, słu');
+  await run(40);
+  expect(highlights.size).toBe(0);
+  reading.paint(' Dobra, słuchaj teraz mnie');
+  await run(0);
+  expect(hidden()).toBe('chaj teraz mnie');
+  await run(40);
+  expect(highlights.size).toBe(0);
+});
+
+it('corrects a word in place, without a flash of the words after it', async () => {
+  reading.paint(' Dobra jest teraz');
+  await run(40);
+  reading.paint(' Dobre jest teraz');
+  await run(0);
+  expect(reading.host.textContent).toBe(' Dobre jest teraz');
+  expect(highlights.size).toBe(0);
+});
+
+it('leaves nothing behind when the phrase is confirmed', async () => {
+  reading.paint(' Dobra');
+  reading.remove();
+  await run(1);
+  expect(highlights.size).toBe(0);
+  expect(document.querySelector('[data-dictation-reading]')).toBeNull();
 });

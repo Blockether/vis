@@ -7,7 +7,7 @@ import type { PendingAttachment } from '../../lib/attachments';
 import { insertCommentReferences } from '../../lib/composer-comments';
 import { detachLostReferences, insertImageReferences } from '../../lib/composer-images';
 import { watchComposerInputDiagnostics } from '../../lib/diagnostics';
-import { createReading, paintReading } from '../../lib/dictation-preview';
+import { Reading } from '../../lib/dictation-preview';
 import {
   flushDraftMessages, holdLiveDraft, peekDraftMessage, readDraftMessage, watchDraftMessageExits, watchRecordingErrors,
   writeDraftMessage,
@@ -45,7 +45,7 @@ export function useDraft({
   const [prediction, setPrediction] = useState(() => suggestion?.text ?? '');
   const [prompt, setPromptSnapshot] = useState(() => peekDraftMessage(draftMessageId).text);
   // The editor shows the hypothesis, but only confirmed words belong in storage.
-  const provisional = useRef<{ draft: string; shown: string; host: HTMLElement } | null>(null);
+  const provisional = useRef<{ draft: string; shown: string; reading: Reading } | null>(null);
   const confirmedText = useCallback((value: string) => {
     const preview = provisional.current;
     return preview?.shown === value ? preview.draft : value;
@@ -59,7 +59,7 @@ export function useDraft({
     (change: SetStateAction<string>) => {
       const textarea = composerRef.current;
       const current = confirmedText(textarea?.value ?? peekDraftMessage(draftMessageId).text);
-      provisional.current?.host.remove();
+      provisional.current?.reading.remove();
       provisional.current = null;
       const next = typeof change === 'function' ? change(current) : change;
       // Application edits are immediate, even if the rendering snapshot is behind
@@ -111,7 +111,7 @@ export function useDraft({
     predictionTurn.current = suggestion?.tid ?? null;
     const textarea = composerRef.current;
     const text = peekDraftMessage(draftMessageId).text;
-    provisional.current?.host.remove();
+    provisional.current?.reading.remove();
     provisional.current = null;
     if (textarea && textarea.value !== text) textarea.value = text;
   }, [draftMessageId, suggestion]);
@@ -121,14 +121,13 @@ export function useDraft({
     const previous = provisional.current;
     const draft = previous?.draft ?? editor.value;
     const shown = withDictation(draft, voicePreview);
-    const host = previous?.host ?? createReading();
-    if (host.parentNode !== editor) {
+    const reading = previous?.reading ?? new Reading();
+    if (reading.host.parentNode !== editor) {
       editor.value = draft.trimEnd();
-      editor.append(host);
+      editor.append(reading.host);
     }
-    const words = shown.slice(draft.trimEnd().length);
-    paintReading(host, words);
-    provisional.current = { draft, shown, host };
+    reading.paint(shown.slice(draft.trimEnd().length));
+    provisional.current = { draft, shown, reading };
     editor.scrollTop = editor.scrollHeight;
   }, []);
 

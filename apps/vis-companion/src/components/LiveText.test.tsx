@@ -51,6 +51,12 @@ describe('LiveText', () => {
     expect(view.container.querySelector('[style*="reveal"]')).toBeNull();
   });
 
+  it('shows a line of the stream in a quarter of a second', async () => {
+    render(<LiveText live enters>{LONG.slice(0, 40)}</LiveText>);
+    await run(Math.floor(250 / FRAME_MS));
+    expect(highlights.size).toBe(0);
+  });
+
   it('shows restored text at once and writes in only what follows', async () => {
     const view = render(<LiveText live>Restored.</LiveText>);
     expect(highlights.size).toBe(0);

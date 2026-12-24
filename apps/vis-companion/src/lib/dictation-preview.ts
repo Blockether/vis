@@ -1,32 +1,39 @@
-import './dictation-preview.css';
+import { TextReveal, canRevealText } from './text-reveal';
 
-export function createReading() {
-  const host = document.createElement('span');
-  host.dataset.dictationReading = '';
-  return host;
-}
+/**
+ * The words of a phrase that the speech engine can still change. They are gray until it
+ * confirms them, and new words are written in like an answer (see lib/text-reveal).
+ */
+export class Reading {
+  readonly host = document.createElement('span');
+  private readonly words = document.createTextNode('');
+  private reveal: TextReveal | null = null;
 
-// GigaAM may finish a word in the next chunk. Keep its node and animation.
-export function paintReading(host: HTMLElement, words: string) {
-  const parts = words.match(/\s*\S+|\s+$/gu) ?? [];
-  let index = 0;
-  while (index < parts.length && host.children[index]?.textContent === parts[index]) index++;
-  if (index === parts.length && index === host.childElementCount) return;
-  for (let i = 0; i < index; i++) host.children[i].removeAttribute('data-dictation-change');
-
-  const partial = host.children[index];
-  if (partial?.textContent && parts[index]?.startsWith(partial.textContent)) {
-    partial.append(parts[index].slice(partial.textContent.length));
-    partial.setAttribute('data-dictation-change', '');
-    index++;
+  constructor() {
+    this.host.dataset.dictationReading = '';
+    this.host.className = 'text-dialog-hint';
+    this.host.append(this.words);
   }
-  while (host.childElementCount > index) host.lastElementChild?.remove();
-  const start = index;
-  for (; index < parts.length; index++) {
-    const word = document.createElement('span');
-    word.dataset.dictationChange = '';
-    word.style.animationDelay = Math.min(140, (index - start) * 35) + 'ms';
-    word.textContent = parts[index];
-    host.append(word);
+
+  /** The host must be in the page. A corrected word changes in place. */
+  paint(words: string): void {
+    if (this.words.data !== words) this.words.data = words;
+    if (canRevealText()) this.reveal ??= new TextReveal(this.host, { enters: true, live: true });
+  }
+
+  remove(): void {
+    this.stop();
+    this.host.remove();
+  }
+
+  /** The human changed the text around the words: keep them as usual text. */
+  keep(): void {
+    this.stop();
+    this.host.replaceWith(this.words);
+  }
+
+  private stop(): void {
+    this.reveal?.stop();
+    this.reveal = null;
   }
 }

@@ -13,14 +13,14 @@ import { wantsLiveMotion } from './live-motion';
  */
 
 /** The slowest pace, in characters per second. */
-const LEAST_PACE = 240;
+const LEAST_PACE = 480;
 /** The pace shows what waits in about this time, so the text stays close to the stream. */
-const CATCH_UP_MS = 300;
+const CATCH_UP_MS = 180;
 /** The pace follows a burst quickly and slows down gently. */
-const RISING_MS = 60;
-const FALLING_MS = 200;
+const RISING_MS = 40;
+const FALLING_MS = 150;
 /** How long one letter fades in. */
-export const REVEAL_FADE_MS = 240;
+export const REVEAL_FADE_MS = 140;
 /** A frame after a pause moves no further than this. */
 const LONGEST_FRAME_MS = 100;
 /** A text that moves to another row in this time continues there. */

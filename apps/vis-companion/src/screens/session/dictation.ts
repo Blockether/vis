@@ -73,11 +73,11 @@ export function useSpeechTranscription({
     const editor = composerRef.current;
     if (!editor || !previewActive) return;
     return () => {
-      const reading = provisional.current;
-      if (reading && editor.value === reading.shown) {
-        reading.host.remove();
-        editor.value = reading.draft;
-      }
+      const preview = provisional.current;
+      if (preview && editor.value === preview.shown) {
+        preview.reading.remove();
+        editor.value = preview.draft;
+      } else preview?.reading.keep();
       provisional.current = null;
     };
   }, [previewActive, prompt, sid, composerRef, provisional]);

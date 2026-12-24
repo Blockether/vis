@@ -287,14 +287,14 @@ describe('a press on the microphone during dictation', () => {
     transcribeVoice.mockResolvedValueOnce({ text: 'Dobrze, i' });
     await act(async () => options!.onPreview!(new Blob(['more']), new AbortController().signal));
     expect(editor().value).toBe('Dobrze, i');
-    expect(editor().querySelectorAll('[data-dictation-change]')).toHaveLength(2);
+    expect(editor().querySelector('[data-dictation-reading]')).toHaveTextContent('Dobrze, i');
     transcribeVoice.mockResolvedValueOnce({ text: 'Dobrze, i teraz' });
     await act(async () => options!.onPreview!(new Blob(['next']), new AbortController().signal));
-    expect(editor().querySelector('[data-dictation-change]')).toHaveTextContent('teraz');
+    expect(editor().querySelector('[data-dictation-reading]')).toHaveTextContent('Dobrze, i teraz');
     transcribeVoice.mockResolvedValueOnce({ text: 'Dobrze, i później' });
     fireEvent.click(mic);
     await waitFor(() => expect(editor().value).toBe('Dobrze, i później'));
-    expect(editor().querySelector('[data-dictation-change]')).toBeNull();
+    expect(editor().querySelector('[data-dictation-reading]')).toBeNull();
     expect(screen.queryByText('Добра')).not.toBeInTheDocument();
   });
 
@@ -309,6 +309,11 @@ describe('a press on the microphone during dictation', () => {
     transcribeVoice.mockResolvedValueOnce({ text: 'next' });
     await act(async () => options!.onPreview!(new Blob(['partial']), new AbortController().signal));
     expect(editor().value).toBe('Spoken words next');
+    // Only the words that can still change are gray.
+    expect(editor()).toHaveClass('text-dialog-foreground');
+    const reading = editor().querySelector('[data-dictation-reading]');
+    expect(reading).toHaveTextContent(/^next$/);
+    expect(reading).toHaveClass('text-dialog-hint');
     transcribeVoice.mockResolvedValueOnce({ text: 'next phrase' });
     fireEvent.click(mic);
     await waitFor(() => expect(editor().value).toBe('Spoken words next phrase'));
