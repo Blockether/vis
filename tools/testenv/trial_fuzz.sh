@@ -29,13 +29,13 @@ ROOT = "cargo-fuzz-0.13.2"
 ROOT_SHA = "5acfd01930e49823e58c30dd8012d3338a620377d7c7d4cc140ca4b2169400e2"
 TARGET = "x86_64-unknown-linux-gnu"
 CRATES = "https://static.crates.io/crates"
-# xz_hash entries in the official channel-rust-1.100.1.toml.
-# Manifest SHA-256: 5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273
-RUST_DIST = "https://static.rust-lang.org/dist/2026-11-27"
+# xz_hash entries in the official channel-rust-1.101.0.toml.
+# Manifest SHA-256: b750ac42a1da37e4f7cb272b27926dccfd7832a5c502ec5706a4bb9c6e1f441f
+RUST_DIST = "https://static.rust-lang.org/dist/2026-12-24"
 RUST = {
-    f"cargo-1.100.1-{TARGET}": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638",
-    f"rustc-1.100.1-{TARGET}": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
-    f"rust-std-1.100.1-{TARGET}": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+    f"cargo-1.101.0-{TARGET}": "3e345d27736d3fd84da125f6d9023c493bceaa3a8a6d5007cb3988a28fbca20e",
+    f"rustc-1.101.0-{TARGET}": "e4b015cbd2cc8abd44ab79e97f813e9f6053069ef1cb3093829d2f25e1a6baed",
+    f"rust-std-1.101.0-{TARGET}": "6114df92459b012144a6cdefd7779549344a115cb145d55541a51cba7719b3b4",
 }
 DEP_COUNT = 100
 
@@ -177,10 +177,10 @@ in_trial() {
 
 target=x86_64-unknown-linux-gnu
 for part in rustc rust-std cargo; do
-    in_trial bash "$part-1.100.1-$target/install.sh" --prefix=/work/toolchain --disable-ldconfig
+    in_trial bash "$part-1.101.0-$target/install.sh" --prefix=/work/toolchain --disable-ldconfig
 done
 rustc_version=$(in_trial /work/toolchain/bin/rustc --version)
-[[ $rustc_version == 'rustc 1.100.1 '* ]] || fail "unexpected compiler: $rustc_version"
+[[ $rustc_version == 'rustc 1.101.0 '* ]] || fail "unexpected compiler: $rustc_version"
 printf '%s\n' "$rustc_version"
 in_trial /work/toolchain/bin/cargo --version
 in_trial /work/toolchain/bin/cargo build --locked --offline --bin cargo-fuzz \

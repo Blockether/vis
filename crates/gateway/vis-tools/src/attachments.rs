@@ -266,10 +266,9 @@ fn capture(
         "file"
     });
     let label = text(opts.get("label")).map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "));
-    let data = reference.map_or_else(
-        || AttachmentData::Bytes(data),
-        |(path, size)| AttachmentData::Reference { path, size },
-    );
+    let data = reference.map_or(AttachmentData::Bytes(data), |(path, size)| {
+        AttachmentData::Reference { path, size }
+    });
     let (row, print) = store.record(
         caller,
         AttachmentDraft {

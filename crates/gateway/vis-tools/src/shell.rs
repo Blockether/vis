@@ -1467,10 +1467,9 @@ fn display_snapshot(snapshot: Value, home: Option<&std::path::Path>) -> Value {
     let id = snapshot["id"].as_str().unwrap_or_default();
     let status = snapshot["status"].as_str().unwrap_or("unknown");
     let preview = |text| {
-        home.map_or_else(
-            || std::borrow::Cow::Borrowed(text),
-            |home| std::borrow::Cow::Owned(crate::tilde(text, home)),
-        )
+        home.map_or(std::borrow::Cow::Borrowed(text), |home| {
+            std::borrow::Cow::Owned(crate::tilde(text, home))
+        })
     };
     let mut display = format!("shell {id}: {status}");
     if let Some(exit) = snapshot["exit"].as_i64() {

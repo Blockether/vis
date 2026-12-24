@@ -129,43 +129,6 @@ pub fn load_fixture(name: &str) -> Value {
     read("fixtures", name).unwrap_or_else(|e| panic!("Cannot load fixture {name:?}: {e}"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn gateway_defs_are_validated_offline() {
-        for (schema, def, sample) in [
-            (
-                "gateway",
-                "event_elided_payload",
-                json!({"event_type":"block.updated", "reason":"frame_size"}),
-            ),
-            (
-                "gateway.json",
-                "automations_list",
-                json!({"automations":[]}),
-            ),
-            (
-                "gateway",
-                "mkdir_request",
-                json!({"path":"tmp", "name":"vis"}),
-            ),
-        ] {
-            assert_schema(schema, def, &sample);
-        }
-        let invalid = validate_schema("gateway", "automations_list", &json!({"automations":[{}]}))
-            .unwrap_err();
-        assert!(invalid.contains("/automations/0"), "{invalid}");
-        assert!(validate_schema("gateway", "not_a_def", &Value::Null).is_err());
-        assert!(
-            LocalSchemas
-                .retrieve(&Uri::parse(String::from("https://example.com/gateway.json")).unwrap())
-                .is_err()
-        );
-    }
-}
-
 /// A Git repository with nested ignore files, `!` rules, folder rules, an
 /// `info/exclude` file and a global excludes file.
 #[derive(Debug)]
@@ -212,5 +175,42 @@ impl IgnoreFixture {
         let global = root.join("global-ignore");
         fs::write(&global, "*.bak\n")?;
         Ok(Self { global })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gateway_defs_are_validated_offline() {
+        for (schema, def, sample) in [
+            (
+                "gateway",
+                "event_elided_payload",
+                json!({"event_type":"block.updated", "reason":"frame_size"}),
+            ),
+            (
+                "gateway.json",
+                "automations_list",
+                json!({"automations":[]}),
+            ),
+            (
+                "gateway",
+                "mkdir_request",
+                json!({"path":"tmp", "name":"vis"}),
+            ),
+        ] {
+            assert_schema(schema, def, &sample);
+        }
+        let invalid = validate_schema("gateway", "automations_list", &json!({"automations":[{}]}))
+            .unwrap_err();
+        assert!(invalid.contains("/automations/0"), "{invalid}");
+        assert!(validate_schema("gateway", "not_a_def", &Value::Null).is_err());
+        assert!(
+            LocalSchemas
+                .retrieve(&Uri::parse(String::from("https://example.com/gateway.json")).unwrap())
+                .is_err()
+        );
     }
 }

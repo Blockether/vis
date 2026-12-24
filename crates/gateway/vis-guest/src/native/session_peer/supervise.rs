@@ -322,16 +322,13 @@ impl Core {
         if let Some(result) = &retired.result {
             return result.clone().map_err(SessionError::Lost);
         }
-        let result = retired.process.take().map_or_else(
-            || Ok(()),
-            |mut process| {
-                let stop = process.stop(StopScope::Tree, || {});
-                if stop.is_ok() && self.state().recover {
-                    (self.retired)(self.generation);
-                }
-                stop.map(drop).map_err(|error| error.to_string())
-            },
-        );
+        let result = retired.process.take().map_or(Ok(()), |mut process| {
+            let stop = process.stop(StopScope::Tree, || {});
+            if stop.is_ok() && self.state().recover {
+                (self.retired)(self.generation);
+            }
+            stop.map(drop).map_err(|error| error.to_string())
+        });
         retired.result = Some(result.clone());
         result.map_err(SessionError::Lost)
     }

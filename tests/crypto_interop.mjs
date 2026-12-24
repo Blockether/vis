@@ -1,4 +1,4 @@
-// From the workspace root with Rust 1.100.1, the WASM target and Companion Playwright:
+// From the workspace root with Rust 1.101.0, the WASM target and Companion Playwright:
 // OPENSSL=/absolute/path/to/openssl KAT=/trusted/cryptoverify-01/kat node tests/crypto_interop.mjs
 // KAT is the approved offline CRYPTOVERIFY-01 pilot, not a workspace dependency.
 // This is an explicit local gate. Missing fixtures, providers or engines fail the run.

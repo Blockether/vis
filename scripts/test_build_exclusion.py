@@ -159,14 +159,14 @@ def test_real_cargo(tmp_path, args):
         "HOME": str(root),
         "CARGO_HOME": str(root / "home"),
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
-        "RUSTUP_TOOLCHAIN": "1.100.1",
+        "RUSTUP_TOOLCHAIN": "1.101.0",
         "LC_ALL": "C",
     }
     version = subprocess.run(
         [cargo, "-V"], env=env, cwd=system, capture_output=True, timeout=10
     )
-    if not version.stdout.startswith(b"cargo 1.100.1 "):
-        pytest.skip("requires installed Cargo 1.100.1")
+    if not version.stdout.startswith(b"cargo 1.101.0 "):
+        pytest.skip("requires installed Cargo 1.101.0")
     (root / "Cargo.toml").write_text(
         '[package]\nname="probe"\nversion="0.1.0"\nedition="2024"\n[workspace]\n'
     )

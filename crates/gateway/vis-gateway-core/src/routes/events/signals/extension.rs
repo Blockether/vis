@@ -101,7 +101,7 @@ impl Gateway {
                     .map(|value| value.as_u64().filter(|n| *n <= 60_000).ok_or_else(invalid))
                     .transpose()?
                     .unwrap_or_default();
-                if !self.subscriptions.0.lock().get(id).is_some_and(&owned) {
+                if !self.subscriptions.0.lock().get(id).is_some_and(owned) {
                     return Err(not_owned());
                 }
                 // A poll that started before close returns no signal.

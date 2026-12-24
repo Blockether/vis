@@ -9,7 +9,7 @@ case "$tool" in
     *) exit 2 ;;
 esac
 pin=$("$TRIAL_INTERPRETER" -I -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-if [[ $pin != 1.100.1 ]]; then
+if [[ $pin != 1.101.0 ]]; then
     echo "Review the trial pins for release Rust $pin" >&2
     exit 1
 fi

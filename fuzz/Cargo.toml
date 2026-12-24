@@ -3,7 +3,7 @@ name = "vis-codec-fuzz"
 description = "Coverage-guided fuzzing pilot for the vis-codec decoders. Not part of the product."
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 license = "Apache-2.0"
 publish = false
 

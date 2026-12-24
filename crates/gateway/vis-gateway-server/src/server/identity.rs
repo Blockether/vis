@@ -246,7 +246,7 @@ mod tests {
                 .body(http_body_util::Full::new(hyper::body::Bytes::from("{}")))
                 .unwrap();
             {
-                let mut pending = Box::pin(answer(request));
+                let mut pending = std::pin::pin!(answer(request));
                 let mut context = std::task::Context::from_waker(std::task::Waker::noop());
                 assert!(pending.as_mut().poll(&mut context).is_pending());
             }

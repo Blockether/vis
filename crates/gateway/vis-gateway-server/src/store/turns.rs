@@ -724,7 +724,7 @@ impl NativeStore {
                 .fold((0_i64, 0_i64), |(ms, n), (step_ms, tokens)| {
                     (ms.saturating_add(step_ms), n.saturating_add(tokens))
                 });
-            Ok((time > 0 && output > 0).then(|| output as f64 * 1000.0 / time as f64))
+            Ok((time > 0 && output > 0).then_some(output as f64 * 1000.0 / time as f64))
         })
     }
 

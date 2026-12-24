@@ -657,7 +657,7 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
         .fold((0_i64, 0_i64), |(ms, n), (a, b)| {
             (ms.saturating_add(a), n.saturating_add(b))
         });
-    let rate = (elapsed > 0 && tokens > 0).then(|| 1000.0 * tokens as f64 / elapsed as f64);
+    let rate = (elapsed > 0 && tokens > 0).then_some(1000.0 * tokens as f64 / elapsed as f64);
     if let Some(rate) = rate {
         fields["tokens_per_second"] = json!(rate);
     }

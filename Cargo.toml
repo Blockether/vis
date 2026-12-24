@@ -17,7 +17,7 @@ version = "1.10.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
-rust-version = "1.100"
+rust-version = "1.101"
 
 [workspace.dependencies]
 serde = { version = "=1.0.230", features = ["derive"] }
