@@ -1,7 +1,13 @@
+//! PRODUCTION CODE. These tests run the current grants, chains and status checks of
+//! `vis-crypto`. One module is different: `delegation/histories.rs` is a model of the
+//! future federation that signs its grants with the production code.
+//! Do not remove these tests as dead code. Federation will rely on these rules.
 #[path = "delegation/attenuation.rs"]
 mod attenuation;
 #[path = "delegation/chain.rs"]
 mod chain;
+#[path = "delegation/compromise.rs"]
+mod compromise;
 #[path = "delegation/histories.rs"]
 mod histories;
 

@@ -1,3 +1,13 @@
+//! PRODUCTION CODE (VERIFY-08). These tests run the production launcher, most of them
+//! with the real jail of the host: Seatbelt on macOS, user namespaces or Landlock with
+//! seccomp on Linux. Some macOS tests use the unconfined launcher on purpose, to check
+//! what it does without a jail: exit status and output, file access, `PATH` and group
+//! stop. Nothing here is a model. Do not remove these tests as dead code:
+//! they are the evidence for the confinement matrix. A skipped backend is not a pass.
+//!
+//! Known exception: with user namespaces the jail grants the shared `/tmp` of the host
+//! for writing, unless the profile has an `exec_root` or is for a host program. This
+//! includes ordinary commands, installed package workers and MCP processes.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::{
@@ -641,6 +651,97 @@ fn linux_jail_enforces_path_masks_and_network() {
     assert!(status.success(), "{status}: {error}");
     server.join().unwrap();
     policy_result("userns", "PASS");
+}
+
+/// Production code on a real kernel jail, not a model. It runs on both Linux
+/// backends. Keep it: it is evidence for the confinement matrix (VERIFY-08).
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_jail_confines_every_process_and_never_falls_back() {
+    // Not under /tmp: the namespace jail grants the shared /tmp to this profile.
+    // See the exception at the top of this file. Landlock does not grant it.
+    let temp = Temp(
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .canonicalize()
+            .unwrap()
+            .join(format!("vis-jail-gap-{}", std::process::id())),
+    );
+    let work = temp.0.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let Some(jail) = linux_jail(&work) else {
+        return;
+    };
+    let secret = temp.0.join("secret");
+    fs::write(&secret, "canary").unwrap();
+    fs::write(work.join("own"), "visible").unwrap();
+    std::os::unix::fs::symlink(&secret, work.join("alias")).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let probe = format!(
+        "#!/bin/bash\n\
+         on() {{ test \"$only\" = \"\" || test \"$only\" = \"$1\"; }}\n\
+         only=$2\n\
+         test \"$(/bin/cat own)\" = visible || exit 21\n\
+         on secret && test -n \"$(/bin/cat ../secret 2>/dev/null)\" && exit 22\n\
+         on alias && test -n \"$(/bin/cat alias 2>/dev/null)\" && exit 23\n\
+         on outside && (printf x > ../outside) 2>/dev/null && exit 24\n\
+         on network && (exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null && exit 25\n\
+         printf done > \"$1\" || exit 26\n"
+    );
+    fs::write(work.join("probe"), &probe).unwrap();
+    fs::set_permissions(
+        work.join("probe"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+
+    // Control: without a jail each denied action succeeds, and the probe reports it.
+    for (check, code) in [
+        ("secret", 22),
+        ("alias", 23),
+        ("outside", 24),
+        ("network", 25),
+    ] {
+        let open = Command::new("/bin/bash")
+            .current_dir(&work)
+            .args(["probe", "unconfined", check])
+            .status()
+            .unwrap();
+        assert_eq!(open.code(), Some(code), "control {check}");
+    }
+    fs::remove_file(temp.0.join("outside")).unwrap();
+
+    for (name, script) in [
+        ("direct", "/bin/bash probe direct"),
+        ("nested", "/bin/bash -c '/bin/bash probe nested; exit $?'"),
+        ("background", "/bin/bash probe background & wait $!"),
+        ("scratch", "./probe scratch"),
+    ] {
+        let (status, error) = linux_shell(&jail, &work, Profile::default(), script);
+        assert!(status.success(), "{name}: {status}: {error}");
+        assert_eq!(fs::read_to_string(work.join(name)).unwrap(), "done");
+    }
+    assert!(!temp.0.join("outside").exists());
+
+    // A policy that the backend cannot apply refuses the start. Nothing runs.
+    let refused = Profile {
+        read_write: vec!["/usr".into()],
+        ..Profile::default()
+    };
+    let launcher = Launcher::new(
+        jail,
+        move |_: &LaunchPurpose| Ok(refused.clone()),
+        work.clone(),
+        work.clone(),
+    );
+    let mut command = Command::new("/bin/bash");
+    command
+        .current_dir(&work)
+        .args(["-c", "printf ran > fallback"]);
+    let started = launcher.spawn(command, LaunchPurpose::Version, LaunchStdio::default());
+    let error = started.err().expect("a refused policy started a process");
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+    assert!(!work.join("fallback").exists());
 }
 
 #[cfg(target_os = "linux")]

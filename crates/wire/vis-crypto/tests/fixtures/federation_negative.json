@@ -1,0 +1,161 @@
+{
+  "about": "Attacks that federation must refuse. pairing_model: shortest traces of the model of future code in federation_pairing.rs, one for each removed rule. stolen_key: attacks tested against production code in delegation/compromise.rs. Do not remove: the integration tests of FED-03 use this list.",
+  "pairing_model": [
+    {
+      "removed_rule": "any_signer",
+      "steps": [
+        "East accepts session 0 with challenge 2",
+        "East commits session 0 on Accepted signed by East for Terms { initiator: East, responder: West, scope: Narrow, initiator_challenge: 0, responder_challenge: 2 }"
+      ],
+      "violation": "WrongSigner"
+    },
+    {
+      "removed_rule": "unsigned_peers",
+      "steps": [
+        "East accepts session 1 with challenge 2",
+        "West accepts session 2 with challenge 1",
+        "West commits session 2 on Accepted signed by East for Terms { initiator: East, responder: Relay, scope: Narrow, initiator_challenge: 1, responder_challenge: 2 }"
+      ],
+      "violation": "WrongPeer"
+    },
+    {
+      "removed_rule": "unordered_roles",
+      "steps": [
+        "East accepts session 0 with challenge 4",
+        "West accepts session 4 with challenge 0",
+        "East commits session 0 on Accepted signed by West for Terms { initiator: West, responder: East, scope: Narrow, initiator_challenge: 4, responder_challenge: 0 }"
+      ],
+      "violation": "WrongRole"
+    },
+    {
+      "removed_rule": "unsigned_scope",
+      "steps": [
+        "East accepts session 0 with challenge 3",
+        "West accepts session 3 with challenge 0",
+        "East commits session 0 on Accepted signed by West for Terms { initiator: East, responder: West, scope: Wide, initiator_challenge: 0, responder_challenge: 3 }"
+      ],
+      "violation": "WrongScope"
+    },
+    {
+      "removed_rule": "unsigned_challenges",
+      "steps": [
+        "East accepts session 0 with challenge 2",
+        "West accepts session 2 with challenge 1",
+        "East commits session 0 on Accepted signed by West for Terms { initiator: East, responder: West, scope: Narrow, initiator_challenge: 1, responder_challenge: 2 }"
+      ],
+      "violation": "StaleChallenge"
+    },
+    {
+      "removed_rule": "any_purpose",
+      "steps": [
+        "East accepts session 0 with challenge 2",
+        "East commits session 0 on OtherPurpose signed by West for Terms { initiator: East, responder: West, scope: Narrow, initiator_challenge: 0, responder_challenge: 2 }"
+      ],
+      "violation": "WrongPurpose"
+    },
+    {
+      "removed_rule": "either_signature",
+      "steps": [
+        "East accepts session 0 with challenge 2",
+        "East commits session 0 on BrokenAlgorithm signed by West for Terms { initiator: East, responder: West, scope: Narrow, initiator_challenge: 0, responder_challenge: 2 }"
+      ],
+      "violation": "Forged"
+    },
+    {
+      "removed_rule": "no_deadline",
+      "steps": [
+        "East accepts session 1 with challenge 2",
+        "deadline passes",
+        "East commits session 1 on RelayKey signed by Relay for Terms { initiator: East, responder: Relay, scope: Narrow, initiator_challenge: 1, responder_challenge: 2 }"
+      ],
+      "violation": "Expired"
+    },
+    {
+      "removed_rule": "challenge_in_memory",
+      "steps": [
+        "East accepts session 1 with challenge 2",
+        "East commits session 1 on RelayKey signed by Relay for Terms { initiator: East, responder: Relay, scope: Narrow, initiator_challenge: 1, responder_challenge: 2 }",
+        "both gateways restart",
+        "East commits session 1 on RelayKey signed by Relay for Terms { initiator: East, responder: Relay, scope: Narrow, initiator_challenge: 1, responder_challenge: 2 }"
+      ],
+      "violation": "Replayed"
+    }
+  ],
+  "stolen_key": [
+    {
+      "layer": "grant",
+      "attack": "other_resource",
+      "change": "grants a resource that the parent does not name"
+    },
+    {
+      "layer": "grant",
+      "attack": "other_action",
+      "change": "grants an action that the parent does not name"
+    },
+    {
+      "layer": "grant",
+      "attack": "right_not_delegable",
+      "change": "passes on a right that the parent marks as not delegable"
+    },
+    {
+      "layer": "grant",
+      "attack": "same_depth",
+      "change": "keeps the depth of the parent"
+    },
+    {
+      "layer": "grant",
+      "attack": "longer_life",
+      "change": "expires after the parent"
+    },
+    {
+      "layer": "grant",
+      "attack": "earlier_start",
+      "change": "starts before the parent"
+    },
+    {
+      "layer": "grant",
+      "attack": "other_gateway",
+      "change": "names another gateway"
+    },
+    {
+      "layer": "grant",
+      "attack": "own_root",
+      "change": "presents a grant of the stolen key without a parent"
+    },
+    {
+      "layer": "grant",
+      "attack": "root_impersonation",
+      "change": "signs a grant in the name of the root"
+    },
+    {
+      "layer": "status",
+      "attack": "forged_live_answer",
+      "change": "signs a live answer in the name of the gateway"
+    },
+    {
+      "layer": "status",
+      "attack": "replayed_challenge",
+      "change": "replays a live answer for another challenge"
+    },
+    {
+      "layer": "status",
+      "attack": "changed_time",
+      "change": "replays a live answer for another time"
+    },
+    {
+      "layer": "status",
+      "attack": "forged_revocation",
+      "change": "signs a revocation in the name of the issuer"
+    },
+    {
+      "layer": "status",
+      "attack": "revocation_as_live_answer",
+      "change": "presents a revocation as a live answer"
+    },
+    {
+      "layer": "status",
+      "attack": "live_answer_as_revocation",
+      "change": "presents a live answer as a revocation"
+    }
+  ]
+}
