@@ -325,8 +325,8 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// The dev instance keeps its gateway home below `~/.local`, a folder that the
-    /// Python package asks for. No session had Python tools, and nothing said why.
+    /// The dev instance keeps its gateway home below `~/.local`, a folder that one
+    /// package asks for. No session had the tools of that package, and nothing said why.
     #[test]
     fn each_built_in_loads_with_the_gateway_home_in_a_folder_it_asks_for() {
         let root = place("nested-home");

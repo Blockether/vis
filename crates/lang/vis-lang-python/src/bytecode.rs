@@ -1,8 +1,8 @@
-//! Compiled Python files, kept between the test runs of one session.
+//! Compiled source files, kept between the test runs of one session.
 //!
 //! Without them each run compiles the project and all its packages again.
 //! A run moves the folder into its own workspace and back, so runs at the same
-//! time never share it. It holds code that Python runs, so sessions do not share
+//! time never share it. It holds code that a run executes, so sessions do not share
 //! it either.
 
 use std::{
@@ -23,7 +23,7 @@ impl Bytecode {
     /// Vis removes the temporary folder of a call when the call ends.
     pub(crate) fn take(session: &Path, workspace: &Path) -> Self {
         let taken = Self {
-            kept: session.join("vis-lang-python-bytecode"),
+            kept: session.join("bytecode"),
             used: workspace.join("bytecode"),
             started: SystemTime::now(),
         };
@@ -47,7 +47,7 @@ impl Bytecode {
 
 /// Remove each file that a run since `started` compiled from a source as new as the run.
 ///
-/// Python compares the size of a source and its time in whole seconds. A later edit
+/// The interpreter compares the size of a source and its time in whole seconds. A later edit
 /// in the same second can look unchanged. One second more covers a coarse file clock.
 /// Nobody edits installed packages between two runs, so the walk skips them.
 fn remove_unsettled(directory: &Path, started: SystemTime) -> std::io::Result<()> {
@@ -80,7 +80,7 @@ fn source_seconds(compiled: &[u8]) -> Option<u64> {
         let bytes = compiled.get(at..at.checked_add(4)?)?;
         Some(u32::from_le_bytes(bytes.try_into().ok()?))
     };
-    // Flags other than zero mean that Python compares a hash.
+    // Flags other than zero mean that the interpreter compares a hash.
     (word(4)? == 0).then(|| word(8).map(u64::from)).flatten()
 }
 
@@ -143,23 +143,23 @@ mod tests {
         assert!(settled.exists() && package.exists());
     }
 
-    /// Two edits of the same size in one second must both reach Python.
+    /// Two edits of the same size in one second must both reach the interpreter.
     #[test]
-    fn python_sees_each_of_two_edits_in_one_second() {
-        let Some(python) = ["python3", "python"].into_iter().find(|name| {
+    fn each_of_two_edits_in_one_second_runs() {
+        let Some(program) = ["python3", "python"].into_iter().find(|name| {
             let run = Command::new(name).arg("--version").output();
             run.is_ok_and(|done| done.status.success())
         }) else {
             return;
         };
-        let root = scratch("python");
+        let root = scratch("edits");
         let source = root.0.join("answer.py");
         let run = |step: usize| {
             let workspace = root.0.join(format!("run-{step}"));
             std::fs::create_dir(&workspace).unwrap();
             std::fs::write(&source, format!("print({step})\n")).unwrap();
             let bytecode = Bytecode::take(&root.0, &workspace);
-            let done = Command::new(python)
+            let done = Command::new(program)
                 .args(["-c", "import answer"])
                 .current_dir(&root.0)
                 .env("PYTHONPYCACHEPREFIX", bytecode.path())
