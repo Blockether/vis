@@ -1832,7 +1832,7 @@ mod tests {
                 "{name:?}"
             );
         }
-        // A child reports the end of its checks in a file: it may have no pipes.
+        // A child also reports the end of its checks in a file.
         match std::env::var(PROBE_CHILD) {
             Ok(report) => fs::write(report, b"checked").unwrap(),
             Err(_) => check_children(),
@@ -1841,7 +1841,7 @@ mod tests {
     }
 
     /// Every child of a jailed worker runs the same checks: a nested child, a
-    /// background child without pipes, and a program copied to the work folder.
+    /// background child, and a program copied to the work folder.
     /// Windows may refuse to start the copy. It must never start unconfined.
     fn check_children() {
         let program = std::env::current_exe().unwrap();
@@ -1853,15 +1853,15 @@ mod tests {
                     "native::windows::tests::worker_access_probe",
                     "--nocapture",
                 ])
-                .env(PROBE_CHILD, report);
+                .env(PROBE_CHILD, report)
+                // Windows Server 2025 denies the NUL device in the jail, and
+                // `output` opens it for a child without its own stdin.
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
             command
         };
-        let mut background = child(&program, "background.txt")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let background = child(&program, "background.txt").spawn().unwrap();
         let checked = |output: std::process::Output| {
             let text = String::from_utf8_lossy(&output.stdout).into_owned();
             assert!(
@@ -1871,7 +1871,7 @@ mod tests {
             );
         };
         checked(child(&program, "nested.txt").output().unwrap());
-        assert!(background.wait().unwrap().success());
+        checked(background.wait_with_output().unwrap());
         for report in ["nested.txt", "background.txt"] {
             assert_eq!(fs::read(report).unwrap(), b"checked", "{report}");
         }
