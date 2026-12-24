@@ -185,6 +185,32 @@ fn dispatcher_moves_decoded_arguments_to_handler() {
 }
 
 #[test]
+fn a_frame_whose_wait_ended_does_not_stop_the_writer() {
+    let (tx, _calls) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        assert_eq!(peer.frame(), json!({"late":true}));
+        let eval = peer.recv("eval")["id"].clone();
+        peer.terminal(&eval, 0);
+        let _ = peer.frame();
+    });
+    {
+        let bytes = b"{\"late\":true}\n".to_vec();
+        let mut state = session.core.state();
+        state.urgent_bytes += bytes.capacity();
+        state.urgent.push_back(Message {
+            request: Some(u64::MAX),
+            bytes,
+        });
+    }
+    session.core.changed.notify_all();
+    assert!(session.eval("", None, FOREGROUND).unwrap().reusable);
+    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
 fn reader_admits_independent_invokes_and_fences_retained_output() {
     let (tx, rx) = mpsc::channel();
     let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {

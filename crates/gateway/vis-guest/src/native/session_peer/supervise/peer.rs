@@ -112,7 +112,10 @@ fn take(core: &Core, active: &mut Option<ReplyBlob>) -> io::Result<Option<Messag
 
 fn commit(core: &Core, state: &mut State, message: &Message) {
     if let Some(id) = message.request {
-        state.pending.get_mut(&id).expect("message registered").sent = true;
+        // The wait for the reply can end while the frame is still in the queue.
+        if let Some(pending) = state.pending.get_mut(&id) {
+            pending.sent = true;
+        }
         if let Some(eval) = state.eval.as_mut().filter(|eval| eval.id == id) {
             eval.clock = Some(Clock::new(Instant::now(), eval.foreground));
         }
