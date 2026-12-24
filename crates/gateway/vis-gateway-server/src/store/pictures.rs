@@ -107,13 +107,18 @@ impl Pictures {
         let queue = Lock::new(raw);
         thread::scope(|scope| {
             for _ in 0..threads {
-                scope.spawn(|| {
-                    while let Some(raw) = { queue.lock().pop() } {
-                        let _: Ready = self.prepare(&raw);
-                    }
-                });
+                scope.spawn(|| self.prepare_queued(&queue));
             }
         });
+    }
+
+    fn prepare_queued(&self, queue: &Lock<Vec<Raw>>) {
+        loop {
+            // The guard ends here, so the other threads take their pictures meanwhile.
+            let next = queue.lock().pop();
+            let Some(raw) = next else { return };
+            drop(self.prepare(&raw));
+        }
     }
 }
 

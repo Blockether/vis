@@ -302,7 +302,7 @@ impl Activity {
             p.native = Some(view);
             p.unsent = true;
         }
-        let _ = self.send().await;
+        drop(self.send().await);
     }
 
     /// Send the newest view. Calls that waited for the same view send nothing.

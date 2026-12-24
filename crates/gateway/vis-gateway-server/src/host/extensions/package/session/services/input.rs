@@ -165,7 +165,7 @@ impl Inputs {
                 Ok(id) => Ok(json!({"id":id})),
                 Err(receipt) => {
                     relay.after_turn(&gw, sid).await;
-                    let _ = receipt.close(&gw, true).await;
+                    drop(receipt.close(&gw, true).await);
                     Err(stopped())
                 }
             };

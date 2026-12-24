@@ -52,13 +52,13 @@ fn remember(epoch: u64, key: Identity, value: Value, size: usize) {
     if cache.epoch != epoch {
         return;
     }
-    while cache.declarations.len() >= 256 || cache.bytes + size > 32 * 1024 * 1024 {
+    while cache.declarations.len() >= 256 || cache.bytes.saturating_add(size) > 32 * 1024 * 1024 {
         let Some((_, _, removed)) = cache.declarations.pop_front() else {
             break;
         };
-        cache.bytes -= removed;
+        cache.bytes = cache.bytes.saturating_sub(removed);
     }
-    cache.bytes += size;
+    cache.bytes = cache.bytes.saturating_add(size);
     cache.declarations.push_back((key, value, size));
 }
 

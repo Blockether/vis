@@ -408,6 +408,26 @@ fn user_attachment(mut row: serde_json::Map<String, Value>) -> Option<db::NewAtt
     })
 }
 
+/// The request as the model got it.
+fn sent_request(row: &db::TurnHistory, duty: Option<&crate::turns::Duty>) -> String {
+    let request = row.user_request.as_deref().unwrap_or_default();
+    row.council.as_ref().map_or_else(
+        || request.to_owned(),
+        |(entry, author)| crate::turns::council_request(duty, *entry, author, request),
+    )
+}
+
+/// The prose of the reply that the turn saved.
+fn reply_text(row: &db::TurnHistory) -> String {
+    let items = row.content.as_ref().and_then(Value::as_array);
+    let items = items.into_iter().flatten();
+    items
+        .filter(|item| item["type"] == "prose")
+        .filter_map(|item| item["text"].as_str().or_else(|| item["markdown"].as_str()))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 impl NativeStore {
     /// End the obligations this turn saw, and its own task entry.
     pub(crate) fn interrupt_council(
@@ -540,22 +560,9 @@ impl NativeStore {
                 // The previous turn can still hold this snapshot.
                 let history = std::sync::Arc::make_mut(&mut history);
                 let start = history.messages.len();
-                let mut request = row.user_request.unwrap_or_default();
-                if let Some((entry, author)) = &row.council {
-                    request =
-                        crate::turns::council_request(duty.as_ref(), *entry, author, &request);
-                }
+                let request = sent_request(&row, duty.as_ref());
                 let turn = row.turn_pos as u64 + 1;
-                let reply = row
-                    .content
-                    .as_ref()
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter(|item| item["type"] == "prose")
-                    .filter_map(|item| item["text"].as_str().or_else(|| item["markdown"].as_str()))
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
+                let reply = reply_text(&row);
                 let kind = match row.request_kind {
                     db::RequestKind::User => MessageKind::UserRequest,
                     db::RequestKind::Council => MessageKind::CouncilMessage,
@@ -1011,10 +1018,11 @@ impl NativeStore {
         ended: Option<Value>,
     ) -> StoreFuture<'_, bool> {
         self.call(move |w| {
-            let revision = goal["revision"]
+            let before = goal["revision"]
                 .as_i64()
+                .and_then(|revision| revision.checked_sub(1))
                 .ok_or(db::Error::Invalid("Invalid goal revision."))?;
-            w.db.session_compare_goal(&sid, revision - 1, &goal, ended.as_ref())
+            w.db.session_compare_goal(&sid, before, &goal, ended.as_ref())
         })
     }
 

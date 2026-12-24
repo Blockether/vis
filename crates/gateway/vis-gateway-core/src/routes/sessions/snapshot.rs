@@ -17,12 +17,11 @@ pub(in crate::routes) async fn size_limit(g: &Gateway) -> usize {
     let limit = configuration
         .machine_setting("session_snapshot_limit")
         .await;
-    (match limit.as_ref().and_then(serde_json::Value::as_str) {
-        Some("256_mib") => 256,
-        Some("512_mib") => 512,
-        _ => 1024,
-    }) * 1024
-        * 1024
+    match limit.as_ref().and_then(serde_json::Value::as_str) {
+        Some("256_mib") => 256 << 20,
+        Some("512_mib") => 512 << 20,
+        _ => 1 << 30,
+    }
 }
 
 pub(super) fn export<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {

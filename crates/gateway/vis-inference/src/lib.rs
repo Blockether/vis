@@ -221,6 +221,27 @@ impl NativeInference {
         self.work.asr.speech_detector().map_err(failure)
     }
 
+    /// Add samples to an utterance that a provider hears at its end.
+    fn feed_remote(&self, id: &str, offset: u32, pcm: &[i16]) -> Result<(), ApiError> {
+        let start = usize::try_from(offset).unwrap_or(usize::MAX);
+        let end = start.saturating_add(pcm.len());
+        let mut remote = self.remote.1.lock();
+        if end > MAX_LIVE_SAMPLES {
+            remote.remove(id);
+            return Err(failure("Invalid speech offset or sample limit"));
+        }
+        let Some(utterance) = remote.get_mut(id) else {
+            return Ok(());
+        };
+        if utterance.pcm.len() < end {
+            utterance.pcm.resize(end, 0);
+        }
+        if let Some(part) = utterance.pcm.get_mut(start..end) {
+            part.copy_from_slice(pcm);
+        }
+        Ok(())
+    }
+
     /// The completion receiver is ready only after the native synth has returned.
     /// Drop the PCM stream to stop generation at the next native callback.
     pub fn start_live_speech(
@@ -669,18 +690,7 @@ impl Inference for NativeInference {
                     vec![LiveUpdate::Opened]
                 }
                 LiveWork::FeedAsr { offset, pcm } if held => {
-                    let start = offset as usize;
-                    let end = start.saturating_add(pcm.len());
-                    if end > MAX_LIVE_SAMPLES {
-                        self.remote.1.lock().remove(&id);
-                        return Err(failure("Invalid speech offset or sample limit"));
-                    }
-                    if let Some(utterance) = self.remote.1.lock().get_mut(&id) {
-                        if utterance.pcm.len() < end {
-                            utterance.pcm.resize(end, 0);
-                        }
-                        utterance.pcm[start..end].copy_from_slice(&pcm);
-                    }
+                    self.feed_remote(&id, offset, &pcm)?;
                     Vec::new()
                 }
                 LiveWork::FinishAsr if held => {

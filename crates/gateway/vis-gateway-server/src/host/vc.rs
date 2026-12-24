@@ -356,8 +356,8 @@ fn status(top: &Path) -> Value {
         std::thread::Builder::new().spawn(read).ok()
     });
     let Some(reader) = reader else {
-        let _ = child.kill();
-        let _ = child.wait();
+        drop(child.kill());
+        drop(child.wait());
         return failed();
     };
     let started = Instant::now();

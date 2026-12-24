@@ -444,12 +444,12 @@ impl Factories for NativeExecution {
             ))]
             let provider =
                 if let Some(lease) = self.runtime.provider_scope(&facts.session.id, true).await? {
-                    if route.is_none() {
-                        route = lease.session_default(facts).map(|pin| Route {
+                    route = route.or_else(|| {
+                        lease.session_default(facts).map(|pin| Route {
                             provider: pin.provider,
                             model: pin.model,
-                        });
-                    }
+                        })
+                    });
                     let project = providers::project_key(facts);
                     Arc::new(
                         providers::project::driver(&self.runtime, &provider, &project, lease).await,
@@ -502,13 +502,8 @@ impl Factories for NativeExecution {
             )))]
             let (tools, definitions, source_key, language, runtime_prompt) = {
                 let _ = turn;
-                (
-                    Arc::new(Unavailable) as Arc<dyn Tools>,
-                    vec![],
-                    String::new(),
-                    None,
-                    None,
-                )
+                let tools: Arc<dyn Tools> = Arc::new(Unavailable);
+                (tools, vec![], String::new(), None, None)
             };
             #[cfg(any(
                 all(
@@ -519,17 +514,13 @@ impl Factories for NativeExecution {
             ))]
             let (tools, definitions, source_key, language, runtime_prompt) = tool.map_or_else(
                 || {
-                    (
-                        Arc::new(Unavailable) as Arc<dyn Tools>,
-                        vec![],
-                        String::new(),
-                        None,
-                        None,
-                    )
+                    let tools: Arc<dyn Tools> = Arc::new(Unavailable);
+                    (tools, vec![], String::new(), None, None)
                 },
                 |(tools, definition, source_key, language, prompt)| {
+                    let tools: Arc<dyn Tools> = tools;
                     (
-                        tools as Arc<dyn Tools>,
+                        tools,
                         vec![definition],
                         source_key,
                         Some(language),

@@ -55,13 +55,13 @@ impl Replay {
             .map_or(messages.len(), |(_, span)| span.start);
         // Without prior turns, a child has messages of its parent there. Only the last request
         // is its own.
-        let start = match &self.prior {
-            Some(prior) => prior.start.saturating_add(prior.count),
-            None => messages
-                .get(..first)
-                .and_then(|base| base.iter().rposition(is_request))
-                .unwrap_or(first),
-        };
+        let start = self.prior.as_ref().map_or_else(
+            || {
+                let base = messages.get(..first).unwrap_or_default();
+                base.iter().rposition(is_request).unwrap_or(first)
+            },
+            |prior| prior.start.saturating_add(prior.count),
+        );
         let request = messages.get(start..first).unwrap_or_default();
         entries.extend(request.iter().enumerate().map(|(offset, message)| Entry {
             message: message.clone(),

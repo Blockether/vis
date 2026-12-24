@@ -140,11 +140,11 @@ impl Process {
         if status.is_none() {
             // Keep the spawning thread alive while the process is reaped. When the system
             // refuses a thread, the killed process stays unreaped until the gateway ends.
-            let _ = thread::Builder::new().spawn(move || {
+            drop(thread::Builder::new().spawn(move || {
                 #[cfg(target_os = "linux")]
                 let _spawn_thread = spawn_thread;
-                let _ = child.wait();
-            });
+                drop(child.wait());
+            }));
             return Err(Error::Deadline("shutdown"));
         }
         captured

@@ -828,6 +828,13 @@ impl Slot {
         }
     }
 
+    /// Tell the caller what the provider keeps of this request.
+    async fn emit_cache(&self, sent: Option<Checkpoint>) {
+        if let Some(sent) = sent {
+            self.emit(ProviderFrame::Cache(Box::new(sent))).await;
+        }
+    }
+
     async fn emit(&self, frame: ProviderFrame) {
         self.frame.replace(Some(frame));
         // Stop reading until the caller consumes this frame.
@@ -1407,82 +1414,80 @@ impl ModelDriver {
                 account: pick.account.as_deref(),
             };
             let start = self.now();
-            match self
-                .run_pick(call, slot, target, standby.is_some(), || {
-                    let event =
-                        pending
-                            .take()
-                            .zip(last.as_ref())
-                            .and_then(|((from, elapsed), failed)| {
+            let failed =
+                match self
+                    .run_pick(call, slot, target, standby.is_some(), || {
+                        let event = pending.take().zip(last.as_ref()).and_then(
+                            |((from, elapsed), failed)| {
                                 fallback_event(from, pick, failed, self.0.clock.wall_ms(), elapsed)
-                            });
-                    // A route the router refused sent nothing, but the switch is still a fallback.
-                    let event = event.or_else(|| {
-                        skipped.take().map(|from: &Pick| {
-                            serde_json::json!({"event/type":"llm.routing/provider-fallback",
+                            },
+                        );
+                        // A route the router refused sent nothing, but the switch is still a fallback.
+                        let event = event.or_else(|| {
+                            skipped.take().map(|from: &Pick| {
+                                serde_json::json!({"event/type":"llm.routing/provider-fallback",
                                     "reason":"provider-unavailable",
                                     "from-provider":from.provider,"from-model":from.model,
                                     "to-provider":pick.provider,"to-model":pick.model,
                                     "at-ms":self.0.clock.wall_ms(),"error":"Provider unavailable"})
-                        })
-                    });
-                    trace.extend(event);
-                })
-                .await
-            {
-                Ok(mut reply) => {
-                    reply.continuation.routing_trace = trace;
-                    reply.continuation.account.clone_from(&pick.account);
-                    self.charge_pick(
-                        &fleet,
-                        target,
-                        reply.route.as_ref(),
-                        reply.usage.as_ref(),
-                        reply.continuation.model_fallback.as_ref(),
-                    );
-                    return Ok(reply);
-                }
-                Err(failed) => {
-                    if let Some(recovery) = failed.recovery.as_deref() {
+                            })
+                        });
+                        trace.extend(event);
+                    })
+                    .await
+                {
+                    Ok(mut reply) => {
+                        reply.continuation.routing_trace = trace;
+                        reply.continuation.account.clone_from(&pick.account);
                         self.charge_pick(
                             &fleet,
                             target,
-                            recovery.served.as_ref(),
-                            recovery.usage.as_ref(),
-                            recovery.fallback.as_ref(),
+                            reply.route.as_ref(),
+                            reply.usage.as_ref(),
+                            reply.continuation.model_fallback.as_ref(),
                         );
+                        return Ok(reply);
                     }
-                    if self.ends_routing(&failed) {
-                        return Err(failed);
-                    }
-                    if failed.class.category != Category::ModelUnavailable {
-                        // A block of one model leaves the account's other models (step 5).
-                        tried.insert(if self.model_blocked(pick) {
-                            router::model_key(&key, &pick.model)
-                        } else {
-                            key
-                        });
-                    }
-                    if slot.shown.load(Ordering::SeqCst) {
-                        if standby.is_none() {
-                            return Err(failed);
-                        }
-                        slot.retry(target.model, &failed, (1, 1), 0).await;
-                    }
-                    // A route that sent nothing keeps the evidence of a real failure.
-                    let sent = !matches!(
-                        failed.failure.code.as_deref(),
-                        Some("rate-limited" | "provider-unavailable")
-                    );
-                    if sent {
-                        pending = Some((pick, self.now().saturating_sub(start)));
-                        last = Some(failed);
-                    } else {
-                        skipped.get_or_insert(pick);
-                        if last.is_none() {
-                            last = Some(failed);
-                        }
-                    }
+                    Err(failed) => failed,
+                };
+            if let Some(recovery) = failed.recovery.as_deref() {
+                self.charge_pick(
+                    &fleet,
+                    target,
+                    recovery.served.as_ref(),
+                    recovery.usage.as_ref(),
+                    recovery.fallback.as_ref(),
+                );
+            }
+            if self.ends_routing(&failed) {
+                return Err(failed);
+            }
+            if failed.class.category != Category::ModelUnavailable {
+                // A block of one model leaves the account's other models (step 5).
+                tried.insert(if self.model_blocked(pick) {
+                    router::model_key(&key, &pick.model)
+                } else {
+                    key
+                });
+            }
+            if slot.shown.load(Ordering::SeqCst) {
+                if standby.is_none() {
+                    return Err(failed);
+                }
+                slot.retry(target.model, &failed, (1, 1), 0).await;
+            }
+            // A route that sent nothing keeps the evidence of a real failure.
+            let sent = !matches!(
+                failed.failure.code.as_deref(),
+                Some("rate-limited" | "provider-unavailable")
+            );
+            if sent {
+                pending = Some((pick, self.now().saturating_sub(start)));
+                last = Some(failed);
+            } else {
+                skipped.get_or_insert(pick);
+                if last.is_none() {
+                    last = Some(failed);
                 }
             }
         }
@@ -1832,9 +1837,8 @@ impl ModelDriver {
                             },
                         );
                     }
-                    if let Some(sent) = prepared.and_then(|cache| cache.answered(&reply)) {
-                        slot.emit(ProviderFrame::Cache(Box::new(sent))).await;
-                    }
+                    slot.emit_cache(prepared.and_then(|cache| cache.answered(&reply)))
+                        .await;
                     return Ok(reply);
                 }
                 Err(failed) => failed,

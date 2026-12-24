@@ -45,7 +45,7 @@ pub(crate) struct Entry {
 
 impl Prior {
     /// The settled turns as the model sees them. `shown` marks each summary that is out.
-    pub fn entries(&self, visible: &Visibility<'_>, shown: &mut [bool]) -> Vec<Entry> {
+    pub(crate) fn entries(&self, visible: &Visibility<'_>, shown: &mut [bool]) -> Vec<Entry> {
         let history = &self.history;
         let mut places = vec![(Scope::default(), false); history.messages.len()];
         let turns = history.turns.iter().map(|(turn, span)| {
@@ -56,28 +56,24 @@ impl Prior {
             (place, span)
         });
         for (place, span) in turns.chain(history.steps.iter().map(|(at, span)| (*at, span))) {
-            for (offset, slot) in places
-                .get_mut(span.clone())
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                *slot = (place, offset == 0);
+            let slots = places.get_mut(span.clone()).unwrap_or_default();
+            slots.fill((place, false));
+            if let Some((_, is_start)) = slots.first_mut() {
+                *is_start = true;
             }
         }
         let mut entries = Vec::new();
         self.walk(visible, |span, owner| {
             if let Some(index) = owner {
-                if let Some(sent) = shown.get_mut(index)
-                    && !std::mem::replace(sent, true)
-                    && let Some(message) = visible.intents().get(index).and_then(fold_message)
-                {
-                    entries.push(Entry {
-                        message,
-                        place: places.get(span.start).copied().unwrap_or_default().0,
-                        is_start: false,
-                    });
-                }
+                let is_sent = shown
+                    .get_mut(index)
+                    .is_none_or(|sent| std::mem::replace(sent, true));
+                let intent = visible.intents().get(index).filter(|_| !is_sent);
+                entries.extend(intent.and_then(fold_message).map(|message| Entry {
+                    message,
+                    place: places.get(span.start).copied().unwrap_or_default().0,
+                    is_start: false,
+                }));
                 return;
             }
             let messages = history.messages.get(span.clone()).unwrap_or_default();
@@ -417,7 +413,7 @@ fn goal_turn(db: &dyn db::Store, sid: &str, rows: &[db::TurnHistory]) -> db::Res
     let turn = rows.iter().rev().find(is_set_by);
     Ok(turn
         .filter(|_| goal.status.visible())
-        .map(|row| row.turn_pos as u64 + 1))
+        .and_then(|row| u64::try_from(row.turn_pos).ok()?.checked_add(1)))
 }
 
 /// What a fold can hide.

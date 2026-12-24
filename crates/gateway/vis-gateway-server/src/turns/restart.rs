@@ -22,6 +22,17 @@ impl NativeTurns {
         }
     }
 
+    /// A task that still runs can start another one before it stops.
+    pub(super) async fn stop_tasks(&self) {
+        loop {
+            let mut tasks = self.0.tasks.take();
+            if tasks.is_empty() {
+                return;
+            }
+            tasks.shutdown().await;
+        }
+    }
+
     pub(super) async fn drain_turns(&self, timeout: u64, grace: u64) -> Result<Drain, ApiError> {
         self.0.runs.lock().draining = true;
         let forced = self.wait_until_idle(timeout).await;

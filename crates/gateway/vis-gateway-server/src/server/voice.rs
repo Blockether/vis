@@ -243,7 +243,7 @@ impl VoiceMedia for Registry {
                 .replace('/', "_");
             let ticket_key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
             let ticket_tag = hmac::sign(&ticket_key, digest(&SHA256, ticket.as_bytes()).as_ref());
-            let now = Instant::now();
+            let until = Instant::now() + LEASE;
             let lease = Lease {
                 dictation,
                 dictation_title: request.body["title"].as_str().map(str::to_owned),
@@ -251,10 +251,10 @@ impl VoiceMedia for Registry {
                 id: id.clone(),
                 ticket_key,
                 ticket_tag,
-                ticket_until: now + LEASE,
+                ticket_until: until,
                 admission: TicketAdmission::new(request.origin),
                 active: AtomicBool::new(false),
-                deadline: Lock::new(now + LEASE),
+                deadline: Lock::new(until),
                 closed: watch::channel(None).0,
                 state: Lock::new(initial_state(&id, request.body["muted"] == true)),
                 receipts: Lock::default(),

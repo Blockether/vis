@@ -175,7 +175,7 @@ fn reached(documents: &Documents) -> Result<Vec<String>> {
                 }
             }
             Value::Array(rows) => rows.iter().for_each(|row| references(row, found)),
-            _ => {}
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
     }
     let mut others = BTreeSet::new();
@@ -293,7 +293,9 @@ impl Printer<'_> {
             Value::Bool(true) => return Ok(None),
             Value::Bool(false) => return Ok(Some(word("never"))),
             Value::Object(schema) => schema,
-            _ => return at.refuse("this is not a schema"),
+            Value::Null | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+                return at.refuse("this is not a schema");
+            }
         };
         if let Some(key) = schema.keys().find(|key| {
             let key = key.as_str();
@@ -362,14 +364,6 @@ impl Printer<'_> {
 
     fn union(&self, at: &At, rows: &Value, union: &str, around: &[At]) -> Result<Option<Type>> {
         let rows = list(at, rows)?;
-        let names = |row: &Value| -> Vec<String> {
-            let row = row.as_object().filter(|row| row.len() == 1);
-            let names = row.and_then(|row| row.get("required")?.as_array());
-            names.map_or_else(Vec::new, |names| {
-                let names = names.iter().filter_map(Value::as_str);
-                names.map(str::to_owned).collect()
-            })
-        };
         let mut kinds: Vec<Type> = Vec::new();
         for (index, row) in rows.iter().enumerate() {
             let place = at.child(&index.to_string());
@@ -377,19 +371,10 @@ impl Printer<'_> {
                 // This branch takes each value of the parts around the union.
                 return Ok(None);
             };
-            let mine = names(row);
             if let Type::Object(fields) = &mut kind
                 && union == "oneOf"
-                && !mine.is_empty()
             {
-                // No other branch may match, so the one key that another branch adds is absent.
-                for other in rows {
-                    let others = names(other);
-                    let mut added = others.iter().filter(|name| !mine.contains(name));
-                    if let (Some(name), None) = (added.next(), added.next()) {
-                        fields.push(never(name));
-                    }
-                }
+                fields.extend(excluded(row, rows));
             }
             if let Type::Union(rows) = kind {
                 kinds.extend(rows);
@@ -710,12 +695,11 @@ impl Printer<'_> {
             if schema.contains_key("$ref") {
                 inner.push(target(at, schema)?);
             }
-            for key in parts {
-                // The other branches of a union say nothing about this branch.
-                let branches = at.child(key);
-                if *key != "allOf" && without.is_some_and(|at| at.is_in(&branches)) {
-                    continue;
-                }
+            // The other branches of a union say nothing about this branch.
+            let is_other = |key: &str| {
+                key != "allOf" && without.is_some_and(|part| part.is_in(&at.child(key)))
+            };
+            for key in parts.iter().filter(|key| !is_other(key)) {
                 let rows = schema.get(*key).and_then(Value::as_array);
                 inner.extend(
                     (0..rows.map_or(0, Vec::len))
@@ -744,13 +728,13 @@ impl Printer<'_> {
             let fields = fields.into_iter().flatten().map(|(name, _)| name.as_str());
             let needed = rule.get("required").and_then(Value::as_array);
             let needed = needed.into_iter().flatten().filter_map(Value::as_str);
+            let places = [around, std::slice::from_ref(at)].concat();
             for name in fields.chain(needed) {
-                let places = [around, std::slice::from_ref(at)].concat();
-                if self.field(&places, name)?.is_none() {
+                let Some(_) = self.field(&places, name)? else {
                     return at
                         .child(branch)
                         .refuse(format_args!("it adds the field {name:?}"));
-                }
+                };
             }
         }
         Ok(())
@@ -759,6 +743,31 @@ impl Printer<'_> {
 
 fn word(text: &str) -> Type {
     Type::Word(text.to_owned())
+}
+
+/// The keys that `row` needs, when it says nothing else.
+fn only_required(row: &Value) -> Vec<&str> {
+    let row = row.as_object().filter(|row| row.len() == 1);
+    let names = row.and_then(|row| row.get("required")?.as_array());
+    names
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// No other branch of a `oneOf` may match, so the one key that another branch adds is absent.
+fn excluded(row: &Value, rows: &[Value]) -> Vec<Field> {
+    let mine = only_required(row);
+    if mine.is_empty() {
+        return Vec::new();
+    }
+    let added = rows.iter().filter_map(|other| {
+        let others = only_required(other);
+        let mut added = others.into_iter().filter(|name| !mine.contains(name));
+        added.next().filter(|_| added.next().is_none())
+    });
+    added.map(never).collect()
 }
 
 fn never(name: &str) -> Field {
@@ -808,7 +817,9 @@ fn literal(at: &At, values: &[Value], types: &[&str]) -> Result<Type> {
             Value::Bool(_) => &["boolean"],
             Value::Number(_) => &["integer", "number"],
             Value::String(_) => &["string"],
-            _ => return at.refuse(format_args!("no literal type for {value}")),
+            Value::Array(_) | Value::Object(_) => {
+                return at.refuse(format_args!("no literal type for {value}"));
+            }
         };
         if types.is_empty() || types.iter().any(|kind| names.contains(kind)) {
             kinds.push(word(&quoted(value)));
@@ -899,7 +910,7 @@ fn union(out: &mut String, kinds: &[Type], indent: &str) {
         })
         .collect();
     let line = line.join(" | ");
-    if !line.contains('\n') && indent.len() + line.len() < 80 {
+    if !line.contains('\n') && indent.len().saturating_add(line.len()) < 80 {
         out.push_str(&line);
         return;
     }

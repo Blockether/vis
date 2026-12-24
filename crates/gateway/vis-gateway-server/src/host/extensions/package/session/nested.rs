@@ -151,6 +151,22 @@ struct Invocation {
     reply: oneshot::Sender<HostResult>,
 }
 
+impl Invocation {
+    async fn answer(self, state: Arc<Session>) {
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        let result = tokio::select! {
+            biased;
+            () = crate::host::callbacks::cancelled(&self.cancel) => return,
+            result = state.call(self.worker, &self.owner, &self.name, self.args) => result,
+        };
+        if !self.cancel.is_cancelled() {
+            drop(self.reply.send(result_to_host(result)));
+        }
+    }
+}
+
 struct Session {
     sid: Option<String>,
     active: Active,
@@ -182,29 +198,8 @@ impl Dispatcher {
         });
         let mut rx = self.1;
         crate::server::spawn(Box::pin(async move {
-            while let Some(Invocation {
-                worker,
-                owner,
-                name,
-                args,
-                cancel,
-                reply,
-            }) = rx.recv().await
-            {
-                let state = Arc::clone(&state);
-                crate::server::spawn(Box::pin(async move {
-                    if cancel.is_cancelled() {
-                        return;
-                    }
-                    let result = tokio::select! {
-                        biased;
-                        () = crate::host::callbacks::cancelled(&cancel) => return,
-                        result = state.call(worker, &owner, &name, args) => result,
-                    };
-                    if !cancel.is_cancelled() {
-                        let _ = reply.send(result_to_host(result));
-                    }
-                }));
+            while let Some(call) = rx.recv().await {
+                crate::server::spawn(Box::pin(call.answer(Arc::clone(&state))));
             }
         }));
     }

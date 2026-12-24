@@ -376,11 +376,7 @@ impl Entry {
             operator::capture_logs(&mut row, Some(&ops));
             let patch = json!({"view_id":self.id(),"seq":seq,"ops":ops});
             if row.view["placement"] == "attachment" {
-                let mut deltas = self.deltas.lock();
-                if deltas.len() == 32 {
-                    deltas.pop_front();
-                }
-                deltas.push_back(json!({"first_seq":seq,"patch":patch,"splices":[]}));
+                self.keep_delta(json!({"first_seq":seq,"patch":patch,"splices":[]}));
             }
             (seq, Some((patch, save(gw, self, &row))))
         };
@@ -388,6 +384,35 @@ impl Entry {
             self.event(typ, body, now);
         }
         Ok(Some(Change { seq, stored }))
+    }
+
+    /// Take the name of the app that this one replaces. An extension also keeps the picture,
+    /// the logs and the feed. True means that the person sees a new picture.
+    fn take_over(&mut self, old: &Self, old_row: &ViewRecord) -> Result<bool, ApiError> {
+        self.id.clone_from(&old.id);
+        let row = self.record.get_mut();
+        if self.extension.is_none() {
+            row.view["id"] = json!(old.id());
+            return Ok(true);
+        }
+        let mut view = old_row.view.clone();
+        let is_changed = adopt(&mut view, &row.view)?;
+        row.view = view;
+        row.logs.clone_from(&old_row.logs);
+        self.feed = old.feed.clone();
+        if !is_changed {
+            self.deltas = Lock::new(old.deltas.lock().clone());
+        }
+        Ok(is_changed)
+    }
+
+    /// Keep the last 32 patches of an attached view.
+    fn keep_delta(&self, delta: Value) {
+        let mut deltas = self.deltas.lock();
+        if deltas.len() == 32 {
+            deltas.pop_front();
+        }
+        deltas.push_back(delta);
     }
 
     /// Close the view under its lock, or return `None` when it is closed.
@@ -422,6 +447,20 @@ impl Entry {
         Some((verdict, save(gw, self, &row)))
     }
 
+    /// The events after `after`, and the cursor of the feed that the caller can see.
+    fn events_after(&self, after: u64, public: bool) -> (Vec<Value>, u64) {
+        let feed = self.feed.state.lock();
+        let events = feed.events.iter().filter(|v| {
+            v["seq"].as_u64().unwrap_or_default() > after && (!public || v["type"] != "validate")
+        });
+        let cursor = if public {
+            feed.public_cursor
+        } else {
+            feed.cursor
+        };
+        (events.cloned().collect(), cursor)
+    }
+
     async fn page(&self, after: u64, ms: u64, public: bool, clock: &dyn Clock) -> Value {
         let deadline = clock.monotonic_ms().saturating_add(ms);
         loop {
@@ -435,19 +474,7 @@ impl Entry {
             if self.is_stale() {
                 return json!({"events":[],"cursor":0,"is_open":true,"is_stale":true});
             }
-            let (events, cursor) = {
-                let feed = self.feed.state.lock();
-                let events = feed.events.iter().filter(|v| {
-                    v["seq"].as_u64().unwrap_or_default() > after
-                        && (!public || v["type"] != "validate")
-                });
-                let cursor = if public {
-                    feed.public_cursor
-                } else {
-                    feed.cursor
-                };
-                (events.cloned().collect::<Vec<_>>(), cursor)
-            };
+            let (events, cursor) = self.events_after(after, public);
             let left = deadline.saturating_sub(clock.monotonic_ms());
             if !events.is_empty() || left == 0 {
                 return json!({"events":events,"cursor":cursor,"is_open":true,"seq":self.sequence()});
@@ -1192,24 +1219,10 @@ impl ViewRegistry {
             .map(|old| old.record.lock())
             .filter(|row| row.result.is_none());
         let old = found.as_ref().filter(|_| old_row.is_some());
-        let mut is_new_picture = true;
-        if let (Some(old), Some(old_row)) = (old, old_row.as_deref()) {
-            entry.id.clone_from(&old.id);
-            let row = entry.record.get_mut();
-            if entry.extension.is_some() {
-                let mut view = old_row.view.clone();
-                let is_changed = adopt(&mut view, &row.view)?;
-                row.view = view;
-                row.logs.clone_from(&old_row.logs);
-                entry.feed = old.feed.clone();
-                if !is_changed {
-                    entry.deltas = Lock::new(old.deltas.lock().clone());
-                }
-                is_new_picture = is_changed || is_stale;
-            } else {
-                row.view["id"] = json!(old.id());
-            }
-        }
+        let is_new_picture = match (old, old_row.as_deref()) {
+            (Some(old), Some(old_row)) => entry.take_over(old, old_row)? || is_stale,
+            _ => true,
+        };
         let entry = Arc::new(entry);
         let saved = save(gw, &entry, &entry.record.lock());
         if let Some(row) = &mut old_row {

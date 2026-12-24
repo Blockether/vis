@@ -149,18 +149,18 @@ impl Routes {
         if self.time.monotonic_ms() < cache.next_ms.load(Ordering::SeqCst) {
             return;
         }
-        if cache.ready.load(Ordering::SeqCst) {
-            if let Ok(guard) = cache.refresh.clone().try_lock_owned()
-                && let Some(routes) = self.weak.upgrade()
-            {
-                tokio::spawn(async move {
-                    routes.refresh_openrouter().await;
-                    drop(guard);
-                });
-            }
-        } else {
+        if !cache.ready.load(Ordering::SeqCst) {
             let _guard = cache.refresh.lock().await;
             self.refresh_openrouter().await;
+            return;
+        }
+        if let Ok(guard) = cache.refresh.clone().try_lock_owned()
+            && let Some(routes) = self.weak.upgrade()
+        {
+            tokio::spawn(async move {
+                routes.refresh_openrouter().await;
+                drop(guard);
+            });
         }
     }
 

@@ -1294,9 +1294,10 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         if let Some(at) = at {
             ranked.retain(|(rank, _)| *rank > at);
         }
-        let more = limit.is_some_and(|n| ranked.len() > n as usize);
-        if let Some(n) = limit {
-            ranked.truncate(n as usize);
+        let cap = limit.and_then(|n| usize::try_from(n).ok());
+        let more = cap.is_some_and(|n| ranked.len() > n);
+        if let Some(n) = cap {
+            ranked.truncate(n);
         }
         let next = ranked
             .last()

@@ -398,8 +398,12 @@ fn extract(path: &Path, destination: &Path, mut report: impl FnMut(u64)) -> io::
                 return Ok(());
             }
             input.write_all(&bytes[..n])?;
-            sent = sent.saturating_add(n as u64);
-            let progress = 90 + share(sent, total) * 9 / 100;
+            sent = sent.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+            // The copy is the last tenth of the bar.
+            let progress = share(sent, total)
+                .saturating_mul(9)
+                .div_euclid(100)
+                .saturating_add(90);
             if progress > last {
                 report(progress);
                 last = progress;

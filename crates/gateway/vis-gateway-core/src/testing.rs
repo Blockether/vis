@@ -84,7 +84,7 @@ pub struct CountedIds(AtomicU64);
 
 impl Random for CountedIds {
     fn fill(&self, bytes: &mut [u8]) -> bool {
-        let next = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        let next = self.0.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         for (byte, value) in bytes
             .iter_mut()
             .rev()

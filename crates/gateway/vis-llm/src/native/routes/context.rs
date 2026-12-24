@@ -356,30 +356,16 @@ impl ProviderRoutes for BoundProvider {
                             lines.push(line.to_owned());
                         }
                     });
-                    let task = tokio::spawn(async move {
-                        bindings
-                            .authorize(&provider, print)
-                            .await
-                            .is_ok_and(|result| {
-                                result == true
-                                    || matches!(
-                                        result.as_str(),
-                                        Some("ok" | "already-authenticated" | "authenticated")
-                                    )
-                            })
-                    });
-                    self.auth.replace(SignIn::Runs(task));
+                    let task = async move {
+                        let result = bindings.authorize(&provider, print).await;
+                        result.is_ok_and(|result| is_signed_in(&result))
+                    };
+                    self.auth.replace(SignIn::Runs(tokio::spawn(task)));
                     json!({"flow_id":flow_id,"provider_id":id,"kind":"device","interval_ms":1000,"expires_at":now_ms().saturating_add(120_000),"instructions":instructions(&prompt)})
                 }
                 ProviderOp::AuthPoll => {
                     let allowed = self.auth.lock().allowed();
-                    self.with_auth_lines(match allowed {
-                        None => json!({"status":"pending"}),
-                        Some(true) => json!({"status":"ok"}),
-                        Some(false) => {
-                            json!({"status":"error","message":"Could not authorize the provider."})
-                        }
-                    })
+                    self.with_auth_lines(sign_in_status(allowed))
                 }
                 ProviderOp::Logout if bound(ProviderCallback::Logout) => {
                     self.bindings
@@ -393,6 +379,19 @@ impl ProviderRoutes for BoundProvider {
                 _ => return Err(unsupported()),
             })
         })
+    }
+}
+
+fn is_signed_in(result: &Value) -> bool {
+    let word = result.as_str();
+    result == true || matches!(word, Some("ok" | "already-authenticated" | "authenticated"))
+}
+
+fn sign_in_status(allowed: Option<bool>) -> Value {
+    match allowed {
+        None => json!({"status":"pending"}),
+        Some(true) => json!({"status":"ok"}),
+        Some(false) => json!({"status":"error","message":"Could not authorize the provider."}),
     }
 }
 

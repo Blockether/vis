@@ -201,10 +201,12 @@ mod system {
         // User, system, idle and nice ticks.
         let mut ticks = [0_u32; 4];
         let mut count = 4;
+        // SAFETY: the call takes no argument and returns a port name.
+        let host = unsafe { libc::mach_host_self() };
         // SAFETY: the kernel writes at most `count` integers into the array.
         unsafe {
             libc::host_statistics(
-                libc::mach_host_self(),
+                host,
                 libc::HOST_CPU_LOAD_INFO,
                 ticks.as_mut_ptr().cast(),
                 &raw mut count,

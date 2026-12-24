@@ -231,7 +231,7 @@ pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
     let combined;
     let mut rules = goal::rules();
     if policy.voice {
-        combined = format!("{}\n\n{rules}", super::voice::PROMPT);
+        combined = format!("{}\n\n{rules}", voice::PROMPT);
         rules = &combined;
     }
     let messages = &mut request.request_mut().messages;

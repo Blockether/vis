@@ -43,9 +43,7 @@ impl FileGrant {
             .spawn()
             .map_err(|_| failure())?;
         // Reap the editor without blocking the request. It opened, also without a thread.
-        let _ = thread::Builder::new().spawn(move || {
-            let _ = child.wait();
-        });
+        drop(thread::Builder::new().spawn(move || drop(child.wait())));
         Ok(json!({"path":path,"is_open":true}))
     }
 

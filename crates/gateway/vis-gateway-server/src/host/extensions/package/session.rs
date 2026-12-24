@@ -1577,7 +1577,8 @@ async fn finish(
         check_bind(&declaration, &bound)?;
     }
     if let Some(binding) = &view_binding {
-        binding.bind(&(peer.clone() as Arc<dyn RuntimeWorker>), &bound);
+        let worker: Arc<dyn RuntimeWorker> = peer.clone();
+        binding.bind(&worker, &bound);
     }
     Ok((
         Worker {

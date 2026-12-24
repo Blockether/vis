@@ -59,7 +59,7 @@ pub(super) struct Catalog {
     pub declarations: Vec<Value>,
     pub failed: Vec<crate::host::extensions::LoadFailure>,
     pub attachments: AttachmentOwner,
-    pub prompts: Lock<Option<Vec<vis_engine::prompt::Extension>>>,
+    pub prompts: Lock<Option<Vec<prompt::Extension>>>,
     context_digest: Value,
 }
 
@@ -445,6 +445,12 @@ impl Installed {
                     && Arc::strong_count(&row.catalog) > 1;
                 row.key != key && (other || held)
             });
+            // A project-scoped host worker cannot open a machine-wide app.
+            let gateway = if sid.is_empty() && key.root.is_some() {
+                Weak::new()
+            } else {
+                self.gateway.lock().clone()
+            };
             let load = || -> BoxFuture<'_, io::Result<Catalog>> {
                 Box::pin(async {
                     let attachments = AttachmentOwner::default();
@@ -452,12 +458,7 @@ impl Installed {
                         store: self.store.clone(),
                         session: sid.into(),
                         attachments: attachments.clone(),
-                        // A project-scoped host worker cannot open a machine-wide app.
-                        gateway: if sid.is_empty() && key.root.is_some() {
-                            Weak::new()
-                        } else {
-                            self.gateway.lock().clone()
-                        },
+                        gateway: gateway.clone(),
                     };
                     let report = Workers::load_report(
                         self.home.clone(),

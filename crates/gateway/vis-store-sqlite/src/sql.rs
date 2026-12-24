@@ -218,7 +218,7 @@ pub const AGENT_SOUL: &str = "INSERT INTO session_soul(id,channel,runtime_id,own
     SELECT ?2,s.channel,s.runtime_id,s.owner_id,?3,?3,s.project_id,
     coalesce((SELECT max(project_position)+1 FROM session_soul WHERE project_id=s.project_id),0),st.id,s.id,?4,?5,?6
     FROM session_soul s JOIN session_state st ON st.id=(SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1) WHERE s.id=?1";
-pub const AGENT_ADD: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at,ordinal,after)
+pub(crate) const AGENT_ADD: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at,ordinal,after)
     VALUES(?1,?2,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11,?12,
     coalesce((SELECT max(ordinal)+1 FROM session_agent WHERE parent_id=?2),1),?13)";
 pub const AGENT_TIMELINE: &str = "SELECT q.id AS turn_id,q.created_at,t.id AS state_id FROM session_soul s JOIN session_state st ON st.session_soul_id=s.id JOIN session_turn_soul q ON q.session_state_id=st.id JOIN session_turn_state t ON t.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1) WHERE s.id=?1 AND q.created_at>=?2 ORDER BY q.position,q.created_at";

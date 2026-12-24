@@ -73,7 +73,7 @@ impl State {
 }
 
 impl Cache {
-    pub fn watch(&self, watched: impl Fn(&str) -> bool + Send + Sync + 'static) {
+    pub(super) fn watch(&self, watched: impl Fn(&str) -> bool + Send + Sync + 'static) {
         self.0.lock().watched = Some(Arc::new(watched));
     }
 

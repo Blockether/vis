@@ -823,10 +823,10 @@ pub(crate) async fn build_gateway(
         services.configuration.files.clone(),
         services.configuration.paths.clone(),
     )));
-    let voice_media = voice.map(|voice| {
+    let voice_media = voice.map(|voice| -> Arc<dyn vis_gateway_core::services::VoiceMedia> {
         voice.bind_store(store.clone());
         voice.bind(inference.clone());
-        voice as Arc<dyn vis_gateway_core::services::VoiceMedia>
+        voice
     });
     let gateway = Arc::new(Gateway::with_services(
         config,
@@ -1256,7 +1256,7 @@ async fn connection(
     tokio::pin!(server);
     tokio::select! {
         _ = &mut server => (),
-        () = async { drop(stop.wait_for(|&stop| stop).await) } => { server.as_mut().graceful_shutdown(); let _ = server.await; },
+        () = async { drop(stop.wait_for(|&stop| stop).await) } => { server.as_mut().graceful_shutdown(); drop(server.await); },
     }
 }
 

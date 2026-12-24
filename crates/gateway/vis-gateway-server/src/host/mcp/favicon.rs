@@ -80,18 +80,9 @@ impl Cache {
             let Ok(_slot) = slots.acquire().await else {
                 return;
             };
-            let mut entry = if let Some(entry) = cached {
-                entry
-            } else {
-                let file = path.clone();
-                tokio::task::spawn_blocking(move || {
-                    let bytes = std::fs::read(file).ok()?;
-                    serde_json::from_slice::<Entry>(&bytes).ok()
-                })
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or_default()
+            let mut entry = match cached {
+                Some(entry) => entry,
+                None => Entry::saved(path.clone()).await,
             };
             if entry.next_at <= now {
                 // A failed refresh keeps the last good icon and also starts a cooldown.
@@ -116,6 +107,15 @@ impl Cache {
 }
 
 impl Entry {
+    async fn saved(file: PathBuf) -> Self {
+        let read = move || {
+            let bytes = std::fs::read(file).ok()?;
+            serde_json::from_slice(&bytes).ok()
+        };
+        let entry = tokio::task::spawn_blocking(read).await;
+        entry.ok().flatten().unwrap_or_default()
+    }
+
     fn request(&self, host: &str) -> HttpRequest {
         let mut headers = Headers::new();
         if self.source == host && self.icon.is_some() {

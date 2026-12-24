@@ -360,6 +360,40 @@ impl ProviderBindings for Lease {
 }
 
 impl Installed {
+    /// True when no reviewed declaration of this scope has a provider.
+    async fn lacks_provider(
+        &self,
+        root: Option<PathBuf>,
+        sources: ConfigSources,
+        package: &Arc<Package>,
+        generation: u64,
+        stamp: Option<absent::Stamp>,
+    ) -> Result<bool, ApiError> {
+        let scopes = &self.provider_scopes;
+        let scope = absent::Scope {
+            root: root.clone(),
+            sources,
+            runtime: package.root().to_owned(),
+        };
+        if stamp.is_some_and(|stamp| scopes.absent.holds(&scope, stamp)) {
+            return Ok(true);
+        }
+        let resources = self.resources.as_deref().ok_or_else(config_error)?;
+        let declares = crate::host::extensions::Installed::declares_providers(
+            self.home.clone(),
+            root,
+            resources,
+            sources,
+            Arc::clone(package),
+        )
+        .await
+        .unwrap_or(true);
+        if !declares && let Some(stamp) = stamp {
+            scopes.keep(generation, |_| scopes.absent.note(scope, stamp));
+        }
+        Ok(!declares)
+    }
+
     /// The provider lease of a session. A turn (`turn`) loads the extension
     /// scope anyway, so it starts the scope without a separate review.
     pub(in crate::host) async fn provider_scope(
@@ -427,30 +461,10 @@ impl Installed {
                 .admitted(session, root.as_deref(), sources, package.root());
         let starts = turn && package.descriptor().roles.contains(&Role::Extension);
         if admitted.is_none() && !starts {
-            let scope = absent::Scope {
-                root: root.clone(),
-                sources,
-                runtime: package.root().to_owned(),
-            };
             // Read before the review, so a change during the review asks for a new one.
             let stamp = absent::Stamp::of(reviewed_files(&home, &user, root.as_deref()));
-            if stamp.is_some_and(|stamp| scopes.absent.holds(&scope, stamp)) {
-                return Ok(None);
-            }
-            let resources = self.resources.as_deref().ok_or_else(config_error)?;
-            let declares = crate::host::extensions::Installed::declares_providers(
-                self.home.clone(),
-                root.clone(),
-                resources,
-                sources,
-                package.clone(),
-            )
-            .await
-            .unwrap_or(true);
-            if !declares {
-                if let Some(stamp) = stamp {
-                    scopes.keep(generation, |_| scopes.absent.note(scope, stamp));
-                }
+            let lacks = self.lacks_provider(root.clone(), sources, &package, generation, stamp);
+            if lacks.await? {
                 return Ok(None);
             }
         }

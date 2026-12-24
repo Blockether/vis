@@ -1,5 +1,5 @@
 //! Select stored pictures for this request and report omissions in memory.
-use super::pictures::Loader;
+use super::pictures::{Loader, Picture, Pictures, Raw};
 use super::*;
 use std::collections::BTreeSet;
 use vis_engine::{
@@ -26,6 +26,21 @@ pub(crate) struct ImageReplay {
     upload_notes: BTreeMap<String, Part>,
     descriptions: BTreeMap<String, String>,
     caption: Option<(String, String)>,
+}
+
+/// The text about the omitted images.
+struct Note<'a> {
+    text: String,
+    caption: Option<Caption<'a>>,
+}
+
+/// The image of the caption in a [`Note`].
+#[derive(Clone, Copy)]
+struct Caption<'a> {
+    /// The end of its row in the note, in bytes.
+    end: usize,
+    id: &'a str,
+    filename: &'a str,
 }
 
 /// The message that a picture belongs to.
@@ -125,7 +140,11 @@ impl ImageReplay {
             groups.insert(at);
             tokens = tokens.saturating_add(vis_engine::request_health::replay_tokens(part));
         });
-        tokens.saturating_add((groups.len() as u64).saturating_mul(4))
+        tokens.saturating_add(
+            u64::try_from(groups.len())
+                .unwrap_or(u64::MAX)
+                .saturating_mul(4),
+        )
     }
 
     pub(crate) fn project(&self, request: &mut vis_engine::driver::CallRequest) {
@@ -186,46 +205,57 @@ impl ImageReplay {
         request.history = None;
     }
 
-    fn visit(
-        &self,
-        messages: &[Message],
-        mut add: impl FnMut(usize, &Part),
-    ) -> Option<(usize, usize)> {
-        if self.images.is_empty() && self.omitted.is_empty() {
-            return None;
+    /// Add a picture. `reopened` has its earlier description when `show_attachment` asked for it.
+    fn show(
+        &mut self,
+        info: &db::AttachmentInfo,
+        scope: Scope,
+        picture: &Picture,
+        reopened: Option<String>,
+    ) {
+        if scope.iteration == 0 {
+            let name = info.filename.as_deref();
+            let label = Self::upload_label(name, picture.size, picture.scaling.clone());
+            self.upload_notes.insert(info.id.clone(), label);
         }
-        let positions: BTreeMap<_, _> = messages
-            .iter()
-            .enumerate()
-            .filter_map(|(i, m)| Some((anchor(m)?, i + 1)))
-            .collect();
-        let visible = |s: &Anchor| !self.paired.contains(s) || positions.contains_key(s);
-        let omitted = || {
-            self.omitted.iter().filter_map(|(scope, row)| {
-                let place = self.anchor(*scope, row["id"].as_str().unwrap_or_default());
-                visible(&place).then_some((scope, place, row))
-            })
-        };
-        let upload = messages
-            .iter()
-            .rposition(|m| m.parts.kind() == Some(MessageKind::UserRequest))
-            .map_or(messages.len(), |i| i + 1);
-        let mut offset = None;
-        let mut note_at = messages.len();
-        let reopening = self
-            .reopened
-            .iter()
-            .filter_map(|s| Some((*positions.get(&Anchor::Step(*s))?, s)))
-            .max_by_key(|(at, _)| *at);
+        // Reinspection can evict a different picture. Preserve the earlier
+        // description so the model can check it against the original.
+        let source = reopened.map_or_else(String::new, |prior| {
+            self.reopened.insert(scope);
+            format!(
+                "Reopened by show_attachment. Compare the current omission list with the earlier answer to identify any displacement.{prior} "
+            )
+        });
+        let note = picture.scaling.as_ref();
+        let note = note.map_or_else(String::new, |note| format!(", {note}"));
+        let name = vis_engine::context::inline(info.filename.as_deref().unwrap_or("image"));
+        let text = format!(
+            "{source}Image {} ({name}) from {}{note}",
+            info.id,
+            scope_label(scope),
+        );
+        let url = picture.url.clone();
+        let image = Content::Image { url, detail: None };
+        let parts = [Content::Text { text }.into(), image.into()];
+        self.images.push((scope, info.id.clone(), parts));
+    }
+
+    /// The note about the omitted images.
+    fn note<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a Value>,
+        reopening: Option<&Scope>,
+    ) -> Option<Note<'a>> {
+        let mut caption = None;
         let mut header = String::from("Images omitted: ");
-        if let Some((_, scope)) = reopening {
+        if let Some(scope) = reopening {
             header.push_str(&format!(
                 "current state after show_attachment at {scope}. Replaying history removes displaced pixels even from earlier results. Their absence there cannot tell you what was visible then. Use the earlier report for the previous state. Descriptions below are available now.\n"
             ));
         }
         let mut length = header.len();
-        let rows = omitted()
-            .map(|(_, _, row)| {
+        let rows = rows
+            .map(|row| {
                 let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
                 let source = if reopening.is_some() {
                     format!("attached at {}, omitted now", field("scope"))
@@ -247,17 +277,95 @@ impl ImageReplay {
                     .as_ref()
                     .is_some_and(|(id, _)| id == field("id"))
                 {
-                    offset = Some((length, field("id"), field("filename")));
+                    caption = Some(Caption {
+                        end: length,
+                        id: field("id"),
+                        filename: field("filename"),
+                    });
                 }
                 length += 2;
                 text
             })
             .collect::<Vec<_>>();
-        if !rows.is_empty() {
-            let text = format!(
-                "{header}{}. Do not infer pixels. show_attachment(id) returns metadata and restores the original image in your next model request. Inspect the pixels then if you need exact details. Use read_attachment(id) for bytes.",
-                rows.join("; ")
-            );
+        if rows.is_empty() {
+            return None;
+        }
+        let text = format!(
+            "{header}{}. Do not infer pixels. show_attachment(id) returns metadata and restores the original image in your next model request. Inspect the pixels then if you need exact details. Use read_attachment(id) for bytes.",
+            rows.join("; ")
+        );
+        Some(Note { text, caption })
+    }
+
+    /// Give `add` each image that the request shows, at the place of its own result.
+    fn place_images(
+        &self,
+        messages: &[Message],
+        positions: &BTreeMap<Anchor, usize>,
+        add: &mut impl FnMut(usize, &Part),
+    ) {
+        let upload = messages
+            .iter()
+            .rposition(|m| m.parts.kind() == Some(MessageKind::UserRequest))
+            .map_or(messages.len(), |i| i + 1);
+        for (scope, id, pair) in &self.images {
+            let place = self.anchor(*scope, id);
+            let at = positions.get(&place).copied();
+            if at.is_none() && self.paired.contains(&place) {
+                continue;
+            }
+            // Keep each image after its own result as more tool steps arrive.
+            let fallback = if scope.iteration == 0 {
+                upload
+            } else {
+                messages.len()
+            };
+            // Match the original upload instead of adding a tool result label.
+            let is_upload = scope.iteration == 0 && at.is_some();
+            let [label, image] = pair;
+            let label = if is_upload {
+                self.upload_notes.get(id)
+            } else {
+                Some(label)
+            };
+            for part in label.into_iter().chain([image]) {
+                add(at.unwrap_or(fallback), part);
+            }
+        }
+    }
+
+    fn visit(
+        &self,
+        messages: &[Message],
+        mut add: impl FnMut(usize, &Part),
+    ) -> Option<(usize, usize)> {
+        if self.images.is_empty() && self.omitted.is_empty() {
+            return None;
+        }
+        let positions: BTreeMap<_, _> = messages
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| Some((anchor(m)?, i + 1)))
+            .collect();
+        let visible = |s: &Anchor| !self.paired.contains(s) || positions.contains_key(s);
+        let omitted = || {
+            self.omitted.iter().filter_map(|(scope, row)| {
+                let place = self.anchor(*scope, row["id"].as_str().unwrap_or_default());
+                visible(&place).then_some((scope, place, row))
+            })
+        };
+        let reopening = self
+            .reopened
+            .iter()
+            .filter_map(|s| Some((*positions.get(&Anchor::Step(*s))?, s)))
+            .max_by_key(|(at, _)| *at);
+        let note = self.note(
+            omitted().map(|(_, _, row)| row),
+            reopening.map(|(_, scope)| scope),
+        );
+        let caption = note.as_ref().and_then(|note| note.caption);
+        let mut note_at = messages.len();
+        if let Some(Note { text, .. }) = note {
             // Keep the note beside the latest affected result or request. At the end of
             // each request it would move, and the provider would read its place again.
             note_at = omitted()
@@ -266,7 +374,7 @@ impl ImageReplay {
                         .get(&place)
                         .copied()
                         // A caption needs a standalone text slot for its byte offset.
-                        .filter(|_| scope.iteration != 0 || offset.is_none())
+                        .filter(|_| scope.iteration != 0 || caption.is_none())
                         .unwrap_or(messages.len())
                 })
                 // A reopening can change the list after the original answer.
@@ -275,39 +383,17 @@ impl ImageReplay {
                 .unwrap_or(messages.len());
             add(note_at, &Content::Text { text }.into());
         }
-        for (scope, id, pair) in &self.images {
-            let place = self.anchor(*scope, id);
-            if visible(&place) {
-                // Keep each image after its own result as more tool steps arrive.
-                let fallback = if scope.iteration == 0 {
-                    upload
-                } else {
-                    messages.len()
-                };
-                let at = positions.get(&place).copied().unwrap_or(fallback);
-                // Match the original upload instead of adding a tool result label.
-                if scope.iteration == 0 && positions.contains_key(&place) {
-                    if let Some(note) = self.upload_notes.get(id) {
-                        add(at, note);
-                    }
-                    add(at, &pair[1]);
-                } else {
-                    for part in pair {
-                        add(at, part);
-                    }
-                }
-            }
-        }
+        self.place_images(messages, &positions, &mut add);
         // The caption candidate is confirmed by replaying without this step.
         // Put this one-step fact after the pixels to preserve their cache prefix.
-        if let Some((_, id, filename)) = offset {
+        if let Some(Caption { id, filename, .. }) = caption {
             let name = vis_engine::context::inline(filename);
             let text = format!(
                 "Image {id} ({name}) was displaced by this show_attachment. It would still be visible without this call. Its pixels were removed from the replay of the original result."
             );
             add(note_at, &Content::Text { text }.into());
         }
-        offset.map(|(n, _, _)| (note_at, n))
+        caption.map(|caption| (note_at, caption.end))
     }
 }
 
@@ -383,11 +469,11 @@ fn replay(
     let mut delivered = BTreeMap::new();
     if !turns.is_empty() {
         let places = delivered::places(db, &run.session_id, &turns)?;
-        for info in rows.iter().map(|row| &row.attachment.info) {
-            if let Some(place) = info.queued_turn_id.as_ref().and_then(|id| places.get(id)) {
-                delivered.insert(info.id.clone(), *place);
-            }
-        }
+        let infos = rows.iter().map(|row| &row.attachment.info);
+        delivered.extend(infos.filter_map(|info| {
+            let place = places.get(info.queued_turn_id.as_ref()?)?;
+            Some((info.id.clone(), *place))
+        }));
     }
     let mut originals = Vec::new();
     let mut result = Vec::new();
@@ -402,26 +488,26 @@ fn replay(
             (info.audience != "user" && (row.turn_id != run.turn_id || index < iteration))
                 .then_some(scope)
         });
-        if let Some(scope) = scope {
-            if visible.hidden(scope.turn, (scope.iteration != 0).then_some(scope)) {
-                if !restored.contains_key(&info.id) {
-                    hidden.push((scope, info.id.clone()));
-                }
-                continue;
-            }
-            let dest = if latest.contains(info.id.as_str()) {
-                &mut originals
-            } else if !restored.contains_key(&info.id) {
-                &mut result
-            } else {
-                continue;
-            };
-            dest.push(Candidate {
-                reopened: false,
-                scope,
-                attachment: row.attachment,
-            });
+        let Some(scope) = scope else { continue };
+        let is_hidden = visible.hidden(scope.turn, (scope.iteration != 0).then_some(scope));
+        let is_restored = restored.contains_key(&info.id);
+        if is_hidden && !is_restored {
+            hidden.push((scope, info.id.clone()));
         }
+        let dest = if is_hidden {
+            continue;
+        } else if latest.contains(info.id.as_str()) {
+            &mut originals
+        } else if !is_restored {
+            &mut result
+        } else {
+            continue;
+        };
+        dest.push(Candidate {
+            reopened: false,
+            scope,
+            attachment: row.attachment,
+        });
     }
     // Keep the original tie order at the replay budget boundary.
     result.extend(shown.keys().filter_map(|id| restored.remove(id)));
@@ -560,6 +646,12 @@ fn unusable(attachment: &db::AttachmentMeta) -> Option<&'static str> {
     }
 }
 
+/// The saved description of a picture that the request leaves out.
+fn described(loader: &Loader<'_>, info: &db::AttachmentInfo, dir: &Path) -> Option<String> {
+    let picture = loader.load(info).ok()??.ok()?;
+    cached_description(dir, &picture.url)
+}
+
 fn select(
     loader: &Loader<'_>,
     mut candidates: Vec<&Candidate>,
@@ -593,15 +685,12 @@ fn select(
             if lookups == 0 {
                 descriptions = descriptions.filter(|dir| dir.is_dir());
             }
-            if let Some(dir) = descriptions
-                && lookups < 4
-            {
+            if let Some(dir) = descriptions.filter(|_| lookups < 4) {
                 lookups += 1;
-                if let Ok(Some(Ok(picture))) = loader.load(info)
-                    && let Some(note) = cached_description(dir, &picture.url)
-                {
-                    replay.descriptions.insert(info.id.clone(), note);
-                }
+                let note = described(loader, info, dir);
+                replay
+                    .descriptions
+                    .extend(note.map(|note| (info.id.clone(), note)));
             }
             Some("image replay budget")
         } else {
@@ -609,50 +698,14 @@ fn select(
                 None => Some("bytes unavailable"),
                 Some(Err(reason)) => Some(reason),
                 Some(Ok(picture)) => {
-                    if scope.iteration == 0 {
-                        replay.upload_notes.insert(
-                            info.id.clone(),
-                            ImageReplay::upload_label(
-                                info.filename.as_deref(),
-                                picture.size,
-                                picture.scaling.clone(),
-                            ),
-                        );
-                    }
-                    let note = picture.scaling.as_ref().map(|note| format!(", {note}"));
-                    let url = picture.url.clone();
-                    // Reinspection can evict a different picture. Preserve the earlier
-                    // description so the model can check it against the original.
-                    let source = if reopened {
-                        replay.reopened.insert(scope);
-                        let prior = descriptions
-                            .and_then(|dir| cached_description(dir, &url))
-                            .unwrap_or_default();
-                        format!(
-                            "Reopened by show_attachment. Compare the current omission list with the earlier answer to identify any displacement.{prior} "
-                        )
-                    } else {
-                        String::new()
-                    };
-                    replay.images.push((
+                    let prior = descriptions.filter(|_| reopened);
+                    let prior = prior.and_then(|dir| cached_description(dir, &picture.url));
+                    replay.show(
+                        info,
                         scope,
-                        info.id.clone(),
-                        [
-                            Content::Text {
-                                text: format!(
-                                    "{source}Image {} ({}) from {}{}",
-                                    info.id,
-                                    vis_engine::context::inline(
-                                        info.filename.as_deref().unwrap_or("image")
-                                    ),
-                                    scope_label(scope),
-                                    note.unwrap_or_default()
-                                ),
-                            }
-                            .into(),
-                            Content::Image { url, detail: None }.into(),
-                        ],
-                    ));
+                        &picture,
+                        reopened.then(|| prior.unwrap_or_default()),
+                    );
                     None
                 }
             }
@@ -699,6 +752,42 @@ impl Worker {
     }
 }
 
+impl Worker {
+    /// The images of a request. The error lists the pictures that are not ready yet.
+    fn replay_images(
+        &mut self,
+        run: &Run,
+        iteration: u64,
+        folds: &FoldSnapshot,
+        pictures: &Pictures,
+        is_last: bool,
+    ) -> db::Result<Result<ImageReplay, Vec<Raw>>> {
+        let loader = Loader {
+            db: &*self.db,
+            pictures,
+            missing: (!is_last).then(Default::default),
+        };
+        let descriptions = self.home.join("image-descriptions");
+        let replay = replay(&loader, run, iteration, folds, Some(&descriptions))?;
+        let missing = loader
+            .missing
+            .map(vis_codec::lock::Lock::into_inner)
+            .unwrap_or_default();
+        if !missing.is_empty() {
+            return Ok(Err(missing));
+        }
+        let is_tip = self
+            .db
+            .turn_run_is_session_tip(&run.session_id, &run.turn_id, &run.run_id)?;
+        if is_tip
+            && folds.committed_head().unwrap_or_default() == self.db.fold_head(&run.session_id)?
+        {
+            self.set_omitted_images(&run.session_id, replay.snapshot());
+        }
+        Ok(Ok(replay))
+    }
+}
+
 impl NativeStore {
     pub(crate) fn replay_images(
         &self,
@@ -708,30 +797,7 @@ impl NativeStore {
     ) -> StoreFuture<'_, ImageReplay> {
         let read = move |is_last: bool| {
             let (run, folds, pictures) = (run.clone(), folds.clone(), self.pictures.clone());
-            self.call(move |w| {
-                let loader = Loader {
-                    db: &*w.db,
-                    pictures: &pictures,
-                    missing: (!is_last).then(Default::default),
-                };
-                let descriptions = w.home.join("image-descriptions");
-                let replay = replay(&loader, &run, iteration, &folds, Some(&descriptions))?;
-                let missing = loader
-                    .missing
-                    .map(vis_codec::lock::Lock::into_inner)
-                    .unwrap_or_default();
-                if !missing.is_empty() {
-                    return Ok(Err(missing));
-                }
-                if w.db
-                    .turn_run_is_session_tip(&run.session_id, &run.turn_id, &run.run_id)?
-                    && folds.committed_head().unwrap_or_default()
-                        == w.db.fold_head(&run.session_id)?
-                {
-                    w.set_omitted_images(&run.session_id, replay.snapshot());
-                }
-                Ok(Ok(replay))
-            })
+            self.call(move |w| w.replay_images(&run, iteration, &folds, &pictures, is_last))
         };
         Box::pin(async move {
             let missing = match read(false).await? {

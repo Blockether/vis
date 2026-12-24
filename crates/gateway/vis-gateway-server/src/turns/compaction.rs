@@ -123,7 +123,7 @@ fn until_unread(entries: &[Entry]) -> usize {
             .get(*at)
             .is_some_and(|entry| entry.message.parts.kind() == Some(MessageKind::ToolCall))
     });
-    unread.map_or(entries.len(), |at| at + 1)
+    unread.map_or(entries.len(), |at| at.saturating_add(1))
 }
 
 /// Cut at the first start whose recent part is not longer than `keep` allows. `tokens` has
@@ -318,7 +318,9 @@ async fn summarize(
         match poll_fn(|cx| stream.as_mut().poll_frame(cx)).await? {
             ProviderFrame::Event(canonical::StreamEvent::Error { .. }) => return None,
             ProviderFrame::Cache(_) | ProviderFrame::Event(_) | ProviderFrame::Retry(_) => (),
-            terminal => return terminal_summary(terminal, route),
+            terminal @ (ProviderFrame::Reply(_)
+            | ProviderFrame::Failure(_)
+            | ProviderFrame::Classified(_)) => return terminal_summary(terminal, route),
         }
     }
 }
@@ -340,7 +342,10 @@ fn terminal_summary(frame: ProviderFrame, route: Option<Route>) -> Option<Summar
             let recovery = failure.recovery;
             (None, recovery.served, recovery.usage, recovery.fallback)
         }
-        _ => return None,
+        ProviderFrame::Event(_)
+        | ProviderFrame::Cache(_)
+        | ProviderFrame::Failure(_)
+        | ProviderFrame::Retry(_) => return None,
     };
     let mut charges = Vec::new();
     if let Some(route) = served.or(route) {
@@ -365,7 +370,10 @@ fn terminal_summary(frame: ProviderFrame, route: Option<Route>) -> Option<Summar
 /// A limit of the provider in the units of the estimate. `total` is the estimate of a request
 /// that the provider counts as `measured`.
 fn scaled(cap: u64, total: u64, measured: u64) -> u64 {
-    let scaled = u128::from(cap) * u128::from(total) / u128::from(measured.max(total).max(1));
+    let scaled = u128::from(cap)
+        .saturating_mul(u128::from(total))
+        .checked_div(u128::from(measured.max(total)))
+        .unwrap_or_default();
     u64::try_from(scaled).unwrap_or(cap)
 }
 
@@ -561,14 +569,7 @@ impl TurnPolicy {
                 .compacted(reason, &snapshot, None, &self.images.lock());
             return Ok(false);
         };
-        let ids = self
-            .images
-            .lock()
-            .references(|place| Fold { cut, goal }.hides(place))
-            .join(", ");
-        if !ids.is_empty() {
-            gist.push_str(&format!("\n\nImage IDs (not shown): {ids}"));
-        }
+        gist.push_str(&self.hidden_images(&Fold { cut, goal }));
         self.save_summary(ledger, request, cut, gist, &snapshot, reason)
             .await?;
         self.audit.compacted(
@@ -578,6 +579,16 @@ impl TurnPolicy {
             &self.images.lock(),
         );
         Ok(true)
+    }
+
+    /// The line of a summary that names the images under it.
+    fn hidden_images(&self, fold: &Fold) -> String {
+        let images = self.images.lock();
+        let ids = images.references(|place| fold.hides(place)).join(", ");
+        if ids.is_empty() {
+            return String::new();
+        }
+        format!("\n\nImage IDs (not shown): {ids}")
     }
 
     /// The size of the request and of each entry, each with its pictures.

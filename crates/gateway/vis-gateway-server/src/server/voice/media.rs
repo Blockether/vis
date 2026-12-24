@@ -862,7 +862,7 @@ fn asr_id(lease: &Lease, id: u32) -> String {
 async fn ended(
     closed: &mut tokio::sync::watch::Receiver<Option<(&'static str, tokio::time::Instant)>>,
 ) {
-    let _ = closed.wait_for(Option::is_some).await;
+    drop(closed.wait_for(Option::is_some).await);
 }
 
 async fn asr(

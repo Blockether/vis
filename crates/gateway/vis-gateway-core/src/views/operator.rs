@@ -430,419 +430,417 @@ impl ViewRegistry {
         entry: &'a Entry,
         body: Value,
     ) -> ApiFuture<'a, Value> {
-        Box::pin(async move {
-            let Some(name) = nonblank(&body["action"]) else {
-                return Err(invalid_action(entry, "an action must name :action"));
+        Box::pin(self.act(gw, entry, body))
+    }
+
+    async fn act(&self, gw: &Gateway, entry: &Entry, body: Value) -> Result<Value, ApiError> {
+        let Some(name) = nonblank(&body["action"]) else {
+            return Err(invalid_action(entry, "an action must name :action"));
+        };
+        if !matches("operator_action", &body) {
+            return Err(invalid_action(
+                entry,
+                match name {
+                    "submit" if !body["values"].is_object() => "submit values must be an object",
+                    "select" if !body["item_ids"].is_array() => "select item_ids must be an array",
+                    "change" if body.get("value").is_none() => {
+                        "change needs a value — null clears the input"
+                    }
+                    _ => "check the fields of the operator action",
+                },
+            ));
+        }
+        let mut answer = json!({"action":name,"view_id":entry.id(),"is_accepted":true});
+        let refuse = |reason: &str| json!({"action":name,"view_id":entry.id(),"is_accepted":false,"reason":reason});
+        if !entry.is_open() {
+            return Ok(refuse("closed"));
+        }
+        if name == "connect" && entry.is_app() && entry.is_extension_owned() {
+            return if self.reconnect_extension(gw, entry).await? {
+                Ok(answer)
+            } else {
+                Ok(refuse("disconnected"))
             };
-            if !matches("operator_action", &body) {
+        }
+        if entry.is_stale() {
+            return Ok(refuse("disconnected"));
+        }
+        let is_app = entry.is_app();
+        let node_id = nonblank(&body["node_id"]);
+        let view = entry.picture();
+        let nodes = &view["nodes"];
+        // A press in an `each` copy names the template and the copy: the each and its key.
+        let copy = body.get("copy").filter(|c| c.is_object());
+        let is_copy = copy.is_some();
+        if is_copy && name != "activate" {
+            return Err(invalid_action(entry, "only activate takes copy"));
+        }
+        let target = match (node_id, copy) {
+            (Some(id), Some(c)) => super::logic::copy_template(
+                nodes,
+                c.get("each_id").and_then(Value::as_str).unwrap_or_default(),
+                id,
+            ),
+            (Some(id), None) => node(nodes, id),
+            (None, _) => None,
+        };
+        let now = gw.ports().clock.wall_ms();
+        let supported = match name {
+            "submit" => entry.is_input || is_app || node_id.is_some(),
+            "cancel" => entry.is_input,
+            "interrupt" => !entry.is_input && !is_app,
+            "draft" | "shortcut" | "connect" => is_app,
+            _ => !entry.is_input,
+        };
+        if !supported {
+            return Ok(refuse("unsupported"));
+        }
+        if name == "submit"
+            && let Some(key) = nonblank(&body["idempotency_key"])
+        {
+            if key.len() < 8
+                || key.len() > 128
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            {
                 return Err(invalid_action(
                     entry,
-                    match name {
-                        "submit" if !body["values"].is_object() => {
-                            "submit values must be an object"
-                        }
-                        "select" if !body["item_ids"].is_array() => {
-                            "select item_ids must be an array"
-                        }
-                        "change" if body.get("value").is_none() => {
-                            "change needs a value — null clears the input"
-                        }
-                        _ => "check the fields of the operator action",
-                    },
+                    "submit idempotency_key is not a valid key",
                 ));
             }
-            let mut answer = json!({"action":name,"view_id":entry.id(),"is_accepted":true});
-            let refuse = |reason: &str| json!({"action":name,"view_id":entry.id(),"is_accepted":false,"reason":reason});
-            if !entry.is_open() {
-                return Ok(refuse("closed"));
+            if let Some(old) = find_receipt(&view, key) {
+                record_receipt(entry, old, &mut answer);
+                return Ok(answer);
             }
-            if name == "connect" && entry.is_app() && entry.is_extension_owned() {
-                return if self.reconnect_extension(gw, entry).await? {
-                    Ok(answer)
-                } else {
-                    Ok(refuse("disconnected"))
-                };
+        }
+        let base = body["base_seq"].as_u64().filter(|_| is_app);
+        if (is_app || name == "reorder")
+            && body["base_seq"]
+                .as_u64()
+                .is_some_and(|base| view["seq"] != base)
+        {
+            return Ok(refuse("conflict"));
+        }
+        match name {
+            "cancel" => {
+                if view["is_cancellable"] == false {
+                    return Ok(refuse("not_cancellable"));
+                }
+                if !self.settle_input(gw, entry, "cancelled", None).await? {
+                    return Ok(refuse("closed"));
+                }
             }
-            if entry.is_stale() {
-                return Ok(refuse("disconnected"));
+            "interrupt" => {
+                self.close(
+                    gw,
+                    entry,
+                    &json!({"reason":"interrupted","note":body["note"]}),
+                    true,
+                )
+                .await?;
             }
-            let is_app = entry.is_app();
-            let node_id = nonblank(&body["node_id"]);
-            let view = entry.picture();
-            let nodes = &view["nodes"];
-            // A press in an `each` copy names the template and the copy: the each and its key.
-            let copy = body.get("copy").filter(|c| c.is_object());
-            let is_copy = copy.is_some();
-            if is_copy && name != "activate" {
-                return Err(invalid_action(entry, "only activate takes copy"));
-            }
-            let target = match (node_id, copy) {
-                (Some(id), Some(c)) => super::logic::copy_template(
-                    nodes,
-                    c.get("each_id").and_then(Value::as_str).unwrap_or_default(),
-                    id,
-                ),
-                (Some(id), None) => node(nodes, id),
-                (None, _) => None,
-            };
-            let now = gw.ports().clock.wall_ms();
-            let supported = match name {
-                "submit" => entry.is_input || is_app || node_id.is_some(),
-                "cancel" => entry.is_input,
-                "interrupt" => !entry.is_input && !is_app,
-                "draft" | "shortcut" | "connect" => is_app,
-                _ => !entry.is_input,
-            };
-            if !supported {
-                return Ok(refuse("unsupported"));
-            }
-            if name == "submit"
-                && let Some(key) = nonblank(&body["idempotency_key"])
-            {
-                if key.len() < 8
-                    || key.len() > 128
-                    || !key
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
-                {
+            "submit" => {
+                let button =
+                    target.filter(|node| node["type"] == "button" && node["action"] == "submit");
+                if !is_app && !entry.is_input && button.is_none() {
                     return Err(invalid_action(
                         entry,
-                        "submit idempotency_key is not a valid key",
+                        "submit requires the node_id of a submit button",
                     ));
                 }
-                if let Some(old) = find_receipt(&view, key) {
-                    record_receipt(entry, old, &mut answer);
-                    return Ok(answer);
+                if button.is_some_and(|node| node["is_disabled"] == true) {
+                    return Ok(refuse("disabled"));
                 }
-            }
-            let base = body["base_seq"].as_u64().filter(|_| is_app);
-            if (is_app || name == "reorder")
-                && body["base_seq"]
-                    .as_u64()
-                    .is_some_and(|base| view["seq"] != base)
-            {
-                return Ok(refuse("conflict"));
-            }
-            match name {
-                "cancel" => {
-                    if view["is_cancellable"] == false {
-                        return Ok(refuse("not_cancellable"));
-                    }
-                    if !self.settle_input(gw, entry, "cancelled", None).await? {
-                        return Ok(refuse("closed"));
-                    }
+                if let Some(input) = &entry.worker_input {
+                    return input.submit(gw, self, entry, &body["values"], answer).await;
                 }
-                "interrupt" => {
-                    self.close(
-                        gw,
-                        entry,
-                        &json!({"reason":"interrupted","note":body["note"]}),
-                        true,
-                    )
-                    .await?;
-                }
-                "submit" => {
-                    let button = target
-                        .filter(|node| node["type"] == "button" && node["action"] == "submit");
-                    if !is_app && !entry.is_input && button.is_none() {
-                        return Err(invalid_action(
-                            entry,
-                            "submit requires the node_id of a submit button",
-                        ));
-                    }
-                    if button.is_some_and(|node| node["is_disabled"] == true) {
-                        return Ok(refuse("disabled"));
-                    }
-                    if let Some(input) = &entry.worker_input {
-                        return input.submit(gw, self, entry, &body["values"], answer).await;
-                    }
-                    let nodes = &view["nodes"];
-                    let scope = if let Some(id) = node_id {
-                        if button.is_some() {
-                            submission_scope(nodes, nodes, id)
-                        } else if is_app {
-                            Some(&Value::Null)
-                        } else {
-                            Some(nodes)
-                        }
+                let nodes = &view["nodes"];
+                let scope = if let Some(id) = node_id {
+                    if button.is_some() {
+                        submission_scope(nodes, nodes, id)
+                    } else if is_app {
+                        Some(&Value::Null)
                     } else {
                         Some(nodes)
-                    };
-                    let fields = flatten(scope.unwrap_or(nodes))
-                        .into_iter()
-                        .filter(|n| known_field(n))
-                        .collect::<Vec<_>>();
-                    let mut values = serde_json::Map::new();
-                    for field in &fields {
-                        let Some(id) = field["id"].as_str() else {
-                            continue;
-                        };
-                        if let Some(value) = body["values"]
-                            .get(id)
-                            .or_else(|| field.get("value"))
-                            .or_else(|| field.get("default"))
-                        {
-                            values.insert(id.to_owned(), value.clone());
-                        }
                     }
-                    let values = Value::Object(values);
-                    if fields.iter().any(|field| {
-                        field["is_required"] == true
+                } else {
+                    Some(nodes)
+                };
+                let fields = flatten(scope.unwrap_or(nodes))
+                    .into_iter()
+                    .filter(|n| known_field(n))
+                    .collect::<Vec<_>>();
+                let mut values = serde_json::Map::new();
+                for field in &fields {
+                    let Some(id) = field["id"].as_str() else {
+                        continue;
+                    };
+                    if let Some(value) = body["values"]
+                        .get(id)
+                        .or_else(|| field.get("value"))
+                        .or_else(|| field.get("default"))
+                    {
+                        values.insert(id.to_owned(), value.clone());
+                    }
+                }
+                let values = Value::Object(values);
+                if fields.iter().any(|field| {
+                    field["is_required"] == true
+                        && field["id"]
+                            .as_str()
+                            .is_some_and(|id| values[id].is_null() || values[id] == "")
+                }) {
+                    return Ok(refuse("missing_values"));
+                }
+                if !entry.is_input
+                    && fields.iter().any(|field| {
+                        secret(field)
                             && field["id"]
                                 .as_str()
-                                .is_some_and(|id| values[id].is_null() || values[id] == "")
-                    }) {
-                        return Ok(refuse("missing_values"));
+                                .is_some_and(|id| values.get(id).is_some())
+                    })
+                {
+                    // A secret handle needs the host. Never copy a secret into a View event or row.
+                    return Ok(refuse("unsupported"));
+                }
+                if entry.is_input {
+                    // Only the asking caller sees the opaque handles. The close event has no values.
+                    let mut values = values;
+                    let mut secrets = Vec::new();
+                    for field in fields.iter().filter(|field| secret(field)) {
+                        let Some(value) = values.get_mut(field["id"].as_str().unwrap_or_default())
+                        else {
+                            continue;
+                        };
+                        if value.is_null() {
+                            continue;
+                        }
+                        let Value::String(plaintext) = value else {
+                            return Ok(refuse("invalid_values"));
+                        };
+                        if plaintext.trim().is_empty() {
+                            *value = Value::Null;
+                        } else {
+                            let handle = format!("{SECRET_PREFIX}{}", id(gw)?);
+                            secrets.push((handle.clone(), core::mem::take(plaintext)));
+                            *value = handle.into();
+                        }
                     }
-                    if !entry.is_input
-                        && fields.iter().any(|field| {
-                            secret(field)
-                                && field["id"]
-                                    .as_str()
-                                    .is_some_and(|id| values.get(id).is_some())
+                    self.stash_secrets(secrets);
+                    let is_first = self
+                        .settle_input(gw, entry, "submitted", Some(values))
+                        .await?;
+                    return Ok(if is_first { answer } else { refuse("closed") });
+                }
+                if let Some(outcome) = self.guest(gw, entry, &body).await? {
+                    return Ok(outcome);
+                }
+                if let Some(reason) = self.submit_refusal(entry, &view) {
+                    return Ok(refuse(reason));
+                }
+                let checked = {
+                    let keys = entry.validators.lock();
+                    fields
+                        .iter()
+                        .filter_map(|field| {
+                            let key = field["name"].as_str().or_else(|| field["id"].as_str())?;
+                            keys.iter().any(|id| id == key).then(|| key.to_owned())
                         })
-                    {
-                        // A secret handle needs the host. Never copy a secret into a View event or row.
-                        return Ok(refuse("unsupported"));
+                        .collect::<Vec<_>>()
+                };
+                if !checked.is_empty() {
+                    let ticket = ValidationTicket { entry, id: id(gw)? };
+                    let clock = &*gw.ports().clock;
+                    let deadline = clock.monotonic_ms().saturating_add(5_000);
+                    entry.feed.state.lock().validations.insert(
+                        ticket.id.clone(),
+                        Validation {
+                            fields: checked.clone(),
+                            picture_seq: view["seq"].as_u64().unwrap_or_default(),
+                            deadline,
+                            errors: None,
+                        },
+                    );
+                    let mut event = json!({"request_id":ticket.id,"values":values});
+                    if let Some(node) = node_id {
+                        event["node_id"] = json!(node);
                     }
-                    if entry.is_input {
-                        // Only the asking caller sees the opaque handles. The close event has no values.
-                        let mut values = values;
-                        let mut secrets = Vec::new();
-                        for field in fields.iter().filter(|field| secret(field)) {
-                            let Some(value) =
-                                values.get_mut(field["id"].as_str().unwrap_or_default())
-                            else {
-                                continue;
-                            };
-                            if value.is_null() {
-                                continue;
-                            }
-                            let Value::String(plaintext) = value else {
-                                return Ok(refuse("invalid_values"));
-                            };
-                            if plaintext.trim().is_empty() {
-                                *value = Value::Null;
-                            } else {
-                                let handle = format!("{SECRET_PREFIX}{}", id(gw)?);
-                                secrets.push((handle.clone(), core::mem::take(plaintext)));
-                                *value = handle.into();
-                            }
+                    entry.event("validate", event, now);
+                    loop {
+                        let serial = entry.feed.signal.serial();
+                        if self.current(entry)
+                            && entry.is_open()
+                            && let Some(key) = nonblank(&body["idempotency_key"])
+                            && let Some(old) = find_receipt(&entry.picture(), key)
+                        {
+                            record_receipt(entry, old, &mut answer);
+                            return Ok(answer);
                         }
-                        self.stash_secrets(secrets);
-                        let is_first = self
-                            .settle_input(gw, entry, "submitted", Some(values))
-                            .await?;
-                        return Ok(if is_first { answer } else { refuse("closed") });
-                    }
-                    if let Some(outcome) = self.guest(gw, entry, &body).await? {
-                        return Ok(outcome);
-                    }
-                    if let Some(reason) = self.submit_refusal(entry, &view) {
-                        return Ok(refuse(reason));
-                    }
-                    let checked = {
-                        let keys = entry.validators.lock();
-                        fields
-                            .iter()
-                            .filter_map(|field| {
-                                let key =
-                                    field["name"].as_str().or_else(|| field["id"].as_str())?;
-                                keys.iter().any(|id| id == key).then(|| key.to_owned())
-                            })
-                            .collect::<Vec<_>>()
-                    };
-                    if !checked.is_empty() {
-                        let ticket = ValidationTicket { entry, id: id(gw)? };
-                        let clock = &*gw.ports().clock;
-                        let deadline = clock.monotonic_ms().saturating_add(5_000);
-                        entry.feed.state.lock().validations.insert(
-                            ticket.id.clone(),
-                            Validation {
-                                fields: checked.clone(),
-                                picture_seq: view["seq"].as_u64().unwrap_or_default(),
-                                deadline,
-                                errors: None,
-                            },
-                        );
-                        let mut event = json!({"request_id":ticket.id,"values":values});
-                        if let Some(node) = node_id {
-                            event["node_id"] = json!(node);
+                        if let Some(reason) = self.submit_refusal(entry, &view) {
+                            return Ok(refuse(reason));
                         }
-                        entry.event("validate", event, now);
-                        loop {
-                            let serial = entry.feed.signal.serial();
-                            if self.current(entry)
-                                && entry.is_open()
-                                && let Some(key) = nonblank(&body["idempotency_key"])
-                                && let Some(old) = find_receipt(&entry.picture(), key)
-                            {
-                                record_receipt(entry, old, &mut answer);
-                                return Ok(answer);
+                        let errors = entry
+                            .feed
+                            .state
+                            .lock()
+                            .validations
+                            .get_mut(&ticket.id)
+                            .and_then(|row| row.errors.take());
+                        let left = deadline.saturating_sub(clock.monotonic_ms());
+                        if left == 0 || errors.is_some() {
+                            let errors = errors.unwrap_or_else(|| json!({node_id.or(checked.first().map(String::as_str)).unwrap_or_default():"The app did not answer. Try again."}));
+                            if errors.as_object().is_some_and(|m| !m.is_empty()) {
+                                let mut refused = refuse("invalid");
+                                refused["errors"] = errors;
+                                return Ok(refused);
                             }
-                            if let Some(reason) = self.submit_refusal(entry, &view) {
-                                return Ok(refuse(reason));
-                            }
-                            let errors = entry
-                                .feed
-                                .state
-                                .lock()
-                                .validations
-                                .get_mut(&ticket.id)
-                                .and_then(|row| row.errors.take());
-                            let left = deadline.saturating_sub(clock.monotonic_ms());
-                            if left == 0 || errors.is_some() {
-                                let errors = errors.unwrap_or_else(|| json!({node_id.or(checked.first().map(String::as_str)).unwrap_or_default():"The app did not answer. Try again."}));
-                                if errors.as_object().is_some_and(|m| !m.is_empty()) {
-                                    let mut refused = refuse("invalid");
-                                    refused["errors"] = errors;
-                                    return Ok(refused);
-                                }
-                                break;
-                            }
-                            entry.feed.signal.wait(serial, clock, left).await;
+                            break;
                         }
-                    }
-                    let mut ops = Vec::new();
-                    if let Some(button) = button {
-                        ops.push(json!({"op":"set","node_id":button["id"],"clicks":button["clicks"].as_u64().unwrap_or_default().saturating_add(1)}));
-                    }
-                    ops.extend(fields.iter().filter(|field| !secret(field)).map(|field| {
-                        let id = field["id"].as_str().unwrap_or_default();
-                        json!({"op":"set-value","node_id":id,"value":values[id]})
-                    }));
-                    let edit = self.submit_live(gw, entry, &body, &view, values, ops, &mut answer);
-                    if let Some(reason) = edit.await? {
-                        return Ok(refuse(reason));
+                        entry.feed.signal.wait(serial, clock, left).await;
                     }
                 }
-                "change" => {
-                    let Some(target) = target.filter(|n| known_field(n)) else {
-                        return Ok(refuse("unknown_node"));
-                    };
-                    if secret(target) {
-                        return Ok(refuse("unsupported"));
-                    }
-                    let Some(id) = node_id else {
-                        return Ok(refuse("unknown_node"));
-                    };
-                    let seq = self.edit_node(gw, entry, id, base, |_| Edit {
-                        ops: vec![json!({"op":"set-value","node_id":id,"value":body["value"]})],
-                        event: Some(("change", json!({"node_id":id,"value":body["value"]}))),
-                    });
-                    match seq.await? {
-                        Ok(seq) => answer["seq"] = json!(seq),
-                        Err(reason) => return Ok(refuse(reason)),
-                    }
-                    answer["node_id"] = json!(id);
+                let mut ops = Vec::new();
+                if let Some(button) = button {
+                    ops.push(json!({"op":"set","node_id":button["id"],"clicks":button["clicks"].as_u64().unwrap_or_default().saturating_add(1)}));
                 }
-                "select" => {
-                    let Some(target) = target else {
-                        return Ok(refuse("unknown_node"));
-                    };
-                    if !matches!(target["type"].as_str(), Some("table" | "canvas")) {
-                        return Ok(refuse("unsupported"));
-                    }
-                    let Some(id) = node_id else {
-                        return Ok(refuse("unknown_node"));
-                    };
-                    let item_ids = body["item_ids"].clone();
-                    let seq = self.edit_node(gw, entry, id, base, |_| Edit {
-                        ops: vec![json!({"op":"set","node_id":id,"selected_ids":item_ids})],
-                        event: Some(("select", json!({"node_id":id,"item_ids":item_ids}))),
+                ops.extend(fields.iter().filter(|field| !secret(field)).map(|field| {
+                    let id = field["id"].as_str().unwrap_or_default();
+                    json!({"op":"set-value","node_id":id,"value":values[id]})
+                }));
+                let edit = self.submit_live(gw, entry, &body, &view, values, ops, &mut answer);
+                if let Some(reason) = edit.await? {
+                    return Ok(refuse(reason));
+                }
+            }
+            "change" => {
+                let Some(target) = target.filter(|n| known_field(n)) else {
+                    return Ok(refuse("unknown_node"));
+                };
+                if secret(target) {
+                    return Ok(refuse("unsupported"));
+                }
+                let Some(id) = node_id else {
+                    return Ok(refuse("unknown_node"));
+                };
+                let seq = self.edit_node(gw, entry, id, base, |_| Edit {
+                    ops: vec![json!({"op":"set-value","node_id":id,"value":body["value"]})],
+                    event: Some(("change", json!({"node_id":id,"value":body["value"]}))),
+                });
+                match seq.await? {
+                    Ok(seq) => answer["seq"] = json!(seq),
+                    Err(reason) => return Ok(refuse(reason)),
+                }
+                answer["node_id"] = json!(id);
+            }
+            "select" => {
+                let Some(target) = target else {
+                    return Ok(refuse("unknown_node"));
+                };
+                if !matches!(target["type"].as_str(), Some("table" | "canvas")) {
+                    return Ok(refuse("unsupported"));
+                }
+                let Some(id) = node_id else {
+                    return Ok(refuse("unknown_node"));
+                };
+                let item_ids = body["item_ids"].clone();
+                let seq = self.edit_node(gw, entry, id, base, |_| Edit {
+                    ops: vec![json!({"op":"set","node_id":id,"selected_ids":item_ids})],
+                    event: Some(("select", json!({"node_id":id,"item_ids":item_ids}))),
+                });
+                if let Err(reason) = seq.await? {
+                    return Ok(refuse(reason));
+                }
+                answer["node_id"] = json!(id);
+                answer["item_ids"] = item_ids;
+            }
+            "activate" => {
+                let Some(target) = target else {
+                    return Ok(refuse("unknown_node"));
+                };
+                if target["is_disabled"] == true {
+                    return Ok(refuse("disabled"));
+                }
+                if !super::logic::sends_press(target) {
+                    return Ok(refuse("unsupported"));
+                }
+                if let Some(outcome) = self.guest(gw, entry, &body).await? {
+                    return Ok(outcome);
+                }
+                let Some(id) = node_id else {
+                    return Ok(refuse("unknown_node"));
+                };
+                let press = super::logic::press_event(id, copy);
+                if is_copy || !target["clicks"].is_u64() {
+                    entry.event("activate", press, now);
+                } else {
+                    let seq = self.edit_node(gw, entry, id, None, |node| {
+                        let clicks = node["clicks"].as_u64().unwrap_or_default();
+                        Edit {
+                            ops: vec![
+                                json!({"op":"set","node_id":id,"clicks":clicks.saturating_add(1)}),
+                            ],
+                            event: Some(("activate", press)),
+                        }
                     });
                     if let Err(reason) = seq.await? {
                         return Ok(refuse(reason));
                     }
-                    answer["node_id"] = json!(id);
-                    answer["item_ids"] = item_ids;
                 }
-                "activate" => {
-                    let Some(target) = target else {
-                        return Ok(refuse("unknown_node"));
-                    };
-                    if target["is_disabled"] == true {
-                        return Ok(refuse("disabled"));
-                    }
-                    if !super::logic::sends_press(target) {
-                        return Ok(refuse("unsupported"));
-                    }
-                    if let Some(outcome) = self.guest(gw, entry, &body).await? {
-                        return Ok(outcome);
-                    }
-                    let Some(id) = node_id else {
-                        return Ok(refuse("unknown_node"));
-                    };
-                    let press = super::logic::press_event(id, copy);
-                    if is_copy || !target["clicks"].is_u64() {
-                        entry.event("activate", press, now);
-                    } else {
-                        let seq = self.edit_node(gw, entry, id, None, |node| {
-                            let clicks = node["clicks"].as_u64().unwrap_or_default();
-                            Edit {
-                                ops: vec![json!({"op":"set","node_id":id,"clicks":clicks.saturating_add(1)})],
-                                event: Some(("activate", press)),
-                            }
-                        });
-                        if let Err(reason) = seq.await? {
-                            return Ok(refuse(reason));
-                        }
-                    }
-                    answer["node_id"] = json!(id);
-                }
-                "reorder" => {
-                    return match super::logic::reorder(target, node_id, &body) {
-                        Ok(event) => self.reorder(gw, entry, &body, event, answer).await,
-                        Err(reason) => Ok(refuse(reason)),
-                    };
-                }
-                "shortcut" => {
-                    let key = &body["key"];
-                    let Some(binding) = view["shortcuts"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find(|s| &s["key"] == key)
-                    else {
-                        return Ok(refuse("unbound"));
-                    };
-                    if let Some(outcome) = self.guest(gw, entry, &body).await? {
-                        return Ok(outcome);
-                    }
-                    let mut event = json!({"key":key});
-                    if let Some(action) = binding.get("action") {
-                        event["action"] = action.clone();
-                    }
-                    if let Some(node) = binding.get("node_id") {
-                        event["node_id"] = node.clone();
-                    }
-                    entry.event("shortcut", event, now);
-                    answer["key"] = key.clone();
-                }
-                "draft" => {
-                    if target.is_none() {
-                        return Ok(refuse("unknown_node"));
-                    }
-                    let thread = nonblank(&body["thread_id"])
-                        .map(str::to_owned)
-                        .map_or_else(|| id(gw), Ok)?;
-                    let mut event = json!({"node_id":node_id,"thread_id":thread,"is_removed":body["body"].is_null()});
-                    if let Some(item) = body.get("item_id") {
-                        event["item_id"] = item.clone();
-                    }
-                    entry.event("draft", event, now);
-                    answer["thread_id"] = json!(thread);
-                }
-                "connect" => {
-                    if let Some(outcome) = self.guest(gw, entry, &body).await? {
-                        return Ok(outcome);
-                    }
-                    return Ok(refuse("disconnected"));
-                }
-                _ => return Ok(refuse("unsupported")),
+                answer["node_id"] = json!(id);
             }
-            Ok(answer)
-        })
+            "reorder" => {
+                return match super::logic::reorder(target, node_id, &body) {
+                    Ok(event) => self.reorder(gw, entry, &body, event, answer).await,
+                    Err(reason) => Ok(refuse(reason)),
+                };
+            }
+            "shortcut" => {
+                let key = &body["key"];
+                let Some(binding) = view["shortcuts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|s| &s["key"] == key)
+                else {
+                    return Ok(refuse("unbound"));
+                };
+                if let Some(outcome) = self.guest(gw, entry, &body).await? {
+                    return Ok(outcome);
+                }
+                let mut event = json!({"key":key});
+                if let Some(action) = binding.get("action") {
+                    event["action"] = action.clone();
+                }
+                if let Some(node) = binding.get("node_id") {
+                    event["node_id"] = node.clone();
+                }
+                entry.event("shortcut", event, now);
+                answer["key"] = key.clone();
+            }
+            "draft" => {
+                if target.is_none() {
+                    return Ok(refuse("unknown_node"));
+                }
+                let thread = nonblank(&body["thread_id"])
+                    .map(str::to_owned)
+                    .map_or_else(|| id(gw), Ok)?;
+                let mut event = json!({"node_id":node_id,"thread_id":thread,"is_removed":body["body"].is_null()});
+                if let Some(item) = body.get("item_id") {
+                    event["item_id"] = item.clone();
+                }
+                entry.event("draft", event, now);
+                answer["thread_id"] = json!(thread);
+            }
+            "connect" => {
+                if let Some(outcome) = self.guest(gw, entry, &body).await? {
+                    return Ok(outcome);
+                }
+                return Ok(refuse("disconnected"));
+            }
+            _ => return Ok(refuse("unsupported")),
+        }
+        Ok(answer)
     }
 
     /// Change the node `id` for a person and record the event. The refusal says
@@ -1072,38 +1070,45 @@ impl ViewRegistry {
         entry: &'a Entry,
         body: &'a Value,
     ) -> ApiFuture<'a, Value> {
-        Box::pin(async move {
-            if !entry.is_app() {
-                return Err(invalid_patch("reply is only for an app"));
+        Box::pin(self.add_reply(gw, entry, body))
+    }
+
+    async fn add_reply(
+        &self,
+        gw: &Gateway,
+        entry: &Entry,
+        body: &Value,
+    ) -> Result<Value, ApiError> {
+        if !entry.is_app() {
+            return Err(invalid_patch("reply is only for an app"));
+        }
+        if !entry.is_open() {
+            return Ok(status(entry));
+        }
+        let mut action = body.clone();
+        action["action"] = json!("reply");
+        if let Some(reply) = self.guest(gw, entry, &action).await? {
+            return Ok(reply);
+        }
+        let node_id = body["node_id"].as_str().unwrap_or_default();
+        let message_id = id(gw)?;
+        let now = gw.ports().clock.wall_ms();
+        let author = entry.record.lock().owner.name();
+        let message = json!({"id":message_id,"author":{"kind":"extension","name":author.unwrap_or_else(|| "Vis".into())},"body":body["body"],"created_at":now});
+        let mut answer = json!({"view_id":entry.id(),"is_open":true,"node_id":node_id,"thread_id":node_id,"message_id":message_id});
+        let make = |view: &Value| {
+            let (ops, submission) = reply_ops(entry.id(), view, body, message, now)?;
+            if let Some(submission) = submission {
+                answer["submission"] = submission;
             }
-            if !entry.is_open() {
-                return Ok(status(entry));
-            }
-            let mut action = body.clone();
-            action["action"] = json!("reply");
-            if let Some(reply) = self.guest(gw, entry, &action).await? {
-                return Ok(reply);
-            }
-            let node_id = body["node_id"].as_str().unwrap_or_default();
-            let message_id = id(gw)?;
-            let now = gw.ports().clock.wall_ms();
-            let author = entry.record.lock().owner.name();
-            let message = json!({"id":message_id,"author":{"kind":"extension","name":author.unwrap_or_else(|| "Vis".into())},"body":body["body"],"created_at":now});
-            let mut answer = json!({"view_id":entry.id(),"is_open":true,"node_id":node_id,"thread_id":node_id,"message_id":message_id});
-            let make = |view: &Value| {
-                let (ops, submission) = reply_ops(entry.id(), view, body, message, now)?;
-                if let Some(submission) = submission {
-                    answer["submission"] = submission;
-                }
-                Ok(Some(ops.into()))
-            };
-            let seq = self.edit(gw, entry, make).await?;
-            let Some(seq) = seq else {
-                return Ok(status(entry));
-            };
-            answer["seq"] = json!(seq);
-            Ok(answer)
-        })
+            Ok(Some(ops.into()))
+        };
+        let seq = self.edit(gw, entry, make).await?;
+        let Some(seq) = seq else {
+            return Ok(status(entry));
+        };
+        answer["seq"] = json!(seq);
+        Ok(answer)
     }
 }
 

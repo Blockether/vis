@@ -2191,6 +2191,51 @@ impl LazyWorker {
         bindings
     }
 
+    /// True when this turn would start a worker with the same key.
+    fn is_same_worker(
+        &self,
+        key: &retained::Key,
+        interpreter: Option<&interpreter::WorkerIdentity>,
+        declarations: &Arc<catalog::Declarations>,
+        shell_on: bool,
+    ) -> bool {
+        key.runtime_id == self.facts.session.runtime_id
+            && key.interpreter.as_ref() == interpreter
+            && key.tool == self.tool_name
+            && key.declarations.same_rows(declarations)
+            && key.shell_on == shell_on
+            && key.session_root.as_deref() == self.facts.root.as_deref()
+    }
+
+    /// The root and the policy of a kept worker, or nothing when its files or rights changed.
+    async fn readmit(
+        &self,
+        key: &retained::Key,
+        global: &Value,
+        raw: &Value,
+    ) -> io::Result<Option<(PathBuf, vis_policy::Policy)>> {
+        let root = self.facts.root.as_ref().map(PathBuf::from);
+        let (saved_root, state) = (key.root.clone(), self.home.clone());
+        let (global, raw) = (global.clone(), raw.clone());
+        let admitted = crate::host::spawn_blocking(move || {
+            let (state, home) = host_roots(&state)?;
+            let root = root.map_or(Ok(saved_root), canonicalize)?;
+            let policy = filesystem_policy(&state, &home, &root, &global, &raw)?;
+            let inode = retained::inode(&root)?;
+            Ok::<_, io::Error>((home, root, policy, inode))
+        })
+        .await
+        .map_err(io::Error::other)?;
+        Ok(admitted
+            .ok()
+            .filter(|(home, root, policy, inode)| {
+                key.root_inode == Some(*inode)
+                    && key.permits(home, root, policy)
+                    && self.lease.current()
+            })
+            .map(|(_, root, policy, _)| (root, policy)))
+    }
+
     async fn start(&self, config: Config, shell_on: bool) -> io::Result<retained::Worker> {
         let global = config.global_raw();
         let raw = config.raw();
@@ -2219,48 +2264,21 @@ impl LazyWorker {
             && reusable
             && entry.live()
             && let Some(saved) = entry.worker.continuity.as_mut()
+            && self.is_same_worker(&saved.key, interpreter.as_ref(), &declarations, shell_on)
+            && let Some((root, policy)) = self.readmit(&saved.key, &global, &raw).await?
         {
-            let key = &saved.key;
-            if key.runtime_id == self.facts.session.runtime_id
-                && key.interpreter == interpreter
-                && key.tool == self.tool_name
-                && key.declarations.same_rows(&declarations)
-                && key.shell_on == shell_on
-                && key.session_root.as_deref() == self.facts.root.as_deref()
-            {
-                let root = root_dir.clone();
-                let saved_root = key.root.clone();
-                let state = home.clone();
-                let global = global.clone();
-                let raw = raw.clone();
-                let admitted = crate::host::spawn_blocking(move || {
-                    let (state, home) = host_roots(&state)?;
-                    let root = root.map_or(Ok(saved_root), canonicalize)?;
-                    let policy = filesystem_policy(&state, &home, &root, &global, &raw)?;
-                    let inode = retained::inode(&root)?;
-                    Ok::<_, io::Error>((home, root, policy, inode))
-                })
-                .await
-                .map_err(io::Error::other)?;
-                if let Ok((home, root, policy, inode)) = admitted
-                    && key.root_inode == Some(inode)
-                    && key.permits(&home, &root, &policy)
-                    && self.lease.current()
-                {
-                    let root_dir = self.facts.root.as_ref().map(|_| root.as_path());
-                    bindings.mcp_roots = super::mcp::session_roots(root_dir, &policy);
-                    let link = &mut entry.worker.link;
-                    bindings.handles = link.handles.clone();
-                    link.mcp_roots.clone_from(&bindings.mcp_roots);
-                    saved.key.declarations = Arc::clone(&declarations);
-                    self.session_context.replace(saved.context.clone());
-                    self.live.replace(saved.capabilities.take());
-                    if let Some(peer) = &entry.worker.peer {
-                        peer.peer.bind(self, bindings, declarations, shell_on)?;
-                    }
-                    return Ok(entry.worker);
-                }
+            let root_dir = self.facts.root.as_ref().map(|_| root.as_path());
+            bindings.mcp_roots = super::mcp::session_roots(root_dir, &policy);
+            let link = &mut entry.worker.link;
+            bindings.handles = link.handles.clone();
+            link.mcp_roots.clone_from(&bindings.mcp_roots);
+            saved.key.declarations = Arc::clone(&declarations);
+            self.session_context.replace(saved.context.clone());
+            self.live.replace(saved.capabilities.take());
+            if let Some(peer) = &entry.worker.peer {
+                peer.peer.bind(self, bindings, declarations, shell_on)?;
             }
+            return Ok(entry.worker);
         }
         let (jail, scope, authority, scratch, named_roots) =
             crate::host::spawn_blocking(move || {

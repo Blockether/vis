@@ -52,6 +52,12 @@ impl Request {
     fn current(&self) -> bool {
         !self.cancel.is_cancelled() && generation_current(&self.generation)
     }
+
+    /// The same test for a call that takes parts of the request.
+    fn current_later(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        let (generation, cancel) = (self.generation.clone(), self.cancel.clone());
+        Arc::new(move || generation_current(&generation) && !cancel.is_cancelled())
+    }
 }
 
 fn generation_current(flag: &Weak<AtomicBool>) -> bool {
@@ -125,11 +131,7 @@ impl Bus {
                     if !request.current() {
                         return;
                     }
-                    let current: Arc<dyn Fn() -> bool + Send + Sync> = {
-                        let generation = request.generation.clone();
-                        let cancel = request.cancel.clone();
-                        Arc::new(move || generation_current(&generation) && !cancel.is_cancelled())
-                    };
+                    let current = request.current_later();
                     if matches!(request.door, Door::SpeechWorkflow) {
                         // Let the workflow delete its job after cancellation.
                         let reply = speech::workflow::call(

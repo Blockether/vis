@@ -930,7 +930,7 @@ impl Session {
                 "turn-{}-step-{}-form-{}-{sequence}",
                 invocation.run.turn_id,
                 invocation.iteration,
-                invocation.index + 1
+                invocation.index.saturating_add(1)
             )),
             revoked: AtomicBool::new(false),
             activity: Mutex::default(),

@@ -52,15 +52,14 @@ impl Idle {
     fn is_quiet(&mut self, cx: &mut Context<'_>) -> bool {
         let mut seen = 0_usize;
         loop {
-            match self.wire.poll_body(&mut self.tail, cx) {
+            let size = match self.wire.poll_body(&mut self.tail, cx) {
                 Poll::Ready(Ok(None)) => break,
-                Poll::Ready(Ok(Some(data))) => {
-                    seen = seen.saturating_add(data.len());
-                    if seen > TAIL_LIMIT {
-                        return false;
-                    }
-                }
+                Poll::Ready(Ok(Some(data))) => data.len(),
                 Poll::Ready(Err(_)) | Poll::Pending => return false,
+            };
+            seen = seen.saturating_add(size);
+            if seen > TAIL_LIMIT {
+                return false;
             }
         }
         if !self.wire.is_empty() {

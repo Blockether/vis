@@ -83,7 +83,9 @@ impl Authority for Fixed<'_> {
 fn refused(error: files::Error) -> io::Error {
     match error {
         files::Error::Io(error) => error,
-        other => io::Error::new(ErrorKind::PermissionDenied, other.to_string()),
+        files::Error::Permission { .. } | files::Error::Changed(_) => {
+            io::Error::new(ErrorKind::PermissionDenied, error.to_string())
+        }
     }
 }
 

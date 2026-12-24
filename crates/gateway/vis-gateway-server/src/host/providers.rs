@@ -416,7 +416,7 @@ impl HostHooks for Hooks {
                 .runtime
                 .provider_scope(session, false)
                 .await?
-                .map(|lease| lease as Arc<dyn vis_gateway_core::extensions::ProviderBindings>))
+                .map(|lease| -> Arc<dyn vis_gateway_core::extensions::ProviderBindings> { lease }))
         })
     }
 
