@@ -37,11 +37,6 @@ assert (await js.repl_status(cwd='unrecognized'))['state']=='stopped'`);
  mkdirSync(tools,{recursive:true});
  writeFileSync(join(project,'package.json'),'{}');
  writeFileSync(join(project,'tsconfig.json'),'{}');
- writeFileSync(join(project,'eslint.config.mjs'),'export default [];');
- writeFileSync(join(tools,'eslint'),`#!/usr/bin/env node
-if (process.argv.slice(2).join(' ') !== '--format json .') process.exit(2);
-console.log(JSON.stringify([{filePath:process.cwd()+'/a.js',messages:[{severity:1,line:1,column:2,ruleId:'no-unused-vars',message:'unused'}]}]));
-`,{mode:0o755});
  writeFileSync(join(tools,'biome'),`#!/usr/bin/env node
 if (process.argv.slice(2).join(' ') !== 'lint --reporter=json .') process.exit(2);
 console.log(JSON.stringify({summary:{unchanged:1},diagnostics:[{category:'lint/suspicious/noDebugger',severity:'warning',description:'Unexpected debugger statement',location:{path:{file:'a.js'},span:[0,8],sourceCode:'debugger;'}}]}));
@@ -58,8 +53,8 @@ console.log('Files: 1');
 process.exitCode=2;
 `,{mode:0o755});
  await run(`report=await js.check(cwd='checks')
-assert report['files']==1 and report['errors']==1 and report['warnings']==3,report
-assert {d['rule'] for d in report['diagnostics']}=={'no-unused-vars','lint/suspicious/noDebugger','unicorn(no-empty-file)','TS2322'},report
+assert report['files']==1 and report['errors']==1 and report['warnings']==2,report
+assert {d['rule'] for d in report['diagnostics']}=={'lint/suspicious/noDebugger','unicorn/no-empty-file','TS2322'},report
 assert isinstance(report['text'],str) and report['text'].strip(),report
 print(report['text'])`);
  await run(`assert (await js.repl_stop(cwd='checks'))['state']=='stopped'`);
