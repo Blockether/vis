@@ -15,8 +15,8 @@ impl Team {
     async fn start(home: &Home, script: Script) -> Self {
         let script = Arc::new(script);
         let (h, child) = team(home, &script).await;
-        let row = h.store.agent_get(child.clone()).await.unwrap().unwrap();
-        let leader = row["leader_id"].as_str().unwrap().to_owned();
+        let agent = h.store.agent_get(child.clone()).await.unwrap().unwrap();
+        let leader = agent.leader_id.to_string();
         script.hold("Done.");
         let turn = h.submit(&leader, json!({"request":"Lead."})).await;
         h.until(async || script.calls.lock().len() == 1).await;
@@ -53,7 +53,7 @@ impl Team {
         self.council("council.publish", args).await
     }
 
-    async fn row(&self) -> Value {
+    async fn row(&self) -> Agent {
         let row = self.h.store.agent_get(self.child.clone()).await;
         row.unwrap().unwrap()
     }
@@ -64,10 +64,11 @@ impl Team {
         for _ in 0..200 {
             let row = self.row().await;
             let calls = self.script.calls.lock().len();
-            if row["status"] == "completed" && row["finished_at"].is_i64() && calls == 3 {
+            let done = row.status == AgentStatus::Completed && row.finished_at.is_some();
+            if done && calls == 3 {
                 return;
             }
-            seen = format!("{calls} model calls, {row}");
+            seen = format!("{calls} model calls, {row:?}");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         panic!("The child did not complete: {seen}");
@@ -76,10 +77,9 @@ impl Team {
     /// Mark the running turn of the child as cancelled, but do not stop it yet.
     async fn mark_cancelled(&self, slot: &mut Session, turn: &str) -> Arc<Cancel> {
         slot.queue.cancel_turn(turn, 1_000).unwrap();
-        let patch = json!({"status":"cancelled"});
         self.h
             .store
-            .agent_patch(self.child.clone(), patch)
+            .agent_patch(self.child.clone(), AgentStatus::Cancelled.into())
             .await
             .unwrap();
         slot.live.as_ref().unwrap().1.clone()
@@ -229,7 +229,7 @@ impl Team {
         self.h
             .until(async || {
                 let row = self.row().await;
-                row["status"] == "completed" && row["finished_at"].is_i64()
+                row.status == AgentStatus::Completed && row.finished_at.is_some()
             })
             .await;
     }

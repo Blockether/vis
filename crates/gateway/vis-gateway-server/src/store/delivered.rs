@@ -330,8 +330,13 @@ mod tests {
                 })?;
                 let row = |id: &str| json!({"queued_turn_id":id,"request":format!("message {id}")});
                 let old = turn(db, &sid, "old")?;
-                let form = json!({"src":"read()","stdout":"result","tool_name":"execute",
-                    "tool_call_id":"live"});
+                let form = vis_contract::calls::StoredCall {
+                    src: Some("read()".into()),
+                    stdout: Some("result".into()),
+                    tool_name: Some("execute".into()),
+                    tool_call_id: Some("live".into()),
+                    ..Default::default()
+                };
                 for (forms, prose, input) in [
                     (vec![], Some("Only text."), None),
                     (vec![form], None, Some(vec![StepUserInput::read(row("a")).unwrap()])),

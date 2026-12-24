@@ -37,3 +37,23 @@ pub fn or_default<'de, T: Default + DeserializeOwned, D: Deserializer<'de>>(
     let value = Value::deserialize(row)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
+
+/// The value of `fields`, without the fields that alone do not fit. `None` when a needed one
+/// does not.
+pub(crate) fn fitting<T: DeserializeOwned>(
+    fields: Map<String, Value>,
+    needed: &[&str],
+) -> Option<T> {
+    let (mut kept, others): (Map<_, _>, Map<_, _>) = fields
+        .into_iter()
+        .partition(|(key, _)| needed.contains(&key.as_str()));
+    let fits = |fields: &Map<String, Value>| T::deserialize(fields).ok();
+    fits(&kept)?;
+    for (key, value) in others {
+        kept.insert(key.clone(), value);
+        if fits(&kept).is_none() {
+            kept.remove(&key);
+        }
+    }
+    fits(&kept)
+}

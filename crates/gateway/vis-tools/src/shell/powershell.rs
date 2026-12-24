@@ -2,13 +2,18 @@
 //! shell argv.
 
 use base64::Engine as _;
+use vis_contract::shell::Interpreter;
 
 /// The model verb of the shell: `powershell` on native Windows, else `bash`.
 /// The toggle ID stays `bash`.
 pub const VERB: &str = if cfg!(windows) { "powershell" } else { "bash" };
 
 /// The interpreter name carried by a shell result.
-pub(super) const INTERPRETER: &str = if cfg!(windows) { "pwsh" } else { "bash" };
+pub(super) const INTERPRETER: Interpreter = if cfg!(windows) {
+    Interpreter::Pwsh
+} else {
+    Interpreter::Bash
+};
 
 /// PowerShell 7 below Program Files. The Windows jail starts a program from
 /// Program Files without a copy. Windows PowerShell 5.1 does not start in it.

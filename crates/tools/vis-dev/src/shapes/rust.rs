@@ -139,18 +139,30 @@ impl Printer {
             }
             self.line("    ) -> Self {");
         }
-        self.line("        Self {");
-        for field in fields {
+        let values = fields.iter().map(|field| {
             let name = ident(field);
-            self.line(&match (field.is_required, field.is_nullable) {
-                (true, _) => format!("            {name},"),
-                (false, false) => format!("            {name}: None,"),
-                (false, true) => {
-                    format!("            {name}: crate::nullable::Nullable::Absent,")
-                }
-            });
+            match (field.is_required, field.is_nullable) {
+                (true, _) => name,
+                (false, false) => format!("{name}: None"),
+                (false, true) => format!("{name}: crate::nullable::Nullable::Absent"),
+            }
+        });
+        self.literal("Self", &values.collect::<Vec<_>>(), "");
+        self.line("    }\n}");
+    }
+
+    /// The struct that a function returns, on one line where `rustfmt` puts it there.
+    fn literal(&mut self, open: &str, fields: &[String], close: &str) {
+        const MOST: usize = 18;
+        let body = fields.join(", ");
+        if body.len() <= MOST {
+            return self.line(&format!("        {open} {{ {body} }}{close}"));
         }
-        self.line("        }\n    }\n}");
+        self.line(&format!("        {open} {{"));
+        for field in fields {
+            self.line(&format!("            {field},"));
+        }
+        self.line(&format!("        }}{close}"));
     }
 
     fn tagged(&mut self, item: &Item, tag: &str, variants: &[Variant]) {
@@ -274,29 +286,35 @@ impl Printer {
     fn read_variants(&mut self, name: &str, tag: &str, variants: &[Variant], all: &[Joined]) {
         self.line(&format!("\nimpl {name}Fields {{"));
         let mut is_first = true;
+        // The words whose fields can miss or have another type.
+        let mut fallible = Vec::new();
         for variant in variants.iter().filter(|variant| !variant.fields.is_empty()) {
             if !std::mem::take(&mut is_first) {
                 self.out.push('\n');
             }
-            self.line(&format!(
-                "    fn {}(self) -> Result<{name}, String> {{",
-                raw(&plain(&variant.wire))
-            ));
             let variant_name = title(&plain(&variant.wire));
             let (open, close) = if variant.is_struct() {
                 (format!("{variant_name}({name}{variant_name}"), ")")
             } else {
                 (variant_name, "")
             };
-            self.line(&format!("        Ok({name}::{open} {{"));
-            for field in &variant.fields {
+            let values = variant.fields.iter().map(|field| {
                 let is_mixed = all
                     .iter()
                     .any(|one| one.is_mixed && one.field.name == field.name);
-                let line = format!("            {}: {},", ident(field), taken(field, is_mixed));
-                self.line(&line);
+                format!("{}: {}", ident(field), taken(field, is_mixed))
+            });
+            let values: Vec<String> = values.collect();
+            let reader = format!("    fn into_{}(self) ->", plain(&variant.wire));
+            if values.iter().any(|value| value.ends_with('?')) {
+                fallible.push(&variant.wire);
+                self.line(&format!("{reader} Result<{name}, String> {{"));
+                self.literal(&format!("Ok({name}::{open}"), &values, &format!("{close})"));
+            } else {
+                self.line(&format!("{reader} {name} {{"));
+                self.literal(&format!("{name}::{open}"), &values, close);
             }
-            self.line(&format!("        }}{close})\n    }}"));
+            self.line("    }");
         }
         self.line("}");
         self.line(&format!("\nimpl TryFrom<{name}Fields> for {name} {{"));
@@ -309,8 +327,10 @@ impl Printer {
             let variant_name = title(&plain(&variant.wire));
             let made = if variant.fields.is_empty() {
                 format!("Ok(Self::{variant_name})")
+            } else if fallible.contains(&&variant.wire) {
+                format!("fields.into_{}()", plain(&variant.wire))
             } else {
-                format!("fields.{}()", raw(&plain(&variant.wire)))
+                format!("Ok(fields.into_{}())", plain(&variant.wire))
             };
             self.line(&format!(
                 "            {name}Word::{variant_name} => {made},"

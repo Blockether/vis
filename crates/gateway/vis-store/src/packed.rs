@@ -4,9 +4,12 @@
 //! before it queues the write, so that one large step does not hold up every other session.
 
 use crate::{Error, NewIteration, Result};
-use serde_json::Value;
+use serde::Serialize;
 use vis_codec::attachment;
-use vis_contract::gateway::{StepRecord, StepRevision, StepStatus};
+use vis_contract::{
+    calls::StoredCall,
+    gateway::{StepRecord, StepRevision, StepStatus},
+};
 
 /// JSON for a store column: the text, or one content-sized Zstandard frame when that is
 /// smaller.
@@ -17,7 +20,7 @@ pub enum PackedJson {
 }
 
 impl PackedJson {
-    pub fn new(value: &Value) -> Result<Self> {
+    pub fn new(value: &(impl Serialize + ?Sized)) -> Result<Self> {
         Ok(Self::from_text(serde_json::to_string(value)?))
     }
 
@@ -68,22 +71,6 @@ impl PackedStep {
     }
 }
 
-fn is_call(form: &Value) -> bool {
-    form.get("vis/tool-name")
-        .or_else(|| form.get("tool_name"))
-        .and_then(Value::as_str)
-        .is_some_and(|name| !name.trim().is_empty())
-}
-
-fn has_failed(form: &Value) -> bool {
-    form.get("error")
-        .is_some_and(|error| !error.is_null() && error != &Value::Bool(false))
-        || ["timeout?", "is_timeout"]
-            .iter()
-            .any(|key| form.get(key) == Some(&Value::Bool(true)))
-        || form.get("success?") == Some(&Value::Bool(false))
-}
-
 /// The code and the tool calls of a model call, with the counts of the calls.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackedForms {
@@ -96,47 +83,37 @@ pub struct PackedForms {
 
 impl PackedForms {
     pub fn new(input: &NewIteration) -> Result<Self> {
-        let (code, forms) = stored_forms(input);
         let count = |rows: usize| i64::try_from(rows).unwrap_or(i64::MAX);
-        let calls = count(forms.iter().filter(|form| is_call(form)).count());
-        let failed = |form: &&Value| is_call(form) && has_failed(form);
-        let failures = count(forms.iter().filter(failed).count());
-        let folds = forms
-            .iter()
-            .filter_map(|form| form.get("vis/fold-count")?.as_i64())
-            .fold(0_i64, |sum, folds| sum.saturating_add(folds.max(0)));
+        let is_named = |call: &&StoredCall| {
+            let name = call.tool_name.as_deref().unwrap_or_default();
+            !name.trim().is_empty()
+        };
+        let calls = input.forms.iter().filter(is_named);
+        let failed = calls
+            .clone()
+            .filter(|call| call.error.is_some() || call.is_timeout);
+        let folds = input.forms.iter().map(|call| call.fold_count).sum::<u64>();
         Ok(Self {
-            code,
-            forms: (!forms.is_empty())
-                .then(|| PackedJson::new(&Value::Array(forms)))
-                .transpose()?,
-            calls,
-            failures,
-            folds,
+            code: input.code.clone(),
+            forms: packed_calls(input)?,
+            calls: count(calls.count()),
+            failures: count(failed.count()),
+            folds: i64::try_from(folds).unwrap_or(i64::MAX),
         })
     }
 }
 
-fn stored_forms(input: &NewIteration) -> (String, Vec<Value>) {
-    let preflight = !input.forms.is_empty()
-        && input.forms.iter().all(|f| {
-            f.get("src")
-                .and_then(Value::as_str)
-                .is_some_and(|s| s.trim_start().starts_with("(vis/preflight-error"))
-        });
-    let code = if preflight {
-        String::new()
-    } else {
-        input.code.clone()
-    };
-    let mut forms = input.forms.clone();
-    if forms.len() == 1
-        && let Some(form) = forms.first_mut().and_then(Value::as_object_mut)
-        && form.get("src").and_then(Value::as_str) == Some(&code)
-    {
-        form.remove("src");
-    }
-    (code, forms)
+/// The column `code` has the code of the only call.
+fn packed_calls(input: &NewIteration) -> Result<Option<PackedJson>> {
+    Ok(match input.forms.as_slice() {
+        [] => None,
+        [call] if call.src.as_ref() == Some(&input.code) => {
+            let mut call = call.clone();
+            call.src = None;
+            Some(PackedJson::new(&[call])?)
+        }
+        calls => Some(PackedJson::new(calls)?),
+    })
 }
 
 /// What a restart replays of one saved step. The end of the turn removes it.

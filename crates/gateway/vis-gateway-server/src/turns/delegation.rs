@@ -2,6 +2,7 @@
 use super::{Message, Role, text_message};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use vis_contract::agents::{Agent, AgentRole};
 use vis_llm_providers::canonical::{Content, MessageKind, Part};
 
 const SYSTEM_HEADER: &str = ";; -- SYSTEM-PROMPT --\n";
@@ -16,14 +17,16 @@ pub(crate) struct Duty {
     is_verifier: bool,
 }
 
-impl Duty {
-    pub(super) fn read(row: &Value) -> Option<Self> {
-        Some(Self {
-            parent: row["parent_id"].as_str()?.to_owned(),
-            is_verifier: row["role"] == "verify",
-        })
+impl From<&Agent> for Duty {
+    fn from(agent: &Agent) -> Self {
+        Self {
+            parent: agent.parent_id.to_string(),
+            is_verifier: agent.role == Some(AgentRole::Verify),
+        }
     }
+}
 
+impl Duty {
     pub(super) fn is_from(&self, author: &str) -> bool {
         self.parent == author
     }

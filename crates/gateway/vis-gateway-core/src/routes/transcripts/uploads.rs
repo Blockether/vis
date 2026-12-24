@@ -1,8 +1,10 @@
 use super::*;
 use crate::contract_data::{MAX_AUDIO_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES};
+use serde::Serialize;
 use std::collections::VecDeque;
 use vis_codec::base64::base64_encode;
 use vis_codec::lock::Lock;
+use vis_contract::gateway::AttachmentOrigin;
 
 const TTL_MS: u64 = 10 * 60 * 1000;
 const COUNT: usize = 64;
@@ -16,6 +18,66 @@ struct Upload {
     media: String,
     at: u64,
     bytes: Vec<u8>,
+}
+
+/// A file of a turn request that names a staged upload.
+#[derive(Deserialize)]
+struct StagedFile {
+    upload_id: String,
+    #[serde(default, deserialize_with = "or_default")]
+    native_input: bool,
+    #[serde(default, deserialize_with = "or_default")]
+    reference: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    origin: Option<AttachmentOrigin>,
+}
+
+/// The same file with the bytes of its upload.
+#[derive(Serialize)]
+struct UploadedFile<'a> {
+    filename: &'a str,
+    media_type: &'a str,
+    kind: &'static str,
+    size: usize,
+    base64: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_input: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<AttachmentOrigin>,
+}
+
+impl StagedFile {
+    fn uploaded(self, upload: &Upload) -> UploadedFile<'_> {
+        let media = upload.media.as_str();
+        let kind = if media.starts_with("image/") {
+            "image"
+        } else if matches!(
+            media,
+            "text/html" | "application/xhtml+xml" | "application/pdf"
+        ) {
+            "doc"
+        } else {
+            "file"
+        };
+        UploadedFile {
+            filename: &upload.filename,
+            media_type: media,
+            kind,
+            size: upload.bytes.len(),
+            base64: base64_encode(&upload.bytes),
+            native_input: self.native_input.then_some(true),
+            reference: self.reference,
+            origin: self.origin.filter(is_label),
+        }
+    }
+}
+
+/// True for a well-formed label of a copied Council file.
+fn is_label(origin: &AttachmentOrigin) -> bool {
+    let is_text = |text: &str| !text.trim().is_empty() && text.len() <= 256;
+    is_text(&origin.author) && is_text(&origin.delivery) && origin.version > 0
 }
 
 #[derive(Default)]
@@ -49,16 +111,17 @@ impl Uploads {
             return Err(invalid("too many attachments"));
         }
         let rows = self.0.lock();
-        let mut missing = vec![];
-        for entry in input.iter() {
-            if let Some(id) = entry.get("upload_id").and_then(Value::as_str)
-                && !rows
-                    .iter()
-                    .any(|r| r.id == id && r.sid == sid && now.saturating_sub(r.at) <= TTL_MS)
-            {
-                missing.push(id);
-            }
-        }
+        let upload = |file: &StagedFile| {
+            rows.iter().find(|row| {
+                row.id == file.upload_id && row.sid == sid && now.saturating_sub(row.at) <= TTL_MS
+            })
+        };
+        let files: Vec<Option<StagedFile>> = input.iter().map(object).collect();
+        let named = files.iter().flatten();
+        let missing: Vec<_> = named
+            .filter(|file| upload(file).is_none())
+            .map(|file| &file.upload_id)
+            .collect();
         if !missing.is_empty() || input.iter().any(Value::is_null) {
             return Err(ApiError::new(
                 400,
@@ -67,61 +130,15 @@ impl Uploads {
             )
             .extra("upload_ids", json!(missing)));
         }
-        for entry in input {
-            let Some(id) = entry.get("upload_id").and_then(Value::as_str) else {
-                continue;
-            };
-            let row = rows
-                .iter()
-                .find(|r| r.id == id && r.sid == sid && now.saturating_sub(r.at) <= TTL_MS)
-                .ok_or_else(|| {
-                    ApiError::new(
-                        400,
-                        "invalid-upload",
-                        "attachment upload is missing or expired",
-                    )
-                    .extra("upload_ids", json!([id]))
-                })?;
-            let native = entry.get("native_input").and_then(Value::as_bool) == Some(true);
-            let reference = entry
-                .get("reference")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let origin = entry.get("origin").and_then(origin);
-            let media = &row.media;
-            let kind = if media.starts_with("image/") {
-                "image"
-            } else if matches!(
-                media.as_str(),
-                "text/html" | "application/xhtml+xml" | "application/pdf"
-            ) {
-                "doc"
-            } else {
-                "file"
-            };
-            *entry = json!({"filename":row.filename,"media_type":media,"kind":kind,"size":row.bytes.len(),"base64":base64_encode(&row.bytes)});
-            if native {
-                entry["native_input"] = true.into();
-            }
-            if let Some(reference) = reference {
-                entry["reference"] = reference.into();
-            }
-            if let Some(origin) = origin {
-                entry["origin"] = origin;
+        for (entry, file) in input.iter_mut().zip(files) {
+            if let Some(file) = file
+                && let Some(row) = upload(&file)
+            {
+                *entry = json!(file.uploaded(row));
             }
         }
         Ok(())
     }
-}
-
-/// The client's label for a copied Council file, or nothing when it is malformed.
-fn origin(value: &Value) -> Option<Value> {
-    let text = |key: &str| {
-        let text = value.get(key)?.as_str()?;
-        (!text.trim().is_empty() && text.len() <= 256).then_some(text)
-    };
-    let version = value.get("version")?.as_u64().filter(|v| *v > 0)?;
-    Some(json!({"author": text("author")?, "delivery": text("delivery")?, "version": version}))
 }
 
 pub(super) fn stage<'a>(

@@ -13,7 +13,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, hash_map::Entry};
 use vis_contract::{
-    activity::Projection, content::Block, gateway::StepBlock, nullable::Nullable,
+    activity::Projection,
+    calls::{StoredCall, Unfinished},
+    content::Block,
+    gateway::StepBlock,
+    nullable::Nullable,
     runtime::BlockKind,
 };
 use vis_gateway_core::tool_output::inline;
@@ -26,24 +30,13 @@ pub fn text_message(role: Role, text: impl Into<String>) -> Message {
     Message::new(role, vec![Content::Text { text: text.into() }.into()])
 }
 
-/// Why a call of a complete reply has no result: the turn stopped first.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Unfinished {
-    /// The call ran when the turn stopped.
-    Interrupted,
-    NotRun,
-}
-
-impl Unfinished {
-    /// What the model reads in place of the result.
-    fn notice(self) -> &'static str {
-        match self {
-            Self::Interrupted => {
-                "Interrupted: the turn stopped while this call was running. It may have partly run. Check its effects before you run it again."
-            }
-            Self::NotRun => "Not run: the turn stopped before this call started.",
+/// What the model reads in place of the result of a call that has none.
+fn notice(state: Unfinished) -> &'static str {
+    match state {
+        Unfinished::Interrupted => {
+            "Interrupted: the turn stopped while this call was running. It may have partly run. Check its effects before you run it again."
         }
+        Unfinished::NotRun => "Not run: the turn stopped before this call started.",
     }
 }
 
@@ -128,7 +121,7 @@ impl ToolResult {
         let error = self
             .error
             .as_deref()
-            .or_else(|| self.unfinished.map(Unfinished::notice));
+            .or_else(|| self.unfinished.map(notice));
         match (stdout, error) {
             (Some(out), Some(err)) => format!("{out}\n{err}"),
             (_, Some(err)) => err.to_owned(),
@@ -232,8 +225,8 @@ impl Step {
         events
     }
 
-    /// Form envelopes for the transcript store. Clients get `step_view::form_block`.
-    pub fn stored_forms(&self) -> Vec<Value> {
+    /// The calls for the transcript store. Clients get `step_view::form_block`.
+    pub fn stored_calls(&self) -> Vec<StoredCall> {
         let scope = self.turn_position.map(|turn| {
             Scope {
                 turn,
@@ -241,62 +234,37 @@ impl Step {
             }
             .to_string()
         });
-        let route = self
-            .assistant
-            .origin
-            .as_ref()
-            .or(self.selected_route.as_ref());
-        self.forms
-            .iter()
-            .map(|form| {
-                let mut row = json!({"src":form.code,"tag":"observation","block_kind":"code",
-                "tool_call_id":form.call.id,"tool_name":form.call.name});
-                if let Some(scope) = &scope {
-                    row["scope"] = json!(scope);
-                }
-                if let Some(route) = route {
-                    row["llm_model"] = json!(route.model);
-                }
-                if let Some(started) = form.started_at {
-                    row["duration_ms"] = json!(form.finished_at.saturating_sub(started));
-                }
-                if let Some(display) = form.display_language.as_ref().filter(|s| !blank(s)) {
-                    row["display_language"] = json!(display);
-                }
-                let result = &form.result;
-                for (field, value) in [
-                    ("stdout", &result.stdout),
-                    ("model_text", &result.model_text),
-                    ("error", &result.error),
-                    ("display_code", &result.display_code),
-                ] {
-                    if let Some(value) = value
-                        && let Some(row) = row.as_object_mut()
-                    {
-                        row.insert(field.into(), json!(value));
-                    }
-                }
-                if let Some(detail) = &result.result_detail {
-                    row["result_detail"] = detail.clone();
-                }
-                if let Some(unfinished) = result.unfinished {
-                    row["unfinished"] = json!(unfinished);
-                }
-                if result.is_timeout {
-                    row["is_timeout"] = json!(true);
-                }
-                if result.fold_count > 0 {
-                    row["vis/fold-count"] = json!(result.fold_count);
-                    if let Some(span) = &result.fold_span {
-                        row["vis/fold-span"] = json!(span);
-                    }
-                }
-                if let Some(activity) = &result.activity {
-                    row["activity"] = json!(activity);
-                }
-                row
-            })
-            .collect()
+        let origin = self.assistant.origin.as_ref();
+        let route = origin.or(self.selected_route.as_ref());
+        let model = route.map(|route| route.model.clone());
+        let stored = |form: &Form| {
+            let result = form.result.clone();
+            StoredCall {
+                src: Some(form.code.clone()),
+                tag: Some("observation".into()),
+                block_kind: Some(BlockKind::Code),
+                tool_call_id: Some(form.call.id.clone()),
+                tool_name: Some(form.call.name.clone()),
+                scope: scope.clone(),
+                llm_model: model.clone(),
+                duration_ms: form
+                    .started_at
+                    .map(|started| form.finished_at.saturating_sub(started)),
+                display_language: form.display_language.clone().filter(|label| !blank(label)),
+                stdout: result.stdout,
+                model_text: result.model_text,
+                error: result.error,
+                display_code: result.display_code,
+                result_detail: result.result_detail,
+                unfinished: result.unfinished,
+                is_timeout: result.is_timeout,
+                fold_count: result.fold_count,
+                fold_span: result.fold_span.filter(|_| result.fold_count > 0),
+                activity: result.activity,
+                ..StoredCall::default()
+            }
+        };
+        self.forms.iter().map(stored).collect()
     }
 
     pub fn thinking(&self) -> Option<String> {
@@ -888,7 +856,7 @@ mod tests {
                 sent.matches("folded t3/i1").count(),
                 usize::from(receipt.is_some())
             );
-            assert_eq!(step.stored_forms()[0]["src"], code);
+            assert_eq!(step.stored_calls()[0].src.as_deref(), Some(code));
             let block = crate::step_view::form_block("b".into(), 0, &step.forms[0]);
             assert_eq!(block.code.value().unwrap(), code);
         }

@@ -86,6 +86,7 @@ use std::{
     },
     task::{Context, Waker},
 };
+use vis_contract::agents::Agent;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -102,7 +103,7 @@ fn setup() -> Gateway {
 
 struct ViewSession;
 impl Store for ViewSession {
-    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Value>> {
+    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Agent>> {
         Box::pin(async { Ok(None) })
     }
 

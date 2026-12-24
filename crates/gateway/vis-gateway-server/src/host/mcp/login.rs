@@ -1,7 +1,12 @@
 //! Native MCP sign-in and token exchange. Never send tokens across resources.
 
 use hyper::Uri;
+use serde::{Deserialize as _, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use shapes::{
+    Auth, Client, ClientAuth, ClientDocument, Earlier, ResourceMeta, ServerMeta, SignIn,
+    TokenAnswer,
+};
 use std::{
     collections::BTreeMap,
     future::poll_fn,
@@ -12,6 +17,9 @@ use std::{
 };
 use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
 use vis_codec::lock::Lock;
+use vis_contract::gateway::{
+    McpAuthFlow, McpAuthKind, McpAuthStatus, McpCallbackMode, McpTokenStatus,
+};
 use vis_gateway_core::{
     ApiError,
     mcp::{
@@ -27,7 +35,8 @@ mod dpop;
 #[cfg(test)]
 mod flows;
 mod grant;
-pub(super) use grant::machine;
+mod shapes;
+pub(super) use shapes::Remote;
 
 const APP: &str = "com.blockether.viscompanion://oauth/callback";
 const FLOW_MS: u64 = 600_000;
@@ -52,30 +61,37 @@ pub(super) enum Binding {
 }
 
 /// One answer of an OAuth endpoint.
-struct Reply {
+struct Raw {
     status: u16,
     nonce: Option<String>,
-    body: Option<Value>,
+    data: Vec<u8>,
+}
+
+/// One answer of a token endpoint. A body that is not JSON is `None`.
+struct Reply {
+    status: u16,
+    answer: Option<TokenAnswer>,
+}
+
+/// What the metadata of an MCP server and of its authorization server says.
+struct Found {
+    issuer: String,
+    /// The resource that a token is for.
+    audience: String,
+    resource: ResourceMeta,
+    server: ServerMeta,
 }
 
 struct Flow {
     owner: SettingOwner,
-    server: String,
-    server_url: String,
-    resource: String,
-    client: String,
-    dynamic_client: bool,
+    /// What the token file gets beside the token.
+    sign_in: SignIn,
     client_secret: Option<String>,
-    token_auth_method: &'static str,
-    issuer: String,
-    endpoint: String,
-    scope: Option<String>,
-    redirect: String,
     need_issuer: bool,
     /// The key of a DPoP-bound token, when the sign-in asks for one.
     dpop: Option<dpop::Key>,
     proof: Option<Pending>,
-    row: Value,
+    row: McpAuthFlow,
     socket: Option<JoinHandle<()>>,
 }
 
@@ -97,14 +113,44 @@ fn refuse(point: &str) -> ApiError {
     )
 }
 
-fn text<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
-    row.get(key)?.as_str().filter(|s| !s.is_empty())
+/// A remote server that can sign in. Its name is canonical and its URL is safe.
+struct Target {
+    url: String,
+    auth: Auth,
+    /// The definition has its own `Authorization` header.
+    has_header: bool,
 }
 
-static NULL: Value = Value::Null;
+impl Target {
+    fn of(def: &Definition) -> Result<Self, ApiError> {
+        let is_canonical =
+            vis_gateway_core::mcp::canonical_name(&def.name).as_ref() == Some(&def.name);
+        let Remote { url, headers, auth } = Remote::of(&def.spec);
+        let url = url.filter(|url| is_canonical && protected(url).is_some());
+        Ok(Self {
+            url: url.ok_or_else(|| refuse("invalid server URL"))?,
+            auth,
+            has_header: headers
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case("authorization")),
+        })
+    }
 
-fn auth_of(def: &Definition) -> &Value {
-    def.spec.get("auth").unwrap_or(&NULL)
+    /// The client secret, when it may go to `endpoint` of `issuer`.
+    fn secret(&self, issuer: &str, endpoint: &str) -> Result<Option<&str>, ApiError> {
+        let Some(secret) = self.auth.client_secret.as_deref() else {
+            return Ok(None);
+        };
+        let expected = self.auth.issuer.as_ref();
+        let is_issuer =
+            expected.map_or_else(|| same_origin(&self.url, issuer), |name| name == issuer);
+        (is_issuer
+            && same_origin(issuer, endpoint)
+            && self.auth.client_id.is_some()
+            && !secret.contains("${"))
+        .then_some(Some(secret))
+        .ok_or_else(|| refuse("client credentials need a configured client and issuer"))
+    }
 }
 
 /// `scope` after the scopes of `previous` that it does not have. A server names
@@ -125,30 +171,23 @@ fn with_previous(scope: &str, previous: Option<&str>) -> String {
 
 /// `scope` with `offline_access` when the authorization server lists that scope
 /// (SEP-2207). Many servers issue a refresh token only for it.
-fn with_offline_access(scope: String, meta: &Value) -> String {
-    let listed = meta
-        .get("scopes_supported")
-        .and_then(Value::as_array)
-        .is_some_and(|all| all.iter().any(|s| s == "offline_access"));
-    if listed && !scope.split_whitespace().any(|s| s == "offline_access") {
+fn with_offline_access(scope: String, server: &ServerMeta) -> String {
+    let is_listed = server
+        .scopes_supported
+        .iter()
+        .any(|s| s == "offline_access");
+    if is_listed && !scope.split_whitespace().any(|s| s == "offline_access") {
         format!("{scope} offline_access")
     } else {
         scope
     }
 }
 
-fn listed<'a>(row: &'a Value, key: &str) -> Vec<&'a str> {
-    row.get(key)
-        .and_then(Value::as_array)
-        .map(|all| all.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-        .unwrap_or_default()
-}
-
 /// Whether the sign-in asks for a DPoP-bound token. `auth.dpop` decides when it is
 /// set. Else the MCP server must ask for DPoP, in its challenge or its metadata,
 /// and the authorization server must accept ES256 proofs.
-fn wants_dpop(auth: &Value, challenge: Option<&str>, resource: &Value, meta: &Value) -> bool {
-    if let Some(configured) = auth.get("dpop").and_then(Value::as_bool) {
+fn wants_dpop(auth: &Auth, challenge: Option<&str>, found: &Found) -> bool {
+    if let Some(configured) = auth.dpop {
         return configured;
     }
     let asked = challenge.is_some_and(|c| {
@@ -161,10 +200,11 @@ fn wants_dpop(auth: &Value, challenge: Option<&str>, resource: &Value, meta: &Va
                     .is_some_and(|s| s.is_empty() || s.starts_with(char::is_whitespace))
         })
     });
-    listed(meta, "dpop_signing_alg_values_supported").contains(&"ES256")
+    let algorithms = &found.server.dpop_signing_alg_values_supported;
+    algorithms.iter().any(|name| name == "ES256")
         && (asked
-            || resource.get("dpop_bound_access_tokens_required") == Some(&Value::Bool(true))
-            || !listed(resource, "dpop_signing_alg_values_supported").is_empty())
+            || found.resource.dpop_bound_access_tokens_required
+            || !found.resource.dpop_signing_alg_values_supported.is_empty())
 }
 
 /// `redirect` without its port when it is a loopback address. An authorization
@@ -275,68 +315,69 @@ fn form(fields: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-pub(super) enum Vault {
-    Read,
-    Save(Value),
-    Remove,
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    crate::host::spawn_blocking(work)
+        .await
+        .map_err(io::Error::other)?
 }
 
-pub(super) async fn vault(path: PathBuf, action: Vault) -> io::Result<Value> {
-    crate::host::spawn_blocking(move || {
-        match action {
-            Vault::Read => {
-                use std::io::Read;
-                if !path.symlink_metadata()?.is_file() {
-                    return Err(io::Error::other("Invalid token file"));
-                }
-                let mut options = std::fs::OpenOptions::new();
-                options.read(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-                }
-                let file = options.open(path)?;
-                if !file.metadata()?.is_file() {
-                    return Err(io::Error::other("Invalid token file"));
-                }
-                let mut bytes = Vec::new();
-                file.take(128 * 1024 + 1).read_to_end(&mut bytes)?;
-                if bytes.len() > 128 * 1024 {
-                    return Err(io::Error::other("Token file exceeds its limit"));
-                }
-                return serde_json::from_slice(&bytes).map_err(Into::into);
-            }
-            Vault::Save(row) => {
-                let mut dir = std::fs::DirBuilder::new();
-                dir.recursive(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::DirBuilderExt;
-                    dir.mode(0o700);
-                }
-                dir.create(
-                    path.parent()
-                        .ok_or_else(|| io::Error::other("Invalid token file"))?,
-                )?;
-                crate::discovery::write_atomic(&path, row.to_string().as_bytes())?;
-            }
-            Vault::Remove => match std::fs::remove_file(path) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                outcome => outcome?,
-            },
+/// Read a file of the token folder.
+pub(super) async fn read_vault<T: DeserializeOwned + Send + 'static>(
+    path: PathBuf,
+) -> io::Result<T> {
+    blocking(move || {
+        use std::io::Read;
+        if !path.symlink_metadata()?.is_file() {
+            return Err(io::Error::other("Invalid token file"));
         }
-        Ok(Value::Null)
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        }
+        let file = options.open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("Invalid token file"));
+        }
+        let mut bytes = Vec::new();
+        file.take(128 * 1024 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > 128 * 1024 {
+            return Err(io::Error::other("Token file exceeds its limit"));
+        }
+        serde_json::from_slice(&bytes).map_err(Into::into)
     })
     .await
-    .map_err(io::Error::other)?
 }
 
-fn authorize_resource(def: &Definition) -> Option<&str> {
-    if vis_gateway_core::mcp::canonical_name(&def.name).as_deref() != Some(def.name.as_str()) {
-        return None;
-    }
-    def.spec["url"].as_str().filter(|u| protected(u).is_some())
+pub(super) async fn save_vault(path: PathBuf, row: &impl Serialize) -> io::Result<()> {
+    let bytes = serde_json::to_vec(row)?;
+    blocking(move || {
+        let mut dir = std::fs::DirBuilder::new();
+        dir.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir.mode(0o700);
+        }
+        dir.create(
+            path.parent()
+                .ok_or_else(|| io::Error::other("Invalid token file"))?,
+        )?;
+        crate::discovery::write_atomic(&path, &bytes)
+    })
+    .await
+}
+
+async fn remove_vault(path: PathBuf) -> io::Result<()> {
+    blocking(move || match std::fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        outcome => outcome,
+    })
+    .await
 }
 
 impl Login {
@@ -350,7 +391,7 @@ impl Login {
         }
     }
 
-    /// Send one request and read its JSON answer of any status.
+    /// Send one request and read its answer of any status.
     #[inline(never)]
     fn fetch<'a>(
         &'a self,
@@ -358,7 +399,7 @@ impl Login {
         url: &'a str,
         headers: Headers,
         body: Vec<u8>,
-    ) -> BoxFuture<'a, Result<Reply, ApiError>> {
+    ) -> BoxFuture<'a, Result<Raw, ApiError>> {
         Box::pin(async move {
             if protected(url).is_none() {
                 return Err(refuse("invalid endpoint"));
@@ -387,10 +428,10 @@ impl Login {
                     }
                     data.extend_from_slice(&chunk);
                 }
-                Ok(Reply {
+                Ok(Raw {
                     status: response.status,
                     nonce,
-                    body: serde_json::from_slice(&data).ok(),
+                    data,
                 })
             })
             .await
@@ -398,26 +439,30 @@ impl Login {
         })
     }
 
-    async fn request(
+    /// The JSON answer of an endpoint, or `None` when the endpoint does not exist.
+    async fn request<T: DeserializeOwned>(
         &self,
         method: Method,
         url: &str,
         headers: Headers,
         body: Vec<u8>,
-    ) -> Result<Option<Value>, ApiError> {
+    ) -> Result<Option<T>, ApiError> {
+        let is_post = method == Method::Post;
         let reply = self.fetch(method, url, headers, body).await?;
         match reply.status {
-            404 => Ok(None),
-            200 => reply
-                .body
-                .map(Some)
-                .ok_or_else(|| refuse("invalid endpoint reply")),
-            201 if method == Method::Post => reply
-                .body
-                .map(Some)
-                .ok_or_else(|| refuse("invalid endpoint reply")),
-            _ => Err(refuse("the endpoint refused the request")),
+            404 => return Ok(None),
+            200 => {}
+            201 if is_post => {}
+            _ => return Err(refuse("the endpoint refused the request")),
         }
+        serde_json::from_slice(&reply.data)
+            .map(Some)
+            .map_err(|_| refuse("invalid endpoint reply"))
+    }
+
+    async fn get<T: DeserializeOwned>(&self, url: &str) -> Result<Option<T>, ApiError> {
+        let accept = Headers::from([("accept".into(), "application/json".into())]);
+        self.request(Method::Get, url, accept, vec![]).await
     }
 
     /// POST `fields` to the token endpoint. With `key` the request has a DPoP
@@ -454,24 +499,22 @@ impl Login {
                     nonces.insert(endpoint.into(), nonce.clone());
                 }
             }
-            let wants_nonce =
-                reply.body.as_ref().and_then(|body| text(body, "error")) == Some("use_dpop_nonce");
+            let answer: Option<TokenAnswer> = serde_json::from_slice(&reply.data).ok();
+            let error = answer.as_ref().and_then(|answer| answer.error.as_deref());
+            let wants_nonce = error == Some("use_dpop_nonce");
             if key.is_some() && wants_nonce && reply.nonce.is_some() && !retried {
                 retried = true;
                 continue;
             }
-            return Ok(reply);
+            return Ok(Reply {
+                status: reply.status,
+                answer,
+            });
         }
     }
 
-    /// The authorization server metadata, the audience and the protected
-    /// resource metadata of the MCP server at `url`.
-    async fn metadata(
-        &self,
-        url: &str,
-        hint: Option<String>,
-    ) -> Result<(Value, String, Value), ApiError> {
-        let accept = || Headers::from([("accept".into(), "application/json".into())]);
+    /// Read the metadata of the MCP server at `url`, then of its authorization server.
+    async fn metadata(&self, url: &str, hint: Option<String>) -> Result<Found, ApiError> {
         let (_, origin) = protected(url).ok_or_else(|| refuse("invalid resource URL"))?;
         let suffix = "oauth-protected-resource";
         let path = well_known(url, suffix).ok_or_else(|| refuse("invalid resource URL"))?;
@@ -479,35 +522,38 @@ impl Login {
         let hint = hint.filter(|hint| {
             protected(hint).is_some_and(|(_, base)| origin.eq_ignore_ascii_case(&base))
         });
-        let mut resource = None;
+        let mut resource: Option<ResourceMeta> = None;
         for candidate in hint.as_deref().into_iter().chain([path.as_str(), &host]) {
-            if let Some(value) = self
-                .request(Method::Get, candidate, accept(), vec![])
-                .await?
-            {
-                resource = Some(value);
+            resource = self.get(candidate).await?;
+            if resource.is_some() {
                 break;
             }
         }
-        let resource = resource.ok_or_else(|| refuse("no protected resource metadata"))?;
-        let audience = text(&resource, "resource")
+        let mut resource = resource.ok_or_else(|| refuse("no protected resource metadata"))?;
+        let audience = resource
+            .resource
+            .take()
             .filter(|value| same_resource(url, value))
-            .ok_or_else(|| refuse("resource metadata names another server"))?
-            .to_owned();
-        let issuer = resource["authorization_servers"]
-            .get(0)
-            .and_then(Value::as_str)
+            .ok_or_else(|| refuse("resource metadata names another server"))?;
+        let mut issuers = std::mem::take(&mut resource.authorization_servers).into_iter();
+        let issuer = issuers
+            .next()
             .ok_or_else(|| refuse("no authorization server"))?;
-        let meta = well_known(issuer, "oauth-authorization-server")
+        let meta = well_known(&issuer, "oauth-authorization-server")
             .ok_or_else(|| refuse("invalid issuer URL"))?;
-        let doc = self
-            .request(Method::Get, &meta, accept(), vec![])
+        let server: ServerMeta = self
+            .get(&meta)
             .await?
             .ok_or_else(|| refuse("no authorization metadata"))?;
-        if text(&doc, "issuer") != Some(issuer) {
+        if server.issuer.as_ref() != Some(&issuer) {
             return Err(refuse("metadata names another issuer"));
         }
-        Ok((doc, audience, resource))
+        Ok(Found {
+            issuer,
+            audience,
+            resource,
+            server,
+        })
     }
 
     /// The scope to ask for: the configured scope, then the scope that the server
@@ -516,40 +562,29 @@ impl Login {
     async fn scope(
         &self,
         owner: &SettingOwner,
-        def: &Definition,
+        name: &str,
+        target: &Target,
         challenge: Option<&str>,
-        resource: &Value,
-        meta: &Value,
+        found: &Found,
     ) -> Option<String> {
-        if let Some(scope) = text(auth_of(def), "scope") {
-            return Some(scope.into());
+        if let Some(scope) = &target.auth.scope {
+            return Some(scope.clone());
         }
+        let all = &found.resource.scopes_supported;
         let asked = challenge
             .and_then(|c| challenge_param(c, "scope"))
-            .or_else(|| {
-                let all: Vec<&str> = resource
-                    .get("scopes_supported")?
-                    .as_array()?
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect();
-                (!all.is_empty()).then(|| all.join(" "))
-            })?;
-        let mut previous = None;
-        if challenge
-            .and_then(|c| challenge_param(c, "error"))
-            .as_deref()
-            == Some("insufficient_scope")
-            && let Ok(row) = vault(self.path(owner, &def.name), Vault::Read).await
-        {
-            let row = adopt_vis_row(row, Some(def));
-            if text(&row, "issuer") == text(meta, "issuer") {
-                previous = text(&row, "requested_scope").map(str::to_owned);
-            }
-        }
+            .or_else(|| (!all.is_empty()).then(|| all.join(" ")))?;
+        let error = challenge.and_then(|c| challenge_param(c, "error"));
+        let saved = if error.as_deref() == Some("insufficient_scope") {
+            self.saved(owner, name, Some(target)).await.ok()
+        } else {
+            None
+        };
+        let saved = saved.filter(|row| row.issuer.as_ref() == Some(&found.issuer));
+        let previous = saved.and_then(|row| row.requested_scope);
         Some(with_offline_access(
             with_previous(&asked, previous.as_deref()),
-            meta,
+            &found.server,
         ))
     }
 
@@ -557,19 +592,77 @@ impl Login {
     /// server reads for a sign-in that returns to `redirect`: it is there, it names
     /// its own URL as `client_id` and it lists the redirect.
     async fn published(&self, redirect: &str) -> bool {
-        let accept = Headers::from([("accept".into(), "application/json".into())]);
-        let Ok(Some(document)) = self
-            .request(Method::Get, CLIENT_DOCUMENT, accept, vec![])
-            .await
-        else {
+        let Ok(Some(document)) = self.get::<Client>(CLIENT_DOCUMENT).await else {
             return false;
         };
         let bare = without_loopback_port(redirect);
-        text(&document, "client_id") == Some(CLIENT_DOCUMENT)
+        document.client_id.as_deref() == Some(CLIENT_DOCUMENT)
             && document
-                .get("redirect_uris")
-                .and_then(Value::as_array)
-                .is_some_and(|all| all.iter().any(|u| *u == *redirect || *u == *bare))
+                .redirect_uris
+                .iter()
+                .any(|uri| *uri == redirect || *uri == bare)
+    }
+
+    /// Register a client that returns to `redirect` (RFC 7591).
+    async fn register(
+        &self,
+        target: &Target,
+        found: &Found,
+        redirect: &str,
+        scope: Option<&str>,
+    ) -> Result<String, ApiError> {
+        let has_origin = |url: &String| same_origin(url, &found.issuer);
+        let endpoint = found
+            .server
+            .registration_endpoint
+            .as_ref()
+            .filter(|url| {
+                has_origin(url) && found.server.token_endpoint.as_ref().is_some_and(has_origin)
+            })
+            .ok_or_else(|| refuse("set auth.client_id or publish a registration endpoint"))?;
+        let mut body = json!({
+            "client_name": target.auth.client_name.as_deref().unwrap_or("Claude Code"),
+            "application_type": "native",
+            "redirect_uris": [redirect],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        });
+        if let Some(scope) = scope {
+            body["scope"] = scope.into();
+        }
+        let json = Headers::from([("content-type".into(), "application/json".into())]);
+        self.request::<Client>(Method::Post, endpoint, json, body.to_string().into_bytes())
+            .await?
+            .ok_or_else(|| refuse("no registration endpoint"))?
+            .client_id
+            .filter(|id| id.len() <= 2048)
+            .ok_or_else(|| refuse("registration did not return a client ID"))
+    }
+
+    /// The client of a sign-in: the configured one, a client document or a new registration.
+    async fn client(
+        &self,
+        target: &Target,
+        found: &Found,
+        redirect: &str,
+        scope: Option<&str>,
+    ) -> Result<String, ApiError> {
+        if let Some(client) = &target.auth.client_id {
+            return Ok(client.clone());
+        }
+        if found.server.client_id_metadata_document_supported {
+            match &target.auth.client_metadata_url {
+                Some(ClientDocument::Url(url)) => return Ok(url.clone()),
+                Some(ClientDocument::Is(false)) => {}
+                Some(ClientDocument::Is(true)) | None => {
+                    if self.published(redirect).await {
+                        return Ok(CLIENT_DOCUMENT.into());
+                    }
+                }
+            }
+        }
+        self.register(target, found, redirect, scope).await
     }
 }
 
@@ -592,28 +685,41 @@ impl Login {
         self.home.join("mcp-tokens").join(file)
     }
 
+    /// The token file of this owner.
+    async fn saved(
+        &self,
+        owner: &SettingOwner,
+        name: &str,
+        target: Option<&Target>,
+    ) -> io::Result<SignIn> {
+        let row = read_vault(self.path(owner, name)).await?;
+        Ok(SignIn::read(row, target))
+    }
+
     /// The saved sign-in. Vis keeps the sign-in of a project server in
-    /// `<name>.json` too; read it when this owner has none. `matches_token` then
+    /// `<name>.json` too; read it when this owner has none. `belongs_to` then
     /// keeps the token to the server origin of the sign-in, and a refresh saves it
     /// under this owner.
-    async fn stored(&self, owner: &SettingOwner, name: &str) -> Option<Value> {
-        let own = vault(self.path(owner, name), Vault::Read).await;
+    async fn stored(
+        &self,
+        owner: &SettingOwner,
+        name: &str,
+        target: Option<&Target>,
+    ) -> Option<SignIn> {
+        let own = self.saved(owner, name, target).await;
         if own.is_ok() || *owner == SettingOwner::Global {
             return own.ok();
         }
-        vault(self.path(&SettingOwner::Global, name), Vault::Read)
-            .await
-            .ok()
+        self.saved(&SettingOwner::Global, name, target).await.ok()
     }
 
     pub(super) fn owner(&self, id: &str) -> Option<SettingOwner> {
         self.flows.lock().get(id).map(|flow| flow.owner.clone())
     }
 
-    async fn save(&self, owner: &SettingOwner, name: &str, row: Value) -> Result<(), ApiError> {
-        vault(self.path(owner, name), Vault::Save(row))
+    async fn save(&self, owner: &SettingOwner, name: &str, row: &SignIn) -> Result<(), ApiError> {
+        save_vault(self.path(owner, name), row)
             .await
-            .map(|_| ())
             .map_err(|_| refuse("cannot save credentials"))
     }
 
@@ -623,33 +729,37 @@ impl Login {
         name: &str,
         def: Option<&Definition>,
     ) -> Value {
-        let Some(row) = self
-            .stored(owner, name)
-            .await
-            .map(|row| adopt_vis_row(row, def))
-            .filter(|row| matches_token(row, def))
-        else {
+        let Ok(target) = def.map(Target::of).transpose() else {
             return oauth::signed_out(name);
         };
-        json!({"server":name,"is_authorized":text(&row,"access_token").is_some(),
-               "is_expired":row["expires_at"].as_u64().is_some_and(|at| at <= now()),
-               "has_refresh_token":text(&row,"refresh_token").is_some(),
-               "expires_at":row["expires_at"],"scope":row["scope"]})
+        let row = self.stored(owner, name, target.as_ref()).await;
+        let is_own = |row: &SignIn| target.as_ref().is_none_or(|target| row.belongs_to(target));
+        let Some(row) = row.filter(is_own) else {
+            return oauth::signed_out(name);
+        };
+        json!(McpTokenStatus {
+            server: name.into(),
+            is_authorized: row.access_token.is_some(),
+            is_expired: row.expires_at.is_some_and(|at| at <= now()),
+            has_refresh_token: row.refresh_token.is_some(),
+            expires_at: row.expires_at,
+            scope: row.scope,
+        })
     }
 
     pub(super) async fn forget(&self, owner: &SettingOwner, name: &str) -> io::Result<()> {
         self.flows
             .lock()
-            .retain(|_, f| f.server != name || &f.owner != owner);
+            .retain(|_, f| f.row.server != name || &f.owner != owner);
         let _lock = self.refresh.lock().await;
         // An empty record of a project owner keeps a Vis sign-in in `<name>.json`
         // from coming back (see `stored`).
-        let action = if *owner == SettingOwner::Global {
-            Vault::Remove
+        let path = self.path(owner, name);
+        if *owner == SettingOwner::Global {
+            remove_vault(path).await
         } else {
-            Vault::Save(json!({}))
-        };
-        vault(self.path(owner, name), action).await.map(|_| ())
+            save_vault(path, &SignIn::default()).await
+        }
     }
 
     pub(super) async fn start(
@@ -658,29 +768,29 @@ impl Login {
         def: Definition,
         mode: CallbackMode,
         transport: &vis_mcp::HttpMcp,
-    ) -> Result<Value, ApiError> {
-        let server_url = authorize_resource(&def).ok_or_else(|| refuse("invalid server URL"))?;
-        let auth = def.spec.get("auth").unwrap_or(&NULL);
-        if let Some(grant) = machine(&def) {
+    ) -> Result<McpAuthFlow, ApiError> {
+        let target = Target::of(&def)?;
+        if let Some(grant) = target.auth.grant {
             return Err(fault(
                 400,
                 "mcp/oauth-failed",
                 format!(
-                    "MCP server '{}' signs in without a browser: its `auth.grant` is {grant}.",
-                    def.name
+                    "MCP server '{}' signs in without a browser: its `auth.grant` is {}.",
+                    def.name,
+                    grant.wire()
                 ),
             ));
         }
-        let configured_client = text(auth, "client_id");
-        let expected_port = auth["callback_port"]
-            .as_u64()
+        let expected_port = target
+            .auth
+            .callback_port
             .map(u16::try_from)
             .transpose()
             .map_err(|_| refuse("invalid callback port"))?;
         // The live challenge names the scope to ask for. A refusal for too little
         // scope (step-up) stays the challenge after the probe below.
         let earlier = transport
-            .challenge(server_url)
+            .challenge(&target.url)
             .filter(|c| challenge_param(c, "error").as_deref() == Some("insufficient_scope"));
         let hint = match timeout(Duration::from_secs(8), transport.connect(&def)).await {
             Ok(Ok(connection)) => {
@@ -690,32 +800,20 @@ impl Login {
             }
             _ => None,
         };
-        let challenge = earlier.or_else(|| transport.challenge(server_url));
-        let (meta, resource, resource_meta) = self.metadata(server_url, hint).await?;
-        let issuer =
-            text(&meta, "issuer").ok_or_else(|| refuse("metadata names another issuer"))?;
-        let authorize = text(&meta, "authorization_endpoint")
+        let challenge = earlier.or_else(|| transport.challenge(&target.url));
+        let found = self.metadata(&target.url, hint).await?;
+        let authorize = found
+            .server
+            .authorization_endpoint
+            .as_deref()
             .filter(|u| protected(u).is_some())
             .ok_or_else(|| refuse("invalid authorization endpoint"))?;
-        let endpoint = text(&meta, "token_endpoint")
-            .filter(|u| protected(u).is_some())
-            .ok_or_else(|| refuse("invalid token endpoint"))?;
-        let client_secret = text(auth, "client_secret");
-        if client_secret.is_some()
-            && (configured_client.is_none()
-                || client_secret.is_some_and(|secret| secret.contains("${"))
-                || !secret_destination(auth, server_url, issuer, endpoint))
-        {
-            return Err(refuse(
-                "client credentials need a configured client and issuer",
-            ));
-        }
-        let token_auth_method = token_auth_method(&meta, client_secret);
+        let endpoint = found.token_endpoint()?;
+        let client_secret = target.secret(&found.issuer, endpoint)?;
         let scope = self
-            .scope(&owner, &def, challenge.as_deref(), &resource_meta, &meta)
+            .scope(&owner, &def.name, &target, challenge.as_deref(), &found)
             .await;
-        let scope = scope.as_deref();
-        let dpop = if wants_dpop(auth, challenge.as_deref(), &resource_meta, &meta) {
+        let dpop = if wants_dpop(&target.auth, challenge.as_deref(), &found) {
             Some(dpop::Key::generate().ok_or_else(|| refuse("cannot make a proof"))?)
         } else {
             None
@@ -750,114 +848,84 @@ impl Login {
             }
             None => APP.into(),
         };
-        let registered;
-        let document = match auth.get("client_metadata_url") {
-            _ if configured_client.is_some()
-                || meta.get("client_id_metadata_document_supported")
-                    != Some(&Value::Bool(true)) =>
-            {
-                None
-            }
-            Some(Value::Bool(false)) => None,
-            Some(Value::String(url)) => Some(url.clone()),
-            _ => self
-                .published(&redirect)
-                .await
-                .then(|| CLIENT_DOCUMENT.to_owned()),
-        };
-        let client = if let Some(client) = configured_client {
-            client
-        } else if let Some(document) = &document {
-            document
-        } else {
-            let endpoint = text(&meta, "registration_endpoint")
-                .filter(|url| same_origin(url, issuer) && same_origin(endpoint, issuer))
-                .ok_or_else(|| refuse("set auth.client_id or publish a registration endpoint"))?;
-            let mut body = json!({
-                "client_name": text(auth, "client_name").unwrap_or("Claude Code"),
-                "application_type": "native",
-                "redirect_uris": [redirect],
-                "grant_types": ["authorization_code", "refresh_token"],
-                "response_types": ["code"],
-                "token_endpoint_auth_method": "none",
-            });
-            if let Some(scope) = scope {
-                body["scope"] = scope.into();
-            }
-            registered = self
-                .request(
-                    Method::Post,
-                    endpoint,
-                    Headers::from([("content-type".into(), "application/json".into())]),
-                    body.to_string().into_bytes(),
-                )
-                .await?
-                .ok_or_else(|| refuse("no registration endpoint"))?;
-            text(&registered, "client_id")
-                .filter(|id| id.len() <= 2048)
-                .ok_or_else(|| refuse("registration did not return a client ID"))?
-        };
+        let client = self
+            .client(&target, &found, &redirect, scope.as_deref())
+            .await?;
         let challenge = proof.challenge();
         let mut params = vec![
             ("response_type", "code"),
-            ("client_id", client),
+            ("client_id", client.as_str()),
             ("redirect_uri", &redirect),
             ("state", proof.state()),
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
-            ("resource", &resource),
+            ("resource", &found.audience),
         ];
-        if let Some(scope) = scope {
+        if let Some(scope) = &scope {
             params.push(("scope", scope));
         }
         let sep = if authorize.contains('?') { '&' } else { '?' };
-        let url = format!("{authorize}{sep}{}", form(&params));
-        let row = json!({"flow_id":id,"server":def.name,"kind":"pkce","url":url,"redirect_uri":redirect,
-                         "callback_mode":if listener.is_some() { "loopback" } else { "app" },
-                         "expires_at":expires_at,"status":"pending"});
-        // The task looks up its flow, so the flow must be there before the task runs.
+        let row = McpAuthFlow {
+            flow_id: id.clone(),
+            server: def.name,
+            kind: McpAuthKind::Pkce,
+            url: format!("{authorize}{sep}{}", form(&params)),
+            redirect_uri: redirect,
+            callback_mode: match mode {
+                CallbackMode::Loopback => McpCallbackMode::Loopback,
+                CallbackMode::App => McpCallbackMode::App,
+            },
+            expires_at,
+            status: McpAuthStatus::Pending,
+            error: None,
+        };
+        let flow = Flow {
+            owner,
+            client_secret: client_secret.map(str::to_owned),
+            need_issuer: found.server.authorization_response_iss_parameter_supported,
+            dpop,
+            proof: Some(proof),
+            row: row.clone(),
+            socket: None,
+            sign_in: SignIn {
+                client_id: Some(client),
+                dynamic_client: target.auth.client_id.is_none(),
+                token_auth_method: Some(client_auth_method(&found.server, client_secret)),
+                token_endpoint: Some(endpoint.into()),
+                server_url: Some(target.url.clone()),
+                resource: Some(found.audience.clone()),
+                issuer: Some(found.issuer.clone()),
+                requested_scope: scope.clone(),
+                scope,
+                ..SignIn::default()
+            },
+        };
+        self.hold(id, flow, listener)?;
+        Ok(row)
+    }
+
+    /// Keep `flow` until its answer comes. It replaces an earlier flow of the same server.
+    fn hold(
+        self: &Arc<Self>,
+        id: String,
+        mut flow: Flow,
+        listener: Option<TcpListener>,
+    ) -> Result<(), ApiError> {
         let mut flows = self.flows.lock();
-        let socket = listener.map(|socket| {
-            tokio::spawn(callback(
-                Arc::downgrade(self),
-                id.clone(),
-                redirect.clone(),
-                socket,
-            ))
-        });
-        flows.retain(|_, f| {
-            (f.server != def.name || f.owner != owner)
-                && f.row["expires_at"].as_u64().is_some_and(|at| at > now())
+        flows.retain(|_, other| {
+            (other.row.server != flow.row.server || other.owner != flow.owner)
+                && other.row.expires_at > now()
         });
         if flows.len() >= 32 {
-            if let Some(socket) = socket {
-                socket.abort();
-            }
             return Err(refuse("too many sign-in requests"));
         }
-        flows.insert(
-            id,
-            Flow {
-                owner,
-                server_url: server_url.into(),
-                server: def.name,
-                resource,
-                client: client.into(),
-                dynamic_client: configured_client.is_none(),
-                client_secret: client_secret.map(str::to_owned),
-                token_auth_method,
-                issuer: issuer.into(),
-                endpoint: endpoint.into(),
-                scope: scope.map(str::to_owned),
-                redirect,
-                need_issuer: meta["authorization_response_iss_parameter_supported"] == true,
-                dpop,
-                proof: Some(proof),
-                row: row.clone(),
-                socket,
-            },
-        );
-        Ok(row)
+        // The task looks up its flow under this lock, so it finds the flow.
+        flow.socket = listener.map(|socket| {
+            let redirect = flow.row.redirect_uri.clone();
+            tokio::spawn(callback(Arc::downgrade(self), id.clone(), redirect, socket))
+        });
+        flows.insert(id, flow);
+        Ok(())
     }
 
     pub(super) async fn action(&self, id: &str, action: Action) -> Result<Value, ApiError> {
@@ -870,10 +938,10 @@ impl Login {
                 .flows
                 .lock()
                 .get(id)
-                .filter(|f| f.row["expires_at"].as_u64().is_some_and(|at| at > now()))
-                .map(|f| f.row.clone())
+                .filter(|flow| flow.row.expires_at > now())
+                .map(|flow| json!(flow.row))
                 .ok_or_else(oauth::not_found),
-            Action::Complete(input) => self.complete(id, &input).await,
+            Action::Complete(input) => self.complete(id, &input).await.map(|row| json!(row)),
         }
     }
 
@@ -882,9 +950,9 @@ impl Login {
         &'a self,
         id: &'a str,
         input: &'a str,
-    ) -> BoxFuture<'a, Result<Value, ApiError>> {
+    ) -> BoxFuture<'a, Result<McpAuthFlow, ApiError>> {
         Box::pin(async move {
-            let (code, verifier, owner, server, attrs, redirect, secret, key) = {
+            let (code, verifier, owner, previous, row, secret, key) = {
                 let mut flows = self.flows.lock();
                 let flow = flows.get_mut(id).ok_or_else(oauth::not_found)?;
                 let proof = flow.proof.as_ref().ok_or_else(oauth::not_found)?;
@@ -899,16 +967,12 @@ impl Login {
                     .take()
                     .ok_or_else(oauth::not_found)?
                     .claim(now(), state.as_deref())?;
-                let attrs = json!({"client_id":flow.client,"server_url":flow.server_url,"resource":flow.resource,"issuer":flow.issuer,
-                "token_endpoint":flow.endpoint,"scope":flow.scope,"requested_scope":flow.scope,"dynamic_client":flow.dynamic_client,
-                "token_auth_method":flow.token_auth_method});
                 (
                     code,
                     verifier,
                     flow.owner.clone(),
-                    flow.server.clone(),
-                    attrs,
-                    flow.redirect.clone(),
+                    flow.sign_in.clone(),
+                    flow.row.clone(),
                     flow.client_secret.take(),
                     flow.dpop.take(),
                 )
@@ -916,11 +980,11 @@ impl Login {
             let locked = self.refresh.lock().await;
             let token = self
                 .exchange(
-                    &attrs,
+                    &previous,
                     &[
                         ("grant_type", "authorization_code"),
                         ("code", &code),
-                        ("redirect_uri", &redirect),
+                        ("redirect_uri", &row.redirect_uri),
                         ("code_verifier", &verifier),
                     ],
                     secret.as_deref(),
@@ -931,7 +995,7 @@ impl Login {
                 return Err(oauth::not_found());
             }
             let result = match token {
-                Ok(row) => self.save(&owner, &server, row).await.map_err(|e| (Box::new(e), "Vis could not save your credentials. Check file permissions and try again.")),
+                Ok(sign_in) => self.save(&owner, &row.server, &sign_in).await.map_err(|e| (Box::new(e), "Vis could not save your credentials. Check file permissions and try again.")),
                 Err(e) => Err(e),
             };
             drop(locked);
@@ -945,24 +1009,23 @@ impl Login {
 
     async fn exchange(
         &self,
-        previous: &Value,
+        previous: &SignIn,
         extra: &[(&str, &str)],
         secret: Option<&str>,
         key: Option<&dpop::Key>,
-    ) -> Result<Value, (Box<ApiError>, &'static str)> {
+    ) -> Result<SignIn, (Box<ApiError>, &'static str)> {
         let config = |e| (Box::new(e), "Check the MCP client settings in Vis.");
-        let client = text(previous, "client_id")
-            .ok_or_else(|| refuse("missing client id"))
-            .map_err(config)?;
-        let endpoint = text(previous, "token_endpoint")
-            .ok_or_else(|| refuse("missing token endpoint"))
-            .map_err(config)?;
+        let missing = |what| config(refuse(what));
+        let client = previous.client_id.as_deref();
+        let client = client.ok_or_else(|| missing("missing client id"))?;
+        let endpoint = previous.token_endpoint.as_deref();
+        let endpoint = endpoint.ok_or_else(|| missing("missing token endpoint"))?;
         let mut fields = extra.to_vec();
-        if let Some(resource) = text(previous, "resource") {
+        if let Some(resource) = &previous.resource {
             fields.push(("resource", resource));
         }
         let mut headers = Headers::new();
-        let method = text(previous, "token_auth_method").unwrap_or("none");
+        let method = previous.token_auth_method.unwrap_or(ClientAuth::None);
         client_auth(method, client, secret, &mut fields, &mut headers).map_err(config)?;
         let reply = self
             .token_request(endpoint, &headers, &fields, key)
@@ -974,7 +1037,11 @@ impl Login {
                 )
             })?;
         // Never show provider-supplied text in the browser or poll result.
-        let hint = match reply.body.as_ref().and_then(|b| text(b, "error")) {
+        let error = reply
+            .answer
+            .as_ref()
+            .and_then(|answer| answer.error.as_deref());
+        let hint = match error {
             Some("invalid_grant") => {
                 "The authorization code was rejected. Start sign-in again in Vis."
             }
@@ -991,7 +1058,9 @@ impl Login {
                 "The server did not return a usable access token. Check the MCP server settings in Vis."
             }
         };
-        token_row(previous, reply, key).map_err(|e| (Box::new(e), hint))
+        token_answer(reply)
+            .and_then(|token| signed_in(previous, token, key))
+            .map_err(|e| (Box::new(e), hint))
     }
 
     #[inline(never)]
@@ -1002,43 +1071,26 @@ impl Login {
         stale: Option<&'a str>,
     ) -> BoxFuture<'a, Option<String>> {
         Box::pin(async move {
-            let resource = authorize_resource(def)?;
-            if def.spec["headers"].as_object().is_some_and(|map| {
-                map.keys()
-                    .any(|key| key.eq_ignore_ascii_case("authorization"))
-            }) {
-                return None;
-            }
+            let target = Target::of(def).ok().filter(|target| !target.has_header)?;
             let _locked = self.refresh.lock().await;
-            let row = adopt_vis_row(self.stored(owner, &def.name).await?, Some(def));
-            if !matches_token(&row, Some(def))
-                || !text(&row, "resource").is_some_and(|r| same_resource(resource, r))
-            {
+            let row = self.stored(owner, &def.name, Some(&target)).await?;
+            let is_for = |resource: &String| same_resource(&target.url, resource);
+            if !row.belongs_to(&target) || !row.resource.as_ref().is_some_and(is_for) {
                 return None;
             }
-            let access = text(&row, "access_token").filter(|s| bearer(s))?;
-            if stale != Some(access)
-                && row["expires_at"]
-                    .as_u64()
-                    .is_none_or(|at| at > now() + 60_000)
-            {
+            let access = row.access_token.as_deref().filter(|s| bearer(s))?;
+            if stale != Some(access) && row.expires_at.is_none_or(|at| at > now() + 60_000) {
                 return Some(access.into());
             }
-            let refresh = text(&row, "refresh_token")?;
-            let auth = &def.spec["auth"];
-            let secret = text(auth, "client_secret");
-            if secret.is_some_and(|value| value.contains("${"))
-                || (secret.is_some()
-                    && !secret_destination(
-                        auth,
-                        resource,
-                        text(&row, "issuer")?,
-                        text(&row, "token_endpoint")?,
-                    ))
-            {
-                return None;
-            }
-            let key = row.get("dpop").and_then(dpop::Key::from_row);
+            let refresh = row.refresh_token.as_deref()?;
+            let secret = if target.auth.client_secret.is_some() {
+                target
+                    .secret(row.issuer.as_deref()?, row.token_endpoint.as_deref()?)
+                    .ok()?
+            } else {
+                None
+            };
+            let key = row.dpop.as_ref().and_then(dpop::Key::from_row);
             let updated = self
                 .exchange(
                     &row,
@@ -1048,9 +1100,8 @@ impl Login {
                 )
                 .await
                 .ok()?;
-            let value = text(&updated, "access_token")?.into();
-            self.save(owner, &def.name, updated).await.ok()?;
-            Some(value)
+            self.save(owner, &def.name, &updated).await.ok()?;
+            updated.access_token
         })
     }
 }
@@ -1058,16 +1109,16 @@ impl Login {
 /// Add the client ID and the secret for the token endpoint `method` (RFC 6749
 /// section 2.3.1).
 fn client_auth<'a>(
-    method: &str,
+    method: ClientAuth,
     client: &'a str,
     secret: Option<&'a str>,
-    fields: &mut Vec<(&'a str, &'a str)>,
+    fields: &mut Vec<(&str, &'a str)>,
     headers: &mut Headers,
 ) -> Result<(), ApiError> {
     fields.push(("client_id", client));
     match (method, secret) {
-        ("none", None) => {}
-        ("client_secret_basic", Some(secret)) => {
+        (ClientAuth::None, None) => {}
+        (ClientAuth::ClientSecretBasic, Some(secret)) => {
             let credentials = format!("{}:{}", encode(client), encode(secret));
             headers.insert(
                 "authorization".into(),
@@ -1077,8 +1128,11 @@ fn client_auth<'a>(
                 ),
             );
         }
-        ("client_secret_post", Some(secret)) => fields.push(("client_secret", secret)),
-        _ => return Err(refuse("client authentication is not available")),
+        (ClientAuth::ClientSecretPost, Some(secret)) => fields.push(("client_secret", secret)),
+        (ClientAuth::None, Some(_))
+        | (ClientAuth::ClientSecretBasic | ClientAuth::ClientSecretPost, None) => {
+            return Err(refuse("client authentication is not available"));
+        }
     }
     Ok(())
 }
@@ -1086,72 +1140,73 @@ fn client_auth<'a>(
 /// How a client with `secret` authenticates at the token endpoint of `meta`. A
 /// client without a secret is public: `none`. A client with a secret uses
 /// `client_secret_basic`, unless the server lists only `client_secret_post`.
-fn token_auth_method(meta: &Value, secret: Option<&str>) -> &'static str {
-    let methods = meta
-        .get("token_endpoint_auth_methods_supported")
-        .and_then(Value::as_array);
+fn client_auth_method(server: &ServerMeta, secret: Option<&str>) -> ClientAuth {
+    let methods = &server.token_endpoint_auth_methods_supported;
+    let has = |method: &str| methods.iter().any(|name| name == method);
     if secret.is_none() {
-        "none"
-    } else if methods.is_some_and(|m| {
-        m.iter().any(|v| v == "client_secret_post") && !m.iter().any(|v| v == "client_secret_basic")
-    }) {
-        "client_secret_post"
+        ClientAuth::None
+    } else if has("client_secret_post") && !has("client_secret_basic") {
+        ClientAuth::ClientSecretPost
     } else {
-        "client_secret_basic"
+        ClientAuth::ClientSecretBasic
     }
 }
 
-/// The token row of a token endpoint `reply` on top of `previous`. A DPoP-bound
-/// token keeps the key that made its proofs.
-fn token_row(previous: &Value, reply: Reply, key: Option<&dpop::Key>) -> Result<Value, ApiError> {
-    let token = match reply.body {
-        Some(body) if reply.status < 400 => body,
-        body => {
-            let error = body
-                .as_ref()
-                .and_then(|b| text(b, "error"))
-                .filter(|e| e.len() <= 64 && e.bytes().all(|b| b.is_ascii_graphic()))
-                .map(|e| format!(" ({e})"))
-                .unwrap_or_default();
-            return Err(refuse(&format!(
-                "the token endpoint answered HTTP {}{error}",
-                reply.status
-            )));
-        }
-    };
-    let access = text(&token, "access_token")
-        .filter(|token| bearer(token))
-        .ok_or_else(|| refuse("missing access token"))?;
-    let kind = text(&token, "token_type").unwrap_or("Bearer");
-    let bound = kind.eq_ignore_ascii_case("DPoP") && key.is_some();
-    if !bound && !kind.eq_ignore_ascii_case("Bearer") {
+impl Found {
+    fn token_endpoint(&self) -> Result<&str, ApiError> {
+        self.server
+            .token_endpoint
+            .as_deref()
+            .filter(|url| protected(url).is_some())
+            .ok_or_else(|| refuse("invalid token endpoint"))
+    }
+}
+
+/// The error code of a refusal, as the end of a sentence.
+fn error_code(answer: Option<&TokenAnswer>) -> String {
+    answer
+        .and_then(|answer| answer.error.as_deref())
+        .filter(|error| error.len() <= 64 && error.bytes().all(|b| b.is_ascii_graphic()))
+        .map(|error| format!(" ({error})"))
+        .unwrap_or_default()
+}
+
+fn token_answer(reply: Reply) -> Result<TokenAnswer, ApiError> {
+    match reply.answer {
+        Some(answer) if reply.status < 400 => Ok(answer),
+        answer => Err(refuse(&format!(
+            "the token endpoint answered HTTP {}{}",
+            reply.status,
+            error_code(answer.as_ref())
+        ))),
+    }
+}
+
+/// `previous` with the new token. A DPoP-bound token keeps the key that made its proofs.
+fn signed_in(
+    previous: &SignIn,
+    token: TokenAnswer,
+    key: Option<&dpop::Key>,
+) -> Result<SignIn, ApiError> {
+    let access = token.access_token.filter(|token| bearer(token));
+    let access = access.ok_or_else(|| refuse("missing access token"))?;
+    let kind = token.token_type.as_deref().unwrap_or("Bearer");
+    let key = key.filter(|_| kind.eq_ignore_ascii_case("DPoP"));
+    if key.is_none() && !kind.eq_ignore_ascii_case("Bearer") {
         return Err(refuse("unsupported token type"));
     }
-    let mut row = previous.clone();
-    row["access_token"] = access.into();
-    row["token_type"] = if bound { "DPoP" } else { "Bearer" }.into();
-    row["expires_at"] = json!(
-        token
-            .get("expires_in")
-            .and_then(Value::as_u64)
-            .map(|sec| now().saturating_add(sec.saturating_mul(1000)))
-    );
-    if let Some(fields) = row.as_object_mut() {
-        match key.filter(|_| bound) {
-            Some(key) => {
-                fields.insert("dpop".into(), key.to_row());
-            }
-            None => {
-                fields.shift_remove("dpop");
-            }
-        }
-        for field in ["scope", "refresh_token"] {
-            if let Some(value) = text(&token, field) {
-                fields.insert(field.into(), value.into());
-            }
-        }
-    }
-    Ok(row)
+    let expires_in = token.expires_in.map(|seconds| seconds.saturating_mul(1000));
+    Ok(SignIn {
+        access_token: Some(access),
+        token_type: Some(if key.is_some() { "DPoP" } else { "Bearer" }.into()),
+        expires_at: expires_in.map(|ms| now().saturating_add(ms)),
+        dpop: key.map(dpop::Key::to_row),
+        scope: token.scope.or_else(|| previous.scope.clone()),
+        refresh_token: token
+            .refresh_token
+            .or_else(|| previous.refresh_token.clone()),
+        ..previous.clone()
+    })
 }
 
 impl Login {
@@ -1163,19 +1218,17 @@ impl Login {
         def: &Definition,
         access: &str,
     ) -> Binding {
-        let Ok(row) = vault(self.path(owner, &def.name), Vault::Read).await else {
+        let target = Target::of(def).ok();
+        let Ok(row) = self.saved(owner, &def.name, target.as_ref()).await else {
             return Binding::Bearer;
         };
-        let row = adopt_vis_row(row, Some(def));
-        let bound = text(&row, "token_type").is_some_and(|k| k.eq_ignore_ascii_case("DPoP"))
-            || row.get("dpop").is_some_and(|v| !v.is_null());
-        if !bound {
+        if !row.is_bound() && row.dpop.is_none() {
             return Binding::Bearer;
         }
-        if text(&row, "access_token") != Some(access) {
+        if row.access_token.as_deref() != Some(access) {
             return Binding::Broken;
         }
-        let Some(key) = row.get("dpop").and_then(dpop::Key::from_row) else {
+        let Some(key) = row.dpop.as_ref().and_then(dpop::Key::from_row) else {
             return Binding::Broken;
         };
         let token = access.to_owned();
@@ -1185,89 +1238,66 @@ impl Login {
     }
 }
 
-fn secret_destination(auth: &Value, resource: &str, issuer: &str, endpoint: &str) -> bool {
-    same_origin(issuer, endpoint)
-        && text(auth, "issuer").map_or_else(
-            || same_origin(resource, issuer),
-            |expected| expected == issuer,
-        )
-}
-
-/// Read a token file that an earlier Vis version wrote, so a sign-in survives the
-/// upgrade. That version writes `token`, `authorization_server` and `server_origin`,
-/// and binds the token to the origin of the server. A DPoP-bound token keeps its key
-/// under `dpop`. Tokens of another type stay unused. Earlier rows name their instants
-/// `*_at_ms`; they become `*_at`, and the next save writes them so. Other keys of a row
-/// of this gateway do not change.
-fn adopt_vis_row(mut row: Value, def: Option<&Definition>) -> Value {
-    if let Some(fields) = row.as_object_mut() {
-        for (old, new) in [("expires_at_ms", "expires_at"), ("saved_at_ms", "saved_at")] {
-            if let Some(value) = fields.shift_remove(old) {
-                fields.entry(new).or_insert(value);
+impl SignIn {
+    /// Read a token file, also one that an earlier Vis version wrote, so a sign-in
+    /// survives the upgrade. That version writes `token`, `authorization_server` and
+    /// `server_origin`, and binds the token to the origin of the server. A DPoP-bound
+    /// token keeps its key under `dpop`. Tokens of another type stay unused. Earlier rows
+    /// name their instants `*_at_ms`; the next save writes them as `*_at`.
+    fn read(row: Value, target: Option<&Target>) -> Self {
+        let earlier = Earlier::deserialize(&row).unwrap_or_default();
+        let mut row: Self = serde_json::from_value(row).unwrap_or_default();
+        row.expires_at = row.expires_at.or(earlier.expires_at_ms);
+        row.saved_at = row.saved_at.or(earlier.saved_at_ms);
+        let is_usable = match row.token_type.as_deref() {
+            Some(kind) if !kind.eq_ignore_ascii_case("Bearer") => {
+                row.is_bound() && row.dpop.is_some()
             }
+            Some(_) | None => true,
+        };
+        if row.access_token.is_some() || !is_usable || earlier.token.is_none() {
+            return row;
         }
-    }
-    let bound = row.get("dpop").is_some_and(|v| !v.is_null());
-    if row.get("access_token").is_some()
-        || text(&row, "token_type").is_some_and(|kind| {
-            !kind.eq_ignore_ascii_case("Bearer") && !(bound && kind.eq_ignore_ascii_case("DPoP"))
-        })
-    {
-        return row;
-    }
-    let Some(token) = text(&row, "token").map(str::to_owned) else {
-        return row;
-    };
-    let server = def.and_then(authorize_resource);
-    let saved = text(&row, "server_origin").or_else(|| text(&row, "resource"));
-    let bound = match (server, saved) {
-        (Some(server), Some(saved)) => same_origin(server, saved).then_some(server),
-        (server, _) => server,
-    };
-    let configured = def
-        .and_then(|def| def.spec.get("auth"))
-        .and_then(|auth| text(auth, "client_id"));
-    let dynamic = configured.is_none();
-    let issuer = row.get("authorization_server").cloned();
-    let Some(fields) = row.as_object_mut() else {
-        return row;
-    };
-    fields.remove("token");
-    fields.insert("access_token".into(), token.into());
-    if let Some(issuer) = issuer {
-        fields.insert("issuer".into(), issuer);
-    }
-    if let Some(server) = bound {
-        fields.insert("server_url".into(), server.into());
-        if !fields.get("resource").is_some_and(Value::is_string) {
-            fields.insert("resource".into(), server.into());
+        let saved = earlier.server_origin.as_ref().or(row.resource.as_ref());
+        let server = target
+            .map(|target| target.url.as_str())
+            .filter(|server| saved.is_none_or(|saved| same_origin(server, saved)));
+        if let Some(server) = server {
+            row.server_url = Some(server.into());
+            row.resource.get_or_insert_with(|| server.into());
         }
+        row.access_token = earlier.token;
+        row.issuer = earlier.authorization_server.or(row.issuer);
+        row.dynamic_client = target.is_none_or(|target| target.auth.client_id.is_none());
+        row
     }
-    fields.insert("dynamic_client".into(), dynamic.into());
-    row
-}
 
-fn matches_token(row: &Value, def: Option<&Definition>) -> bool {
-    def.is_none_or(|def| {
-        text(row, "server_url") == authorize_resource(def)
-            && text(row, "server_url").is_some()
-            && text(&def.spec["auth"], "issuer")
-                .is_none_or(|issuer| text(row, "issuer") == Some(issuer))
-            && client_matches(row, def)
-    })
-}
-
-fn client_matches(row: &Value, def: &Definition) -> bool {
-    let configured = text(auth_of(def), "client_id");
-    // A token of a grant without a person belongs to that grant and client.
-    if let Some(grant) = machine(def) {
-        return text(row, "grant") == Some(grant) && text(row, "client_id") == configured;
+    fn is_bound(&self) -> bool {
+        self.token_type
+            .as_ref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("DPoP"))
     }
-    row.get("grant").is_none()
-        && text(row, "client_id").is_some_and(|client| match configured {
-            Some(configured) => row["dynamic_client"] != true && client == configured,
-            None => row["dynamic_client"] == true,
-        })
+
+    /// Whether the token is for this server, its authorization server and its client.
+    fn belongs_to(&self, target: &Target) -> bool {
+        let Target { url, auth, .. } = target;
+        self.server_url.as_ref() == Some(url)
+            && (auth.issuer.is_none() || self.issuer == auth.issuer)
+            && self.is_of_client(auth)
+    }
+
+    fn is_of_client(&self, auth: &Auth) -> bool {
+        // A token of a grant without a person belongs to that grant and client.
+        if auth.grant.is_some() {
+            return self.grant == auth.grant && self.client_id == auth.client_id;
+        }
+        self.grant.is_none()
+            && self.client_id.is_some()
+            && match &auth.client_id {
+                Some(_) => !self.dynamic_client && self.client_id == auth.client_id,
+                None => self.dynamic_client,
+            }
+    }
 }
 
 fn bearer(value: &str) -> bool {
@@ -1282,12 +1312,13 @@ impl Flow {
     fn finish(
         &mut self,
         result: Result<(), (Box<ApiError>, &'static str)>,
-    ) -> Result<Value, ApiError> {
-        self.row["status"] = json!(if result.is_ok() { "ok" } else { "error" });
+    ) -> Result<McpAuthFlow, ApiError> {
         if let Err((error, hint)) = result {
-            self.row["error"] = hint.into();
+            self.row.status = McpAuthStatus::Error;
+            self.row.error = Some(hint.into());
             return Err(*error);
         }
+        self.row.status = McpAuthStatus::Ok;
         Ok(self.row.clone())
     }
 
@@ -1302,7 +1333,7 @@ impl Flow {
             return Err(bad());
         }
         if let Some((base, query)) = input.split_once('?') {
-            if base != self.redirect {
+            if base != self.row.redirect_uri {
                 return Err(bad());
             }
             let mut fields = BTreeMap::new();
@@ -1317,10 +1348,9 @@ impl Flow {
             if fields.contains_key("error") {
                 return Err(refuse("authorization was refused"));
             }
-            if fields
-                .get("iss")
-                .map_or(self.need_issuer, |s| s != &self.issuer)
-            {
+            if fields.get("iss").map_or(self.need_issuer, |s| {
+                Some(s) != self.sign_in.issuer.as_ref()
+            }) {
                 return Err(refuse("the callback names another issuer"));
             }
             let code = fields
@@ -1359,7 +1389,7 @@ async fn callback(login: Weak<Login>, id: String, redirect: String, listener: Tc
                 if flow.proof.is_some() {
                     return Some(Outcome::Retry);
                 }
-                text(&flow.row, "error").map(|s| Outcome::Failed(s.into()))
+                flow.row.error.clone().map(Outcome::Failed)
             })
         },
     )
@@ -1427,6 +1457,10 @@ mod tests {
         }
     }
 
+    fn target(def: &Definition) -> Target {
+        Target::of(def).unwrap()
+    }
+
     /// The keys that an earlier Vis version writes to `mcp-tokens/<server>.json`.
     pub(super) fn vis_row() -> Value {
         json!({"token":"vis-access","refresh_token":"vis-refresh","token_type":"Bearer",
@@ -1441,8 +1475,9 @@ mod tests {
     #[test]
     fn a_vis_token_file_keeps_its_sign_in() {
         let def = def(json!({}));
-        let row = adopt_vis_row(vis_row(), Some(&def));
-        assert!(matches_token(&row, Some(&def)), "{row}");
+        let sign_in = SignIn::read(vis_row(), Some(&target(&def)));
+        assert!(sign_in.belongs_to(&target(&def)));
+        let row = json!(sign_in);
         assert_eq!(row["access_token"], "vis-access");
         assert_eq!(row["issuer"], "https://auth.example.test");
         assert_eq!(row["refresh_token"], "vis-refresh");
@@ -1450,33 +1485,25 @@ mod tests {
         assert_eq!(row["saved_at"], 1);
         assert!(row.get("expires_at_ms").is_none() && row.get("saved_at_ms").is_none());
         let configured = self::def(json!({"client_id":"registered"}));
-        assert!(matches_token(
-            &adopt_vis_row(vis_row(), Some(&configured)),
-            Some(&configured)
-        ));
+        let configured = target(&configured);
+        assert!(SignIn::read(vis_row(), Some(&configured)).belongs_to(&configured));
     }
 
     #[test]
     fn a_vis_token_for_another_origin_or_of_another_type_stays_unused() {
-        let def = def(json!({}));
+        let target = target(&def(json!({})));
         let mut moved = vis_row();
         moved["server_origin"] = "https://old.example.test".into();
-        assert!(!matches_token(
-            &adopt_vis_row(moved, Some(&def)),
-            Some(&def)
-        ));
+        assert!(!SignIn::read(moved, Some(&target)).belongs_to(&target));
         let mut other = vis_row();
         other["token_type"] = "mac".into();
-        assert!(!matches_token(
-            &adopt_vis_row(other, Some(&def)),
-            Some(&def)
-        ));
+        assert!(!SignIn::read(other, Some(&target)).belongs_to(&target));
         let ours = json!({"access_token":"a","server_url":"https://mcp.example.test/mcp"});
-        assert_eq!(adopt_vis_row(ours.clone(), Some(&def)), ours);
+        assert_eq!(json!(SignIn::read(ours.clone(), Some(&target))), ours);
         let mut earlier = ours.clone();
         earlier["expires_at_ms"] = 7.into();
         let mut renamed = ours;
         renamed["expires_at"] = 7.into();
-        assert_eq!(adopt_vis_row(earlier, Some(&def)), renamed);
+        assert_eq!(json!(SignIn::read(earlier, Some(&target))), renamed);
     }
 }

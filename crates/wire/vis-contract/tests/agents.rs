@@ -5,7 +5,14 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use vis_contract::{
     agents::{
-        AgentOutcome, AgentRole, AgentRun, AgentRunStatus, AgentStatus, TeamClock, TeamCounts,
+        Agent, AgentCancelled, AgentMoment, AgentMomentKind, AgentOutcome, AgentRecord,
+        AgentRecordStatus, AgentRole, AgentRun, AgentRunStatus, AgentStatus, AgentTimeline,
+        SubagentTask, TeamChange, TeamClock, TeamCounts, TeamUpdate,
+    },
+    council::{
+        CouncilBinding, CouncilEntry, CouncilEntryPage, CouncilMember, CouncilMemberState,
+        CouncilOrigin, CouncilPublication, CouncilReadiness, CouncilReply, CouncilReplyState,
+        CouncilSource, CouncilTask, CouncilThread, CouncilThreadPage, CouncilWatchTask,
     },
     ids::AgentRef,
     nullable::Nullable,
@@ -63,6 +70,16 @@ fn check<T: Serialize + DeserializeOwned>(shape: &Shape, full: &T, minimal: &T) 
             }
         }
     }
+}
+
+/// `check` with both rows as they are on the wire.
+fn check_wire<T: Serialize + DeserializeOwned>(shape: &Shape, full: &Value, minimal: &Value) {
+    let read = |value: &Value| {
+        let row = serde_json::from_value::<T>(value.clone()).unwrap();
+        assert_eq!(json!(row), *value);
+        row
+    };
+    check(shape, &read(full), &read(minimal));
 }
 
 #[test]
@@ -138,6 +155,139 @@ fn team_rows_have_the_fields_of_the_contract() {
 }
 
 #[test]
+fn an_agent_has_the_fields_of_the_contract() {
+    let minimal = json!({"session_id":"c", "parent_id":"p", "leader_id":"p", "team_id":"t",
+        "task":"Check", "status":"queued", "iterations_used":0});
+    let full = json!({"id":"a1", "session_id":"c", "parent_id":"p", "leader_id":"p",
+        "team_id":"t", "task":"Check", "title":"Checks", "role":"verify", "status":"completed",
+        "after":["a2"], "iterations_used":3, "provider":"test", "model":"first",
+        "pending_input":true, "pending_input_count":1, "question":"Which?",
+        "question_entry_id":7, "activity":"Reads", "note":"Half done.", "result":"Done.",
+        "outcome":"passed", "created_at":1, "resumed_at":2, "started_at":3, "finished_at":9,
+        "inherited_turns":0, "resumed_turns":1, "turn_ids":["t"], "worked_ms":6,
+        "busy_started_at":3, "elapsed_ms":6, "runs":[{"start":3, "end":9, "status":"completed"}]});
+    check_wire::<Agent>(&Shape("agents.json", "/$defs/agent"), &full, &minimal);
+    let team = json!({"active":0, "total":1});
+    let update = json!({"team":team, "child_id":"c", "agents":[full],
+        "changes":[{"session_id":"c", "note":"Half done."}],
+        "team_clocks":[{"turn_id":"t", "worked_ms":6}], "removed":["d"]});
+    check_wire::<TeamUpdate>(
+        &Shape("gateway.json", "/$defs/team_update"),
+        &update,
+        &json!({"team":team, "agents":[]}),
+    );
+    check_wire::<TeamChange>(
+        &Shape("gateway.json", "/$defs/team_change"),
+        &json!({"session_id":"c", "activity":"Reads", "note":null}),
+        &json!({"session_id":"c"}),
+    );
+}
+
+#[test]
+fn the_replies_about_an_agent_have_the_fields_of_the_contract() {
+    let task = json!({"id":"a1", "session_id":"c"});
+    let shape = Shape("agents.json", "/$defs/subagent_task");
+    check_wire::<SubagentTask>(&shape, &task, &task);
+    let cancelled = json!({"session_id":"c", "status":"cancelled", "cancelled":["c"]});
+    let shape = Shape("agents.json", "/$defs/cancelled");
+    check_wire::<AgentCancelled>(&shape, &cancelled, &cancelled);
+    let moment = json!({"at":1, "kind":"note", "text":"Half done."});
+    let timeline = json!({"session_id":"c", "items":[moment]});
+    let shape = Shape("agents.json", "/$defs/timeline");
+    check_wire::<AgentTimeline>(&shape, &timeline, &timeline);
+    let end = json!({"at":2, "kind":"finished", "status":"completed", "outcome":"passed"});
+    let read: AgentMoment = serde_json::from_value(end.clone()).unwrap();
+    assert_eq!(json!(read), end);
+
+    let full = json!({"session_id":"c", "id":"a1", "status":"completed", "after":["a2"],
+        "result":"Done.", "outcome":"passed", "answer":"All good.", "question":"Which?",
+        "question_entry_id":7, "iterations_used":3, "notes":["Half done."],
+        "messages":[{"entry_id":8, "content":"Look"}], "step_ms":4, "elapsed_ms":6,
+        "alerts":[], "warning":"Slow.", "error":{"code":"provider_failed", "message":"Stopped."}});
+    let record: AgentRecord = serde_json::from_value(full.clone()).unwrap();
+    assert_eq!(json!(record), full);
+    assert!(Shape("agents.json", "/$defs/record").accepts(&full));
+}
+
+#[test]
+fn a_council_entry_has_the_fields_of_the_contract() {
+    let origin = json!({"session_id":"s", "scope":{"turn":1, "iter":2, "next_form":1},
+        "operation_id":"o", "session_state_id":"x", "session_turn_soul_id":"y",
+        "session_turn_state_id":"z", "session_turn_iteration_id":"i", "tool_call_id":"call"});
+    let bare = json!({"session_id":"s", "scope":null});
+    let source_ref = Shape("council.json", "/$defs/source_ref");
+    check_wire::<CouncilOrigin>(&source_ref, &origin, &bare);
+    let reply = json!({"session_id":"r", "state":"replied", "reply_entry_id":9,
+        "delivered_turn_id":"t", "delivered_at":4});
+    let shape = Shape("council.json", "/$defs/reply_state");
+    let pending = json!({"session_id":"r", "state":"pending"});
+    check_wire::<CouncilReply>(&shape, &reply, &pending);
+    let minimal = json!({"thread_id":7, "space_id":null, "content":"Look", "author_session_id":"s",
+        "created_at":1, "source":"sdk", "ping":[], "entry_id":7});
+    let full = json!({"thread_id":7, "space_id":"g", "content":"Look", "author_session_id":"s",
+        "created_at":1, "source":"host", "ping":["r"], "title":"Parser", "source_ref":origin,
+        "reply_required":true, "reply_to":7, "replies":[reply], "entry_id":8,
+        "tasks":[{"id":"a1", "session_id":"r"}]});
+    check_wire::<CouncilEntry>(&Shape("council.json", "/$defs/entry"), &full, &minimal);
+    let publication = json!({"thread_id":7, "space_id":"g", "source_ref":origin, "entry_id":8});
+    let shape = Shape("council.json", "/$defs/publication_ref");
+    let plain = json!({"thread_id":7, "space_id":"g", "entry_id":8});
+    check_wire::<CouncilPublication>(&shape, &publication, &plain);
+    let page = json!({"entries":[minimal], "after":7, "has_more":false});
+    let shape = Shape("council.json", "/$defs/entry_page");
+    check_wire::<CouncilEntryPage>(&shape, &page, &page);
+    let thread = json!({"thread_id":7, "title":"Parser", "author_session_id":"s", "created_at":1});
+    let shape = Shape("council.json", "/$defs/thread");
+    check_wire::<CouncilThread>(&shape, &thread, &thread);
+    let page = json!({"entries":[thread], "after":7, "has_more":false});
+    let shape = Shape("council.json", "/$defs/thread_page");
+    check_wire::<CouncilThreadPage>(&shape, &page, &page);
+}
+
+/// The task of a publish result has the session of the child or a token, never both.
+#[test]
+fn a_council_task_has_a_session_or_a_token() {
+    let task: SubagentTask = serde_json::from_value(json!({"id":"a1", "session_id":"c"})).unwrap();
+    let task = CouncilTask::from(task);
+    let handle = CouncilTask {
+        token: Some("secret".into()),
+        ..CouncilTask::new(task.id)
+    };
+    let shape = Shape("council.json", "/$defs/entry_task");
+    for (task, wire) in [
+        (&task, json!({"id":"a1", "session_id":"c"})),
+        (&handle, json!({"id":"a1", "token":"secret"})),
+    ] {
+        assert_eq!(json!(task), wire);
+        assert!(shape.accepts(&wire));
+    }
+}
+
+#[test]
+fn a_council_watch_has_the_fields_of_the_contract() {
+    let ready = json!({"cursor":"cursor:s:3",
+        "pings":[{"entry_id":7, "author_session_id":"s", "created_at":1}],
+        "requests":[{"session_id":"c", "entry_id":8}]});
+    let shape = Shape("gateway.json", "/$defs/council_readiness");
+    check_wire::<CouncilReadiness>(&shape, &ready, &ready);
+    let watch = json!({"id":"w1", "kind":"tool", "name":"w1 council.changed()"});
+    let mut done = watch.clone();
+    done["value"] = ready;
+    let shape = Shape("gateway.json", "/$defs/council_watch_task");
+    check_wire::<CouncilWatchTask>(&shape, &done, &watch);
+    let member = json!({"session_id":"s", "title":"Lead", "state":"running"});
+    let shape = Shape("council.json", "/$defs/member");
+    check_wire::<CouncilMember>(&shape, &member, &member);
+    let binding = json!({"space_ids":["g"], "activation_id":"t"});
+    let shape = Shape("council.json", "/$defs/binding");
+    check_wire::<CouncilBinding>(
+        &shape,
+        &binding,
+        &json!({"space_ids":[], "activation_id":null}),
+    );
+}
+
+#[test]
 fn a_run_has_the_fields_of_the_contract() {
     let minimal = AgentRun {
         start: 1,
@@ -173,6 +323,15 @@ fn a_status_is_active_or_has_an_end_or_waits() {
         of(|status| AgentRunStatus::of(status).is_none() && !status.is_active()),
         [AgentStatus::Waiting, AgentStatus::Blocked]
     );
+    assert_eq!(
+        of(AgentStatus::is_terminal),
+        [
+            AgentStatus::Completed,
+            AgentStatus::Failed,
+            AgentStatus::Cancelled,
+            AgentStatus::Blocked
+        ]
+    );
     for end in AgentRunStatus::ALL {
         let status = AgentStatus::from_wire(end.wire()).unwrap();
         assert_eq!(AgentRunStatus::of(status), Some(*end));
@@ -203,9 +362,14 @@ fn each_word_reads_and_writes_as_itself() {
     }
     words!(
         AgentStatus,
+        AgentRecordStatus,
         AgentRunStatus,
+        AgentMomentKind,
         AgentRole,
         AgentOutcome,
+        CouncilMemberState,
+        CouncilReplyState,
+        CouncilSource,
         TaskState,
         TaskKind,
         TaskCancelReason

@@ -2,6 +2,7 @@ mod cut;
 mod scenarios;
 
 use super::*;
+use vis_contract::calls::StoredCall;
 use vis_store::{IterationStore, TurnStore, UsageStore};
 
 const REQUEST: &str = "Which test failed in the last run?";
@@ -56,10 +57,13 @@ fn seed_two_pairs(db: &vis_store_sqlite::SqliteStore, sid: &str) {
     for (id, output) in [("suite", log.as_str()), ("status", RECENT)] {
         db.iteration_append(&vis_store::NewIteration {
             turn_id: turn.clone(),
-            forms: vec![json!({
-                "src":format!("{id}()"), "stdout":output,
-                "tool_name":TOOL, "tool_call_id":id
-            })],
+            forms: vec![StoredCall {
+                src: Some(format!("{id}()")),
+                stdout: Some(output.into()),
+                tool_name: Some(TOOL.into()),
+                tool_call_id: Some(id.into()),
+                ..StoredCall::default()
+            }],
             ..Default::default()
         })
         .unwrap();
@@ -313,10 +317,13 @@ fn one_summary_takes_in_many_manual_gists_and_literal_user_markers_stay() {
         for i in 1..=COUNT {
             db.iteration_append(&vis_store::NewIteration {
                 turn_id: turn.clone(),
-                forms: vec![json!({
-                    "src":"read()", "stdout":"old raw log",
-                    "tool_name":TOOL, "tool_call_id":format!("old{i}")
-                })],
+                forms: vec![StoredCall {
+                    src: Some("read()".into()),
+                    stdout: Some("old raw log".into()),
+                    tool_name: Some(TOOL.into()),
+                    tool_call_id: Some(format!("old{i}")),
+                    ..StoredCall::default()
+                }],
                 ..Default::default()
             })
             .unwrap();

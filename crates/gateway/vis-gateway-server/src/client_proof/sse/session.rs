@@ -2,6 +2,7 @@
 //! never share the global journal or let a peer choose the publication SID.
 use super::{Approved, Feed, Invalid, Parties, Target};
 use crate::client_proof::{credentials::Credential, session::Sessions};
+use serde_json::json;
 use std::sync::{Arc, atomic::Ordering};
 use tokio::net::UnixStream;
 use vis_events::{Hub, Kind, Sse, StreamClock};
@@ -96,7 +97,7 @@ impl<R: Approved> Attachment<'_, R> {
                     Kind::SessionTitleUpdated => {
                         ("title".into(), session.title.ok_or(Invalid)?.into())
                     }
-                    Kind::SessionGoalUpdated => ("goal".into(), session.goal.unwrap_or_default()),
+                    Kind::SessionGoalUpdated => ("goal".into(), json!(session.goal)),
                     _ => return Err(Invalid),
                 };
                 let fields = [field].into_iter().collect();

@@ -3,14 +3,20 @@ use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
     store::{
-        ForkOutcome, ModelRoute, TranscriptAttachments, TranscriptFind, TranscriptQuery,
-        TranscriptTurn,
+        ForkOutcome, ModelRoute, StoreError, TranscriptAttachments, TranscriptFind,
+        TranscriptQuery, TranscriptTurn,
     },
 };
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use std::{collections::VecDeque, fmt::Write as _};
 use vis_codec::wire::{canonical_json_len, canonical_json_str};
-use vis_contract::gateway::{Step, StepRevision};
+use vis_contract::{
+    content::{self, Block},
+    gateway::{ForkPoint, Step, StepRevision, TranscriptTurnStatus},
+    nullable::Nullable,
+    open::or_default,
+};
 
 mod activity;
 mod attachments;
@@ -254,7 +260,7 @@ async fn window<T>(
             merge_live(&mut row.revisions, StepRevision::from(&live));
             merge_live(&mut row.steps, live);
         }
-        let (length, fields) = turn(hydrate(row, iteration_limit));
+        let (length, fields) = turn(hydrate(row).wire(iteration_limit));
         bytes += length + 1;
         if limit.is_some() && bytes > cap && !turns.is_empty() {
             break;
@@ -470,27 +476,38 @@ pub(super) fn fork_points<'a>(
             .store
             .session_turns(id.to_ascii_lowercase())
             .await?;
-        let points: Vec<_> = turns.iter().map(|t| {
-            let mut point = json!({"turn_id":t["turn_id"],"request":t["request"],"status":t["status"],
-                "request_kind":t["request_kind"],"council":t["council"],"created_at":t["created_at"]});
-            if let Some(blocks) = t["content"].as_array() {
-                if let Some(excerpt) = fork_excerpt(blocks) { point["answer"] = json!(excerpt); }
-                if blocks.iter().any(|b| b["type"] == "notice" && b["code"] == "turn_forked") { point["is_forked"] = json!(true); }
-            }
-            point
-        }).collect();
-        answer(200, json!({"turns":points}))
+        let points = turns.iter().map(fork_point).collect::<Result<Vec<_>, _>>();
+        answer(
+            200,
+            json!({"turns":points.map_err(|_| StoreError::Failed)?}),
+        )
     })
 }
 
-fn fork_excerpt(blocks: &[Value]) -> Option<String> {
+/// The answer of a stored turn.
+#[derive(Deserialize)]
+struct Answer {
+    #[serde(default, deserialize_with = "content::stored")]
+    content: Vec<Block>,
+}
+
+fn fork_point(turn: &Value) -> serde_json::Result<ForkPoint> {
+    let mut point = ForkPoint::deserialize(turn)?;
+    let blocks = Answer::deserialize(turn)?.content;
+    if let Some(excerpt) = fork_excerpt(&blocks) {
+        point.answer = Nullable::Value(excerpt);
+    }
+    let is_forked =
+        |block: &Block| matches!(block, Block::Notice { code, .. } if code == "turn_forked");
+    point.is_forked = blocks.iter().any(is_forked).then_some(true);
+    Ok(point)
+}
+
+fn fork_excerpt(blocks: &[Block]) -> Option<String> {
     let answer = blocks
         .iter()
-        .filter_map(|b| match b["type"].as_str() {
-            Some("prose") => b["markdown"].as_str(),
-            Some("speech") => b["text"].as_str(),
-            _ => None,
-        })
+        .filter(|block| matches!(block, Block::Prose { .. } | Block::Speech { .. }))
+        .filter_map(Block::words)
         .collect::<Vec<_>>()
         .join("\n\n");
     let answer = answer.trim();
@@ -544,7 +561,10 @@ fn fork_excerpt(blocks: &[Value]) -> Option<String> {
 #[cfg(test)]
 #[test]
 fn fork_excerpt_preserves_cut_markdown() {
-    let prose = |text| fork_excerpt(&[json!({"type":"prose","markdown":text})]).unwrap();
+    let prose = |markdown| {
+        let id = String::new();
+        fork_excerpt(&[Block::Prose { id, markdown }]).unwrap()
+    };
     assert_eq!(prose("a".repeat(500)), format!("{}…", "a".repeat(399)));
     assert_eq!(prose("🦀".repeat(201)), format!("{}…", "🦀".repeat(199)));
     assert_eq!(prose("🦀".repeat(200)), "🦀".repeat(200));
@@ -557,14 +577,13 @@ fn fork_excerpt_preserves_cut_markdown() {
         .ends_with("…`")
     );
     assert!(prose(format!("Run:\n\n```\n{}\n```", "c".repeat(450))).ends_with("c…"));
-    assert_eq!(
-        fork_excerpt(&[json!({"type":"code","text":"only code"})]),
-        None
-    );
-    assert_eq!(
-        fork_excerpt(&[json!({"type":"speech","text":"Spoken"})]).as_deref(),
-        Some("Spoken")
-    );
+    let code = content::BlockCode::new(String::new(), "only code".into());
+    assert_eq!(fork_excerpt(&[code.into()]), None);
+    let speech = Block::Speech {
+        id: String::new(),
+        text: "Spoken".into(),
+    };
+    assert_eq!(fork_excerpt(&[speech]).as_deref(), Some("Spoken"));
 }
 
 pub(super) fn fork<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -621,31 +640,61 @@ fn artifacts<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a,
     })
 }
 
-fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
-    let mut fields = row.fields;
-    let in_flight = matches!(
-        fields["status"].as_str(),
-        Some("running" | "streaming" | "queued" | "pending")
-    );
-    if let Some(fields) = fields.as_object_mut() {
-        fields.remove("id");
-        let request = fields.remove("user_request").unwrap_or(Value::Null);
-        fields.entry("request").or_insert(request);
+/// What the gateway reads of the stored row of a turn. The clients get the whole row.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TurnRow {
+    #[serde(deserialize_with = "or_default")]
+    status: Option<TranscriptTurnStatus>,
+    created_at: Option<i64>,
+    duration_ms: i64,
+    provider: Option<String>,
+    model: Option<String>,
+    input_tokens: i64,
+    output_tokens: i64,
+    input_cache_read_tokens: i64,
+    total_cost: f64,
+}
+
+/// A turn as the clients get it.
+struct Turn {
+    id: String,
+    /// The stored row with its route and footer, without the steps.
+    fields: Map<String, Value>,
+    /// Every step, also one that a window omits.
+    revisions: Vec<StepRevision>,
+    steps: Vec<Step>,
+}
+
+impl Turn {
+    fn wire(self, limit: Option<usize>) -> Value {
+        let mut fields = self.fields;
+        fields.insert("revisions".into(), json!(self.revisions));
+        let steps = keep_steps(&self.steps, limit);
+        fields.insert("steps".into(), Value::Array(steps));
+        Value::Object(fields)
     }
-    fields["turn_id"] = json!(row.id);
-    if !in_flight
-        && fields["duration_ms"].as_i64() == Some(0)
-        && let Some(start) = fields["created_at"].as_i64()
+}
+
+fn hydrate(row: TranscriptTurn) -> Turn {
+    let mut stored = TurnRow::deserialize(&row.fields).unwrap_or_default();
+    let mut fields = match row.fields {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    };
+    fields.remove("id");
+    let request = fields.remove("user_request").unwrap_or(Value::Null);
+    fields.entry("request").or_insert(request);
+    fields.insert("turn_id".into(), json!(row.id));
+    let is_running = stored.status == Some(TranscriptTurnStatus::Running);
+    if !is_running
+        && stored.duration_ms == 0
+        && let Some(start) = stored.created_at
+        && let Some(end) = row.calls.iter().filter_map(|call| call.finished_at).max()
+        && end > start
     {
-        let end = row
-            .calls
-            .iter()
-            .filter_map(|call| call.finished_at)
-            .max()
-            .unwrap_or(start);
-        if end > start {
-            fields["duration_ms"] = json!(end.saturating_sub(start));
-        }
+        stored.duration_ms = end.saturating_sub(start);
+        fields.insert("duration_ms".into(), json!(stored.duration_ms));
     }
     let (elapsed, tokens) = row
         .calls
@@ -659,31 +708,31 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
         });
     let rate = (elapsed > 0 && tokens > 0).then_some(1000.0 * tokens as f64 / elapsed as f64);
     if let Some(rate) = rate {
-        fields["tokens_per_second"] = json!(rate);
+        fields.insert("tokens_per_second".into(), json!(rate));
     }
     // A step has only its model name: the turn takes the route of its last call.
     let route = row.calls.last().map(|call| call.route.clone());
     let route = route.unwrap_or_default();
-    if !in_flight {
-        let footer = meta_summary(&fields, route.llm_actual.as_ref(), rate);
+    if !is_running {
+        let footer = meta_summary(stored, route.llm_actual.as_ref(), rate);
         if !footer.is_empty() {
-            fields["meta_summary"] = json!(footer);
+            fields.insert("meta_summary".into(), json!(footer));
         }
         if route.is_llm_fallback {
             let selected = route.llm_selected.as_ref().and_then(ModelRoute::label);
-            fields["meta_fallback_note"] = json!(format!(
-                "↳ from {}",
-                selected.as_deref().unwrap_or("previous model")
-            ));
+            let from = selected.as_deref().unwrap_or("previous model");
+            fields.insert("meta_fallback_note".into(), json!(format!("↳ from {from}")));
         }
     }
-    if let (Some(fields), Value::Object(route)) = (fields.as_object_mut(), json!(route)) {
+    if let Value::Object(route) = json!(route) {
         fields.extend(route);
     }
-    // A window omits earlier steps, never their revisions.
-    fields["revisions"] = json!(row.revisions);
-    fields["steps"] = Value::Array(keep_steps(&row.steps, limit));
-    fields
+    Turn {
+        id: row.id,
+        fields,
+        revisions: row.revisions,
+        steps: row.steps,
+    }
 }
 
 fn compact_count(n: i64) -> String {
@@ -703,19 +752,18 @@ fn compact_count(n: i64) -> String {
     }
 }
 
-fn meta_summary(row: &Value, actual: Option<&ModelRoute>, rate: Option<f64>) -> String {
+fn meta_summary(row: TurnRow, actual: Option<&ModelRoute>, rate: Option<f64>) -> String {
     let mut parts = Vec::new();
-    let own = || ModelRoute {
-        provider: row["provider"].as_str().map(str::to_owned),
-        model: row["model"].as_str().map(str::to_owned),
+    let own = ModelRoute {
+        provider: row.provider,
+        model: row.model,
     };
     let model = actual.and_then(ModelRoute::label);
-    parts.extend(model.or_else(|| own().label()));
-    let (input, output, cached) = ("input_tokens", "output_tokens", "input_cache_read_tokens");
-    let [input, output, cached] =
-        [input, output, cached].map(|key| row[key].as_i64().unwrap_or_default());
-    if input > 0 || output > 0 {
-        let mut tokens = format!("{}→{}", compact_count(input), compact_count(output));
+    parts.extend(model.or_else(|| own.label()));
+    if row.input_tokens > 0 || row.output_tokens > 0 {
+        let input = compact_count(row.input_tokens);
+        let mut tokens = format!("{input}→{}", compact_count(row.output_tokens));
+        let cached = row.input_cache_read_tokens;
         if cached > 0 {
             tokens.push_str(&format!(" (cached {})", compact_count(cached)));
         }
@@ -724,7 +772,8 @@ fn meta_summary(row: &Value, actual: Option<&ModelRoute>, rate: Option<f64>) -> 
     if let Some(rate) = rate {
         parts.push(format!("{rate:.1} tok/s"));
     }
-    if let Some(cost) = row["total_cost"].as_f64().filter(|cost| *cost > 0.0) {
+    let cost = row.total_cost;
+    if cost > 0.0 {
         let places = if cost >= 1.0 {
             2
         } else if cost >= 0.0001 {
@@ -734,14 +783,25 @@ fn meta_summary(row: &Value, actual: Option<&ModelRoute>, rate: Option<f64>) -> 
         };
         parts.push(format!("~${cost:.places$}"));
     }
-    if let Some(ms) = row["duration_ms"].as_i64().filter(|ms| *ms > 0) {
-        parts.push(if ms < 1000 {
-            format!("{ms}ms")
-        } else if ms < 60_000 {
-            format!("{:.1}s", ms as f64 / 1000.0)
-        } else {
-            format!("{}m {}s", ms / 60_000, ms / 1000 % 60)
-        });
-    }
+    let length = u64::try_from(row.duration_ms).ok().filter(|ms| *ms > 0);
+    parts.extend(length.map(duration));
     parts.join("  ·  ")
+}
+
+/// Reads a part of a request. Serde alone also takes an array for a struct.
+fn object<'a, T: Deserialize<'a>>(value: &'a Value) -> Option<T> {
+    let object = Some(value).filter(|value| value.is_object())?;
+    T::deserialize(object).ok()
+}
+
+fn duration(ms: u64) -> String {
+    if ms == 0 {
+        "<1ms".into()
+    } else if ms < 1000 {
+        format!("{ms}ms")
+    } else if ms < 60_000 {
+        format!("{:.1}s", ms as f64 / 1000.0)
+    } else {
+        format!("{}m {}s", ms / 60_000, ms / 1000 % 60)
+    }
 }

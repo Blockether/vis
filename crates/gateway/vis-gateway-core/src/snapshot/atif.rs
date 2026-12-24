@@ -2,6 +2,7 @@
 use super::too_large;
 use crate::ApiError;
 use serde_json::{Value, json};
+use vis_contract::calls::StoredCall;
 
 fn invalid(reason: &str) -> ApiError {
     let text = format!("Invalid ATIF: {reason}");
@@ -140,7 +141,7 @@ fn cost(value: &Value) -> Result<Option<f64>, ApiError> {
         .ok_or_else(|| invalid("cost_usd must be a non-negative number."))
 }
 
-fn tool_forms(step: &Value) -> Result<Vec<Value>, ApiError> {
+fn stored_calls(step: &Value) -> Result<Vec<StoredCall>, ApiError> {
     let calls = objects(&step["tool_calls"], "tool_calls")?;
     let observations = objects(&step["observation"]["results"], "results")?;
     let mut by_call = std::collections::BTreeMap::<_, Vec<_>>::new();
@@ -149,25 +150,47 @@ fn tool_forms(step: &Value) -> Result<Vec<Value>, ApiError> {
             by_call.entry(id).or_default().push(observation);
         }
     }
-    calls.iter().map(|call| {
-        let (Some(id), Some(name), true) = (nonblank(&call["tool_call_id"]), nonblank(&call["function_name"]), call["arguments"].is_object()) else {
-            return Err(invalid("a tool call needs an id, a function name, and an arguments object."));
-        };
-        let extra = &call["extra"];
-        let observed = by_call.remove(id).unwrap_or_default();
-        let output = observed.iter().filter_map(|v| v.get("content")).map(text).collect::<Vec<_>>().join("\n");
-        let code = call["arguments"]["code"].as_str().map_or_else(|| format!("{name} {}", call["arguments"]), str::to_owned);
-        let mut form = json!({"src":code,"tool_name":name,"tool_call_id":id,"stdout":output,
-            "atif_output":output,"is_timeout":extra["is_timeout"] == true,"is_repaired":extra["is_repaired"] == true});
-        if let Some(error) = extra.get("error").or_else(|| observed.iter().find_map(|v| v["extra"].get("error"))) {
-            form["error"] = if error.is_object() {error.clone()} else {json!({"message":text(error)})};
-        } else if extra["is_timeout"] == true {
-            form["error"] = json!({"message":"The tool call timed out."});
-        }
-        if let Some(chars) = integer(&extra["stdout_chars"], "stdout_chars")? { form["atif_stdout_chars"] = json!(chars); }
-        if let Some(src) = extra["repaired_source"].as_str() { form["repaired_source"] = json!(src); }
-        Ok(form)
-    }).collect()
+    let read = |call: &Value| {
+        let id = nonblank(&call["tool_call_id"]);
+        let observed = id.and_then(|id| by_call.remove(id)).unwrap_or_default();
+        stored_call(call, &observed)
+    };
+    calls.iter().map(read).collect()
+}
+
+fn stored_call(call: &Value, observed: &[&Value]) -> Result<StoredCall, ApiError> {
+    let id = nonblank(&call["tool_call_id"]);
+    let name = nonblank(&call["function_name"]);
+    let arguments = &call["arguments"];
+    let (Some(id), Some(name), true) = (id, name, arguments.is_object()) else {
+        return Err(invalid(
+            "a tool call needs an id, a function name, and an arguments object.",
+        ));
+    };
+    let extra = &call["extra"];
+    let is_timeout = extra["is_timeout"] == true;
+    let output = observed.iter().filter_map(|row| row.get("content"));
+    let output = output.map(text).collect::<Vec<_>>().join("\n");
+    let code = arguments["code"].as_str();
+    let error = extra.get("error").or_else(|| {
+        let mut errors = observed.iter().filter_map(|row| row["extra"].get("error"));
+        errors.next()
+    });
+    let error = error.map(|error| text(error.get("message").unwrap_or(error)));
+    Ok(StoredCall {
+        src: Some(code.map_or_else(|| format!("{name} {arguments}"), str::to_owned)),
+        tool_call_id: Some(id.to_owned()),
+        tool_name: Some(name.to_owned()),
+        stdout: Some(output.clone()),
+        error: error.or_else(|| is_timeout.then(|| "The tool call timed out.".into())),
+        is_timeout,
+        is_repaired: extra["is_repaired"] == true,
+        repaired_source: extra["repaired_source"].as_str().map(str::to_owned),
+        atif_output: Some(output),
+        atif_stdout_chars: integer(&extra["stdout_chars"], "stdout_chars")?
+            .and_then(|chars| chars.try_into().ok()),
+        ..StoredCall::default()
+    })
 }
 
 fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<Value, ApiError> {
@@ -189,15 +212,15 @@ fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<Value, Ap
         let time = timestamp(&step["timestamp"]).unwrap_or(created);
         let end = integer(&extra["finished_at"], "finished_at")?.unwrap_or(time);
         finished = finished.max(end);
-        let forms = tool_forms(step)?;
-        let failures = forms.iter().filter(|f| f.get("error").is_some()).count();
+        let calls = stored_calls(step)?;
+        let failures = calls.iter().filter(|call| call.error.is_some()).count();
         let message = text(&step["message"]);
-        let code = forms
+        let code = calls
             .iter()
-            .filter_map(|f| f["src"].as_str())
+            .filter_map(|call| call.src.as_deref())
             .collect::<Vec<_>>()
             .join("\n");
-        let form_count = forms.len() as i64;
+        let count = calls.len() as i64;
         let mut iteration = pairs([
             ("id", s(iterations.len().to_string())),
             (
@@ -214,13 +237,13 @@ fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<Value, Ap
             ("llm_assistant_prose", s(message.clone())),
             (
                 "tool_calls",
-                if forms.is_empty() {
+                if calls.is_empty() {
                     Value::Null
                 } else {
-                    s(Value::Array(forms).to_string())
+                    s(json!(calls).to_string())
                 },
             ),
-            ("tool_call_count", int(form_count)),
+            ("tool_call_count", int(count)),
             ("tool_failure_count", int(failures as i64)),
             ("code", s(code)),
             ("created_at", int(time)),

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, fmt::Write};
+use vis_contract::agents::AgentStatus;
 mod render;
 mod runtime;
 mod shell;
@@ -49,8 +50,8 @@ facts!(Agent {
     parent_id: String,
     leader_id: String,
     team_id: String,
-    iterations_used: i64,
-    status: String,
+    iterations_used: u64,
+    status: AgentStatus,
 });
 facts!(Shell {
     command: String, shell: String, started_at: i64, uptime_ms: u64,

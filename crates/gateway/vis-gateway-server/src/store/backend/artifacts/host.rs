@@ -59,7 +59,7 @@ impl Attachments<'_> {
         mut entry: vis_store::NewCouncilEntry,
         snapshot: &Snapshot,
         project_id: &str,
-    ) -> Result<i64> {
+    ) -> Result<u64> {
         use vis_store::CouncilStore;
         for row in self.sessions {
             separate_store(row.store, council)?;
@@ -117,7 +117,7 @@ impl Attachments<'_> {
     pub(in crate::store) fn read_attachment(
         self,
         council: &vis_store_sqlite::SqliteStore,
-        entry: i64,
+        entry: u64,
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
         for row in self.sessions {

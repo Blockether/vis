@@ -6,6 +6,7 @@ use rusqlite::{Connection, Row, params};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::id::is_uuid;
+use vis_contract::gateway::SessionGoal;
 
 pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<String>> {
     one(db, LATEST_STATE, [sid], |r| r.get(0))
@@ -22,11 +23,18 @@ fn map_goal(r: &Row<'_>) -> rusqlite::Result<Option<Value>> {
     Ok(goal)
 }
 
+/// The goal of a session row. A row of an older gateway can hold one that no client can read.
+fn row_goal(r: &Row<'_>) -> rusqlite::Result<Option<SessionGoal>> {
+    Ok(json_col(r, "goal")?.and_then(SessionGoal::read))
+}
+
+/// A model without its provider is no choice: the router cannot use it.
 fn model_pref(r: &Row<'_>) -> rusqlite::Result<Option<ModelPref>> {
+    let provider: Option<String> = r.get("llm_pref_provider")?;
     let model: Option<String> = r.get("llm_pref_model")?;
-    let provider = r.get("llm_pref_provider")?;
     let account = r.get("llm_pref_account")?;
-    Ok(model.filter(|m| !m.is_empty()).map(|model| ModelPref {
+    let pair = provider.zip(model.filter(|model| !model.is_empty()));
+    Ok(pair.map(|(provider, model)| ModelPref {
         provider,
         model,
         account,
@@ -51,7 +59,7 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         runtime_id: r.get("runtime_id")?,
         external_id: r.get("external_id")?,
         title: r.get("title")?,
-        goal: map_goal(r)?,
+        goal: row_goal(r)?,
         model: r.get("llm_root_model")?,
         version: r.get::<_, Option<i64>>("version")?.unwrap_or_default(),
         created_at: r.get("created_at")?,
@@ -61,7 +69,7 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         space_ids: id_list(r, "space_ids")?,
         favorite_rank: r.get("favorite_rank")?,
         archived_at: r.get("archived_at")?,
-        origin: json_col(r, "origin")?,
+        origin: json_col(r, "origin")?.and_then(|origin| serde_json::from_value(origin).ok()),
         imported_from: json_col(r, "imported_from")?,
         provider: r.get("llm_root_provider")?,
         project_name: r.get("project_name")?,
@@ -100,7 +108,7 @@ impl SqliteStore {
                         channel: r.get("channel")?,
                         external_id: r.get("external_id")?,
                         title: r.get("title")?,
-                        goal: map_goal(r)?,
+                        goal: row_goal(r)?,
                         version: r.get("version")?,
                         fork_count: r.get("fork_count")?,
                         created_at: r.get("created_at")?,

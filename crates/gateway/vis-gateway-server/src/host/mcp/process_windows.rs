@@ -1,12 +1,14 @@
 //! Run newline frames on an owned child. A hardened server runs in the
 //! Windows LPAC jail with the session root read-only and a private scratch root.
 
+use super::Stdio;
+use serde::Deserialize as _;
 use serde_json::Value;
 use std::{
     env, fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{self, Command},
     thread,
 };
 use tokio::sync::mpsc;
@@ -23,6 +25,8 @@ use vis_policy::Egress;
 pub(super) struct Jail {
     pub home: PathBuf,
     pub root: Option<PathBuf>,
+    /// Run the server in the jail of the operating system.
+    pub is_confined: bool,
     pub global: Value,
     pub raw: Value,
 }
@@ -37,7 +41,7 @@ impl Drop for Scratch {
 /// The child dies with the pipe. Blocking pipe ends run on their own threads.
 enum Owned {
     Jailed(Box<dyn WorkerProcess>),
-    Plain(std::process::Child),
+    Plain(process::Child),
 }
 
 impl Drop for Owned {
@@ -133,9 +137,11 @@ impl stdio::Jail for Jail {
             let root = self.root.clone();
             let global = self.global.clone();
             let raw = self.raw.clone();
-            let confined = harden(&global);
+            let confined = self.is_confined;
             let start = crate::host::spawn_blocking(move || {
-                spawn(&home, root, &global, &raw, &definition.spec)
+                let spec = Stdio::deserialize(&definition.spec)?;
+                let policy = confined.then_some((&global, &raw));
+                spawn(&home, root, policy, &spec)
             })
             .await;
             let started = match start {
@@ -170,10 +176,6 @@ fn start_fault(confined: bool) -> ApiError {
     )
 }
 
-fn harden(global: &Value) -> bool {
-    global["jail"]["mcp_stdio"] == true
-}
-
 /// Find a bare command name on the host PATH with the PATHEXT extensions.
 fn resolve(name: &Path) -> Option<PathBuf> {
     let extensions: Vec<String> = env::var("PATHEXT")
@@ -201,12 +203,13 @@ fn resolve(name: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Start the server of `spec`. With `policy`, the global and the effective configuration,
+/// it runs in the jail.
 fn spawn(
     state: &Path,
     root: Option<PathBuf>,
-    global: &Value,
-    raw: &Value,
-    spec: &Value,
+    policy: Option<(&Value, &Value)>,
+    spec: &Stdio,
 ) -> io::Result<Started> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
     let resources = env::var_os("VIS_GATEWAY_RESOURCES")
@@ -217,7 +220,7 @@ fn spawn(
                 .and_then(|path| path.parent().map(|p| p.join("resources")))
         })
         .ok_or_else(bad)?;
-    let name = Path::new(spec["command"].as_str().ok_or_else(bad)?);
+    let name = Path::new(&spec.command);
     let executable = if name.is_absolute() {
         crate::compat::fs::canonicalize(name)?
     } else if name.components().count() == 1 {
@@ -225,17 +228,18 @@ fn spawn(
     } else {
         return Err(bad());
     };
-    if !harden(global) {
+    let Some((global, raw)) = policy else {
         let temp = crate::compat::fs::canonicalize(env::temp_dir())?;
         let home = env::var_os("USERPROFILE")
             .map(PathBuf::from)
             .unwrap_or_else(|| state.to_owned());
-        let cwd = spec["cwd"]
-            .as_str()
+        let cwd = spec
+            .cwd
+            .as_ref()
             .and_then(|cwd| crate::compat::fs::canonicalize(Path::new(cwd)).ok())
             .filter(|cwd| cwd.is_dir())
             .map_or_else(env::current_dir, Ok)?;
-        let mut command = command(executable, cwd, &home, &temp, spec)?;
+        let mut command = command(executable, cwd, &home, &temp, spec);
         for name in [
             "PATH",
             "PATHEXT",
@@ -252,9 +256,9 @@ fn spawn(
             }
         }
         let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stdin(process::Stdio::piped())
+            .stdout(process::Stdio::piped())
+            .stderr(process::Stdio::null())
             .spawn()?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(io::Error::other("The MCP server has no pipes."));
@@ -265,7 +269,7 @@ fn spawn(
             stdout: Box::new(stdout),
             child: Owned::Plain(child),
         });
-    }
+    };
     let (resources, scope, authority, scratch) =
         super::super::runtime::prepare(state, root, "mcp".into(), &resources, global, raw)?;
     let scratch = Scratch(scratch);
@@ -276,7 +280,7 @@ fn spawn(
     if scope.root != scratch.0 {
         profile.read_only.push(scope.root.clone());
     }
-    let cwd = spec["cwd"].as_str().map_or_else(
+    let cwd = spec.cwd.as_ref().map_or_else(
         || Ok(scope.root.clone()),
         |text| crate::compat::fs::canonicalize(Path::new(text)),
     )?;
@@ -290,7 +294,7 @@ fn spawn(
     {
         return Err(bad());
     }
-    let mut command = command(executable, cwd, &scratch.0, &scratch.0, spec)?;
+    let mut command = command(executable, cwd, &scratch.0, &scratch.0, spec);
     for name in ["PATH", "PATHEXT", "COMSPEC"] {
         if let Some(value) = env::var_os(name) {
             command.env(name, value);
@@ -307,13 +311,7 @@ fn spawn(
 }
 
 /// The provider sets SystemRoot, TEMP, TMP and LOCALAPPDATA inside the jail.
-fn command(
-    executable: PathBuf,
-    cwd: PathBuf,
-    home: &Path,
-    temp: &Path,
-    spec: &Value,
-) -> io::Result<Command> {
+fn command(executable: PathBuf, cwd: PathBuf, home: &Path, temp: &Path, spec: &Stdio) -> Command {
     let mut command = Command::new(executable);
     command
         .env_clear()
@@ -321,23 +319,14 @@ fn command(
         .env("USERPROFILE", home)
         .env("TEMP", temp)
         .env("TMP", temp)
-        .args(
-            spec["args"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str),
-        );
-    for (name, value) in spec["env"].as_object().into_iter().flatten() {
+        .args(&spec.args);
+    for (name, value) in &spec.env {
         let reserved = ["USERPROFILE", "TEMP", "TMP", "PATH"]
             .iter()
             .any(|key| key.eq_ignore_ascii_case(name));
         if !blocked_env(name.as_bytes()) && !reserved {
-            let value = value
-                .as_str()
-                .ok_or_else(|| io::Error::other("Invalid MCP environment value."))?;
             command.env(name, value);
         }
     }
-    Ok(command)
+    command
 }

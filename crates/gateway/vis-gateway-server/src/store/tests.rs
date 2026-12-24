@@ -7,6 +7,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+use vis_contract::calls::{SavedActivity, SavedHistory, StoredCall};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -144,23 +145,44 @@ async fn assert_replay_before_notice(status: db::TurnStatus, notice: &str) {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let (sid, current) = store.call(move |w| {
-        let sid = w.db.session_create(&db::NewSession { root: "/history-fixture".into(), ..Default::default() })?;
-        let make = |request: &str| w.db.turn_create(&db::NewTurn {
-            session_id: sid.clone(), user_request: Some(request.into()), ..Default::default()
-        });
-        let old = make("First question")?;
-        w.db.iteration_append(&db::NewIteration {
-            turn_id: old.clone(), forms: vec![json!({"src":"read()", "stdout":"saved result", "tool_name":"execute", "tool_call_id":"live-id"})],
-            ..Default::default()
-        })?;
-        w.db.turn_finish(&old, &db::FinishTurn {
-            status: Some(status), iteration_count: Some(1),
-            ..Default::default()
-        })?;
-        let current = make("Continue")?;
-        Ok((sid, current))
-    }).await.unwrap();
+    let (sid, current) = store
+        .call(move |w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root: "/history-fixture".into(),
+                ..Default::default()
+            })?;
+            let make = |request: &str| {
+                w.db.turn_create(&db::NewTurn {
+                    session_id: sid.clone(),
+                    user_request: Some(request.into()),
+                    ..Default::default()
+                })
+            };
+            let old = make("First question")?;
+            w.db.iteration_append(&db::NewIteration {
+                turn_id: old.clone(),
+                forms: vec![StoredCall {
+                    src: Some("read()".into()),
+                    stdout: Some("saved result".into()),
+                    tool_name: Some("execute".into()),
+                    tool_call_id: Some("live-id".into()),
+                    ..StoredCall::default()
+                }],
+                ..Default::default()
+            })?;
+            w.db.turn_finish(
+                &old,
+                &db::FinishTurn {
+                    status: Some(status),
+                    iteration_count: Some(1),
+                    ..Default::default()
+                },
+            )?;
+            let current = make("Continue")?;
+            Ok((sid, current))
+        })
+        .await
+        .unwrap();
     let history = store
         .model_history(sid, current, Some("execute".into()), "source".into(), None)
         .await
@@ -189,29 +211,52 @@ async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
     let saved_stdout = stdout.clone();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let (sid, current) = store.call(move |w| {
-        let sid = w.db.session_create(&db::NewSession { root: "/history-fixture".into(), ..Default::default() })?;
-        let make = |request: &str| w.db.turn_create(&db::NewTurn {
-            session_id: sid.clone(), user_request: Some(request.into()), ..Default::default()
-        });
-        let old = make("First question")?;
-        w.db.iteration_append(&db::NewIteration {
-            turn_id: old.clone(), forms: vec![json!({"src":"read()", "stdout":saved_stdout, "tool_name":"execute", "tool_call_id":"live-id"})],
-            assistant_prose: Some("I will read it.".into()), thinking: Some("Do not replay".into()),
-            ..Default::default()
-        })?;
-        w.db.turn_finish(&old, &db::FinishTurn {
-            status: Some(db::TurnStatus::Done), iteration_count: Some(1), content: Some(json!([{"type":"prose","text":"First answer"}])),
-            ..Default::default()
-        })?;
-        let current = make("Second question")?;
-        let wire = |id| -> db::Result<Value> {
-            Ok(turn_wire(&sid, w.db.session_turn(&sid, id)?.unwrap()))
-        };
-        assert!(wire(&current)?["completed_at"].is_null());
-        assert!(wire(&old)?["completed_at"].is_number());
-        Ok((sid, current))
-    }).await.unwrap();
+    let (sid, current) = store
+        .call(move |w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root: "/history-fixture".into(),
+                ..Default::default()
+            })?;
+            let make = |request: &str| {
+                w.db.turn_create(&db::NewTurn {
+                    session_id: sid.clone(),
+                    user_request: Some(request.into()),
+                    ..Default::default()
+                })
+            };
+            let old = make("First question")?;
+            w.db.iteration_append(&db::NewIteration {
+                turn_id: old.clone(),
+                forms: vec![StoredCall {
+                    src: Some("read()".into()),
+                    stdout: Some(saved_stdout),
+                    tool_name: Some("execute".into()),
+                    tool_call_id: Some("live-id".into()),
+                    ..StoredCall::default()
+                }],
+                assistant_prose: Some("I will read it.".into()),
+                thinking: Some("Do not replay".into()),
+                ..Default::default()
+            })?;
+            w.db.turn_finish(
+                &old,
+                &db::FinishTurn {
+                    status: Some(db::TurnStatus::Done),
+                    iteration_count: Some(1),
+                    content: Some(json!([{"type":"prose","text":"First answer"}])),
+                    ..Default::default()
+                },
+            )?;
+            let current = make("Second question")?;
+            let wire = |id| -> db::Result<Value> {
+                Ok(turn_wire(&sid, w.db.session_turn(&sid, id)?.unwrap()))
+            };
+            assert!(wire(&current)?["completed_at"].is_null());
+            assert!(wire(&old)?["completed_at"].is_number());
+            Ok((sid, current))
+        })
+        .await
+        .unwrap();
     let history = store
         .model_history(
             sid.clone(),
@@ -516,9 +561,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
         .call(move |w| {
             let stored =
                 w.db.turn_iterations(&settled, db::IterationReadOptions::default())?;
-            let forms = stored[0].forms.as_ref().unwrap();
-            assert_eq!(forms[0]["stdout"], stored_excerpt);
-            assert!(forms[0].get("stdout_preview").is_none());
+            assert_eq!(stored[0].forms[0].stdout, Some(stored_excerpt));
             w.db.turn_finish(
                 &settled,
                 &db::FinishTurn {
@@ -1525,8 +1568,9 @@ async fn leader_cancels_children_without_handles() {
 }
 
 async fn cancel_child_case(by_id: bool) {
+    use vis_contract::agents::{AgentCreate, AgentRole, AgentStatus};
     use vis_gateway_core::{
-        agents::{GuestTask, NewAgent, ParentContext, guest_task, host_call, stop_children},
+        agents::{GuestState, GuestTask, ParentContext, guest_task, host_call, stop_children},
         turns::{Call, Operation, Turns},
     };
 
@@ -1572,16 +1616,17 @@ async fn cancel_child_case(by_id: bool) {
         .facts
         .session
         .id;
+    let first = vis_contract::ids::AgentRef::new(1).unwrap();
     for (child, status, after) in [
-        ("child", "running", None),
-        ("queued", "queued", None),
-        ("waiting", "waiting", Some(vec![1])),
+        ("child", AgentStatus::Running, vec![]),
+        ("queued", AgentStatus::Queued, vec![]),
+        ("waiting", AgentStatus::Waiting, vec![first]),
     ]
     .into_iter()
     .take(if by_id { 3 } else { 1 })
     {
         store
-            .agent_create(NewAgent {
+            .agent_create(AgentCreate {
                 id: child.into(),
                 state_id: format!("{child}-state"),
                 parent: parent.clone(),
@@ -1589,8 +1634,8 @@ async fn cancel_child_case(by_id: bool) {
                 task: "Wait.".into(),
                 session_title: "Child".into(),
                 title: None,
-                role: "research".into(),
-                status: status.into(),
+                role: AgentRole::Research,
+                status,
                 model: "local-test".into(),
                 provider: "offline".into(),
                 inherited_turns: 0,
@@ -1636,16 +1681,16 @@ async fn cancel_child_case(by_id: bool) {
             assert_eq!(response["session_id"], child);
             assert_eq!(response["status"], "cancelled");
             assert_eq!(
-                store.agent_get(child.into()).await.unwrap().unwrap()["status"],
-                "cancelled"
+                store.agent_get(child.into()).await.unwrap().unwrap().status,
+                AgentStatus::Cancelled
             );
             assert_eq!(cancelled(reference).await.unwrap()["cancelled"], json!([]));
         }
         let reply = guest_task(&g, &parent, "active", watch_id, GuestTask::Await)
             .await
             .unwrap();
-        assert_eq!(reply["state"], "done");
-        assert_eq!(reply["value"]["requests"], json!([]));
+        assert_eq!(reply.state, GuestState::Done);
+        assert_eq!(json!(reply)["value"]["requests"], json!([]));
         assert_eq!(*turns.0.lock(), ["queued", "waiting", "child"]);
     } else {
         stop_children(&g, &parent).await.unwrap();
@@ -1653,8 +1698,13 @@ async fn cancel_child_case(by_id: bool) {
         assert_eq!(*turns.0.lock(), ["child"]);
     }
     assert_eq!(
-        store.agent_get("child".into()).await.unwrap().unwrap()["status"],
-        "cancelled"
+        store
+            .agent_get("child".into())
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        AgentStatus::Cancelled
     );
     drop(g);
     drop(store);
@@ -1750,10 +1800,16 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
             })?;
             let iid = w.db.iteration_append(&db::NewIteration {
                 turn_id: turn.clone(),
-                forms: vec![
-                    json!({"src":"read()","tool_name":"read","tool_call_id":"call-1","error":{"message":"Test refusal"},
-                        "activity":{"history":{"id":history}}}),
-                ],
+                forms: vec![StoredCall {
+                    src: Some("read()".into()),
+                    tool_name: Some("read".into()),
+                    tool_call_id: Some("call-1".into()),
+                    error: Some("Test refusal".into()),
+                    saved_activity: Some(SavedActivity {
+                        history: SavedHistory { id: history.into() },
+                    }),
+                    ..StoredCall::default()
+                }],
                 assistant_prose: Some("I will read it.".into()),
                 llm_routing: Some(db::Routing {
                     selected: Some(db::ModelRoute {
@@ -2118,7 +2174,7 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     let tool = &trajectory["steps"][2]["tool_calls"][0];
     assert_eq!(
         tool["extra"],
-        json!({"ref":"t1/i2/f1","is_repaired":false,"is_timeout":false,"error":{"message":"Test refusal"}})
+        json!({"ref":"t1/i2/f1","is_repaired":false,"is_timeout":false,"error":"Test refusal"})
     );
     let serialized = trajectory.to_string();
     assert!(serialized.contains("visible.png"));
@@ -3138,20 +3194,25 @@ async fn sdk_input_secret_is_returned_only_by_its_handle() {
 
 #[tokio::test]
 async fn council_scopes_ping_reply_and_replay_to_its_group() {
-    use vis_gateway_core::council::{Host, Member};
+    use vis_contract::council::{CouncilMemberState, CouncilOrigin, CouncilScope};
+    use vis_gateway_core::council::Member;
     #[derive(Default)]
     struct Active(vis_codec::lock::Lock<Vec<Member>>);
-    impl Host for Active {}
     impl vis_gateway_core::turns::Turns for Active {
         fn council_members(&self) -> Vec<Member> {
             self.0.lock().clone()
         }
-        fn council_source(&self, session: &str, activation: &str) -> Option<Value> {
+        fn council_source(&self, session: &str, activation: &str) -> Option<CouncilOrigin> {
+            let scope = CouncilScope {
+                turn: 1,
+                iter: 2,
+                next_form: 1,
+            };
             self.0
                 .lock()
                 .iter()
                 .any(|row| row.session_id == session && row.activation_id == activation)
-                .then(|| json!({"scope":{"turn":1,"iter":2,"next_form":1}}))
+                .then(|| CouncilOrigin::new(session.into(), Some(scope)))
         }
     }
     let home = Shadow::new();
@@ -3168,7 +3229,6 @@ async fn council_scopes_ping_reply_and_replay_to_its_group() {
         Readiness::Ready,
         Services {
             store: Arc::new(store),
-            council: host.clone(),
             turns: host.clone(),
             routing: Arc::new(TestRouting),
             ..Default::default()
@@ -3183,7 +3243,7 @@ async fn council_scopes_ping_reply_and_replay_to_its_group() {
         host.0.lock().push(Member {
             session_id: id.clone(),
             activation_id: format!("act-{number}"),
-            state: "running",
+            state: CouncilMemberState::Running,
         });
         ids.push(id);
     }
@@ -3668,10 +3728,23 @@ async fn old_rows_read_as_steps_with_revision_1_and_their_stored_state() {
                     thinking: Some("Look.".into()),
                     assistant_prose: Some("I will read it.".into()),
                     forms: vec![
-                        json!({"src":"read()","tool_name":"py","tool_call_id":"a","scope":"t1/i1/f1",
-                            "stdout":"text","model_text":"for the model","duration_ms":7}),
-                        json!({"src":"fail()","tool_name":"py","tool_call_id":"b",
-                            "error":{"message":"No file.","trace":"line 1"}}),
+                        StoredCall {
+                            src: Some("read()".into()),
+                            tool_name: Some("py".into()),
+                            tool_call_id: Some("a".into()),
+                            scope: Some("t1/i1/f1".into()),
+                            stdout: Some("text".into()),
+                            model_text: Some("for the model".into()),
+                            duration_ms: Some(7),
+                            ..StoredCall::default()
+                        },
+                        StoredCall {
+                            src: Some("fail()".into()),
+                            tool_name: Some("py".into()),
+                            tool_call_id: Some("b".into()),
+                            error: Some("No file.".into()),
+                            ..StoredCall::default()
+                        },
                     ],
                     ..Default::default()
                 },

@@ -68,3 +68,26 @@ pub struct TaskOrigin {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block: Option<String>,
 }
+
+/// `gateway.json` `/$defs/task_status`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TaskStatus {
+    pub task: Task,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<crate::council::CouncilReadiness>,
+    /// The subagent record, only on request with include_record=true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<crate::agents::AgentRecord>,
+}
+
+impl TaskStatus {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(task: Task) -> Self {
+        Self {
+            task,
+            value: None,
+            record: None,
+        }
+    }
+}

@@ -2,8 +2,9 @@ use super::{common::*, sessions};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
-    store::{Archive, SpacePatch},
+    store::{Archive, Space, SpacePatch},
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 
 pub(super) const ROUTES: super::Area = &[
@@ -30,26 +31,42 @@ fn color(value: &Value) -> Result<String, ApiError> {
         })
 }
 
+/// One window of the Spaces.
+#[derive(Serialize)]
+pub(super) struct Page {
+    pub spaces: Vec<Space>,
+    total: usize,
+    session_total: i64,
+    limit: Option<i64>,
+    offset: usize,
+    has_more: bool,
+}
+
 pub(super) async fn page(
     g: &Gateway,
     owner: Option<String>,
     archive: Archive,
     limit: Option<i64>,
     offset: Option<i64>,
-) -> Result<Value, ApiError> {
+) -> Result<Page, ApiError> {
     let rows = g.services().store.space_list(owner, archive).await?;
     let total = rows.len();
     let session_total: i64 = rows.iter().map(|row| row.session_count).sum();
     let offset = offset.unwrap_or(0).max(0) as usize;
     let limit = limit.map(|n| n.max(0));
-    let rows: Vec<_> = rows
+    let spaces: Vec<_> = rows
         .into_iter()
         .skip(offset)
         .take(limit.map_or(usize::MAX, |n| n as usize))
         .collect();
-    Ok(
-        json!({"spaces":rows,"total":total,"session_total":session_total,"limit":limit,"offset":offset,"has_more":offset.saturating_add(rows.len()) < total}),
-    )
+    Ok(Page {
+        has_more: offset.saturating_add(spaces.len()) < total,
+        spaces,
+        total,
+        session_total,
+        limit,
+        offset,
+    })
 }
 
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -62,15 +79,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             req.query_str("offset").and_then(|s| s.parse().ok()),
         )
         .await?;
-        let parts = json!([
-            payload["spaces"],
-            payload["total"],
-            payload["session_total"],
-            payload["limit"],
-            payload["offset"],
-            payload["has_more"]
-        ]);
-        Ok(validated(req, &payload, &parts))
+        let payload = json!(payload);
+        Ok(validated(req, &payload, &payload))
     })
 }
 
@@ -230,5 +240,5 @@ async fn member(g: &Gateway, p: Params<'_>, joins: bool) -> Result<Response, Api
     let updated = sessions::lookup(g, &id)
         .await?
         .ok_or_else(|| not_found("session", &id))?;
-    Ok(Response::json(200, &sessions::soul(g, &updated)))
+    answer(200, sessions::soul(g, &updated))
 }

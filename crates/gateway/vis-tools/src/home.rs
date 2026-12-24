@@ -41,53 +41,18 @@ pub fn tilde(text: &str, home: &Path) -> String {
     out
 }
 
-/// Show the home as `~` in an error and in the output of a Bash result.
-/// File text from other tools stays exact, so an edit can match it.
+/// Show the home as `~` in an error. File text stays exact, so an edit can match it.
 pub fn tilde_result(result: &mut crate::HostResult, home: &Path) {
-    match result {
-        crate::HostResult::Error { error, .. } => *error = tilde(error, home),
+    let text = match result {
+        crate::HostResult::Error { error, .. } => error,
         crate::HostResult::Value { value } => {
-            if let Some(Value::String(text)) = value.pointer_mut("/__vis_file_error__/message") {
-                *text = tilde(text, home);
-            }
-            tilde_bash(value, home);
-        }
-    }
-}
-
-/// A Bash row has `command` and `out`. A task reply nests it.
-fn tilde_bash(value: &mut Value, home: &Path) {
-    match value {
-        Value::Object(row) => {
-            // The newer reply already has a separate display. Keep its snapshot exact.
-            if row.contains_key("display") && row.contains_key("snapshot") {
+            let Some(Value::String(text)) = value.pointer_mut("/__vis_file_error__/message") else {
                 return;
-            }
-            let bash = row.contains_key("command") && row.get("out").is_some_and(Value::is_string);
-            let preview = bash && row.get("stage").and_then(Value::as_str) != Some("logs");
-            for (key, child) in row.iter_mut() {
-                match (key.as_str(), child) {
-                    ("out" | "note" | "error", Value::String(text)) if preview => {
-                        *text = tilde(text, home);
-                    }
-                    ("value" | "snapshot" | "result" | "results" | "finished", child) => {
-                        tilde_bash(child, home);
-                    }
-                    (
-                        _,
-                        Value::Null
-                        | Value::Bool(_)
-                        | Value::Number(_)
-                        | Value::String(_)
-                        | Value::Array(_)
-                        | Value::Object(_),
-                    ) => {}
-                }
-            }
+            };
+            text
         }
-        Value::Array(rows) => rows.iter_mut().for_each(|row| tilde_bash(row, home)),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
+    };
+    *text = tilde(text, home);
 }
 
 #[cfg(test)]
@@ -96,7 +61,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_home_reads_as_a_tilde_in_errors_and_bash_output() {
+    fn the_home_reads_as_a_tilde_in_errors() {
         let home = Path::new("/Users/ann");
         assert_eq!(
             tilde("ls: /Users/ann/.vis: Operation not permitted", home),
@@ -116,39 +81,12 @@ mod tests {
         assert!(
             matches!(error, crate::HostResult::Error { ref error, .. } if error == "~/secret: denied")
         );
-        let mut bash = crate::HostResult::Value {
-            value: json!({"state":"done","value":{"command":"ls","out":"/Users/ann/a\n"}}),
-        };
-        tilde_result(&mut bash, home);
-        let mut task = crate::HostResult::Value {
-            value: json!({"value":{"snapshot":{
-                "stage":"run", "command":"cd /Users/ann", "cwd":"/Users/ann", "out":"/Users/ann/a"
-            }}, "finished":[
-                {"snapshot":{"stage":"logs", "command":"pwd", "out":"/Users/ann/a"}},
-                {"display":"~", "snapshot":{"stage":"run", "command":"pwd", "out":"/Users/ann/a"}}
-            ]}),
-        };
-        tilde_result(&mut task, home);
-        let crate::HostResult::Value { value } = task else {
-            unreachable!()
-        };
-        let preview = &value["value"]["snapshot"];
-        assert_eq!(preview["out"], "~/a");
-        assert_eq!(preview["cwd"], "/Users/ann");
-        assert_eq!(preview["command"], "cd /Users/ann");
-        assert_eq!(value["finished"][0]["snapshot"]["out"], "/Users/ann/a");
-        assert_eq!(value["finished"][1]["snapshot"]["out"], "/Users/ann/a");
-        let mut shown = crate::HostResult::Value {
+        let mut value = crate::HostResult::Value {
             value: json!({"out":"/Users/ann/a"}),
         };
-        tilde_result(&mut shown, home);
-        assert_eq!(
-            [bash, shown].map(|r| match r {
-                crate::HostResult::Value { value } =>
-                    value.pointer("/value/out").unwrap_or(&value["out"]).clone(),
-                _ => Value::Null,
-            }),
-            [json!("~/a\n"), json!("/Users/ann/a")]
+        tilde_result(&mut value, home);
+        assert!(
+            matches!(value, crate::HostResult::Value { ref value } if value["out"] == "/Users/ann/a")
         );
     }
 }

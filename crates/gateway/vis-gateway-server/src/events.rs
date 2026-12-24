@@ -419,11 +419,11 @@ impl NativeEvents {
         let progress = gateway
             .as_ref()
             .filter(|gw| gw.team().tracks_progress(sid))
-            .and_then(|_| vis_gateway_core::agents::progress_field(kind, &fields));
+            .and_then(|_| vis_gateway_core::agents::progress(kind, &fields));
         let receipt = self.admit(sid, kind, fields, stored, mirror).await?;
         drop(order);
-        if let (Some(gw), Some((key, text))) = (gateway, progress)
-            && let Err(error) = vis_gateway_core::agents::child_progress(&gw, sid, key, text).await
+        if let (Some(gw), Some(progress)) = (gateway, progress)
+            && let Err(error) = vis_gateway_core::agents::child_progress(&gw, sid, progress).await
         {
             glog!(session = sid; "Cannot publish child progress: {error:?}");
         }
@@ -1038,7 +1038,7 @@ impl Events for NativeEvents {
             self.hub.set_metadata(
                 sid,
                 ReadyMetadata {
-                    goal: facts.session.goal.unwrap_or(Value::Null),
+                    goal: json!(facts.session.goal),
                     agent_name: Some("Vis".into()),
                     tasks: Some((head, rows)),
                     agents,

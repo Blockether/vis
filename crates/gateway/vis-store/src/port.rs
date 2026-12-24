@@ -1,6 +1,15 @@
 //! The storage traits. Each trait holds the operations of one domain.
 
 use crate::prelude::*;
+use vis_contract::{
+    agents::AgentMoment,
+    automations::{
+        AutomationOwner, AutomationRecord, CallbackRecord, Definition, DueCallback, Run, RunRecord,
+        RunStatus,
+    },
+    content::Block,
+    council::{CouncilEntry, CouncilOrigin, CouncilThread},
+};
 
 /// Revision and last event ID on the active chain, or zero without events.
 pub type FoldHead = (u64, u64);
@@ -339,15 +348,18 @@ pub trait AgentStore {
     fn agent_update(&self, sid: &str, patch: &AgentPatch) -> Result<Option<AgentRow>>;
     /// Count one more step and mark the child as running, unless its leader cancelled it.
     fn agent_claim_iteration(&self, sid: &str) -> Result<AgentClaim>;
-    fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> Result<Option<AgentRow>>;
+    fn agent_resume(&self, sid: &str, turns: u64, now: u64) -> Result<Option<AgentRow>>;
+    /// The child that `parent` started with this key.
+    fn agent_spawned(&self, parent: &str, key: &str) -> Result<Option<AgentRow>>;
     fn agent_create(&self, input: &AgentCreate) -> Result<AgentRow>;
-    fn agent_timeline(&self, sid: &str, since: i64) -> Result<Vec<Value>>;
-    fn agent_answer_content(&self, sid: &str, after: i64) -> Result<Option<Value>>;
+    fn agent_timeline(&self, sid: &str, since: u64) -> Result<Vec<AgentMoment>>;
+    /// The reply of the last turn after the first `after` turns of the child.
+    fn agent_answer(&self, sid: &str, after: u64) -> Result<Option<Vec<Block>>>;
 }
 
 /// Council entries, replies and wakes.
 pub trait CouncilStore {
-    fn council_get(&self, id: i64) -> Result<Option<CouncilEntry>>;
+    fn council_get(&self, id: u64) -> Result<Option<CouncilEntry>>;
     fn council_replay(&self, sid: &str, key: &str) -> Result<Option<CouncilReplay>>;
     /// `infer` must not perform external effects; the writer can retry the operation.
     fn council_insert(
@@ -357,15 +369,17 @@ pub trait CouncilStore {
         infer_reply: bool,
     ) -> Result<CouncilReplay>;
     /// Mark a pending ping that no turn can take.
-    fn council_unavailable(&self, id: i64, sid: &str) -> Result<usize>;
+    fn council_unavailable(&self, id: u64, sid: &str) -> Result<usize>;
+    /// The entries of a log after the entry `after`, oldest first.
     fn council_page(
         &self,
         gid: &str,
-        thread: Option<i64>,
-        roots: bool,
-        after: i64,
-        limit: i64,
-    ) -> Result<CouncilPage>;
+        thread: Option<u64>,
+        after: u64,
+        limit: u64,
+    ) -> Result<Vec<CouncilEntry>>;
+    /// The roots of the threads of a log after the root `after`, oldest first.
+    fn council_threads(&self, gid: &str, after: u64, limit: u64) -> Result<Vec<CouncilThread>>;
     /// Pending pings belong to the recipient, not to one of its turns.
     fn council_pending(&self, sid: &str, gid: &str, limit: i64) -> Result<Vec<CouncilPending>>;
     /// Read only the obligations already delivered to this active session.
@@ -388,7 +402,8 @@ pub trait CouncilStore {
         entry: Option<i64>,
         at: i64,
     ) -> Result<usize>;
-    fn council_source(&self, sid: &str, source: &CouncilSourceInput) -> Result<CouncilSource>;
+    /// Add the current turn of the session to the source of a new entry.
+    fn council_source(&self, origin: CouncilOrigin) -> Result<CouncilOrigin>;
 }
 
 /// Durable Activity histories.
@@ -427,20 +442,23 @@ pub trait SecretStore {
     fn secret_maintain(&self, now: i64) -> Result<usize>;
 }
 
-/// Automations, their runs and deliveries.
+/// Automations, their runs and callback requests.
 pub trait AutomationStore {
-    fn automation_list(&self) -> Result<Vec<Automation>>;
-    fn automation_get(&self, id: &str) -> Result<Option<Automation>>;
-    fn automation_put(&self, a: &Automation) -> Result<Option<Automation>>;
+    fn automation_list(&self) -> Result<Vec<AutomationRecord>>;
+    fn automation_get(&self, id: &str) -> Result<Option<AutomationRecord>>;
+    fn automation_put(&self, row: &AutomationRecord) -> Result<()>;
     fn automation_delete(&self, id: &str) -> Result<bool>;
+    /// Register the automation of an extension. A known one keeps its ID and its paused state.
     fn automation_upsert_owned(
         &self,
-        a: &Automation,
+        id: &str,
+        definition: &Definition,
         owner: &AutomationOwner,
-    ) -> Result<Option<Automation>>;
+        now: u64,
+    ) -> Result<Option<AutomationRecord>>;
     fn automation_delete_owned(&self, extension: &str, root: &str, keep: &[&str]) -> Result<usize>;
     fn automation_delete_other_owners(&self, root: &str, keep: &[&str]) -> Result<usize>;
-    fn automation_run(&self, id: &str) -> Result<Option<AutomationRun>>;
+    fn automation_run(&self, id: &str) -> Result<Option<RunRecord>>;
     /// Link a callback turn before it can have an effect. Only the writer that
     /// creates the turn can invoke the callback, even after a gateway restart.
     fn automation_callback_turn(
@@ -450,34 +468,17 @@ pub trait AutomationStore {
         owner_pid: i64,
         input: &NewTurn,
     ) -> Result<Option<CallbackTurn>>;
-    fn automation_claim_run(&self, r: &AutomationRun) -> Result<Option<AutomationRun>>;
-    fn automation_runs(&self, f: AutomationRunFilter<'_>) -> Result<Vec<AutomationRun>>;
-    fn automation_update_run(
-        &self,
-        id: &str,
-        statuses: &[&str],
-        patch: &AutomationRunPatch,
-    ) -> Result<Option<AutomationRun>>;
+    /// Store a new run, or skip it when the queue is full. `None` for a key that has a run.
+    fn automation_claim_run(&self, row: &RunRecord) -> Result<Option<RunRecord>>;
+    /// The newest runs first.
+    fn automation_runs(&self, filter: AutomationRunFilter<'_>) -> Result<Vec<RunRecord>>;
     fn automation_prune_runs(&self, id: &str, limit: i64) -> Result<usize>;
-    fn automation_enqueue_delivery(&self, d: &AutomationDelivery) -> Result<bool>;
-    fn automation_due_deliveries(&self, now: i64, limit: i64) -> Result<Vec<AutomationDelivery>>;
-    fn automation_update_delivery(&self, id: &str, patch: &AutomationDeliveryPatch)
-    -> Result<bool>;
+    fn automation_enqueue_callback(&self, row: &CallbackRecord) -> Result<bool>;
+    fn automation_due_callbacks(&self, now: u64, limit: i64) -> Result<Vec<DueCallback>>;
+    fn automation_update_callback(&self, row: &CallbackRecord) -> Result<bool>;
     /// A status transition used by both gateway hosts. Starting a queued run
     /// cannot race another gateway into a second run for the same automation.
-    fn automation_transition(
-        &self,
-        id: &str,
-        expected: &str,
-        patch: &AutomationRunPatch,
-    ) -> Result<bool>;
-    fn automation_filtered_runs(
-        &self,
-        automation_id: Option<&str>,
-        status: Option<&str>,
-        session_id: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<AutomationRun>>;
+    fn automation_transition(&self, run: &Run, expected: RunStatus) -> Result<bool>;
 }
 
 /// Extension aggregates.

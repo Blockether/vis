@@ -1,6 +1,9 @@
-use super::{Canceller, ProcessSnapshot, ProcessState, Task, command_label, sdk_error};
+use super::{
+    Canceller, ProcessSnapshot, ProcessState, Task, command_label, context::end_and_exit, sdk_error,
+};
 use crate::Tools;
 use serde_json::{Value, json};
+use vis_contract::task::{self as contract, TaskCancelReason, TaskKind, TaskOrigin, TaskState};
 use vis_gateway_core::{ApiError, services::WorkCall};
 
 pub(crate) fn task_label(request: &crate::ShellRequest, max: usize) -> String {
@@ -31,37 +34,34 @@ pub(crate) fn task_label(request: &crate::ShellRequest, max: usize) -> String {
     command_label(&request.command, max)
 }
 
-fn row(task: &Task, state: &ProcessState) -> Value {
-    let (state, ended, failed) = match state {
-        ProcessState::Running => ("running", None, false),
-        ProcessState::Exited {
-            exit: 0,
-            finished_at,
-        } => ("done", Some(*finished_at), false),
-        ProcessState::Exited { finished_at, .. } => ("failed", Some(*finished_at), true),
-        ProcessState::Stopped { finished_at, .. } => ("cancelled", Some(*finished_at), false),
-        ProcessState::Failed { finished_at, .. } => ("failed", Some(*finished_at), true),
+fn row(task: &Task, state: &ProcessState) -> contract::Task {
+    let (ended, exit) = end_and_exit(state);
+    let state = match state {
+        ProcessState::Running => TaskState::Running,
+        ProcessState::Exited { .. } if exit == Some(0) => TaskState::Done,
+        ProcessState::Stopped { .. } => TaskState::Cancelled,
+        ProcessState::Exited { .. } | ProcessState::Failed { .. } => TaskState::Failed,
     };
-    let mut value = json!({
-        "id":task.id, "session_id":task.owner, "kind":"shell", "name":format!("{} shell", task.id),
-        "label":task_label(&task.request,120), "state":state,
-        "origin":{}, "started_at":task.started.started_at, "view_ids":[], "detached":false,
-    });
-    if let Some(ended) = ended {
-        value["ended_at"] = json!(ended);
+    let instant = |at: u64| i64::try_from(at).unwrap_or(i64::MAX);
+    contract::Task {
+        id: task.id.clone(),
+        session_id: task.owner.as_str().into(),
+        kind: TaskKind::Shell,
+        name: format!("{} shell", task.id),
+        label: Some(task_label(&task.request, 120)),
+        state,
+        origin: TaskOrigin::default(),
+        started_at: instant(task.started.started_at),
+        ended_at: ended.map(instant),
+        cancel_reason: match task.cancel {
+            Some(Canceller::Person) => Some(TaskCancelReason::Person),
+            Some(Canceller::Owner) => Some(TaskCancelReason::OwnerEnded),
+            Some(Canceller::Model) | None => None,
+        },
+        error: (state == TaskState::Failed).then(|| "Task failed".to_owned()),
+        view_ids: Vec::new(),
+        detached: false,
     }
-    if failed {
-        value["error"] = json!("Task failed");
-    }
-    let reason = match task.cancel {
-        Some(Canceller::Person) => Some("person"),
-        Some(Canceller::Owner) => Some("owner_ended"),
-        _ => None,
-    };
-    if let Some(reason) = reason {
-        value["cancel_reason"] = json!(reason);
-    }
-    value
 }
 
 fn lines(snapshot: &ProcessSnapshot) -> Value {

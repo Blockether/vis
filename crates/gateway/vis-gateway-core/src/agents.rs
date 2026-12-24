@@ -1,12 +1,14 @@
 //! Managed work uses the same turn and Council ports as other sessions.
 
 use crate::{
-    ApiError, Gateway, council,
+    ApiError, Gateway,
+    council::{self, Message, Ping, Purpose},
     services::{ApiFuture, RouteRow},
     signal::Signal,
     store::{ModelPin, SessionFacts},
     turns::{Call, Operation, Query},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,28 +21,26 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
-use vis_contract::{MAX_ACTIVE_CHILDREN, refs::Ref};
-
-#[derive(Clone, Debug)]
-pub struct NewAgent {
-    pub id: String,
-    pub state_id: String,
-    pub parent: String,
-    pub turn: String,
-    pub task: String,
-    pub session_title: String,
-    pub title: Option<String>,
-    pub role: String,
-    pub status: String,
-    pub model: String,
-    pub provider: String,
-    pub inherited_turns: i64,
-    pub key: String,
-    pub fingerprint: String,
-    pub checkpoint: Value,
-    pub created_at: i64,
-    pub after: Option<Vec<i64>>,
-}
+use vis_contract::{
+    MAX_ACTIVE_CHILDREN,
+    activity::State,
+    agents::{
+        Agent, AgentCancelled, AgentCreate, AgentMoment, AgentMomentKind, AgentOutcome, AgentPatch,
+        AgentRecord, AgentRecordError, AgentRecordErrorCode, AgentRecordStatus, AgentRole,
+        AgentStatus, AgentTimeline, SpawnedAgent, SubagentTask, TeamChange, TeamClock, TeamCounts,
+        TeamUpdate,
+    },
+    content::Block,
+    council::{
+        CouncilEntry, CouncilPing, CouncilReadiness, CouncilRequest, CouncilWatchTask,
+        CouncilWatchTaskKind,
+    },
+    gateway::{BlockUpdated, StepStatus, StepText, StepTextField, StepUpdated},
+    ids::{AgentRef, SessionId, TurnId},
+    nullable::Nullable,
+    refs::Ref,
+    task::{Task, TaskKind, TaskOrigin, TaskState, TaskStatus},
+};
 
 /// The exact model input is supplied by the current turn owner, not the client.
 #[derive(Clone, Debug)]
@@ -74,7 +74,7 @@ impl fmt::Debug for ParentCheckpoint {
 #[derive(Clone, Debug)]
 struct OpenRequest {
     parent: String,
-    entry: i64,
+    entry: u64,
     sequence: i64,
     question: String,
 }
@@ -83,16 +83,23 @@ struct OpenRequest {
 struct Attempt {
     owner: String,
     child: String,
-    started_at: u64,
-    ended_at: Option<u64>,
-    record: Option<Value>,
+    started_at: i64,
+    ended_at: Option<i64>,
+    record: Option<AgentRecord>,
     detached: bool,
+}
+
+/// How a watch ended.
+#[derive(Clone, Debug, PartialEq)]
+enum Ready {
+    Cancelled,
+    Batch(CouncilReadiness),
 }
 
 #[derive(Clone, Debug)]
 struct Watch {
     since: i64,
-    ready: Option<Value>,
+    ready: Option<Ready>,
     /// Council pings to the owner also end the watch.
     council: bool,
     /// The owner had open children, so the end of the last one ends the watch.
@@ -102,7 +109,8 @@ struct Watch {
 #[derive(Debug, Default)]
 struct ChildProgress {
     leader: String,
-    team: Value,
+    /// `None` until the leader got the full row of this child.
+    team: Option<TeamCounts>,
     note: Option<String>,
     activity: Option<String>,
     last_full: u64,
@@ -145,7 +153,7 @@ impl Team {
             .any(|a| a.child == child && a.detached && a.record.is_none())
     }
 
-    pub fn has_open_question(&self, parent: &str, through: i64) -> bool {
+    pub fn has_open_question(&self, parent: &str, through: u64) -> bool {
         self.requests
             .lock()
             .values()
@@ -160,23 +168,23 @@ impl Team {
         Ok(self.epoch.get_or_init(|| epoch))
     }
 
-    fn batch(&self, epoch: &str, parent: &str, since: i64) -> (Value, bool) {
+    fn batch(&self, epoch: &str, parent: &str, since: i64) -> CouncilReadiness {
         let rows = self.requests.lock();
         let mut rows: Vec<_> = rows
             .iter()
             .filter(|(_, r)| r.parent == parent && r.sequence > since)
             .collect();
         rows.sort_unstable_by_key(|(_, r)| r.sequence);
-        let end = rows.last().map(|(_, r)| r.sequence).unwrap_or(since);
-        let requests: Vec<_> = rows
-            .into_iter()
-            .map(|(child, r)| json!({"session_id":child,"entry_id":r.entry}))
-            .collect();
-        let any = !requests.is_empty();
-        (
-            json!({"cursor":format!("{epoch}:{parent}:{end}"),"requests":requests,"pings":[]}),
-            any,
-        )
+        let end = rows.last().map_or(since, |(_, r)| r.sequence);
+        let requests = rows.into_iter().map(|(child, request)| CouncilRequest {
+            session_id: child.as_str().into(),
+            entry_id: request.entry,
+        });
+        CouncilReadiness {
+            cursor: format!("{epoch}:{parent}:{end}"),
+            pings: Vec::new(),
+            requests: requests.collect(),
+        }
     }
 
     pub async fn changed(
@@ -184,29 +192,23 @@ impl Team {
         gw: &Gateway,
         session: &str,
         after: Option<&Value>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<CouncilWatchTask, ApiError> {
         let epoch = self.epoch(gw)?;
         let since = council::position(epoch, session, after)?;
         let id = self.new_watch(gw, session).await?;
         let children = has_open_children(gw, session).await?;
         let logs = council_logs(gw, session).await?;
-        let (mut batch, any) = self.batch(epoch, session, since);
-        let pings = take_pings(gw, session, &logs).await?;
-        let any = any || !pings.is_empty();
-        batch["pings"] = pings.into();
-        let mut reply = json!({"id":id,"kind":"tool","name":format!("{id} council.changed()")});
-        let ready = if any {
-            reply["value"] = batch.clone();
-            Some(batch)
-        } else if !children && logs.is_empty() {
-            // HTTP omits value when the watch settles without a request.
-            Some(batch)
-        } else {
-            None
-        };
+        let mut batch = self.batch(epoch, session, since);
+        batch.pings = take_pings(gw, session, &logs).await?;
+        let any = !batch.requests.is_empty() || !batch.pings.is_empty();
+        let name = format!("{id} council.changed()");
+        let mut reply = CouncilWatchTask::new(id.clone(), CouncilWatchTaskKind::Tool, name);
+        // HTTP omits value when the watch settles without a request.
+        reply.value = any.then(|| batch.clone());
+        let is_settled = any || !children && logs.is_empty();
         let watch = Watch {
             since,
-            ready,
+            ready: is_settled.then_some(Ready::Batch(batch)),
             council: !logs.is_empty(),
             children,
         };
@@ -221,7 +223,7 @@ impl Team {
         Ok(Ref::Watch(n).to_string())
     }
 
-    pub fn open(&self, parent: &str, child: &str, entry: i64, question: &str) {
+    pub fn open(&self, parent: &str, child: &str, entry: u64, question: &str) {
         {
             // A reader with this lock sees no gap: a cursor past a request that
             // is not in the map yet would hide it for good.
@@ -249,9 +251,9 @@ impl Team {
         };
         for ((owner, _), watch) in self.watches.lock().iter_mut() {
             if owner == parent && watch.ready.is_none() {
-                let (batch, any) = self.batch(epoch, owner, watch.since);
-                if any || children_ended {
-                    watch.ready = Some(batch);
+                let batch = self.batch(epoch, owner, watch.since);
+                if children_ended || !batch.requests.is_empty() {
+                    watch.ready = Some(Ready::Batch(batch));
                 }
             }
         }
@@ -265,17 +267,15 @@ impl Team {
         self.wake();
     }
 
-    pub fn published(&self, entry: &Value) {
-        if let Some(id) = entry["reply_to"].as_i64() {
+    pub fn published(&self, entry: &CouncilEntry) {
+        if let Some(id) = entry.reply_to {
             self.requests
                 .lock()
                 .retain(|_, request| request.entry != id);
         }
         // The pinged owner of an open watch takes the ping when it reads the watch.
-        let pinged = entry["ping"].as_array().is_some_and(|ids| {
-            self.watches.lock().iter().any(|((owner, _), watch)| {
-                watch.ready.is_none() && watch.council && ids.iter().any(|id| id == owner.as_str())
-            })
+        let pinged = self.watches.lock().iter().any(|((owner, _), watch)| {
+            watch.ready.is_none() && watch.council && entry.ping.contains(owner)
         });
         if pinged {
             self.wake();
@@ -283,13 +283,13 @@ impl Team {
     }
 
     /// Track a new run of the child `id` (`a2`). A follow-up replaces its last run.
-    fn new_attempt(&self, gw: &Gateway, owner: &str, child: &str, id: &str) {
+    fn new_attempt(&self, gw: &Gateway, owner: &str, child: &str, id: AgentRef) {
         self.attempts.lock().insert(
             format!("{owner}:{id}"),
             Attempt {
                 owner: owner.into(),
                 child: child.into(),
-                started_at: gw.ports().clock.wall_ms(),
+                started_at: wall_at(gw),
                 ended_at: None,
                 record: None,
                 detached: false,
@@ -304,19 +304,7 @@ pub enum Command {
     Run,
     Timeline,
     Answer,
-    Cancel,
     Record,
-}
-
-pub fn terminal(status: &Value) -> bool {
-    matches!(
-        status.as_str(),
-        Some("completed" | "failed" | "cancelled" | "blocked")
-    )
-}
-
-fn active(status: &Value) -> bool {
-    matches!(status.as_str(), Some("queued" | "running"))
 }
 
 fn conflict(kind: &'static str, message: impl Into<String>) -> ApiError {
@@ -368,62 +356,44 @@ fn allowed_fields(body: &Value, fields: &[&str]) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn ordinal(value: &str) -> Option<u64> {
-    match Ref::parse(value)? {
-        Ref::Agent(n) => Some(n),
-        _ => None,
-    }
+/// The clock time of a Task.
+fn wall_at(gw: &Gateway) -> i64 {
+    i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX)
 }
 
 pub async fn resolve(gw: &Gateway, actor: &str, reference: &str) -> Result<String, ApiError> {
     let reference = vis_contract::refs::session_id(reference);
-    let Some(n) = ordinal(reference) else {
+    let Some(id) = AgentRef::parse(reference) else {
         return Ok(reference.into());
     };
     let store = &gw.services().store;
-    let me = store.agent_get(actor.into()).await?;
-    let parent = me
-        .as_ref()
-        .and_then(|r| r["parent_id"].as_str())
-        .unwrap_or(actor);
-    let leader = me
-        .as_ref()
-        .and_then(|r| r["leader_id"].as_str())
-        .unwrap_or(actor);
-    let id = Ref::Agent(n).to_string();
-    Ok(store
-        .agent_list(leader.into())
-        .await?
-        .into_iter()
-        .find(|row| row["id"] == id && row["parent_id"] == parent)
-        .and_then(|r| r["session_id"].as_str().map(str::to_owned))
-        .unwrap_or(id))
+    let (parent, leader) = match store.agent_get(actor.into()).await? {
+        Some(own) => (own.parent_id, own.leader_id),
+        None => (actor.into(), actor.into()),
+    };
+    let rows = store.agent_list(leader.to_string()).await?;
+    let named = rows
+        .iter()
+        .find(|row| row.id == Some(id) && row.parent_id == parent);
+    Ok(named.map_or_else(|| id.to_string(), |row| row.session_id.to_string()))
 }
 
-async fn controlled(
-    gw: &Gateway,
-    actor: &str,
-    reference: &str,
-    own: bool,
-) -> Result<(String, Option<Value>), ApiError> {
+/// The subagent that `reference` names. Only its parent and its leader control it.
+async fn controlled(gw: &Gateway, actor: &str, reference: &str) -> Result<Agent, ApiError> {
     let sid = resolve(gw, actor, reference).await?;
-    if ordinal(&sid).is_some() {
+    if AgentRef::parse(&sid).is_some() {
         return Err(invalid(format!(
             "No subagent has task id {reference}. Use the id from a child handle."
         )));
     }
-    let row = gw.services().store.agent_get(sid.clone()).await?;
-    if !(own && sid == actor
-        || row
-            .as_ref()
-            .is_some_and(|r| r["parent_id"] == actor || r["leader_id"] == actor))
-    {
-        return Err(conflict(
-            "not-owner",
-            "This session does not own that subagent",
-        ));
-    }
-    Ok((sid, row))
+    let row = gw.services().store.agent_get(sid).await?;
+    row.filter(|row| is_own(row, actor))
+        .ok_or_else(|| conflict("not-owner", "This session does not own that subagent"))
+}
+
+/// Whether `sid` is the parent or the leader of this subagent.
+pub(crate) fn is_own(row: &Agent, sid: &str) -> bool {
+    row.parent_id.as_str() == sid || row.leader_id.as_str() == sid
 }
 
 fn model_pair(value: &Value) -> Option<ModelPin> {
@@ -455,65 +425,158 @@ fn fit_title(args: &mut Value) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
+/// One task to start.
+#[derive(Debug)]
+struct SpawnRequest {
+    task: String,
+    title: Option<String>,
+    role: AgentRole,
+    after: Vec<String>,
+    key: Option<String>,
+    /// The digest of the request. A spawn key names one request.
+    fingerprint: String,
+}
+
+fn read_spawn(mut args: Value, batch: bool) -> Result<SpawnRequest, ApiError> {
     const FIELDS: &[&str] = &["task", "title", "role", "after", "key"];
     allowed_fields(
-        args,
+        &args,
         if batch {
             FIELDS.get(..4).unwrap_or(FIELDS)
         } else {
             FIELDS
         },
     )?;
-    council::safe_text(needed(args, "task")?, 65_536)?;
-    fit_title(args)?;
+    council::safe_text(needed(&args, "task")?, 65_536)?;
+    fit_title(&mut args)?;
     if args.get("key").is_some() {
-        bounded(args, "key", 256, false)?;
+        bounded(&args, "key", 256, false)?;
     }
-    if let Some(after) = args.get("after")
-        && !after.as_array().is_some_and(|refs| {
-            !refs.is_empty()
-                && refs.len() <= 128
-                && refs
-                    .iter()
-                    .all(|r| r.as_str().is_some_and(|s| !s.is_empty()))
-                && refs
-                    .iter()
-                    .map(Value::to_string)
-                    .collect::<BTreeSet<_>>()
-                    .len()
-                    == refs.len()
-        })
+    let after = read_after(&args)?;
+    let role = match args.get("role") {
+        None => {
+            args["role"] = json!(AgentRole::Implement);
+            AgentRole::Implement
+        }
+        Some(role) => role
+            .as_str()
+            .and_then(AgentRole::from_wire)
+            .ok_or_else(|| invalid("Invalid subagent role"))?,
+    };
+    Ok(SpawnRequest {
+        task: needed(&args, "task")?.into(),
+        title: str_field(&args, "title").map(str::to_owned),
+        role,
+        after,
+        key: str_field(&args, "key").map(str::to_owned),
+        fingerprint: sha256_hex(canonical_json_str(&args).as_bytes()),
+    })
+}
+
+/// The earlier tasks that a new task waits for, each one time.
+fn read_after(args: &Value) -> Result<Vec<String>, ApiError> {
+    let Some(after) = args.get("after") else {
+        return Ok(Vec::new());
+    };
+    let after = Vec::<String>::deserialize(after).unwrap_or_default();
+    let each: BTreeSet<_> = after.iter().collect();
+    if !(1..=128).contains(&after.len())
+        || after.iter().any(String::is_empty)
+        || each.len() != after.len()
     {
         return Err(invalid("Invalid subagent after"));
     }
-    match args.get("role") {
-        None => args["role"] = "implement".into(),
-        Some(role) if matches!(role.as_str(), Some("research" | "implement" | "verify")) => (),
-        Some(_) => return Err(invalid("Invalid subagent role")),
-    }
-    Ok(())
+    Ok(after)
 }
 
-fn dependency_status(deps: &[&Value]) -> &'static str {
-    if deps.iter().all(|row| row["status"] == "completed") {
-        "queued"
-    } else if deps
-        .iter()
-        .any(|row| row["status"] != "completed" && terminal(&row["status"]))
-    {
-        "blocked"
+/// The status of a task that waits for tasks with these statuses.
+fn dependency_status(deps: &[AgentStatus]) -> AgentStatus {
+    let is_done = |status: &AgentStatus| *status == AgentStatus::Completed;
+    if deps.iter().all(is_done) {
+        AgentStatus::Queued
+    } else if deps.iter().any(|dep| !is_done(dep) && dep.is_terminal()) {
+        AgentStatus::Blocked
     } else {
-        "waiting"
+        AgentStatus::Waiting
     }
+}
+
+fn active_count(rows: &[Agent]) -> usize {
+    rows.iter().filter(|row| row.status.is_active()).count()
+}
+
+/// A spawn key names one request. The same request again gives the child that it started.
+fn same_request(spawned: SpawnedAgent, fingerprint: &str) -> Result<Agent, ApiError> {
+    if spawned.fingerprint == fingerprint {
+        Ok(spawned.agent)
+    } else {
+        Err(conflict(
+            "idempotency-conflict",
+            "The spawn key already names a different delegation",
+        ))
+    }
+}
+
+/// The first route of a new child: the top of `subagent_models`, not the leader's last route.
+async fn spawn_route(
+    gw: &Gateway,
+    parent: &SessionFacts,
+    context: &ParentContext,
+) -> Result<ModelPin, ApiError> {
+    let sid = &parent.session.id;
+    let configured = configured_routes(gw, sid, "subagent_models").await?;
+    if let Some(pair) = configured.and_then(|routes| routes.into_iter().next()) {
+        return Ok(pair);
+    }
+    let session = &parent.session;
+    let pair = context.route.clone().or_else(|| {
+        Some(ModelPin {
+            provider: session.provider.clone()?,
+            model: session.model.clone()?,
+        })
+    });
+    match pair {
+        Some(pair) => validate_pair(gw, sid, pair).await,
+        None => gw
+            .services()
+            .routing
+            .default_model()
+            .await
+            .map_err(|_| invalid("Provider/model is not available on the shared router")),
+    }
+}
+
+/// The tasks that `after` names, with their statuses.
+async fn dependencies(
+    gw: &Gateway,
+    sid: &str,
+    children: &[Agent],
+    after: &[String],
+) -> Result<(Vec<AgentRef>, Vec<AgentStatus>), ApiError> {
+    let mut deps = (Vec::new(), Vec::new());
+    for reference in after {
+        let id = resolve(gw, sid, reference).await?;
+        let (id, status) = children
+            .iter()
+            .find(|row| row.session_id.as_str() == id && row.parent_id.as_str() == sid)
+            .and_then(|row| Some((row.id?, row.status)))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{reference} in after names no earlier task of this session."
+                ))
+            })?;
+        deps.0.push(id);
+        deps.1.push(status);
+    }
+    Ok(deps)
 }
 
 async fn spawn(
     gw: &Gateway,
     parent: &SessionFacts,
-    args: Value,
+    request: SpawnRequest,
     batch: Option<(&str, usize)>,
-) -> Result<Value, ApiError> {
+) -> Result<Agent, ApiError> {
     let sid = &parent.session.id;
     let store = &gw.services().store;
     if store.agent_get(sid.clone()).await?.is_some() {
@@ -523,26 +586,17 @@ async fn spawn(
         ));
     }
     let context = gw.services().turns.parent_context(sid);
-    let fingerprint = sha256_hex(canonical_json_str(&args).as_bytes());
-    let direct = str_field(&args, "key").map(|k| format!("key:sdk:{k}"));
-    let key = direct.or_else(|| {
+    let fingerprint = request.fingerprint;
+    let key = request.key.map(|key| format!("key:sdk:{key}")).or_else(|| {
         context.as_ref().map(|c| match batch {
             Some((id, n)) => format!("{}:{id}:{n}", c.turn_id),
             None => format!("{}:{fingerprint}", c.turn_id),
         })
     });
-    let children = store.agent_list(sid.clone()).await?;
-    if let Some(previous) = key
-        .as_ref()
-        .and_then(|key| children.iter().find(|a| a["spawn_key"] == *key))
+    if let Some(key) = &key
+        && let Some(previous) = store.agent_spawned(sid.clone(), key.clone()).await?
     {
-        if previous["spawn_fingerprint"] == fingerprint {
-            return Ok(previous.clone());
-        }
-        return Err(conflict(
-            "idempotency-conflict",
-            "The spawn key already names a different delegation",
-        ));
+        return same_request(previous, &fingerprint);
     }
     let Some(context) = context else {
         return Err(conflict(
@@ -550,27 +604,7 @@ async fn spawn(
             "Spawn requires an active parent with Council enabled",
         ));
     };
-    // A new child starts at the top of `subagent_models`, not on the leader's last route.
-    let pair = match configured_routes(gw, sid, "subagent_models")
-        .await?
-        .and_then(|r| r.into_iter().next())
-    {
-        Some(pair) => pair,
-        None => match context.route.clone().or_else(|| {
-            Some(ModelPin {
-                provider: parent.session.provider.clone()?,
-                model: parent.session.model.clone()?,
-            })
-        }) {
-            Some(pair) => validate_pair(gw, sid, pair).await?,
-            None => gw
-                .services()
-                .routing
-                .default_model()
-                .await
-                .map_err(|_| invalid("Provider/model is not available on the shared router"))?,
-        },
-    };
+    let pair = spawn_route(gw, parent, &context).await?;
     let checkpoint = context
         .checkpoint
         .and_then(|input| input.project())
@@ -580,94 +614,56 @@ async fn spawn(
                 "Spawn requires the parent's complete model-input checkpoint",
             )
         })?;
-    let mut deps = Vec::new();
-    let mut after = Vec::new();
-    for reference in args["after"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        let id = resolve(gw, sid, reference).await?;
-        let row = children
-            .iter()
-            .find(|r| r["session_id"] == id && r["parent_id"] == *sid)
-            .ok_or_else(|| {
-                invalid(format!(
-                    "{reference} in after names no earlier task of this session."
-                ))
-            })?;
-        after.push(
-            row["id"]
-                .as_str()
-                .and_then(ordinal)
-                .and_then(|n| i64::try_from(n).ok())
-                .ok_or_else(|| {
-                    invalid(format!(
-                        "{reference} in after names no earlier task of this session."
-                    ))
-                })?,
-        );
-        deps.push(row);
-    }
+    let children = store.agent_list(sid.clone()).await?;
+    let (after, deps) = dependencies(gw, sid, &children, &request.after).await?;
     let mut status = dependency_status(&deps);
-    if status == "queued"
-        && children.iter().filter(|r| active(&r["status"])).count() >= MAX_ACTIVE_CHILDREN
-    {
+    if status == AgentStatus::Queued && active_count(&children) >= MAX_ACTIVE_CHILDREN {
         if batch.is_none() {
             return Err(conflict(
                 "agent-limit",
                 "The leader already has the maximum active subagents",
             ));
         }
-        status = "waiting";
+        status = AgentStatus::Waiting;
     }
-    let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
-    let task = needed(&args, "task")?;
     let child = council::call_id(gw)?;
-    let row = store
-        .agent_create(NewAgent {
+    let title = request.title.clone();
+    let created = store
+        .agent_create(AgentCreate {
             id: child.clone(),
             state_id: council::call_id(gw)?,
             parent: sid.clone(),
             turn: context.turn_id,
-            task: task.into(),
-            title: str_field(&args, "title").map(str::to_owned),
-            session_title: str_field(&args, "title")
-                .map(str::to_owned)
-                .unwrap_or_else(|| task.chars().take(80).collect()),
-            role: needed(&args, "role")?.into(),
-            status: status.into(),
+            session_title: title.unwrap_or_else(|| request.task.chars().take(80).collect()),
+            task: request.task,
+            title: request.title,
+            role: request.role,
+            status,
             model: pair.model,
             provider: pair.provider,
             inherited_turns: 0,
             key: key.unwrap_or_default(),
             fingerprint: fingerprint.clone(),
             checkpoint,
-            created_at: at,
-            after: (!after.is_empty()).then_some(after),
+            created_at: gw.ports().clock.wall_ms(),
+            after,
         })
         .await?;
-    if row["spawn_fingerprint"] != fingerprint {
-        return Err(conflict(
-            "idempotency-conflict",
-            "The spawn key already names a different delegation",
-        ));
-    }
-    if str_field(&row, "session_id") != Some(child.as_str()) {
+    let row = same_request(created, &fingerprint)?;
+    if row.session_id.as_str() != child {
         return Ok(row);
     }
-    if row["status"] == "queued" {
-        return dispatch(gw, row, task).await;
+    if row.status == AgentStatus::Queued {
+        return dispatch(gw, row).await;
     }
     changed_row(gw, &row).await?;
     Ok(row)
 }
 
-async fn dispatch(gw: &Gateway, row: Value, task: &str) -> Result<Value, ApiError> {
-    if let Err(error) = delegate(gw, &row, task).await {
+async fn dispatch(gw: &Gateway, row: Agent) -> Result<Agent, ApiError> {
+    if let Err(error) = delegate(gw, &row).await {
         let failed = fail_dispatch(gw, &row, error.message()).await?;
-        advance_waiting(gw, needed(&failed, "leader_id")?).await?;
+        advance_waiting(gw, failed.leader_id.as_str()).await?;
         return Ok(failed);
     }
     changed_row(gw, &row).await?;
@@ -676,58 +672,53 @@ async fn dispatch(gw: &Gateway, row: Value, task: &str) -> Result<Value, ApiErro
 
 pub(crate) async fn fail_dispatch(
     gw: &Gateway,
-    row: &Value,
+    row: &Agent,
     message: &str,
-) -> Result<Value, ApiError> {
-    let message: String = message.chars().take(400).collect();
-    let failed = gw
-        .services()
-        .store
-        .agent_patch(
-            needed(row, "session_id")?.into(),
-            json!({"expected_status":"queued", "status":"failed", "result":message}),
-        )
+) -> Result<Agent, ApiError> {
+    let patch = AgentPatch {
+        expected_status: Some(AgentStatus::Queued),
+        result: Some(message.chars().take(400).collect()),
+        ..AgentStatus::Failed.into()
+    };
+    let store = &gw.services().store;
+    let failed = store
+        .agent_patch(row.session_id.to_string(), patch)
         .await?
         .ok_or_else(|| unknown("Unknown subagent of this session"))?;
-    if failed.get("status").is_some_and(terminal) {
+    if failed.status.is_terminal() {
         settle_attempts(gw, &failed).await?;
     }
     changed_row(gw, &failed).await?;
     Ok(failed)
 }
 
-fn delegation_key(child: &str, row: &Value) -> String {
-    let resumed = row.get("resumed_at").unwrap_or(&Value::Null);
-    format!("agent-task:{child}:{resumed}")
+/// The key of the Council entry that starts this run of the child.
+fn delegation_key(row: &Agent) -> String {
+    let resumed = row.resumed_at.value().map(u64::to_string);
+    let resumed = resumed.as_deref().unwrap_or("null");
+    format!("agent-task:{}:{resumed}", row.session_id)
 }
 
-async fn delegate(gw: &Gateway, row: &Value, task: &str) -> Result<(), ApiError> {
-    let sid = needed(row, "parent_id")?;
-    let child = needed(row, "session_id")?;
+async fn delegate(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
+    let sid = row.parent_id.as_str();
     let context = gw.services().turns.parent_context(sid).ok_or_else(|| {
         conflict(
             "inactive-session",
             "Spawn requires an active parent with Council enabled",
         )
     })?;
-    council::publish_task(
-        gw,
-        sid,
-        Map::from_iter([
-            ("content".into(), json!(task)),
-            ("ping".into(), json!([child])),
-            ("activation_id".into(), json!(context.activation_id)),
-            ("idempotency_key".into(), json!(delegation_key(child, row))),
-        ]),
-    )
-    .await?;
+    let mut message = Message::new(row.task.clone(), Some(context.activation_id));
+    message.purpose = Purpose::Task;
+    message.ping = Some(Ping::Sessions(vec![row.session_id.to_string()]));
+    message.idempotency_key = Some(delegation_key(row));
+    council::publish(gw, sid, message).await?;
     Ok(())
 }
 
 pub(crate) async fn start_council_turn(
     gw: &Gateway,
     child: &str,
-    entry: &Value,
+    entry: &CouncilEntry,
 ) -> Result<bool, ApiError> {
     let Some(facts) = gw.services().store.session_get(child.into()).await? else {
         return Ok(false);
@@ -738,74 +729,56 @@ pub(crate) async fn start_council_turn(
     gw.services().turns.council_turn(facts, entry.clone()).await
 }
 
-/// A subagent as its leader sees it.
-#[derive(Clone, Debug)]
-pub struct TeamMember {
-    pub session_id: String,
-    pub leader_id: String,
-    /// The leader turns in which it worked, oldest first.
-    pub turns: Vec<String>,
-}
-
 /// The subagents in `tree` whose leader stays when the tree goes. Read before the delete.
-pub(crate) async fn departing(gw: &Gateway, tree: &[String]) -> Result<Vec<TeamMember>, ApiError> {
+pub(crate) async fn departing(gw: &Gateway, tree: &[String]) -> Result<Vec<Agent>, ApiError> {
     let mut members = gw.services().store.team_members(tree.to_vec()).await?;
-    let tree: BTreeSet<_> = tree.iter().collect();
-    members.retain(|member| !tree.contains(&member.leader_id));
+    let tree: BTreeSet<_> = tree.iter().map(String::as_str).collect();
+    members.retain(|member| !tree.contains(member.leader_id.as_str()));
     Ok(members)
 }
 
 /// Tell each leader that stays which subagents are gone: one event for each leader.
-pub(crate) async fn departed(gw: &Gateway, members: Vec<TeamMember>) -> Result<(), ApiError> {
-    let mut teams = BTreeMap::<String, (Vec<String>, BTreeSet<String>)>::new();
+pub(crate) async fn departed(gw: &Gateway, members: Vec<Agent>) -> Result<(), ApiError> {
+    let mut teams = BTreeMap::<SessionId, (Vec<SessionId>, BTreeSet<TurnId>)>::new();
     for member in members {
-        let (gone, turns) = teams.entry(member.leader_id).or_default();
+        let (gone, turns) = teams.entry(member.leader_id.clone()).or_default();
+        turns.extend(member.turns().iter().cloned());
         gone.push(member.session_id);
-        turns.extend(member.turns);
     }
     for (leader, (gone, mut turns)) in teams {
-        let rows = gw.services().store.agent_list(leader.clone()).await?;
-        let summary = team_summary(&rows);
+        let leader = leader.as_str();
+        let rows = gw.services().store.agent_list(leader.into()).await?;
+        let team = team_counts(&rows);
         {
             let mut children = gw.team().progress.lock();
-            children.retain(|sid, _| !gone.contains(sid));
+            children.retain(|sid, _| !gone.iter().any(|id| id.as_str() == sid));
             for child in children.values_mut().filter(|child| child.leader == leader) {
-                child.team = summary.clone();
+                child.team = Some(team);
             }
         }
-        let mut clocks = gw.services().store.team_clocks(leader.clone()).await?;
-        clocks.retain(|clock| {
-            clock["turn_id"]
-                .as_str()
-                .is_some_and(|turn| turns.remove(turn))
-        });
+        let mut clocks = gw.services().store.team_clocks(leader.into()).await?;
+        clocks.retain(|clock| turns.remove(&clock.turn_id));
         // No subagent of these turns is left, so a client drops the old time.
-        clocks.extend(
-            turns
-                .into_iter()
-                .map(|turn| json!({"turn_id":turn,"worked_ms":0})),
-        );
-        let fields = Map::from_iter([
-            ("team".into(), summary),
-            ("agents".into(), json!([])),
-            ("team_clocks".into(), Value::Array(clocks)),
-            ("removed".into(), json!(gone)),
-        ]);
-        publish_team(gw, &leader, fields).await?;
+        clocks.extend(turns.into_iter().map(|turn| TeamClock::new(turn, 0)));
+        let mut update = TeamUpdate::new(team, Vec::new());
+        update.team_clocks = Some(clocks);
+        update.removed = Some(gone);
+        publish_team(gw, leader, &update).await?;
     }
     Ok(())
 }
 
-fn team_summary(rows: &[Value]) -> Value {
-    let count = rows.iter().filter(|r| active(&r["status"])).count();
-    json!({"active":count,"total":rows.len()})
+fn team_counts(rows: &[Agent]) -> TeamCounts {
+    TeamCounts {
+        active: active_count(rows) as u64,
+        total: rows.len() as u64,
+    }
 }
 
-async fn publish_team(
-    gw: &Gateway,
-    leader: &str,
-    fields: Map<String, Value>,
-) -> Result<(), ApiError> {
+async fn publish_team(gw: &Gateway, leader: &str, update: &TeamUpdate) -> Result<(), ApiError> {
+    let Value::Object(fields) = json!(update) else {
+        return Ok(());
+    };
     gw.services()
         .events
         .publish_view(
@@ -818,113 +791,92 @@ async fn publish_team(
         .await
 }
 
-async fn changed_row(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
-    let leader = needed(row, "leader_id")?;
-    let rows = gw.services().store.agent_list(leader.into()).await?;
+async fn changed_row(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
+    let store = &gw.services().store;
+    let leader = row.leader_id.as_str();
+    let rows = store.agent_list(leader.into()).await?;
     // Starting the worker can claim the first step before spawn returns.
     let row = rows
         .iter()
-        .find(|r| r["session_id"] == row["session_id"])
+        .find(|r| r.session_id == row.session_id)
         .unwrap_or(row);
-    let child = agent_view(gw, row).await?;
-    let turns = leader_turns(row);
-    let clocks: Vec<_> = gw
-        .services()
-        .store
-        .team_clocks(leader.into())
-        .await?
-        .into_iter()
-        .filter(|c| {
-            turns
-                .as_array()
-                .is_some_and(|ids| ids.contains(&c["turn_id"]))
-        })
-        .collect();
-    let summary = team_summary(&rows);
-    let sid = needed(row, "session_id")?;
+    let view = agent_view(gw, row).await?;
+    let mut clocks = store.team_clocks(leader.into()).await?;
+    clocks.retain(|clock| row.turns().contains(&clock.turn_id));
+    let team = team_counts(&rows);
+    let sid = row.session_id.as_str();
     {
         let mut children = gw.team().progress.lock();
-        if terminal(&row["status"]) {
+        if row.status.is_terminal() {
             children.remove(sid);
         }
         for child in children.values_mut().filter(|child| child.leader == leader) {
-            child.team = summary.clone();
+            child.team = Some(team);
         }
         if let Some(child) = children.get_mut(sid) {
             child.last_full = gw.ports().clock.monotonic_ms();
         }
     }
-    let fields = Map::from_iter([
-        ("team".into(), summary),
-        ("agents".into(), json!([child])),
-        ("team_clocks".into(), json!(clocks)),
-    ]);
-    publish_team(gw, leader, fields).await
+    let mut update = TeamUpdate::new(team, vec![view]);
+    update.team_clocks = Some(clocks);
+    publish_team(gw, leader, &update).await
 }
 
 /// Claiming the first iteration changes the persisted status and starts the clock.
-pub async fn child_started(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
-    let sid = needed(row, "session_id")?;
+pub async fn child_started(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
     gw.team().progress.lock().insert(
-        sid.into(),
+        row.session_id.to_string(),
         ChildProgress {
-            leader: needed(row, "leader_id")?.into(),
+            leader: row.leader_id.to_string(),
             ..ChildProgress::default()
         },
     );
     changed_row(gw, row).await
 }
 
-pub fn progress_field(
-    kind: vis_events::Kind,
-    fields: &Map<String, Value>,
-) -> Option<(&'static str, String)> {
+/// What the team row of a running child shows now.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Progress {
+    Note(String),
+    Activity(String),
+}
+
+/// The part of a row that `Progress` replaces, cut to its bound. `None` without text.
+fn hint(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.chars().take(300).collect())
+}
+
+/// The progress in an event of a child. Only prose and Activity events have some.
+pub fn progress(kind: vis_events::Kind, fields: &vis_events::Fields) -> Option<Progress> {
     use vis_events::Kind;
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "only prose and activity events supply progress"
-    )]
-    let (key, text) = match kind {
-        // The driver publishes accepted progress prose in one delta before running its code.
-        Kind::StepText
-            if fields.get("field")?.as_str()? == "assistant_prose"
-                && fields.get("offset")?.as_u64()? == 0 =>
-        {
-            ("note", fields.get("text")?.as_str()?.trim().to_owned())
-        }
-        Kind::StepUpdated if fields.get("step")?.get("status")? != "running" => (
-            "note",
-            fields
-                .get("step")?
-                .get("assistant_prose")?
-                .as_str()?
-                .trim()
-                .to_owned(),
-        ),
-        Kind::BlockUpdated => {
-            let rows = fields
-                .get("block")?
-                .get("activity")?
-                .get("rows")?
-                .as_array()?;
-            let row = rows
-                .iter()
-                .rev()
-                .find(|r| r["state"] == "running")
-                .or(rows.last())?;
-            let view = &row["presentation"];
-            let line = ["headline", "summary"]
-                .iter()
-                .filter_map(|k| view[*k].as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            ("activity", line)
-        }
-        _ => return None,
-    };
-    (!text.is_empty()).then(|| (key, text.chars().take(300).collect()))
+    // The driver publishes accepted progress prose in one delta before running its code.
+    if kind == Kind::StepText {
+        let delta = StepText::deserialize(fields).ok()?;
+        let is_prose = delta.field == StepTextField::AssistantProse && delta.offset == 0;
+        return is_prose
+            .then(|| hint(&delta.text).map(Progress::Note))
+            .flatten();
+    }
+    if kind == Kind::StepUpdated {
+        let step = StepUpdated::deserialize(fields).ok()?.step;
+        let prose = step
+            .assistant_prose
+            .filter(|_| step.status != StepStatus::Running)?;
+        return hint(&prose).map(Progress::Note);
+    }
+    if kind != Kind::BlockUpdated {
+        return None;
+    }
+    let activity = BlockUpdated::deserialize(fields).ok()?.block.activity?;
+    let rows = &activity.rows;
+    let row = rows
+        .iter()
+        .rfind(|row| row.state == State::Running)
+        .or(rows.last())?;
+    let view = row.presentation.as_ref()?;
+    let line = [view.headline.trim(), view.summary.trim()].join(" ");
+    hint(&line).map(Progress::Activity)
 }
 
 impl Team {
@@ -934,84 +886,50 @@ impl Team {
 }
 
 /// Keep each child's current hint available to both subscribers and a new attach.
-pub async fn child_progress(
-    gw: &Gateway,
-    sid: &str,
-    key: &str,
-    text: String,
-) -> Result<(), ApiError> {
-    let (leader, summary, full) = {
+pub async fn child_progress(gw: &Gateway, sid: &str, progress: Progress) -> Result<(), ApiError> {
+    let mut change = TeamChange::new(sid.into());
+    let (leader, team) = {
         let mut children = gw.team().progress.lock();
         let Some(child) = children.get_mut(sid) else {
             return Ok(());
         };
-        let slot = if key == "note" {
-            &mut child.note
-        } else {
-            &mut child.activity
+        let (shown, sent, text) = match progress {
+            Progress::Note(text) => (&mut child.note, &mut change.note, text),
+            Progress::Activity(text) => (&mut child.activity, &mut change.activity, text),
         };
-        if slot.as_ref() == Some(&text) {
+        if shown.as_ref() == Some(&text) {
             return Ok(());
         }
-        *slot = Some(text.clone());
-        (
-            child.leader.clone(),
-            child.team.clone(),
-            child.team.is_null()
-                || gw
-                    .ports()
-                    .clock
-                    .monotonic_ms()
-                    .saturating_sub(child.last_full)
-                    >= 30_000,
-        )
+        *shown = Some(text.clone());
+        *sent = Nullable::Value(text);
+        let age = gw
+            .ports()
+            .clock
+            .monotonic_ms()
+            .saturating_sub(child.last_full);
+        (child.leader.clone(), child.team.filter(|_| age < 30_000))
     };
-    if full {
+    let Some(team) = team else {
         if let Some(row) = gw.services().store.agent_get(sid.into()).await? {
             changed_row(gw, &row).await?;
         }
         return Ok(());
-    }
-    gw.services()
-        .events
-        .publish_view(
-            Some(&leader),
-            vis_events::Kind::SessionTeamUpdated,
-            gw.ports().clock.wall_ms(),
-            Map::from_iter([
-                ("team".into(), summary),
-                ("agents".into(), json!([])),
-                ("changes".into(), json!([{"session_id":sid,(key):text}])),
-            ]),
-            false,
-        )
-        .await
-}
-
-/// The leader turns in which the agent worked: `turn_ids`, else the turn that started it.
-fn leader_turns(row: &Value) -> Value {
-    row.get("turn_ids")
-        .and_then(Value::as_array)
-        .filter(|ids| !ids.is_empty())
-        .map_or_else(
-            || json!([row.get("team_id").cloned().unwrap_or_default()]),
-            |ids| Value::Array(ids.clone()),
-        )
+    };
+    let mut update = TeamUpdate::new(team, Vec::new());
+    update.changes = Some(vec![change]);
+    publish_team(gw, &leader, &update).await
 }
 
 /// The team rows and stored clocks of `sid` for the `session.detail` frame of an attach.
 /// A leader gets each child that it started. A subagent gets each member of its team.
-pub async fn team_frame(gw: &Gateway, sid: &str) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
+pub async fn team_frame(gw: &Gateway, sid: &str) -> Result<(Vec<Agent>, Vec<TeamClock>), ApiError> {
     let store = &gw.services().store;
     let (leader, rows) = match store.agent_get(sid.into()).await? {
         Some(own) => {
-            let leader = needed(&own, "leader_id")?.to_owned();
-            let rows = store.agent_list(leader.clone()).await?;
-            let team = own.get("team_id").cloned();
-            let rows = rows
-                .into_iter()
-                .filter(|row| row.get("team_id").cloned() == team);
-            (leader, rows.collect::<Vec<_>>())
+            let leader = own.leader_id.to_string();
+            let mut rows = store.agent_list(leader.clone()).await?;
+            rows.retain(|row| row.team_id == own.team_id);
+            (leader, rows)
         }
         None => (sid.to_owned(), store.agent_list(sid.into()).await?),
     };
@@ -1019,67 +937,40 @@ pub async fn team_frame(gw: &Gateway, sid: &str) -> Result<(Vec<Value>, Vec<Valu
         return Ok((vec![], vec![]));
     }
     let mut agents = Vec::with_capacity(rows.len());
-    let mut turns = BTreeSet::new();
     for row in &rows {
-        let view = agent_view(gw, row).await?;
-        for id in view
-            .get("turn_ids")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = id.as_str() {
-                turns.insert(id.to_owned());
-            }
-        }
-        agents.push(view);
+        agents.push(agent_view(gw, row).await?);
     }
+    let turns: BTreeSet<_> = rows.iter().flat_map(Agent::turns).collect();
     // A store without team clocks still gives the rows.
-    let clocks = store
-        .team_clocks(leader)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|clock| {
-            clock
-                .get("turn_id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| turns.contains(id))
-        })
-        .collect();
+    let mut clocks = store.team_clocks(leader).await.unwrap_or_default();
+    clocks.retain(|clock| turns.contains(&clock.turn_id));
     Ok((agents, clocks))
 }
 
-async fn agent_view(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
-    let mut out = row.as_object().cloned().unwrap_or_default();
-    for key in ["spawn_key", "spawn_fingerprint", "started_at"] {
-        out.remove(key);
-    }
-    out.insert("turn_ids".into(), leader_turns(row));
-    let id = needed(row, "session_id")?;
+/// A stored subagent as the clients see it, with what only the gateway knows.
+async fn agent_view(gw: &Gateway, row: &Agent) -> Result<Agent, ApiError> {
+    let id = row.session_id.as_str();
+    let mut view = Agent {
+        started_at: None,
+        turn_ids: Some(row.turns().to_vec()),
+        ..row.clone()
+    };
     if let Some(progress) = gw.team().progress.lock().get(id) {
-        for (key, text) in [("note", &progress.note), ("activity", &progress.activity)] {
-            if let Some(text) = text {
-                out.insert(key.into(), json!(text));
-            }
-        }
+        view.note = progress.note.clone().or(view.note);
+        view.activity = progress.activity.clone().or(view.activity);
     }
     if let Some(open) = gw.team().requests.lock().get(id) {
-        out.insert("question".into(), open.question.clone().into());
-        out.insert("question_entry_id".into(), open.entry.into());
+        view.question = Some(open.question.clone());
+        view.question_entry_id = Some(open.entry);
     }
     if let Some(facts) = gw.services().store.session_get(id.into()).await? {
-        if let Some(provider) = facts.session.provider {
-            out.insert("provider".into(), provider.into());
-        }
-        if let Some(model) = facts.session.model {
-            out.insert("model".into(), model.into());
-        }
+        view.provider = facts.session.provider.or(view.provider);
+        view.model = facts.session.model.or(view.model);
     }
     let pending = gw.services().events.awaiting_count(id);
-    out.insert("pending_input".into(), (pending > 0).into());
-    out.insert("pending_input_count".into(), pending.into());
-    Ok(Value::Object(out))
+    view.pending_input = Some(pending > 0);
+    view.pending_input_count = Some(pending as u64);
+    Ok(view)
 }
 
 fn priority_list(setting: &Value) -> &Value {
@@ -1236,172 +1127,132 @@ fn keep_first(routes: &mut [ModelPin], last: &ModelPin) {
 
 pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Sticky>, ApiError> {
     let child = gw.services().store.agent_get(sid.into()).await?;
-    let leader = child.as_ref().and_then(|row| {
-        row["leader_id"]
-            .as_str()
-            .or_else(|| row["parent_id"].as_str())
-    });
+    let leader = child.as_ref().map(|row| row.leader_id.as_str());
     sticky_routes(gw, sid, "subagent_models", leader).await
 }
 
-fn turn_failure(row: &Value, content: Option<&Value>, not_started: Option<&str>) -> Value {
-    let Some(blocks) = content.and_then(Value::as_array) else {
-        let message = not_started.unwrap_or("The child turn never started. Run the task again.");
-        return json!({"code":"not_started","message":message});
+/// Why a child failed. `content` is the reply of its last turn, `None` without a turn.
+fn turn_failure(content: Option<&[Block]>, not_started: Option<&str>) -> AgentRecordError {
+    const LIMITED: &str = "provider_rate_limit";
+    let Some(blocks) = content else {
+        let message = not_started
+            .filter(|text| !text.is_empty())
+            .unwrap_or("The child turn never started. Run the task again.");
+        return AgentRecordError {
+            code: AgentRecordErrorCode::NotStarted,
+            message: message.into(),
+        };
     };
-    if let Some(block) = blocks
+    let mut errors: Vec<_> = blocks
         .iter()
-        .find(|block| block["code"] == "provider_rate_limit")
-        .or_else(|| {
-            blocks.iter().find(|block| {
-                str_field(block, "code").is_some_and(|code| code.starts_with("provider_"))
-            })
-        })
-    {
-        let limited = block["code"] == "provider_rate_limit";
-        let message = str_field(block, "title")
-            .or_else(|| str_field(block, "message"))
-            .unwrap_or(if limited {
-                "Provider rate-limited"
-            } else {
-                "Provider failed"
-            });
-        let mut failure =
-            json!({"code":if limited {"rate_limited"} else {"provider_failed"},"message":message});
-        if let Some(provider) = str_field(block, "provider").or_else(|| str_field(row, "provider"))
-        {
-            failure["provider"] = provider.into();
-        }
-        if let Some(model) = str_field(row, "model") {
-            failure["model"] = model.into();
-        }
-        return failure;
-    }
-    let message = blocks
-        .iter()
-        .find(|block| block["type"] == "error")
-        .and_then(|block| str_field(block, "message"))
-        .unwrap_or("The child turn failed.");
-    json!({"code":"turn_failed","message":message})
-}
-
-async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
-    let sid = needed(row, "session_id")?;
-    let mut result = Map::new();
-    for key in [
-        "answer",
-        "question",
-        "question_entry_id",
-        "notes",
-        "messages",
-        "step_ms",
-        "elapsed_ms",
-        "alerts",
-        "warning",
-        "error",
-    ] {
-        result.insert(key.into(), Value::Null);
-    }
-    for key in [
-        "session_id",
-        "id",
-        "status",
-        "after",
-        "result",
-        "outcome",
-        "iterations_used",
-    ] {
-        result.insert(key.into(), row[key].clone());
-    }
-    let store = &gw.services().store;
-    let mut route = json!({"provider":row["provider"],"model":row["model"]});
-    if let Some(facts) = store.session_get(sid.into()).await? {
-        route = json!({"provider":facts.session.provider,"model":facts.session.model});
-    }
-    if terminal(&row["status"]) {
-        let after = row["resumed_turns"]
-            .as_i64()
-            .unwrap_or_default()
-            .max(row["inherited_turns"].as_i64().unwrap_or_default());
-        let content = store.agent_answer(sid.into(), after).await?;
-        result.insert(
-            "answer".into(),
-            json!(content.as_ref().and_then(answer_text)),
-        );
-        if row["role"] == "verify" && row["outcome"].is_null() {
-            result.insert("warning".into(), "No verifier outcome.".into());
-        }
-        if row["status"] == "failed" {
-            let mut failure = turn_failure(&route, content.as_ref(), str_field(row, "result"));
-            if let Some(failure) = failure.as_object_mut() {
-                failure.remove("provider");
-                failure.remove("model");
-            }
-            result.insert("error".into(), failure);
-        }
-    }
-    if let Some(open) = gw.team().requests.lock().get(sid) {
-        result.insert("status".into(), "asking".into());
-        result.insert("question_entry_id".into(), open.entry.into());
-        result.insert("question".into(), open.question.clone().into());
-    }
-    if row["status"] == "blocked" {
-        result.insert("error".into(),json!({"code":"dependency_failed","message":"This task never started: a task in its after did not complete."}));
-    }
-    Ok(Value::Object(result))
-}
-
-pub fn answer_text(value: &Value) -> Option<String> {
-    let parts: Vec<_> = value
-        .as_array()?
-        .iter()
-        .filter_map(|v| {
-            if matches!(
-                v["type"].as_str(),
-                Some("text" | "answer" | "markdown" | "prose")
-            ) {
-                v["text"]
-                    .as_str()
-                    .or_else(|| v["content"].as_str())
-                    .or_else(|| v["markdown"].as_str())
+        .filter_map(|block| {
+            if let Block::Error(error) = block {
+                Some(error)
             } else {
                 None
             }
         })
         .collect();
+    // The rate limit says more than another provider error, and that one more than the rest.
+    errors.sort_by_key(|error| (error.code != LIMITED, !error.code.starts_with("provider_")));
+    let Some(error) = errors.first() else {
+        return AgentRecordError {
+            code: AgentRecordErrorCode::TurnFailed,
+            message: "The child turn failed.".into(),
+        };
+    };
+    let title = error.title.as_ref().unwrap_or(&error.message);
+    let (code, message) = if error.code == LIMITED {
+        (AgentRecordErrorCode::RateLimited, title)
+    } else if error.code.starts_with("provider_") {
+        (AgentRecordErrorCode::ProviderFailed, title)
+    } else {
+        (AgentRecordErrorCode::TurnFailed, &error.message)
+    };
+    AgentRecordError {
+        code,
+        message: message.clone(),
+    }
+}
+
+async fn record(gw: &Gateway, row: &Agent) -> Result<AgentRecord, ApiError> {
+    let sid = row.session_id.as_str();
+    let content = if row.status.is_terminal() {
+        let store = &gw.services().store;
+        store.agent_answer(sid.into(), row.earlier_turns()).await?
+    } else {
+        None
+    };
+    let error = if row.status == AgentStatus::Failed {
+        Some(turn_failure(content.as_deref(), row.result.as_deref()))
+    } else {
+        (row.status == AgentStatus::Blocked).then(|| AgentRecordError {
+            code: AgentRecordErrorCode::DependencyFailed,
+            message: "This task never started: a task in its after did not complete.".into(),
+        })
+    };
+    let has_no_verdict =
+        row.status.is_terminal() && row.role == Some(AgentRole::Verify) && row.outcome.is_none();
+    let open = gw.team().requests.lock().get(sid).cloned();
+    let status = match open {
+        Some(_) => AgentRecordStatus::Asking,
+        None => row.status.into(),
+    };
+    Ok(AgentRecord {
+        session_id: row.session_id.clone(),
+        id: row.id.into(),
+        status,
+        after: row.after.clone().into(),
+        result: row.result.clone().into(),
+        outcome: row.outcome.into(),
+        answer: content.as_deref().and_then(answer_text).into(),
+        question_entry_id: open.as_ref().map(|open| open.entry).into(),
+        question: open.map(|open| open.question).into(),
+        iterations_used: Nullable::Value(row.iterations_used),
+        notes: Nullable::Null,
+        messages: Nullable::Null,
+        step_ms: Nullable::Null,
+        elapsed_ms: Nullable::Null,
+        alerts: Nullable::Null,
+        warning: has_no_verdict
+            .then(|| "No verifier outcome.".to_owned())
+            .into(),
+        error: error.into(),
+    })
+}
+
+/// The Markdown of a reply. `None` for a reply without prose.
+fn answer_text(blocks: &[Block]) -> Option<String> {
+    let parts: Vec<_> = blocks.iter().filter_map(Block::prose).collect();
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
-async fn timeline(gw: &Gateway, actor: &str, reference: &str) -> Result<Value, ApiError> {
+async fn timeline(gw: &Gateway, actor: &str, reference: &str) -> Result<AgentTimeline, ApiError> {
+    let store = &gw.services().store;
     let child = resolve(gw, actor, reference).await?;
-    let row = gw
-        .services()
-        .store
+    let row = store
         .agent_get(child.clone())
         .await?
-        .filter(|r| r["parent_id"] == actor || r["leader_id"] == actor)
+        .filter(|row| is_own(row, actor))
         .ok_or_else(|| unknown("Unknown subagent of this session"))?;
-    let created = row["created_at"].as_i64().unwrap_or_default();
-    let mut items = gw
-        .services()
-        .store
-        .agent_timeline(child.clone(), created.saturating_sub(1000))
+    let created = row.created_at.unwrap_or_default();
+    let mut items = store
+        .agent_timeline(child, created.saturating_sub(1000))
         .await?;
-    if terminal(&row["status"]) {
-        let at = row["finished_at"]
-            .as_i64()
-            .or_else(|| items.last().and_then(|v| v["at"].as_i64()))
-            .unwrap_or(created);
-        let mut item = json!({"at":at,"kind":"finished","status":row["status"]});
-        if !row["result"].is_null() {
-            item["text"] = row["result"].clone();
-        }
-        if !row["outcome"].is_null() {
-            item["outcome"] = row["outcome"].clone();
-        }
-        items.push(item);
+    if row.status.is_terminal() {
+        let last = items.last().map(|item| item.at);
+        let at = row.finished_at.or(last).unwrap_or(created);
+        items.push(AgentMoment {
+            text: row.result,
+            status: Some(row.status),
+            outcome: row.outcome,
+            ..AgentMoment::new(at, AgentMomentKind::Finished)
+        });
     }
-    Ok(json!({"session_id":child,"items":items}))
+    Ok(AgentTimeline {
+        session_id: row.session_id,
+        items,
+    })
 }
 
 async fn reply_request(
@@ -1417,59 +1268,62 @@ async fn reply_request(
         .turns
         .parent_context(actor)
         .map(|p| p.activation_id);
-    council::publish(
-        gw,
-        actor,
-        Map::from_iter([
-            ("content".into(), text.into()),
-            ("reply_to".into(), open.entry.into()),
-            ("activation_id".into(), json!(activation)),
-        ]),
-        false,
-        "host",
-    )
-    .await?;
+    let mut message = Message::new(text.into(), activation);
+    message.reply_to = Some(open.entry);
+    council::publish(gw, actor, message).await?;
     Ok(true)
 }
 
 /// Track a child that a Council ping resumed, as council.run tracks a new child.
-pub(crate) async fn follow_up(gw: &Gateway, owner: &str, row: &Value) -> Result<Value, ApiError> {
-    let child = needed(row, "session_id")?;
-    let id = needed(row, "id")?;
-    gw.team().new_attempt(gw, owner, child, id);
-    announce_attempt(gw, owner, id).await?;
-    Ok(json!({"id":id,"session_id":child}))
+pub(crate) async fn follow_up(
+    gw: &Gateway,
+    owner: &str,
+    row: &Agent,
+) -> Result<SubagentTask, ApiError> {
+    let id = row
+        .id
+        .ok_or_else(|| invalid("This subagent has no task id"))?;
+    gw.team()
+        .new_attempt(gw, owner, row.session_id.as_str(), id);
+    announce_attempt(gw, owner, &id.to_string()).await?;
+    Ok(SubagentTask {
+        id,
+        session_id: row.session_id.clone(),
+    })
 }
 
-async fn run(gw: &Gateway, parent: &SessionFacts, args: Value) -> Result<Value, ApiError> {
+async fn run(
+    gw: &Gateway,
+    parent: &SessionFacts,
+    mut args: Value,
+) -> Result<Vec<SubagentTask>, ApiError> {
     allowed_fields(&args, &["tasks"])?;
-    let tasks = args["tasks"]
-        .as_array()
-        .filter(|tasks| !tasks.is_empty())
-        .ok_or_else(|| {
-            invalid(
+    let tasks = match args.get_mut("tasks").map(Value::take) {
+        Some(Value::Array(tasks)) if !tasks.is_empty() => tasks,
+        _ => {
+            return Err(invalid(
                 "Invalid subagent run arguments: tasks. Give a non-empty list of strings or \
                  {\"task\": ..., \"role\": \"research|implement|verify\"}. No subagent started.",
-            )
-        })?;
+            ));
+        }
+    };
     let owner = &parent.session.id;
-    let mut specs = Vec::with_capacity(tasks.len());
+    let mut requests = Vec::with_capacity(tasks.len());
     for task in tasks {
-        let mut spec = if task.is_string() {
+        let args = if task.is_string() {
             json!({"task":task})
         } else {
-            task.clone()
+            task
         };
-        check_spawn(&mut spec, true)?;
-        specs.push(spec);
+        requests.push(read_spawn(args, true)?);
     }
     let batch = council::call_id(gw)?;
-    let mut results = Vec::new();
-    for (index, spec) in specs.into_iter().enumerate() {
-        let row = spawn(gw, parent, spec, Some((&batch, index))).await?;
-        results.push(follow_up(gw, owner, &row).await?);
+    let mut started = Vec::new();
+    for (index, request) in requests.into_iter().enumerate() {
+        let row = spawn(gw, parent, request, Some((&batch, index))).await?;
+        started.push(follow_up(gw, owner, &row).await?);
     }
-    Ok(Value::Array(results))
+    Ok(started)
 }
 
 // The route and the guest host use one operation future.
@@ -1486,94 +1340,91 @@ pub fn operation<'a>(
             .session_get(actor.into())
             .await?
             .ok_or_else(|| unknown("Unknown session"))?;
-        match operation {
-            Command::Timeline => timeline(gw, actor, needed(&args, "session_id")?).await,
-            Command::Run => run(gw, &parent, args).await,
+        Ok(match operation {
+            Command::Timeline => json!(timeline(gw, actor, needed(&args, "session_id")?).await?),
+            Command::Run => json!(run(gw, &parent, args).await?),
             Command::Spawn => {
-                let mut args = args;
-                check_spawn(&mut args, false)?;
-                agent_view(gw, &spawn(gw, &parent, args, None).await?).await
+                let row = spawn(gw, &parent, read_spawn(args, false)?, None).await?;
+                json!(agent_view(gw, &row).await?)
             }
-            _ => control(gw, actor, operation, args).await,
-        }
+            Command::Answer => {
+                allowed_fields(&args, &["session_id", "text"])?;
+                let row = controlled(gw, actor, needed(&args, "session_id")?).await?;
+                let text = bounded(&args, "text", 8192, false)?;
+                if !reply_request(gw, actor, row.session_id.as_str(), text).await? {
+                    return Err(invalid("That subagent has no open question"));
+                }
+                json!([record(gw, &row).await?])
+            }
+            Command::Record => {
+                allowed_fields(&args, &["session_id"])?;
+                let row = controlled(gw, actor, needed(&args, "session_id")?).await?;
+                json!([record(gw, &row).await?])
+            }
+        })
     })
 }
 
-async fn control(
-    gw: &Gateway,
-    actor: &str,
-    operation: Command,
-    args: Value,
-) -> Result<Value, ApiError> {
-    let fields: &[&str] = match operation {
-        Command::Answer => &["session_id", "text"],
-        _ => &["session_id"],
-    };
-    allowed_fields(&args, fields)?;
-    let (id, row) = controlled(gw, actor, needed(&args, "session_id")?, false).await?;
-    let row = row.ok_or_else(|| unknown("Unknown subagent of this session"))?;
-    match operation {
-        Command::Answer => {
-            let text = bounded(&args, "text", 8192, false)?;
-            if !reply_request(gw, actor, &id, text).await? {
-                return Err(invalid("That subagent has no open question"));
-            }
-        }
-        Command::Cancel => return cancel_child(gw, id, row).await,
-        _ => (),
-    }
-    Ok(json!([record(gw, &row).await?]))
-}
-
 /// Stop one child using its stored row, whether or not its attempt is in memory.
-async fn cancel_child(gw: &Gateway, id: String, row: Value) -> Result<Value, ApiError> {
-    if row.get("status").is_some_and(terminal) {
-        return Ok(json!({"session_id":id,"status":row.get("status"),"cancelled":[]}));
-    }
-    let store = &gw.services().store;
-    let row = store
-        .agent_patch(id.clone(), json!({"status":"cancelled"}))
-        .await?
-        .ok_or_else(|| unknown("Unknown subagent of this session"))?;
-    gw.team().requests.lock().remove(&id);
-    let stopped = if let Some(session) = store.session_get(id.clone()).await? {
-        gw.services()
-            .turns
-            .call(Call {
-                op: Operation::CancelActiveChild,
-                session,
-                turn_id: String::new(),
-                body: Value::Null,
-                query: Query::default(),
-            })
-            .await
-            .map(|_| ())
-    } else {
-        Ok(())
-    };
-    settle_attempts(gw, &row).await?;
-    changed_row(gw, &row).await?;
-    let leader = needed(&row, "leader_id")?;
-    advance_waiting(gw, leader).await?;
-    if !has_open_children(gw, leader).await? {
-        gw.team().settle_watches(leader, true);
-    }
-    stopped?;
-    Ok(json!({"session_id":id,"status":row.get("status"),"cancelled":[id]}))
+// A guest call, a Task and the stop of a leader use one future.
+#[inline(never)]
+fn cancel_child(gw: &Gateway, row: Agent) -> ApiFuture<'_, AgentCancelled> {
+    Box::pin(async move {
+        if row.status.is_terminal() {
+            return Ok(AgentCancelled {
+                session_id: row.session_id,
+                status: row.status,
+                cancelled: Vec::new(),
+            });
+        }
+        let store = &gw.services().store;
+        let id = row.session_id.to_string();
+        let row = store
+            .agent_patch(id.clone(), AgentStatus::Cancelled.into())
+            .await?
+            .ok_or_else(|| unknown("Unknown subagent of this session"))?;
+        gw.team().requests.lock().remove(&id);
+        let stopped = if let Some(session) = store.session_get(id).await? {
+            gw.services()
+                .turns
+                .call(Call {
+                    op: Operation::CancelActiveChild,
+                    session,
+                    turn_id: String::new(),
+                    body: Value::Null,
+                    query: Query::default(),
+                })
+                .await
+                .map(|_| ())
+        } else {
+            Ok(())
+        };
+        settle_attempts(gw, &row).await?;
+        changed_row(gw, &row).await?;
+        let leader = row.leader_id.as_str();
+        advance_waiting(gw, leader).await?;
+        if !has_open_children(gw, leader).await? {
+            gw.team().settle_watches(leader, true);
+        }
+        stopped?;
+        Ok(AgentCancelled {
+            cancelled: vec![row.session_id.clone()],
+            session_id: row.session_id,
+            status: row.status,
+        })
+    })
 }
 
-async fn cancel_by_id(gw: &Gateway, actor: &str, args: Value) -> Result<Value, ApiError> {
+async fn cancel_by_id(gw: &Gateway, actor: &str, args: Value) -> Result<AgentCancelled, ApiError> {
     allowed_fields(&args, &["task"])?;
-    let reference = bounded(&args, "task", 256, true)?;
-    let (id, row) = controlled(gw, actor, reference, false).await?;
-    let row = row
-        .filter(|row| {
-            ["leader_id", "parent_id"]
-                .into_iter()
-                .all(|key| row.get(key).and_then(Value::as_str) == Some(actor))
-        })
-        .ok_or_else(|| conflict("not-owner", "Only the leader can cancel this subagent"))?;
-    cancel_child(gw, id, row).await
+    let row = controlled(gw, actor, bounded(&args, "task", 256, true)?).await?;
+    if row.leader_id.as_str() != actor || row.parent_id.as_str() != actor {
+        return Err(conflict(
+            "not-owner",
+            "Only the leader can cancel this subagent",
+        ));
+    }
+    cancel_child(gw, row).await
 }
 
 /// Stable role guidance. An adapter may add runtime-specific call examples.
@@ -1615,13 +1466,13 @@ fn release_later(gw: &Gateway, sid: &str) {
 pub async fn finish(
     gw: &Gateway,
     sid: &str,
-    previous: &Value,
-    status: &str,
+    previous: &Agent,
+    status: AgentStatus,
 ) -> Result<(), ApiError> {
     let store = &gw.services().store;
     let row = store.agent_get(sid.into()).await?;
     // A follow-up can start before the cancelled turn ends. The row is then its own.
-    let is_continued = |row: &Value| row["resumed_at"] != previous["resumed_at"];
+    let is_continued = |row: &Agent| row.resumed_at.value() != previous.resumed_at.value();
     if row.as_ref().is_some_and(is_continued) {
         return Ok(());
     }
@@ -1630,7 +1481,7 @@ pub async fn finish(
     let Some(mut row) = row else {
         return Ok(());
     };
-    if terminal(&json!(status)) {
+    if status.is_terminal() {
         gw.services()
             .shell
             .work(sid.into(), crate::services::WorkCall::OwnerEnded)
@@ -1638,28 +1489,28 @@ pub async fn finish(
         release_later(gw, sid);
     }
     loop {
-        let status = match row["status"].as_str() {
-            Some("cancelled") => "cancelled",
-            _ if status == "completed" && row["role"] == "verify" && row["outcome"].is_null() => {
-                "failed"
-            }
-            _ => status,
+        let has_no_verdict = row.role == Some(AgentRole::Verify) && row.outcome.is_none();
+        let status = if row.status == AgentStatus::Cancelled {
+            AgentStatus::Cancelled
+        } else if status == AgentStatus::Completed && has_no_verdict {
+            AgentStatus::Failed
+        } else {
+            status
         };
-        // `turn_ids` names leader turns only, never a turn of the child.
-        let mut change = json!({"expected_status":row["status"],"status":status,
-            "finished_at":gw.ports().clock.wall_ms()});
-        if row["result"].is_null() {
-            let after = previous["resumed_turns"].as_i64().unwrap_or_default();
-            if let Some(answer) = store
-                .agent_answer(sid.into(), after)
-                .await?
-                .as_ref()
-                .and_then(answer_text)
-                && let Some(line) = answer.lines().find(|line| !line.trim().is_empty())
-            {
-                change["result"] = json!(line.trim().chars().take(400).collect::<String>());
-            }
-        }
+        let result = if row.result.is_none() {
+            let after = previous.resumed_turns.unwrap_or_default();
+            let content = store.agent_answer(sid.into(), after).await?;
+            content.as_deref().and_then(first_line)
+        } else {
+            None
+        };
+        // The leader turns of the row stay: a turn of the child is not one of them.
+        let change = AgentPatch {
+            expected_status: Some(row.status),
+            finished_at: Some(gw.ports().clock.wall_ms()),
+            result,
+            ..status.into()
+        };
         // A row whose status changed in the meantime comes back as it is.
         let Some(next) = store.agent_patch(sid.into(), change).await? else {
             return Ok(());
@@ -1668,13 +1519,20 @@ pub async fn finish(
             return Ok(());
         }
         row = next;
-        if row["status"] == status {
+        if row.status == status {
             break;
         }
     }
     settle_attempts(gw, &row).await?;
     changed_row(gw, &row).await?;
-    advance_waiting(gw, needed(&row, "leader_id")?).await
+    advance_waiting(gw, row.leader_id.as_str()).await
+}
+
+/// The result of a child that reported none: the first line of its answer.
+fn first_line(content: &[Block]) -> Option<String> {
+    let answer = answer_text(content)?;
+    let line = answer.lines().find(|line| !line.trim().is_empty())?;
+    Some(line.trim().chars().take(400).collect())
 }
 
 /// Stop active attempts when the user stops a leader turn, not during shutdown.
@@ -1694,17 +1552,15 @@ pub async fn stop_children(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
     let rows = gw.services().store.agent_list(leader.into()).await?;
     let mut failure = None;
     for row in rows {
-        if terminal(&row["status"]) || row["parent_id"] != leader {
+        if row.status.is_terminal() || row.parent_id.as_str() != leader {
             continue;
         }
-        if let Err(error) = operation(
-            gw,
-            leader,
-            Command::Cancel,
-            json!({"session_id":row["session_id"]}),
-        )
-        .await
-        {
+        // The stop of one child can change the rows after it.
+        let stopped = match controlled(gw, leader, row.session_id.as_str()).await {
+            Ok(row) => cancel_child(gw, row).await.map(|_| ()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = stopped {
             failure.get_or_insert(error);
         }
     }
@@ -1717,16 +1573,15 @@ pub async fn stop_children(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
 pub async fn recover_queued(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
     let store = &gw.services().store;
     for row in store.agent_list(leader.into()).await? {
-        if str_field(&row, "status") != Some("queued") {
+        if row.status != AgentStatus::Queued {
             continue;
         }
-        let child = needed(&row, "session_id")?;
-        let turns = |key| row.get(key).and_then(Value::as_i64).unwrap_or_default();
-        let before = turns("resumed_turns").max(turns("inherited_turns"));
+        let child = row.session_id.as_str();
         let has_turn = store
             .session_get(child.into())
             .await?
-            .is_some_and(|facts| facts.turn_count > before);
+            .and_then(|facts| u64::try_from(facts.turn_count).ok())
+            .is_some_and(|turns| turns > row.earlier_turns());
         if has_turn || gw.services().turns.has_pending_turn(child).await? {
             continue;
         }
@@ -1738,11 +1593,12 @@ pub async fn recover_queued(gw: &Gateway, leader: &str) -> Result<(), ApiError> 
         .await?;
         // A crash between publishing and admission can also leave a wake behind.
         if let Some(record) = store
-            .council_replay(leader.into(), delegation_key(child, &row))
+            .council_replay(leader.into(), delegation_key(&row))
             .await?
-            && let Some(entry) = record.entry.get("entry_id").and_then(Value::as_i64)
         {
-            store.council_unavailable(entry, child.into()).await?;
+            store
+                .council_unavailable(record.entry.entry_id, child.into())
+                .await?;
         }
     }
     Ok(())
@@ -1811,49 +1667,43 @@ impl Drop for Pass<'_> {
 async fn promote_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
     let store = &gw.services().store;
     let mut rows = store.agent_list(leader.into()).await?;
-    let mut slots = MAX_ACTIVE_CHILDREN
-        .saturating_sub(rows.iter().filter(|row| active(&row["status"])).count());
+    let mut slots = MAX_ACTIVE_CHILDREN.saturating_sub(active_count(&rows));
     // The store returns newest first. Schedule earlier tasks first.
-    rows.sort_by_key(|row| row["id"].as_str().and_then(ordinal).unwrap_or_default());
+    rows.sort_by_key(|row| row.id);
     for i in 0..rows.len() {
         let Some(row) = rows.get(i) else {
             break;
         };
-        if row["status"] != "waiting" {
+        if row.status != AgentStatus::Waiting {
             continue;
         }
-        let deps: Vec<_> = row["after"]
-            .as_array()
-            .into_iter()
+        let deps: Vec<_> = row
+            .after
+            .iter()
             .flatten()
             .filter_map(|id| {
                 rows.iter()
-                    .find(|other| other["id"] == *id && other["parent_id"] == row["parent_id"])
+                    .find(|other| other.id == Some(*id) && other.parent_id == row.parent_id)
             })
+            .map(|dep| dep.status)
             .collect();
         let status = dependency_status(&deps);
-        if status == "waiting"
-            || status == "queued"
-                && (slots == 0
-                    || gw
-                        .services()
-                        .turns
-                        .parent_context(needed(row, "parent_id")?)
-                        .is_none())
-        {
+        let can_start = || {
+            let turns = &gw.services().turns;
+            slots > 0 && turns.parent_context(row.parent_id.as_str()).is_some()
+        };
+        if status == AgentStatus::Waiting || status == AgentStatus::Queued && !can_start() {
             continue;
         }
-        let Some(next) = store
-            .agent_patch(
-                needed(row, "session_id")?.into(),
-                json!({"expected_status":"waiting", "status":status}),
-            )
-            .await?
-        else {
+        let patch = AgentPatch {
+            expected_status: Some(AgentStatus::Waiting),
+            ..status.into()
+        };
+        let Some(next) = store.agent_patch(row.session_id.to_string(), patch).await? else {
             continue;
         };
         let next = settle_promotion(gw, next).await?;
-        if next.get("status").is_some_and(active) {
+        if next.status.is_active() {
             slots = slots.saturating_sub(1);
         }
         if let Some(slot) = rows.get_mut(i) {
@@ -1863,16 +1713,13 @@ async fn promote_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn settle_promotion(gw: &Gateway, next: Value) -> Result<Value, ApiError> {
-    match str_field(&next, "status") {
-        Some("queued") => {
-            let admission = async { delegate(gw, &next, needed(&next, "task")?).await }.await;
-            if let Err(error) = admission {
-                return fail_dispatch(gw, &next, error.message()).await;
-            }
+async fn settle_promotion(gw: &Gateway, next: Agent) -> Result<Agent, ApiError> {
+    if next.status == AgentStatus::Queued {
+        if let Err(error) = delegate(gw, &next).await {
+            return fail_dispatch(gw, &next, error.message()).await;
         }
-        Some("blocked") => settle_attempts(gw, &next).await?,
-        _ => (),
+    } else if next.status == AgentStatus::Blocked {
+        settle_attempts(gw, &next).await?;
     }
     changed_row(gw, &next).await?;
     Ok(next)
@@ -1895,17 +1742,17 @@ pub async fn host_council_read(
         .as_object()
         .ok_or_else(|| invalid("Expected a Council argument object"))?;
     let asked = opts.get("space_id").and_then(Value::as_str);
-    let entry = council::bound(opts, "entry_id", 1, i64::MAX)?;
-    let thread = council::bound(opts, "thread_id", 1, i64::MAX)?;
+    let entry = council::bound(opts, "entry_id", 1, u64::MAX)?;
+    let thread = council::bound(opts, "thread_id", 1, u64::MAX)?;
     let gid = council::space(gw, sid, asked, entry.or(thread)).await?;
     if name == "council.get" {
         council::fields(opts, &["entry_id", "space_id"])?;
         let id = entry.ok_or_else(|| invalid("Missing entry_id"))?;
-        return council::get(gw, &gid, id).await;
+        return Ok(json!(council::get(gw, &gid, id).await?));
     }
     if name == "council.members" {
         council::fields(opts, &["space_id"])?;
-        return Ok(json!(council::members(gw,&gid).await?.into_iter().map(|(m,f)| json!({"session_id":m.session_id,"title":f.session.title.unwrap_or_default(),"state":m.state})).collect::<Vec<_>>()));
+        return Ok(json!(council::member_rows(gw, &gid).await?));
     }
     let roots = name == "council.threads";
     council::fields(
@@ -1916,9 +1763,13 @@ pub async fn host_council_read(
             &["after", "thread_id", "space_id", "limit"]
         },
     )?;
-    let after = council::bound(opts, "after", 0, i64::MAX)?.unwrap_or(0);
+    let after = council::bound(opts, "after", 0, u64::MAX)?.unwrap_or(0);
     let limit = council::bound(opts, "limit", 1, 50)?.unwrap_or(50);
-    council::page(gw, gid, thread, roots, after, limit).await
+    Ok(if roots {
+        json!(council::threads(gw, gid, after, limit).await?)
+    } else {
+        json!(council::entries(gw, gid, thread, after, limit).await?)
+    })
 }
 
 /// Execute a guest Council call for a session verified by the runtime host.
@@ -1957,41 +1808,49 @@ pub async fn host_call_observed(
     }
     match name {
         "council.publish" => {
-            let mut opts = args.as_object().cloned().unwrap_or_default();
-            opts.insert("activation_id".into(), activation.into());
-            council::publish(gw, sid, opts, false, "host").await
+            let opts = args.as_object().cloned().unwrap_or_default();
+            let mut message = Message::read(opts, Purpose::Talk)?;
+            message.activation_id = Some(activation.into());
+            Ok(json!(council::publish(gw, sid, message).await?))
         }
         "council.read" | "council.get" | "council.members" | "council.threads" => {
             host_council_read(gw, sid, name, args).await
         }
-        "council.cancel" => cancel_by_id(gw, sid, args).await,
+        "council.cancel" => Ok(json!(cancel_by_id(gw, sid, args).await?)),
         "council.changed" => {
             allowed_fields(&args, &["after"])?;
-            gw.team().changed(gw, sid, args.get("after")).await
+            let watch = gw.team().changed(gw, sid, args.get("after")).await?;
+            Ok(json!(watch))
         }
-        "council.ask" => ask(gw, sid, activation, args, waiting).await,
-        "council.result" => report_result(gw, sid, &args).await,
+        "council.ask" => Ok(json!(ask(gw, sid, activation, args, waiting).await?)),
+        "council.result" => report_result(gw, sid, &args).await.map(|()| Value::Null),
         _ => Err(invalid("Unknown Council host call")),
     }
 }
 
-async fn report_result(gw: &Gateway, sid: &str, args: &Value) -> Result<Value, ApiError> {
+async fn report_result(gw: &Gateway, sid: &str, args: &Value) -> Result<(), ApiError> {
     allowed_fields(args, &["text", "outcome"])?;
     let text = bounded(args, "text", 400, true)?;
     let store = &gw.services().store;
     let Some(row) = store.agent_get(sid.into()).await? else {
         return Err(invalid("Only a subagent can report a result"));
     };
-    let mut patch = json!({"result":text});
-    if let Some(outcome) = args.get("outcome") {
-        if !matches!(outcome.as_str(), Some("passed" | "failed")) {
-            return Err(invalid("Outcome must be passed or failed"));
-        }
-        patch["outcome"] = outcome.clone();
-    }
+    let outcome = match args.get("outcome") {
+        None => None,
+        Some(outcome) => Some(
+            outcome
+                .as_str()
+                .and_then(AgentOutcome::from_wire)
+                .ok_or_else(|| invalid("Outcome must be passed or failed"))?,
+        ),
+    };
+    let patch = AgentPatch {
+        result: Some(text.into()),
+        outcome,
+        ..AgentPatch::default()
+    };
     let row = store.agent_patch(sid.into(), patch).await?.unwrap_or(row);
-    changed_row(gw, &row).await?;
-    Ok(Value::Null)
+    changed_row(gw, &row).await
 }
 
 fn require_activation(gw: &Gateway, sid: &str, activation: &str) -> Result<(), ApiError> {
@@ -2024,15 +1883,10 @@ fn timeout(args: &Value, key: &str, default: u64) -> Result<u64, ApiError> {
 }
 
 async fn has_open_children(gw: &Gateway, actor: &str) -> Result<bool, ApiError> {
-    Ok(gw
-        .services()
-        .store
-        .agent_list(actor.into())
-        .await?
+    let rows = gw.services().store.agent_list(actor.into()).await?;
+    Ok(rows
         .iter()
-        .any(|row| {
-            row["parent_id"] == actor && (active(&row["status"]) || row["status"] == "waiting")
-        }))
+        .any(|row| row.parent_id.as_str() == actor && !row.status.is_terminal()))
 }
 
 async fn ask(
@@ -2041,14 +1895,14 @@ async fn ask(
     activation: &str,
     args: Value,
     waiting: &(dyn Fn(bool) + Sync),
-) -> Result<Value, ApiError> {
+) -> Result<Option<String>, ApiError> {
     let store = &gw.services().store;
     let Some(child) = store.agent_get(sid.into()).await? else {
         return Err(invalid("Only a subagent can ask its parent"));
     };
-    let parent = needed(&child, "parent_id")?;
+    let parent = child.parent_id.as_str();
     if gw.services().turns.parent_context(parent).is_none() {
-        return Ok(Value::Null);
+        return Ok(None);
     }
     if gw.team().requests.lock().contains_key(sid) {
         return Err(conflict(
@@ -2059,24 +1913,12 @@ async fn ask(
     let seconds = timeout(&args, "reply_timeout", 600)?;
     allowed_fields(&args, &["question", "reply_timeout"])?;
     let question = bounded(&args, "question", 8192, false)?;
-    let entry = council::publish(
-        gw,
-        sid,
-        Map::from_iter([
-            ("content".into(), json!(question)),
-            ("ping".into(), json!([parent])),
-            ("reply_required".into(), true.into()),
-            ("activation_id".into(), activation.into()),
-        ]),
-        false,
-        "host",
-    )
-    .await?;
-    let id = entry["entry_id"]
-        .as_i64()
-        .ok_or_else(|| invalid("Missing Council entry ID"))?;
+    let mut message = Message::new(question.into(), Some(activation.into()));
+    message.ping = Some(Ping::Sessions(vec![parent.into()]));
+    message.reply_required = true;
+    let id = council::publish(gw, sid, message).await?.entry_id;
     gw.team().open(parent, sid, id, question);
-    struct Close<'a>(&'a Team, &'a str, i64);
+    struct Close<'a>(&'a Team, &'a str, u64);
     impl Drop for Close<'_> {
         fn drop(&mut self) {
             self.0
@@ -2091,30 +1933,26 @@ async fn ask(
     let deadline = clock.monotonic_ms().saturating_add(seconds * 1000);
     let reply = loop {
         if let Some(row) = store.agent_get(sid.into()).await?
-            && row["status"] == "cancelled"
+            && row.status == AgentStatus::Cancelled
         {
-            break Value::Null;
+            break None;
         }
         if let Some(entry) = store.council_get(id).await?
-            && let Some(reply) = entry["replies"]
-                .as_array()
-                .into_iter()
+            && let Some(reply) = entry
+                .replies
+                .iter()
                 .flatten()
-                .find(|r| r["session_id"] == parent)
-                .and_then(|r| r["reply_entry_id"].as_i64())
+                .find(|reply| reply.session_id == child.parent_id)
+                .and_then(|reply| reply.reply_entry_id)
         {
             store.council_deliver_reply(sid.into(), reply).await?;
-            break store
-                .council_get(reply)
-                .await?
-                .map(|e| e["content"].clone())
-                .unwrap_or_default();
+            break store.council_get(reply).await?.map(|entry| entry.content);
         }
         let turns = &gw.services().turns;
         if (turns.parent_context(parent).is_none() && !turns.waits_for_person(parent))
             || clock.monotonic_ms() >= deadline
         {
-            break Value::Null;
+            break None;
         }
         waiting(true);
         clock.sleep(50).await;
@@ -2126,38 +1964,43 @@ async fn ask(
     Ok(reply)
 }
 
-fn attempt_task(id: &str, a: &Attempt) -> Value {
-    let state = match a.record.as_ref().and_then(|r| r["status"].as_str()) {
-        None => "running",
-        Some("cancelled") => "cancelled",
-        Some(_) => "done",
+fn attempt_task(id: &str, attempt: &Attempt) -> Task {
+    let state = match &attempt.record {
+        None => TaskState::Running,
+        Some(record) if record.status == AgentRecordStatus::Cancelled => TaskState::Cancelled,
+        Some(_) => TaskState::Done,
     };
-    let mut task = json!({"id":id,"session_id":a.owner,"kind":"subagent","name":format!("{id} council.run()"),"state":state,"origin":{},"started_at":a.started_at,"view_ids":[],"detached":a.detached});
-    if let Some(at) = a.ended_at {
-        task["ended_at"] = at.into();
+    Task {
+        id: id.into(),
+        session_id: attempt.owner.as_str().into(),
+        kind: TaskKind::Subagent,
+        name: format!("{id} council.run()"),
+        label: None,
+        state,
+        origin: TaskOrigin::default(),
+        started_at: attempt.started_at,
+        ended_at: attempt.ended_at,
+        cancel_reason: None,
+        error: None,
+        view_ids: Vec::new(),
+        detached: attempt.detached,
     }
-    task
 }
 
 async fn announce_attempt(gw: &Gateway, owner: &str, id: &str) -> Result<(), ApiError> {
     let key = format!("{owner}:{id}");
     let entry = gw.team().attempts.lock().get(&key).cloned();
     if let Some(a) = entry {
-        task_event(
-            gw,
-            owner,
-            vis_events::Kind::TaskStarted,
-            attempt_task(id, &a),
-        )
-        .await?;
+        let task = attempt_task(id, &a);
+        task_event(gw, owner, vis_events::Kind::TaskStarted, &task).await?;
         // A child that ended meanwhile can have sent its end first. The end must be last.
         let latest = gw.team().attempts.lock().get(&key).cloned();
         if let Some(ended) = latest.filter(|a| a.record.is_some()) {
             let task = attempt_task(id, &ended);
-            return task_event(gw, owner, vis_events::Kind::TaskEnded, task).await;
+            return task_event(gw, owner, vis_events::Kind::TaskEnded, &task).await;
         }
         let current = gw.services().store.agent_get(a.child).await?;
-        if let Some(current) = current.filter(|r| terminal(&r["status"])) {
+        if let Some(current) = current.filter(|row| row.status.is_terminal()) {
             settle_attempts(gw, &current).await?;
         }
     }
@@ -2168,7 +2011,7 @@ async fn task_event(
     gw: &Gateway,
     owner: &str,
     kind: vis_events::Kind,
-    task: Value,
+    task: &Task,
 ) -> Result<(), ApiError> {
     gw.services()
         .events
@@ -2176,21 +2019,15 @@ async fn task_event(
             Some(owner),
             kind,
             gw.ports().clock.wall_ms(),
-            Map::from_iter([("task".into(), task)]),
+            Map::from_iter([("task".into(), json!(task))]),
             false,
         )
         .await
 }
 
-async fn settle_attempts(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
-    let child = needed(row, "session_id")?;
-    if !gw
-        .team()
-        .attempts
-        .lock()
-        .values()
-        .any(|a| a.child == child && a.record.is_none())
-    {
+async fn settle_attempts(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
+    let is_open = |a: &Attempt| a.child == row.session_id.as_str() && a.record.is_none();
+    if !gw.team().attempts.lock().values().any(is_open) {
         return Ok(());
     }
     let rec = record(gw, row).await?;
@@ -2198,22 +2035,22 @@ async fn settle_attempts(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
         let mut attempts = gw.team().attempts.lock();
         attempts
             .iter_mut()
-            .filter(|(_, a)| a.child == child && a.record.is_none())
+            .filter(|(_, a)| is_open(a))
             .filter_map(|(key, a)| {
                 a.record = Some(rec.clone());
-                a.ended_at = Some(gw.ports().clock.wall_ms());
+                a.ended_at = Some(wall_at(gw));
                 Some((a.owner.clone(), attempt_task(key.rsplit_once(':')?.1, a)))
             })
             .collect::<Vec<_>>()
     };
     gw.team().wake();
     for (owner, task) in events {
-        task_event(gw, &owner, vis_events::Kind::TaskEnded, task).await?;
+        task_event(gw, &owner, vis_events::Kind::TaskEnded, &task).await?;
     }
     Ok(())
 }
 
-async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>, ApiError> {
+async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Ready>, ApiError> {
     let key = (sid.into(), id.into());
     let Some(watch) = gw.team().watches.lock().get(&key).cloned() else {
         return Err(invalid("No task has that id"));
@@ -2226,22 +2063,18 @@ async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>,
     {
         return Ok(None);
     }
-    let (mut batch, _) = gw.team().batch(gw.team().epoch(gw)?, sid, watch.since);
+    let mut batch = gw.team().batch(gw.team().epoch(gw)?, sid, watch.since);
     let mut watches = gw.team().watches.lock();
     let w = watches
         .get_mut(&key)
         .ok_or_else(|| invalid("No task has that id"))?;
     match &mut w.ready {
         // Another read settled the watch meanwhile: keep the pings this read took.
-        Some(ready) if ready.is_object() => {
-            if let Some(list) = ready["pings"].as_array_mut() {
-                list.extend(pings);
-            }
-        }
-        Some(_) => {}
+        Some(Ready::Batch(ready)) => ready.pings.extend(pings),
+        Some(Ready::Cancelled) => {}
         None => {
-            batch["pings"] = pings.into();
-            w.ready = Some(batch);
+            batch.pings = pings;
+            w.ready = Some(Ready::Batch(batch));
         }
     }
     Ok(w.ready.clone())
@@ -2257,23 +2090,27 @@ async fn council_logs(gw: &Gateway, sid: &str) -> Result<Vec<String>, ApiError> 
 }
 
 /// Take the pings that wait for `sid` in `logs`, as delivered to its running turn.
-async fn take_pings(gw: &Gateway, sid: &str, logs: &[String]) -> Result<Vec<Value>, ApiError> {
+async fn take_pings(
+    gw: &Gateway,
+    sid: &str,
+    logs: &[String],
+) -> Result<Vec<CouncilPing>, ApiError> {
     let turn = gw
         .services()
         .turns
         .parent_context(sid)
         .map(|context| context.turn_id);
-    let at = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
+    let at = gw.ports().clock.wall_ms();
+    let store = &gw.services().store;
     let mut pings = Vec::new();
     for log in logs {
-        let store = &gw.services().store;
         pings.extend(
             store
                 .council_take_pings(sid.into(), log.clone(), turn.clone(), at)
                 .await?,
         );
     }
-    pings.sort_by_key(|ping| ping["entry_id"].as_i64());
+    pings.sort_by_key(|ping| ping.entry_id);
     Ok(pings)
 }
 
@@ -2290,24 +2127,19 @@ pub async fn cancelled_turn(gw: &Gateway, sid: &str, id: &str) -> Result<Option<
         return Ok(None);
     };
     let store = &gw.services().store;
-    let Some(row) = store.agent_get(child).await? else {
-        return Ok(None);
-    };
-    let text = |key: &str| row.get(key).and_then(Value::as_str);
-    if text("status") != Some("cancelled") || text("leader_id") != Some(sid) {
-        return Ok(None);
-    }
-    let turns = leader_turns(&row);
-    let Some(turn) = turns.as_array().and_then(|ids| ids.last()).cloned() else {
+    let row = store
+        .agent_get(child)
+        .await?
+        .filter(|row| row.status == AgentStatus::Cancelled && row.leader_id.as_str() == sid);
+    let Some(turn) = row.as_ref().and_then(|row| row.turns().last()) else {
         return Ok(None);
     };
     Ok(store
         .session_turns(sid.into())
         .await?
         .iter()
-        .find(|row| row["id"] == turn)
-        .and_then(|row| row["position"].as_i64())
-        .and_then(|n| u64::try_from(n).ok())
+        .find(|row| row["id"] == turn.as_str())
+        .and_then(|row| row["position"].as_u64())
         .map(|n| Ref::Turn(n).to_string()))
 }
 
@@ -2330,7 +2162,7 @@ pub async fn cancel_task(
     if let Some(watch) = gw.team().watches.lock().get_mut(&(sid.into(), id.into())) {
         let cancelled = watch.ready.is_none();
         if cancelled {
-            watch.ready = Some(Value::Null);
+            watch.ready = Some(Ready::Cancelled);
         }
         gw.team().wake();
         return Ok(cancelled);
@@ -2345,17 +2177,66 @@ pub async fn cancel_task(
     if attempt.record.is_some() {
         return Ok(false);
     }
-    let result = operation(
-        gw,
-        sid,
-        Command::Cancel,
-        json!({"session_id":attempt.child}),
-    )
-    .await?;
-    Ok(result
-        .get("cancelled")
-        .and_then(Value::as_array)
-        .is_some_and(|ids| !ids.is_empty()))
+    let row = controlled(gw, sid, &attempt.child).await?;
+    Ok(!cancel_child(gw, row).await?.cancelled.is_empty())
+}
+
+/// The state of a Task for the guest that owns it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GuestState {
+    Running,
+    Done,
+    Cancelled,
+    /// The leader continued without the running attempt.
+    Detached,
+    Missing,
+}
+
+/// What a Task of `council.run` or `council.changed` gives.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum GuestValue {
+    Record(Box<AgentRecord>),
+    Batch(CouncilReadiness),
+}
+
+/// `session-services.json` `/$defs/task_outcome`, for the Tasks of the Council.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GuestOutcome {
+    pub state: GuestState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<GuestValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<GuestValue>,
+}
+
+impl From<GuestState> for GuestOutcome {
+    fn from(state: GuestState) -> Self {
+        Self {
+            state,
+            value: None,
+            snapshot: None,
+        }
+    }
+}
+
+impl GuestOutcome {
+    fn done(value: GuestValue) -> Self {
+        Self {
+            value: Some(value),
+            ..GuestState::Done.into()
+        }
+    }
+
+    /// The end of a subagent. A cancelled one gives no value.
+    fn ended(record: AgentRecord) -> Self {
+        if record.status == AgentRecordStatus::Cancelled {
+            GuestState::Cancelled.into()
+        } else {
+            Self::done(GuestValue::Record(Box::new(record)))
+        }
+    }
 }
 
 /// Read an attempt or a watch from the active guest without parking the worker.
@@ -2365,74 +2246,61 @@ pub async fn guest_task(
     activation: &str,
     id: &str,
     mode: GuestTask,
-) -> Result<Value, ApiError> {
+) -> Result<GuestOutcome, ApiError> {
     require_activation(gw, sid, activation)?;
-    let Some(a) = gw
-        .team()
-        .attempts
-        .lock()
-        .get(&format!("{sid}:{id}"))
-        .cloned()
-    else {
-        return if gw
-            .team()
-            .watches
-            .lock()
-            .contains_key(&(sid.into(), id.into()))
-        {
-            Ok(match ready_watch(gw, sid, id).await? {
-                Some(Value::Null) => json!({"state":"cancelled"}),
-                Some(batch) if mode == GuestTask::Inspect => {
-                    json!({"state":"done","value":batch,"snapshot":batch})
-                }
-                Some(batch) => json!({"state":"done","value":batch}),
-                None => json!({"state":"running"}),
-            })
-        } else {
-            Ok(json!({"state":"missing"}))
-        };
+    let key = format!("{sid}:{id}");
+    let Some(attempt) = gw.team().attempts.lock().get(&key).cloned() else {
+        return guest_watch(gw, sid, id, mode).await;
     };
-    if let Some(value) = a.record {
-        return Ok(inspected(mode, guest_outcome(value.clone()), value));
+    let is_inspected = mode == GuestTask::Inspect;
+    let with_snapshot = |outcome: GuestOutcome, record: AgentRecord| GuestOutcome {
+        snapshot: is_inspected.then(|| GuestValue::Record(Box::new(record))),
+        ..outcome
+    };
+    if let Some(record) = attempt.record {
+        return Ok(with_snapshot(GuestOutcome::ended(record.clone()), record));
     }
-    let Some(row) = gw.services().store.agent_get(a.child.clone()).await? else {
-        return Ok(json!({"state":"missing"}));
+    let Some(row) = gw.services().store.agent_get(attempt.child.clone()).await? else {
+        return Ok(GuestState::Missing.into());
     };
-    if mode == GuestTask::Inspect {
-        let value = record(gw, &row).await?;
-        let state = if terminal(&row["status"]) {
-            guest_outcome(value.clone())
-        } else {
-            json!({"state":"running"})
-        };
-        Ok(inspected(mode, state, value))
-    } else if terminal(&row["status"]) {
-        Ok(guest_outcome(record(gw, &row).await?))
-    } else if mode == GuestTask::Await && gw.team().requests.lock().contains_key(&a.child) {
-        if let Some(a) = gw.team().attempts.lock().get_mut(&format!("{sid}:{id}")) {
-            a.detached = true;
+    if row.status.is_terminal() {
+        let record = record(gw, &row).await?;
+        return Ok(with_snapshot(GuestOutcome::ended(record.clone()), record));
+    }
+    if is_inspected {
+        let record = record(gw, &row).await?;
+        return Ok(with_snapshot(GuestState::Running.into(), record));
+    }
+    if !gw.team().requests.lock().contains_key(&attempt.child) {
+        return Ok(GuestState::Running.into());
+    }
+    if let Some(attempt) = gw.team().attempts.lock().get_mut(&key) {
+        attempt.detached = true;
+    }
+    Ok(GuestState::Detached.into())
+}
+
+async fn guest_watch(
+    gw: &Gateway,
+    sid: &str,
+    id: &str,
+    mode: GuestTask,
+) -> Result<GuestOutcome, ApiError> {
+    let key = (sid.into(), id.into());
+    if !gw.team().watches.lock().contains_key(&key) {
+        return Ok(GuestState::Missing.into());
+    }
+    Ok(match ready_watch(gw, sid, id).await? {
+        None => GuestState::Running.into(),
+        Some(Ready::Cancelled) => GuestState::Cancelled.into(),
+        Some(Ready::Batch(batch)) => {
+            let batch = GuestValue::Batch(batch);
+            GuestOutcome {
+                snapshot: (mode == GuestTask::Inspect).then(|| batch.clone()),
+                ..GuestOutcome::done(batch)
+            }
         }
-        Ok(json!({"state":"detached"}))
-    } else {
-        Ok(json!({"state":"running"}))
-    }
-}
-
-fn inspected(mode: GuestTask, mut state: Value, record: Value) -> Value {
-    if mode == GuestTask::Inspect
-        && let Some(fields) = state.as_object_mut()
-    {
-        fields.insert("snapshot".into(), record);
-    }
-    state
-}
-
-fn guest_outcome(record: Value) -> Value {
-    if record["status"] == "cancelled" {
-        json!({"state":"cancelled"})
-    } else {
-        json!({"state":"done","value":record})
-    }
+    })
 }
 
 pub(crate) async fn task_status(
@@ -2440,25 +2308,21 @@ pub(crate) async fn task_status(
     owner: &str,
     id: &str,
     include_record: bool,
-) -> Result<Option<Value>, ApiError> {
-    let a = gw
-        .team()
-        .attempts
-        .lock()
-        .get(&format!("{owner}:{id}"))
-        .cloned();
-    let Some(a) = a else {
+) -> Result<Option<TaskStatus>, ApiError> {
+    let key = format!("{owner}:{id}");
+    let Some(attempt) = gw.team().attempts.lock().get(&key).cloned() else {
         return Ok(None);
     };
-    let Some(row) = gw.services().store.agent_get(a.child.clone()).await? else {
+    let child = attempt.child.clone();
+    let Some(row) = gw.services().store.agent_get(child).await? else {
         return Ok(None);
     };
-    let mut reply = json!({"task":attempt_task(id,&a)});
+    let mut reply = TaskStatus::new(attempt_task(id, &attempt));
     if include_record {
-        reply["record"] = match a.record {
+        reply.record = Some(match attempt.record {
             Some(saved) => saved,
             None => record(gw, &row).await?,
-        };
+        });
     }
     Ok(Some(reply))
 }
@@ -2466,8 +2330,20 @@ pub(crate) async fn task_status(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::race;
+    use crate::{store::StoreFuture, testing::race};
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    fn child(id: &str, team: &str, status: AgentStatus) -> Agent {
+        let leader = || "leader".into();
+        let task = "check".to_owned();
+        Agent::new(id.into(), leader(), leader(), team.into(), task, status, 1)
+    }
+
+    fn reply_to(id: u64) -> CouncilEntry {
+        let entry = json!({"entry_id":8,"thread_id":7,"space_id":"space","content":"yes","ping":[],
+            "author_session_id":"leader","created_at":1,"source":"host","reply_to":id});
+        serde_json::from_value(entry).unwrap()
+    }
 
     #[test]
     fn a_sticky_account_leads_and_keeps_the_same_model_on_the_other_accounts() {
@@ -2495,13 +2371,12 @@ mod tests {
     fn long_subagent_titles_do_not_reject_the_batch_or_shorten_the_task() {
         let task = "Verify the changes on both hosts. ".repeat(10);
         for batch in [false, true] {
-            let mut args = json!({"task": task, "title": "Ł".repeat(65)});
-            check_spawn(&mut args, batch).unwrap();
-            assert_eq!(args["task"], task);
-            assert_eq!(args["title"].as_str().unwrap().chars().count(), 60);
+            let args = |title: Value| json!({"task":task, "title":title});
+            let request = read_spawn(args("Ł".repeat(65).into()), batch).unwrap();
+            assert_eq!(request.task, task);
+            assert_eq!(request.title.unwrap().chars().count(), 60);
             for invalid in [json!(" "), json!("two\nlines"), json!(42)] {
-                args["title"] = invalid;
-                assert!(check_spawn(&mut args, batch).is_err());
+                assert!(read_spawn(args(invalid), batch).is_err());
             }
         }
     }
@@ -2522,9 +2397,9 @@ mod tests {
         team.attempts.lock().get_mut("leader:a1").unwrap().detached = true;
         assert!(team.is_detached("child"));
         assert!(!team.is_detached("leader"));
-        let row = attempt_task("a1", &team.attempts.lock()["leader:a1"]);
-        assert_eq!(row["detached"], true);
-        team.attempts.lock().get_mut("leader:a1").unwrap().record = Some(json!({"status":"done"}));
+        assert!(attempt_task("a1", &team.attempts.lock()["leader:a1"]).detached);
+        let record = AgentRecord::new("child".into(), AgentRecordStatus::Completed);
+        team.attempts.lock().get_mut("leader:a1").unwrap().record = Some(record);
         assert!(!team.is_detached("child"));
     }
 
@@ -2549,21 +2424,16 @@ mod tests {
         assert!(!team.has_open_question("leader", 6));
         assert!(!team.has_open_question("other", 8));
         assert!(team.has_open_question("leader", 7));
-        team.published(&json!({"reply_to":7}));
+        team.published(&reply_to(7));
         assert!(!team.has_open_question("leader", 8));
     }
 
     #[test]
     fn finished_dependency_does_not_block_an_unfinished_sibling() {
-        let completed = json!({"status":"completed"});
-        let running = json!({"status":"running"});
-        let failed = json!({"status":"failed"});
-        assert_eq!(dependency_status(&[&completed]), "queued");
-        assert_eq!(dependency_status(&[&completed, &running]), "waiting");
-        assert_eq!(
-            dependency_status(&[&completed, &running, &failed]),
-            "blocked"
-        );
+        use AgentStatus::{Blocked, Completed, Failed, Queued, Running, Waiting};
+        assert_eq!(dependency_status(&[Completed]), Queued);
+        assert_eq!(dependency_status(&[Completed, Running]), Waiting);
+        assert_eq!(dependency_status(&[Completed, Running, Failed]), Blocked);
     }
 
     #[test]
@@ -2603,9 +2473,9 @@ mod tests {
             |team| team.open("leader", "one", 1, "?"),
             |team| team.open("leader", "two", 2, "?"),
             |team| {
-                let (batch, _) = team.batch("epoch", "leader", 0);
-                assert_eq!(batch["cursor"], "epoch:leader:2");
-                assert_eq!(batch["requests"].as_array().unwrap().len(), 2);
+                let batch = team.batch("epoch", "leader", 0);
+                assert_eq!(batch.cursor, "epoch:leader:2");
+                assert_eq!(batch.requests.len(), 2);
             },
         );
     }
@@ -2626,13 +2496,14 @@ mod tests {
             );
         }
         team.open("leader", "child", 7, "May I?");
-        team.published(&json!({"reply_to":7}));
+        team.published(&reply_to(7));
         let watches = team.watches.lock();
+        let Some(Ready::Batch(batch)) = &watches[&("leader".into(), "w1".into())].ready else {
+            panic!("the watch is not ready");
+        };
         assert_eq!(
-            watches[&("leader".into(), "w1".into())].ready,
-            Some(
-                json!({"cursor":"epoch:leader:1","requests":[{"session_id":"child","entry_id":7}],"pings":[]})
-            )
+            json!(batch),
+            json!({"cursor":"epoch:leader:1","requests":[{"session_id":"child","entry_id":7}],"pings":[]})
         );
         assert!(watches[&("other".into(), "w1".into())].ready.is_none());
         drop(watches);
@@ -2852,61 +2723,51 @@ mod tests {
         )
     }
 
-    struct Rows(Lock<Vec<Value>>);
+    #[derive(Default)]
+    struct Rows {
+        agents: Vec<Agent>,
+        patches: Lock<Vec<AgentPatch>>,
+    }
+
+    fn rows(agents: Vec<Agent>) -> Arc<Rows> {
+        let patches = Lock::default();
+        Arc::new(Rows { agents, patches })
+    }
+
     impl crate::store::Store for Rows {
-        fn session_get(
-            &self,
-            _: String,
-        ) -> crate::store::StoreFuture<'_, Option<crate::store::SessionFacts>> {
+        fn session_get(&self, _: String) -> StoreFuture<'_, Option<SessionFacts>> {
             Box::pin(async { Ok(None) })
         }
-        fn agent_get(&self, id: String) -> crate::store::StoreFuture<'_, Option<Value>> {
-            let row = self
-                .0
-                .lock()
-                .iter()
-                .find(|r| r["session_id"] == id)
-                .cloned();
-            Box::pin(async move { Ok(row) })
+        fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Agent>> {
+            let row = self.agents.iter().find(|row| row.session_id.as_str() == id);
+            Box::pin(async move { Ok(row.cloned()) })
         }
-        fn agent_list(&self, leader: String) -> crate::store::StoreFuture<'_, Vec<Value>> {
-            let rows = self
-                .0
-                .lock()
-                .iter()
-                .filter(|r| r["leader_id"] == leader)
-                .cloned()
-                .collect();
+        fn agent_list(&self, leader: String) -> StoreFuture<'_, Vec<Agent>> {
+            let mut rows = self.agents.clone();
+            rows.retain(|row| row.leader_id.as_str() == leader);
             Box::pin(async move { Ok(rows) })
         }
-        fn team_clocks(&self, _: String) -> crate::store::StoreFuture<'_, Vec<Value>> {
-            Box::pin(async {
-                Ok(vec![
-                    json!({"turn_id":"t1","worked_ms":30}),
-                    json!({"turn_id":"t2","worked_ms":5,"busy_started_at":9}),
-                    json!({"turn_id":"gone","worked_ms":1}),
-                ])
-            })
+        fn team_clocks(&self, _: String) -> StoreFuture<'_, Vec<TeamClock>> {
+            let mut busy = TeamClock::new("t2".into(), 5);
+            busy.busy_started_at = Some(9);
+            let (first, gone) = (
+                TeamClock::new("t1".into(), 30),
+                TeamClock::new("gone".into(), 1),
+            );
+            Box::pin(async { Ok(vec![first, busy, gone]) })
         }
-        fn agent_answer(&self, _: String, _: i64) -> crate::store::StoreFuture<'_, Option<Value>> {
+        fn agent_answer(&self, _: String, _: u64) -> StoreFuture<'_, Option<Vec<Block>>> {
             Box::pin(async { Ok(None) })
         }
-        fn agent_patch(
-            &self,
-            id: String,
-            patch: Value,
-        ) -> crate::store::StoreFuture<'_, Option<Value>> {
-            self.0.lock().push(json!({"patched":id,"patch":patch}));
+        fn agent_patch(&self, _: String, patch: AgentPatch) -> StoreFuture<'_, Option<Agent>> {
+            self.patches.lock().push(patch);
             Box::pin(async { Ok(None) })
         }
     }
 
     #[test]
     fn only_a_leader_can_cancel_a_child_by_id() {
-        let store = Arc::new(Rows(Lock::new(vec![json!({
-            "id":"a1", "session_id":"child", "parent_id":"leader",
-            "leader_id":"leader", "status":"queued"
-        })])));
+        let store = rows(vec![child("child", "t1", AgentStatus::Queued)]);
         let gw = team_gateway(store.clone());
         for (actor, args, status) in [
             ("child", json!({"task":"child"}), 409),
@@ -2917,76 +2778,70 @@ mod tests {
             let error = crate::testing::ready(cancel_by_id(&gw, actor, args)).unwrap_err();
             assert_eq!(error.status, status);
         }
-        assert_eq!(store.0.lock().len(), 1);
+        assert!(store.patches.lock().is_empty());
     }
 
     #[test]
     fn child_notes_and_activity_reach_the_leader_and_survive_reattach() {
         use crate::testing::ready;
         use vis_events::Kind;
-        let row = json!({"session_id":"a","leader_id":"leader","team_id":"t1","status":"running"});
-        let gw = team_gateway(Arc::new(Rows(Lock::new(vec![row.clone()]))));
+        let row = child("a", "t1", AgentStatus::Running);
+        let gw = team_gateway(rows(vec![row.clone()]));
         ready(child_started(&gw, &row)).unwrap();
         let hub = gw.services().events.hub();
         let start = hub.head("leader").unwrap();
-        let event = |kind, payload: Value| progress_field(kind, payload.as_object().unwrap());
-        assert_eq!(
-            event(
-                Kind::StepText,
-                json!({"field":"thinking","text":"private","offset":0})
-            ),
-            None
-        );
+        let event = |kind, payload: Value| progress(kind, payload.as_object().unwrap());
+        let delta = |field: &str, text: &str| {
+            json!({"turn_id":"t","step_id":"t:1","base_revision":1,"revision":2,
+                "field":field,"offset":0,"text":text})
+        };
+        assert_eq!(event(Kind::StepText, delta("thinking", "private")), None);
+        let row = json!({"id":"r1","sequence":1,"operation":"read","presenter":"generic",
+            "signal":"generic","state":"running","summary":"","resources":[],"evidence":[],
+            "presentation":{"headline":"Reading","summary":"src.rs","content":[]}});
+        let activity = json!({"state":"running","rows":[row],
+            "counts":{"running":1,"succeeded":0,"failed":0,"cancelled":0}});
+        let block = json!({"turn_id":"t","step_id":"t:1","base_revision":2,"revision":3,
+            "block":{"id":"t:1:0","index":0,"status":"running","activity":activity}});
         for (kind, fields) in [
             (
                 Kind::StepText,
-                json!({"field":"assistant_prose","offset":0,"text":"Checking workers."}),
+                delta("assistant_prose", "Checking workers."),
             ),
-            (
-                Kind::BlockUpdated,
-                json!({"block":{"activity":{"rows":[{"presentation":{"headline":"Reading","summary":"src.rs"},"state":"running"}]}}}),
-            ),
+            (Kind::BlockUpdated, block),
         ] {
-            let (field, text) = event(kind, fields).unwrap();
-            ready(child_progress(&gw, "a", field, text.clone())).unwrap();
-            ready(child_progress(&gw, "a", field, text)).unwrap();
+            let progress = event(kind, fields).unwrap();
+            ready(child_progress(&gw, "a", progress.clone())).unwrap();
+            ready(child_progress(&gw, "a", progress)).unwrap();
         }
         assert_eq!(hub.head("leader"), Some(start + 2));
         let (agents, clocks) = ready(team_frame(&gw, "leader")).unwrap();
-        assert_eq!(agents[0]["note"], "Checking workers.");
-        assert_eq!(agents[0]["activity"], "Reading src.rs");
-        assert_eq!(clocks[0]["turn_id"], "t1");
+        assert_eq!(agents[0].note.as_deref(), Some("Checking workers."));
+        assert_eq!(agents[0].activity.as_deref(), Some("Reading src.rs"));
+        assert_eq!(clocks[0].turn_id, "t1".into());
     }
 
     #[test]
     fn attach_team_frame_gives_each_agent_with_its_leader_turns_and_clocks() {
         use crate::testing::ready;
-        let row = |id: &str, team: &str, turns: Value| {
-            json!({"session_id":id,"parent_id":"leader","leader_id":"leader","team_id":team,
-                "task":"check","status":"completed","iterations_used":1,
-                "spawn_key":"k","spawn_fingerprint":"f","turn_ids":turns})
-        };
-        let store = Arc::new(Rows(Lock::new(vec![
-            row("a", "t1", Value::Null),
-            row("b", "t1", json!(["t1", "t3"])),
-            row("c", "t2", Value::Null),
-        ])));
-        let gw = team_gateway(store);
+        let row = |id: &str, team: &str| child(id, team, AgentStatus::Completed);
+        let mut later = row("b", "t1");
+        later.turn_ids = Some(vec!["t1".into(), "t3".into()]);
+        let gw = team_gateway(rows(vec![row("a", "t1"), later, row("c", "t2")]));
         let (agents, clocks) = ready(team_frame(&gw, "leader")).unwrap();
-        let turns: Vec<_> = agents.iter().map(|a| a["turn_ids"].clone()).collect();
+        let turns: Vec<_> = agents.iter().map(|a| json!(a.turn_ids)).collect();
         assert_eq!(turns, [json!(["t1"]), json!(["t1", "t3"]), json!(["t2"])]);
-        assert!(agents.iter().all(|a| a.get("spawn_key").is_none()));
         assert_eq!(
-            clocks,
-            [
-                json!({"turn_id":"t1","worked_ms":30}),
-                json!({"turn_id":"t2","worked_ms":5,"busy_started_at":9}),
-            ]
+            json!(clocks),
+            json!([
+                {"turn_id":"t1","worked_ms":30},
+                {"turn_id":"t2","worked_ms":5,"busy_started_at":9},
+            ])
         );
         // A subagent sees the members of its own team.
         let (agents, _) = ready(team_frame(&gw, "a")).unwrap();
-        let ids: Vec<_> = agents.iter().map(|a| a["session_id"].clone()).collect();
-        assert_eq!(ids, [json!("a"), json!("b")]);
+        let ids: Vec<_> = agents.iter().map(|a| a.session_id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
         // A session without a team gives empty lists.
         assert_eq!(ready(team_frame(&gw, "other")).unwrap(), (vec![], vec![]));
     }
@@ -3014,17 +2869,16 @@ mod tests {
                 Box::pin(async { Ok(json!({})) })
             }
         }
-        for status in ["completed", "failed", "cancelled", "blocked"] {
-            let store = Arc::new(Rows(Lock::new(vec![json!({
-                "session_id":"a","leader_id":"leader","status":"running"
-            })])));
+        for status in AgentStatus::ALL.iter().filter(|s| s.is_terminal()) {
+            let row = child("a", "t1", AgentStatus::Running);
+            let store = rows(vec![row.clone()]);
             let shell = Arc::new(Shell::default());
             let released = Arc::new(Released::default());
             let gw = team_gateway_with(store, shell.clone(), released.clone());
-            ready(finish(&gw, "leader", &json!({}), "completed")).unwrap();
+            ready(finish(&gw, "leader", &row, AgentStatus::Completed)).unwrap();
             assert!(shell.0.lock().is_empty());
             assert!(released.0.lock().is_empty());
-            ready(finish(&gw, "a", &json!({}), status)).unwrap();
+            ready(finish(&gw, "a", &row, *status)).unwrap();
             assert_eq!(*shell.0.lock(), vec![("a".into(), WorkCall::OwnerEnded)]);
             // The finished child gives back its extension workers too.
             assert_eq!(*released.0.lock(), vec!["a".to_owned()]);
@@ -3032,31 +2886,27 @@ mod tests {
     }
 
     #[test]
-    fn finish_keeps_the_leader_turns_of_the_agent() {
-        use crate::testing::ready;
-        let store = Arc::new(Rows(Lock::new(vec![json!({
-            "session_id":"a","leader_id":"leader","team_id":"t1","status":"running",
-            "turn_ids":["t1","t3"],"result":null
-        })])));
-        let gw = team_gateway(store.clone());
-        ready(finish(&gw, "a", &json!({}), "completed")).unwrap();
-        let rows = store.0.lock();
-        let patch = &rows.last().unwrap()["patch"];
-        assert_eq!(patch["status"], "completed");
-        assert!(patch.get("turn_ids").is_none(), "{patch}");
-    }
-
-    #[test]
     fn rate_limit_card_takes_precedence_over_other_failures() {
-        let route = json!({"provider":"primary","model":"model"});
         let content = json!([
-            {"type":"error","code":"provider_transport","message":"Transport failed"},
-            {"type":"error","code":"provider_rate_limit","provider":"backup","title":"Provider rate-limited"},
+            {"type":"notice","id":"n","code":"provider_retry","message":"Retried"},
+            {"type":"error","id":"e1","code":"provider_transport","message":"Transport failed"},
+            {"type":"error","id":"e2","code":"provider_rate_limit","message":"429","provider":"backup",
+                "title":"Provider rate-limited"},
         ]);
+        let failure = |blocks: Value| json!(turn_failure(Block::read_all(blocks).as_deref(), None));
         assert_eq!(
-            turn_failure(&route, Some(&content), None),
-            json!({"code":"rate_limited","message":"Provider rate-limited","provider":"backup","model":"model"})
+            failure(content.clone()),
+            json!({"code":"rate_limited","message":"Provider rate-limited"})
         );
+        assert_eq!(
+            failure(json!([content[1]])),
+            json!({"code":"provider_failed","message":"Transport failed"})
+        );
+        assert_eq!(
+            failure(json!([content[0]])),
+            json!({"code":"turn_failed","message":"The child turn failed."})
+        );
+        assert_eq!(failure(Value::Null)["code"], "not_started");
     }
 }
 

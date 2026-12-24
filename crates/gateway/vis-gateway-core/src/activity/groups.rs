@@ -1,44 +1,39 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
+use vis_contract::activity::{Content, Section};
+
+/// What the first row of a group says of the whole group.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Head {
+    operation: Option<String>,
+    summary: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    summary_format: Option<TextFormat>,
+    result_summary: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    result_format: Option<TextFormat>,
+}
 
 pub(super) struct Record {
-    extension: Option<String>,
-    head: Value,
-    row: Value,
+    pub(super) extension: Option<String>,
+    pub(super) head: Head,
+    pub(super) row: Row,
 }
 
 impl Record {
-    pub(super) fn new(raw: &Value, row: Value) -> Self {
-        Self {
-            extension: raw["extension"].as_str().map(str::to_owned),
-            head: Value::Object(take(
-                &raw["group_head"],
-                &[
-                    "operation",
-                    "summary",
-                    "summary_format",
-                    "result_summary",
-                    "result_format",
-                ],
-            )),
-            row,
-        }
-    }
-
     fn handle(&self) -> Option<(Option<&str>, &str)> {
-        self.row["handle_id"]
-            .as_str()
-            .map(|id| (self.extension.as_deref(), id))
+        let id = self.row.handle_id.as_deref()?;
+        Some((self.extension.as_deref(), id))
     }
 
     fn token(&self) -> Option<&str> {
-        (self.row["presenter"] == "observation")
-            .then(|| self.row["group_token"].as_str())
-            .flatten()
+        let is_observation = self.row.presenter == Presenter::Observation;
+        self.row.group_token.as_deref().filter(|_| is_observation)
     }
 }
 
-fn unique(values: impl IntoIterator<Item = Value>) -> Vec<Value> {
+fn unique<T: PartialEq>(values: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut list = Vec::new();
     for value in values {
         if !list.contains(&value) {
@@ -48,163 +43,117 @@ fn unique(values: impl IntoIterator<Item = Value>) -> Vec<Value> {
     list
 }
 
-fn text(value: &Value) -> Option<Value> {
-    value
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(|s| json!({"type":"text","text":s}))
+fn text(text: &str) -> Option<Content> {
+    let text = Some(text).filter(|text| !text.is_empty())?;
+    Some(Content::Text { text: text.into() })
 }
 
-fn receipt(rows: &[&Record]) -> Value {
-    let Some((last, previous)) = rows.split_last() else {
-        return Value::Null;
-    };
-    let current = &last.row;
-    let views = previous
-        .iter()
-        .map(|r| &r.row["presentation"])
-        .filter(|v| v.is_object())
-        .collect::<Vec<_>>();
-    let mut latest = current["presentation"].as_object().cloned().unwrap_or_else(|| {
-        take(&json!({"headline":views.last().and_then(|v|v["headline"].as_str()).unwrap_or("Activity"),"summary":current["result_summary"].as_str().or_else(||current["summary"].as_str()).unwrap_or_default(),"content":[]}), &["headline","summary","content"])
+/// What a row of a receipt shows: its content, else its summaries.
+fn shown(row: &Row) -> Vec<Content> {
+    let view = row.presentation.as_ref();
+    if let Some(view) = view.filter(|view| !view.content.is_empty()) {
+        return view.content.clone();
+    }
+    let summary = view.and_then(|view| text(&view.summary));
+    let result = row.result_summary.as_deref().and_then(text);
+    summary.into_iter().chain(result).collect()
+}
+
+/// The last row of a handle, with the distinct details and errors of the rows before it.
+fn receipt(previous: &[&Record], current: &Row) -> Presentation {
+    let previous = || previous.iter().map(|record| &record.row);
+    let views = || previous().filter_map(|row| row.presentation.as_ref());
+    let mut latest = current.presentation.clone().unwrap_or_else(|| {
+        let headline = views()
+            .next_back()
+            .map_or("Activity", |view| &view.headline);
+        let summary = current.result_summary.as_ref();
+        let summary = summary.unwrap_or(&current.summary).clone();
+        Presentation::new(headline.into(), summary, Vec::new())
     });
-    let mut visible = latest
-        .get("content")
-        .into_iter()
-        .flat_map(array)
-        .cloned()
-        .collect::<Vec<_>>();
-    visible.extend(
-        [
-            latest.get("summary").and_then(text),
-            text(&current["result_summary"]),
-        ]
-        .into_iter()
-        .flatten(),
-    );
-    let older = unique(
-        previous
-            .iter()
-            .flat_map(|r| {
-                let v = &r.row["presentation"];
-                let content = array(&v["content"]).cloned().collect::<Vec<_>>();
-                if content.is_empty() {
-                    [text(&v["summary"]), text(&r.row["result_summary"])]
-                        .into_iter()
-                        .flatten()
-                        .collect()
-                } else {
-                    content
-                }
-            })
-            .filter(|v| !visible.contains(v)),
-    );
-    let mut sections = latest
-        .remove("sections")
-        .and_then(|v| {
-            if let Value::Array(a) = v {
-                Some(a)
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default();
-    let old_sections = unique(
-        views
-            .iter()
-            .flat_map(|r| array(&r["sections"]))
-            .filter(|v| !sections.contains(v))
-            .cloned(),
-    );
-    let errors = unique(rows.iter().filter_map(|r| text(&r.row["error_summary"])));
-    if current["state"] == "failed" {
-        latest.insert("headline".into(), json!("Activity failed"));
-        latest.insert(
-            "summary".into(),
-            current
-                .get("error_summary")
-                .unwrap_or(&current["summary"])
-                .clone(),
-        );
+    let mut visible = latest.content.clone();
+    visible.extend(text(&latest.summary));
+    visible.extend(current.result_summary.as_deref().and_then(text));
+    let older = previous().flat_map(shown);
+    let older = unique(older.filter(|content| !visible.contains(content)));
+    let mut sections = latest.sections.take().unwrap_or_default();
+    let old_sections = views().flat_map(|view| view.sections.iter().flatten());
+    let old_sections = old_sections.filter(|section| !sections.contains(section));
+    let old_sections = unique(old_sections.cloned());
+    let all = previous().chain([current]);
+    let errors = unique(all.filter_map(|row| text(row.error_summary.as_deref()?)));
+    if current.state == State::Failed {
+        latest.headline = "Activity failed".into();
+        let error = current.error_summary.as_ref();
+        latest.summary = error.unwrap_or(&current.summary).clone();
     }
     if !older.is_empty() {
-        sections.push(json!({"headline":"Earlier details","summary":format!("{} distinct items",older.len()),"content":older}));
+        let summary = format!("{} distinct items", older.len());
+        sections.push(Section::new("Earlier details".into(), summary, older));
     }
     sections.extend(old_sections);
     if !errors.is_empty() {
-        sections.push(json!({"headline":"Errors","summary":format!("{} distinct errors",errors.len()),"content":errors}));
+        let summary = format!("{} distinct errors", errors.len());
+        sections.push(Section::new("Errors".into(), summary, errors));
     }
-    if !sections.is_empty() {
-        latest.insert("sections".into(), Value::Array(sections));
-    }
-    Value::Object(latest)
+    latest.sections = Some(sections).filter(|sections| !sections.is_empty());
+    latest
 }
 
-fn grouped(rows: &[&Record], observation: bool) -> Value {
-    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
-        return Value::Null;
-    };
-    let row = &first.row;
-    let view = (!observation).then(|| receipt(rows));
-    let state = if observation {
-        ["failed", "cancelled", "running"]
+/// One row for `rows`, with the rows as its children: the updates of one handle, or observations
+/// that follow each other.
+fn grouped(rows: &[&Record], is_observation: bool) -> Option<Row> {
+    let Record { head, row, .. } = rows.first()?;
+    let (last, previous) = rows.split_last()?;
+    let view = (!is_observation).then(|| receipt(previous, &last.row));
+    let state = if is_observation {
+        [State::Failed, State::Cancelled, State::Running]
             .into_iter()
-            .find(|state| rows.iter().any(|r| r.row["state"] == *state))
-            .unwrap_or("succeeded")
+            .find(|state| rows.iter().any(|record| record.row.state == *state))
+            .unwrap_or(State::Succeeded)
     } else {
-        last.row["state"].as_str().unwrap_or("idle")
+        last.row.state
     };
-    let summary = view
-        .as_ref()
-        .and_then(|v| v["summary"].as_str())
-        .filter(|v| !v.is_empty())
-        .or_else(|| first.head["summary"].as_str())
-        .map_or_else(
-            || {
-                if observation {
-                    format!("observations · {} operations", rows.len())
-                } else {
-                    row["summary"].as_str().unwrap_or_default().into()
-                }
-            },
-            str::to_owned,
-        );
-    let operation = if observation {
-        first.head["operation"].as_str().unwrap_or("observations")
+    let (operation, summary) = if is_observation {
+        let operation = head.operation.as_deref().unwrap_or("observations");
+        let count = format!("observations · {} operations", rows.len());
+        (operation, count)
     } else {
-        row["operation"].as_str().unwrap_or_default()
+        (row.operation.as_str(), row.summary.clone())
     };
-    let resources = unique(
-        rows.iter()
-            .flat_map(|r| array(&r.row["resources"]))
-            .cloned(),
-    )
-    .into_iter()
-    .take(8)
-    .collect::<Vec<_>>();
-    let duration = rows
-        .iter()
-        .filter_map(|r| r.row["duration_ms"].as_i64())
-        .fold(0_i64, i64::saturating_add);
-    let mut group = json!({"id":format!("group-{}",row["group_token"].as_str().or_else(||row["id"].as_str()).unwrap_or_default()),"sequence":row["sequence"],"operation":operation,
-        "presenter":row["presenter"],"signal":row["signal"],"state":state,"summary":summary,"duration_ms":duration,"resources":resources,"evidence":[],
-        "children":rows.iter().map(|r|&r.row).collect::<Vec<_>>()});
-    if let Some(view) = view {
-        group["presentation"] = view;
-        group["handle_id"] = row["handle_id"].clone();
-    } else {
-        group["fallback"] = fallback(&group);
+    let shown = view.as_ref().map(|view| &view.summary);
+    let shown = shown.filter(|summary| !summary.is_empty());
+    let resources = rows.iter().flat_map(|record| &record.row.resources);
+    let mut resources = unique(resources.cloned());
+    resources.truncate(RESOURCES);
+    let durations = rows.iter().filter_map(|record| record.row.duration_ms);
+    let token = row.group_token.as_ref().unwrap_or(&row.id);
+    let mut group = Row {
+        id: format!("group-{token}"),
+        sequence: row.sequence,
+        presenter: row.presenter,
+        state,
+        resources,
+        duration_ms: Some(durations.fold(0, u64::saturating_add)),
+        summary_format: head.summary_format,
+        result_summary: head.result_summary.clone(),
+        result_format: head.result_format,
+        children: Some(rows.iter().map(|record| record.row.clone()).collect()),
+        handle_id: row.handle_id.clone().filter(|_| !is_observation),
+        ..Row::quiet(
+            operation.into(),
+            row.signal,
+            shown.or(head.summary.as_ref()).cloned().unwrap_or(summary),
+        )
+    };
+    if view.is_none() {
+        group.fallback = Some(fallback(&group));
     }
-    if let Some(fields) = group.as_object_mut() {
-        fields.extend(take(
-            &first.head,
-            &["summary_format", "result_summary", "result_format"],
-        ));
-    }
-    group
+    group.presentation = view;
+    Some(group)
 }
 
-pub(super) fn rows<'a>(rows: impl Iterator<Item = &'a Record>) -> Vec<Value> {
+pub(super) fn rows<'a>(rows: impl Iterator<Item = &'a Record>) -> Vec<Row> {
     let rows = rows.collect::<Vec<_>>();
     let mut by_handle = BTreeMap::<_, Vec<_>>::new();
     for row in &rows {
@@ -219,10 +168,10 @@ pub(super) fn rows<'a>(rows: impl Iterator<Item = &'a Record>) -> Vec<Value> {
         if let Some(key) = row.handle()
             && let Some(members) = by_handle.get(&key)
             && members.len() > 1
-            && !members.iter().all(|r| r.row["presenter"] == "shell")
+            && !members.iter().all(|r| r.row.presenter == Presenter::Shell)
         {
             if emitted.insert(key) {
-                result.push(grouped(members, false));
+                result.extend(grouped(members, false));
             }
         } else if let Some(token) = row.token() {
             let mut members = vec![row];
@@ -234,11 +183,11 @@ pub(super) fn rows<'a>(rows: impl Iterator<Item = &'a Record>) -> Vec<Value> {
                 members.push(peer);
                 iter.next();
             }
-            result.push(if members.len() > 1 {
-                grouped(&members, true)
+            if members.len() > 1 {
+                result.extend(grouped(&members, true));
             } else {
-                row.row.clone()
-            });
+                result.push(row.row.clone());
+            }
         } else {
             result.push(row.row.clone());
         }
@@ -250,43 +199,56 @@ pub(super) fn rows<'a>(rows: impl Iterator<Item = &'a Record>) -> Vec<Value> {
 mod tests {
     use super::*;
 
-    fn record(
-        sequence: i64,
-        presenter: &str,
-        key: &str,
-        value: &str,
-        state: &str,
-        summary: &str,
-    ) -> Record {
-        let mut row = json!({"id":format!("row-{sequence}"),"sequence":sequence,"operation":"cat","presenter":presenter,"state":state,"classification":"observation","summary":summary});
-        row[key] = json!(value);
-        Record::new(&row, project(&row).unwrap())
+    fn record(sequence: u64, state: State, summary: &str) -> Record {
+        let quiet = Row::quiet("cat".into(), Signal::Observation, summary.into());
+        Record {
+            extension: None,
+            head: Head::default(),
+            row: Row {
+                id: format!("row-{sequence}"),
+                sequence,
+                state,
+                ..quiet
+            },
+        }
+    }
+
+    fn observation(sequence: u64, state: State, summary: &str) -> Record {
+        let mut record = record(sequence, state, summary);
+        record.row.presenter = Presenter::Observation;
+        record.row.group_token = Some("find".into());
+        record
+    }
+
+    fn update(sequence: u64, state: State, summary: &str) -> Record {
+        let mut record = record(sequence, state, summary);
+        record.row.handle_id = Some("run".into());
+        record
     }
 
     #[test]
     fn groups_observations_and_handle_updates_without_losing_evidence() {
         let projection = rows(
             [
-                record(
-                    1,
-                    "observation",
-                    "group_token",
-                    "find",
-                    "succeeded",
-                    "first",
-                ),
-                record(2, "observation", "group_token", "find", "failed", "second"),
-                record(3, "generic", "handle_id", "run", "running", "start"),
-                record(4, "generic", "handle_id", "run", "succeeded", "end"),
+                observation(1, State::Succeeded, "first"),
+                observation(2, State::Failed, "second"),
+                update(3, State::Running, "start"),
+                update(4, State::Succeeded, "end"),
             ]
             .iter(),
         );
-        assert_eq!(projection.len(), 2);
-        assert_eq!(projection[0]["id"], "group-find");
-        assert_eq!(projection[0]["state"], "failed");
-        assert_eq!(projection[0]["children"][1]["summary"], "second");
-        assert_eq!(projection[1]["state"], "succeeded");
-        assert_eq!(projection[1]["presentation"]["summary"], "end");
-        assert_eq!(projection[1]["children"][0]["summary"], "start");
+        let [found, run] = &projection[..] else {
+            panic!("expected two groups: {projection:?}");
+        };
+        let children = |group: &Row| -> Vec<String> {
+            let rows = group.children.iter().flatten();
+            rows.map(|row| row.summary.clone()).collect()
+        };
+        assert_eq!(found.id, "group-find");
+        assert_eq!(found.state, State::Failed);
+        assert_eq!(children(found), ["first", "second"]);
+        assert_eq!(run.state, State::Succeeded);
+        assert_eq!(run.presentation.as_ref().unwrap().summary, "end");
+        assert_eq!(children(run), ["start", "end"]);
     }
 }

@@ -448,8 +448,8 @@ fn rehearse(prior: Option<&Path>) {
         let store = vis_store_sqlite::SqliteStore::open(home.join("vis.mdb")).unwrap();
         let mut spaces = store.space_list(None, ArchiveFilter::Include).unwrap();
         spaces.sort_by(|a, b| a.id.cmp(&b.id));
-        let pages = [&gid, &empty, &archived]
-            .map(|space| store.council_page(space, None, false, 0, 3).unwrap());
+        let pages =
+            [&gid, &empty, &archived].map(|space| store.council_page(space, None, 0, 3).unwrap());
         (spaces, pages)
     };
     let original_data = private_data();
@@ -459,17 +459,10 @@ fn rehearse(prior: Option<&Path>) {
         original_data.0.iter().map(|g| &g.id).collect::<Vec<_>>(),
         ids
     );
-    let [
-        vis_store::CouncilPage::Entries(rows),
-        vis_store::CouncilPage::Entries(blank),
-        vis_store::CouncilPage::Entries(old),
-    ] = &original_data.1
-    else {
-        panic!("expected Council entries")
-    };
+    let [rows, blank, old] = &original_data.1;
     assert_eq!(
         rows.iter().map(|row| row.entry_id).collect::<Vec<_>>(),
-        [thread, reply_id]
+        [thread, reply_id].map(i64::cast_unsigned)
     );
     assert!(blank.is_empty() && old.is_empty());
     let pending = home.join("activation.pending");

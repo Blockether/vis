@@ -1,5 +1,7 @@
 //! Run newline frames on an owned child, with an optional session root jail.
 
+use super::Stdio;
+use serde::Deserialize as _;
 use serde_json::Value;
 use std::{
     env, fs, io,
@@ -23,6 +25,8 @@ use vis_policy::Egress;
 pub(super) struct Jail {
     pub home: PathBuf,
     pub root: Option<PathBuf>,
+    /// Run the server in the jail of the operating system.
+    pub is_confined: bool,
     pub global: Value,
     pub raw: Value,
 }
@@ -67,9 +71,11 @@ impl stdio::Jail for Jail {
             let root = self.root.clone();
             let global = self.global.clone();
             let raw = self.raw.clone();
-            let confined = harden(&global);
+            let confined = self.is_confined;
             let start = crate::host::spawn_blocking(move || {
-                spawn(&home, root, &global, &raw, &definition.spec)
+                let spec = Stdio::deserialize(&definition.spec)?;
+                let policy = confined.then_some((&global, &raw));
+                spawn(&home, root, policy, &spec)
             })
             .await;
             let (
@@ -101,20 +107,17 @@ impl stdio::Jail for Jail {
     }
 }
 
-fn harden(global: &Value) -> bool {
-    global["jail"]["mcp_stdio"] == true
-}
-
+/// Start the server of `spec`. With `policy`, the global and the effective configuration,
+/// it runs in the jail.
 fn spawn(
     state: &Path,
     root: Option<PathBuf>,
-    global: &Value,
-    raw: &Value,
-    spec: &Value,
+    policy: Option<(&Value, &Value)>,
+    spec: &Stdio,
 ) -> io::Result<(Option<Scratch>, ProcessPipe)> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
     let resources = super::super::runtime::gateway_resources()?;
-    let name = Path::new(spec["command"].as_str().ok_or_else(bad)?);
+    let name = Path::new(&spec.command);
     let executable = if name.is_absolute() {
         name.canonicalize()?
     } else if name.components().count() == 1 {
@@ -131,21 +134,22 @@ fn spawn(
     } else {
         return Err(bad());
     };
-    if !harden(global) {
+    let Some((global, raw)) = policy else {
         let temp = env::temp_dir().canonicalize()?;
         let home = env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| state.to_owned());
-        let cwd = spec["cwd"]
-            .as_str()
+        let cwd = spec
+            .cwd
+            .as_ref()
             .and_then(|cwd| Path::new(cwd).canonicalize().ok())
             .filter(|cwd| cwd.is_dir())
             .map_or_else(env::current_dir, Ok)?;
         let path = env::var_os("PATH");
-        let command = command(executable, cwd, &home, &temp, path.as_deref(), spec)?;
+        let command = command(executable, cwd, &home, &temp, path.as_deref(), spec);
         let jail = vis_guest::jail::Jail::load(&resources, &temp)?;
         return Ok((None, jail.spawn_owned_pipe(&command)?));
-    }
+    };
     let (jail, scope, authority, scratch) =
         super::super::runtime::prepare(state, root, "mcp".into(), &resources, global, raw)?;
     let scratch = Scratch(scratch);
@@ -156,7 +160,7 @@ fn spawn(
     if scope.root != scratch.0 {
         profile.read_only.push(scope.root.clone());
     }
-    let cwd = spec["cwd"].as_str().map_or_else(
+    let cwd = spec.cwd.as_ref().map_or_else(
         || Ok(scope.root.clone()),
         |text| Path::new(text).canonicalize(),
     )?;
@@ -170,7 +174,7 @@ fn spawn(
     {
         return Err(bad());
     }
-    let command = command(executable, cwd, &scratch.0, &scratch.0, None, spec)?;
+    let command = command(executable, cwd, &scratch.0, &scratch.0, None, spec);
     let launcher = Launcher::new(
         jail,
         |_: &vis_guest::native::LaunchPurpose| {
@@ -189,8 +193,8 @@ fn command(
     home: &Path,
     temp: &Path,
     path: Option<&std::ffi::OsStr>,
-    spec: &Value,
-) -> io::Result<Command> {
+    spec: &Stdio,
+) -> Command {
     let mut command = Command::new(executable);
     command
         .env_clear()
@@ -201,22 +205,13 @@ fn command(
             "PATH",
             path.unwrap_or_else(|| std::ffi::OsStr::new("/usr/bin:/bin")),
         )
-        .args(
-            spec["args"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str),
-        );
-    for (name, value) in spec["env"].as_object().into_iter().flatten() {
+        .args(&spec.args);
+    for (name, value) in &spec.env {
         if !blocked_env(name.as_bytes()) && !matches!(name.as_str(), "HOME" | "TMPDIR" | "PATH") {
-            let value = value
-                .as_str()
-                .ok_or_else(|| io::Error::other("Invalid MCP environment value."))?;
             command.env(name, value);
         }
     }
-    Ok(command)
+    command
 }
 
 #[cfg(test)]
@@ -225,8 +220,7 @@ mod tests {
     use serde_json::json;
     use std::{
         io::Read,
-        process::Stdio,
-        thread,
+        process, thread,
         time::{Duration, Instant},
     };
     use vis_gateway_core::ports::Random;
@@ -242,11 +236,10 @@ mod tests {
             "command": "/bin/sh",
             "args": ["-c", "if printf marker >\"$1\"; then echo yes; else echo no; fi; exec /bin/sleep 60", "test", marker]
         });
-        for (global, output) in [
-            (json!({}), "yes"),
-            (json!({"jail":{"mcp_stdio":true}}), "no"),
-        ] {
-            let (scratch, mut pipe) = spawn(&state, None, &global, &global, &spec).unwrap();
+        let spec = Stdio::deserialize(&spec).unwrap();
+        let global = json!({"jail":{"mcp_stdio":true}});
+        for (policy, output) in [(None, "yes"), (Some((&global, &global)), "no")] {
+            let (scratch, mut pipe) = spawn(&state, None, policy, &spec).unwrap();
             let pid = pipe.child.id();
             let end = Instant::now() + Duration::from_secs(5);
             let mut buf = [0; 16];
@@ -273,7 +266,7 @@ mod tests {
                 !Command::new("/bin/kill")
                     .arg("-0")
                     .arg(pid.to_string())
-                    .stderr(Stdio::null())
+                    .stderr(process::Stdio::null())
                     .status()
                     .unwrap()
                     .success()

@@ -271,6 +271,8 @@ impl<'a> Types<'a> {
                 }
             }
             [kind] => Ok(Read::of(self.one(at, schema, kind, seen)?)),
+            // A scalar of foreign JSON. A float would change the digits of a whole number.
+            [..] if types.contains(&"number") => Ok(Read::of(Kind::Any)),
             [..] => Ok(Read::of(self.named(at)?)),
         }
     }
@@ -748,7 +750,6 @@ fn types_of(at: &At, schema: &Map<String, Value>) -> Result<Form> {
         let (json, kind) = match kind {
             "string" => (Json::Text, Kind::Text),
             "integer" => (Json::Number, Kind::Signed),
-            "number" => (Json::Number, Kind::Float),
             "boolean" => (Json::Flag, Kind::Bool),
             kind => {
                 return at.child("type").refuse(format_args!(

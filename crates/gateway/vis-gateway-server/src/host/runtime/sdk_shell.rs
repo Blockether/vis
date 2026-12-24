@@ -614,7 +614,6 @@ mod native {
                     authority: authority.clone(),
                     temp: scratch.clone(),
                     environment: Box::new(environment),
-                    unix_connect: vec![],
                     egress,
                     descriptors: None,
                 },

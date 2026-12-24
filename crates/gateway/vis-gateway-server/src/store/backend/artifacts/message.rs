@@ -2,6 +2,7 @@
 //! from trusted Council membership rows under the store worker's authority
 //! lock. Never infer a subject from a ping or accept these values on the wire.
 use super::*;
+use vis_contract::council::CouncilSource;
 use vis_store::NewCouncilEntry;
 
 /// Active host rows from the same authority snapshot as the grants. Never
@@ -141,7 +142,7 @@ impl Archive {
             || [&message.idempotency_key, &message.activation_id]
                 .iter()
                 .any(|id| id.is_empty() || id.trim() != *id)
-            || message.source != "host"
+            || message.source != CouncilSource::Host
             || message.source_ref.is_some()
             || message.thread_id.is_some()
             || message.reply_to.is_some()
@@ -161,7 +162,7 @@ impl Archive {
         mut recipient: Session<'_>,
         mut message: NewCouncilEntry,
         descriptor: &Descriptor,
-    ) -> Result<i64> {
+    ) -> Result<u64> {
         let deadline = self.prepare(&mut author, &mut recipient, &mut message, descriptor)?;
         let recipients = [recipient.id.to_owned()];
         if !self
@@ -177,7 +178,7 @@ impl Archive {
         if stored.fingerprint != message.fingerprint
             || stored.entry.ping != recipients
             || stored.entry.space_id != message.space_id
-            || stored.entry.author_session_id != author.id
+            || stored.entry.author_session_id.as_str() != author.id
         {
             return Err(denied());
         }
@@ -191,7 +192,7 @@ impl Archive {
         &self,
         council: &vis_store_sqlite::SqliteStore,
         mut reader: Session<'_>,
-        entry: i64,
+        entry: u64,
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
         let receiver = self.bind(&mut reader)?;

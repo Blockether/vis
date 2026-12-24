@@ -100,11 +100,6 @@ mod serde_fields {
         Option::<T>::deserialize(d).map(Some)
     }
 
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "Serde gives a reference")]
-    pub(crate) fn is_false(value: &bool) -> bool {
-        !value
-    }
-
     #[expect(clippy::option_option, reason = "a patch field keeps, clears or sets")]
     pub(crate) fn inline_payload<'de, D: Deserializer<'de>>(
         d: D,

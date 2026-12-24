@@ -1,74 +1,91 @@
-use crate::prelude::*;
-use vis_contract::agents::{AgentOutcome, AgentRole, AgentRun, AgentStatus};
+pub use vis_contract::agents::{AgentCreate, AgentPatch};
+use vis_contract::{
+    agents::{Agent, AgentOutcome, AgentRole, AgentRun, AgentStatus, SpawnedAgent},
+    ids::AgentRef,
+};
 
 /// One row of `session_agent`.
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AgentRow {
     pub session_id: String,
     pub parent_id: String,
     pub leader_id: String,
     pub team_id: String,
     pub task: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<AgentRole>,
     pub status: AgentStatus,
     pub iterations_used: u64,
-    pub inherited_turns: i64,
-    pub spawn_key: String,
+    pub inherited_turns: u64,
     pub spawn_fingerprint: String,
     pub created_at: u64,
-    pub resumed_turns: i64,
+    pub resumed_turns: u64,
     pub resumed_at: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<AgentOutcome>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub after: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub id: Option<AgentRef>,
+    pub after: Vec<AgentRef>,
     pub runs: Vec<AgentRun>,
     pub worked_ms: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turn_ids: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub busy_started_at: Option<u64>,
     /// `worked_ms` plus the time of the work that runs now, read when the row was read.
-    #[serde(default)]
     pub elapsed_ms: u64,
+}
+
+/// The row that the gateway uses and sends. An empty list is absent.
+impl From<AgentRow> for Agent {
+    fn from(row: AgentRow) -> Self {
+        let turns: Vec<_> = row.turn_ids.into_iter().map(Into::into).collect();
+        Self {
+            id: row.id,
+            title: row.title,
+            role: row.role,
+            after: filled(row.after),
+            result: row.result,
+            outcome: row.outcome,
+            created_at: Some(row.created_at),
+            resumed_at: row.resumed_at.into(),
+            started_at: row.started_at,
+            finished_at: row.finished_at,
+            inherited_turns: Some(row.inherited_turns),
+            resumed_turns: Some(row.resumed_turns),
+            turn_ids: filled(turns),
+            worked_ms: Some(row.worked_ms),
+            busy_started_at: row.busy_started_at,
+            elapsed_ms: Some(row.elapsed_ms),
+            runs: filled(row.runs),
+            ..Self::new(
+                row.session_id.into(),
+                row.parent_id.into(),
+                row.leader_id.into(),
+                row.team_id.into(),
+                row.task,
+                row.status,
+                row.iterations_used,
+            )
+        }
+    }
+}
+
+impl From<AgentRow> for SpawnedAgent {
+    fn from(mut row: AgentRow) -> Self {
+        Self {
+            fingerprint: std::mem::take(&mut row.spawn_fingerprint),
+            agent: row.into(),
+        }
+    }
+}
+
+fn filled<T>(items: Vec<T>) -> Option<Vec<T>> {
+    (!items.is_empty()).then_some(items)
 }
 
 /// The work time at `now`: the ended work plus the work that started at `busy_started_at`.
 pub fn elapsed_ms(worked_ms: u64, busy_started_at: Option<u64>, now: u64) -> u64 {
     worked_ms.saturating_add(busy_started_at.map_or(0, |from| now.saturating_sub(from)))
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct AgentPatch {
-    pub expected_status: Option<AgentStatus>,
-    pub status: Option<AgentStatus>,
-    pub resumed_turns: Option<i64>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub resumed_at: Option<Option<u64>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub started_at: Option<Option<u64>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub finished_at: Option<Option<u64>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub result: Option<Option<String>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub outcome: Option<Option<AgentOutcome>>,
-    pub runs: Option<Vec<AgentRun>>,
-    pub turn_ids: Option<Vec<String>>,
-    pub worked_ms: Option<u64>,
 }
 
 /// The answer to a child that wants to start its next step.
@@ -79,25 +96,4 @@ pub enum AgentClaim {
     Cancelled,
     /// The store has no such child.
     Missing,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct AgentCreate {
-    pub id: String,
-    pub state_id: String,
-    pub parent: String,
-    pub turn: String,
-    pub task: String,
-    pub session_title: String,
-    pub title: Option<String>,
-    pub role: AgentRole,
-    pub status: AgentStatus,
-    pub model: String,
-    pub provider: String,
-    pub inherited_turns: i64,
-    pub key: String,
-    pub fingerprint: String,
-    pub checkpoint: Value,
-    pub created_at: i64,
-    pub after: Option<Vec<i64>>,
 }

@@ -258,6 +258,22 @@ fn column_error(
         .map_or(rusqlite::types::Type::Null, |v| v.data_type());
     rusqlite::Error::FromSqlConversionFailure(index, kind, Box::new(error))
 }
+/// A word of a closed list. A word that the contract does not have is an error of the column.
+fn read_word<T>(
+    r: &Row<'_>,
+    col: &str,
+    from_wire: fn(&str) -> Option<T>,
+) -> rusqlite::Result<Option<T>> {
+    let text = r.get_ref(col)?.as_str_or_null();
+    let Some(text) = text.map_err(|error| column_error(r, col, error))? else {
+        return Ok(None);
+    };
+    from_wire(text).map(Some).ok_or_else(|| {
+        let message = format!("Unknown word {text:?} in column {col}.");
+        column_error(r, col, std::io::Error::other(message))
+    })
+}
+
 fn blob_text(r: &Row<'_>, col: &str) -> rusqlite::Result<Option<String>> {
     r.get(col)
 }

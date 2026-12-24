@@ -6,7 +6,7 @@
 //! Fair suffix: after repair, authority sync, retries and ACKs eventually run.
 //! No progress guarantee during a partition or after loss of authority.
 use std::{env, fs, path::PathBuf};
-use vis_store::{CouncilPage, CouncilStore, NewCouncilEntry};
+use vis_store::{CouncilStore, NewCouncilEntry};
 use vis_store_sqlite::SqliteStore;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,7 +169,6 @@ fn delivered_rows(change_key: bool) -> usize {
         space_id: Some("group".into()),
         author_session_id: "sender".into(),
         activation_id: "active".into(),
-        source: "host".into(),
         content: "payload".into(),
         title: Some("test".into()),
         idempotency_key: "operation".into(),
@@ -199,10 +198,7 @@ fn delivered_rows(change_key: bool) -> usize {
             _ => {}
         }
     }
-    let CouncilPage::Entries(rows) = db.council_page("group", None, false, 0, 10).unwrap() else {
-        panic!("expected history")
-    };
-    rows.len()
+    db.council_page("group", None, 0, 10).unwrap().len()
 }
 
 #[test]

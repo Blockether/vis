@@ -4,7 +4,13 @@ use crate::{ApiError, ports::BoxFuture};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_contract::gateway::{Step, StepRevision};
+use vis_contract::{
+    agents::{Agent, AgentCreate, AgentMoment, AgentPatch, SpawnedAgent, TeamClock},
+    automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
+    content::Block,
+    council::{CouncilEntry, CouncilPing, CouncilThread},
+    gateway::{ModelPref, SessionGoal, SessionOrigin, Step, StepRevision},
+};
 
 pub mod attachment;
 pub mod context;
@@ -126,7 +132,7 @@ pub struct Session {
     pub runtime_id: String,
     pub external_id: Option<String>,
     pub title: Option<String>,
-    pub goal: Option<Value>,
+    pub goal: Option<SessionGoal>,
     pub model: Option<String>,
     pub version: i64,
     pub created_at: i64,
@@ -137,14 +143,14 @@ pub struct Session {
     pub space_ids: Vec<String>,
     pub favorite_rank: Option<i64>,
     pub archived_at: Option<i64>,
-    pub origin: Option<Value>,
+    pub origin: Option<SessionOrigin>,
     pub imported_from: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_pref: Option<Value>,
+    pub model_pref: Option<ModelPref>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<Value>,
 }
@@ -341,10 +347,7 @@ pub trait Store: Send + Sync {
     }
 
     /// The subagents among these sessions, with the leader of each.
-    fn team_members(
-        &self,
-        _sessions: Vec<String>,
-    ) -> StoreFuture<'_, Vec<crate::agents::TeamMember>> {
+    fn team_members(&self, _sessions: Vec<String>) -> StoreFuture<'_, Vec<Agent>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
@@ -354,17 +357,17 @@ pub trait Store: Send + Sync {
         secret_delete(session: Option<String>, name: String) -> bool;
         secret_maintain(now: i64) -> usize;
         secret_jail(session: String) -> bool;
-        automations() -> Vec<crate::automation::Automation>;
-        automation_get(id: String) -> Option<crate::automation::Automation>;
-        automation_put(row: crate::automation::Automation) -> ();
+        automations() -> Vec<AutomationRecord>;
+        automation_get(id: String) -> Option<AutomationRecord>;
+        automation_put(row: AutomationRecord) -> ();
         automation_delete(id: String) -> bool;
-        automation_runs(filter: crate::automation::RunFilter) -> Vec<crate::automation::Run>;
-        automation_run(id: String) -> Option<crate::automation::Run>;
-        automation_claim(run: crate::automation::Run) -> Option<crate::automation::Run>;
-        automation_update(run: crate::automation::Run, expected: String) -> bool;
-        automation_delivery_put(row: crate::automation::Delivery) -> bool;
-        automation_delivery_due(now: i64, limit: i64) -> Vec<crate::automation::Delivery>;
-        automation_delivery_update(row: crate::automation::Delivery) -> bool;
+        automation_runs(filter: crate::automation::RunFilter) -> Vec<RunRecord>;
+        automation_run(id: String) -> Option<RunRecord>;
+        automation_claim(run: RunRecord) -> Option<RunRecord>;
+        automation_update(run: Run, expected: RunStatus) -> bool;
+        automation_callback_put(row: CallbackRecord) -> bool;
+        automation_callback_due(now: u64, limit: i64) -> Vec<DueCallback>;
+        automation_callback_update(row: CallbackRecord) -> bool;
         project_get(id: String) -> Option<Project>;
         project_by_root(owner: Option<String>, root: String) -> Option<Project>;
         project_list(owner: Option<String>, archive: Archive) -> Vec<Project>;
@@ -410,20 +413,22 @@ pub trait Store: Send + Sync {
         turn_attachment_bytes(id: String, turn: String, attachment: String) -> Option<ArtifactBytes>;
         turn_attachments(id: String, turn: String, attachment: Option<String>, descriptors: bool) -> Option<Vec<Value>>;
         agent_task_number(id: String) -> i64;
-        agent_get(id: String) -> Option<Value>;
-        agent_list(leader: String) -> Vec<Value>;
-        team_clocks(leader: String) -> Vec<Value>;
-        agent_create(input: crate::agents::NewAgent) -> Value;
-        agent_patch(id: String, patch: Value) -> Option<Value>;
-        agent_resume(id: String, turns: i64, at: i64) -> Option<Value>;
-        agent_timeline(id: String, since: i64) -> Vec<Value>;
-        agent_answer(id: String, after: i64) -> Option<Value>;
+        agent_get(id: String) -> Option<Agent>;
+        agent_list(leader: String) -> Vec<Agent>;
+        agent_spawned(parent: String, key: String) -> Option<SpawnedAgent>;
+        team_clocks(leader: String) -> Vec<TeamClock>;
+        agent_create(input: AgentCreate) -> SpawnedAgent;
+        agent_patch(id: String, patch: AgentPatch) -> Option<Agent>;
+        agent_resume(id: String, turns: u64, at: u64) -> Option<Agent>;
+        agent_timeline(id: String, since: u64) -> Vec<AgentMoment>;
+        agent_answer(id: String, after: u64) -> Option<Vec<Block>>;
         agent_checkpoint(id: String) -> Option<Value>;
-        council_unavailable(id: i64, session: String) -> ();
-        council_deliver_reply(session: String, id: i64) -> ();
-        council_take_pings(session: String, space: String, turn: Option<String>, at: i64) -> Vec<Value>;
-        council_get(id: i64) -> Option<Value>;
-        council_page(space: String, thread: Option<i64>, roots: bool, after: i64, limit: i64) -> Vec<Value>;
+        council_unavailable(id: u64, session: String) -> ();
+        council_deliver_reply(session: String, id: u64) -> ();
+        council_take_pings(session: String, space: String, turn: Option<String>, at: u64) -> Vec<CouncilPing>;
+        council_get(id: u64) -> Option<CouncilEntry>;
+        council_page(space: String, thread: Option<u64>, after: u64, limit: u64) -> Vec<CouncilEntry>;
+        council_threads(space: String, after: u64, limit: u64) -> Vec<CouncilThread>;
         council_replay(session: String, key: String) -> Option<crate::council::Replay>;
         council_insert(input: crate::council::Publication) -> crate::council::Replay;
         settings_read(owner: SettingOwner) -> Settings;

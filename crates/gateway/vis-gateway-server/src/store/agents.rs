@@ -1,100 +1,82 @@
 use super::{NativeStore, db};
-use serde_json::Value;
-use vis_contract::agents::{AgentRole, AgentStatus};
-use vis_gateway_core::{agents::NewAgent, store::StoreFuture};
+use serde_json::{Value, json};
+use vis_contract::agents::{Agent, AgentCreate, AgentPatch, SpawnedAgent, TeamClock};
+use vis_gateway_core::store::StoreFuture;
 
-fn optional(agent: Option<db::AgentRow>) -> db::Result<Option<Value>> {
-    agent
-        .map(|agent| serde_json::to_value(agent).map_err(Into::into))
-        .transpose()
+pub(super) fn get(store: &NativeStore, id: String) -> StoreFuture<'_, Option<Agent>> {
+    store.read_now(move |r| Ok(r.db.agent_info(&id)?.map(Into::into)))
 }
 
-pub(super) fn get(store: &NativeStore, id: String) -> StoreFuture<'_, Option<Value>> {
-    store.read_now(move |r| optional(r.db.agent_info(&id)?))
+/// The agents with the last prose of each as its note.
+fn with_notes(db: &dyn db::Store, rows: Vec<db::AgentRow>) -> db::Result<Vec<Agent>> {
+    let ids: Vec<_> = rows.iter().map(|row| row.session_id.clone()).collect();
+    let mut notes = db.agent_latest_notes(&ids)?;
+    let agents = rows.into_iter().map(|row| {
+        let note = notes.remove(&row.session_id);
+        Agent { note, ..row.into() }
+    });
+    Ok(agents.collect())
 }
 
+/// The agents in the wire form of a transcript.
 pub(super) fn display_rows(
     db: &dyn db::Store,
     agents: Vec<db::AgentRow>,
 ) -> db::Result<Vec<Value>> {
-    let ids = agents
-        .iter()
-        .map(|a| a.session_id.clone())
-        .collect::<Vec<_>>();
-    let mut notes = db.agent_latest_notes(&ids)?;
-    agents
-        .into_iter()
-        .map(|agent| {
-            let note = notes.remove(&agent.session_id);
-            let mut row = serde_json::to_value(agent)?;
-            if let Some(note) = note {
-                row["note"] = note.into();
-            }
-            Ok(row)
-        })
-        .collect()
+    let agents = with_notes(db, agents)?.into_iter();
+    Ok(agents.map(|agent| json!(agent)).collect())
 }
 
-pub(super) fn list(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Value>> {
-    store.read(move |r| display_rows(r.db, r.db.agent_list(Some(&leader))?))
+pub(super) fn list(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Agent>> {
+    store.read(move |r| with_notes(r.db, r.db.agent_list(Some(&leader))?))
 }
 
-/// The stored clock of each team of `leader`, in the `team_clock` wire shape.
-pub(super) fn clocks(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Value>> {
-    store.read_now(move |r| {
-        r.db.team_clocks(&leader)?
-            .into_values()
-            .map(|clock| Ok(serde_json::to_value(clock)?))
-            .collect()
+pub(super) fn members(store: &NativeStore, sessions: Vec<String>) -> StoreFuture<'_, Vec<Agent>> {
+    store.read(move |r| {
+        let pages = r.db.session_page_facts(&sessions)?.into_values();
+        Ok(pages
+            .filter_map(|page| page.agent.map(Into::into))
+            .collect())
     })
 }
 
-pub(super) fn create(store: &NativeStore, input: NewAgent) -> StoreFuture<'_, Value> {
+pub(super) fn spawned(
+    store: &NativeStore,
+    parent: String,
+    key: String,
+) -> StoreFuture<'_, Option<SpawnedAgent>> {
+    store.read_now(move |r| Ok(r.db.agent_spawned(&parent, &key)?.map(Into::into)))
+}
+
+/// The stored clock of each team of `leader`.
+pub(super) fn clocks(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<TeamClock>> {
+    store.read_now(move |r| Ok(r.db.team_clocks(&leader)?.into_values().collect()))
+}
+
+pub(super) fn create(store: &NativeStore, mut input: AgentCreate) -> StoreFuture<'_, SpawnedAgent> {
     store.call(move |w| {
-        let input = db::AgentCreate {
-            id: input.id,
-            state_id: input.state_id,
-            parent: input.parent,
-            turn: input.turn,
-            task: input.task,
-            session_title: input.session_title,
-            title: input.title,
-            role: AgentRole::from_wire(&input.role)
-                .ok_or(db::Error::Invalid("Unknown subagent role."))?,
-            status: AgentStatus::from_wire(&input.status)
-                .ok_or(db::Error::Invalid("Unknown subagent status."))?,
-            model: input.model,
-            provider: input.provider,
-            inherited_turns: input.inherited_turns,
-            key: input.key,
-            fingerprint: input.fingerprint,
-            // Alternate turn owners may still submit the full canonical message array.
-            checkpoint: if input.checkpoint.is_array() {
-                crate::turns::project_agent_checkpoint(input.checkpoint)
-                    .ok_or(db::Error::Invalid("Invalid parent checkpoint."))?
-            } else {
-                input.checkpoint
-            },
-            created_at: input.created_at,
-            after: input.after,
-        };
-        Ok(serde_json::to_value(w.db.agent_create(&input)?)?)
+        // Alternate turn owners may still submit the full canonical message array.
+        if input.checkpoint.is_array() {
+            input.checkpoint = crate::turns::project_agent_checkpoint(input.checkpoint.take())
+                .ok_or(db::Error::Invalid("Invalid parent checkpoint."))?;
+        }
+        Ok(w.db.agent_create(&input)?.into())
     })
 }
 
 pub(super) fn patch(
     store: &NativeStore,
     id: String,
-    patch: Value,
-) -> StoreFuture<'_, Option<Value>> {
-    store.call(move |w| optional(w.db.agent_update(&id, &serde_json::from_value(patch)?)?))
+    patch: AgentPatch,
+) -> StoreFuture<'_, Option<Agent>> {
+    store.call(move |w| Ok(w.db.agent_update(&id, &patch)?.map(Into::into)))
 }
 
 pub(super) fn resume(
     store: &NativeStore,
     id: String,
-    turns: i64,
-    at: i64,
-) -> StoreFuture<'_, Option<Value>> {
-    store.call(move |w| optional(w.db.agent_resume(&id, turns, at)?))
+    turns: u64,
+    at: u64,
+) -> StoreFuture<'_, Option<Agent>> {
+    store.call(move |w| Ok(w.db.agent_resume(&id, turns, at)?.map(Into::into)))
 }

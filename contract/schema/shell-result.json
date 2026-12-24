@@ -53,54 +53,24 @@
             "null"
           ]
         },
-        "command": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "cpu_ms": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
+        "command": {"type": "string"},
+        "cpu_ms": {"type": ["integer", "null"], "minimum": 0},
         "cpu_percent": {
           "type": [
             "number",
             "null"
           ]
         },
-        "cwd": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "duration_ms": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
+        "cwd": {"type": "string"},
+        "duration_ms": {"type": ["integer", "null"], "minimum": 0},
         "exit": {
           "type": [
             "integer",
             "null"
           ]
         },
-        "finished_at": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
+        "finished_at": {"type": ["integer", "null"], "minimum": 0},
+        "id": {"type": "string"},
         "idle_ms": {
           "type": "integer",
           "minimum": 0,
@@ -115,88 +85,41 @@
             "null"
           ]
         },
-        "next_offset": {
-          "type": "integer"
-        },
+        "next_offset": {"type": "integer", "minimum": 0},
         "note": {
           "type": [
             "string",
             "null"
           ]
         },
-        "offset": {
-          "type": "integer"
-        },
+        "offset": {"type": "integer", "minimum": 0},
         "out": {
           "type": "string"
         },
-        "out_omitted_chars": {
-          "type": "integer"
-        },
+        "out_omitted_chars": {"type": "integer", "minimum": 0},
         "stdout": {
           "type": "string",
           "description": "Only standard output, once the process ends. A terminal merges both streams here."
         },
-        "stdout_omitted_chars": {
-          "type": "integer"
-        },
+        "stdout_omitted_chars": {"type": "integer", "minimum": 0},
         "stderr": {
           "type": "string",
           "description": "Only standard error, once the process ends. Empty for a terminal."
         },
-        "stderr_omitted_chars": {
-          "type": "integer"
-        },
-        "pid": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "rss_bytes": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
+        "stderr_omitted_chars": {"type": "integer", "minimum": 0},
+        "pid": {"type": "integer", "minimum": 0},
+        "rss_bytes": {"type": ["integer", "null"], "minimum": 0},
         "shell": {
           "enum": ["bash", "pwsh"]
         },
-        "stage": {
-          "type": "string",
-          "enum": [
-            "run",
-            "logs",
-            "send"
-          ]
-        },
-        "started_at": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "status": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
+        "stage": {"enum": ["run", "logs", "send"]},
+        "started_at": {"type": "integer", "minimum": 0},
+        "status": {"enum": ["running", "exited", "stopped", "failed"]},
         "timed_out": {
           "type": "boolean"
         },
-        "timeout_ms": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "uptime_ms": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
+        "timeout_ms": {"type": ["integer", "null"], "minimum": 0},
+        "uptime_ms": {"type": "integer", "minimum": 0},
         "waiting_for_input": {
           "type": "boolean"
         },

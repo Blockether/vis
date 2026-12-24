@@ -1,6 +1,6 @@
 //! Pure schedule arithmetic. The host supplies the time of each pass.
 
-use serde_json::Value;
+use vis_contract::automations::{RunTriggerKind, Trigger};
 
 const DAY: i64 = 86_400_000;
 const MINUTE: i64 = 60_000;
@@ -266,48 +266,50 @@ fn offset(name: &str) -> Result<i64, String> {
     Ok(sign * (i64::from(h) * 60 + i64::from(m)) * MINUTE)
 }
 
-pub fn next_fire(trigger: &Value, anchor: i64, from: i64) -> Result<Option<i64>, String> {
-    Ok(match trigger["kind"].as_str().unwrap_or_default() {
-        "cron" => Cron::parse(trigger["expression"].as_str().unwrap_or_default())?.after(
-            from,
-            &Zone::parse(trigger["timezone"].as_str().unwrap_or_default())?,
-        ),
-        "every" => trigger["seconds"].as_i64().and_then(|secs| {
-            let duration = secs.checked_mul(1000).filter(|n| *n > 0)?;
-            let steps = from.saturating_sub(anchor).max(0) / duration;
-            anchor.checked_add(steps.checked_add(1)?.checked_mul(duration)?)
+/// The first fire time of `trigger` after `from`. `None` when it does not fire again.
+pub fn next_fire(trigger: &Trigger, anchor: u64, from: u64) -> Result<Option<u64>, String> {
+    Ok(match trigger {
+        Trigger::Cron(cron) => {
+            let zone = Zone::parse(cron.timezone.as_deref().unwrap_or_default())?;
+            let from = i64::try_from(from).unwrap_or(i64::MAX);
+            let at = Cron::parse(&cron.expression)?.after(from, &zone);
+            at.and_then(|at| u64::try_from(at).ok())
+        }
+        Trigger::Every { seconds } => seconds.checked_mul(1000).and_then(|period| {
+            let passed = from.saturating_sub(anchor).checked_div(period)?;
+            anchor.checked_add(passed.checked_add(1)?.checked_mul(period)?)
         }),
-        "once" => trigger["at"].as_i64().filter(|at| *at > from),
-        _ => None,
+        Trigger::Once { at } => Some(*at).filter(|at| *at > from),
+        Trigger::Webhook(_) => None,
     })
 }
 
 /// One row's input to a pass. At most one occurrence per trigger is admitted.
 #[derive(Debug)]
 pub struct DueState<'a> {
-    pub triggers: &'a [Value],
-    pub anchor: i64,
-    pub previous: i64,
-    pub previous_once: i64,
+    pub triggers: &'a [Trigger],
+    pub anchor: u64,
+    pub previous: u64,
+    pub previous_once: u64,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Due {
-    pub ready: Vec<(usize, i64)>,
-    pub next: Option<i64>,
+    pub ready: Vec<(RunTriggerKind, u64)>,
+    pub next: Option<u64>,
 }
 
-pub fn next_due(now: i64, state: DueState<'_>) -> Due {
+pub fn next_due(now: u64, state: DueState<'_>) -> Due {
     let mut due = Due::default();
-    for (index, trigger) in state.triggers.iter().enumerate() {
-        let from = if trigger["kind"] == "once" {
+    for trigger in state.triggers {
+        let from = if matches!(trigger, Trigger::Once { .. }) {
             state.previous_once
         } else {
             state.previous
         };
         let mut next = next_fire(trigger, state.anchor, from).ok().flatten();
         if let Some(at) = next.filter(|at| *at <= now) {
-            due.ready.push((index, at));
+            due.ready.push((trigger.kind(), at));
             next = next_fire(trigger, state.anchor, now).ok().flatten();
         }
         due.next = due.next.into_iter().chain(next).min();
@@ -318,7 +320,7 @@ pub fn next_due(now: i64, state: DueState<'_>) -> Due {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use vis_contract::automations::TriggerCron;
 
     #[test]
     fn leap_day_and_weekday_alias() {
@@ -347,13 +349,21 @@ mod tests {
         );
     }
 
-    fn at(text: &str) -> i64 {
-        text.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+    fn at(text: &str) -> u64 {
+        let at = text.parse::<jiff::Timestamp>().unwrap().as_millisecond();
+        u64::try_from(at).unwrap()
+    }
+
+    fn cron(expression: &str, timezone: &str) -> Trigger {
+        Trigger::Cron(TriggerCron {
+            expression: expression.into(),
+            timezone: Some(timezone.into()),
+        })
     }
 
     #[test]
     fn a_stored_warsaw_automation_fires_at_local_time_across_daylight_saving() {
-        let warsaw = json!({"kind":"cron","expression":"30 2 * * *","timezone":"Europe/Warsaw"});
+        let warsaw = cron("30 2 * * *", "Europe/Warsaw");
         let next = |from: &str| next_fire(&warsaw, 0, at(from)).unwrap();
         // Winter (+01:00) and summer (+02:00) local 02:30.
         assert_eq!(
@@ -377,11 +387,7 @@ mod tests {
             Some(at("2026-10-26T01:30:00Z"))
         );
         assert_eq!(
-            next_fire(
-                &json!({"kind":"cron","expression":"0 0 * * *","timezone":"Mars/Base"}),
-                0,
-                0
-            ),
+            next_fire(&cron("0 0 * * *", "Mars/Base"), 0, 0),
             Err("Time zone is not known: Mars/Base".into())
         );
     }
@@ -389,10 +395,7 @@ mod tests {
     #[test]
     fn every_is_anchor_based_and_never_replays_a_window() {
         for seconds in 1..50 {
-            let triggers = [
-                json!({"kind":"every","seconds":seconds}),
-                json!({"kind":"once","at":11}),
-            ];
+            let triggers = [Trigger::Every { seconds }, Trigger::Once { at: 11 }];
             let period = seconds * 1000;
             for now in [1, 11, period, period + 3, 4 * period + 42] {
                 let pass = next_due(

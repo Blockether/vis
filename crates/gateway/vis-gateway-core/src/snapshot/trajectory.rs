@@ -1,12 +1,94 @@
 //! Project stored session history into ATIF without a host dependency.
 use crate::{ApiError, store::Session};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use vis_contract::{calls::StoredCall, content::Block};
 
 #[derive(Debug)]
 pub struct Budget {
     limit: usize,
     calls: usize,
     bytes: usize,
+}
+
+/// One turn of a stored session.
+#[derive(Debug)]
+pub struct StoredTurn {
+    pub position: i64,
+    pub created_at: i64,
+    pub request: Option<String>,
+    pub files: Vec<File>,
+    pub answer: Vec<Block>,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cached_tokens: i64,
+    pub calls: Vec<ModelCall>,
+}
+
+/// One model call of a turn, with its tool calls.
+#[derive(Debug)]
+pub struct ModelCall {
+    pub position: i64,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub thinking: Option<String>,
+    pub prose: Option<String>,
+    pub metrics: Metrics,
+    pub warms: Vec<CacheWarm>,
+    pub files: Vec<File>,
+    pub calls: Vec<StoredCall>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Metrics {
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cached_tokens: i64,
+    pub cost_usd: f64,
+    pub extra: ExtraMetrics,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExtraMetrics {
+    pub cache_creation_tokens: i64,
+    pub reasoning_tokens: i64,
+}
+
+/// An attachment that a person can see.
+#[derive(Debug, Serialize)]
+pub struct File {
+    pub filename: Option<String>,
+    pub media_type: String,
+    pub size_bytes: i64,
+}
+
+/// A request that only kept the prompt cache warm, as the request health of a model call has it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct CacheWarm {
+    created_at: Option<i64>,
+    provider: Option<String>,
+    model: Option<String>,
+    cost_usd: Option<f64>,
+    #[serde(default)]
+    tokens: WarmTokens,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct WarmTokens {
+    input: Option<u64>,
+    output: Option<u64>,
+    cached: Option<u64>,
+    cache_created: Option<u64>,
+}
+
+/// A finished trajectory.
+#[derive(Debug)]
+pub struct Document {
+    pub json: Value,
+    cost: f64,
 }
 
 #[derive(Debug)]
@@ -33,91 +115,69 @@ impl<'a> Trajectory<'a> {
         }
     }
 
-    pub fn turn(
-        &mut self,
-        budget: &mut Budget,
-        row: &Value,
-        steps: &[Value],
-    ) -> Result<(), ApiError> {
-        let n = |key| row[key].as_i64().unwrap_or_default();
-        for (total, key) in
-            self.tokens
-                .iter_mut()
-                .zip(["input_tokens", "output_tokens", "input_cache_read_tokens"])
-        {
-            *total = total.saturating_add(n(key));
+    pub fn turn(&mut self, budget: &mut Budget, turn: StoredTurn) -> Result<(), ApiError> {
+        let tokens = [turn.input_tokens, turn.output_tokens, turn.cached_tokens];
+        for (total, count) in self.tokens.iter_mut().zip(tokens) {
+            *total = total.saturating_add(count);
         }
-        let answer = text_content(&row["content"]);
-        let when = n("created_at");
-        if let Some(request) = row["request"].as_str() {
-            let mut user = json!({"step_id":self.steps.len()+1,"source":"user","message":clip(request),"timestamp":iso_timestamp(when)});
-            let attachments = attachment_descriptions(&row["attachments"]);
-            if !attachments.is_empty() {
-                user["extra"] = json!({"attachments":attachments});
+        let answer = markdown(&turn.answer);
+        if let Some(request) = &turn.request {
+            let mut user = json!({"step_id":self.steps.len()+1,"source":"user","message":clip(request),"timestamp":iso_timestamp(turn.created_at)});
+            if !turn.files.is_empty() {
+                user["extra"] = json!({"attachments":turn.files});
             }
             budget.step(&mut self.steps, user)?;
-            self.latest = Some(when);
+            self.latest = Some(turn.created_at);
         }
-        for (i, it) in steps.iter().enumerate() {
-            for warm in it["request_health"]["cache-warms"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                let step = cache_warm_step(self.steps.len() + 1, warm);
-                self.cost += step["metrics"]["cost_usd"].as_f64().unwrap_or_default();
-                budget.step(&mut self.steps, step)?;
-            }
-            let is_final = i + 1 == steps.len() && !answer.is_empty();
-            let display = if is_final {
-                &answer
-            } else {
-                it["assistant_prose"].as_str().unwrap_or_default()
-            };
-            let m = |key| it[key].as_i64().unwrap_or_default();
-            let cost = it["cost_usd"].as_f64().unwrap_or_default();
-            let created = m("created_at");
-            let position = m("position");
-            let mut extra = json!({"iteration":position,"is_final":is_final,"finished_at":it["finished_at"].as_i64().unwrap_or(created)});
-            if let Some(p) = it["llm_actual_provider"]
-                .as_str()
-                .or(it["provider"].as_str())
-            {
-                extra["provider"] = json!(p);
-                self.provider.get_or_insert_with(|| p.into());
-            }
-            let attachments = attachment_descriptions(&it["attachments"]);
-            if !attachments.is_empty() {
-                extra["attachments"] = json!(attachments);
-            }
-            let mut step = json!({"step_id":self.steps.len()+1,"source":"agent","message":clip(display),"timestamp":iso_timestamp(created),"extra":extra,
-                "metrics":{"prompt_tokens":m("input_tokens"),"completion_tokens":m("output_tokens"),"cached_tokens":m("input_cache_read_tokens"),
-                "cost_usd":cost,"extra":{"cache_creation_tokens":m("input_cache_write_tokens"),"reasoning_tokens":m("output_reasoning_tokens")}}});
-            if let Some(model) = it["llm_actual_model"].as_str().or(it["model"].as_str()) {
-                step["model_name"] = json!(model);
-                self.model.get_or_insert_with(|| model.into());
-            }
-            if let Some(thought) = it["thinking"].as_str().filter(|s| !s.is_empty()) {
-                step["reasoning_content"] = clip(thought).into();
-            }
-            budget.tools(
-                &mut step,
-                it["forms"]
-                    .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default(),
-                n("position"),
-                position,
-            );
-            budget.step(&mut self.steps, step)?;
-            self.latest = Some(created);
-            self.cost += cost;
+        let count = turn.calls.len();
+        for (call, index) in turn.calls.into_iter().zip(1..) {
+            let is_final = index == count && !answer.is_empty();
+            let answer = is_final.then_some(answer.as_str());
+            self.model_call(budget, turn.position, call, answer)?;
         }
-        if steps.is_empty() && !answer.is_empty() {
+        if count == 0 && !answer.is_empty() {
             let step =
                 json!({"step_id":self.steps.len()+1,"source":"agent","message":clip(&answer)});
             budget.step(&mut self.steps, step)?;
         }
+        Ok(())
+    }
+
+    /// Add a model call. The last one of a turn has the answer.
+    fn model_call(
+        &mut self,
+        budget: &mut Budget,
+        turn: i64,
+        call: ModelCall,
+        answer: Option<&str>,
+    ) -> Result<(), ApiError> {
+        for warm in &call.warms {
+            let step = warm.step(self.steps.len() + 1);
+            self.cost += warm.cost().unwrap_or_default();
+            budget.step(&mut self.steps, step)?;
+        }
+        let mut extra = json!({"iteration":call.position,"is_final":answer.is_some(),"finished_at":call.finished_at.unwrap_or(call.created_at)});
+        if let Some(provider) = call.provider {
+            extra["provider"] = json!(provider);
+            self.provider.get_or_insert(provider);
+        }
+        if !call.files.is_empty() {
+            extra["attachments"] = json!(call.files);
+        }
+        let message = answer.or(call.prose.as_deref()).unwrap_or_default();
+        let mut step = json!({"step_id":self.steps.len()+1,"source":"agent","message":clip(message),
+            "timestamp":iso_timestamp(call.created_at),"extra":extra,"metrics":call.metrics});
+        if let Some(model) = call.model {
+            step["model_name"] = json!(model);
+            self.model.get_or_insert(model);
+        }
+        if let Some(thought) = call.thinking.filter(|text| !text.is_empty()) {
+            step["reasoning_content"] = clip(&thought).into();
+        }
+        budget.tools(&mut step, &call.calls, turn, call.position);
+        budget.step(&mut self.steps, step)?;
+        self.latest = Some(call.created_at);
+        self.cost += call.metrics.cost_usd;
         Ok(())
     }
 
@@ -127,7 +187,7 @@ impl<'a> Trajectory<'a> {
         version: &str,
         cwd: Option<&str>,
         parent: Option<Parent<'_>>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<Document, ApiError> {
         if self.steps.is_empty() {
             budget.step(&mut self.steps, json!({"step_id":1,"source":"user","message":clip(parent.as_ref().map_or("", |a| a.task))}))?;
         }
@@ -160,10 +220,11 @@ impl<'a> Trajectory<'a> {
         let [input, output, cached] = self.tokens;
         let totals = json!({"total_steps":self.steps.len(),"total_prompt_tokens":input,
             "total_completion_tokens":output,"total_cached_tokens":cached,"total_cost_usd":self.cost});
-        Ok(
-            json!({"schema_version":"ATIF-v1.8","session_id":session.id,"trajectory_id":session.id,
-            "agent":agent,"steps":self.steps,"final_metrics":totals,"extra":extra}),
-        )
+        Ok(Document {
+            json: json!({"schema_version":"ATIF-v1.8","session_id":session.id,"trajectory_id":session.id,
+                "agent":agent,"steps":self.steps,"final_metrics":totals,"extra":extra}),
+            cost: self.cost,
+        })
     }
 }
 
@@ -174,63 +235,55 @@ pub struct Parent<'a> {
     pub depth: usize,
 }
 
-pub fn add_children(result: &mut Value, children: Vec<Value>) {
-    if !children.is_empty() {
-        let total = children.iter().fold(
-            result["final_metrics"]["total_cost_usd"]
-                .as_f64()
-                .unwrap_or_default(),
-            |cost, child| {
-                cost + child["final_metrics"]["total_cost_usd"]
-                    .as_f64()
-                    .unwrap_or_default()
-            },
-        );
-        result["final_metrics"]["total_cost_usd"] = json!(total);
-        result["subagent_trajectories"] = children.into();
-    }
-}
-
-fn cache_warm_step(id: usize, warm: &Value) -> Value {
-    let mut step =
-        json!({"step_id":id,"source":"agent","message":"","extra":{"is_cache_warm":true}});
-    if let Some(at) = warm["created-at"].as_i64() {
-        step["timestamp"] = iso_timestamp(at).into();
-    }
-    if let Some(model) = warm["model"].as_str() {
-        step["model_name"] = model.into();
-    }
-    if let Some(provider) = warm["provider"].as_str() {
-        step["extra"]["provider"] = provider.into();
-    }
-    for (from, to) in [
-        ("input", "prompt_tokens"),
-        ("output", "completion_tokens"),
-        ("cached", "cached_tokens"),
-    ] {
-        if let Some(tokens) = warm["tokens"][from].as_u64() {
-            step["metrics"][to] = tokens.into();
+impl Document {
+    /// Add the trajectories of the subagents, with their costs.
+    pub fn add_children(&mut self, children: Vec<Self>) {
+        if children.is_empty() {
+            return;
         }
+        for child in &children {
+            self.cost += child.cost;
+        }
+        self.json["final_metrics"]["total_cost_usd"] = json!(self.cost);
+        self.json["subagent_trajectories"] = children.into_iter().map(|child| child.json).collect();
     }
-    if let Some(tokens) = warm["tokens"]["cache_created"].as_u64() {
-        step["metrics"]["extra"]["cache_creation_tokens"] = tokens.into();
-    }
-    if let Some(cost) = warm["cost-usd"]
-        .as_f64()
-        .filter(|cost| cost.is_finite() && *cost >= 0.0)
-    {
-        step["metrics"]["cost_usd"] = cost.into();
-    }
-    step
 }
 
-fn attachment_descriptions(rows: &Value) -> Vec<Value> {
-    rows.as_array().into_iter().flatten().filter_map(|row| {
-        let info = row.get("info").unwrap_or(row);
-        if info["audience"] == "model" { return None; }
-        let size = info.get("size").or_else(|| info.get("size_bytes"));
-        Some(json!({"filename":info["filename"],"media_type":info["media_type"],"size_bytes":size}))
-    }).collect()
+impl CacheWarm {
+    fn cost(&self) -> Option<f64> {
+        self.cost_usd
+            .filter(|cost| cost.is_finite() && *cost >= 0.0)
+    }
+
+    fn step(&self, id: usize) -> Value {
+        let mut step =
+            json!({"step_id":id,"source":"agent","message":"","extra":{"is_cache_warm":true}});
+        if let Some(at) = self.created_at {
+            step["timestamp"] = iso_timestamp(at).into();
+        }
+        if let Some(model) = &self.model {
+            step["model_name"] = json!(model);
+        }
+        if let Some(provider) = &self.provider {
+            step["extra"]["provider"] = json!(provider);
+        }
+        for (count, name) in [
+            (self.tokens.input, "prompt_tokens"),
+            (self.tokens.output, "completion_tokens"),
+            (self.tokens.cached, "cached_tokens"),
+        ] {
+            if let Some(count) = count {
+                step["metrics"][name] = count.into();
+            }
+        }
+        if let Some(count) = self.tokens.cache_created {
+            step["metrics"]["extra"]["cache_creation_tokens"] = count.into();
+        }
+        if let Some(cost) = self.cost() {
+            step["metrics"]["cost_usd"] = cost.into();
+        }
+        step
+    }
 }
 
 pub(crate) fn check_size(bytes: usize, limit: usize) -> Result<(), ApiError> {
@@ -258,56 +311,37 @@ impl Budget {
         Ok(())
     }
 
-    fn tools(&mut self, step: &mut Value, forms: &[Value], turn: i64, iteration: i64) {
+    fn tools(&mut self, step: &mut Value, rows: &[StoredCall], turn: i64, iteration: i64) {
         let mut calls = Vec::new();
         let mut results = Vec::new();
-        for (index, f) in forms.iter().take(128).enumerate() {
-            let Some(name) = f["tool_name"].as_str() else {
+        for (call, index) in rows.iter().take(128).zip(1..) {
+            let Some(name) = &call.tool_name else {
                 continue;
             };
             self.calls += 1;
             let id = format!("vis-{}", self.calls);
-            let args = f["source"]
-                .as_str()
-                .or(f["src"].as_str())
-                .or(f["code"].as_str())
-                .unwrap_or_default();
-            let envelope = &f["envelope"];
             let mut extra = json!({
-                "ref":envelope["ref"].as_str().map_or_else(|| format!("t{turn}/i{iteration}/f{}", index + 1), str::to_owned),
-                "is_repaired":f["is_repaired"] == true || envelope["is_repaired"] == true,
-                "is_timeout":f["is_timeout"] == true || envelope["is_timeout"] == true,
+                "ref":format!("t{turn}/i{iteration}/f{index}"),
+                "is_repaired":call.is_repaired,
+                "is_timeout":call.is_timeout,
             });
-            for key in ["status", "started_at", "finished_at"] {
-                if let Some(value) = envelope.get(key) {
-                    extra[key] = value.clone();
-                }
+            if let Some(error) = &call.error {
+                extra["error"] = json!(error);
             }
-            for key in ["error", "repaired_source"] {
-                if let Some(value) = f.get(key) {
-                    extra[key] = value.clone();
-                }
+            if let Some(source) = &call.repaired_source {
+                extra["repaired_source"] = json!(source);
             }
-            let stdout = f["stdout"].as_str();
-            if let Some(chars) = f["atif_stdout_chars"]
-                .as_u64()
-                .or_else(|| stdout.map(|s| s.chars().count() as u64))
-            {
+            let stdout = call.stdout.as_deref();
+            let chars = call.atif_stdout_chars;
+            if let Some(chars) = chars.or_else(|| Some(stdout?.chars().count() as u64)) {
                 extra["stdout_chars"] = json!(chars);
             }
-            calls.push(json!({"tool_call_id":id,"function_name":name,"arguments":{"code":clip(args)},"extra":extra}));
-            let error = f["error"].as_str().or(f["error"]["message"].as_str());
-            let output = f["atif_output"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    [stdout, error]
-                        .into_iter()
-                        .flatten()
-                        .filter(|s| !s.trim().is_empty())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                });
+            let code = call.src.as_deref().unwrap_or_default();
+            calls.push(json!({"tool_call_id":id,"function_name":name,"arguments":{"code":clip(code)},"extra":extra}));
+            let shown = [stdout, call.error.as_deref()].into_iter().flatten();
+            let shown = shown.filter(|text| !text.trim().is_empty());
+            let output = call.atif_output.clone();
+            let output = output.unwrap_or_else(|| shown.collect::<Vec<_>>().join("\n"));
             results.push(json!({"source_call_id":id,"content":clip(&output)}));
         }
         if !calls.is_empty() {
@@ -320,20 +354,20 @@ impl Budget {
 fn clip(value: &str) -> String {
     value.chars().take(32_768).collect()
 }
-fn text_content(value: &Value) -> String {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|block| {
-            block["markdown"].as_str().or_else(|| {
-                (block["type"] == "text")
-                    .then(|| block["text"].as_str())
-                    .flatten()
-            })
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn markdown(answer: &[Block]) -> String {
+    let shown = answer.iter().filter_map(|block| match block {
+        Block::Prose { markdown, .. } | Block::Visual { markdown, .. } => Some(markdown.as_str()),
+        Block::Speech { .. }
+        | Block::Conversation { .. }
+        | Block::Silence { .. }
+        | Block::Code(_)
+        | Block::Tool(_)
+        | Block::Reasoning(_)
+        | Block::Error(_)
+        | Block::Attachment { .. }
+        | Block::Notice { .. } => None,
+    });
+    shown.collect::<Vec<_>>().join("\n")
 }
 pub fn iso_timestamp(ms: i64) -> String {
     let ms = ms.clamp(0, 253_402_300_799_999) as u64;

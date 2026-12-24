@@ -1,12 +1,14 @@
 //! Council publish keeps secrets out of storage and keeps `ping="all"` to its audience.
 
 use super::*;
-use vis_gateway_core::agents::NewAgent;
-use vis_gateway_core::council::{Host, Member};
+use vis_contract::{
+    agents::{AgentCreate, AgentRole, AgentStatus},
+    council::CouncilMemberState,
+};
+use vis_gateway_core::council::Member;
 
 #[derive(Default)]
 struct Active(vis_codec::lock::Lock<Vec<Member>>);
-impl Host for Active {}
 impl vis_gateway_core::turns::Turns for Active {
     fn council_members(&self) -> Vec<Member> {
         self.0.lock().clone()
@@ -39,8 +41,8 @@ impl vis_gateway_core::services::Events for TeamEvents {
     }
 }
 
-fn child(id: &str, parent: &str, status: &str) -> NewAgent {
-    NewAgent {
+fn child(id: &str, parent: &str, status: AgentStatus) -> AgentCreate {
+    AgentCreate {
         id: id.into(),
         state_id: format!("{id}-state"),
         parent: parent.into(),
@@ -48,8 +50,8 @@ fn child(id: &str, parent: &str, status: &str) -> NewAgent {
         task: "Read.".into(),
         session_title: "Child".into(),
         title: None,
-        role: "research".into(),
-        status: status.into(),
+        role: AgentRole::Research,
+        status,
         model: "local-test".into(),
         provider: "offline".into(),
         inherited_turns: 0,
@@ -57,7 +59,7 @@ fn child(id: &str, parent: &str, status: &str) -> NewAgent {
         fingerprint: "fixture".into(),
         checkpoint: Value::Null,
         created_at: 1,
-        after: None,
+        after: vec![],
     }
 }
 
@@ -72,7 +74,6 @@ fn gateway(store: &Arc<NativeStore>, host: &Arc<Active>) -> Gateway {
         Readiness::Ready,
         Services {
             store: store.clone(),
-            council: host.clone(),
             turns: host.clone(),
             routing: Arc::new(TestRouting),
             ..Default::default()
@@ -84,7 +85,7 @@ fn join(host: &Active, id: &str) {
     host.0.lock().push(Member {
         session_id: id.into(),
         activation_id: format!("act-{id}"),
-        state: "running",
+        state: CouncilMemberState::Running,
     });
 }
 
@@ -158,8 +159,8 @@ async fn a_published_vault_secret_is_masked_before_it_is_stored() {
     .await;
     assert_eq!(entry["content"], "Use [secret:API_TOKEN] now", "{entry}");
     assert_eq!(entry["title"], "Key [secret:API_TOKEN]", "{entry}");
-    let id = entry["entry_id"].as_i64().unwrap();
-    let stored = store.council_get(id).await.unwrap().unwrap();
+    let id = entry["entry_id"].as_u64().unwrap();
+    let stored = json!(store.council_get(id).await.unwrap().unwrap());
     assert!(!stored.to_string().contains(VALUE), "{stored}");
     let group = entry["space_id"].as_str().unwrap().to_owned();
     let shown = store
@@ -191,30 +192,15 @@ async fn ping_all_reaches_the_space_or_the_own_team() {
     }
     space(&store, "Leads", &leaders).await;
     // Two children of the first leader in one team, one child of the second.
-    for (child, parent) in [("mate-a", 0), ("mate-b", 0), ("other", 1)] {
+    for (id, parent) in [("mate-a", 0), ("mate-b", 0), ("other", 1)] {
         store
-            .agent_create(NewAgent {
-                id: child.into(),
-                state_id: format!("{child}-state"),
-                parent: leaders[parent].clone(),
+            .agent_create(AgentCreate {
                 turn: format!("turn-{parent}"),
-                task: "Read.".into(),
-                session_title: "Child".into(),
-                title: None,
-                role: "research".into(),
-                status: "running".into(),
-                model: "local-test".into(),
-                provider: "offline".into(),
-                inherited_turns: 0,
-                key: child.into(),
-                fingerprint: "fixture".into(),
-                checkpoint: Value::Null,
-                created_at: 1,
-                after: None,
+                ..child(id, &leaders[parent], AgentStatus::Running)
             })
             .await
             .unwrap();
-        join(&host, child);
+        join(&host, id);
     }
     let reached = |entry: &Value| {
         let mut ids: Vec<String> = entry["ping"]
@@ -274,12 +260,12 @@ async fn a_session_counts_its_subagents() {
         roots.push(session["id"].as_str().unwrap().to_owned());
     }
     let statuses = [
-        "running",
-        "queued",
-        "waiting",
-        "completed",
-        "failed",
-        "cancelled",
+        AgentStatus::Running,
+        AgentStatus::Queued,
+        AgentStatus::Waiting,
+        AgentStatus::Completed,
+        AgentStatus::Failed,
+        AgentStatus::Cancelled,
     ];
     let mut children = Vec::new();
     for (index, status) in statuses.into_iter().enumerate() {
@@ -330,7 +316,6 @@ async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
         Readiness::Ready,
         Services {
             store: store.clone(),
-            council: host.clone(),
             turns: host.clone(),
             events: events.clone(),
             routing: Arc::new(TestRouting),
@@ -345,11 +330,11 @@ async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
     }
     let id = |n: usize| format!("00000000-0000-4000-8000-00000000000{n}");
     for (n, lead, status) in [
-        (0, 0, "running"),
-        (1, 0, "completed"),
-        (2, 0, "completed"),
-        (3, 0, "queued"),
-        (4, 1, "completed"),
+        (0, 0, AgentStatus::Running),
+        (1, 0, AgentStatus::Completed),
+        (2, 0, AgentStatus::Completed),
+        (3, 0, AgentStatus::Queued),
+        (4, 1, AgentStatus::Completed),
     ] {
         store
             .agent_create(child(&id(n), &leads[lead], status))
@@ -529,7 +514,6 @@ async fn old_project_and_root_logs_stay_readable_and_take_no_entries() {
                     space_id: Some(group.clone()),
                     author_session_id: sid.clone(),
                     activation_id: "old".into(),
-                    source: "host".into(),
                     title: Some("Before Spaces".into()),
                     content: "Before Spaces".into(),
                     created_at: 1,

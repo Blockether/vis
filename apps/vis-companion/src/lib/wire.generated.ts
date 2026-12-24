@@ -3364,13 +3364,13 @@ export interface CouncilReadiness {
   cursor: string;
   /** Pings to this session that the watch took. */
   pings: {
-    entry_id: number;
+    entry_id: CouncilEntryId;
     author_session_id: string;
     created_at: number;
   }[];
   requests: {
     session_id: string;
-    entry_id: number;
+    entry_id: CouncilEntryId;
   }[];
 }
 
@@ -3437,12 +3437,12 @@ export interface McpTest {
 export interface McpAuthFlow {
   flow_id: string;
   server: string;
-  kind?: string | null;
-  url?: string | null;
-  redirect_uri?: string | null;
-  callback_mode?: string | null;
-  expires_at?: number | null;
-  status: string | null;
+  kind: 'pkce';
+  url: string;
+  redirect_uri: string;
+  callback_mode: 'loopback' | 'app';
+  expires_at: number;
+  status: 'pending' | 'ok' | 'error';
   error?: string;
 }
 
@@ -3885,7 +3885,7 @@ export type SessionOrigin =
     }
   | null;
 
-/** The agent context of the session: a leader, or a subagent with its task, budget and file grant. */
+/** The agent context of the session: a leader, or a subagent with its task. */
 export interface SessionAgent {
   role: 'leader' | 'subagent';
   session_id: string;
@@ -4893,8 +4893,14 @@ export interface AgentsAgent {
   created_at?: number;
   /** Epoch ms of the last follow-up Council ping. */
   resumed_at?: number | null;
+  /** Epoch ms of the first model iteration of the current task, also after the task ended. */
+  started_at?: number;
   /** Epoch ms when the current task ended. */
   finished_at?: number;
+  /** The number of turns that the session of the agent had at its spawn. */
+  inherited_turns?: number;
+  /** The number of turns that the session of the agent had at the last follow-up Council ping. */
+  resumed_turns?: number;
   /** The leader turns in which the agent worked, oldest first: the turn that started it (team_id), then the turn of each follow-up Council ping. */
   turn_ids?: string[];
   /** The time in ms of the tasks of the agent that ended. */
@@ -5108,9 +5114,15 @@ export interface AutomationsCallback {
 }
 
 /** Push sends a phone alert for each run. */
-export interface AutomationsDelivery {
+export interface AutomationsDeliveryInput {
   push?: boolean;
   callback?: AutomationsCallback | null;
+}
+
+/** The delivery of a stored automation. */
+export interface AutomationsDelivery {
+  push: boolean;
+  callback: AutomationsCallback | null;
 }
 
 export interface AutomationsModelPin {
@@ -5124,7 +5136,7 @@ export interface AutomationsAutomationInput {
   triggers: AutomationsTrigger[];
   prompt: AutomationsPrompt;
   target: AutomationsTarget;
-  delivery?: AutomationsDelivery;
+  delivery?: AutomationsDeliveryInput;
   model?: AutomationsModelPin | null;
   deliver_only?: boolean;
 }
@@ -5136,7 +5148,7 @@ export interface AutomationsAutomationPatch {
   triggers?: AutomationsTrigger[];
   prompt?: AutomationsPrompt;
   target?: AutomationsTarget;
-  delivery?: AutomationsDelivery;
+  delivery?: AutomationsDeliveryInput;
   model?: AutomationsModelPin | null;
   deliver_only?: boolean;
 }
@@ -5213,12 +5225,14 @@ export interface AutomationsAutomationDeleted {
   is_deleted: true;
 }
 
+export type AutomationsSecretKind = 'webhook' | 'callback';
+
 export interface AutomationsSecretRequest {
-  kind: 'webhook' | 'callback';
+  kind: AutomationsSecretKind;
 }
 
 export interface AutomationsSecretCreated {
-  kind: 'webhook' | 'callback';
+  kind: AutomationsSecretKind;
   secret: string;
 }
 
@@ -5232,7 +5246,8 @@ export interface AutomationsRunEvent {
 export interface AutomationsWebhookResult {
   status: 'accepted' | 'duplicate' | 'ignored';
   run_id: AutomationsAutomationId | null;
-  reason: string | null;
+  /** Why no run started: the automation is paused, the event or a filter does not match, or this delivery came before. */
+  reason: 'disabled' | 'event' | 'filter' | 'delivery' | null;
 }
 
 export type CommonNonBlankString = string;
@@ -5956,7 +5971,7 @@ export interface CouncilEntry {
   content: string;
   author_session_id: string;
   created_at: number;
-  source: 'host' | 'sdk';
+  source: CouncilSource;
   ping: string[];
   title?: string;
   source_ref?: CouncilSourceRef;
@@ -5965,18 +5980,27 @@ export interface CouncilEntry {
   replies?: CouncilReplyState[];
   entry_id: CouncilEntryId;
   /** Only in a publish result: one task for each own child that this ping continued. */
-  tasks?: (
-    | {
-        id: string;
-        token: string;
-      }
-    | {
-        task_id: string;
-        id?: string | null;
-        session_id: string;
-      }
-  )[];
+  tasks?: CouncilEntryTask[];
 }
+
+/** Who wrote the entry: the session of the gateway, or an SDK or HTTP client. */
+export type CouncilSource = 'host' | 'sdk';
+
+/** A task of a publish result. */
+export type CouncilEntryTask = {
+  id: string;
+  session_id?: string;
+  token?: string;
+} & (
+  | {
+      session_id: string;
+      token?: never;
+    }
+  | {
+      token: string;
+      session_id?: never;
+    }
+);
 
 export interface CouncilThread {
   thread_id: CouncilEntryId;
@@ -5997,7 +6021,7 @@ export type CouncilPreview = {
   reply_to?: CouncilEntryId;
   entry_id: CouncilEntryId;
   source_ref?: CouncilSourceRef;
-  source?: 'host' | 'sdk';
+  source?: CouncilSource;
 } & (
   | {
       content: string;

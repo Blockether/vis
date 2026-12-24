@@ -1,46 +1,62 @@
 use super::{NativeStore, db};
-use serde_json::{Value, json};
+use serde_json::json;
+use vis_contract::council::{
+    CouncilEntry, CouncilOrigin, CouncilPing, CouncilPublication, CouncilSource, CouncilThread,
+};
 use vis_gateway_core::{
     council::{Publication, Replay},
     store::StoreFuture,
 };
 
-fn wire(record: db::CouncilReplay) -> db::Result<Replay> {
-    Ok(Replay {
-        entry: serde_json::to_value(record.entry)?,
+fn wire(record: db::CouncilReplay) -> Replay {
+    Replay {
+        entry: record.entry,
         fingerprint: record.fingerprint,
         inserted: record.inserted,
-    })
+    }
 }
 
-pub(super) fn get(store: &NativeStore, id: i64) -> StoreFuture<'_, Option<Value>> {
-    store.call(move |w| {
-        w.db.council_get(id)?
-            .map(|e| Ok(serde_json::to_value(e)?))
-            .transpose()
-    })
+pub(super) fn get(store: &NativeStore, id: u64) -> StoreFuture<'_, Option<CouncilEntry>> {
+    store.call(move |w| w.db.council_get(id))
 }
 
 pub(super) fn page(
     store: &NativeStore,
     space: String,
-    thread: Option<i64>,
-    roots: bool,
-    after: i64,
-    limit: i64,
-) -> StoreFuture<'_, Vec<Value>> {
-    store.call(
-        move |w| match w.db.council_page(&space, thread, roots, after, limit)? {
-            db::CouncilPage::Entries(rows) => rows
-                .into_iter()
-                .map(|r| Ok(serde_json::to_value(r)?))
-                .collect(),
-            db::CouncilPage::Roots(rows) => rows
-                .into_iter()
-                .map(|r| Ok(serde_json::to_value(r)?))
-                .collect(),
-        },
-    )
+    thread: Option<u64>,
+    after: u64,
+    limit: u64,
+) -> StoreFuture<'_, Vec<CouncilEntry>> {
+    store.call(move |w| w.db.council_page(&space, thread, after, limit))
+}
+
+pub(super) fn threads(
+    store: &NativeStore,
+    space: String,
+    after: u64,
+    limit: u64,
+) -> StoreFuture<'_, Vec<CouncilThread>> {
+    store.call(move |w| w.db.council_threads(&space, after, limit))
+}
+
+pub(super) fn take_pings(
+    store: &NativeStore,
+    sid: String,
+    space: String,
+    turn: Option<String>,
+    at: u64,
+) -> StoreFuture<'_, Vec<CouncilPing>> {
+    store.call(move |w| {
+        let rows = w.db.council_pending(&sid, &space, 64)?;
+        let ids: Vec<_> = rows.iter().map(|row| row.entry_id.cast_signed()).collect();
+        w.db.council_delivered(&sid, turn.as_deref(), &ids, at.cast_signed())?;
+        let pings = rows.into_iter().map(|row| CouncilPing {
+            entry_id: row.entry_id,
+            author_session_id: row.author_session_id.into(),
+            created_at: row.created_at,
+        });
+        Ok(pings.collect())
+    })
 }
 
 pub(super) fn replay(
@@ -48,74 +64,60 @@ pub(super) fn replay(
     session: String,
     key: String,
 ) -> StoreFuture<'_, Option<Replay>> {
-    store.call(move |w| w.db.council_replay(&session, &key)?.map(wire).transpose())
+    store.call(move |w| Ok(w.db.council_replay(&session, &key)?.map(wire)))
 }
 
-/// The source fields a publication's metadata names.
-fn source_input(meta: &Value) -> db::CouncilSourceInput {
-    let text = |key: &str| meta.get(key).and_then(Value::as_str).map(str::to_owned);
-    db::CouncilSourceInput {
-        scope: meta.get("scope").cloned(),
-        operation_id: text("operation_id"),
-        tool_call_id: text("tool_call_id"),
-        session_turn_soul_id: text("session_turn_soul_id"),
+/// The step of the author that published `entry` from a session block.
+fn publishing_step(entry: &CouncilEntry) -> Option<((String, u64), CouncilPublication)> {
+    let origin = entry.source_ref.as_ref()?;
+    if entry.source != CouncilSource::Host || origin.operation_id.is_none() {
+        return None;
     }
+    let step = (
+        origin.session_turn_state_id.clone()?,
+        origin.scope.as_ref()?.iter,
+    );
+    let mut publication =
+        CouncilPublication::new(entry.thread_id, entry.space_id.clone()?, entry.entry_id);
+    publication.source_ref = Some(origin.clone());
+    Some((step, publication))
 }
 
 pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_, Replay> {
     store.call(move |w| {
-        let meta = entry.source_ref.unwrap_or_default();
-        let source =
-            w.db.council_source(&entry.author_session_id, &source_input(&meta))?;
-        let mut source_ref = json!({"session_id":source.session_id,"scope":source.scope});
-        for (key, value) in [
-            ("session_state_id", source.session_state_id),
-            ("session_turn_soul_id", source.session_turn_soul_id),
-            ("session_turn_state_id", source.session_turn_state_id),
-            ("operation_id", source.operation_id),
-            ("tool_call_id", source.tool_call_id),
-        ] {
-            if let Some(value) = value
-                && let Some(fields) = source_ref.as_object_mut()
-            {
-                fields.insert(key.into(), value.into());
-            }
-        }
+        let author = entry.author_session_id;
+        // The author names itself, whatever the source says.
+        let origin = CouncilOrigin {
+            session_id: author.as_str().into(),
+            ..entry
+                .source_ref
+                .unwrap_or_else(|| CouncilOrigin::new(author.as_str().into(), None))
+        };
         let value = db::NewCouncilEntry {
             space_id: Some(entry.space_id),
-            author_session_id: entry.author_session_id,
+            source_ref: Some(w.db.council_source(origin)?),
+            author_session_id: author,
             activation_id: entry.activation_id,
-            source: entry.source.into(),
-            source_ref: Some(source_ref),
+            source: entry.source,
             thread_id: entry.thread_id,
             reply_required: entry.reply_required,
             reply_to: entry.reply_to,
             title: entry.title,
             content: entry.content,
-            created_at: i64::try_from(entry.created_at).unwrap_or(i64::MAX),
+            created_at: entry.created_at,
             idempotency_key: entry.idempotency_key,
             fingerprint: entry.fingerprint,
         };
-        let recipients: Vec<_> = entry.recipients.into_iter().map(|r| r.session_id).collect();
         let record =
-            w.db.council_insert(&value, &recipients, entry.infer_reply)?;
+            w.db.council_insert(&value, &entry.recipients, entry.infer_reply)?;
         if record.inserted
-            && value.source == "host"
-            && let Some(source) = &record.entry.source_ref
-            && source.get("operation_id").is_some_and(Value::is_string)
-            && let (Some(state), Some(iteration)) = (
-                source.get("session_turn_state_id").and_then(Value::as_str),
-                source.pointer("/scope/iter").and_then(Value::as_u64),
-            )
+            && let Some((step, publication)) = publishing_step(&record.entry)
         {
             w.council_publications
-                .entry((state.into(), iteration))
+                .entry(step)
                 .or_default()
-                .push(json!({
-                    "entry_id":record.entry.entry_id,"thread_id":record.entry.thread_id,
-                    "space_id":record.entry.space_id,"source_ref":source
-                }));
+                .push(json!(publication));
         }
-        wire(record)
+        Ok(wire(record))
     })
 }

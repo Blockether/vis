@@ -67,6 +67,21 @@ impl BlockId {
 pub struct AgentRef(u64);
 
 impl AgentRef {
+    /// `None` for zero: the first child is `a1`.
+    #[must_use]
+    pub const fn new(number: u64) -> Option<Self> {
+        if number == 0 {
+            None
+        } else {
+            Some(Self(number))
+        }
+    }
+
+    #[must_use]
+    pub const fn number(self) -> u64 {
+        self.0
+    }
+
     /// `None` for a text that is not a child reference.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {

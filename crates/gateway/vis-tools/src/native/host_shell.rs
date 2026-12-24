@@ -4,6 +4,8 @@ use crate::{
     native::{Launcher, ShellChild},
 };
 use std::{path::Path, sync::Arc};
+#[cfg(unix)]
+use vis_contract::shell::{LaunchOp, Rlimit};
 use vis_guest::jail::files::Authority;
 
 /// A session shell without the OS jail. The host selects it only when the
@@ -44,7 +46,7 @@ impl HostShell {
         };
         let cwd = authority.path(caller, Access::Execute, &request.cwd.path)?;
         shell::check_cwd(&cwd.path, &request.cwd.path)?;
-        if !request.jail_requests.is_empty() && request.door != ShellDoor::JailedExtension {
+        if !request.allow_read_write.is_empty() && request.door != ShellDoor::JailedExtension {
             return Err(Error::tool("This shell door does not take jail grants."));
         }
         if request.pass_fds.iter().any(|&target| target < 3) {
@@ -146,7 +148,7 @@ fn pass_fds(command: &mut std::process::Command, passed: Passed) {
 
 /// Run the declared POSIX steps in the child before exec, in order.
 #[cfg(unix)]
-fn launch_ops(command: &mut std::process::Command, ops: &[crate::ShellLaunchOp]) {
+fn launch_ops(command: &mut std::process::Command, ops: &[LaunchOp]) {
     use std::os::unix::process::CommandExt;
     if ops.is_empty() {
         return;
@@ -164,8 +166,7 @@ fn launch_ops(command: &mut std::process::Command, ops: &[crate::ShellLaunchOp])
 }
 
 #[cfg(unix)]
-fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
-    use crate::{RlimitResource, ShellLaunchOp};
+fn apply_launch_op(op: LaunchOp) -> std::io::Result<()> {
     let check = |code: libc::c_int| {
         if code == -1 {
             Err(std::io::Error::last_os_error())
@@ -175,15 +176,15 @@ fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
     };
     match op {
         // SAFETY: async-signal-safe calls with plain integer arguments.
-        ShellLaunchOp::Setpgid => check(unsafe { libc::setpgid(0, 0) }),
-        ShellLaunchOp::Umask(mask) => {
+        LaunchOp::Setpgid {} => check(unsafe { libc::setpgid(0, 0) }),
+        LaunchOp::Umask { value: mask } => {
             let mask =
                 libc::mode_t::try_from(mask).map_err(|_| std::io::ErrorKind::InvalidInput)?;
             // SAFETY: umask cannot fail.
             unsafe { libc::umask(mask) };
             Ok(())
         }
-        ShellLaunchOp::Nice(step) => {
+        LaunchOp::Nice { value: step } => {
             // SAFETY: getpriority and setpriority are async-signal-safe.
             let now = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
             let value = now.saturating_add(step).min(19);
@@ -191,21 +192,21 @@ fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
             let set = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, value) };
             check(set)
         }
-        ShellLaunchOp::Setrlimit {
+        LaunchOp::Setrlimit {
             resource,
             soft,
             hard,
         } => {
             let resource = match resource {
-                RlimitResource::As => libc::RLIMIT_AS,
-                RlimitResource::Core => libc::RLIMIT_CORE,
-                RlimitResource::Cpu => libc::RLIMIT_CPU,
-                RlimitResource::Data => libc::RLIMIT_DATA,
-                RlimitResource::Fsize => libc::RLIMIT_FSIZE,
-                RlimitResource::Memlock => libc::RLIMIT_MEMLOCK,
-                RlimitResource::Nofile => libc::RLIMIT_NOFILE,
-                RlimitResource::Nproc => libc::RLIMIT_NPROC,
-                RlimitResource::Stack => libc::RLIMIT_STACK,
+                Rlimit::As => libc::RLIMIT_AS,
+                Rlimit::Core => libc::RLIMIT_CORE,
+                Rlimit::Cpu => libc::RLIMIT_CPU,
+                Rlimit::Data => libc::RLIMIT_DATA,
+                Rlimit::Fsize => libc::RLIMIT_FSIZE,
+                Rlimit::Memlock => libc::RLIMIT_MEMLOCK,
+                Rlimit::Nofile => libc::RLIMIT_NOFILE,
+                Rlimit::Nproc => libc::RLIMIT_NPROC,
+                Rlimit::Stack => libc::RLIMIT_STACK,
             };
             let limit = libc::rlimit {
                 rlim_cur: soft.unwrap_or(libc::RLIM_INFINITY),
@@ -214,7 +215,7 @@ fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
             // SAFETY: limit is a valid rlimit for this call.
             check(unsafe { libc::setrlimit(resource, &limit) })
         }
-        ShellLaunchOp::ResetSignal(signal) => {
+        LaunchOp::ResetSignal { signal } => {
             // SAFETY: restoring the default action is async-signal-safe.
             if unsafe { libc::signal(signal, libc::SIG_DFL) } == libc::SIG_ERR {
                 return Err(std::io::Error::last_os_error());
@@ -555,7 +556,7 @@ mod tests {
             },
             environment: crate::ShellEnvironment::Inherit,
             env: Map::new(),
-            jail_requests: Map::new(),
+            allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::New,
             stdin: None,
@@ -591,7 +592,7 @@ mod tests {
             },
             environment: crate::ShellEnvironment::Inherit,
             env: Map::new(),
-            jail_requests: Map::new(),
+            allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::Default,
             stdin: None,
@@ -674,14 +675,14 @@ mod tests {
                 },
                 environment: crate::ShellEnvironment::Inherit,
                 env: Map::new(),
-                jail_requests: Map::new(),
+                allow_read_write: Vec::new(),
                 tty,
                 session: crate::ShellSession::Default,
                 stdin: None,
                 stdin_open: true,
                 args: Vec::new(),
                 timeout_ms: None,
-                launch_ops: vec![crate::ShellLaunchOp::Nice(2)],
+                launch_ops: vec![LaunchOp::Nice { value: 2 }],
                 pass_fds: Vec::new(),
             };
             let output = crate::native::Output::create(&temp.join("out.log")).unwrap();
@@ -736,7 +737,7 @@ mod tests {
             },
             environment: crate::ShellEnvironment::Inherit,
             env: Map::new(),
-            jail_requests: Map::new(),
+            allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::Default,
             stdin: None,
@@ -799,7 +800,6 @@ mod tests {
                     authority: authority.clone(),
                     temp: root_dir.clone(),
                     environment: Box::new(Env),
-                    unix_connect: vec![],
                     egress: vis_policy::Egress::Off,
                     descriptors: None,
                 },
@@ -826,7 +826,7 @@ mod tests {
                 },
                 environment: crate::ShellEnvironment::Inherit,
                 env: Map::new(),
-                jail_requests: Map::new(),
+                allow_read_write: Vec::new(),
                 tty: false,
                 session: crate::ShellSession::Default,
                 stdin: None,
@@ -880,7 +880,6 @@ mod tests {
             })),
             temp: root_dir.clone(),
             environment: Box::new(Env),
-            unix_connect: vec![],
             egress: vis_policy::Egress::Off,
             descriptors,
         };
@@ -900,7 +899,7 @@ mod tests {
             },
             environment: crate::ShellEnvironment::Inherit,
             env: Map::new(),
-            jail_requests: Map::new(),
+            allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::Default,
             stdin: None,
@@ -963,7 +962,7 @@ mod tests {
             },
             environment: crate::ShellEnvironment::Inherit,
             env: Map::new(),
-            jail_requests: Map::new(),
+            allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::Default,
             stdin: None,

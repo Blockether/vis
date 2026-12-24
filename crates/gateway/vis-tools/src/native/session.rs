@@ -4,6 +4,7 @@ use crate::{
     TaskNumber, Tools,
     native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ProcessLog},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fmt,
@@ -19,7 +20,10 @@ use std::{
     thread,
 };
 use vis_codec::{future::BoxFuture, lock::Lock};
-use vis_contract::activity::{Projection, Row, State};
+use vis_contract::{
+    activity::{Projection, Row, State},
+    shell::ShellResult,
+};
 use vis_engine::{
     driver::{self, Invocation, Tools as _},
     transcript::ToolResult,
@@ -71,7 +75,7 @@ pub enum ActivityRecord {
         listings: Vec<Listing>,
         patterns: Vec<Option<String>>,
     },
-    Shell(Value),
+    Shell(Box<ShellResult>),
     /// One finished call of a file or search verb, as its Activity row.
     Row(Box<Row>),
 }
@@ -331,8 +335,8 @@ impl Activity for Reports {
             patterns: patterns.to_vec(),
         });
     }
-    fn shell(&self, _caller: &Caller, snapshot: &Value) {
-        self.append(ActivityRecord::Shell(snapshot.clone()));
+    fn shell(&self, _caller: &Caller, result: &ShellResult) {
+        self.append(ActivityRecord::Shell(Box::new(result.clone())));
     }
     fn call(&self, _caller: &Caller, row: Row) {
         self.append(ActivityRecord::Row(Box::new(row)));
@@ -1056,11 +1060,21 @@ fn repair_note(source: &str, replacement: &str) -> String {
     note
 }
 
+/// The data of a fault that the model may see: the part of the block that failed.
+#[derive(Deserialize, Serialize)]
+struct FaultDetail {
+    span: Span,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Span {
+    start: u64,
+    end: u64,
+}
+
 fn fault_detail(fault: &Fault) -> Option<Value> {
-    let span = fault.data.as_ref()?.get("span")?;
-    let start = span.get("start")?.as_u64()?;
-    let end = span.get("end")?.as_u64()?;
-    (start <= end).then(|| serde_json::json!({"span": {"start": start, "end": end}}))
+    let detail = FaultDetail::deserialize(fault.data.as_ref()?).ok()?;
+    (detail.span.start <= detail.span.end).then(|| serde_json::json!(detail))
 }
 
 fn unsettled(result: Evaluation) -> ToolResult {
@@ -1123,6 +1137,7 @@ mod evaluation_tests {
         use serde_json::json;
         use std::sync::atomic::Ordering;
         use std::task::{Context, Wake};
+        use vis_contract::shell::ShellStatus;
 
         #[derive(Default)]
         struct Signal(AtomicBool);
@@ -1160,21 +1175,20 @@ mod evaluation_tests {
         ));
         assert!(run.as_mut().poll(&mut cx).is_pending());
         let event = |id, status| {
-            reports.append(ActivityRecord::Shell(json!({
-                "id": id, "command":"cargo test", "status": status,
-            })))
+            let result = crate::shell_tests::result(id, "cargo test", status);
+            reports.append(ActivityRecord::Shell(Box::new(result)));
         };
-        event("a", "running");
+        event("a", ShellStatus::Running);
         assert!(signal.0.load(Ordering::Acquire));
         assert!(run.as_mut().poll(&mut cx).is_pending());
         assert_eq!(views.lock()[0]["counts"]["running"], 1);
-        event("b", "running");
-        event("b", "exited");
+        event("b", ShellStatus::Running);
+        event("b", ShellStatus::Exited);
         assert!(run.as_mut().poll(&mut cx).is_pending());
         assert_eq!(views.lock()[1]["counts"]["running"], 2);
         assert_eq!(views.lock()[2]["rows"][0]["state"], "running");
         assert_eq!(views.lock()[2]["rows"][1]["state"], "succeeded");
-        event("a", "exited");
+        event("a", ShellStatus::Exited);
         done.store(true, Ordering::SeqCst);
         let Poll::Ready((output, Some(receipt))) = run.as_mut().poll(&mut cx) else {
             panic!("missing block result");

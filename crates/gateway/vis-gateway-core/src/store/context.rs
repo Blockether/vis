@@ -1,6 +1,7 @@
 //! Public session context from host and session facts.
 
 use serde_json::{Value, json};
+use vis_contract::gateway::{GoalStatus, SessionGoal};
 
 /// Use the measured input for both the stored snapshot and its public projection.
 pub fn budget_metrics(health: &mut Value, input: u64) {
@@ -54,7 +55,7 @@ pub struct Snapshot<'a> {
     pub vcs_kind: Option<&'a str>,
     pub parent: Option<Parent<'a>>,
     pub scope: (i64, i64),
-    pub goal: Option<&'a Value>,
+    pub goal: Option<&'a SessionGoal>,
 }
 
 #[derive(Debug)]
@@ -108,21 +109,19 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
         agent.insert("role".into(), json!("subagent"));
     }
     fields.insert("session_agent".into(), Value::Object(agent));
-    let status = goal.and_then(|g| g.get("status"));
     fields.insert(
         "session_goal_status".into(),
-        status.cloned().unwrap_or(Value::Null),
+        json!(goal.map(|goal| goal.status)),
     );
-    if let Some(goal) = goal
-        && matches!(
-            status.and_then(Value::as_str),
-            Some("active" | "blocked" | "paused" | "budget_limited")
-        )
-    {
-        fields.insert(
-            "session_goal_objective".into(),
-            goal.get("objective").cloned().unwrap_or(Value::Null),
-        );
+    let is_open = |goal: &&SessionGoal| match goal.status {
+        GoalStatus::Active
+        | GoalStatus::Blocked
+        | GoalStatus::Paused
+        | GoalStatus::BudgetLimited => true,
+        GoalStatus::Complete | GoalStatus::Cleared => false,
+    };
+    if let Some(goal) = goal.filter(is_open) {
+        fields.insert("session_goal_objective".into(), json!(goal.objective));
     }
     for key in ["session_symbols", "session_extension_context"] {
         fields.insert(key.into(), json!({}));
@@ -157,8 +156,14 @@ mod tests {
     }
 
     #[test]
-    fn child_snapshot_keeps_a_null_objective_when_active_goal_lacks_one() {
-        let value = snapshot(Snapshot {
+    fn child_snapshot_names_its_leader_and_its_open_goal() {
+        let goal = SessionGoal::read(json!({
+            "id":"goal", "objective":"Ship it", "status":"active", "iteration_budget":null,
+            "iterations_used":0, "tokens_used":0, "time_used_ms":0, "revision":1, "version":1,
+            "created_at":1, "updated_at":1
+        }))
+        .unwrap();
+        let input = |goal| Snapshot {
             sid: "child",
             channel: "web",
             root: None,
@@ -169,9 +174,11 @@ mod tests {
                 team: "team",
             }),
             scope: (1, 1),
-            goal: Some(&json!({"status":"active"})),
-        });
-        assert_eq!(value.get("session_goal_objective"), Some(&Value::Null));
+            goal: Some(goal),
+        };
+        let value = snapshot(input(&goal));
+        assert_eq!(value["session_goal_status"], "active");
+        assert_eq!(value["session_goal_objective"], "Ship it");
         assert_eq!(
             value.get("session_agent"),
             Some(&json!({
@@ -179,6 +186,13 @@ mod tests {
                 "leader_id":"leader", "parent_id":"parent", "team_id":"team"
             }))
         );
+        let done = SessionGoal {
+            status: GoalStatus::Complete,
+            ..goal.clone()
+        };
+        let value = snapshot(input(&done));
+        assert_eq!(value["session_goal_status"], "complete");
+        assert!(value.get("session_goal_objective").is_none());
     }
 
     #[test]

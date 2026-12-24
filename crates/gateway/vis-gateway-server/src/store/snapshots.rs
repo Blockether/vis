@@ -1,6 +1,6 @@
 //! Snapshot framing and credential cleanup for the native store.
 use super::{NativeStore, db, session};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 use vis_codec::etag::sha256_hex;
 use vis_gateway_core::{
@@ -136,6 +136,7 @@ mod trajectory;
 mod tests {
     use super::*;
     use crate::store::tests::Shadow;
+    use serde_json::json;
     use vis_gateway_core::store::{NewSession, Store};
 
     #[tokio::test]

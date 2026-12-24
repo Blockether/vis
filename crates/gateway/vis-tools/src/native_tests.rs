@@ -14,6 +14,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use vis_contract::shell::{ShellResult, ShellStatus};
 use vis_gateway_core::ports::BoxFuture;
 use vis_testkit::assert_schema;
 
@@ -242,10 +243,10 @@ impl Launcher for TestLauncher<'_> {
 #[test]
 fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     #[derive(Default)]
-    struct Events(vis_codec::lock::Lock<Vec<Value>>);
+    struct Events(vis_codec::lock::Lock<Vec<ShellResult>>);
     impl Activity for Events {
-        fn shell(&self, _: &Caller, snapshot: &Value) {
-            self.0.lock().push(snapshot.clone());
+        fn shell(&self, _: &Caller, result: &ShellResult) {
+            self.0.lock().push(result.clone());
         }
     }
     let events = Events::default();
@@ -269,7 +270,7 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     );
     assert_eq!(started["snapshot"]["shell"], "bash");
     assert_eq!(events.0.lock().len(), 1);
-    assert_eq!(events.0.lock()[0]["status"], "running");
+    assert_eq!(events.0.lock()[0].status, ShellStatus::Running);
     let handle = json!({"id":started["id"],"token":started["token"]});
     let snapshot = json!({"handle":handle,"operation":"snapshot","options":{}});
     let unowned = tools.call(
@@ -317,9 +318,9 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     assert_eq!(same, *finished);
     let updates = events.0.lock();
     assert_eq!(updates.len(), 2);
-    assert_eq!(updates[0]["id"], updates[1]["id"]);
-    assert_eq!(updates[1]["status"], "exited");
-    assert_eq!(updates[1]["out"], home);
+    assert_eq!(updates[0].id, updates[1].id);
+    assert_eq!(updates[1].status, ShellStatus::Exited);
+    assert_eq!(updates[1].out, home);
 }
 
 #[test]

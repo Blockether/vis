@@ -3,6 +3,7 @@ use super::{DelegationCheckpoint, MessageKind, Role, pressure_message, text_mess
 use crate::turns::behavior_tests::{Harness, Home, Script, Scripted, TOOL, child_of, run, status};
 use serde_json::json;
 use std::sync::Arc;
+use vis_contract::{agents::AgentStatus, calls::StoredCall};
 use vis_engine::context::{Budget, utilization};
 use vis_gateway_core::store::Store;
 use vis_llm_providers::canonical::Content;
@@ -15,9 +16,9 @@ async fn completed(h: &Harness, sid: &str, request: &str) {
         .await;
 }
 
-async fn resume(h: &Harness, sid: &str, at: i64) {
+async fn resume(h: &Harness, sid: &str, at: u64) {
     h.until(async || {
-        h.store.agent_get(sid.into()).await.unwrap().unwrap()["status"] == "completed"
+        h.store.agent_get(sid.into()).await.unwrap().unwrap().status == AgentStatus::Completed
     })
     .await;
     assert!(
@@ -89,7 +90,7 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
             (2, 901, "FOLD NOW"),
             (3, 300, "ACTION REQUIRED"),
         ] {
-            resume(&h, &child, 2000 + index as i64).await;
+            resume(&h, &child, 2000 + index as u64).await;
             script.measured.set(Some(used));
             script.reply("Child follow-up answer");
             completed(&h, &child, "Continue").await;
@@ -157,9 +158,16 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
             .unwrap();
         db.iteration_append(&NewIteration {
             turn_id: turn.clone(),
-            forms: vec![json!({"src":"read()", "stdout":"all tests pass", "tool_name":TOOL, "tool_call_id":"read"})],
+            forms: vec![StoredCall {
+                src: Some("read()".into()),
+                stdout: Some("all tests pass".into()),
+                tool_name: Some(TOOL.into()),
+                tool_call_id: Some("read".into()),
+                ..StoredCall::default()
+            }],
             ..Default::default()
-        }).unwrap();
+        })
+        .unwrap();
         db.turn_finish(
             &turn,
             &FinishTurn {

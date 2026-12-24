@@ -46,8 +46,8 @@ impl FdChannel {
     /// Take the one queued handoff and check that it holds exactly `count` descriptors.
     pub fn receive(&self, count: usize) -> Result<Vec<OwnedFd>, Error> {
         let refused = |why: &str| Error::tool(format!("pass_fds: {why}"));
-        let mut space =
-            [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(crate::shell::MAX_PASS_FDS + 1))];
+        let mut space = [MaybeUninit::uninit();
+            rustix::cmsg_space!(ScmRights(crate::shell::options::MAX_PASS_FDS + 1))];
         let mut control = RecvAncillaryBuffer::new(&mut space);
         let mut payload = [0_u8; 9];
         #[cfg(target_os = "linux")]

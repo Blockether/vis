@@ -186,8 +186,7 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
                 .session
                 .model_pref
                 .as_ref()
-                .and_then(|pin| pin["provider"].as_str())
-                .map(str::to_owned);
+                .map(|pin| pin.provider.clone());
         }
         if let Some(project) = project {
             result.root = project.root.or(result.root);
@@ -253,11 +252,7 @@ pub(super) async fn creation_settings(
         scope: "session".into(),
         id: Some(session.id.clone()),
         root: facts.root.clone(),
-        provider: session
-            .model_pref
-            .as_ref()
-            .and_then(|pin| pin["provider"].as_str())
-            .map(str::to_owned),
+        provider: session.model_pref.as_ref().map(|pin| pin.provider.clone()),
         project: None,
         label: String::new(),
     };

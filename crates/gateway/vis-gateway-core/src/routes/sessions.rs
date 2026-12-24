@@ -1,18 +1,32 @@
 mod alert;
+mod create;
 pub(super) mod snapshot;
+mod usage;
+mod view;
 mod working_tree;
 
-use super::{common::*, projects, spaces};
+pub(crate) use usage::session_usage;
+pub(super) use usage::usage_metrics;
+pub(super) use view::soul;
+use view::{SessionView, open_session};
+
+use super::{common::*, extensions, models, projects, spaces, transcripts, views};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
-    extensions::{Names, client},
     services::{ApiFuture, PromptOptions},
-    store::{
-        Archive, ModelPin, NewSession, SessionCreation, SessionFacts, SessionLookup, SessionPatch,
-    },
+    store::{Archive, SessionFacts, SessionLookup, SessionPatch, Space},
 };
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use vis_contract::{
+    gateway::{
+        AttachCursor, ProjectOverview, SessionArchive, SessionBlock, SessionOrder, SessionRead,
+        ShelfRest,
+    },
+    nullable::Nullable,
+    open::or_default,
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions", list),
@@ -25,20 +39,16 @@ pub(super) const ROUTES: super::Area = &[
         "/v1/sessions/actions/import",
         snapshot::import,
     ),
-    (Method::Post, "/v1/sessions", create),
+    (Method::Post, "/v1/sessions", create::create),
     (Method::Get, "/v1/sessions/actions/search", search),
     (Method::Post, "/v1/sessions/actions/archive", bulk_archive),
-    (Method::Get, "/v1/sessions/:sid/usage", usage),
+    (Method::Get, "/v1/sessions/:sid/usage", usage::usage),
     (
         Method::Get,
         "/v1/sessions/:sid/forks",
-        super::transcripts::fork_points,
+        transcripts::fork_points,
     ),
-    (
-        Method::Post,
-        "/v1/sessions/:sid/forks",
-        super::transcripts::fork,
-    ),
+    (Method::Post, "/v1/sessions/:sid/forks", transcripts::fork),
     (Method::Get, "/v1/sessions/:sid", get),
     (Method::Patch, "/v1/sessions/:sid", patch),
     (Method::Delete, "/v1/sessions/:sid", delete),
@@ -59,54 +69,13 @@ pub(crate) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
         .await?)
 }
 
-pub(super) fn soul(g: &Gateway, facts: &SessionFacts) -> Value {
-    let s = &facts.session;
-    let sid = &s.id;
-    let events = &g.services().events;
-    let current = events.current_turn(sid);
-    let awaiting = events.awaiting_count(sid);
-    let now = g.ports().clock.wall_ms();
-    let mut payload = json!({"id":sid, "runtime_id":s.runtime_id, "channel":s.channel,
-        "agent_name":"Vis", "title":s.title, "goal":s.goal, "model":s.model, "created_at":s.created_at,
-        "project_id":s.project_id, "project_name":s.project_name, "project_position":s.project_position,
-        "space_ids":s.space_ids, "favorite_rank":s.favorite_rank, "archived_at":s.archived_at, "origin":s.origin,
-        "status":if current.is_some() { "running" } else { "idle" }, "live": current.is_some(),
-        "is_awaiting_input":awaiting > 0, "awaiting_input_count":awaiting, "current_turn_id":current,
-        "turn_count":facts.turn_count, "answer_count":facts.answer_count, "was_interrupted":facts.was_interrupted,
-        "was_failed":facts.was_failed, "team":facts.team,
-        "agent":{"role":"leader","session_id":sid,"leader_id":sid,"interactive":crate::store::context::interactive(&s.channel,false)},
-        "server_time_ms":now});
-    if let Some(model) = &s.model_pref {
-        payload["model_pref"] = model.clone();
+/// The fields of a body. A body that is no object has none.
+fn fields<T: Default + DeserializeOwned>(body: Value) -> T {
+    if body.is_object() {
+        serde_json::from_value(body).unwrap_or_default()
+    } else {
+        T::default()
     }
-    if let Some(root) = &facts.root {
-        payload["root"] = json!(root);
-    }
-    if let Some(turn) = current
-        .as_deref()
-        .and_then(|id| events.running_turn(sid, id))
-    {
-        if let Some(request) = turn["request"].as_str() {
-            payload["running_request"] =
-                json!(turn["council"]["content"].as_str().unwrap_or(request));
-            payload["running_request_kind"] =
-                json!(turn["request_kind"].as_str().unwrap_or("user"));
-            payload["running_council"] = turn["council"].clone();
-        }
-        for (src, dst) in [
-            ("position", "running_position"),
-            ("created_at", "running_created_at"),
-            ("started_at", "running_started_at"),
-        ] {
-            if let Some(n) = turn[src].as_u64() {
-                payload[dst] = json!(n);
-            }
-        }
-    }
-    if facts.turn_count > 0 {
-        payload["modified_at"] = json!(facts.last_activity_ms);
-    }
-    payload
 }
 
 /// Tell each extension of a new session which of its parameter names were renamed.
@@ -233,6 +202,13 @@ async fn block_session(g: &Gateway, id: &str, verified: bool) -> Result<SessionF
     Ok(facts)
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct BlockRequest {
+    #[serde(deserialize_with = "or_default")]
+    code: String,
+}
+
 fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "sid");
@@ -252,12 +228,11 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         if actor.is_some() && !host.supports_verified_blocks() {
             return Err(crate::services::verified_blocks_unavailable());
         }
-        let body = r.body_json().await?;
+        let BlockRequest { code } = fields(r.body_json().await?);
         let facts = block_session(g, &id, actor.is_some()).await?;
-        let code = body["code"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| invalid("code must be a non-blank string"))?;
+        if code.trim().is_empty() {
+            return Err(invalid("code must be a non-blank string"));
+        }
         let activation = g
             .ports()
             .random
@@ -283,16 +258,13 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
                 session: sid.clone(),
                 activation: activation.clone(),
             };
-            let result = host
-                .run_verified_block(authority, facts, code.to_owned())
-                .await;
+            let result = host.run_verified_block(authority, facts, code).await;
             drop(live);
             result?
         } else {
-            host.run_block(facts, activation.clone(), code.to_owned())
-                .await?
+            host.run_block(facts, activation.clone(), code).await?
         };
-        answer(200, json!({"result":result,"is_error":is_error}))
+        answer(200, SessionBlock { result, is_error })
     })
 }
 
@@ -364,7 +336,7 @@ async fn snapshot_cursor(
     g: &Gateway,
     sid: Option<&str>,
     include: &OpenSections,
-) -> Result<Option<Value>, ApiError> {
+) -> Result<Option<AttachCursor>, ApiError> {
     if include.0.is_empty() {
         return Ok(None);
     }
@@ -379,105 +351,10 @@ async fn snapshot_cursor(
         Some(sid) => g.services().events.snapshot_cursor(sid).await?,
         None => 0,
     };
-    Ok(Some(json!({"epoch":&*epoch,"cursor":cursor})))
-}
-
-fn queue_sections(
-    g: &Gateway,
-    s: &SessionFacts,
-    include: &OpenSections,
-    attach: Option<Value>,
-) -> serde_json::Map<String, Value> {
-    let mut fields = serde_json::Map::new();
-    if let Some(attach) = attach {
-        fields.insert("attach".into(), attach);
-    }
-    if include.has("queued") || include.has("resume") {
-        let sid = &s.session.id;
-        let events = &g.services().events;
-        let queued = events.queued(sid);
-        let paused = events.queue_paused(sid);
-        if include.has("resume") {
-            let cursor = fields.get("attach").and_then(|row| row.get("cursor"));
-            let running = events.running_client(sid);
-            let resume = json!({"root":s.root,"cursor":cursor,"queued_turns":queued,"running_client_id":running,"queue_paused":paused});
-            fields.insert("resume".into(), resume);
-        }
-        if include.has("queued") {
-            fields.insert("queued_turns".into(), json!(queued));
-            fields.insert("queue_paused".into(), json!(paused));
-        }
-    }
-    fields
-}
-
-async fn open_session(
-    g: &Gateway,
-    req: &Request,
-    s: &SessionFacts,
-    include: &OpenSections,
-    attach: Option<Value>,
-) -> Result<Value, ApiError> {
-    let sid = &s.session.id;
-    let mut payload = soul(g, s);
-    let mut fields = queue_sections(g, s, include, attach);
-    agent_context(g, &mut payload).await?;
-    if include.has("transcript") {
-        let page = super::transcripts::transcript_page(g, req, sid, Some(20)).await?;
-        fields.insert("transcript".into(), page);
-    }
-    if include.has("live_views") {
-        let views = super::views::live_list(g, req, Some(sid)).await?;
-        fields.insert("live_views".into(), views);
-    }
-    if include.has("model") {
-        super::models::model_snapshot(g, s, req.method == "POST", &mut fields).await?;
-    }
-    if include.has("slashes") {
-        let channel = super::extensions::slash_channel(req)?;
-        let slashes = crate::turns::slashes::catalog(g, s, channel).await?;
-        fields.insert("slashes".into(), slashes);
-    }
-    if include.has("keybindings") {
-        let keys = g.services().extensions.keybindings(s).await?;
-        fields.insert("keybindings".into(), json!({"keybindings":keys}));
-    }
-    if include.has("input_views") {
-        fields.insert(
-            "input_views".into(),
-            json!({"requests":g.views().inputs(sid)}),
-        );
-    }
-    if let Some(object) = payload.as_object_mut() {
-        object.append(&mut fields);
-    }
-    Ok(payload)
-}
-
-/// A child session names its parent, leader and team, so its header leads back.
-async fn agent_context(g: &Gateway, payload: &mut Value) -> Result<(), ApiError> {
-    let Some(sid) = payload["id"].as_str().map(str::to_owned) else {
-        return Ok(());
-    };
-    let Some(child) = g.services().store.agent_get(sid).await? else {
-        return Ok(());
-    };
-    let agent = &mut payload["agent"];
-    agent["role"] = json!("subagent");
-    agent["interactive"] = json!(false);
-    for key in [
-        "parent_id",
-        "leader_id",
-        "team_id",
-        "task",
-        "iterations_used",
-        "status",
-    ] {
-        if let Some(value) = child.get(key).filter(|v| !v.is_null()) {
-            agent[key] = value.clone();
-        }
-    }
-    Ok(())
+    Ok(Some(AttachCursor {
+        epoch: epoch.to_string(),
+        cursor: u64::try_from(cursor).unwrap_or_default(),
+    }))
 }
 
 fn list_of(value: &Value, message: &'static str) -> Result<Option<Vec<String>>, ApiError> {
@@ -496,337 +373,113 @@ fn list_of(value: &Value, message: &'static str) -> Result<Option<Vec<String>>, 
         .ok_or_else(|| invalid(message))
 }
 
-fn create_error(message: &'static str) -> ApiError {
-    invalid(message).public(message)
+/// The body of a change. The first field that is there is the change.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Edit {
+    runtime_id: Nullable<Value>,
+    is_favorite: Nullable<Value>,
+    archived: Nullable<Value>,
+    project_id: Nullable<Value>,
+    root: Nullable<Value>,
+    tools: Nullable<Value>,
+    title: Value,
 }
 
-fn runtime_id(value: &Value) -> Result<Option<String>, ApiError> {
-    // The source uses its default for false and null.
-    if matches!(value, Value::Null | Value::Bool(false)) {
-        return Ok(None);
-    }
-    if let Some(id) = value.as_str()
-        && id.len() <= 40
-        && let Some((first, rest)) = id.as_bytes().split_first()
-        && first.is_ascii_lowercase()
-        && rest
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-    {
-        return Ok(Some(id.to_owned()));
-    }
-    // Do not echo structured input or text that can carry a credential assignment.
-    let shown = match value {
-        Value::Bool(_) | Value::Number(_) => value.to_string(),
-        Value::String(s)
-            if s.len() <= 80
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_. /".contains(&b)) =>
-        {
-            // The wire error quotes the ID with the JSON writer, which escapes `/`.
-            value.to_string().replace('/', "\\/")
-        }
-        _ => "[REDACTED]".to_owned(),
-    };
-    let message = format!(
-        "Invalid runtime ID: {shown}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter."
-    );
-    Err(ApiError::new(400, "invalid-runtime", "Invalid runtime ID").public(message))
+enum Change {
+    Record(SessionPatch),
+    Root(String),
+    Tools(Value),
 }
 
-fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let include = OpenSections::parse(req)?;
-        if include.has("slashes") {
-            super::extensions::slash_channel(req)?;
+impl Edit {
+    fn change(self) -> Result<Change, ApiError> {
+        if !self.runtime_id.is_absent() {
+            const MESSAGE: &str = "A session's runtime cannot change";
+            return Err(ApiError::new(400, "immutable-runtime", MESSAGE).public(MESSAGE));
         }
-        if include.has("transcript") {
-            super::transcripts::transcript_window(req, Some(20))?;
-        }
-        if include.has("live_views") {
-            super::views::live_filters(req, true)?;
-        }
-        let b = req.body_json().await?;
-        if b.get("is_child").is_some_and(|v| !v.is_boolean()) {
-            return Err(create_error("is_child must be a boolean"));
-        }
-        if b["is_child"] == Value::Bool(true) {
-            return Err(create_error(
-                "is_child needs the bound session of an extension",
-            ));
-        }
-        let mut spaces =
-            list_of(&b["space_ids"], "space_ids must be a list of Space ids")?.unwrap_or_default();
-        let project = match &b["project_id"] {
-            Value::Null => None,
-            Value::String(id) if valid_uuid(id) => Some(id.to_ascii_lowercase()),
-            Value::String(_)
-            | Value::Bool(_)
-            | Value::Number(_)
-            | Value::Array(_)
-            | Value::Object(_) => return Err(create_error("project_id must be a project id")),
-        };
-        if let Some(id) = &project
-            && g.services().store.project_get(id.clone()).await?.is_none()
-        {
-            return Err(not_found("project", id));
-        }
-        for id in &mut spaces {
-            *id = spaces::existing(g, id).await?;
-        }
-        let sources = list_of(
-            &b["sources"],
-            "sources must be a list of global and project",
-        )?;
-        if let Some(sources) = &sources {
-            let mut unknown: Vec<_> = sources
-                .iter()
-                .filter(|source| !matches!(source.as_str(), "project" | "global"))
-                .collect();
-            unknown.sort();
-            unknown.dedup();
-            if !unknown.is_empty() {
-                let names: Vec<_> = unknown.iter().map(|name| name.as_str()).collect();
-                return Err(ApiError::new(
-                    400,
-                    "config/unknown-source",
-                    format!(
-                        "Unknown configuration source: {}. Use global or project.",
-                        names.join(", ")
-                    ),
-                )
-                .extra("sources", json!(names)));
-            }
-        }
-        let extensions = list_of(
-            &b["extensions"],
-            "extensions must be a list of extension names",
-        )?;
-        let tools = list_of(&b["tools"], "tools must be a list of tool names")?;
-        let raw_provider = &b["provider"];
-        let raw_model = &b["model"];
-        if [raw_provider, raw_model]
-            .into_iter()
-            .any(|v| !(v.is_null() || v.is_string()))
-        {
-            return Err(create_error("provider and model must be text"));
-        }
-        let pin = match (text(raw_provider), text(raw_model)) {
-            (Some(p), Some(m)) => Some(
-                g.services()
-                    .routing
-                    .validate_pin(ModelPin {
-                        provider: p.trim().into(),
-                        model: m.trim().into(),
-                    })
-                    .await?,
-            ),
-            _ if raw_provider.is_null() && raw_model.is_null() => None,
-            _ => return Err(create_error("provider and model must be given together")),
-        };
-        let account = match &pin {
-            Some(pin) => {
-                super::models::pin_account(g, None, &pin.provider, field(&b, "account")).await?
-            }
-            None if field(&b, "account").is_null() => None,
-            None => return Err(create_error("account needs a provider and a model")),
-        };
-        let key = b["idempotency_key"]
-            .as_str()
-            .filter(|s| (1..=200).contains(&s.encode_utf16().count()))
-            .map(str::to_owned);
-        if !b["idempotency_key"].is_null() && key.is_none() {
-            return Err(create_error(
-                "idempotency_key must be a string of 1 to 200 characters",
-            ));
-        }
-        let client_extensions = b.get("client_extensions").cloned();
-        let registration = if let Some(wire) = client_extensions.as_ref() {
-            if key.is_some() {
-                return Err(create_error("client_extensions cannot use idempotency_key"));
-            }
-            let Some(owner) = req
-                .headers
-                .get("x-vis-client-id")
-                .filter(|_| g.has_named_lease(req))
-                .map(str::to_owned)
-            else {
-                return Err(client::owner_error("A live client lease is required"));
-            };
-            Some((
-                owner,
-                client::Manifest::check(wire.clone(), &Names::default())?,
-            ))
+        let given = |field: Nullable<Value>| field.given().map(Option::unwrap_or_default);
+        let patch = if let Some(is_favorite) = given(self.is_favorite) {
+            SessionPatch::Favorite(truthy(&is_favorite))
+        } else if let Some(archived) = given(self.archived) {
+            SessionPatch::Archive(truthy(&archived))
+        } else if let Some(project) = given(self.project_id) {
+            let id = project.as_str().filter(|id| valid_uuid(id));
+            SessionPatch::Project(id.map(str::to_ascii_lowercase))
+        } else if let Some(root) = given(self.root) {
+            let root = text(&root).ok_or_else(|| invalid("root must be a non-blank string"))?;
+            return Ok(Change::Root(root.trim().to_owned()));
+        } else if let Some(tools) = given(self.tools) {
+            return Ok(Change::Tools(tools));
         } else {
-            None
+            SessionPatch::Title(text(&self.title).ok_or_else(|| {
+                let message = "title must be a non-blank string";
+                invalid(message).public(message)
+            })?)
         };
-        let key = key.filter(|key| !key.trim().is_empty());
-        let replay = match &key {
-            Some(key) => {
-                g.services()
-                    .store
-                    .session_create_replay(key.clone())
-                    .await?
-            }
-            None => None,
-        };
-        let SessionCreation { facts: s, is_new } = if let Some(replay) = replay {
-            SessionCreation {
-                facts: replay,
-                is_new: false,
-            }
-        } else {
-            let root = if b["root"].is_null() {
-                None
-            } else {
-                let raw = b["root"]
-                    .as_str()
-                    .map_or_else(|| b["root"].to_string(), str::to_owned);
-                Some(g.services().sessions.session_root(raw).await?)
-            };
-            let runtime_id = runtime_id(&b["runtime_id"])?;
-            let mut input = g
-                .services()
-                .sessions
-                .prepare(NewSession {
-                    model_pref: pin.clone(),
-                    root,
-                    project_id: project,
-                    space_ids: spaces,
-                    channel: Some(b["channel"].as_str().unwrap_or("api").to_owned()),
-                    title: b["title"].as_str().map(str::to_owned),
-                    runtime_id,
-                    external_id: b["external_id"].as_str().map(str::to_owned),
-                    idempotency_key: key,
-                    sources,
-                    extensions,
-                    tools,
-                    client_extensions,
-                    ..Default::default()
-                })
-                .await?;
-            if input.model.is_none() {
-                // Without a reachable provider the first turn picks the model.
-                input.model = match g.services().routing.default_model().await {
-                    Ok(model) => Some(model),
-                    Err(error) if error.is_no_provider() => None,
-                    Err(error) => return Err(error),
-                };
-            }
-            if registration.is_some() && !g.has_named_lease(req) {
-                return Err(client::owner_error("A live client lease is required"));
-            }
-            g.services().store.session_create(input).await?
-        };
-        if is_new {
-            if let Some((owner, manifest)) = registration.filter(|_| g.has_named_lease(req)) {
-                let warnings = manifest.warnings();
-                g.services()
-                    .client_extensions
-                    .attach_new(s.session.id.clone(), owner, manifest);
-                warn_names(g, &s.session.id, warnings).await?;
-            }
-            g.services().events.created(&s);
-            g.services().sessions.warm_prompt(&s);
-            prewarm(g, &s);
-        }
-        let mut s = s;
-        if let Some(pin) = pin {
-            g.services()
-                .store
-                .session_pin_model(s.session.id.clone(), pin.clone(), account.clone())
-                .await?;
-            s.session.model_pref = Some(with_account(json!(pin), account));
-        }
-        let session = &s.session;
-        let payload = if include.0.is_empty() {
-            json!({"id":session.id, "channel":session.channel, "runtime_id":session.runtime_id,
-                "title":session.title,"goal":session.goal,"external_id":session.external_id,
-                "project_id":session.project_id,"space_ids":session.space_ids,"origin":session.origin})
-        } else {
-            let attach = snapshot_cursor(g, None, &include).await?;
-            let mut payload = open_session(g, req, &s, &include, attach).await?;
-            payload["external_id"] = json!(session.external_id);
-            payload
-        };
-        Ok(Response::json(201, &payload))
-    })
+        Ok(Change::Record(patch))
+    }
 }
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let raw = path_id(p, "sid");
-        let b = req.body_json().await?;
-        let s = lookup(g, &raw)
-            .await?
-            .ok_or_else(|| not_found("session", &raw))?;
-        let id = s.session.id.clone();
-        let update = if b.get("runtime_id").is_some() {
-            const MESSAGE: &str = "A session's runtime cannot change";
-            return Err(ApiError::new(400, "immutable-runtime", MESSAGE).public(MESSAGE));
-        } else if let Some(v) = b.get("is_favorite") {
-            SessionPatch::Favorite(truthy(v))
-        } else if let Some(v) = b.get("archived") {
-            let archiving = truthy(v);
-            if archiving && g.services().events.working(&id) {
-                return Err(busy(&id));
+        let edit: Edit = fields(req.body_json().await?);
+        let unknown = || not_found("session", &raw);
+        let s = lookup(g, &raw).await?.ok_or_else(unknown)?;
+        let updated = match edit.change()? {
+            Change::Root(root) => working_tree::change_root(g, s, &root).await?,
+            Change::Tools(tools) => {
+                set_tools(g, s, &tools).await?;
+                lookup(g, &raw).await?.ok_or_else(unknown)?
             }
-            SessionPatch::Archive(archiving)
-        } else if let Some(v) = b.get("project_id") {
-            SessionPatch::Project(
-                v.as_str()
-                    .filter(|id| valid_uuid(id))
-                    .map(str::to_ascii_lowercase),
-            )
-        } else if let Some(v) = b.get("root") {
-            let path = v
-                .as_str()
-                .map(str::trim)
-                .filter(|path| !path.is_empty())
-                .ok_or_else(|| invalid("root must be a non-blank string"))?;
-            let updated = working_tree::change_root(g, s, path).await?;
-            return Ok(Response::json(200, &soul(g, &updated)));
-        } else if let Some(v) = b.get("tools") {
-            if s.session.archived_at.is_some() {
-                return Err(ApiError::new(
-                    409,
-                    "session-archived",
-                    "this session is archived and read-only - unarchive it to keep working",
-                )
-                .extra("session_id", id));
+            Change::Record(patch) => {
+                let id = s.session.id;
+                patch_record(g, id, patch).await?.ok_or_else(unknown)?
             }
-            let tools = list_of(v, "tools must be a list of tool names")?
-                .ok_or_else(|| invalid("tools must be a list of tool names"))?;
-            g.services().sessions.set_tools(id, tools).await?;
-            let updated = lookup(g, &raw)
-                .await?
-                .ok_or_else(|| not_found("session", &raw))?;
-            return Ok(Response::json(200, &soul(g, &updated)));
-        } else {
-            SessionPatch::Title(text(&b["title"]).ok_or_else(|| {
-                let message = "title must be a non-blank string";
-                invalid(message).public(message)
-            })?)
         };
-        let is_title = matches!(update, SessionPatch::Title(_));
-        let archiving = matches!(update, SessionPatch::Archive(true));
-        let updated = g
-            .services()
-            .store
-            .session_patch(id, update)
-            .await?
-            .ok_or_else(|| not_found("session", &raw))?;
-        if is_title && let Some(title) = updated.session.title.as_deref() {
-            g.services()
-                .events
-                .renamed(&updated.session.id, title)
-                .await;
-        }
-        if archiving {
-            release_held(g, updated.session.id.clone()).await;
-        }
-        Ok(Response::json(200, &soul(g, &updated)))
+        answer(200, soul(g, &updated))
     })
+}
+
+async fn set_tools(g: &Gateway, s: SessionFacts, tools: &Value) -> Result<(), ApiError> {
+    let id = s.session.id;
+    if s.session.archived_at.is_some() {
+        return Err(ApiError::new(
+            409,
+            "session-archived",
+            "this session is archived and read-only - unarchive it to keep working",
+        )
+        .extra("session_id", id));
+    }
+    let message = "tools must be a list of tool names";
+    let tools = list_of(tools, message)?.ok_or_else(|| invalid(message))?;
+    g.services().sessions.set_tools(id, tools).await
+}
+
+/// Change the stored record, tell the clients and release what an archived session holds.
+async fn patch_record(
+    g: &Gateway,
+    id: String,
+    patch: SessionPatch,
+) -> Result<Option<SessionFacts>, ApiError> {
+    let events = &g.services().events;
+    let is_title = matches!(patch, SessionPatch::Title(_));
+    let is_archiving = matches!(patch, SessionPatch::Archive(true));
+    if is_archiving && events.working(&id) {
+        return Err(busy(&id));
+    }
+    let Some(updated) = g.services().store.session_patch(id, patch).await? else {
+        return Ok(None);
+    };
+    let session = &updated.session;
+    if is_title && let Some(title) = session.title.as_deref() {
+        events.renamed(&session.id, title).await;
+    }
+    if is_archiving {
+        release_held(g, session.id.clone()).await;
+    }
+    Ok(Some(updated))
 }
 
 fn delete<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -942,14 +595,19 @@ fn prompt<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     })
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ReadRequest {
+    seen_answers: Value,
+}
+
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "sid");
-        let b = req.body_json().await?;
+        let ReadRequest { seen_answers: raw } = fields(req.body_json().await?);
         let s = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        let raw = &b["seen_answers"];
         let seen = if raw.is_null() {
             s.answer_count
         } else if let Some(n) = raw.as_i64() {
@@ -972,7 +630,12 @@ fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             .unwrap_or(0);
         answer(
             200,
-            json!({"session_id":id,"reader":"local","seen_answers":held,"is_unread":s.answer_count > held}),
+            SessionRead {
+                session_id: id.into(),
+                reader: "local".into(),
+                seen_answers: held,
+                is_unread: s.answer_count > held,
+            },
         )
     })
 }
@@ -1001,33 +664,14 @@ pub(super) fn ids(req: &Request, name: &str) -> BTreeSet<String> {
 /// The list position of a session: band, key, name, id.
 type Rank<'a> = (i64, i64, String, &'a str);
 
-/// How the `session_order` setting sorts lists. Only `Recent` moves rows when work happens.
-#[derive(Clone, Copy, PartialEq)]
-enum Order {
-    Recent,
-    Created,
-    Name,
-}
-
-impl Order {
-    /// The setting value, sent with each list so clients sort a cached page the same way.
-    fn name(self) -> &'static str {
-        match self {
-            Order::Recent => "recent",
-            Order::Created => "created",
-            Order::Name => "name",
-        }
-    }
-}
-
-async fn order(g: &Gateway) -> Order {
+/// How lists sort. Only `Recent` moves rows when work happens.
+async fn order(g: &Gateway) -> SessionOrder {
     let configuration = &g.services().configuration;
     let order = configuration.machine_setting("session_order").await;
-    match order.as_ref().and_then(Value::as_str) {
-        Some("created") => Order::Created,
-        Some("name") => Order::Name,
-        _ => Order::Recent,
-    }
+    let order = order.as_ref().and_then(Value::as_str);
+    order
+        .and_then(SessionOrder::from_wire)
+        .unwrap_or(SessionOrder::Recent)
 }
 
 /// `<band>:<key>:<id>`, and `:<name>` after it when the list sorts by name.
@@ -1048,11 +692,11 @@ fn cursor_text((band, key, name, id): &Rank<'_>) -> String {
 }
 
 /// Key and name of a session that is not starred.
-fn sort_key(s: &SessionFacts, order: Order) -> (i64, String) {
+fn sort_key(s: &SessionFacts, order: SessionOrder) -> (i64, String) {
     match order {
-        Order::Recent => (s.last_activity_ms.wrapping_neg(), String::new()),
-        Order::Created => (s.session.created_at.wrapping_neg(), String::new()),
-        Order::Name => {
+        SessionOrder::Recent => (s.last_activity_ms.wrapping_neg(), String::new()),
+        SessionOrder::Created => (s.session.created_at.wrapping_neg(), String::new()),
+        SessionOrder::Name => {
             let title = s.session.title.as_deref().unwrap_or_default().trim();
             (i64::from(title.is_empty()), title.to_lowercase())
         }
@@ -1061,13 +705,18 @@ fn sort_key(s: &SessionFacts, order: Order) -> (i64, String) {
 
 /// The place of a session in a list. Take it once for each reply: a turn on another thread can
 /// change it. A sort whose keys change panics, and a cursor with a new place skips sessions.
-fn rank<'a>(g: &Gateway, s: &'a SessionFacts, dirty: &BTreeSet<String>, order: Order) -> Rank<'a> {
+fn rank<'a>(
+    g: &Gateway,
+    s: &'a SessionFacts,
+    dirty: &BTreeSet<String>,
+    order: SessionOrder,
+) -> Rank<'a> {
     let id = s.session.id.as_str();
     if let Some(at) = s.session.favorite_rank {
         return (0, at, String::new(), id);
     }
     // Drafts and running sessions come first only in recency order. Elsewhere they would jump.
-    let band = if order != Order::Recent {
+    let band = if order != SessionOrder::Recent {
         3
     } else if dirty.contains(id) {
         1
@@ -1090,18 +739,58 @@ pub(super) fn unread_answers(s: &SessionFacts, marks: &BTreeMap<String, i64>, li
         .map_or(0, |mark| (s.answer_count - mark).max(0))
 }
 
-fn rows(g: &Gateway, facts: &[&SessionFacts], marks: &BTreeMap<String, i64>) -> Vec<Value> {
-    facts
-        .iter()
-        .map(|s| {
-            let mut row = soul(g, s);
-            let live = row.get("live").and_then(Value::as_bool) == Some(true);
-            let unread = unread_answers(s, marks, live);
-            row["unread_answers"] = json!(unread);
-            row["is_unread"] = json!(unread > 0);
-            row
-        })
-        .collect()
+fn rows(g: &Gateway, facts: &[&SessionFacts], marks: &BTreeMap<String, i64>) -> Vec<SessionView> {
+    let row = |facts: &&SessionFacts| {
+        let mut row = soul(g, facts);
+        let unread = unread_answers(facts, marks, row.live);
+        row.unread_answers = Some(unread);
+        row.is_unread = Some(unread > 0);
+        row
+    };
+    facts.iter().map(row).collect()
+}
+
+/// One page of the session list.
+#[derive(Serialize)]
+struct SessionPage {
+    sessions: Vec<SessionView>,
+    awaiting: Vec<SessionView>,
+    root: Option<String>,
+    total: usize,
+    limit: Option<i64>,
+    after: Option<String>,
+    next_cursor: Option<String>,
+    has_more: bool,
+    order: SessionOrder,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space_sessions: Option<Vec<SessionView>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    space_sessions_rest: Vec<ShelfRest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overview: Option<ProjectOverview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spaces: Option<Vec<Space>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space_page: Option<spaces::Page>,
+}
+
+impl SessionPage {
+    /// The page for its tag: the clock alone gives no new page.
+    fn without_times(mut self) -> Self {
+        let kept = self.space_sessions.iter_mut().flatten();
+        for row in self
+            .sessions
+            .iter_mut()
+            .chain(&mut self.awaiting)
+            .chain(kept)
+        {
+            row.server_time_ms = None;
+        }
+        if let Some(overview) = &mut self.overview {
+            overview.server_time_ms = 0;
+        }
+        self
+    }
 }
 
 fn shelf_counts(
@@ -1109,9 +798,9 @@ fn shelf_counts(
     facts: &[&SessionFacts],
     marks: &BTreeMap<String, i64>,
     archived_spaces: &BTreeSet<String>,
-) -> Vec<Value> {
+) -> Vec<ShelfRest> {
     let mut order = Vec::new();
-    let mut spaces = BTreeMap::<&str, [usize; 5]>::new();
+    let mut spaces = BTreeMap::<&str, [u64; 5]>::new();
     for s in facts {
         let live = g.services().events.current_turn(&s.session.id).is_some();
         let mut own = [1, 0, 0, 0, 0];
@@ -1139,10 +828,19 @@ fn shelf_counts(
             }
         }
     }
-    order.into_iter().map(|id| {
-        let [sessions, live, awaiting, unread, stopped] = spaces.get(id).copied().unwrap_or_default();
-        json!({"space_id":id,"sessions":sessions,"live":live,"awaiting":awaiting,"unread":unread,"stopped":stopped})
-    }).collect()
+    let counts = |id: &str| {
+        let [sessions, live, awaiting, unread, stopped] =
+            spaces.get(id).copied().unwrap_or_default();
+        ShelfRest {
+            space_id: id.into(),
+            sessions,
+            live,
+            awaiting,
+            unread,
+            stopped,
+        }
+    };
+    order.into_iter().map(counts).collect()
 }
 
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -1258,11 +956,9 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             for (_, s) in &ranked {
                 let on_page = |id: &str| {
                     space_limit.is_none()
-                        || wall.as_ref().is_none_or(|w| {
-                            w["spaces"]
-                                .as_array()
-                                .is_some_and(|rows| rows.iter().any(|r| r["id"] == id))
-                        })
+                        || wall
+                            .as_ref()
+                            .is_none_or(|page| page.spaces.iter().any(|space| space.id == id))
                 };
                 let ids: Vec<&str> = s
                     .session
@@ -1309,72 +1005,49 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .store
             .session_read_marks("local".into())
             .await?;
-        let mut payload = json!({"sessions":rows(g,&candidates,&marks),"awaiting":rows(g,&awaiting,&marks),"root":root,"total":total,"limit":limit,"after":after,"next_cursor":next,"has_more":more,"order":order.name()});
-        if aside && after.is_none() {
-            payload["space_sessions"] = json!(rows(g, &shelved, &marks));
-            if !unshelved.is_empty() {
-                payload["space_sessions_rest"] =
-                    json!(shelf_counts(g, &unshelved, &marks, &archived_spaces));
+        let is_head = after.is_none();
+        let mut page = SessionPage {
+            sessions: rows(g, &candidates, &marks),
+            awaiting: rows(g, &awaiting, &marks),
+            root,
+            total,
+            limit,
+            after,
+            next_cursor: next,
+            has_more: more,
+            order,
+            space_sessions: None,
+            space_sessions_rest: Vec::new(),
+            overview: None,
+            spaces: None,
+            space_page: None,
+        };
+        if is_head {
+            if aside {
+                page.space_sessions = Some(rows(g, &shelved, &marks));
+                page.space_sessions_rest = shelf_counts(g, &unshelved, &marks, &archived_spaces);
             }
-        }
-        if after.is_none() {
-            payload["overview"] = projects::overview(g, &all, &dirty).await?;
+            page.overview = Some(projects::overview(g, &all, &dirty).await?);
             if !project_cut
                 && space.is_none()
                 && wanted.is_empty()
                 && prefix.is_none()
                 && archive == Archive::Exclude
             {
-                payload["spaces"] = json!(
-                    g.services()
-                        .store
-                        .space_list(None, Archive::Exclude)
-                        .await?
-                );
+                let store = &g.services().store;
+                page.spaces = Some(store.space_list(None, Archive::Exclude).await?);
             }
-            if let Some(wall) = wall {
-                payload["space_page"] = wall;
-            }
+            page.space_page = wall;
         }
         let visible = candidates
             .iter()
             .chain(&awaiting)
-            .chain(shelved.iter().filter(|_| after.is_none()))
+            .chain(shelved.iter().filter(|_| is_head))
             .chain(&unshelved)
             .copied();
         seed_first_sight(g, visible, &marks).await;
-        let stable = |key: &str| {
-            payload[key]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|row| {
-                    let mut row = row.clone();
-                    if let Some(map) = row.as_object_mut() {
-                        map.remove("server_time_ms");
-                    }
-                    row
-                })
-                .collect::<Vec<_>>()
-        };
-        let mut overview = payload["overview"].clone();
-        if let Some(map) = overview.as_object_mut() {
-            map.remove("server_time_ms");
-        }
-        let parts = json!([
-            total,
-            limit,
-            root,
-            after,
-            stable("sessions"),
-            stable("awaiting"),
-            stable("space_sessions"),
-            payload["space_sessions_rest"],
-            overview,
-            payload["spaces"],
-            payload["space_page"]
-        ]);
-        Ok(validated(req, &payload, &parts))
+        let payload = json!(page);
+        Ok(validated(req, &payload, &json!(page.without_times())))
     })
 }
 
@@ -1443,7 +1116,7 @@ pub(super) async fn is_shelved(g: &Gateway, s: &SessionFacts) -> Result<bool, Ap
     Ok(is_archived(s, &archive_spaces(g).await?))
 }
 
-fn recent(s: &SessionFacts, order: Order) -> Rank<'_> {
+fn recent(s: &SessionFacts, order: SessionOrder) -> Rank<'_> {
     let (key, name) = sort_key(s, order);
     (0, key, name, &s.session.id)
 }
@@ -1543,16 +1216,31 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let mut listed = rows(g, &candidates, &marks);
         if let Some(hits) = &mut hits {
             for (row, facts) in listed.iter_mut().zip(&candidates) {
-                row["match"] = hits.remove(&facts.session.id).unwrap_or_default();
+                row.found = Some(hits.remove(&facts.session.id).unwrap_or_default());
             }
         }
         seed_first_sight(g, candidates, &marks).await;
         answer(
             200,
             json!({"query":query,"sessions":listed,
-            "total":total,"limit":limit,"next_cursor":next,"has_more":more,"order":order.name()}),
+            "total":total,"limit":limit,"next_cursor":next,"has_more":more,"order":order}),
         )
     })
+}
+
+/// The sessions to archive. `loose` keeps those outside each Space.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ArchiveRequest {
+    /// An empty root names the sessions of no project.
+    root: Nullable<Value>,
+    #[serde(deserialize_with = "or_default")]
+    project_id: String,
+    ids: Value,
+    #[serde(deserialize_with = "or_default")]
+    dry_run: bool,
+    #[serde(deserialize_with = "or_default")]
+    loose: bool,
 }
 
 fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -1565,9 +1253,11 @@ fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFutur
                 "the body must be a JSON object",
             ));
         }
-        let root = body.get("root").map(|v| v.as_str().unwrap_or_default());
-        let project = body["project_id"].as_str().filter(|s| !s.is_empty());
-        let ids = list_of(&body["ids"], "ids must be a list of session ids")
+        let input: ArchiveRequest = fields(body);
+        let root = input.root.given().map(Option::unwrap_or_default);
+        let root = root.as_ref().map(|root| root.as_str().unwrap_or_default());
+        let project = Some(input.project_id.as_str()).filter(|id| !id.is_empty());
+        let ids = list_of(&input.ids, "ids must be a list of session ids")
             .map_err(|_| ApiError::new(400, "invalid-ids", "ids must be a list of session ids"))?
             .map(|ids| ids.into_iter().collect::<BTreeSet<_>>());
         if root.is_none() && project.is_none() && ids.is_none() {
@@ -1577,8 +1267,6 @@ fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFutur
                 "name the sessions with root, project_id or ids",
             ));
         }
-        let dry = body["dry_run"].as_bool() == Some(true);
-        let loose = body["loose"].as_bool() == Some(true);
         let roots = project_roots(g, root).await?;
         let archived_spaces = archive_spaces(g).await?;
         let all = g.services().store.session_list(Default::default()).await?;
@@ -1590,34 +1278,38 @@ fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFutur
                     && !is_archived(s, &archived_spaces)
                     && matches_root(s, root, &roots)
                     && project.is_none_or(|p| s.session.project_id.as_deref() == Some(p))
-                    && (!loose || s.session.space_ids.is_empty())
+                    && (!input.loose || s.session.space_ids.is_empty())
                     && ids.as_ref().is_none_or(|ids| ids.contains(&s.session.id))
             })
             .collect();
-        active.sort_by_cached_key(|s| rank(g, s, &dirty, Order::Recent));
-        let (archived, working) = archive_idle(g, active, dry).await?;
+        active.sort_by_cached_key(|s| rank(g, s, &dirty, SessionOrder::Recent));
+        let (archived, working) = archive_idle(g, active, input.dry_run).await?;
         answer(
             200,
-            json!({"archived":archived,"working":working,"dry_run":dry}),
+            SessionArchive {
+                archived,
+                working,
+                dry_run: Some(input.dry_run),
+            },
         )
     })
 }
 
 /// Archive the sessions that do not work now, and release what they hold.
 /// A dry run only sorts them.
-async fn archive_idle<'a>(
+async fn archive_idle(
     g: &Gateway,
-    sessions: Vec<&'a SessionFacts>,
+    sessions: Vec<&SessionFacts>,
     dry: bool,
-) -> Result<(Vec<&'a String>, Vec<&'a String>), ApiError> {
+) -> Result<(Vec<String>, Vec<String>), ApiError> {
     let mut working = Vec::new();
     let mut archived = Vec::new();
     for s in sessions {
         let id = &s.session.id;
         if g.services().events.working(id) {
-            working.push(id);
+            working.push(id.clone());
         } else if dry {
-            archived.push(id);
+            archived.push(id.clone());
         } else if g
             .services()
             .store
@@ -1626,7 +1318,7 @@ async fn archive_idle<'a>(
             .is_some()
         {
             release_held(g, id.clone()).await;
-            archived.push(id);
+            archived.push(id.clone());
         }
     }
     Ok((archived, working))
@@ -1648,214 +1340,5 @@ async fn seed_first_sight<'a>(
             .store
             .session_seed_read_marks("local".into(), fresh)
             .await;
-    }
-}
-
-fn usage<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let id = path_id(p, "sid");
-        if !valid_uuid(&id) {
-            return Err(not_found("session", &id));
-        }
-        answer(200, session_usage(g, &id).await?)
-    })
-}
-
-pub(crate) async fn session_usage(g: &Gateway, id: &str) -> Result<Value, ApiError> {
-    let usage = g
-        .services()
-        .store
-        .session_usage(id.to_ascii_lowercase())
-        .await?
-        .map(usage_metrics);
-    Ok(json!({"usage":usage}))
-}
-pub(super) fn cache_metrics(mut usage: Value) -> Value {
-    let count = |key| usage[key].as_i64().unwrap_or_default();
-    let input = count("input_tokens");
-    let ready = count("prompt_cache_reusable_tokens");
-    let read = count("input_cache_read_tokens");
-    let reused = count("prompt_cache_reused_tokens");
-    let estimated = count("prompt_cache_estimated_sample_count");
-    usage["reusable_prefix_estimated"] = json!(estimated > 0);
-    let percent = |a, b| ((100.0 * a as f64 / b as f64).round() as i64).min(100);
-    if input > 0 {
-        usage["cache_read_share_percent"] = json!(percent(read, input));
-    }
-    if ready > 0 {
-        usage["reusable_prefix_coverage_percent"] = json!(percent(reused, ready));
-    }
-    usage
-}
-
-pub(super) fn usage_metrics(usage: Value) -> Value {
-    let mut usage = cache_metrics(usage);
-    if let Some(health) = usage.get_mut("health") {
-        health_metrics(health);
-    }
-    usage
-}
-
-/// Scale the local breakdown so its rows add up to the reported input. Each
-/// row ends at the rounded-down share of the running total, so rows keep their
-/// shares and the last one ends at the input.
-fn split_reported(rows: &mut [Value], input: u64) {
-    let tokens = |row: &Value| {
-        row.get("tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or_default()
-    };
-    let total = rows
-        .iter()
-        .map(|row| u128::from(tokens(row)))
-        .fold(0, u128::saturating_add);
-    let (mut seen, mut given) = (0_u128, 0_u64);
-    for row in rows.iter_mut().filter(|_| input > 0) {
-        seen = seen.saturating_add(u128::from(tokens(row)));
-        let Some(upto) = seen.saturating_mul(u128::from(input)).checked_div(total) else {
-            return;
-        };
-        let upto = u64::try_from(upto).unwrap_or(u64::MAX);
-        if let Some(map) = row.as_object_mut() {
-            map.insert("tokens".into(), json!(upto.saturating_sub(given)));
-        }
-        given = upto;
-    }
-}
-
-fn health_metrics(health: &mut Value) {
-    // The cache status belongs to turn utilization, not to request health.
-    if let Some(map) = health.as_object_mut() {
-        map.remove("prompt_cache");
-    }
-    let input = health
-        .get("last_request_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    crate::store::context::budget_metrics(health, input);
-    for key in [
-        "estimated_input_tokens",
-        "estimate_difference_tokens",
-        "estimate_difference_percent",
-    ] {
-        if let Some(map) = health.as_object_mut() {
-            map.remove(key);
-        }
-    }
-    if let Some(rows) = health.get_mut("breakdown").and_then(Value::as_array_mut) {
-        split_reported(rows, input);
-    }
-    if let Some(roots) = health["roots"].as_array() {
-        let len = roots.len();
-        let ready = roots
-            .iter()
-            .filter(|root| root["guidance"]["status"] == "available")
-            .count();
-        health["root_count"] = json!(len);
-        health["estimated_root_count"] = json!(ready);
-    }
-}
-
-#[cfg(test)]
-mod usage_tests {
-    use super::*;
-
-    struct Child;
-    impl crate::store::Store for Child {
-        fn agent_get(&self, id: String) -> crate::store::StoreFuture<'_, Option<Value>> {
-            let row = (id == "child").then(|| {
-                json!({"session_id":"child","parent_id":"lead","leader_id":"lead",
-                       "team_id":"t1","status":"completed"})
-            });
-            Box::pin(async move { Ok(row) })
-        }
-    }
-
-    fn gateway() -> Gateway {
-        use crate::{
-            Config, Ports,
-            ports::Readiness,
-            services::Services,
-            testing::{CountedIds, InlineSpawner, ManualClock},
-        };
-        use std::sync::Arc;
-        Gateway::with_services(
-            Config::default(),
-            Ports {
-                clock: Arc::new(ManualClock::default()),
-                random: Arc::new(CountedIds::default()),
-                spawner: Arc::new(InlineSpawner),
-            },
-            Readiness::Ready,
-            Services {
-                store: Arc::new(Child),
-                ..Services::default()
-            },
-        )
-    }
-
-    #[test]
-    fn a_child_session_names_its_parent() {
-        let g = gateway();
-        let mut child = json!({"id":"child","agent":{"role":"leader","session_id":"child","leader_id":"child"}});
-        crate::testing::ready(agent_context(&g, &mut child)).unwrap();
-        assert_eq!(child["agent"]["role"], "subagent");
-        assert_eq!(child["agent"]["interactive"], false);
-        assert_eq!(child["agent"]["parent_id"], "lead");
-        assert_eq!(child["agent"]["leader_id"], "lead");
-        assert_eq!(child["agent"]["team_id"], "t1");
-        let mut leader =
-            json!({"id":"lead","agent":{"role":"leader","session_id":"lead","leader_id":"lead"}});
-        crate::testing::ready(agent_context(&g, &mut leader)).unwrap();
-        assert_eq!(leader["agent"]["role"], "leader");
-        assert!(leader["agent"].get("parent_id").is_none());
-    }
-
-    #[test]
-    fn usage_health_has_roots_and_no_cache_status() {
-        let usage = usage_metrics(json!({"health":{
-            "last_request_tokens":30,"budget_tokens":100,"reminder_tokens":75,
-            "model_input_limit":200,"prompt_cache":{"kind":"provider-prompt-cache"},
-            "roots":[{"path":"/a","guidance":{"status":"missing"}},
-                     {"path":"/b","guidance":{"status":"available","tokens":3}}]}}));
-        let health = &usage["health"];
-        assert!(health.get("prompt_cache").is_none());
-        assert_eq!(health["root_count"], 2);
-        assert_eq!(health["estimated_root_count"], 1);
-    }
-
-    #[test]
-    fn logical_breakdown_matches_the_reported_shares_seen_by_clients() {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../../../../contract/fixtures/session-health.json"
-        ))
-        .unwrap();
-        let case = fixture["cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == "logical message sources")
-            .unwrap();
-        let usage = usage_metrics(json!({"health": case["recorded_health"]}));
-        assert_eq!(usage["health"]["breakdown"], case["health"]["breakdown"]);
-    }
-
-    #[test]
-    fn usage_health_splits_the_reported_input_by_the_local_shares() {
-        let usage = usage_metrics(json!({"health":{
-            "last_request_tokens":100,"budget_tokens":1000,
-            "estimated_input_tokens":60,"estimate_difference_tokens":-40,
-            "breakdown":[{"label":"System","tokens":10},{"label":"Messages","tokens":20},
-                         {"label":"Tools","tokens":30}]}}));
-        let health = &usage["health"];
-        let split: Vec<_> = health["breakdown"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["tokens"].as_u64().unwrap())
-            .collect();
-        assert_eq!(split, [16, 34, 50]);
-        assert!(health.get("estimated_input_tokens").is_none());
-        assert!(health.get("estimate_difference_tokens").is_none());
     }
 }

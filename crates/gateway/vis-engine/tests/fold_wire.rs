@@ -86,8 +86,8 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
         let mut first = step.clone();
         first.position = 1;
         let mut steps = [first, step];
-        let before = steps[1].stored_forms();
-        assert_eq!(before[0]["vis/fold-span"], json!(span));
+        let before = steps[1].stored_calls();
+        assert_eq!(before[0].fold_span, Some(span));
         let messages = project_history(&[], &steps, 1, None, std::slice::from_ref(&intent));
         let Content::ToolCall(sent) = &messages[1].parts[0].content else {
             panic!("missing call")
@@ -96,7 +96,7 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
             sent.input,
             json!({(source_key):code.replace("Łódź checked", "[gist omitted]")})
         );
-        assert_eq!(steps[1].stored_forms(), before);
+        assert_eq!(steps[1].stored_calls(), before);
         let block = vis_engine::step_view::form_block("b".into(), 0, &steps[1].forms[0]);
         assert_eq!(block.code.value().unwrap(), &code);
         assert_eq!(

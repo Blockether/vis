@@ -3,6 +3,8 @@
 //! first and allows or refuses it; nothing goes to a model without that. Vis
 //! sends text only: it declares no tools and no context for sampling.
 
+use super::foreign::{Message as ForeignMessage, rows, word};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{future::poll_fn, sync::Arc};
 use vis_engine::driver::{CallRequest, Provider, ProviderFrame, Run};
@@ -18,6 +20,16 @@ pub(in crate::host) struct Model {
     pub run: Run,
 }
 
+/// The parameters of `sampling/createMessage`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Params {
+    #[serde(deserialize_with = "word")]
+    system_prompt: Option<String>,
+    #[serde(deserialize_with = "rows")]
+    messages: Vec<ForeignMessage>,
+}
+
 /// The text of one `sampling/createMessage` request.
 pub(super) struct Request {
     system: String,
@@ -25,28 +37,20 @@ pub(super) struct Request {
 }
 
 impl Request {
-    pub(super) fn of(params: &Value) -> Self {
-        let system = params
-            .get("systemPrompt")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        let turns = params
-            .get("messages")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|message| {
-                let speaker = if message.get("role").and_then(Value::as_str) == Some("assistant") {
-                    "Assistant"
-                } else {
-                    "User"
-                };
-                (speaker, text_of(message.get("content")))
-            })
-            .collect();
-        Self { system, turns }
+    pub(super) fn of(params: Value) -> Self {
+        let params: Params = serde_json::from_value(params).unwrap_or_default();
+        let turns = params.messages.iter().map(|message| {
+            let speaker = if message.role.as_deref() == Some("assistant") {
+                "Assistant"
+            } else {
+                "User"
+            };
+            (speaker, text_of(message))
+        });
+        Self {
+            turns: turns.collect(),
+            system: params.system_prompt.unwrap_or_default().trim().to_owned(),
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -79,33 +83,18 @@ impl Request {
     }
 }
 
-/// The text of the `content` of one message: one block or a list of blocks. A
-/// block that is not text is named, because the model does not get it.
-fn text_of(content: Option<&Value>) -> String {
-    let blocks = match content {
-        Some(Value::Array(blocks)) => blocks.iter().collect(),
-        Some(block) => vec![block],
-        None => Vec::new(),
-    };
-    blocks
-        .into_iter()
-        .map(|block| {
-            let kind = block
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if kind == "text" {
-                block
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned()
-            } else {
-                format!("[{kind} content left out]")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+/// The text of one message. A block that is not text is named, because the model does
+/// not get it.
+fn text_of(message: &ForeignMessage) -> String {
+    let blocks = message.content.iter().map(|block| {
+        let kind = block.kind.as_deref().unwrap_or_default();
+        if kind == "text" {
+            block.text.clone().unwrap_or_default()
+        } else {
+            format!("[{kind} content left out]")
+        }
+    });
+    blocks.collect::<Vec<_>>().join("\n")
 }
 
 fn shown(text: &str) -> String {
@@ -235,7 +224,7 @@ mod tests {
             {"role":"user","content":{"type":"text","text":"Hi"}},
             {"role":"assistant","content":[{"type":"text","text":"Yes?"},{"type":"image","data":"x"}]}
         ]});
-        let request = Request::of(&params);
+        let request = Request::of(params);
         let view = request.view("files");
         assert_eq!(
             view["title"],

@@ -1,5 +1,9 @@
 use serde_json::json;
-use vis_contract::gateway::{StepRecord, StepRevision, StepStatus};
+use vis_contract::{
+    calls::StoredCall,
+    council::{CouncilOrigin, CouncilScope},
+    gateway::{StepRecord, StepRevision, StepStatus},
+};
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -498,26 +502,30 @@ fn host_council_source_names_the_committed_iteration() {
     let sid = session(&db);
     let id = turn(&db, &sid, "Council fixture");
     let attempt = db
-        .council_source(
-            &sid,
-            &CouncilSourceInput {
-                session_turn_soul_id: Some(id.clone()),
-                ..Default::default()
-            },
-        )
+        .council_source(CouncilOrigin {
+            session_turn_soul_id: Some(id.clone()),
+            ..CouncilOrigin::new(sid.as_str().into(), None)
+        })
         .unwrap()
         .session_turn_state_id
         .unwrap();
     let insert = |key: &str, state: &str| {
-        let source = json!({"session_id":sid,"session_turn_soul_id":id,
-            "session_turn_state_id":state,"operation_id":key,
-            "scope":{"turn":1,"iter":1,"next_form":1}});
+        let scope = CouncilScope {
+            turn: 1,
+            iter: 1,
+            next_form: 1,
+        };
+        let source = CouncilOrigin {
+            session_turn_soul_id: Some(id.clone()),
+            session_turn_state_id: Some(state.into()),
+            operation_id: Some(key.into()),
+            ..CouncilOrigin::new(sid.as_str().into(), Some(scope))
+        };
         db.council_insert(
             &NewCouncilEntry {
                 space_id: Some("fixture".into()),
                 author_session_id: sid.clone(),
                 activation_id: id.clone(),
-                source: "host".into(),
                 content: "Council fixture".into(),
                 title: Some("Council fixture".into()),
                 idempotency_key: key.into(),
@@ -548,15 +556,15 @@ fn host_council_source_names_the_committed_iteration() {
         .unwrap()
         .source_ref
         .unwrap();
-    assert_eq!(source["operation_id"], "host-operation");
-    assert_eq!(source["session_turn_iteration_id"], iteration);
+    assert_eq!(source.operation_id.as_deref(), Some("host-operation"));
+    assert_eq!(source.session_turn_iteration_id, Some(iteration));
     let source = db
         .council_get(old.entry_id)
         .unwrap()
         .unwrap()
         .source_ref
         .unwrap();
-    assert!(source.get("session_turn_iteration_id").is_none());
+    assert!(source.session_turn_iteration_id.is_none());
     let rows = db
         .turn_iterations(&id, IterationReadOptions::default())
         .unwrap();
@@ -574,7 +582,11 @@ fn display_forms_health_and_prose() {
         .iteration_append(&NewIteration {
             turn_id: id.clone(),
             code: code.into(),
-            forms: vec![json!({"src":code,"stdout":"source"})],
+            forms: vec![StoredCall {
+                src: Some(code.into()),
+                stdout: Some("source".into()),
+                ..StoredCall::default()
+            }],
             assistant_prose: Some("fallback prose".into()),
             tokens: Some(Tokens {
                 input: Some(1),
@@ -594,7 +606,7 @@ fn display_forms_health_and_prose() {
         .turn_iterations(&id, IterationReadOptions::default())
         .unwrap();
     assert_eq!(full.len(), 2);
-    assert_eq!(full[0].forms.as_ref().unwrap()[0]["src"], code);
+    assert_eq!(full[0].forms[0].src.as_deref(), Some(code));
     assert_eq!(full[0].assistant_prose.as_deref(), Some("fallback prose"));
     assert_eq!(full[1].assistant_prose, None);
     assert_eq!(full[0].request_health, Some(health));
@@ -930,7 +942,6 @@ fn council_turn_names_the_author_session_title() {
                 space_id: Some("fixture".into()),
                 author_session_id: author.clone(),
                 activation_id: "active".into(),
-                source: "host".into(),
                 content: "Take the fix.".into(),
                 title: Some("Fix".into()),
                 idempotency_key: "title".into(),
@@ -946,7 +957,7 @@ fn council_turn_names_the_author_session_title() {
         .turn_create(&NewTurn {
             session_id: sid.clone(),
             user_request: Some("Take the fix.".into()),
-            council_entry_id: Some(entry.entry_id),
+            council_entry_id: Some(entry.entry_id.cast_signed()),
             request_kind: RequestKind::Council,
             ..Default::default()
         })
@@ -1037,7 +1048,7 @@ fn session_route_follows_the_last_model_choice_and_survives_a_fork() {
     assert_eq!(
         pinned(&sid),
         Some(ModelPref {
-            provider: Some("test".into()),
+            provider: "test".into(),
             model: "first".into(),
             account: Some(account.into()),
         })

@@ -1,24 +1,29 @@
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
-    automation::{self as auto, Automation, Run, RunFilter, webhook},
+    automation::{self as auto, RunFilter, webhook},
     services::ApiFuture,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
+use vis_contract::automations::{
+    Automation, AutomationDeleted, AutomationList, AutomationRecord, RunList, RunStatus,
+    RunTriggerKind, SecretKind, WebhookReason, WebhookResult, WebhookStatus,
+};
 
 pub(super) const ROUTES: super::Area = &[
-    (Method::Get, "/v1/automations", handle),
-    (Method::Post, "/v1/automations", handle),
-    (Method::Patch, "/v1/automations/:automation-id", handle),
-    (Method::Delete, "/v1/automations/:automation-id", handle),
-    (Method::Post, "/v1/automations/:automation-id/run", handle),
+    (Method::Get, "/v1/automations", list),
+    (Method::Post, "/v1/automations", create),
+    (Method::Patch, "/v1/automations/:automation-id", patch),
+    (Method::Delete, "/v1/automations/:automation-id", delete),
+    (Method::Post, "/v1/automations/:automation-id/run", run_now),
     (
         Method::Post,
         "/v1/automations/:automation-id/secrets",
-        handle,
+        create_secret,
     ),
-    (Method::Get, "/v1/automations/runs", handle),
-    (Method::Get, "/v1/automations/runs/:run-id", handle),
-    (Method::Post, "/v1/hooks/:automation-id", handle),
+    (Method::Get, "/v1/automations/runs", runs),
+    (Method::Get, "/v1/automations/runs/:run-id", run),
+    (Method::Post, "/v1/hooks/:automation-id", hook),
 ];
 
 async fn body(req: &Request) -> Result<Value, ApiError> {
@@ -30,160 +35,191 @@ async fn body(req: &Request) -> Result<Value, ApiError> {
     }
 }
 
-fn handle<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+fn path_id(params: Params<'_>, name: &str) -> String {
+    let raw = params.get(name);
+    raw.and_then(|raw| crate::http::decode(raw, false))
+        .unwrap_or_default()
+}
+
+/// The automation that the path names.
+async fn named(g: &Gateway, params: Params<'_>) -> Result<AutomationRecord, ApiError> {
+    let id = path_id(params, "automation-id");
+    let row = g.services().store.automation_get(id).await?;
+    row.ok_or_else(|| auto::not_found("Automation"))
+}
+
+/// A change is newer than the one before, also when the clock went back.
+fn touch(row: &mut AutomationRecord, now: u64) {
+    row.updated_at = now.max(row.updated_at.saturating_add(1));
+}
+
+fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let db = &g.services().store;
-        let now = auto::now(g);
-        let path = |name| {
-            p.get(name)
-                .and_then(|raw| crate::http::decode(raw, false))
-                .unwrap_or_default()
+        let rows = match req.query_str("id") {
+            Some(id) => db.automation_get(id).await?.into_iter().collect(),
+            None => db.automations().await?,
         };
-        let id = path("automation-id");
-        let run_id = path("run-id");
-        let payload = if req.path.starts_with("/v1/hooks/") {
-            return hook(g, req, id, now).await;
-        } else if !run_id.is_empty() {
-            db.automation_run(run_id)
-                .await?
-                .ok_or_else(|| auto::not_found("Automation run"))?
-                .wire()
-        } else if req.path == "/v1/automations/runs" {
-            let runs = db
-                .automation_runs(RunFilter {
-                    automation_id: req.query_str("automation_id"),
-                    status: req.query_str("status"),
-                    session_id: req.query_str("session_id"),
-                    limit: Some(req.query::<i64>("limit").unwrap_or(50).clamp(1, 200)),
-                })
-                .await?;
-            json!({"runs":runs.iter().map(Run::wire).collect::<Vec<_>>()})
-        } else if req.path == "/v1/automations" {
-            if req.method == "POST" {
-                let rows = db.automations().await?;
-                if rows.len() >= 256 {
-                    return Err(ApiError::new(
-                        409,
-                        "automation-limit",
-                        "An automation store holds at most 256 automations",
-                    ));
-                }
-                let def = auto::definition(body(req).await?, now)?;
-                let row = Automation {
-                    id: auto::id(g)?,
-                    name: def["name"].as_str().unwrap_or_default().into(),
-                    enabled: def["enabled"].as_bool().unwrap_or(true),
-                    definition: def,
-                    created_at: now,
-                    updated_at: now,
-                    ..Automation::default()
-                };
-                db.automation_put(row.clone()).await?;
-                auto::changed(g, &row.id);
-                row.wire(now, None)
-            } else {
-                let rows = match req.query_str("id") {
-                    Some(id) => db.automation_get(id).await?.into_iter().collect(),
-                    None => db.automations().await?,
-                };
-                let mut wire = Vec::with_capacity(rows.len());
-                for row in rows {
-                    wire.push(describe(g, &row, now).await?);
-                }
-                json!({"automations":wire})
-            }
-        } else {
-            let input = if req.method == "PATCH" || req.path.ends_with("/secrets") {
-                body(req).await?
-            } else {
-                Value::Null
-            };
-            if req.method == "PATCH" {
-                auto::patch_shape(&input)?;
-            }
-            let mut row = db
-                .automation_get(id.clone())
-                .await?
-                .ok_or_else(|| auto::not_found("Automation"))?;
-            if req.method == "DELETE" {
-                if !db.automation_delete(id.clone()).await? {
-                    return Err(auto::not_found("Automation"));
-                }
-                auto::changed(g, &id);
-                json!({"id":id,"is_deleted":true})
-            } else if req.path.ends_with("/run") {
-                let key = format!("manual:{}", auto::id(g)?);
-                auto::claim(g, &row, "manual", key, row.prompt(), None, false)
-                    .await?
-                    .ok_or_else(|| ApiError::new(409, "automation-error", "Cannot claim the run"))?
-                    .wire()
-            } else if req.path.ends_with("/secrets") {
-                let kind = input["kind"].as_str().unwrap_or_default();
-                let mut bytes = [0; 32];
-                if !g.ports().random.fill(&mut bytes) {
-                    return Err(ApiError::new(
-                        500,
-                        "automation-error",
-                        "Cannot allocate a secret",
-                    ));
-                }
-                let secret = format!("whsec_{}", vis_codec::base64::base64_encode(&bytes));
-                match kind {
-                    "webhook" => row.webhook_secret = Some(secret.clone()),
-                    "callback" => row.callback_secret = Some(secret.clone()),
-                    _ => {
-                        return Err(auto::invalid(
-                            "Automation is not valid at /kind: use one of webhook, callback",
-                        ));
-                    }
-                }
-                row.updated_at = now.max(row.updated_at.saturating_add(1));
-                db.automation_put(row).await?;
-                json!({"kind":kind,"secret":secret})
-            } else {
-                let mut patch = input.as_object().cloned().unwrap_or_default();
-                if let Some(owner) = &row.owner
-                    && patch.keys().any(|k| k != "enabled")
-                {
-                    return Err(ApiError::new(
-                        409,
-                        "extension-owned",
-                        format!(
-                            "The extension \"{}\" owns the automation \"{}\". Change it in the extension. Here you can only pause it.",
-                            owner.extension, owner.key
-                        ),
-                    ));
-                }
-                if let Some(def) = row.definition.as_object_mut() {
-                    def.append(&mut patch);
-                }
-                row.definition = auto::definition(row.definition, now)?;
-                row.name = row.definition["name"].as_str().unwrap_or_default().into();
-                row.enabled = row.definition["enabled"].as_bool().unwrap_or(true);
-                row.updated_at = now.max(row.updated_at.saturating_add(1));
-                db.automation_put(row.clone()).await?;
-                auto::changed(g, &row.id);
-                describe(g, &row, now).await?
-            }
-        };
-        Ok(Response::json(200, &payload))
+        let mut automations = Vec::with_capacity(rows.len());
+        for row in rows {
+            automations.push(describe(g, row).await?);
+        }
+        Ok(Response::json(200, &json!(AutomationList { automations })))
     })
 }
 
-async fn describe(g: &Gateway, row: &Automation, now: i64) -> Result<Value, ApiError> {
-    let runs = g
-        .services()
-        .store
-        .automation_runs(RunFilter {
-            automation_id: Some(row.id.clone()),
-            limit: Some(1),
-            ..RunFilter::default()
-        })
-        .await?;
-    Ok(row.wire(now, runs.first()))
+fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let db = &g.services().store;
+        if db.automations().await?.len() >= 256 {
+            return Err(ApiError::new(
+                409,
+                "automation-limit",
+                "An automation store holds at most 256 automations",
+            ));
+        }
+        let now = auto::now(g);
+        let definition = auto::definition(&body(req).await?, now)?;
+        let row = AutomationRecord::new(auto::id(g)?, definition, now);
+        db.automation_put(row.clone()).await?;
+        auto::changed(g, &row.id);
+        Ok(Response::json(200, &json!(auto::answer(row, now, None))))
+    })
 }
 
-async fn hook(g: &Gateway, req: &Request, id: String, now: i64) -> Result<Response, ApiError> {
+fn patch<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let input = body(req).await?;
+        auto::patch_shape(&input)?;
+        let mut row = named(g, params).await?;
+        let mut fields = input.as_object().into_iter().flatten();
+        if let Some(owner) = &row.owner
+            && fields.any(|(key, _)| key != "enabled")
+        {
+            return Err(ApiError::new(
+                409,
+                "extension-owned",
+                format!(
+                    "The extension \"{}\" owns the automation \"{}\". Change it in the extension. Here you can only pause it.",
+                    owner.extension, owner.key
+                ),
+            ));
+        }
+        let now = auto::now(g);
+        row.definition = auto::patched(&row.definition, input, now)?;
+        touch(&mut row, now);
+        g.services().store.automation_put(row.clone()).await?;
+        auto::changed(g, &row.id);
+        Ok(Response::json(200, &json!(describe(g, row).await?)))
+    })
+}
+
+fn delete<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let id = path_id(params, "automation-id");
+        if !g.services().store.automation_delete(id.clone()).await? {
+            return Err(auto::not_found("Automation"));
+        }
+        auto::changed(g, &id);
+        let deleted = AutomationDeleted {
+            id,
+            is_deleted: true,
+        };
+        Ok(Response::json(200, &json!(deleted)))
+    })
+}
+
+fn run_now<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let row = named(g, params).await?;
+        let kind = RunTriggerKind::Manual;
+        let key = format!("{}:{}", kind.wire(), auto::id(g)?);
+        let prompt = Some(row.definition.prompt.clone());
+        let run = auto::claim(g, &row, kind, key, prompt, None, false).await?;
+        let run =
+            run.ok_or_else(|| ApiError::new(409, "automation-error", "Cannot claim the run"))?;
+        Ok(Response::json(200, &json!(run)))
+    })
+}
+
+/// The one answer that shows a secret. It has no debug text.
+#[derive(Serialize)]
+struct SecretCreated {
+    kind: SecretKind,
+    secret: String,
+}
+
+fn create_secret<'a>(
+    g: &'a Gateway,
+    req: &'a Request,
+    params: Params<'a>,
+) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let input = body(req).await?;
+        let mut row = named(g, params).await?;
+        let mut bytes = [0; 32];
+        if !g.ports().random.fill(&mut bytes) {
+            return Err(ApiError::new(
+                500,
+                "automation-error",
+                "Cannot allocate a secret",
+            ));
+        }
+        let secret = format!("whsec_{}", vis_codec::base64::base64_encode(&bytes));
+        let kind = auto::secret_kind(&input)?;
+        let place = match kind {
+            SecretKind::Webhook => &mut row.webhook_secret,
+            SecretKind::Callback => &mut row.callback_secret,
+        };
+        *place = Some(secret.clone());
+        touch(&mut row, auto::now(g));
+        g.services().store.automation_put(row).await?;
+        Ok(Response::json(200, &json!(SecretCreated { kind, secret })))
+    })
+}
+
+fn runs<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let status = req.query_str("status");
+        let known = status.as_deref().map(RunStatus::from_wire);
+        let records = if known == Some(None) {
+            // No run has a status that the contract does not know.
+            Vec::new()
+        } else {
+            let filter = RunFilter {
+                automation_id: req.query_str("automation_id"),
+                status: known.flatten(),
+                session_id: req.query_str("session_id"),
+                limit: Some(req.query::<i64>("limit").unwrap_or(50).clamp(1, 200)),
+            };
+            g.services().store.automation_runs(filter).await?
+        };
+        let runs = records.into_iter().map(|record| record.run).collect();
+        Ok(Response::json(200, &json!(RunList { runs })))
+    })
+}
+
+fn run<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let id = path_id(params, "run-id");
+        let record = g.services().store.automation_run(id).await?;
+        let record = record.ok_or_else(|| auto::not_found("Automation run"))?;
+        Ok(Response::json(200, &json!(record.run)))
+    })
+}
+
+async fn describe(g: &Gateway, row: AutomationRecord) -> Result<Automation, ApiError> {
+    let runs = g.services().store.automation_runs(RunFilter {
+        automation_id: Some(row.id.clone()),
+        limit: Some(1),
+        ..RunFilter::default()
+    });
+    let last = runs.await?.pop().map(|record| record.run);
+    Ok(auto::answer(row, auto::now(g), last))
+}
+
+/// The body, or an error when it is too large.
+async fn hook_body(req: &Request) -> Result<Vec<u8>, ApiError> {
     let bytes = req.body_prefix(1_048_577).await?;
     if bytes.len() > 1_048_576 {
         return Err(ApiError::new(
@@ -192,81 +228,75 @@ async fn hook(g: &Gateway, req: &Request, id: String, now: i64) -> Result<Respon
             "The webhook body is too large",
         ));
     }
-    let missing = || ApiError::new(404, "not-found", "This automation has no webhook");
-    let row = g
-        .services()
-        .store
-        .automation_get(id.clone())
-        .await?
-        .ok_or_else(missing)?;
-    let trigger = row.webhook().ok_or_else(missing)?;
-    let secret = row.webhook_secret.as_deref().ok_or_else(|| {
-        ApiError::new(
-            401,
-            "invalid-signature",
-            "Create a webhook secret for this automation first",
-        )
-    })?;
-    webhook::verify(
-        trigger["signature"].as_str().unwrap_or_default(),
-        secret,
-        &req.headers,
-        &bytes,
-        now,
-    )
-    .map_err(|e| ApiError::new(401, "invalid-signature", e))?;
-    let key = webhook::delivery_id(&req.headers)
-        .map(str::to_owned)
-        .map_or_else(|| auto::id(g), Ok)?;
-    if !g.automation_rate.lock().allow(&id, now) {
-        return Err(ApiError::new(
-            429,
-            "rate-limited",
-            "Too many webhook requests",
-        ));
-    }
-    let raw = String::from_utf8_lossy(&bytes);
-    let payload: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    let ignore = if !row.enabled {
-        Some("disabled")
-    } else if !webhook::event_passes(trigger, &req.headers, &payload) {
-        Some("event")
-    } else if !webhook::filters_pass(trigger, &payload) {
-        Some("filter")
-    } else {
-        None
+    Ok(bytes)
+}
+
+fn hook<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let now = auto::now(g);
+        let bytes = hook_body(req).await?;
+        let missing = || ApiError::new(404, "not-found", "This automation has no webhook");
+        let id = path_id(params, "automation-id");
+        let row = g.services().store.automation_get(id).await?;
+        let row = row.ok_or_else(missing)?;
+        let trigger = row.definition.webhook().ok_or_else(missing)?;
+        let secret = row.webhook_secret.as_deref().ok_or_else(|| {
+            ApiError::new(
+                401,
+                "invalid-signature",
+                "Create a webhook secret for this automation first",
+            )
+        })?;
+        webhook::verify(trigger.signature, secret, &req.headers, &bytes, now)
+            .map_err(|e| ApiError::new(401, "invalid-signature", e))?;
+        let key = webhook::delivery_id(&req.headers)
+            .map(str::to_owned)
+            .map_or_else(|| auto::id(g), Ok)?;
+        if !g.automation_rate.lock().allow(&row.id, now) {
+            return Err(ApiError::new(
+                429,
+                "rate-limited",
+                "Too many webhook requests",
+            ));
+        }
+        let raw = String::from_utf8_lossy(&bytes);
+        let payload: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        let events = trigger.events.as_deref().unwrap_or_default();
+        let mut filters = trigger.filters.iter().flatten();
+        let ignored = if !row.definition.enabled {
+            Some(WebhookReason::Disabled)
+        } else if !webhook::event_passes(events, &req.headers, &payload) {
+            Some(WebhookReason::Event)
+        } else if !filters.all(|filter| webhook::filter_passes(filter, &payload)) {
+            Some(WebhookReason::Filter)
+        } else {
+            None
+        };
+        if ignored.is_some() {
+            return Ok(hook_reply(202, WebhookStatus::Ignored, None, ignored));
+        }
+        let request = webhook::render(&row.definition.prompt, &payload, &raw);
+        let kind = RunTriggerKind::Webhook;
+        let key = format!("{}:{key}", kind.wire());
+        let run = auto::claim(g, &row, kind, key, Some(request), None, false).await?;
+        let Some(run) = run else {
+            let reason = Some(WebhookReason::Delivery);
+            return Ok(hook_reply(200, WebhookStatus::Duplicate, None, reason));
+        };
+        Ok(hook_reply(202, WebhookStatus::Accepted, Some(run.id), None))
+    })
+}
+
+fn hook_reply(
+    code: u16,
+    status: WebhookStatus,
+    run_id: Option<String>,
+    reason: Option<WebhookReason>,
+) -> Response {
+    let result = WebhookResult {
+        status,
+        run_id,
+        reason,
     };
-    if let Some(reason) = ignore {
-        return Ok(Response::json(
-            202,
-            &json!({"status":"ignored","run_id":null,"reason":reason}),
-        ));
-    }
-    let request = webhook::render(
-        row.definition["prompt"].as_str().unwrap_or_default(),
-        &payload,
-        &raw,
-    );
-    Ok(
-        match auto::claim(
-            g,
-            &row,
-            "webhook",
-            format!("webhook:{key}"),
-            Some(request),
-            None,
-            false,
-        )
-        .await?
-        {
-            Some(run) => Response::json(
-                202,
-                &json!({"status":"accepted","run_id":run.id,"reason":null}),
-            ),
-            None => Response::json(
-                200,
-                &json!({"status":"duplicate","run_id":null,"reason":"delivery"}),
-            ),
-        },
-    )
+    Response::json(code, &json!(result))
 }

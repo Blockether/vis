@@ -10,6 +10,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::{
     activity::Projection,
+    calls::Unfinished,
     content::{Block, BlockConversationPhase},
     gateway::StepRevision,
 };
@@ -21,7 +22,7 @@ use vis_engine::{
     },
     queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
     reducer::AnswerGate,
-    transcript::{ToolResult, Unfinished, text_message},
+    transcript::{ToolResult, text_message},
 };
 use vis_llm_providers::{
     canonical::{
@@ -1563,10 +1564,7 @@ fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
             _ => None,
         })
         .expect("saved form");
-    assert_eq!(
-        step.stored_forms()[0]["stdout"].as_str(),
-        Some(raw.as_str())
-    );
+    assert_eq!(step.stored_calls()[0].stdout.as_deref(), Some(raw.as_str()));
     let block = vis_engine::step_view::form_block("b".into(), 0, &step.forms[0]);
     assert_eq!(
         block.stdout,
@@ -1663,7 +1661,7 @@ fn runtime_label_reaches_running_events_and_the_saved_form() {
         let form = records
             .iter()
             .find_map(|r| match r {
-                Record::Step(step) => step.stored_forms().into_iter().next(),
+                Record::Step(step) => step.stored_calls().first().map(|call| json!(call)),
                 _ => None,
             })
             .unwrap();
@@ -1718,7 +1716,7 @@ fn a_running_worker_formats_the_display_copy_before_the_block_starts() {
         let form = records
             .iter()
             .find_map(|r| match r {
-                Record::Step(step) => step.stored_forms().into_iter().next(),
+                Record::Step(step) => step.stored_calls().first().map(|call| json!(call)),
                 _ => None,
             })
             .unwrap();
@@ -1808,7 +1806,7 @@ fn folds_from_a_block_reach_the_saved_form() {
         let form = records
             .iter()
             .find_map(|r| match r {
-                Record::Step(step) => step.stored_forms().into_iter().next(),
+                Record::Step(step) => step.stored_calls().first().map(|call| json!(call)),
                 _ => None,
             })
             .unwrap();

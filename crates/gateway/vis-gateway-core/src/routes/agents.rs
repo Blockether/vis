@@ -1,13 +1,14 @@
 //! Council and managed subagent requests for one session.
 
-use super::common::{not_found, path_id, valid_uuid};
+use super::common::{answer, not_found, path_id, valid_uuid};
 use crate::{
     ApiError, Gateway, Handler, Method, Params, Request, Response,
     agents::{self, Command},
-    council,
+    council::{self, Message, Purpose},
     services::ApiFuture,
 };
 use serde_json::{Map, Value, json};
+use vis_contract::council::CouncilSource;
 
 pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
     (Method::Get, "/v1/sessions/:sid/council", council_get),
@@ -88,16 +89,16 @@ fn council_get<'a>(
                 integer(&crate::http::decode(entry, false).unwrap_or_else(|| entry.into()))?,
             );
             council::fields(&opts, &["entry_id", "space_id"])?;
-            let id = council::bound(&opts, "entry_id", 1, i64::MAX)?.unwrap_or_default();
+            let id = council::bound(&opts, "entry_id", 1, u64::MAX)?.unwrap_or_default();
             let asked = opts.get("space_id").and_then(Value::as_str);
             let gid = council::space(gw, &sid, asked, Some(id)).await?;
-            return Ok(Response::json(200, &council::get(gw, &gid, id).await?));
+            return answer(200, council::get(gw, &gid, id).await?);
         }
-        let value = match kind {
+        match kind {
             "entries" | "threads" => {
                 council::fields(&opts, &["after", "space_id", "limit", "thread_id"])?;
-                let thread = council::bound(&opts, "thread_id", 1, i64::MAX)?;
-                let after = council::bound(&opts, "after", 0, i64::MAX)?.unwrap_or_default();
+                let thread = council::bound(&opts, "thread_id", 1, u64::MAX)?;
+                let after = council::bound(&opts, "after", 0, u64::MAX)?.unwrap_or_default();
                 let limit = council::bound(&opts, "limit", 1, 50)?.unwrap_or(50);
                 let roots = kind == "threads";
                 if roots && thread.is_some() {
@@ -105,24 +106,24 @@ fn council_get<'a>(
                 }
                 let asked = opts.get("space_id").and_then(Value::as_str);
                 let gid = council::space(gw, &sid, asked, thread).await?;
-                council::page(gw, gid, thread, roots, after, limit).await?
+                if roots {
+                    answer(200, council::threads(gw, gid, after, limit).await?)
+                } else {
+                    let page = council::entries(gw, gid, thread, after, limit).await?;
+                    answer(200, page)
+                }
             }
             _ => {
                 council::fields(&opts, &["space_id"])?;
                 let asked = opts.get("space_id").and_then(Value::as_str);
                 if kind == "members" {
                     let gid = council::space(gw, &sid, asked, None).await?;
-                    Value::Array(council::members(gw, &gid).await?.into_iter().map(|(m, facts)| json!({"session_id":m.session_id,"title":facts.session.title.unwrap_or_default(),"state":m.state})).collect())
+                    answer(200, council::member_rows(gw, &gid).await?)
                 } else {
-                    let activation = council::snapshot(gw)
-                        .into_iter()
-                        .find(|m| m.session_id == sid)
-                        .map(|m| m.activation_id);
-                    json!({"space_ids":council::scopes(gw, &sid).await?.spaces,"activation_id":activation})
+                    answer(200, council::binding(gw, &sid).await?)
                 }
             }
-        };
-        Ok(Response::json(200, &value))
+        }
     })
 }
 
@@ -143,9 +144,14 @@ fn publish<'a>(
                 *value = integer(text)?;
             }
         }
-        let value =
-            council::publish(gw, &sid, opts, request.path.ends_with("/wake"), "sdk").await?;
-        Ok(Response::json(200, &value))
+        let purpose = if request.path.ends_with("/wake") {
+            Purpose::Wake
+        } else {
+            Purpose::Talk
+        };
+        let mut message = Message::read(opts, purpose)?;
+        message.source = CouncilSource::Sdk;
+        answer(200, council::publish(gw, &sid, message).await?)
     })
 }
 
@@ -172,10 +178,7 @@ fn changed<'a>(
         if opts.keys().any(|key| key != "after") {
             return Err(council::invalid("Expected a Council cursor object"));
         }
-        Ok(Response::json(
-            200,
-            &gw.team().changed(gw, &sid, opts.get("after")).await?,
-        ))
+        answer(200, gw.team().changed(gw, &sid, opts.get("after")).await?)
     })
 }
 

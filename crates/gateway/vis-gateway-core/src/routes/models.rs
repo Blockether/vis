@@ -125,11 +125,10 @@ async fn creation_snapshot(
         }
     };
     let model = json!({"model":facts.session.model_pref,"default":default});
-    let active = facts
-        .session
-        .model_pref
-        .as_ref()
-        .unwrap_or(&model["default"]);
+    let active = match &facts.session.model_pref {
+        Some(_) => &model["model"],
+        None => &model["default"],
+    };
     let detail = fleet["providers"]
         .as_array()
         .into_iter()

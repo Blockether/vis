@@ -1,55 +1,20 @@
-use crate::prelude::*;
+use vis_contract::council::{CouncilEntry, CouncilOrigin, CouncilSource};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewCouncilEntry {
     pub space_id: Option<String>,
     pub author_session_id: String,
     pub activation_id: String,
-    pub source: String,
-    pub source_ref: Option<Value>,
-    pub thread_id: Option<i64>,
+    pub source: CouncilSource,
+    pub source_ref: Option<CouncilOrigin>,
+    pub thread_id: Option<u64>,
     pub reply_required: bool,
-    pub reply_to: Option<i64>,
+    pub reply_to: Option<u64>,
     pub title: Option<String>,
     pub content: String,
-    pub created_at: i64,
+    pub created_at: u64,
     pub idempotency_key: String,
     pub fingerprint: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct CouncilReply {
-    pub session_id: String,
-    pub state: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reply_entry_id: Option<i64>,
-    /// The recipient turn whose model call first showed the ping.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub delivered_turn_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub delivered_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct CouncilEntry {
-    pub entry_id: i64,
-    pub thread_id: i64,
-    pub space_id: Option<String>,
-    pub author_session_id: String,
-    pub content: String,
-    pub created_at: i64,
-    pub source: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_ref: Option<Value>,
-    pub ping: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub replies: Option<Vec<CouncilReply>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reply_to: Option<i64>,
-    #[serde(skip_serializing_if = "is_false")]
-    pub reply_required: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,33 +24,22 @@ pub struct CouncilReplay {
     pub inserted: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CouncilRoot {
-    pub thread_id: i64,
-    pub title: String,
-    pub author_session_id: String,
-    pub created_at: i64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum CouncilPage {
-    Roots(Vec<CouncilRoot>),
-    Entries(Vec<CouncilEntry>),
-}
-
+/// A ping that no turn of its recipient has shown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CouncilPending {
-    pub entry_id: i64,
-    pub thread_id: i64,
+    pub entry_id: u64,
+    pub thread_id: u64,
     pub space_id: String,
     pub author_session_id: String,
-    pub created_at: i64,
-    pub source: String,
-    pub source_ref: Option<Value>,
+    pub created_at: u64,
+    pub source: CouncilSource,
+    pub source_ref: Option<CouncilOrigin>,
     pub reply_required: bool,
-    pub reply_to: Option<i64>,
+    pub reply_to: Option<u64>,
+    /// The first 1025 characters.
     pub content: String,
-    pub content_bytes: i64,
+    /// The size of the whole text.
+    pub content_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,23 +52,4 @@ pub struct CouncilObligation {
     pub state: Option<String>,
     pub reply_entry_id: Option<i64>,
     pub has_reply: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
-pub struct CouncilSourceInput {
-    pub operation_id: Option<String>,
-    pub tool_call_id: Option<String>,
-    pub scope: Option<Value>,
-    pub session_turn_soul_id: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct CouncilSource {
-    pub operation_id: Option<String>,
-    pub tool_call_id: Option<String>,
-    pub scope: Option<Value>,
-    pub session_id: String,
-    pub session_state_id: Option<String>,
-    pub session_turn_soul_id: Option<String>,
-    pub session_turn_state_id: Option<String>,
 }

@@ -10464,7 +10464,8 @@
                   },
                   "signal": {
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 128
                   }
                 },
                 "required": [
@@ -21302,13 +21303,14 @@
             ],
             "properties": {
               "entry_id": {
-                "type": "integer"
+                "$ref": "council.json#/$defs/entry_id"
               },
               "author_session_id": {
                 "type": "string"
               },
               "created_at": {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 0
               }
             }
           }
@@ -21327,7 +21329,7 @@
                 "type": "string"
               },
               "entry_id": {
-                "type": "integer"
+                "$ref": "council.json#/$defs/entry_id"
               }
             }
           }
@@ -21524,39 +21526,31 @@
           "type": "string"
         },
         "kind": {
-          "type": [
-            "string",
-            "null"
+          "enum": [
+            "pkce"
           ]
         },
         "url": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "redirect_uri": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "callback_mode": {
-          "type": [
-            "string",
-            "null"
+          "enum": [
+            "loopback",
+            "app"
           ]
         },
         "expires_at": {
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": "integer",
+          "minimum": 0
         },
         "status": {
-          "type": [
-            "string",
-            "null"
+          "enum": [
+            "pending",
+            "ok",
+            "error"
           ]
         },
         "error": {
@@ -21566,6 +21560,11 @@
       "required": [
         "flow_id",
         "server",
+        "kind",
+        "url",
+        "redirect_uri",
+        "callback_mode",
+        "expires_at",
         "status"
       ],
       "additionalProperties": false,
@@ -21606,7 +21605,8 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "scope": {
           "type": [
@@ -23089,7 +23089,7 @@
     "session_agent": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The agent context of the session: a leader, or a subagent with its task, budget and file grant.",
+      "description": "The agent context of the session: a leader, or a subagent with its task.",
       "properties": {
         "role": {
           "enum": [

@@ -1,5 +1,6 @@
 use super::{restart, *};
 use vis_contract::{
+    calls::StoredCall,
     content::Block,
     gateway::{IterationAttachment, StepStatus, StepUserInput},
 };
@@ -115,22 +116,15 @@ fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
     })
 }
 
-fn replay_result(row: &Value) -> ToolResult {
-    let text = |key: &str| row.get(key).and_then(Value::as_str);
+fn replay_result(call: StoredCall) -> ToolResult {
     ToolResult {
-        stdout: text("stdout_preview")
-            .or_else(|| text("stdout"))
-            .map(str::to_owned),
-        model_text: text("model_text").map(str::to_owned),
-        error: text("error").map(str::to_owned),
-        fold_count: row["vis/fold-count"].as_u64().unwrap_or_default(),
-        fold_span: row
-            .get("vis/fold-span")
-            .and_then(|span| serde_json::from_value(span.clone()).ok()),
-        is_timeout: row["is_timeout"].as_bool().unwrap_or_default(),
-        unfinished: row
-            .get("unfinished")
-            .and_then(|state| serde_json::from_value(state.clone()).ok()),
+        stdout: call.stdout,
+        model_text: call.model_text,
+        error: call.error,
+        fold_count: call.fold_count,
+        fold_span: call.fold_span,
+        is_timeout: call.is_timeout,
+        unfinished: call.unfinished,
         ..ToolResult::default()
     }
 }
@@ -151,35 +145,32 @@ pub(crate) fn stored_step(
         parts.push(Content::Text { text }.into());
     }
     let mut forms = Vec::with_capacity(step.forms.len());
-    for (index, row) in step.forms.into_iter().enumerate() {
-        let source = row["src"]
-            .as_str()
-            .or_else(|| row["source"].as_str())
-            .unwrap_or_default();
-        let mut id = row["tool_call_id"].as_str().unwrap_or_default().to_owned();
-        let mut name = row["tool_name"].as_str().unwrap_or_default();
+    for (index, mut row) in step.forms.into_iter().enumerate() {
+        let source = row.src.take().unwrap_or_default();
+        let mut id = row.tool_call_id.take().unwrap_or_default();
+        let mut name = row.tool_name.take().unwrap_or_default();
         if step.is_unfinished {
             // The view of a step has no tool name. A session has one runtime tool.
-            name = runtime_tool.unwrap_or_default();
+            name = runtime_tool.unwrap_or_default().to_owned();
             if id.is_empty() {
                 id = format!("call_{index}");
             }
         }
         let call = ToolCall {
-            name: name.into(),
             input: json!({ (source_key): source }),
+            name,
             id,
         };
-        if runtime_tool == Some(name) && !call.id.is_empty() {
+        if runtime_tool == Some(call.name.as_str()) && !call.id.is_empty() {
             parts.push(Content::ToolCall(call.clone()).into());
         }
         forms.push(Form {
             call,
-            code: source.into(),
+            code: source,
             display_language: None,
             started_at: None,
             finished_at: 0,
-            result: replay_result(&row),
+            result: replay_result(row),
         });
     }
     Step {
@@ -299,7 +290,7 @@ impl StepWrite {
                 .map(|f| f.code.as_str())
                 .collect::<Vec<_>>()
                 .join("\n\n"),
-            forms: step.stored_forms(),
+            forms: step.stored_calls(),
             thinking: step.thinking(),
             tokens: tokens(&step),
             llm_routing: routing(&step),
@@ -1044,15 +1035,23 @@ impl NativeStore {
         content: Vec<Block>,
     ) -> StoreFuture<'_, ()> {
         self.call(move |w| {
-            let saved = w.db.iteration_append_run(&db::NewIteration {
-                turn_id: run.turn_id,
-                code: request.clone(),
-                forms: vec![json!({"scope":format!("t{position}/i1/f1"),"tag":"user-slash","src":request})],
-                answer: Some(json!(content)),
-                duration_ms: Some(0),
-                llm_full_duration_ms: Some(0),
-                ..Default::default()
-            }, &run.run_id)?;
+            let saved = w.db.iteration_append_run(
+                &db::NewIteration {
+                    turn_id: run.turn_id,
+                    code: request.clone(),
+                    forms: vec![StoredCall {
+                        src: Some(request),
+                        tag: Some("user-slash".into()),
+                        scope: Some(format!("t{position}/i1/f1")),
+                        ..StoredCall::default()
+                    }],
+                    answer: Some(json!(content)),
+                    duration_ms: Some(0),
+                    llm_full_duration_ms: Some(0),
+                    ..Default::default()
+                },
+                &run.run_id,
+            )?;
             if saved.is_none() {
                 return Err(db::Error::Invalid("The host command is not active."));
             }

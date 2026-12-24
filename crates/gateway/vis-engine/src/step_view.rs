@@ -7,13 +7,14 @@
 use crate::{
     queue::Event,
     reducer::bounded,
-    transcript::{Form, Unfinished, call_block},
+    transcript::{Form, call_block},
 };
 use serde_json::json;
 use std::sync::Arc;
 use vis_codec::lock::Lock;
 use vis_contract::{
     activity::Projection,
+    calls::Unfinished,
     gateway::{
         self, BlockUpdated, StepBlock, StepRecord, StepRevision, StepStatus, StepText,
         StepTextField, StepUpdated, StepUserInput,

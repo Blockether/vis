@@ -18,6 +18,7 @@ use fff_search::{
     frecency::FrecencyTracker,
     ignore::{GlobalExcludes, IgnoreOverlay},
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -83,27 +84,31 @@ impl Default for Settings {
     }
 }
 
+/// The `grep` keys of a configuration that decide what the index has.
+#[derive(Default, Deserialize)]
+struct Keys {
+    include_gitignored_paths: Option<Vec<String>>,
+    always_exclude: Option<Vec<String>>,
+}
+
 impl Settings {
     /// Read the `grep` keys of a merged configuration. A missing
     /// `always_exclude` keeps [`DEFAULT_EXCLUDE`].
     pub fn from_config(raw: &Value) -> Self {
-        let list = |key: &str| {
-            raw.get("grep")
-                .and_then(|grep| grep.get(key))
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .filter(|s| !s.trim().is_empty())
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                })
+        let keys = raw
+            .get("grep")
+            .and_then(|grep| Keys::deserialize(grep).ok());
+        let keys = keys.unwrap_or_default();
+        let filled = |patterns: Vec<String>| {
+            let patterns = patterns.into_iter();
+            patterns.filter(|s| !s.trim().is_empty()).collect()
         };
         let defaults = Self::default();
         Self {
-            include: list("include_gitignored_paths").unwrap_or(defaults.include),
-            exclude: list("always_exclude").unwrap_or(defaults.exclude),
+            include: keys
+                .include_gitignored_paths
+                .map_or(defaults.include, filled),
+            exclude: keys.always_exclude.map_or(defaults.exclude, filled),
             global: Global::Git,
         }
     }

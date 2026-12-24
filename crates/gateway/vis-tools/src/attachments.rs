@@ -1,6 +1,8 @@
 use crate::{Access, Caller, Error, PathGrant, Replay, Window, python_text};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use vis_contract::gateway::{AttachmentAudience, IterationAttachmentStorage};
 
 pub const ATTACHMENT_LIMIT: usize = 32 * 1024 * 1024;
 const KEYS: [&str; 6] = [
@@ -74,72 +76,137 @@ fn aliases(key: &str) -> Option<&'static str> {
     }
 }
 
-fn validate(raw: Map<String, Value>, given: bool) -> Result<Map<String, Value>, Error> {
-    let raw: Map<_, _> = raw
+/// The keywords of `attach`.
+#[derive(Default)]
+struct Options {
+    source: Option<Value>,
+    filename: Option<String>,
+    kind: Option<String>,
+    media_type: Option<String>,
+    label: Option<String>,
+    audience: Option<AttachmentAudience>,
+}
+
+/// Put each keyword under its own name. `given` tells that the call has a source already.
+fn resolve(raw: Map<String, Value>, given: bool) -> Result<Map<String, Value>, Error> {
+    let (mut resolved, others): (Map<_, _>, Map<_, _>) = raw
         .into_iter()
-        .map(|(k, v)| (k.replace('-', "_"), v))
-        .collect();
-    let mut resolved: Map<_, _> = KEYS
-        .iter()
-        .filter_map(|&k| raw.get(k).map(|v| (k.into(), v.clone())))
-        .collect();
-    if given && resolved.get("source").is_some_and(|v| !v.is_null()) {
+        .map(|(key, value)| (key.replace('-', "_"), value))
+        .partition(|(key, _)| KEYS.contains(&key.as_str()));
+    let is_given = |resolved: &Map<String, Value>, key: &str| {
+        resolved.get(key).is_some_and(|value| !value.is_null())
+    };
+    if given && is_given(&resolved, "source") {
         return Err(Error::file(
             "TypeError",
             "attach: source named twice - pass one.",
         ));
     }
-    for (spelled, value) in raw.into_iter().filter(|(k, _)| !KEYS.contains(&k.as_str())) {
-        if let Some(key) = aliases(&spelled) {
-            if key == "source" && given || resolved.get(key).is_some_and(|v| !v.is_null()) {
-                return Err(Error::file(
-                    "TypeError",
-                    format!("attach: {key} named twice, as '{spelled}' and as '{key}' - pass one."),
-                ));
-            }
-            resolved.insert(key.into(), value);
-        } else {
-            return Err(Error::file(
+    for (spelled, value) in others {
+        let key = aliases(&spelled).ok_or_else(|| {
+            Error::file(
                 "TypeError",
                 format!(
                     "attach: no keyword '{spelled}'. Keywords: {}.",
                     KEYS.join(", ")
                 ),
-            ));
-        }
-    }
-    for key in ["filename", "kind", "media_type", "label"] {
-        if resolved
-            .get(key)
-            .is_some_and(|v| !v.is_null() && !v.is_string())
-        {
+            )
+        })?;
+        if key == "source" && given || is_given(&resolved, key) {
             return Err(Error::file(
                 "TypeError",
-                format!("attach: {key} must be a string."),
+                format!("attach: {key} named twice, as '{spelled}' and as '{key}' - pass one."),
             ));
         }
-    }
-    if let Some(audience) = resolved.get_mut("audience") {
-        let normalized = if audience.is_null() {
-            "both".into()
-        } else {
-            audience.as_str().unwrap_or_default().trim().to_lowercase()
-        };
-        if !matches!(normalized.as_str(), "both" | "user" | "model") {
-            return Err(Error::file(
-                "ValueError",
-                format!("attach: audience must be 'both', 'user' or 'model', got {audience}"),
-            ));
-        }
-        *audience = json!(normalized);
+        resolved.insert(key.into(), value);
     }
     Ok(resolved)
 }
 
-fn text(value: Option<&Value>) -> Option<&str> {
+fn audience(value: &Value) -> Result<AttachmentAudience, Error> {
+    if value.is_null() {
+        return Ok(AttachmentAudience::Both);
+    }
+    let word = value.as_str().unwrap_or_default().trim().to_lowercase();
+    AttachmentAudience::from_wire(&word).ok_or_else(|| {
+        Error::file(
+            "ValueError",
+            format!("attach: audience must be 'both', 'user' or 'model', got {value}"),
+        )
+    })
+}
+
+impl Options {
+    fn read(raw: Map<String, Value>, given: bool) -> Result<Self, Error> {
+        let mut raw = resolve(raw, given)?;
+        let mut word = |key: &str| match raw.remove(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text)),
+            Some(_) => Err(Error::file(
+                "TypeError",
+                format!("attach: {key} must be a string."),
+            )),
+        };
+        Ok(Self {
+            filename: word("filename")?,
+            kind: word("kind")?,
+            media_type: word("media_type")?,
+            label: word("label")?,
+            audience: raw.get("audience").map(audience).transpose()?,
+            source: raw.remove("source").filter(|source| !source.is_null()),
+        })
+    }
+
+    /// Whether the call names something that only a file has.
+    fn is_for_file(&self) -> bool {
+        [&self.filename, &self.kind, &self.media_type, &self.label]
+            .iter()
+            .any(|word| word.is_some())
+            || self
+                .audience
+                .is_some_and(|audience| audience != AttachmentAudience::Both)
+    }
+}
+
+/// Bytes in the JSON of a Python runtime.
+#[derive(Deserialize)]
+struct Held {
+    __vis_bytes__: Option<String>,
+}
+
+/// What to attach: a path, or bytes. The filename is a fallback.
+#[derive(Default, Deserialize)]
+struct Source {
+    path: Option<String>,
+    __vis_bytes__: Option<String>,
+    base64: Option<String>,
+    data: Option<Held>,
+    filename: Option<String>,
+}
+
+impl Source {
+    fn read(raw: Value) -> Result<Self, Error> {
+        let path = |path| Self {
+            path: Some(path),
+            ..Self::default()
+        };
+        match raw {
+            Value::String(text) => Some(path(text)),
+            Value::Object(_) => serde_json::from_value(raw).ok(),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) => None,
+        }
+        .ok_or_else(no_payload)
+    }
+}
+
+fn no_payload() -> Error {
+    Error::file("TypeError", "attach: give a file path or bytes.")
+}
+
+fn text(value: Option<&String>) -> Option<&str> {
     value
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
+        .map(String::as_str)
+        .filter(|text| !text.trim().is_empty())
 }
 
 fn attach_file_error(path: &str, error: Error) -> Error {
@@ -181,57 +248,60 @@ fn table_media(media: &str) -> bool {
     )
 }
 
+/// The payload, its own name, and the path and size of a file that is too large to keep.
+struct Payload {
+    data: Vec<u8>,
+    name: Option<String>,
+    reference: Option<(String, u64)>,
+}
+
+fn payload(tools: &crate::Tools<'_>, caller: &Caller, source: Source) -> Result<Payload, Error> {
+    let Some(path) = source.path else {
+        let held = source.data.and_then(|data| data.__vis_bytes__);
+        let bytes = source.__vis_bytes__.or(source.base64).or(held);
+        return Ok(Payload {
+            data: parse_base64(&bytes.ok_or_else(no_payload)?)?,
+            name: source.filename,
+            reference: None,
+        });
+    };
+    if path.trim().is_empty() {
+        return Err(Error::file("ValueError", "attach: missing path."));
+    }
+    let grant = tools
+        .policy
+        .path(caller, Access::Read, &path)
+        .map_err(|e| attach_file_error(&path, e))?;
+    let (data, size) = tools
+        .files
+        .attachment(caller, &grant, ATTACHMENT_LIMIT)
+        .map_err(|e| attach_file_error(&path, e))?;
+    if let Some(search) = tools.search {
+        search.accessed(&grant.path);
+    }
+    let name = grant.path.rsplit('/').find(|name| !name.is_empty());
+    Ok(Payload {
+        data,
+        name: name.map(str::to_owned).or(source.filename),
+        reference: (size > ATTACHMENT_LIMIT as u64).then_some((grant.path, size)),
+    })
+}
+
 fn capture(
     tools: &crate::Tools<'_>,
     caller: &Caller,
-    raw: Value,
-    opts: &Map<String, Value>,
+    source: Value,
+    options: &Options,
     hint: Option<&str>,
 ) -> Result<Value, Error> {
     let store = tools
         .attachments
         .ok_or_else(|| Error::tool("Attachments are not available on this host."))?;
-    let mut requested_audience = opts
-        .get("audience")
-        .and_then(Value::as_str)
-        .unwrap_or("both")
-        .to_owned();
-    let path = raw.as_str().or_else(|| raw["path"].as_str());
-    let mut fallback = text(raw.get("filename")).unwrap_or("artifact").to_owned();
-    let (data, reference) = if let Some(path) = path {
-        if path.trim().is_empty() {
-            return Err(Error::file("ValueError", "attach: missing path."));
-        }
-        let grant = tools
-            .policy
-            .path(caller, Access::Read, path)
-            .map_err(|e| attach_file_error(path, e))?;
-        let (data, size) = tools
-            .files
-            .attachment(caller, &grant, ATTACHMENT_LIMIT)
-            .map_err(|e| attach_file_error(path, e))?;
-        if let Some(name) = grant.path.rsplit('/').find(|s| !s.is_empty()) {
-            fallback = name.to_owned();
-        }
-        if let Some(search) = tools.search {
-            search.accessed(&grant.path);
-        }
-        (
-            data,
-            (size > ATTACHMENT_LIMIT as u64).then_some((grant.path, size)),
-        )
-    } else if let Some(b64) = raw["__vis_bytes__"]
-        .as_str()
-        .or_else(|| raw["base64"].as_str())
-        .or_else(|| raw["data"]["__vis_bytes__"].as_str())
-    {
-        (parse_base64(b64)?, None)
-    } else {
-        return Err(Error::file(
-            "TypeError",
-            "attach: give a file path or bytes.",
-        ));
-    };
+    let Payload {
+        data,
+        name,
+        reference,
+    } = payload(tools, caller, Source::read(source)?)?;
     if data.is_empty() {
         return Err(Error::tool("attach: empty payload."));
     }
@@ -241,31 +311,36 @@ fn capture(
             data.len()
         )));
     }
-    if reference.is_some() && requested_audience == "model" {
+    let mut audience = options.audience.unwrap_or(AttachmentAudience::Both);
+    let is_private = audience == AttachmentAudience::Model;
+    if reference.is_some() && is_private {
         return Err(Error::tool(
             "attach: a file larger than 32 MiB is kept as a reference for people, so audience='model' cannot see it.",
         ));
     }
-    let filename = text(opts.get("filename")).unwrap_or(&fallback).to_owned();
-    let media = store.classify_with_hint(&filename, &data, text(opts.get("media_type")), hint);
-    if requested_audience == "model" && media.viewer_document {
+    let filename = text(options.filename.as_ref())
+        .or_else(|| text(name.as_ref()))
+        .unwrap_or("artifact")
+        .to_owned();
+    let media = store.classify_with_hint(&filename, &data, text(options.media_type.as_ref()), hint);
+    if is_private && media.viewer_document {
         return Err(Error::tool(
             "attach: documents require audience='user'; read_attachment(target) returns their bytes.",
         ));
     }
-    let suppress = requested_audience == "model";
-    let private_table = suppress && table_media(&media.media_type);
-    if reference.is_some() || (media.human_only && !private_table) {
-        requested_audience = "user".into();
+    let is_private_table = is_private && table_media(&media.media_type);
+    if reference.is_some() || (media.human_only && !is_private_table) {
+        audience = AttachmentAudience::User;
     }
-    let kind = text(opts.get("kind")).unwrap_or(if media.media_type.starts_with("image/") {
+    let kind = text(options.kind.as_ref()).unwrap_or(if media.media_type.starts_with("image/") {
         "image"
     } else if media.viewer_document {
         "doc"
     } else {
         "file"
     });
-    let label = text(opts.get("label")).map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "));
+    let label = text(options.label.as_ref());
+    let label = label.map(|label| label.split_whitespace().collect::<Vec<_>>().join(" "));
     let data = reference.map_or(AttachmentData::Bytes(data), |(path, size)| {
         AttachmentData::Reference { path, size }
     });
@@ -276,11 +351,11 @@ fn capture(
             kind: kind.into(),
             media_type: media.media_type,
             label,
-            audience: requested_audience,
+            audience: audience.wire().into(),
             data,
         },
     )?;
-    Ok(json!({"__vis_print__":if suppress {None} else {print},"value":row}))
+    Ok(json!({"__vis_print__":print.filter(|_| !is_private),"value":row}))
 }
 
 fn source_required() -> Error {
@@ -288,6 +363,20 @@ fn source_required() -> Error {
         "TypeError",
         "attach: source is required - a confined path, bytes, an image or a figure object (path=/file= reach it too).",
     )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AppOp {
+    Open,
+    State,
+}
+
+/// The keys of an app request that this door checks. The host reads the request itself.
+#[derive(Deserialize)]
+struct AppRequest {
+    op: AppOp,
+    view_id: Option<String>,
 }
 
 fn attach_page(tools: &crate::Tools<'_>, caller: &Caller, request: &Value) -> Result<Value, Error> {
@@ -316,16 +405,10 @@ fn attach_page(tools: &crate::Tools<'_>, caller: &Caller, request: &Value) -> Re
             );
         }
     }
-    let hint = flat
-        .remove("media_type_hint")
-        .filter(|value| !value.is_null());
-    if hint.as_ref().is_some_and(|value| !value.is_string()) {
-        return Err(Error::file(
-            "TypeError",
-            "attach: media_type_hint must be a string.",
-        ));
-    }
-    let opts = validate(
+    let hint = flat.remove("media_type_hint").unwrap_or_default();
+    let hint: Option<String> = serde_json::from_value(hint)
+        .map_err(|_| Error::file("TypeError", "attach: media_type_hint must be a string."))?;
+    let options = Options::read(
         flat,
         app.is_some() || source.keys().any(|k| k != "filename"),
     )?;
@@ -346,24 +429,15 @@ fn attach_page(tools: &crate::Tools<'_>, caller: &Caller, request: &Value) -> Re
         ));
     }
     if let Some(app) = app {
-        if hint.is_some()
-            || ["filename", "kind", "media_type", "label"]
-                .iter()
-                .any(|k| opts.get(*k).is_some_and(|v| !v.is_null()))
-            || opts.get("audience").is_some_and(|v| v != "both")
-        {
+        if hint.is_some() || options.is_for_file() {
             return Err(Error::file(
                 "TypeError",
                 "attach: an app takes no filename, kind, media_type, label or audience.",
             ));
         }
-        if !matches!(app["op"].as_str(), Some("open" | "state")) {
-            return Err(Error::file(
-                "TypeError",
-                "attach: give an app or its attachment row.",
-            ));
-        }
-        if app["op"] == "state" && text(app.get("view_id")).is_none() {
+        let request = AppRequest::deserialize(&app)
+            .map_err(|_| Error::file("TypeError", "attach: give an app or its attachment row."))?;
+        if matches!(request.op, AppOp::State) && text(request.view_id.as_ref()).is_none() {
             return Err(Error::file(
                 "ValueError",
                 "this app attachment row has no view_id",
@@ -374,14 +448,13 @@ fn attach_page(tools: &crate::Tools<'_>, caller: &Caller, request: &Value) -> Re
             .ok_or_else(|| Error::tool("Apps are not available on this host."))?;
         return Ok(json!({"__vis_print__":null,"value":store.app(caller, &app)?}));
     }
-    let source = if let Some(alias) = opts.get("source").filter(|v| !v.is_null()) {
-        alias.clone()
-    } else if source.keys().any(|k| k != "filename") {
-        Value::Object(source)
-    } else {
-        return Err(source_required());
-    };
-    capture(tools, caller, source, &opts, text(hint.as_ref()))
+    let has_source = source.keys().any(|k| k != "filename");
+    let source = options
+        .source
+        .clone()
+        .or_else(|| has_source.then_some(Value::Object(source)))
+        .ok_or_else(source_required)?;
+    capture(tools, caller, source, &options, text(hint.as_ref()))
 }
 
 fn version(caller: &str, value: &Value, bridge: bool) -> Result<Option<i64>, Error> {
@@ -428,19 +501,59 @@ fn version(caller: &str, value: &Value, bridge: bool) -> Result<Option<i64>, Err
     })
 }
 
-fn row_version(row: &Value) -> i64 {
-    row["version"].as_i64().unwrap_or(1)
+/// The facts of a stored file that the verbs read.
+#[derive(Clone, Deserialize)]
+struct Facts {
+    id: Option<String>,
+    filename: Option<String>,
+    version: Option<i64>,
+    media_type: Option<String>,
+    size: Option<u64>,
+    storage: Option<IterationAttachmentStorage>,
+    path: Option<String>,
 }
 
-fn exact(caller: &str, row: Value, version: Option<i64>) -> Result<Value, Error> {
-    if let Some(v) = version.filter(|v| *v != row_version(&row)) {
+/// One stored file. The caller gets the row as the host gives it.
+#[derive(Clone)]
+struct Stored {
+    row: Value,
+    facts: Facts,
+}
+
+impl Stored {
+    fn read(row: Value) -> Result<Self, Error> {
+        let facts = Facts::deserialize(&row)
+            .map_err(|_| Error::tool("The host gave an attachment that Vis cannot read."))?;
+        Ok(Self { row, facts })
+    }
+
+    fn all(store: &dyn Attachments, owner: &Caller, outside: bool) -> Result<Vec<Self>, Error> {
+        let rows = store.rows(owner, outside)?;
+        rows.into_iter().map(Self::read).collect()
+    }
+
+    fn version(&self) -> i64 {
+        self.facts.version.unwrap_or(1)
+    }
+
+    fn has_id(&self, id: &str) -> bool {
+        self.facts.id.as_deref() == Some(id)
+    }
+
+    fn is_named(&self, name: &str) -> bool {
+        self.facts.filename.as_deref() == Some(name)
+    }
+}
+
+fn exact(caller: &str, stored: Stored, version: Option<i64>) -> Result<Stored, Error> {
+    if let Some(v) = version.filter(|v| *v != stored.version()) {
         return Err(Error::tool(format!(
             "{caller}: attachment {} is version {}, not {v}. Use the filename to select another version.",
-            row["id"],
-            row_version(&row)
+            json!(stored.facts.id),
+            stored.version()
         )));
     }
-    Ok(row)
+    Ok(stored)
 }
 
 fn locate(
@@ -449,23 +562,20 @@ fn locate(
     caller: &str,
     wanted: &str,
     version: Option<i64>,
-) -> Result<Value, Error> {
-    let owned = store.rows(owner, false)?;
-    if let Some(id) = owned.iter().find(|row| row["id"] == wanted) {
-        return exact(caller, id.clone(), version);
+) -> Result<Stored, Error> {
+    let mut owned = Stored::all(store, owner, false)?;
+    if let Some(at) = owned.iter().position(|stored| stored.has_id(wanted)) {
+        return exact(caller, owned.swap_remove(at), version);
     }
-    let mut names: Vec<_> = owned
-        .into_iter()
-        .filter(|row| row["filename"] == wanted)
-        .collect();
-    names.sort_by_key(row_version);
+    owned.retain(|stored| stored.is_named(wanted));
+    let mut names = owned;
+    names.sort_by_key(Stored::version);
     if names.is_empty() {
-        if let Some(row) = store
-            .rows(owner, true)?
+        if let Some(stored) = Stored::all(store, owner, true)?
             .into_iter()
-            .find(|row| row["id"] == wanted || row["filename"] == wanted)
+            .find(|stored| stored.has_id(wanted) || stored.is_named(wanted))
         {
-            return exact(caller, row, version);
+            return exact(caller, stored, version);
         }
         let suffix = if caller == "show_attachment" {
             "; local image: show_attachment(attach(path))."
@@ -477,26 +587,41 @@ fn locate(
             json!(wanted)
         )));
     }
-    let row = match version {
+    let found = match version {
         None => names.last(),
         Some(v) if v < 0 => names
             .len()
             .checked_sub(v.unsigned_abs() as usize)
             .and_then(|i| names.get(i)),
-        Some(v) => names.iter().find(|row| row_version(row) == v),
+        Some(v) => names.iter().find(|stored| stored.version() == v),
     };
-    row.cloned().ok_or_else(|| {
+    found.cloned().ok_or_else(|| {
         Error::tool(format!(
             "{caller}: {} has no version {} (versions: {}).",
             json!(wanted),
             version.unwrap_or_default(),
             names
                 .iter()
-                .map(|row| row_version(row).to_string())
+                .map(|stored| stored.version().to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
         ))
     })
+}
+
+/// The file that a verb names: an id, a filename, or a row that has one of them.
+#[derive(Default, Deserialize)]
+struct Target {
+    id: Option<String>,
+    filename: Option<String>,
+}
+
+fn target(value: &Value) -> String {
+    if let Some(name) = value.as_str() {
+        return name.into();
+    }
+    let target = Target::deserialize(value).unwrap_or_default();
+    target.id.or(target.filename).unwrap_or_default()
 }
 
 pub(crate) fn invoke(
@@ -526,15 +651,11 @@ pub(crate) fn invoke(
             }
         }
         let raw = request.arg(0);
-        let opts = validate(opts, !raw.is_null())?;
-        let source = if raw.is_null() {
-            opts.get("source")
-                .filter(|v| !v.is_null())
-                .ok_or_else(source_required)?
-        } else {
-            raw
-        };
-        return capture(tools, owner, source.clone(), &opts, None).and_then(wrap);
+        let options = Options::read(opts, !raw.is_null())?;
+        let given = Some(raw).filter(|raw| !raw.is_null());
+        let source = given.or(options.source.as_ref()).cloned();
+        let source = source.ok_or_else(source_required)?;
+        return capture(tools, owner, source, &options, None).and_then(wrap);
     }
     let bridge = name.starts_with("__");
     let store = tools
@@ -544,12 +665,13 @@ pub(crate) fn invoke(
         name,
         "attachments" | "list_attachments" | "__vis_list_attachments__"
     ) {
-        let mut rows = store.rows(owner, false)?;
-        rows.extend(store.rows(owner, true)?);
+        let mut stored = Stored::all(store, owner, false)?;
+        stored.extend(Stored::all(store, owner, true)?);
         if let Some(filename) = request.arg(0).as_str() {
-            rows.retain(|row| row["filename"] == filename);
-            rows.sort_by_key(row_version);
+            stored.retain(|stored| stored.is_named(filename));
+            stored.sort_by_key(Stored::version);
         }
+        let rows: Vec<_> = stored.into_iter().map(|stored| stored.row).collect();
         return if bridge {
             wrap(json!(json!(rows).to_string()))
         } else {
@@ -561,12 +683,7 @@ pub(crate) fn invoke(
         "read_attachment" | "__vis_read_attachment__" => "read_attachment",
         _ => "show_attachment",
     };
-    let target = request.arg(0);
-    let target = target
-        .as_str()
-        .or_else(|| target["id"].as_str())
-        .or_else(|| target["filename"].as_str())
-        .unwrap_or_default();
+    let target = target(request.arg(0));
     let version = match version(verb, request.arg(1), bridge) {
         Ok(v) => v,
         Err(e) if bridge && request.arg(2) == &json!(true) => {
@@ -574,7 +691,7 @@ pub(crate) fn invoke(
         }
         Err(e) => return Err(e),
     };
-    let row = locate(store, owner, verb, target, version)?;
+    let Stored { row, facts } = locate(store, owner, verb, &target, version)?;
     if verb == "get_attachment" {
         return if bridge {
             wrap(json!(row.to_string()))
@@ -582,12 +699,12 @@ pub(crate) fn invoke(
             wrap(row)
         };
     }
-    if row["storage"] == "reference" {
+    if facts.storage.is_some() {
         return Err(Error::tool(format!(
             "{verb}: {} is a reference to {} ({} bytes). The file is larger than the attachment limit, so Vis kept no copy of its bytes. Open the path itself.",
-            row["filename"],
-            row["path"].as_str().unwrap_or_default(),
-            row["size"]
+            json!(facts.filename),
+            facts.path.unwrap_or_default(),
+            json!(facts.size)
         )));
     }
     if verb == "read_attachment" {
@@ -607,21 +724,21 @@ pub(crate) fn invoke(
     if !store.reinspect(owner, &row)? {
         return Err(Error::tool(format!(
             "show_attachment: {} is not an image.",
-            row["filename"]
+            json!(facts.filename)
         )));
     }
-    if bridge {
-        wrap(json!([
-            row["id"],
-            row["filename"],
-            row["media_type"],
-            row["size"]
-        ]))
+    let Facts {
+        id,
+        filename,
+        media_type,
+        size,
+        ..
+    } = facts;
+    wrap(if bridge {
+        json!([id, filename, media_type, size])
     } else {
-        wrap(
-            json!({"id":row["id"],"filename":row["filename"],"media_type":row["media_type"],"size":row["size"]}),
-        )
-    }
+        json!({"id":id,"filename":filename,"media_type":media_type,"size":size})
+    })
 }
 
 pub(crate) fn default_file_snapshot(

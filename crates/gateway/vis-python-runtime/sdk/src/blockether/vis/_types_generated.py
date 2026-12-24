@@ -2335,12 +2335,12 @@ class McpAuthFlow(TypedDict):
 
     flow_id: str
     server: str
-    kind: NotRequired[str | None]
-    url: NotRequired[str | None]
-    redirect_uri: NotRequired[str | None]
-    callback_mode: NotRequired[str | None]
-    expires_at: NotRequired[int | None]
-    status: str | None
+    kind: Literal["pkce"]
+    url: str
+    redirect_uri: str
+    callback_mode: Literal["loopback", "app"]
+    expires_at: int
+    status: Literal["pending", "ok", "error"]
     error: NotRequired[str]
 
 
@@ -2908,7 +2908,10 @@ class AgentsAgent(TypedDict):
     outcome: NotRequired[Literal["passed", "failed"]]
     created_at: NotRequired[int]
     resumed_at: NotRequired[int | None]
+    started_at: NotRequired[int]
     finished_at: NotRequired[int]
+    inherited_turns: NotRequired[int]
+    resumed_turns: NotRequired[int]
     turn_ids: NotRequired[list[str]]
     worked_ms: NotRequired[int]
     busy_started_at: NotRequired[int]
@@ -4234,14 +4237,14 @@ class TaskList(TypedDict):
 
 
 class CouncilReadinessPingsItem(TypedDict):
-    entry_id: int
+    entry_id: CouncilEntryId
     author_session_id: str
     created_at: int
 
 
 class CouncilReadinessRequestsItem(TypedDict):
     session_id: str
-    entry_id: int
+    entry_id: CouncilEntryId
 
 
 class CouncilReadiness(TypedDict):
@@ -4300,6 +4303,9 @@ class SessionAlert(TypedDict):
     body: str
 
 
+CouncilSource: TypeAlias = Literal["host", "sdk"]
+
+
 class CouncilSourceRefScope(TypedDict):
     turn: int
     iter: int
@@ -4325,15 +4331,25 @@ class CouncilReplyState(TypedDict):
     delivered_at: NotRequired[int]
 
 
-class CouncilEntryTasksItem1(TypedDict):
+class CouncilEntryTaskVariant1(TypedDict):
+    """A task of a publish result. A client gets the session of the child. A session
+    block gets the token of a Task handle.
+    """
+
+    id: str
+    session_id: str
+
+
+class CouncilEntryTaskVariant2(TypedDict):
+    """A task of a publish result. A client gets the session of the child. A session
+    block gets the token of a Task handle.
+    """
+
     id: str
     token: str
 
 
-class CouncilEntryTasksItem2(TypedDict):
-    task_id: str
-    id: NotRequired[str | None]
-    session_id: str
+CouncilEntryTask: TypeAlias = CouncilEntryTaskVariant1 | CouncilEntryTaskVariant2
 
 
 class CouncilEntryRecord(TypedDict):
@@ -4342,7 +4358,7 @@ class CouncilEntryRecord(TypedDict):
     content: str
     author_session_id: str
     created_at: int
-    source: Literal["host", "sdk"]
+    source: CouncilSource
     ping: list[str]
     title: NotRequired[str]
     source_ref: NotRequired[CouncilSourceRef]
@@ -4350,7 +4366,7 @@ class CouncilEntryRecord(TypedDict):
     reply_to: NotRequired[CouncilEntryId]
     replies: NotRequired[list[CouncilReplyState]]
     entry_id: CouncilEntryId
-    tasks: NotRequired[list[CouncilEntryTasksItem1 | CouncilEntryTasksItem2]]
+    tasks: NotRequired[list[CouncilEntryTask]]
 
 
 CouncilCursor: TypeAlias = int
@@ -5616,12 +5632,12 @@ class AutomationsCallback(TypedDict):
 
 
 class AutomationsDelivery(TypedDict):
-    """Push sends a phone alert for each run. An answer that starts with [SILENT]
-    suppresses the alert and the callback for a completed run.
+    """The delivery of a stored automation. Without a choice, push is on and there is
+    no callback.
     """
 
-    push: NotRequired[bool]
-    callback: NotRequired[AutomationsCallback | None]
+    push: bool
+    callback: AutomationsCallback | None
 
 
 class AutomationsModelPin(TypedDict):
@@ -5735,15 +5751,18 @@ class AutomationsAutomationDeleted(TypedDict):
 AutomationsDeleted: TypeAlias = AutomationsAutomationDeleted
 
 
+AutomationsSecretKind: TypeAlias = Literal["webhook", "callback"]
+
+
 class AutomationsSecretCreated(TypedDict):
-    kind: Literal["webhook", "callback"]
+    kind: AutomationsSecretKind
     secret: str
 
 
 class AutomationsWebhookResult(TypedDict):
     status: Literal["accepted", "duplicate", "ignored"]
     run_id: AutomationsAutomationId | None
-    reason: str | None
+    reason: Literal["disabled", "event", "filter", "delivery"] | None
 
 
 class DecisionRequestVariant1QuestionsValue1(TypedDict):

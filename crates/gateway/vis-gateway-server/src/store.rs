@@ -12,12 +12,16 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
-use vis_contract::gateway::Step;
-use vis_engine::queue::Status;
-use vis_gateway_core::automation::{Automation as Auto, Delivery, Run, RunFilter};
-use vis_gateway_core::{
-    agents::TeamMember, ports::BoxFuture, secrets::SecretRow, store::*, views::ViewRecord,
+use vis_contract::{
+    agents::{Agent, AgentCreate, AgentMoment, AgentPatch, SpawnedAgent, TeamClock},
+    automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
+    content::Block,
+    council::{CouncilEntry, CouncilPing, CouncilThread},
+    gateway::Step,
 };
+use vis_engine::queue::Status;
+use vis_gateway_core::automation::RunFilter;
+use vis_gateway_core::{ports::BoxFuture, secrets::SecretRow, store::*, views::ViewRecord};
 use vis_store as db;
 
 mod activity;
@@ -654,7 +658,7 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         imported_from: s.imported_from,
         provider: s.provider,
         project_name: s.project_name,
-        model_pref: s.model_pref.map(serde_json::to_value).transpose()?,
+        model_pref: s.model_pref,
         forked_from: s.forked_from.map(serde_json::to_value).transpose()?,
     };
     Ok(SessionFacts {
@@ -745,7 +749,7 @@ impl vis_inference::DictationLanguageStore for NativeStore {
 
 /// One store read supplies the agent row and the setting owners for a block.
 pub(crate) struct BlockInputs {
-    pub agent: Option<Value>,
+    pub agent: Option<Agent>,
     pub root: Option<String>,
     pub session: Settings,
 }
@@ -762,7 +766,7 @@ impl NativeStore {
                 None
             };
             Ok(BlockInputs {
-                agent: page.agent.map(serde_json::to_value).transpose()?,
+                agent: page.agent.map(Into::into),
                 root: project.and_then(|p| p.root).or(page.root),
                 session,
             })
@@ -863,38 +867,38 @@ pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Value {
 }
 
 impl Store for NativeStore {
-    fn automations(&self) -> StoreFuture<'_, Vec<Auto>> {
+    fn automations(&self) -> StoreFuture<'_, Vec<AutomationRecord>> {
         self.autos(None)
     }
-    fn automation_get(&self, id: String) -> StoreFuture<'_, Option<Auto>> {
+    fn automation_get(&self, id: String) -> StoreFuture<'_, Option<AutomationRecord>> {
         Box::pin(async move { Ok(self.autos(Some(id)).await?.pop()) })
     }
-    fn automation_put(&self, row: Auto) -> StoreFuture<'_, ()> {
+    fn automation_put(&self, row: AutomationRecord) -> StoreFuture<'_, ()> {
         self.auto_put(row)
     }
     fn automation_delete(&self, id: String) -> StoreFuture<'_, bool> {
         self.call(move |w| w.db.automation_delete(&id))
     }
-    fn automation_runs(&self, filter: RunFilter) -> StoreFuture<'_, Vec<Run>> {
+    fn automation_runs(&self, filter: RunFilter) -> StoreFuture<'_, Vec<RunRecord>> {
         self.auto_runs(filter)
     }
-    fn automation_run(&self, id: String) -> StoreFuture<'_, Option<Run>> {
+    fn automation_run(&self, id: String) -> StoreFuture<'_, Option<RunRecord>> {
         self.auto_run(id)
     }
-    fn automation_claim(&self, run: Run) -> StoreFuture<'_, Option<Run>> {
+    fn automation_claim(&self, run: RunRecord) -> StoreFuture<'_, Option<RunRecord>> {
         self.auto_claim(run)
     }
-    fn automation_update(&self, run: Run, expected: String) -> StoreFuture<'_, bool> {
+    fn automation_update(&self, run: Run, expected: RunStatus) -> StoreFuture<'_, bool> {
         self.auto_update(run, expected)
     }
-    fn automation_delivery_put(&self, row: Delivery) -> StoreFuture<'_, bool> {
-        self.auto_delivery_put(row)
+    fn automation_callback_put(&self, row: CallbackRecord) -> StoreFuture<'_, bool> {
+        self.auto_callback_put(row)
     }
-    fn automation_delivery_due(&self, now: i64, limit: i64) -> StoreFuture<'_, Vec<Delivery>> {
-        self.auto_delivery_due(now, limit)
+    fn automation_callback_due(&self, now: u64, limit: i64) -> StoreFuture<'_, Vec<DueCallback>> {
+        self.auto_callback_due(now, limit)
     }
-    fn automation_delivery_update(&self, row: Delivery) -> StoreFuture<'_, bool> {
-        self.auto_delivery_update(row)
+    fn automation_callback_update(&self, row: CallbackRecord) -> StoreFuture<'_, bool> {
+        self.auto_callback_update(row)
     }
 
     /// The stored rows of `session` plus the ones that its `vis.yml` holds now.
@@ -922,46 +926,35 @@ impl Store for NativeStore {
         self.call(move |w| w.db.next_task_number(&id))
     }
 
-    fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Value>> {
+    fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Agent>> {
         agents::get(self, id)
     }
-    fn agent_list(&self, leader: String) -> StoreFuture<'_, Vec<Value>> {
+    fn agent_list(&self, leader: String) -> StoreFuture<'_, Vec<Agent>> {
         agents::list(self, leader)
     }
-    fn team_members(&self, sessions: Vec<String>) -> StoreFuture<'_, Vec<TeamMember>> {
-        self.read(move |r| {
-            let agents = r.db.session_page_facts(&sessions)?.into_values();
-            Ok(agents
-                .filter_map(|page| page.agent)
-                .map(|agent| TeamMember {
-                    turns: if agent.turn_ids.is_empty() {
-                        vec![agent.team_id]
-                    } else {
-                        agent.turn_ids
-                    },
-                    session_id: agent.session_id,
-                    leader_id: agent.leader_id,
-                })
-                .collect())
-        })
+    fn agent_spawned(&self, parent: String, key: String) -> StoreFuture<'_, Option<SpawnedAgent>> {
+        agents::spawned(self, parent, key)
     }
-    fn team_clocks(&self, leader: String) -> StoreFuture<'_, Vec<Value>> {
+    fn team_members(&self, sessions: Vec<String>) -> StoreFuture<'_, Vec<Agent>> {
+        agents::members(self, sessions)
+    }
+    fn team_clocks(&self, leader: String) -> StoreFuture<'_, Vec<TeamClock>> {
         agents::clocks(self, leader)
     }
-    fn agent_create(&self, input: vis_gateway_core::agents::NewAgent) -> StoreFuture<'_, Value> {
+    fn agent_create(&self, input: AgentCreate) -> StoreFuture<'_, SpawnedAgent> {
         agents::create(self, input)
     }
-    fn agent_patch(&self, id: String, patch: Value) -> StoreFuture<'_, Option<Value>> {
+    fn agent_patch(&self, id: String, patch: AgentPatch) -> StoreFuture<'_, Option<Agent>> {
         agents::patch(self, id, patch)
     }
-    fn agent_resume(&self, id: String, turns: i64, at: i64) -> StoreFuture<'_, Option<Value>> {
+    fn agent_resume(&self, id: String, turns: u64, at: u64) -> StoreFuture<'_, Option<Agent>> {
         agents::resume(self, id, turns, at)
     }
-    fn agent_timeline(&self, id: String, since: i64) -> StoreFuture<'_, Vec<Value>> {
+    fn agent_timeline(&self, id: String, since: u64) -> StoreFuture<'_, Vec<AgentMoment>> {
         self.read(move |r| r.db.agent_timeline(&id, since))
     }
-    fn agent_answer(&self, id: String, after: i64) -> StoreFuture<'_, Option<Value>> {
-        self.read(move |r| r.db.agent_answer_content(&id, after))
+    fn agent_answer(&self, id: String, after: u64) -> StoreFuture<'_, Option<Vec<Block>>> {
+        self.read(move |r| r.db.agent_answer(&id, after))
     }
     fn agent_checkpoint(&self, id: String) -> StoreFuture<'_, Option<Value>> {
         #[cfg(test)]
@@ -974,9 +967,12 @@ impl Store for NativeStore {
         self.call(move |w| w.db.agent_checkpoint(&id))
     }
 
-    fn council_deliver_reply(&self, sid: String, id: i64) -> StoreFuture<'_, ()> {
-        let at = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
-        self.call(move |w| w.db.council_delivered(&sid, None, &[id], at).map(|_| ()))
+    fn council_deliver_reply(&self, sid: String, id: u64) -> StoreFuture<'_, ()> {
+        let at = crate::server::wall_ms().cast_signed();
+        self.call(move |w| {
+            w.db.council_delivered(&sid, None, &[id.cast_signed()], at)
+                .map(|_| ())
+        })
     }
 
     fn council_take_pings(
@@ -984,34 +980,33 @@ impl Store for NativeStore {
         sid: String,
         space: String,
         turn: Option<String>,
-        at: i64,
-    ) -> StoreFuture<'_, Vec<Value>> {
-        self.call(move |w| {
-            let rows = w.db.council_pending(&sid, &space, 64)?;
-            let ids: Vec<i64> = rows.iter().map(|row| row.entry_id).collect();
-            w.db.council_delivered(&sid, turn.as_deref(), &ids, at)?;
-            Ok(rows
-                .into_iter()
-                .map(|row| json!({"entry_id":row.entry_id,"author_session_id":row.author_session_id,"created_at":row.created_at}))
-                .collect())
-        })
+        at: u64,
+    ) -> StoreFuture<'_, Vec<CouncilPing>> {
+        council::take_pings(self, sid, space, turn, at)
     }
 
-    fn council_unavailable(&self, id: i64, session: String) -> StoreFuture<'_, ()> {
+    fn council_unavailable(&self, id: u64, session: String) -> StoreFuture<'_, ()> {
         self.call(move |w| w.db.council_unavailable(id, &session).map(|_| ()))
     }
-    fn council_get(&self, id: i64) -> StoreFuture<'_, Option<Value>> {
+    fn council_get(&self, id: u64) -> StoreFuture<'_, Option<CouncilEntry>> {
         council::get(self, id)
     }
     fn council_page(
         &self,
         space: String,
-        thread: Option<i64>,
-        roots: bool,
-        after: i64,
-        limit: i64,
-    ) -> StoreFuture<'_, Vec<Value>> {
-        council::page(self, space, thread, roots, after, limit)
+        thread: Option<u64>,
+        after: u64,
+        limit: u64,
+    ) -> StoreFuture<'_, Vec<CouncilEntry>> {
+        council::page(self, space, thread, after, limit)
+    }
+    fn council_threads(
+        &self,
+        space: String,
+        after: u64,
+        limit: u64,
+    ) -> StoreFuture<'_, Vec<CouncilThread>> {
+        council::threads(self, space, after, limit)
     }
     fn council_replay(
         &self,

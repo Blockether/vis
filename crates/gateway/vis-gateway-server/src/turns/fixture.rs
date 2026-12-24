@@ -131,7 +131,7 @@ async fn await_task(
     let wait = async {
         loop {
             let seen = gw.team().generation();
-            let state = vis_gateway_core::agents::guest_task(
+            let outcome = vis_gateway_core::agents::guest_task(
                 gw,
                 sid,
                 activation,
@@ -139,8 +139,8 @@ async fn await_task(
                 vis_gateway_core::agents::GuestTask::Await,
             )
             .await?;
-            if state["state"] != "running" {
-                return Ok(state);
+            if outcome.state != vis_gateway_core::agents::GuestState::Running {
+                return Ok(serde_json::json!(outcome));
             }
             let recheck = std::time::Duration::from_secs(1);
             let _ = tokio::time::timeout(recheck, gw.team().woken(seen)).await;

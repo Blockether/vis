@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::Ordering};
+use vis_contract::agents::Agent;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{Channel, Host, Keybinding, Reload, ReloadTarget, client},
@@ -15,7 +16,7 @@ const CALL: &str = "00000000-0000-4000-8000-000000000034";
 
 struct Sessions;
 impl Store for Sessions {
-    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Value>> {
+    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Agent>> {
         Box::pin(async { Ok(None) })
     }
 

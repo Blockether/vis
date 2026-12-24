@@ -1,7 +1,7 @@
 //! Keep the nested skill projects found by the shared FFF index.
 use super::{CACHE, CACHED_ROOTS, DEPENDENCY, PROJECT, RESCAN, read_limited};
 use crate::native::index;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
@@ -220,16 +220,21 @@ fn saved_file(root: &Path) -> Option<PathBuf> {
     Some(dir.join(format!("{:016x}.json", hash.finish())))
 }
 
+/// The saved nested projects of one Git root.
+#[derive(Deserialize, Serialize)]
+struct Saved {
+    root: String,
+    /// The folders in `root` that have skills of their own.
+    owners: Vec<String>,
+}
+
 fn saved_owners(root: &Path) -> Option<Vec<PathBuf>> {
     let file = saved_file(root)?;
-    let saved: Value = serde_json::from_str(&read_limited(&file, SAVED_LIMIT)?).ok()?;
-    (saved.get("root")?.as_str()? == root.to_str()?).then(|| {
+    let saved: Saved = serde_json::from_str(&read_limited(&file, SAVED_LIMIT)?).ok()?;
+    (saved.root == root.to_str()?).then(|| {
         saved
-            .get("owners")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
+            .owners
+            .iter()
             .map(Path::new)
             .filter(|path| {
                 !path.as_os_str().is_empty()
@@ -252,9 +257,15 @@ fn save_owners(root: &Path, owners: &[PathBuf]) {
     let Some(dir) = file.parent() else { return };
     let owners: Vec<_> = owners
         .iter()
-        .filter_map(|owner| owner.strip_prefix(root).ok()?.to_str())
+        .filter_map(|owner| Some(owner.strip_prefix(root).ok()?.to_str()?.to_owned()))
         .collect();
-    let text = serde_json::json!({"root": name, "owners": owners}).to_string();
+    let saved = Saved {
+        root: name.to_owned(),
+        owners,
+    };
+    let Ok(text) = serde_json::to_vec(&saved) else {
+        return;
+    };
     let temp = file.with_extension(format!("{}.tmp", std::process::id()));
     let saved = fs::create_dir_all(dir)
         .and_then(|()| fs::write(&temp, text))

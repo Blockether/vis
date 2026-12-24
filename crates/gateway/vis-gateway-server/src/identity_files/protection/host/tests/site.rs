@@ -2,6 +2,7 @@
 use super::*;
 use crate::client_proof::{site::Site, tests::pair};
 use crate::identity_files::bootstrap::verify_genesis;
+use vis_contract::agents::{AgentRole, AgentStatus};
 use vis_crypto::{
     IdentityId,
     genesis::{
@@ -967,13 +968,25 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
                 },
             )?;
             let child = "99999999-2222-4333-8444-555555555555".to_owned();
-            db.agent_create(&serde_json::from_value(json!({
-                "id": child, "state_id": "99999999-2222-4333-8444-555555555556",
-                "parent": chat, "turn": turn, "task": "Check", "session_title": "Child",
-                "title": null, "role": "research", "status": "running", "model": "m",
-                "provider": "p", "inherited_turns": 0, "key": "k", "fingerprint": "f",
-                "checkpoint": {}, "created_at": 1, "after": null,
-            }))?)?;
+            db.agent_create(&vis_store::AgentCreate {
+                id: child.clone(),
+                state_id: "99999999-2222-4333-8444-555555555556".into(),
+                parent: chat.clone(),
+                turn: turn.clone(),
+                task: "Check".into(),
+                session_title: "Child".into(),
+                title: None,
+                role: AgentRole::Research,
+                status: AgentStatus::Running,
+                model: "m".into(),
+                provider: "p".into(),
+                inherited_turns: 0,
+                key: "k".into(),
+                fingerprint: "f".into(),
+                checkpoint: json!({}),
+                created_at: 1,
+                after: vec![],
+            })?;
             db.session_set_project(&child, Some(&shared))?;
             Ok((shared, private, chat, child, audit, other))
         })

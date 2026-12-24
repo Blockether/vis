@@ -196,17 +196,24 @@ async fn sign_in(
         .start(SettingOwner::Global, def, CallbackMode::App, transport)
         .await
         .unwrap();
-    let params = query(row["url"].as_str().unwrap());
+    let params = query(&row.url);
     let done = login
         .action(
-            row["flow_id"].as_str().unwrap(),
+            &row.flow_id,
             Action::Complete(format!("{APP}?code=c1&state={}", params["state"])),
         )
         .await;
     (params, done)
 }
 
-fn proof_claims(proof: &str, jwk: &Value) -> Value {
+/// The token file as it is on disk.
+async fn saved(login: &Login) -> Value {
+    read_vault(login.path(&SettingOwner::Global, "docs"))
+        .await
+        .unwrap()
+}
+
+fn proof_claims(proof: &str, jwk: &shapes::Jwk) -> Value {
     dpop::tests::verify(proof, jwk)
 }
 
@@ -228,8 +235,8 @@ async fn encoded_callback_reports_token_rejection() {
         )
         .await
         .unwrap();
-    let params = query(row["url"].as_str().unwrap());
-    let id = row["flow_id"].as_str().unwrap();
+    let params = query(&row.url);
+    let id = row.flow_id.as_str();
     let input = format!(
         "{APP}?code=a%3Ab%3Ac&state={}&iss=https%3A%2F%2Fauth.example.test",
         params["state"]
@@ -237,8 +244,8 @@ async fn encoded_callback_reports_token_rejection() {
     assert!(login.action(id, Action::Complete(input)).await.is_err());
     assert_eq!(fake.at(TOKEN)[0].fields()["code"], "a:b:c");
     assert_eq!(
-        login.flows.lock()[id].row["error"],
-        "The authorization code was rejected. Start sign-in again in Vis."
+        login.flows.lock()[id].row.error.as_deref(),
+        Some("The authorization code was rejected. Start sign-in again in Vis.")
     );
 }
 
@@ -287,11 +294,9 @@ async fn a_dpop_sign_in_binds_its_token_and_refreshes_with_a_proof() {
     let def = def(json!({"client_id":"fixed"}));
     let (_, done) = sign_in(&login, &transport, def.clone()).await;
     assert_eq!(done.unwrap()["status"], "ok");
-    let row = vault(login.path(&SettingOwner::Global, "docs"), Vault::Read)
-        .await
-        .unwrap();
+    let row = saved(&login).await;
     assert_eq!(row["token_type"], "DPoP");
-    let jwk = row["dpop"]["jwk"].clone();
+    let jwk = serde_json::from_value(row["dpop"]["jwk"].clone()).unwrap();
     let posts = fake.at(TOKEN);
     assert_eq!(posts.len(), 2);
     assert!(
@@ -327,10 +332,8 @@ async fn a_dpop_sign_in_binds_its_token_and_refreshes_with_a_proof() {
     assert_eq!(refresh.fields()["grant_type"], "refresh_token");
     let claims = proof_claims(&refresh.headers["dpop"], &jwk);
     assert_eq!(claims["nonce"], "n1");
-    let row = vault(login.path(&SettingOwner::Global, "docs"), Vault::Read)
-        .await
-        .unwrap();
-    assert_eq!(row["dpop"]["jwk"], jwk);
+    let row = saved(&login).await;
+    assert_eq!(row["dpop"]["jwk"], json!(jwk));
     drop(home);
 }
 
@@ -347,9 +350,7 @@ async fn a_bearer_answer_to_a_dpop_request_keeps_no_key() {
     let (_, done) = sign_in(&login, &transport, def.clone()).await;
     assert_eq!(done.unwrap()["status"], "ok");
     assert!(fake.at(TOKEN)[0].headers.contains_key("dpop"));
-    let row = vault(login.path(&SettingOwner::Global, "docs"), Vault::Read)
-        .await
-        .unwrap();
+    let row = saved(&login).await;
     assert_eq!(row["token_type"], "Bearer");
     assert!(row.get("dpop").is_none());
     assert!(matches!(
@@ -365,9 +366,9 @@ async fn a_dpop_bound_vis_sign_in_carries_over() {
     let key = dpop::Key::generate().unwrap();
     let mut row = super::tests::vis_row();
     row["token_type"] = "DPoP".into();
-    row["dpop"] = key.to_row();
+    row["dpop"] = json!(key.to_row());
     let path = login.path(&SettingOwner::Global, "docs");
-    vault(path, Vault::Save(row)).await.unwrap();
+    save_vault(path, &row).await.unwrap();
     let def = def(json!({}));
     let status = login
         .status(&SettingOwner::Global, "docs", Some(&def))
@@ -381,7 +382,10 @@ async fn a_dpop_bound_vis_sign_in_carries_over() {
     else {
         panic!("the Vis token is DPoP-bound");
     };
-    let claims = proof_claims(&prover("GET", MCP, None).unwrap(), &key.to_row()["jwk"]);
+    let claims = proof_claims(
+        &prover("GET", MCP, None).unwrap(),
+        &key.to_row().jwk.unwrap(),
+    );
     assert_eq!(
         claims["ath"],
         oauth::base64url(&vis_codec::etag::sha256(b"vis-access"))
@@ -404,9 +408,7 @@ async fn a_refusal_for_scope_signs_in_again_with_both_scopes() {
     let (first, _) = sign_in(&login, &transport, def.clone()).await;
     // Without a challenge the sign-in asks for each scope of the resource.
     assert_eq!(first["scope"], "files:read offline_access");
-    let row = vault(login.path(&SettingOwner::Global, "docs"), Vault::Read)
-        .await
-        .unwrap();
+    let row = saved(&login).await;
     assert_eq!(row["requested_scope"], "files:read offline_access");
     // A call with the narrow token gets 403 insufficient_scope.
     let _ = transport.connect_for(&def, Some("narrow")).await;
@@ -449,7 +451,7 @@ async fn a_server_that_reads_client_documents_gets_the_vis_document() {
         )
         .await
         .unwrap();
-    assert_eq!(query(start["url"].as_str().unwrap())["client_id"], custom);
+    assert_eq!(query(&start.url)["client_id"], custom);
     // `false` turns documents off: then registration must give the client.
     let refused = login
         .start(
@@ -537,9 +539,7 @@ async fn client_credentials_get_a_token_with_no_browser() {
     assert_eq!(fields["client_secret"], "s3");
     assert_eq!(fields["scope"], "read");
     assert_eq!(fields["resource"], MCP);
-    let row = vault(login.path(&SettingOwner::Global, "docs"), Vault::Read)
-        .await
-        .unwrap();
+    let row = saved(&login).await;
     assert!(row.get("refresh_token").is_none());
     assert_eq!(row["grant"], "client_credentials");
     assert_eq!(
@@ -574,7 +574,7 @@ async fn a_jwt_bearer_grant_reads_its_assertion_and_signs_its_client() {
     let key = dpop::Key::generate().unwrap();
     let pem = format!(
         "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
-        key.to_row()["private_key"].as_str().unwrap()
+        key.to_row().private_key
     );
     let assertion = home.0.join("assertion.jwt");
     std::fs::write(&assertion, "workload.jwt\n").unwrap();

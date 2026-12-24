@@ -300,10 +300,7 @@
           "minimum": 0
         },
         "source": {
-          "enum": [
-            "host",
-            "sdk"
-          ]
+          "$ref": "#/$defs/source"
         },
         "ping": {
           "type": "array",
@@ -342,52 +339,7 @@
           "type": "array",
           "maxItems": 256,
           "items": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128
-                  },
-                  "token": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128
-                  }
-                },
-                "required": [
-                  "id",
-                  "token"
-                ],
-                "additionalProperties": false
-              },
-              {
-            "type": "object",
-            "properties": {
-              "task_id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "id": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "session_id": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "task_id",
-              "session_id"
-            ],
-            "additionalProperties": false
-              }
-            ]
+            "$ref": "#/$defs/entry_task"
           }
         }
       },
@@ -400,6 +352,47 @@
         "created_at",
         "source",
         "ping"
+      ],
+      "additionalProperties": false
+    },
+    "source": {
+      "description": "Who wrote the entry: the session of the gateway, or an SDK or HTTP client.",
+      "enum": [
+        "host",
+        "sdk"
+      ]
+    },
+    "entry_task": {
+      "description": "A task of a publish result. A client gets the session of the child. A session block gets the token of a Task handle.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "agents.json#/$defs/agent/properties/id"
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "session_id"
+          ]
+        },
+        {
+          "required": [
+            "token"
+          ]
+        }
       ],
       "additionalProperties": false
     },
@@ -472,10 +465,7 @@
           "$ref": "#/$defs/source_ref"
         },
         "source": {
-          "enum": [
-            "host",
-            "sdk"
-          ]
+          "$ref": "#/$defs/source"
         }
       },
       "required": [

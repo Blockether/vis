@@ -1,7 +1,10 @@
 use super::*;
-use crate::host::mcp::resources as mcp_resources;
+use crate::{host::mcp::resources as mcp_resources, turns::task_wait::Waited};
 use std::{num::NonZeroU64, time::Instant};
-use vis_gateway_core::views::Owner;
+use vis_gateway_core::{
+    agents::{GuestOutcome, GuestState},
+    views::Owner,
+};
 use vis_guest::native::{session_arguments, session_result};
 
 const WAIT_MAX: Duration = Duration::from_secs(1_800);
@@ -123,10 +126,10 @@ impl Services {
         {
             let mut more = mcp_resources::rows(&request.gw.services().mcp, owners).await;
             if let Some(filename) = &filename {
-                more.retain(|row| row["filename"] == filename.as_str());
+                more.retain(|row| row.filename == *filename);
             }
             self.scope.recheck(request.scope)?;
-            rows.extend(more);
+            rows.extend(more.into_iter().map(|row| json!(row)));
         }
         Ok(result)
     }
@@ -138,7 +141,7 @@ impl Services {
         request: &Request<'_>,
         args: &Object,
         by_name: bool,
-    ) -> Result<Option<Value>, ApiError> {
+    ) -> Result<Option<mcp_resources::Resource>, ApiError> {
         let Some(owners) = self.dispatch.bindings.mcp.as_deref() else {
             return Ok(None);
         };
@@ -160,12 +163,12 @@ impl Services {
         Ok(mcp_resources::rows(registry, owners)
             .await
             .into_iter()
-            .find(|row| row["filename"] == id))
+            .find(|row| row.filename == id))
     }
 
     async fn get_attachment(&self, request: &Request<'_>, args: Object) -> Answer {
         if let Some(row) = self.mcp_resource(request, &args, false).await? {
-            return Ok(row);
+            return Ok(json!(row));
         }
         let probe = args.clone();
         match self
@@ -173,7 +176,7 @@ impl Services {
             .await
         {
             Err(error) => match self.mcp_resource(request, &probe, true).await {
-                Ok(Some(row)) => Ok(row),
+                Ok(Some(row)) => Ok(json!(row)),
                 _ => Err(error),
             },
             result => result,
@@ -182,7 +185,7 @@ impl Services {
 
     /// The base64 bytes of one attachment: of the session, or of an MCP resource.
     async fn attachment_bytes(&self, request: &Request<'_>, args: Object) -> Answer {
-        let resource = |row: Value| async move {
+        let resource = |row: mcp_resources::Resource| async move {
             let owners = self.dispatch.bindings.mcp.as_deref().ok_or_else(invalid)?;
             let data = mcp_resources::read(&request.gw.services().mcp, owners, &row).await?;
             self.scope.recheck(request.scope)?;
@@ -697,8 +700,8 @@ async fn wait_tasks(
         .map(|handle| handles.resolve(handle))
         .collect::<Vec<_>>();
     let mut ids = Vec::with_capacity(rows.len());
-    for (index, (row, handle)) in rows.iter().zip(owned).enumerate() {
-        match row.as_ref().and_then(|row| row.get("id").and_then(task)) {
+    for (index, (id, handle)) in rows.iter().zip(owned).enumerate() {
+        match id.as_deref() {
             Some(id) => ids.push(id),
             None => return Err(lost_handle(request.gw, sid, handle, index).await),
         }
@@ -720,19 +723,22 @@ async fn wait_tasks(
         .ok_or_else(stale)
     };
     if !all {
-        return response_shape("task_wait_reply", wait((0..ids.len()).collect()).await?);
+        return response_shape(
+            "task_wait_reply",
+            json!(wait((0..ids.len()).collect()).await?),
+        );
     }
-    response_shape("task_wait_reply", wait_all(ids.len(), wait).await?)
+    response_shape("task_wait_reply", json!(wait_all(ids.len(), wait).await?))
 }
 
 /// Wait until every task ends. An open child question, a timeout or new
 /// input returns at once with what has ended so far, in handle order.
-async fn wait_all<F, Fut>(count: usize, wait: F) -> Result<Value, ApiError>
+async fn wait_all<F, Fut>(count: usize, wait: F) -> Result<Waited, ApiError>
 where
     F: Fn(Vec<usize>) -> Fut,
-    Fut: Future<Output = Result<Value, ApiError>>,
+    Fut: Future<Output = Result<Waited, ApiError>>,
 {
-    let mut outcomes: Vec<Option<Value>> = vec![None; count];
+    let mut outcomes = vec![None; count];
     loop {
         let pending: Vec<usize> = (0..count)
             .filter(|i| outcomes.get(*i).is_some_and(Option::is_none))
@@ -741,36 +747,23 @@ where
             break;
         }
         let reply = wait(pending.clone()).await?;
-        let list = |key: &str| {
-            reply
-                .get(key)
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-        };
-        let (done, ended) = (list("done"), list("outcomes"));
-        let mut asking = false;
-        for (at, outcome) in done.iter().zip(ended) {
-            let slot = at
-                .as_u64()
-                .and_then(|at| usize::try_from(at).ok())
-                .and_then(|at| pending.get(at))
-                .and_then(|index| outcomes.get_mut(*index));
-            let Some(slot) = slot else {
-                return Err(failed());
-            };
-            asking |= outcome.get("state").and_then(Value::as_str) == Some("detached");
-            *slot = Some(outcome);
+        let is_asking = |outcome: &GuestOutcome| outcome.state == GuestState::Detached;
+        let is_over = reply.done.is_empty() || reply.outcomes.iter().any(is_asking);
+        for (at, outcome) in reply.done.into_iter().zip(reply.outcomes) {
+            let index = pending.get(at).copied();
+            let slot = index.and_then(|index| outcomes.get_mut(index));
+            *slot.ok_or_else(failed)? = Some(outcome);
         }
-        if done.is_empty() || asking {
+        if is_over {
             break;
         }
     }
-    let (done, pending): (Vec<usize>, Vec<usize>) =
-        (0..count).partition(|i| outcomes.get(*i).is_some_and(Option::is_some));
-    Ok(
-        json!({"done": done, "pending": pending, "outcomes": outcomes.into_iter().flatten().collect::<Vec<_>>()}),
-    )
+    let (done, pending) = (0..count).partition(|i| outcomes.get(*i).is_some_and(Option::is_some));
+    Ok(Waited {
+        done,
+        pending,
+        outcomes: outcomes.into_iter().flatten().collect(),
+    })
 }
 
 async fn task_operation(
@@ -786,16 +779,15 @@ async fn task_operation(
     }
     require_shape("task_operation_request", &body)?;
     let handle = body.get("handle").ok_or_else(invalid)?;
-    let Some(saved) = handles.resolve(handle) else {
+    let Some(id) = handles.resolve(handle) else {
         let turn = ended_turn(request.gw, sid, handle).await;
         return Err(turn.map_or_else(task_not_found, |turn| task_ended_with(&turn)));
     };
-    let id = saved.get("id").and_then(task).ok_or_else(task_not_found)?;
     let gw = request.gw;
     let result = if body.get("operation").and_then(Value::as_str) == Some("cancel") {
-        Value::Bool(agents::cancel_task(gw, sid, activation, id).await?)
+        Value::Bool(agents::cancel_task(gw, sid, activation, &id).await?)
     } else {
-        agents::guest_task(gw, sid, activation, id, agents::GuestTask::Inspect).await?
+        json!(agents::guest_task(gw, sid, activation, &id, agents::GuestTask::Inspect).await?)
     };
     response_shape("task_operation_reply", result)
 }
@@ -861,6 +853,8 @@ fn response_shape(def: &str, value: Value) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::council::CouncilReadiness;
+    use vis_gateway_core::agents::GuestValue;
 
     fn refusal(args: Value) -> String {
         let error = require_shape("task_wait_request", &args).unwrap_err();
@@ -938,10 +932,10 @@ mod tests {
 
     /// A wait that answers each call with the next scripted reply.
     fn scripted(
-        replies: Vec<Value>,
+        replies: Vec<Waited>,
     ) -> (
         Picks,
-        impl Fn(Vec<usize>) -> std::future::Ready<Result<Value, ApiError>>,
+        impl Fn(Vec<usize>) -> std::future::Ready<Result<Waited, ApiError>>,
     ) {
         let seen = Arc::new(Lock::new(Vec::new()));
         let replies = Lock::new(replies.into_iter());
@@ -960,36 +954,53 @@ mod tests {
             .block_on(future)
     }
 
+    fn waited(done: &[usize], pending: &[usize], outcomes: Vec<GuestOutcome>) -> Waited {
+        Waited {
+            done: done.to_vec(),
+            pending: pending.to_vec(),
+            outcomes,
+        }
+    }
+
+    /// The end of a watch, with a cursor to tell it from another one.
+    fn ready(cursor: &str) -> GuestOutcome {
+        let value = CouncilReadiness {
+            cursor: cursor.into(),
+            pings: vec![],
+            requests: vec![],
+        };
+        GuestOutcome {
+            value: Some(GuestValue::Batch(value)),
+            ..GuestState::Done.into()
+        }
+    }
+
     #[test]
     fn mode_all_waits_for_every_task_and_keeps_handle_order() {
         let (seen, wait) = scripted(vec![
-            json!({"done":[1],"pending":[0,2],"outcomes":[{"state":"done","value":"b"}]}),
-            json!({"done":[0,1],"pending":[],"outcomes":[{"state":"done","value":"a"},{"state":"cancelled"}]}),
+            waited(&[1], &[0, 2], vec![ready("b")]),
+            waited(&[0, 1], &[], vec![ready("a"), GuestState::Cancelled.into()]),
         ]);
-        let reply = block_on(wait_all(3, wait)).unwrap();
+        let reply = json!(block_on(wait_all(3, wait)).unwrap());
         assert_eq!(*seen.lock(), vec![vec![0, 1, 2], vec![0, 2]]);
         assert_eq!(reply["done"], json!([0, 1, 2]));
         assert_eq!(reply["pending"], json!([]));
         assert_eq!(
             reply["outcomes"],
-            json!([{"state":"done","value":"a"},{"state":"done","value":"b"},{"state":"cancelled"}])
+            json!([ready("a"), ready("b"), {"state":"cancelled"}])
         );
         assert!(shape("task_wait_reply", &reply).unwrap());
     }
 
     #[test]
     fn mode_all_returns_at_once_on_a_question_or_a_timeout() {
-        let (seen, wait) = scripted(vec![
-            json!({"done":[0],"pending":[1],"outcomes":[{"state":"detached"}]}),
-        ]);
-        let reply = block_on(wait_all(2, wait)).unwrap();
+        let detached = || waited(&[0], &[1], vec![GuestState::Detached.into()]);
+        let (seen, wait) = scripted(vec![detached()]);
+        assert_eq!(block_on(wait_all(2, wait)).unwrap(), detached());
         assert_eq!(seen.lock().len(), 1);
-        assert_eq!(reply["done"], json!([0]));
-        assert_eq!(reply["pending"], json!([1]));
-        let (_, wait) = scripted(vec![json!({"done":[],"pending":[0,1],"outcomes":[]})]);
+        let (_, wait) = scripted(vec![waited(&[], &[0, 1], vec![])]);
         let reply = block_on(wait_all(2, wait)).unwrap();
-        assert_eq!(reply["pending"], json!([0, 1]));
-        assert_eq!(reply["outcomes"], json!([]));
+        assert_eq!(reply, waited(&[], &[0, 1], vec![]));
     }
 
     #[test]

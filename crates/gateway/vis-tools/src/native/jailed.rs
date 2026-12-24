@@ -54,11 +54,11 @@ use crate::{
     Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
     native::{OwnedShell, ShellChild},
 };
-use std::{os::unix::fs::FileTypeExt, path::Path, process::ExitStatus};
+use std::{path::Path, process::ExitStatus};
+use vis_contract::shell::{LaunchOp, Rlimit};
 use vis_guest::native::{StopScope, WorkerProcess};
 
-/// The host supplies the exact Unix endpoints approved for this session.
-/// A request cannot add a write root or grant access to an arbitrary socket.
+/// The shell in the session jail. A request cannot add a write root.
 #[expect(
     missing_debug_implementations,
     reason = "trait object fields have no Debug"
@@ -69,39 +69,34 @@ pub struct JailedShell {
     pub authority: Arc<dyn Authority + Send + Sync>,
     pub temp: PathBuf,
     pub environment: Box<dyn shell::Environment>,
-    pub unix_connect: Vec<PathBuf>,
     pub egress: Egress,
     /// The session descriptor socket. Without it a launch refuses `pass_fds`.
     pub descriptors: Option<Arc<crate::native::FdChannel>>,
 }
 
 /// Map checked launch steps to the jail ABI. Unlimited takes the current hard limit.
-fn jail_launch_ops(ops: &[crate::ShellLaunchOp]) -> Result<Vec<vis_policy::LaunchOp>, Error> {
-    use crate::{RlimitResource, ShellLaunchOp};
+fn jail_launch_ops(ops: &[LaunchOp]) -> Result<Vec<vis_policy::LaunchOp>, Error> {
     use rustix::process::{Resource, getrlimit};
-    use vis_policy::LaunchOp;
+    use vis_policy::LaunchOp as Step;
     ops.iter()
         .map(|op| {
             Ok(match *op {
-                ShellLaunchOp::Setpgid => LaunchOp::SetPgid,
-                ShellLaunchOp::Umask(mask) => LaunchOp::Umask(mask),
-                ShellLaunchOp::Nice(step) => LaunchOp::Nice(step),
-                ShellLaunchOp::ResetSignal(signal) => LaunchOp::ResetSignal(signal),
-                ShellLaunchOp::Setrlimit {
+                LaunchOp::Setpgid {} => Step::SetPgid,
+                LaunchOp::Umask { value } => Step::Umask(value),
+                LaunchOp::Nice { value } => Step::Nice(value),
+                LaunchOp::ResetSignal { signal } => Step::ResetSignal(signal),
+                LaunchOp::Setrlimit {
                     resource,
                     soft,
                     hard,
                 } => {
                     let native = match resource {
-                        RlimitResource::As => Resource::As,
-                        RlimitResource::Core => Resource::Core,
-                        RlimitResource::Cpu => Resource::Cpu,
-                        RlimitResource::Fsize => Resource::Fsize,
-                        RlimitResource::Nofile => Resource::Nofile,
-                        RlimitResource::Data
-                        | RlimitResource::Memlock
-                        | RlimitResource::Nproc
-                        | RlimitResource::Stack => {
+                        Rlimit::As => Resource::As,
+                        Rlimit::Core => Resource::Core,
+                        Rlimit::Cpu => Resource::Cpu,
+                        Rlimit::Fsize => Resource::Fsize,
+                        Rlimit::Nofile => Resource::Nofile,
+                        Rlimit::Data | Rlimit::Memlock | Rlimit::Nproc | Rlimit::Stack => {
                             return Err(Error::tool(
                                 "setrlimit: the jail sets only as, core, cpu, fsize and nofile.",
                             ));
@@ -120,7 +115,7 @@ fn jail_launch_ops(ops: &[crate::ShellLaunchOp]) -> Result<Vec<vis_policy::Launc
                     if i64::try_from(hard).is_err() || soft > hard {
                         return Err(unlimited());
                     }
-                    LaunchOp::SetRlimit {
+                    Step::SetRlimit {
                         resource: native as i32,
                         soft,
                         hard,
@@ -200,39 +195,12 @@ impl crate::native::Launcher for JailedShell {
                 target,
             })
             .collect();
-        for (kind, paths) in &request.jail_requests {
-            if request.door != ShellDoor::JailedExtension {
-                return Err(Error::tool("This shell door does not take jail grants."));
-            }
-            for path in paths
-                .as_array()
-                .ok_or_else(|| Error::tool(format!("{kind} must be a list of paths.")))?
-            {
-                let requested = path
-                    .as_str()
-                    .ok_or_else(|| Error::tool(format!("{kind} must be a list of paths.")))?;
-                match kind.as_str() {
-                    "allow_read_write" => {
-                        // Check the request but use the existing bounded profile.
-                        authority.path(caller, Access::Write, requested)?;
-                    }
-                    "unix_connect" => {
-                        let allowed = authority.path(caller, Access::Read, requested)?;
-                        let path = PathBuf::from(allowed.path);
-                        if !self.unix_connect.contains(&path)
-                            || !path
-                                .metadata()
-                                .is_ok_and(|meta| meta.file_type().is_socket())
-                        {
-                            return Err(Error::tool(
-                                "The host did not grant access to this Unix socket.",
-                            ));
-                        }
-                        profile.unix_connect.push(path);
-                    }
-                    _ => return Err(Error::tool("Unknown bash jail grant.")),
-                }
-            }
+        if !request.allow_read_write.is_empty() && request.door != ShellDoor::JailedExtension {
+            return Err(Error::tool("This shell door does not take jail grants."));
+        }
+        for path in &request.allow_read_write {
+            // Check the request but use the existing bounded profile.
+            authority.path(caller, Access::Write, path)?;
         }
         let env = shell::resolve(
             self.environment.as_ref(),

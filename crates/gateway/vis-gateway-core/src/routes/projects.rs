@@ -6,6 +6,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use vis_contract::gateway::{ProjectOverview, ProjectSummary};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/projects/actions/ensure", ensure),
@@ -205,7 +206,7 @@ pub(super) async fn overview(
     g: &Gateway,
     facts: &[SessionFacts],
     dirty: &BTreeSet<String>,
-) -> Result<Value, ApiError> {
+) -> Result<ProjectOverview, ApiError> {
     let mut projects = g
         .services()
         .store
@@ -255,15 +256,46 @@ pub(super) async fn overview(
         for (sum, n) in totals.iter_mut().zip(counts) {
             *sum += n;
         }
-        rows.push(json!({"project_id":p.as_ref().map(|p| &p.id),"name":p.as_ref().map_or("No project",|p| p.name.as_str()),
-            "root":p.as_ref().and_then(|p| p.root.as_deref()).unwrap_or_default(), "session_count": counts[0],
-            "live_count": counts[1], "awaiting_count": counts[2], "unread_count":counts[3], "stopped_count":counts[4], "last_activity_ms":activity}));
+        let (project_id, name, root) = match p {
+            Some(p) => (Some(p.id), p.name, p.root.unwrap_or_default()),
+            None => (None, "No project".into(), String::new()),
+        };
+        let [
+            session_count,
+            live_count,
+            awaiting_count,
+            unread_count,
+            stopped_count,
+        ] = counts;
+        rows.push(ProjectSummary {
+            project_id,
+            name,
+            root,
+            session_count,
+            live_count,
+            awaiting_count,
+            unread_count,
+            stopped_count,
+            last_activity_ms: activity,
+        });
     }
-    Ok(
-        json!({"project_count": project_count, "session_count":totals[0], "live_count":totals[1],
-        "awaiting_count":totals[2], "unread_count":totals[3], "stopped_count":totals[4],
-        "server_time_ms":g.ports().clock.wall_ms(), "projects":rows}),
-    )
+    let [
+        session_count,
+        live_count,
+        awaiting_count,
+        unread_count,
+        stopped_count,
+    ] = totals;
+    Ok(ProjectOverview {
+        project_count: i64::try_from(project_count).unwrap_or(i64::MAX),
+        session_count,
+        live_count,
+        awaiting_count,
+        unread_count,
+        stopped_count,
+        server_time_ms: i64::try_from(g.ports().clock.wall_ms()).unwrap_or(i64::MAX),
+        projects: rows,
+    })
 }
 
 fn overview_handler<'a>(
@@ -273,19 +305,10 @@ fn overview_handler<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = g.services().store.session_list(Default::default()).await?;
-        let payload = overview(g, &facts, &sessions::ids(req, "dirty")).await?;
-        Ok(validated(
-            req,
-            &payload,
-            &json!([
-                payload["project_count"],
-                payload["session_count"],
-                payload["live_count"],
-                payload["awaiting_count"],
-                payload["unread_count"],
-                payload["stopped_count"],
-                payload["projects"]
-            ]),
-        ))
+        let mut overview = overview(g, &facts, &sessions::ids(req, "dirty")).await?;
+        let payload = json!(overview);
+        // The clock alone gives no new answer.
+        overview.server_time_ms = 0;
+        Ok(validated(req, &payload, &json!(overview)))
     })
 }

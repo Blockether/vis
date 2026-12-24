@@ -17,6 +17,11 @@ use tokio::{
     sync::{Mutex, mpsc},
     task::JoinSet,
 };
+use vis_contract::{
+    agents::SubagentTask,
+    council::{CouncilTask, CouncilWatchTask},
+    ids::{AgentRef, SessionId},
+};
 use vis_gateway_core::{
     ApiError, Gateway, agents, council, extensions::client::Binding, refs::Ref, store::SettingOwner,
 };
@@ -738,52 +743,65 @@ async fn dispatch(
                 "Cannot allocate a Council operation id.",
             )
         })?;
-        source["scope"]["next_form"] = form.into();
-        source["tool_call_id"] = tool_call.into();
-        source["operation_id"] = operation.into();
-        let mut entry = council::publish_from_host(
-            gw,
-            sid,
-            activation,
-            args.as_object().cloned().unwrap_or_default(),
-            source,
-        )
-        .await?;
-        if bindings.task_door
-            && let Some(tasks) = entry.get_mut("tasks").and_then(Value::as_array_mut)
-        {
-            for row in tasks {
-                *row = owned(gw, bindings, child_task(row)?)?;
+        let args = args.as_object().cloned().unwrap_or_default();
+        let mut message = council::Message::read(args, council::Purpose::Talk)?;
+        if let Some(scope) = &mut source.scope {
+            scope.next_form = form;
+        }
+        source.tool_call_id = Some(tool_call);
+        source.operation_id = Some(operation);
+        message.source_ref = Some(source);
+        message.activation_id = Some(activation.to_owned());
+        let mut entry = council::publish(gw, sid, message).await?;
+        if bindings.task_door {
+            for task in entry.tasks.iter_mut().flatten() {
+                *task = owned(gw, bindings, task.id, task.session_id.take())?;
             }
         }
-        return Ok(entry);
+        return Ok(json!(entry));
     }
     let response =
         agents::host_call_observed(gw, sid, activation, name, args, control.waiting).await?;
     match name {
-        "council.run" => response
-            .as_array()
+        "council.run" => read_reply::<Vec<SubagentTask>>(response)?
             .into_iter()
-            .flatten()
-            .map(|row| owned(gw, bindings, child_task(row)?))
-            .collect::<Result<_, _>>()
-            .map(Value::Array),
-        "council.changed" => owned(gw, bindings, response),
+            .map(|task| owned(gw, bindings, task.id, Some(task.session_id)))
+            .collect::<Result<Vec<_>, _>>()
+            .map(|tasks| json!(tasks)),
+        "council.changed" => {
+            let watch = read_reply::<CouncilWatchTask>(response)?;
+            let token = issue(gw, bindings, &watch.id, None)?;
+            Ok(json!({"id":watch.id,"token":token}))
+        }
         _ => Ok(response),
     }
 }
 
-/// The handle row of one child attempt, from a run or publish result.
-fn child_task(row: &Value) -> Result<Value, ApiError> {
-    let failed = || ApiError::new(500, "tool-failed", "A Council result has no task id.");
-    let id = row["id"].as_str().ok_or_else(failed)?;
-    let handle = json!({"id":id,"kind":"subagent","name":format!("{id} council.run()"),
-        "child_id":row["id"],"child_session_id":row["session_id"]});
-    Ok(handle)
+fn read_reply<T: serde::de::DeserializeOwned>(reply: Value) -> Result<T, ApiError> {
+    serde_json::from_value(reply)
+        .map_err(|_| ApiError::new(500, "tool-failed", "A Council result has no task id."))
 }
 
-/// Register a Task with this guest and return its `{id, token}` handle.
-fn owned(gw: &Gateway, bindings: &Bindings, row: Value) -> Result<Value, ApiError> {
+/// The handle of one child attempt, from a run or publish result.
+fn owned(
+    gw: &Gateway,
+    bindings: &Bindings,
+    id: AgentRef,
+    child: Option<SessionId>,
+) -> Result<CouncilTask, ApiError> {
+    Ok(CouncilTask {
+        token: Some(issue(gw, bindings, &id.to_string(), child)?),
+        ..CouncilTask::new(id)
+    })
+}
+
+/// Register a Task with this guest and return the token of its handle.
+fn issue(
+    gw: &Gateway,
+    bindings: &Bindings,
+    id: &str,
+    child: Option<SessionId>,
+) -> Result<String, ApiError> {
     if !bindings.task_door {
         return Err(ApiError::new(
             403,
@@ -791,8 +809,7 @@ fn owned(gw: &Gateway, bindings: &Bindings, row: Value) -> Result<Value, ApiErro
             "Council Tasks need subagents in this session.",
         ));
     }
-    let row = bindings.handles.issue(gw, row)?;
-    Ok(json!({"id":row.get("id"),"token":row.get("restore_key")}))
+    bindings.handles.issue(gw, id, child)
 }
 
 #[cfg(test)]
@@ -1122,18 +1139,19 @@ mod tests {
             Readiness::Ready,
             Services::default(),
         );
-        let row = json!({"id":"a2","session_id":"child"});
+        let (id, child) = (AgentRef::new(2).unwrap(), Some("child".into()));
         let denied = Bindings::default();
-        assert!(owned(&gw, &denied, child_task(&row).unwrap()).is_err());
+        assert!(owned(&gw, &denied, id, child.clone()).is_err());
         let bindings = Bindings {
             task_door: true,
             ..Default::default()
         };
-        let handle = owned(&gw, &bindings, child_task(&row).unwrap()).unwrap();
+        let handle = json!(owned(&gw, &bindings, id, child.clone()).unwrap());
         assert_eq!(handle["id"], "a2");
         assert_eq!(handle.as_object().unwrap().len(), 2, "{handle}");
-        let saved = bindings.handles.resolve(&handle).unwrap();
-        assert_eq!(saved["child_session_id"], "child");
+        assert_eq!(bindings.handles.resolve(&handle).unwrap(), "a2");
+        let again = owned(&gw, &bindings, id, child).unwrap();
+        assert_eq!(json!(again), handle, "a follow-up run keeps the handle");
         let mut forged = handle;
         forged["token"] = "forged".into();
         assert!(bindings.handles.resolve(&forged).is_none());

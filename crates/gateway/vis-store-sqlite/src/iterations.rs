@@ -8,7 +8,7 @@ use rusqlite::{Connection, Row, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::etag::sha256_hex;
-use vis_contract::gateway::StepUserInput;
+use vis_contract::{calls::StoredCall, gateway::StepUserInput};
 
 fn link_council_source(
     db: &Connection,
@@ -51,22 +51,18 @@ const DISPLAY:&str="i.id,i.session_turn_state_id,i.position,i.status,i.created_a
     i.input_tokens,i.input_regular_tokens,i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
     i.prompt_cache_reusable_tokens,i.prompt_cache_continuity";
 
-fn iteration_forms(r: &Row<'_>, code: &str) -> rusqlite::Result<Option<Vec<Value>>> {
-    let mut forms = packed_json::json(r, "tool_calls")?.and_then(|value| {
-        if let Value::Array(forms) = value {
-            Some(forms)
-        } else {
-            None
-        }
-    });
-    if let Some(forms) = &mut forms
-        && forms.len() == 1
-        && let Some(form) = forms.first_mut().and_then(Value::as_object_mut)
-    {
-        form.entry("src")
-            .or_insert_with(|| Value::String(code.to_owned()));
+/// The calls of a model call. `code` has the code of the only one.
+fn stored_calls(r: &Row<'_>, code: &str) -> rusqlite::Result<Vec<StoredCall>> {
+    const COLUMN: &str = "tool_calls";
+    let Some(text) = packed_json::text(r, COLUMN)? else {
+        return Ok(Vec::new());
+    };
+    let mut calls =
+        StoredCall::read_all(&text).map_err(|error| crate::column_error(r, COLUMN, error))?;
+    if let [call] = calls.as_mut_slice() {
+        call.src.get_or_insert_with(|| code.to_owned());
     }
-    Ok(forms)
+    Ok(calls)
 }
 
 fn assistant_prose(r: &Row<'_>) -> rusqlite::Result<Option<String>> {
@@ -75,7 +71,7 @@ fn assistant_prose(r: &Row<'_>) -> rusqlite::Result<Option<String>> {
 
 fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
     let code = blob_text(r, "code")?.unwrap_or_default();
-    let forms = iteration_forms(r, &code)?;
+    let forms = stored_calls(r, &code)?;
     let assistant_prose = assistant_prose(r)?;
     let provider: Option<String> = r.get("llm_actual_provider")?;
     let model: Option<String> = r.get("llm_actual_model")?;
@@ -442,7 +438,7 @@ pub(crate) fn replay_iterations_on(
                 let code = blob_text(r, "code")?.unwrap_or_default();
                 Ok((r.get::<_, String>(0)?, ReplayIteration {
                     position: r.get("position")?,
-                    forms: iteration_forms(r, &code)?.unwrap_or_default(),
+                    forms: stored_calls(r, &code)?,
                     assistant_prose: assistant_prose(r)?,
                     user_input: user_input(r)?.unwrap_or_default(),
                     is_unfinished: false,

@@ -40,7 +40,7 @@ const USAGE_TTL: Duration = Duration::from_secs(2);
 static IDS: AtomicU64 = AtomicU64::new(0);
 
 /// Start one child in a new process group after applying live jail policy.
-/// Treat `jail_requests` as untrusted requests, never as grants.
+/// Treat `allow_read_write` as untrusted requests, never as grants.
 /// The launcher must write the child's output to `output`, use the requested
 /// `cwd` and resolve environment sources before launch. The child must own a
 /// private process group. The adapter will reap the child.

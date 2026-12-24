@@ -1,5 +1,8 @@
 use crate::prelude::*;
-use vis_contract::gateway::{Step, StepRevision, StepUserInput};
+use vis_contract::{
+    calls::StoredCall,
+    gateway::{Step, StepRevision, StepUserInput},
+};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ModelRoute {
@@ -21,7 +24,7 @@ pub struct NewIteration {
     pub turn_id: String,
     pub code: String,
     #[serde(default)]
-    pub forms: Vec<Value>,
+    pub forms: Vec<StoredCall>,
     pub thinking: Option<String>,
     pub assistant_prose: Option<String>,
     pub answer: Option<Value>,
@@ -57,8 +60,8 @@ pub struct Iteration {
     pub status: TurnStatus,
     pub created_at: i64,
     pub code: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forms: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<StoredCall>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -181,7 +184,7 @@ pub struct ReplayIteration {
     pub position: i64,
     /// The stored tool calls. A call that did not end has `unfinished`: `interrupted` when
     /// it ran, `not_run` when it never started.
-    pub forms: Vec<Value>,
+    pub forms: Vec<StoredCall>,
     pub assistant_prose: Option<String>,
     /// The messages that the user sent into the turn and this step received.
     pub user_input: Vec<StepUserInput>,

@@ -1,4 +1,5 @@
 use crate::{Caller, Error, Random, integer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::VecDeque,
@@ -13,7 +14,7 @@ pub(crate) struct Replay {
 }
 
 impl Replay {
-    pub fn new(tool: &str, args: Vec<Value>, options: Map<String, Value>) -> Self {
+    pub(crate) fn new(tool: &str, args: Vec<Value>, options: Map<String, Value>) -> Self {
         Self {
             tool: tool.into(),
             args,
@@ -21,11 +22,11 @@ impl Replay {
         }
     }
 
-    pub fn arg(&self, i: usize) -> &Value {
+    pub(crate) fn arg(&self, i: usize) -> &Value {
         self.args.get(i).unwrap_or(&Value::Null)
     }
 
-    pub fn options_after(&self, count: usize) -> Map<String, Value> {
+    pub(crate) fn options_after(&self, count: usize) -> Map<String, Value> {
         let mut options = self.arg(count).as_object().cloned().unwrap_or_default();
         options.extend(self.options.clone());
         options
@@ -58,19 +59,60 @@ pub(crate) struct Replays {
     pub all: Replay,
 }
 
+/// What a runtime asks of a page token.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub(crate) enum Door {
+    #[serde(rename = "page_next")]
+    Next,
+    #[serde(rename = "page_all")]
+    All,
+    #[serde(rename = "page_pages")]
+    Pages,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PageCall {
+    pub door: Door,
+    token: String,
+    /// A null is not the same as no count.
+    #[serde(default, deserialize_with = "present")]
+    pub max_pages: Option<Value>,
+    /// Only a forged request has it: the host keeps the call.
+    #[serde(default, deserialize_with = "present")]
+    replay: Option<Value>,
+}
+
+fn present<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(from).map(Some)
+}
+
+impl PageCall {
+    pub(crate) fn read(request: &Value) -> Result<Self, Error> {
+        Self::deserialize(request)
+            .ok()
+            .filter(|call| call.replay.is_none())
+            .ok_or_else(expired)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Pages(Arc<Mutex<VecDeque<Saved>>>);
 
 impl Pages {
-    pub fn seal(&self, random: &dyn Random, caller: &Caller, page: Page) -> Result<Value, Error> {
+    pub(crate) fn seal(
+        &self,
+        random: &dyn Random,
+        caller: &Caller,
+        page: Page,
+    ) -> Result<Value, Error> {
         let token = random
             .uuid()
             .ok_or_else(|| Error::tool("The host could not make a page token."))?;
         let next = page
             .next
             .is_some()
-            .then(|| json!({"door":"page_next", "token":token}));
-        let all = json!({"door":"page_all", "token":token});
+            .then(|| json!({"door":Door::Next, "token":token}));
+        let all = json!({"door":Door::All, "token":token});
         let mut saved = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if saved.iter().any(|entry| entry.token == token) {
             return Err(Error::tool("The host could not make a page token."));
@@ -93,17 +135,13 @@ impl Pages {
         )
     }
 
-    pub fn admit(&self, caller: &Caller, request: &Value) -> Result<Replays, Error> {
-        if request.get("replay").is_some() {
-            return Err(expired());
-        }
-        let token = request["token"].as_str().ok_or_else(expired)?;
+    pub(crate) fn admit(&self, caller: &Caller, call: &PageCall) -> Result<Replays, Error> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .find(|saved| {
-                saved.token == token
+                saved.token == call.token
                     && saved.owner == caller.session
                     && saved.namespace == caller.namespace
             })

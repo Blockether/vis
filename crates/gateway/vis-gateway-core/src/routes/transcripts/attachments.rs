@@ -1,7 +1,51 @@
 use super::*;
-use crate::{coding::compressed_media_type, store::ArtifactBytes};
+use crate::{
+    coding::compressed_media_type, routes::tickets, services::FileContent, store::ArtifactBytes,
+};
+use vis_contract::gateway::{AgentNote, AgentNoteWrite};
 
-use crate::{routes::tickets, services::FileContent};
+/// What these routes read of a stored file. The clients get the whole row.
+#[derive(Deserialize)]
+struct StoredFile {
+    id: String,
+    media_type: Option<String>,
+    filename: Option<String>,
+    storage_uri: Option<String>,
+}
+
+impl StoredFile {
+    fn read(row: Value) -> Result<Self, ApiError> {
+        Self::deserialize(row).map_err(|_| StoreError::Failed.into())
+    }
+
+    /// The path of a file that stays on the gateway machine.
+    fn reference(&self) -> Option<&str> {
+        let path = self.storage_uri.as_deref()?.strip_prefix("vis-ref://");
+        path.filter(|path| !path.is_empty())
+    }
+
+    /// The media type in lower case, without its parameters.
+    fn media(&self) -> String {
+        let media = self.media_type.as_deref().unwrap_or_default();
+        let kind = media.split(';').next().unwrap_or_default();
+        kind.trim().to_ascii_lowercase()
+    }
+}
+
+/// A file that a model call saved.
+async fn artifact(
+    g: &Gateway,
+    sid: &str,
+    iid: &str,
+    index: Option<u32>,
+) -> Result<Option<StoredFile>, ApiError> {
+    let Some(index) = index else {
+        return Ok(None);
+    };
+    let store = &g.services().store;
+    let row = store.artifact_meta(sid.into(), iid.into(), index as usize);
+    row.await?.map(StoredFile::read).transpose()
+}
 
 fn iteration_error(
     iid: &str,
@@ -33,19 +77,11 @@ pub(super) fn iteration_link<'a>(
         if !valid_uuid(&sid) {
             return Err(not_found("session", &sid));
         }
-        let found = match idx.and_then(|n| u32::try_from(n).ok()) {
-            Some(n) => {
-                g.services()
-                    .store
-                    .artifact_meta(sid.clone(), iid.clone(), n as usize)
-                    .await?
-            }
-            None => None,
-        }
-        .ok_or_else(|| {
-            iteration_error(&iid, idx, 404, "attachment-not-found", "unknown attachment")
-        })?;
-        let path = reference(&found).ok_or_else(|| {
+        let unknown =
+            || iteration_error(&iid, idx, 404, "attachment-not-found", "unknown attachment");
+        let index = idx.and_then(|n| u32::try_from(n).ok());
+        let found = artifact(g, &sid, &iid, index).await?.ok_or_else(unknown)?;
+        let path = found.reference().ok_or_else(|| {
             iteration_error(
                 &iid,
                 idx,
@@ -59,24 +95,13 @@ pub(super) fn iteration_link<'a>(
             .check_reference(req, sid.clone(), path.into())
             .await
             .map_err(|e| missing_reference(e, path))?;
-        let index = idx
-            .ok_or_else(|| {
-                iteration_error(&iid, idx, 404, "attachment-not-found", "unknown attachment")
-            })?
-            .to_string();
+        let index = index.ok_or_else(unknown)?.to_string();
         let url = format!(
             "/v1/sessions/{sid}/iterations/{}/attachments/{index}",
             tickets::url_encode(&iid)
         );
         tickets::attachment_link(g, &url, ["attachment", &sid, &iid, &index])
     })
-}
-
-fn reference(row: &Value) -> Option<&str> {
-    row["storage_uri"]
-        .as_str()?
-        .strip_prefix("vis-ref://")
-        .filter(|p| !p.is_empty())
 }
 
 fn missing_reference(error: ApiError, path: &str) -> ApiError {
@@ -96,9 +121,11 @@ async fn open_reference(
     g: &Gateway,
     req: &Request,
     sid: String,
-    row: &Value,
+    file: &StoredFile,
     path: &str,
 ) -> Result<Response, ApiError> {
+    let media_type = file.media_type.as_deref();
+    let filename = file.filename.clone();
     g.services()
         .files
         .content(
@@ -106,14 +133,8 @@ async fn open_reference(
             sid,
             FileContent::Reference {
                 path: path.into(),
-                media_type: row["media_type"]
-                    .as_str()
-                    .unwrap_or("application/octet-stream")
-                    .into(),
-                filename: row["filename"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
+                media_type: media_type.unwrap_or("application/octet-stream").into(),
+                filename: filename.filter(|name| !name.is_empty()),
             },
         )
         .await
@@ -181,18 +202,16 @@ pub(super) fn iteration<'a>(
         }
         let sid = sid.to_ascii_lowercase();
         if let Some(index) = index {
-            let store = &g.services().store;
-            if let Some(row) = store
-                .artifact_meta(sid.clone(), iid.clone(), index as usize)
-                .await?
-                && let Some(path) = reference(&row)
+            if let Some(file) = artifact(g, &sid, &iid, Some(index)).await?
+                && let Some(path) = file.reference()
             {
-                return open_reference(g, req, sid, &row, path).await;
+                return open_reference(g, req, sid, &file, path).await;
             }
             // Iteration tickets cannot read an inline attachment.
             if ticket {
                 return Err(tickets::invalid());
             }
+            let store = &g.services().store;
             if let Some(data) = store
                 .artifact_bytes(sid, iid.clone(), index as usize)
                 .await?
@@ -269,9 +288,10 @@ pub(super) fn turn_bytes<'a>(
             .turn_attachments(sid.clone(), tid.clone(), Some(aid.clone()), true)
             .await?
             .and_then(|v| v.into_iter().next())
-            && let Some(path) = reference(&row)
+            && let file = StoredFile::read(row)?
+            && let Some(path) = file.reference()
         {
-            return open_reference(g, req, sid, &row, path).await;
+            return open_reference(g, req, sid, &file, path).await;
         }
         if let Some(data) = store
             .turn_attachment_bytes(sid, tid.clone(), aid.clone())
@@ -283,32 +303,56 @@ pub(super) fn turn_bytes<'a>(
     })
 }
 
+/// The body of a visualization write. Its edits are valid as in `visualization_state` of
+/// `contract/schema/gateway.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edits {
+    edits: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Variant {
+    variant: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pick {
+    variant: u64,
+    path: String,
+    label: String,
+    comment: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Setting {
+    #[serde(rename = "group")]
+    _group: u64,
+    field: u64,
+    value: Value,
+}
+
 fn valid_edit(edit: &Value) -> bool {
-    let Some(fields) = edit.as_object() else {
-        return false;
-    };
-    if fields.len() == 1 {
-        return edit["variant"].as_u64().is_some_and(|v| v < 64);
+    if let Some(Variant { variant }) = object(edit) {
+        return variant < 64;
     }
-    if fields.len() == 4 {
-        let bounded = |key: &str, min, max| {
-            edit[key]
-                .as_str()
-                .is_some_and(|s| (min..=max).contains(&s.chars().count()))
+    if let Some(pick) = object::<Pick>(edit) {
+        return pick.variant < 64
+            && (1..=320).contains(&pick.path.chars().count())
+            && (1..=80).contains(&pick.label.chars().count())
+            && pick.comment.chars().count() <= 2000;
+    }
+    object::<Setting>(edit).is_some_and(|setting| {
+        let is_value = match &setting.value {
+            Value::Bool(_) | Value::Number(_) => true,
+            Value::String(text) => text.encode_utf16().count() <= 160,
+            Value::Null | Value::Array(_) | Value::Object(_) => false,
         };
-        return edit["variant"].as_u64().is_some_and(|v| v < 64)
-            && bounded("path", 1, 320)
-            && bounded("label", 1, 80)
-            && bounded("comment", 0, 2000);
-    }
-    fields.len() == 3
-        && edit["group"].is_u64()
-        && edit["field"].as_u64().is_some_and(|v| v < 12)
-        && (edit["value"].is_boolean()
-            || edit["value"].is_number()
-            || edit["value"]
-                .as_str()
-                .is_some_and(|s| s.encode_utf16().count() <= 160))
+        setting.field < 12 && is_value
+    })
 }
 
 fn valid_visualization_edits(edits: &[Value]) -> bool {
@@ -330,41 +374,26 @@ pub(super) fn visualization<'a>(
         let iid = path_id(p.clone(), "iid");
         let idx = path_id(p, "idx").parse::<i64>().ok();
         let store = &g.services().store;
-        let missing =
-            || iteration_error(&iid, idx, 404, "attachment-not-found", "unknown HTML page");
-        let n = idx
-            .and_then(|n| u32::try_from(n).ok())
-            .ok_or_else(missing)?;
-        let row = store
-            .artifact_meta(id.clone(), iid.clone(), n as usize)
-            .await?
-            .ok_or_else(missing)?;
-        let aid = row["id"]
-            .as_str()
-            .filter(|_| {
-                row["filename"]
-                    .as_str()
-                    .is_some_and(|s| s.ends_with(".visualize.html"))
-                    && row["media_type"]
-                        .as_str()
-                        .and_then(|s| s.split(';').next())
-                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("text/html"))
-            })
-            .ok_or_else(missing)?;
+        let index = idx.and_then(|n| u32::try_from(n).ok());
+        let is_visualization = |file: &StoredFile| {
+            let name = file.filename.as_deref().unwrap_or_default();
+            name.ends_with(".visualize.html") && file.media() == "text/html"
+        };
+        let file = artifact(g, &id, &iid, index).await?;
+        let file = file.filter(is_visualization).ok_or_else(|| {
+            iteration_error(&iid, idx, 404, "attachment-not-found", "unknown HTML page")
+        })?;
         let save = if req.method == "PUT" {
             let body = req.body_json().await?;
-            if !body.as_object().is_some_and(|o| o.len() == 1)
-                || !body["edits"]
-                    .as_array()
-                    .is_some_and(|edits| valid_visualization_edits(edits))
-            {
+            let edits = object::<Edits>(&body);
+            if !edits.is_some_and(|body| valid_visualization_edits(&body.edits)) {
                 return Err(invalid("Expected visualization edits."));
             }
             Some(body)
         } else {
             None
         };
-        answer(200, store.visualization(id, aid.into(), save).await?)
+        answer(200, store.visualization(id, file.id, save).await?)
     })
 }
 
@@ -383,46 +412,33 @@ pub(super) fn agent_note<'a>(
         let iid = path_id(p.clone(), "iid");
         let idx = path_id(p, "idx").parse::<i64>().ok();
         let store = &g.services().store;
-        let missing =
-            || iteration_error(&iid, idx, 404, "attachment-not-found", "unknown HTML page");
-        let n = idx
-            .and_then(|n| u32::try_from(n).ok())
-            .ok_or_else(missing)?;
-        let row = store
-            .artifact_meta(id.clone(), iid.clone(), n as usize)
-            .await?
-            .ok_or_else(missing)?;
-        let is_page = row["media_type"].as_str().is_some_and(|s| {
+        let index = idx.and_then(|n| u32::try_from(n).ok());
+        let is_page = |file: &StoredFile| {
             matches!(
-                s.split(';')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_ascii_lowercase()
-                    .as_str(),
+                file.media().as_str(),
                 "text/html" | "application/xhtml+xml" | "application/vnd.vis.mcp-app+json"
             )
-        });
-        let aid = row["id"].as_str().filter(|_| is_page).ok_or_else(missing)?;
-        let body = req.body_json().await?;
-        let text = body["text"]
-            .as_str()
+        };
+        let file = artifact(g, &id, &iid, index).await?;
+        let file = file.filter(is_page).ok_or_else(|| {
+            iteration_error(&iid, idx, 404, "attachment-not-found", "unknown HTML page")
+        })?;
+        let AgentNoteWrite { text } = object(&req.body_json().await?)
             .ok_or_else(|| invalid("the body needs text, the note for the model"))?;
         if text.encode_utf16().count() > 4000 {
             return Err(invalid(
                 "a note for the model holds at most 4000 characters",
             ));
         }
-        let note = Some(text.trim()).filter(|s| !s.is_empty());
+        let note = Some(text.trim().to_owned()).filter(|note| !note.is_empty());
         store
-            .attachment_note_put(
-                id,
-                aid.into(),
-                row["filename"].as_str().map(str::to_owned),
-                note.map(str::to_owned),
-            )
+            .attachment_note_put(id, file.id.clone(), file.filename, note.clone())
             .await?;
-        answer(200, json!({"id":aid,"agent_note":note}))
+        let note = AgentNote {
+            id: file.id,
+            agent_note: note,
+        };
+        answer(200, json!(note))
     })
 }
 
@@ -494,4 +510,15 @@ fn accepts_bounded_visualization_selections() {
     pick["path"] = json!("button");
     pick["html"] = json!("<button>");
     assert!(!valid_edit(&pick));
+    for (edit, is_valid) in [
+        (json!({"variant":63}), true),
+        (json!({"variant":64}), false),
+        (json!([1]), false),
+        (json!({"group":0,"field":11,"value":"x".repeat(160)}), true),
+        (json!({"group":0,"field":11,"value":"x".repeat(161)}), false),
+        (json!({"group":0,"field":12,"value":true}), false),
+        (json!({"group":0,"field":0,"value":null}), false),
+    ] {
+        assert_eq!(valid_edit(&edit), is_valid, "{edit}");
+    }
 }

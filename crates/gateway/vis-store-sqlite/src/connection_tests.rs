@@ -1,5 +1,8 @@
 use super::*;
-use vis_contract::gateway::{Step, StepStatus};
+use vis_contract::{
+    calls::StoredCall,
+    gateway::{Step, StepStatus},
+};
 use vis_store::{AttachmentStore as _, SessionStore as _, Store as _, TurnStore as _};
 
 #[path = "persistence_faults.rs"]
@@ -270,7 +273,10 @@ fn upgrades_old_iteration_layout_without_rewriting_rows() {
         .iteration_append(&NewIteration {
             turn_id: turn.clone(),
             assistant_prose: Some("Saved prose".into()),
-            forms: vec![serde_json::json!({"src":"x"})],
+            forms: vec![StoredCall {
+                src: Some("x".into()),
+                ..StoredCall::default()
+            }],
             ..Default::default()
         })
         .unwrap();
@@ -392,7 +398,7 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
 
 #[test]
 fn private_space_history_stays_with_its_original_space_after_restart() {
-    use vis_store::{CouncilPage, CouncilStore as _, NavigationStore as _, NewCouncilEntry};
+    use vis_store::{CouncilStore as _, NavigationStore as _, NewCouncilEntry};
 
     let temp = Temp::new();
     let db = legacy_turn_store(&temp);
@@ -426,7 +432,6 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
         space_id: Some("a".into()),
         author_session_id: "session".into(),
         activation_id: "active".into(),
-        source: "host".into(),
         thread_id: Some(root.entry_id),
         content: "Answer".into(),
         idempotency_key: "reply".into(),
@@ -448,12 +453,9 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
         let archived = groups(ArchiveFilter::Only);
         assert_eq!(archived.len(), 1);
         assert_eq!(archived[0].id, "c");
-        let page = |gid| store.council_page(gid, None, false, 0, 10).unwrap();
-        assert_eq!(
-            page("a"),
-            CouncilPage::Entries(vec![root.clone(), reply.clone()])
-        );
-        assert_eq!(page("b"), CouncilPage::Entries(vec![]));
+        let page = |gid| store.council_page(gid, None, 0, 10).unwrap();
+        assert_eq!(page("a"), [root.clone(), reply.clone()]);
+        assert_eq!(page("b"), []);
     };
     verify();
     verify();
@@ -932,7 +934,6 @@ fn upgrades_generation_40_without_the_routing_policy_and_keeps_secrets() {
 
 #[test]
 fn upgrades_generation_49_with_the_turn_steps_and_no_rewrite() {
-    use serde_json::json;
     use vis_store::{IterationStore as _, StepStore as _};
     let temp = Temp::new();
     let store = SqliteStore::open(&temp.0).unwrap();
@@ -951,7 +952,11 @@ fn upgrades_generation_49_with_the_turn_steps_and_no_rewrite() {
     store
         .iteration_append(&vis_store::NewIteration {
             turn_id: turn.clone(),
-            forms: vec![json!({"src":"read()","tool_call_id":"call"})],
+            forms: vec![StoredCall {
+                src: Some("read()".into()),
+                tool_call_id: Some("call".into()),
+                ..StoredCall::default()
+            }],
             ..Default::default()
         })
         .unwrap();
@@ -1612,7 +1617,11 @@ fn large_iteration_forms_are_packed_but_export_as_plain_json() {
             ..Default::default()
         })
         .unwrap();
-    let body = serde_json::json!({"src":"read()","stdout":"line of output\n".repeat(256)});
+    let body = StoredCall {
+        src: Some("read()".into()),
+        stdout: Some("line of output\n".repeat(256)),
+        ..StoredCall::default()
+    };
     let id = store
         .iteration_append(&NewIteration {
             turn_id: turn.clone(),
@@ -1627,7 +1636,7 @@ fn large_iteration_forms_are_packed_but_export_as_plain_json() {
             .unwrap()
             .remove(0)
             .forms;
-        assert_eq!(forms, Some(vec![body.clone()]));
+        assert_eq!(forms, std::slice::from_ref(&body));
     };
     check(&store, &turn);
     store
@@ -1648,7 +1657,7 @@ fn large_iteration_forms_are_packed_but_export_as_plain_json() {
         .as_str()
         .unwrap();
     let stored: serde_json::Value = serde_json::from_str(exported).unwrap();
-    assert_eq!(stored[0]["stdout"], body["stdout"]);
+    assert_eq!(stored[0]["stdout"].as_str(), body.stdout.as_deref());
     let (restored, _) = store
         .restore_snapshot(
             &tree,

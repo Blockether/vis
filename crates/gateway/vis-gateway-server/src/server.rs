@@ -1038,7 +1038,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                             event_tasks.spawn(settle_old_owners(startup_store.clone()));
                         }
                         gateway.services().turns.restore().await.map_err(|error| io::Error::other(format!("Cannot restore pending turns: {error:?}")))?;
-                        let at = gateway.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
+                        let at = gateway.ports().clock.wall_ms();
                         let runs = startup_store.recover_automations(at).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned automations: {error:?}")))?;
                         let deliveries = gateway.clone();
                         event_tasks.spawn(async move {

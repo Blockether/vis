@@ -5,6 +5,10 @@ use vis_codec::{
     base64::{base64_decode, base64_encode},
     etag::hmac_sha256,
 };
+use vis_contract::{
+    automations::{WebhookFilter, WebhookTriggerSignature},
+    nullable::Nullable,
+};
 
 fn confirmed(expected: [u8; 32], supplied: Option<Vec<u8>>) -> bool {
     let Some(supplied) = supplied.and_then(|v| <[u8; 32]>::try_from(v).ok()) else {
@@ -54,27 +58,27 @@ const BAD: &str = "The webhook signature is not valid";
 const OLD: &str = "The webhook timestamp is outside the allowed window";
 
 pub fn verify(
-    kind: &str,
+    kind: WebhookTriggerSignature,
     secret: &str,
     headers: &Headers,
     body: &[u8],
-    now: i64,
+    now: u64,
 ) -> Result<(), &'static str> {
     let get = |name| headers.get(name).ok_or(BAD);
     let fresh = |s: &str| {
         s.trim()
-            .parse::<i64>()
+            .parse::<u64>()
             .ok()
             .is_some_and(|s| (now / 1000).abs_diff(s) <= 300)
     };
     let valid = match kind {
-        "github" => confirmed(
+        WebhookTriggerSignature::Github => confirmed(
             hmac_sha256(secret.as_bytes(), &[body]),
             get("x-hub-signature-256")?
                 .strip_prefix("sha256=")
                 .and_then(hex),
         ),
-        "generic" => {
+        WebhookTriggerSignature::Generic => {
             let time = get("x-webhook-timestamp")?.trim();
             let sig = get("x-webhook-signature-v2")?.trim();
             if !fresh(time) {
@@ -85,7 +89,7 @@ pub fn verify(
                 hex(sig),
             )
         }
-        "standard" => {
+        WebhookTriggerSignature::Standard => {
             let id = get("webhook-id")?;
             let time = get("webhook-timestamp")?;
             let sig = get("webhook-signature")?;
@@ -97,7 +101,7 @@ pub fn verify(
                 .map(|s| confirmed(expected, s.strip_prefix("v1,").and_then(base64_decode)))
                 .fold(false, |a, b| a | b)
         }
-        "token" => {
+        WebhookTriggerSignature::Token => {
             let token = headers
                 .get("x-gitlab-token")
                 .or_else(|| headers.get("x-webhook-token"))
@@ -111,7 +115,6 @@ pub fn verify(
                 });
             token.is_some_and(|s| crate::secret_eq(secret, s.trim()))
         }
-        _ => false,
     };
     valid.then_some(()).ok_or(BAD)
 }
@@ -129,25 +132,25 @@ pub fn delivery_id(headers: &Headers) -> Option<&str> {
     .find(|x| !x.is_empty())
 }
 
-pub fn event_passes(trigger: &Value, headers: &Headers, payload: &Value) -> bool {
-    let Some(events) = trigger["events"].as_array().filter(|a| !a.is_empty()) else {
+/// Whether the sender's event is one of `events`. An empty list accepts each event.
+pub fn event_passes(events: &[String], headers: &Headers, payload: &Value) -> bool {
+    if events.is_empty() {
         return true;
-    };
+    }
+    let text = |key| payload.get(key).and_then(Value::as_str);
     let event = ["x-github-event", "x-gitlab-event", "x-webhook-event"]
         .into_iter()
-        .find_map(|k| headers.get(k))
+        .find_map(|name| headers.get(name))
         .or_else(|| {
             ["type", "event_type", "object_kind"]
                 .into_iter()
-                .find_map(|k| payload[k].as_str())
+                .find_map(text)
         });
     event.is_some_and(|event| {
-        events.iter().any(|e| {
-            e == event
-                || payload["action"]
-                    .as_str()
-                    .is_some_and(|s| e == &format!("{event}.{s}"))
-        })
+        let exact = text("action").map(|action| format!("{event}.{action}"));
+        events
+            .iter()
+            .any(|one| one == event || Some(one) == exact.as_ref())
     })
 }
 
@@ -162,27 +165,26 @@ fn value_at<'a>(mut value: &'a Value, path: &str) -> Option<&'a Value> {
     Some(value)
 }
 
-pub fn filters_pass(trigger: &Value, payload: &Value) -> bool {
-    trigger["filters"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .all(|filter| {
-            let Some(value) = filter["field"]
-                .as_str()
-                .and_then(|path| value_at(payload, path))
-            else {
-                return false;
-            };
-            if let Some(e) = filter.get("equals") {
-                e == value
-            } else if let Some(s) = filter["contains"].as_str() {
-                value.as_str().is_some_and(|v| v.contains(s))
-                    || value.as_array().is_some_and(|xs| xs.iter().any(|v| v == s))
-            } else {
-                filter["in"].as_array().is_some_and(|xs| xs.contains(value))
-            }
-        })
+/// Whether the payload passes the test of `filter`.
+pub fn filter_passes(filter: &WebhookFilter, payload: &Value) -> bool {
+    let Some(value) = value_at(payload, &filter.field) else {
+        return false;
+    };
+    match &filter.equals {
+        Nullable::Value(wanted) => return wanted == value,
+        Nullable::Null => return value.is_null(),
+        Nullable::Absent => {}
+    }
+    if let Some(part) = &filter.contains {
+        return value.as_str().is_some_and(|text| text.contains(part))
+            || value
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item == part));
+    }
+    filter
+        .r#in
+        .as_ref()
+        .is_some_and(|list| list.contains(value))
 }
 
 pub fn render(mut template: &str, payload: &Value, raw: &str) -> String {
@@ -245,7 +247,13 @@ mod tests {
             (r#"{"a":1}"#, 351_000, Err(OLD)),
         ] {
             assert_eq!(
-                verify("standard", "secret", &h, body.as_bytes(), time),
+                verify(
+                    WebhookTriggerSignature::Standard,
+                    "secret",
+                    &h,
+                    body.as_bytes(),
+                    time
+                ),
                 expected,
                 "{time} {body}"
             );
@@ -255,9 +263,21 @@ mod tests {
     #[test]
     fn tests_action_and_array_path_without_evaluating_text() {
         let payload = json!({"type":"pull_request","action":"opened","values":["text"]});
-        let trigger = json!({"events":["pull_request.opened"],"filters":[{"field":"values.0","equals":"text"}]});
-        assert!(event_passes(&trigger, &Headers::default(), &payload));
-        assert!(filters_pass(&trigger, &payload));
+        let events = ["pull_request.opened".to_owned()];
+        assert!(event_passes(&events, &Headers::default(), &payload));
+        assert!(!event_passes(
+            &["pull_request.closed".to_owned()],
+            &Headers::default(),
+            &payload
+        ));
+        let mut filter = WebhookFilter::new("values.0".into());
+        assert!(!filter_passes(&filter, &payload));
+        filter.contains = Some("ex".into());
+        assert!(filter_passes(&filter, &payload));
+        filter.equals = Nullable::Value(json!("text"));
+        assert!(filter_passes(&filter, &payload));
+        filter.equals = Nullable::Null;
+        assert!(!filter_passes(&filter, &payload));
         assert_eq!(
             render("{values.0}/{unknown}/{__raw__}", &payload, "raw"),
             "text/{unknown}/raw"

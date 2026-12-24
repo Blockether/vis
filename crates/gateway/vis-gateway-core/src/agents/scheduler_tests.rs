@@ -8,6 +8,7 @@ use crate::{
     turns::Turns,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
+use vis_contract::council::CouncilMemberState;
 
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";
 
@@ -51,7 +52,7 @@ fn facts(id: String) -> SessionFacts {
 #[derive(Default)]
 struct Scheduler {
     scope: Option<(bool, String)>,
-    rows: Lock<Vec<Value>>,
+    rows: Lock<Vec<Agent>>,
     sequence: AtomicI64,
     admitted: Lock<Vec<String>>,
     pending: Lock<BTreeSet<String>>,
@@ -67,7 +68,7 @@ impl crate::services::ShellHost for Scheduler {
             self.ended.fetch_add(1, Ordering::SeqCst);
             if self.cancels_at_end {
                 for row in self.rows.lock().iter_mut() {
-                    row["status"] = "cancelled".into();
+                    row.status = AgentStatus::Cancelled;
                 }
             }
         }
@@ -87,23 +88,23 @@ impl Turns for Scheduler {
 
     fn council_members(&self) -> Vec<council::Member> {
         let rows = self.rows.lock();
-        let running = rows.iter().filter(|row| row["status"] == "running");
+        let running = rows.iter().filter(|row| row.status == AgentStatus::Running);
         std::iter::once(LEADER)
-            .chain(running.filter_map(|row| row["session_id"].as_str()))
+            .chain(running.map(|row| row.session_id.as_str()))
             .map(|id| council::Member {
                 session_id: id.into(),
                 activation_id: "active".into(),
-                state: "running",
+                state: CouncilMemberState::Running,
             })
             .collect()
     }
 
-    fn council_turn(&self, session: SessionFacts, entry: Value) -> ApiFuture<'_, bool> {
+    fn council_turn(&self, session: SessionFacts, entry: CouncilEntry) -> ApiFuture<'_, bool> {
         Box::pin(async move {
-            if entry["content"] == "refuse" {
+            if entry.content == "refuse" {
                 return Ok(false);
             }
-            if entry["content"] == "error" {
+            if entry.content == "error" {
                 return Err(conflict("inactive-session", "fixture admission error"));
             }
             self.admitted.lock().push(session.session.id);
@@ -148,7 +149,7 @@ impl Store for Scheduler {
         Box::pin(async { Ok(None) })
     }
 
-    fn agent_list(&self, _: String) -> StoreFuture<'_, Vec<Value>> {
+    fn agent_list(&self, _: String) -> StoreFuture<'_, Vec<Agent>> {
         Box::pin(async { Ok(self.rows.lock().clone()) })
     }
 
@@ -156,53 +157,64 @@ impl Store for Scheduler {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Value>> {
-        Box::pin(async move {
-            Ok(self
-                .rows
-                .lock()
-                .iter()
-                .find(|row| row["session_id"] == id)
-                .cloned())
-        })
+    fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Agent>> {
+        let rows = self.rows.lock();
+        let row = rows.iter().find(|row| row.session_id.as_str() == id);
+        let row = row.cloned();
+        Box::pin(async move { Ok(row) })
     }
 
-    fn agent_create(&self, spec: NewAgent) -> StoreFuture<'_, Value> {
-        Box::pin(async move {
-            let mut rows = self.rows.lock();
-            let row = json!({"session_id":spec.id,"id":format!("a{}", rows.len()+1),
-                "leader_id":spec.parent,"parent_id":spec.parent,"team_id":spec.turn,"task":spec.task,
-                "status":spec.status,"iterations_used":0,
-                "spawn_fingerprint":spec.fingerprint});
-            rows.push(row.clone());
-            Ok(row)
-        })
+    fn agent_spawned(&self, _: String, _: String) -> StoreFuture<'_, Option<SpawnedAgent>> {
+        Box::pin(async { Ok(None) })
     }
 
-    fn agent_patch(&self, id: String, patch: Value) -> StoreFuture<'_, Option<Value>> {
+    fn agent_create(&self, spec: AgentCreate) -> StoreFuture<'_, SpawnedAgent> {
         Box::pin(async move {
             let mut rows = self.rows.lock();
-            Ok(rows
-                .iter_mut()
-                .find(|row| row["session_id"] == id)
-                .map(|row| {
-                    let mut patch = patch.as_object().unwrap().clone();
-                    if patch
-                        .remove("expected_status")
-                        .is_none_or(|status| status == row["status"])
-                    {
-                        row.as_object_mut().unwrap().extend(patch);
-                    }
-                    row.clone()
-                }))
+            let parent = || spec.parent.as_str().into();
+            let mut agent = Agent::new(
+                spec.id.into(),
+                parent(),
+                parent(),
+                spec.turn.into(),
+                spec.task,
+                spec.status,
+                0,
+            );
+            agent.id = AgentRef::new(rows.len() as u64 + 1);
+            rows.push(agent.clone());
+            let fingerprint = spec.fingerprint;
+            Ok(SpawnedAgent { agent, fingerprint })
         })
     }
 
-    fn agent_resume(&self, id: String, turns: i64, at: i64) -> StoreFuture<'_, Option<Value>> {
-        self.agent_patch(
-            id,
-            json!({"status":"queued","resumed_turns":turns,"resumed_at":at}),
-        )
+    fn agent_patch(&self, id: String, patch: AgentPatch) -> StoreFuture<'_, Option<Agent>> {
+        Box::pin(async move {
+            let mut rows = self.rows.lock();
+            let row = rows.iter_mut().find(|row| row.session_id.as_str() == id);
+            Ok(row.map(|row| {
+                if patch.expected_status.is_none_or(|old| old == row.status) {
+                    row.status = patch.status.unwrap_or(row.status);
+                    row.finished_at = patch.finished_at.or(row.finished_at);
+                    row.result = patch.result.or(row.result.take());
+                    row.outcome = patch.outcome.or(row.outcome);
+                }
+                row.clone()
+            }))
+        })
+    }
+
+    fn agent_resume(&self, id: String, turns: u64, at: u64) -> StoreFuture<'_, Option<Agent>> {
+        Box::pin(async move {
+            let mut rows = self.rows.lock();
+            let row = rows.iter_mut().find(|row| row.session_id.as_str() == id);
+            Ok(row.map(|row| {
+                row.status = AgentStatus::Queued;
+                row.resumed_turns = Some(turns);
+                row.resumed_at = Nullable::Value(at);
+                row.clone()
+            }))
+        })
     }
 
     fn agent_task_number(&self, _: String) -> StoreFuture<'_, i64> {
@@ -211,11 +223,11 @@ impl Store for Scheduler {
         Box::pin(async move { Ok(n) })
     }
 
-    fn team_clocks(&self, _: String) -> StoreFuture<'_, Vec<Value>> {
+    fn team_clocks(&self, _: String) -> StoreFuture<'_, Vec<TeamClock>> {
         Box::pin(async { Ok(vec![]) })
     }
 
-    fn agent_answer(&self, _: String, _: i64) -> StoreFuture<'_, Option<Value>> {
+    fn agent_answer(&self, _: String, _: u64) -> StoreFuture<'_, Option<Vec<Block>>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -229,21 +241,23 @@ impl Store for Scheduler {
             let record = council::Replay {
                 fingerprint: p.fingerprint,
                 inserted: true,
-                entry: json!({
-                    "entry_id": entries.len()+1,"author_session_id":p.author_session_id,"content":p.content,
-                    "ping":p.recipients.into_iter().map(|r| r.session_id).collect::<Vec<_>>(),
-                }),
+                entry: serde_json::from_value(json!({
+                    "entry_id":entries.len()+1, "thread_id":entries.len()+1, "space_id":p.space_id,
+                    "author_session_id":p.author_session_id, "content":p.content, "created_at":0,
+                    "source":p.source, "ping":p.recipients,
+                }))
+                .unwrap(),
             };
             entries.insert(p.idempotency_key, record.clone());
             Ok(record)
         })
     }
 
-    fn council_get(&self, _: i64) -> StoreFuture<'_, Option<Value>> {
+    fn council_get(&self, _: u64) -> StoreFuture<'_, Option<CouncilEntry>> {
         Box::pin(async { Ok(None) })
     }
 
-    fn council_unavailable(&self, _: i64, _: String) -> StoreFuture<'_, ()> {
+    fn council_unavailable(&self, _: u64, _: String) -> StoreFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 }
@@ -326,21 +340,22 @@ fn assert_promotion_failure(task: &str, message: &str) {
     ))
     .unwrap();
     let rows = scheduler.rows.lock();
-    assert_eq!(rows[8]["status"], "waiting");
-    assert_eq!(rows[9]["status"], "waiting");
-    let first = rows[0]["session_id"].as_str().unwrap().to_owned();
+    assert_eq!(rows[8].status, AgentStatus::Waiting);
+    assert_eq!(rows[9].status, AgentStatus::Waiting);
+    let first = rows[0].session_id.to_string();
     drop(rows);
-    ready(scheduler.agent_patch(first, json!({"status":"completed"}))).unwrap();
+    ready(scheduler.agent_patch(first, AgentStatus::Completed.into())).unwrap();
     ready(advance_waiting(&gw, LEADER)).unwrap();
     let rows = scheduler.rows.lock();
-    assert_eq!(rows[8]["status"], "failed");
-    assert_eq!(rows[9]["status"], "queued");
+    assert_eq!(rows[8].status, AgentStatus::Failed);
+    assert_eq!(rows[9].status, AgentStatus::Queued);
     assert_eq!(
         scheduler.admitted.lock().last().unwrap(),
-        rows[9]["session_id"].as_str().unwrap()
+        rows[9].session_id.as_str()
     );
-    let task = batch[8]["id"].as_str().unwrap();
-    let result = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Await)).unwrap();
+    let task = batch[8].id.to_string();
+    let result = ready(guest_task(&gw, LEADER, "active", &task, GuestTask::Await)).unwrap();
+    let result = json!(result);
     assert_eq!(result["state"], "done");
     assert_eq!(result["value"]["error"]["code"], "not_started");
     assert!(
@@ -362,7 +377,7 @@ fn a_new_leader_activation_recovers_orphans_without_touching_admitted_turns() {
         json!({"tasks":["before publish","after publish","pending", "admitted"]}),
     ))
     .unwrap();
-    let child = |index: usize| batch[index]["session_id"].as_str().unwrap().to_owned();
+    let child = |index: usize| batch[index].session_id.to_string();
     // Leave one orphan at each boundary, and two real turns to preserve.
     scheduler
         .entries
@@ -372,10 +387,10 @@ fn a_new_leader_activation_recovers_orphans_without_touching_admitted_turns() {
     scheduler.pending.lock().insert(child(2));
     ready(recover_queued(&gw, LEADER)).unwrap();
     let rows = scheduler.rows.lock();
-    assert_eq!(rows[0]["status"], "failed");
-    assert_eq!(rows[1]["status"], "failed");
-    assert_eq!(rows[2]["status"], "queued");
-    assert_eq!(rows[3]["status"], "queued");
+    assert_eq!(rows[0].status, AgentStatus::Failed);
+    assert_eq!(rows[1].status, AgentStatus::Failed);
+    assert_eq!(rows[2].status, AgentStatus::Queued);
+    assert_eq!(rows[3].status, AgentStatus::Queued);
 }
 
 #[test]
@@ -385,14 +400,14 @@ fn a_second_run_adds_a_child_to_the_active_team() {
     let parent = facts(LEADER.into());
     let first = ready(run(&gw, &parent, json!({"tasks":["first"]}))).unwrap();
     let next = ready(run(&gw, &parent, json!({"tasks":["next"]}))).unwrap();
-    assert_ne!(first[0]["session_id"], next[0]["session_id"]);
+    assert_ne!(first[0].session_id, next[0].session_id);
     assert_eq!(
-        (first[0]["id"].as_str(), next[0]["id"].as_str()),
-        (Some("a1"), Some("a2"))
+        (first[0].id.to_string(), next[0].id.to_string()),
+        ("a1".into(), "a2".into())
     );
     let rows = scheduler.rows.lock();
     assert_eq!(rows.len(), 2);
-    assert!(rows.iter().all(|row| row["team_id"] == "parent-turn"));
+    assert!(rows.iter().all(|row| row.team_id == "parent-turn".into()));
     assert_eq!(scheduler.admitted.lock().len(), 2);
 }
 
@@ -401,23 +416,17 @@ fn a_ping_continues_a_failed_child_under_the_same_task_id() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
-    let child = batch[0]["session_id"].as_str().unwrap().to_owned();
-    ready(scheduler.agent_patch(child.clone(), json!({"status":"failed"}))).unwrap();
-    let entry = ready(council::publish(
-        &gw,
-        LEADER,
-        Map::from_iter([
-            ("content".into(), json!("continue")),
-            ("ping".into(), json!([child])),
-            ("activation_id".into(), json!("active")),
-        ]),
-        false,
-        "host",
-    ))
-    .unwrap();
-    assert_eq!(entry["tasks"][0]["session_id"], child.as_str(), "{entry}");
-    assert_eq!(entry["tasks"][0], json!({"id":"a1","session_id":child}));
-    assert_eq!(scheduler.rows.lock()[0]["status"], "queued");
+    let child = batch[0].session_id.to_string();
+    ready(scheduler.agent_patch(child.clone(), AgentStatus::Failed.into())).unwrap();
+    let mut message = Message::new("continue".into(), Some("active".into()));
+    message.ping = Some(Ping::Sessions(vec![child.clone()]));
+    let entry = ready(council::publish(&gw, LEADER, message)).unwrap();
+    assert_eq!(
+        json!(entry.tasks),
+        json!([{"id":"a1","session_id":child}]),
+        "{entry:?}"
+    );
+    assert_eq!(scheduler.rows.lock()[0].status, AgentStatus::Queued);
     assert_eq!(scheduler.admitted.lock().len(), 2);
 }
 
@@ -426,19 +435,21 @@ fn ending_a_task_wakes_its_waiter() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
-    let task = batch[0]["id"].as_str().unwrap();
+    let task = &batch[0].id.to_string();
     let running = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Inspect)).unwrap();
+    let running = json!(running);
     assert_eq!(running["state"], "running");
     assert_eq!(running["snapshot"]["status"], "queued", "{running}");
     let mut woken = std::pin::pin!(gw.team().woken(gw.team().generation()));
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(woken.as_mut().poll(&mut cx).is_pending());
-    let child = batch[0]["session_id"].as_str().unwrap().to_owned();
-    ready(scheduler.agent_patch(child, json!({"status":"failed"}))).unwrap();
+    let child = batch[0].session_id.to_string();
+    ready(scheduler.agent_patch(child, AgentStatus::Failed.into())).unwrap();
     let row = scheduler.rows.lock()[0].clone();
     ready(settle_attempts(&gw, &row)).unwrap();
     assert!(woken.as_mut().poll(&mut cx).is_ready());
     let ended = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Inspect)).unwrap();
+    let ended = json!(ended);
     assert_eq!(ended["state"], "done", "{ended}");
     assert_eq!(ended["snapshot"]["status"], "failed", "{ended}");
     assert!(!ready(cancel_task(&gw, LEADER, "active", task)).unwrap());
@@ -458,10 +469,11 @@ fn run_returns_a_failed_attempt_when_the_first_dispatch_is_refused() {
         &gw,
         LEADER,
         "active",
-        batch[0]["id"].as_str().unwrap(),
+        &batch[0].id.to_string(),
         GuestTask::Await,
     ))
     .unwrap();
+    let result = json!(result);
     assert_eq!(result["value"]["status"], "failed");
     assert_eq!(result["state"], "done");
     assert_eq!(scheduler.admitted.lock().len(), 1);
@@ -493,13 +505,25 @@ impl crate::services::Events for TeamEvents {
     }
 }
 
+fn only_child(status: AgentStatus) -> Agent {
+    let task = "check".to_owned();
+    let mut row = Agent::new(
+        "child".into(),
+        LEADER.into(),
+        LEADER.into(),
+        "t1".into(),
+        task,
+        status,
+        1,
+    );
+    row.id = AgentRef::new(1);
+    row
+}
+
 /// One running subagent, the events that its team gets, and the clock.
 fn asking() -> (Gateway, Arc<TeamEvents>, Arc<ManualClock>) {
     let scheduler = Arc::<Scheduler>::default();
-    scheduler.rows.lock().push(json!({
-        "session_id":"child","id":"a1","parent_id":LEADER,"leader_id":LEADER,"team_id":"t1",
-        "task":"check","status":"running","iterations_used":1
-    }));
+    scheduler.rows.lock().push(only_child(AgentStatus::Running));
     let events = Arc::<TeamEvents>::default();
     let clock = Arc::<ManualClock>::default();
     let gw = Gateway::with_services(
@@ -534,7 +558,7 @@ fn the_team_sees_a_question_while_it_is_open() {
     assert_eq!(first["question_entry_id"], 1);
 
     clock.advance(1000);
-    assert_eq!(ready(question).unwrap(), Value::Null);
+    assert_eq!(ready(question).unwrap(), None);
     let last = events.seen.lock().last().cloned().unwrap();
     assert_eq!(last["session_id"], "child");
     assert!(last.get("question").is_none() && last.get("question_entry_id").is_none());
@@ -549,7 +573,7 @@ fn a_dropped_question_leaves_the_team_row() {
     assert!(question.as_mut().poll(&mut context).is_pending());
     drop(question);
     let (rows, _) = ready(team_frame(&gw, LEADER)).unwrap();
-    assert!(rows[0].get("question").is_none());
+    assert!(rows[0].question.is_none());
 }
 
 #[test]
@@ -565,10 +589,12 @@ fn a_leader_runs_as_many_children_as_the_contract_allows() {
     ready(run(&gw, &facts(LEADER.into()), json!({"tasks":tasks}))).unwrap();
     let rows = scheduler.rows.lock();
     assert_eq!(
-        rows.iter().filter(|row| row["status"] == "queued").count(),
+        rows.iter()
+            .filter(|row| row.status == AgentStatus::Queued)
+            .count(),
         limit
     );
-    assert_eq!(rows[limit]["status"], "waiting");
+    assert_eq!(rows[limit].status, AgentStatus::Waiting);
 }
 
 #[test]
@@ -576,14 +602,14 @@ fn a_late_finish_keeps_the_follow_up() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
-    let id = batch[0]["session_id"].as_str().unwrap().to_owned();
+    let id = batch[0].session_id.to_string();
     let previous = scheduler.rows.lock()[0].clone();
-    ready(scheduler.agent_patch(id.clone(), json!({"status":"cancelled"}))).unwrap();
+    ready(scheduler.agent_patch(id.clone(), AgentStatus::Cancelled.into())).unwrap();
     ready(scheduler.agent_resume(id.clone(), 1, 2000)).unwrap();
-    ready(finish(&gw, &id, &previous, "cancelled")).unwrap();
+    ready(finish(&gw, &id, &previous, AgentStatus::Cancelled)).unwrap();
     let row = scheduler.rows.lock()[0].clone();
-    assert_eq!(row["status"], "queued", "{row}");
-    assert!(row["finished_at"].is_null(), "{row}");
+    assert_eq!(row.status, AgentStatus::Queued, "{row:?}");
+    assert!(row.finished_at.is_none(), "{row:?}");
     assert_eq!(scheduler.ended.load(Ordering::SeqCst), 0);
 }
 
@@ -595,12 +621,12 @@ fn a_cancel_during_a_finish_is_kept() {
     });
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
-    let id = batch[0]["session_id"].as_str().unwrap();
+    let id = batch[0].session_id.as_str();
     let previous = scheduler.rows.lock()[0].clone();
-    ready(finish(&gw, id, &previous, "completed")).unwrap();
+    ready(finish(&gw, id, &previous, AgentStatus::Completed)).unwrap();
     let row = scheduler.rows.lock()[0].clone();
-    assert_eq!(row["status"], "cancelled", "{row}");
-    assert!(row["finished_at"].is_number(), "{row}");
+    assert_eq!(row.status, AgentStatus::Cancelled, "{row:?}");
+    assert!(row.finished_at.is_some(), "{row:?}");
 }
 
 type Act = Box<dyn FnOnce() + Send>;
@@ -640,10 +666,7 @@ impl crate::services::Events for Slow {
 #[test]
 fn a_child_that_ends_before_its_start_is_sent_still_ends_last() {
     let scheduler = Arc::<Scheduler>::default();
-    let row = json!({
-        "session_id":"child","id":"a1","parent_id":LEADER,"leader_id":LEADER,"team_id":"t1",
-        "task":"check","status":"completed","iterations_used":1
-    });
+    let row = only_child(AgentStatus::Completed);
     scheduler.rows.lock().push(row.clone());
     let events = Arc::<Slow>::default();
     let gw = Arc::new(Gateway::with_services(

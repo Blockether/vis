@@ -2,8 +2,8 @@
 
 include!("gateway_gen.rs");
 
-use serde::de::DeserializeOwned;
-use serde_json::{Map, Value};
+use crate::open::fitting;
+use serde_json::Value;
 
 impl From<&Step> for StepRevision {
     fn from(step: &Step) -> Self {
@@ -110,21 +110,27 @@ impl StepUserInput {
     }
 }
 
-/// The value of `fields`, without the fields that alone do not fit. `None` when a needed one
-/// does not.
-fn fitting<T: DeserializeOwned>(fields: Map<String, Value>, needed: &[&str]) -> Option<T> {
-    let (mut kept, others): (Map<_, _>, Map<_, _>) = fields
-        .into_iter()
-        .partition(|(key, _)| needed.contains(&key.as_str()));
-    let fits = |fields: &Map<String, Value>| T::deserialize(fields).ok();
-    fits(&kept)?;
-    for (key, value) in others {
-        kept.insert(key.clone(), value);
-        if fits(&kept).is_none() {
-            kept.remove(&key);
-        }
+impl SessionGoal {
+    /// Read a goal that an older gateway stored, as `Step::read`.
+    #[must_use]
+    pub fn read(value: Value) -> Option<Self> {
+        let Value::Object(fields) = value else {
+            return None;
+        };
+        let needed = [
+            "id",
+            "objective",
+            "status",
+            "tokens_used",
+            "time_used_ms",
+            "revision",
+            "version",
+            "created_at",
+            "updated_at",
+            "iterations_used",
+        ];
+        fitting(fields, &needed)
     }
-    fits(&kept)
 }
 
 /// A step as the store keeps it.

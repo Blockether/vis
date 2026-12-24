@@ -2,8 +2,10 @@
 
 use super::*;
 use crate::host::extensions::{AutomationCall, InstalledContext, run_automation};
+use serde::Deserialize;
+use vis_contract::{automations::AutomationOwner, open::or_default};
 use vis_gateway_core::{
-    automation::{AutomationActivation, AutomationRunner, Owner},
+    automation::{AutomationActivation, AutomationRunner, declared},
     services::ApiFuture,
     store::{SettingOwner, StoreError},
 };
@@ -13,7 +15,7 @@ type Owned = BTreeMap<(String, String), String>;
 pub(super) type RuntimeCatalog = BTreeMap<String, Owned>;
 
 impl AutomationRunner for Installed {
-    fn runtime<'a>(&'a self, owner: &'a Owner) -> ApiFuture<'a, Option<String>> {
+    fn runtime<'a>(&'a self, owner: &'a AutomationOwner) -> ApiFuture<'a, Option<String>> {
         Box::pin(async move {
             if !self.automation_runtimes.lock().contains_key(&owner.root) {
                 let root = (!owner.root.is_empty()).then(|| owner.root.clone());
@@ -50,26 +52,25 @@ impl Installed {
         let root = root
             .map(|root| root.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let stored = catalog
-            .iter()
-            .map(|(name, (_, row))| (name.clone(), row["automations"].clone()))
-            .collect();
-        let now = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
-        self.store
-            .register_automation_callbacks(root.clone(), stored, complete, now)
-            .await?;
-        let mut runtimes = self.automation_runtimes.lock();
-        let known = runtimes.entry(root).or_default();
-        known.retain(|(extension, _), _| !complete && !catalog.contains_key(extension));
+        let mut runtimes = BTreeMap::new();
+        let mut rows = BTreeMap::new();
         for (name, (runtime, extension)) in catalog {
-            let keys = extension
-                .get("automations")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|row| row.get("key").and_then(Value::as_str));
-            for key in keys {
-                known.insert((name.clone(), key.to_owned()), runtime.clone());
+            runtimes.insert(name.clone(), runtime);
+            rows.insert(name, declared(&extension));
+        }
+        let owned: Vec<_> = rows
+            .iter()
+            .flat_map(|(name, rows)| rows.iter().map(|row| (name.clone(), row.key.clone())))
+            .collect();
+        self.store
+            .register_automation_callbacks(root.clone(), rows, complete, crate::server::wall_ms())
+            .await?;
+        let mut known = self.automation_runtimes.lock();
+        let known = known.entry(root).or_default();
+        known.retain(|(extension, _), _| !complete && !runtimes.contains_key(extension));
+        for (extension, key) in owned {
+            if let Some(runtime) = runtimes.get(&extension) {
+                known.insert((extension, key), runtime.clone());
             }
         }
         Ok(())
@@ -169,21 +170,66 @@ impl Installed {
     }
 }
 
+/// The reply of a callback that uses the result of a slash command.
+#[derive(Deserialize)]
+#[serde(tag = "marker")]
+enum Reply {
+    #[serde(rename = "slash_result")]
+    Slash {
+        #[serde(default, deserialize_with = "or_default")]
+        status: Option<String>,
+        #[serde(default, deserialize_with = "or_default")]
+        body: Option<String>,
+        #[serde(default, deserialize_with = "or_default")]
+        title: Option<String>,
+    },
+}
+
+/// The answer of a callback. An empty one is silent.
 fn outcome(reply: Value) -> Result<String, String> {
-    fn text(value: &Value) -> Option<&str> {
-        value.as_str().map(str::trim).filter(|s| !s.is_empty())
+    fn text(value: Option<String>) -> Option<String> {
+        let value = value?.trim().to_owned();
+        Some(value).filter(|text| !text.is_empty())
     }
     let answer = match reply {
         Value::Null => None,
-        Value::String(_) => text(&reply),
-        _ if reply["marker"] == "slash_result" => {
-            let message = text(&reply["body"]).or_else(|| text(&reply["title"]));
-            if reply["status"] == "error" {
-                return Err(message.unwrap_or("The automation callback failed.").into());
+        Value::String(reply) => text(Some(reply)),
+        reply => {
+            let Ok(result) = Reply::deserialize(&reply) else {
+                return Ok(reply.to_string());
+            };
+            let Reply::Slash {
+                status,
+                body,
+                title,
+            } = result;
+            let message = text(body).or_else(|| text(title));
+            if status.as_deref() == Some("error") {
+                return Err(message.unwrap_or_else(|| "The automation callback failed.".into()));
             }
             message
         }
-        _ => return Ok(reply.to_string()),
     };
-    Ok(answer.unwrap_or("[SILENT]").into())
+    Ok(answer.unwrap_or_else(|| "[SILENT]".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_callback_answers_with_a_value_a_text_or_a_slash_result() {
+        let slash = |status: &str, body: Value| {
+            outcome(json!({"marker":"slash_result","status":status,"body":body,"title":" Done "}))
+        };
+        assert_eq!(outcome(Value::Null).unwrap(), "[SILENT]");
+        assert_eq!(outcome(json!(" ready ")).unwrap(), "ready");
+        assert_eq!(
+            outcome(json!({"marker":"other"})).unwrap(),
+            r#"{"marker":"other"}"#
+        );
+        assert_eq!(slash("ok", json!("Text")).unwrap(), "Text");
+        assert_eq!(slash("ok", json!(7)).unwrap(), "Done");
+        assert_eq!(slash("error", json!(null)).unwrap_err(), "Done");
+    }
 }

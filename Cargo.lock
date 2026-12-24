@@ -4159,6 +4159,7 @@ dependencies = [
  "regex-automata",
  "regex-syntax",
  "rustix",
+ "serde",
  "serde_json",
  "similar",
  "uds_windows",

@@ -2,7 +2,10 @@ use super::tests::{Ids, TestPolicy, args, caller};
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use vis_codec::lock::Lock;
-use vis_contract::shell::ShellStart;
+use vis_contract::{
+    nullable::Nullable,
+    shell::{Interpreter, ShellResult, ShellStage, ShellStart, ShellStatus},
+};
 use vis_gateway_core::ports::BoxFuture;
 use vis_testkit::{assert_schema, load_fixture};
 
@@ -119,6 +122,45 @@ impl Processes for Fake<'_> {
     fn remove(&self, process: &str) -> Result<Removal, Error> {
         self.removed.lock().push(process.into());
         Ok(self.removal.get())
+    }
+}
+
+/// A result with no output.
+pub(super) fn result(id: &str, command: &str, status: ShellStatus) -> ShellResult {
+    ShellResult {
+        already_running: false,
+        attach: None,
+        command: command.into(),
+        cpu_ms: None,
+        cpu_percent: None,
+        cwd: "/".into(),
+        duration_ms: None,
+        exit: None,
+        finished_at: None,
+        id: id.into(),
+        idle_ms: 0,
+        is_eof: status != ShellStatus::Running,
+        keys: None,
+        next_offset: 0,
+        note: None,
+        offset: 0,
+        out: String::new(),
+        out_omitted_chars: 0,
+        stdout: None,
+        stdout_omitted_chars: None,
+        stderr: None,
+        stderr_omitted_chars: None,
+        pid: 9,
+        rss_bytes: None,
+        shell: Interpreter::Bash,
+        stage: ShellStage::Run,
+        started_at: 0,
+        status,
+        timed_out: None,
+        timeout_ms: Nullable::Absent,
+        uptime_ms: 0,
+        waiting_for_input: false,
+        op: None,
     }
 }
 
@@ -512,7 +554,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
 #[test]
 fn bash_checks_launch_ops_and_pass_fds() {
     use super::tests::{TestFile, call};
-    use crate::{RlimitResource, ShellLaunchOp};
+    use vis_contract::shell::{LaunchOp, Rlimit};
     let id = Ids::default();
     let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, Vec::new());
@@ -567,15 +609,15 @@ fn bash_checks_launch_ops_and_pass_fds() {
     assert_eq!(
         request.launch_ops,
         [
-            ShellLaunchOp::Setpgid,
-            ShellLaunchOp::Umask(0o22),
-            ShellLaunchOp::Nice(5),
-            ShellLaunchOp::Setrlimit {
-                resource: RlimitResource::Nofile,
+            LaunchOp::Setpgid {},
+            LaunchOp::Umask { value: 0o22 },
+            LaunchOp::Nice { value: 5 },
+            LaunchOp::Setrlimit {
+                resource: Rlimit::Nofile,
                 soft: Some(64),
                 hard: None
             },
-            ShellLaunchOp::ResetSignal(13),
+            LaunchOp::ResetSignal { signal: 13 },
         ]
     );
     assert_eq!(request.pass_fds, [3, 9]);
@@ -1309,10 +1351,10 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
 #[test]
 fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
     use super::tests::{TestFile, call};
-    struct Log<'a>(&'a Time, Lock<Vec<(u64, Value)>>);
+    struct Log<'a>(&'a Time, Lock<Vec<(u64, ShellResult)>>);
     impl Activity for Log<'_> {
-        fn shell(&self, _: &Caller, snapshot: &Value) {
-            self.1.lock().push((self.0.wall_ms(), snapshot.clone()));
+        fn shell(&self, _: &Caller, result: &ShellResult) {
+            self.1.lock().push((self.0.wall_ms(), result.clone()));
         }
     }
     let clock = Time(AtomicU64::new(0));
@@ -1334,9 +1376,40 @@ fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
     let events = log.1.lock();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].0, 0);
-    assert_eq!(events[0].1["status"], "running");
-    assert_eq!(events[0].1["command"], "cargo test");
-    assert_eq!(events[1].1["id"], events[0].1["id"]);
-    assert_eq!(events[1].1["status"], "exited");
-    assert_eq!(events[1].1["out"], "finished");
+    assert_eq!(events[0].1.status, ShellStatus::Running);
+    assert_eq!(events[0].1.command, "cargo test");
+    assert_eq!(events[1].1.id, events[0].1.id);
+    assert_eq!(events[1].1.status, ShellStatus::Exited);
+    assert_eq!(events[1].1.out, "finished");
+}
+
+#[test]
+fn the_home_reads_as_a_tilde_only_in_output_that_has_no_text_beside_it() {
+    use super::tests::{TestFile, call};
+    let id = Ids::default();
+    let clock = Time(AtomicU64::new(0));
+    let process = rig(&clock, b"/Users/ann/a\n".to_vec());
+    let owner = caller("owner");
+    let file = TestFile(Lock::default(), None);
+    let home = std::path::Path::new("/Users/ann");
+    let mut tools = Tools::new(&file, &TestPolicy, &id)
+        .with_processes(&process, &clock)
+        .with_display_home(home);
+    let mut run =
+        |tool: &str, list: Value, options: Value| call(&mut tools, &owner, tool, list, options);
+    let started = run("bash", json!(["ls /Users/ann"]), json!({"wait":2}));
+    assert_eq!(started["snapshot"]["out"], "~/a\n");
+    assert_eq!(started["snapshot"]["command"], "ls /Users/ann");
+    let waited = run("wait", json!([started, 1]), Value::Null);
+    assert_eq!(waited["value"]["out"], "~/a\n");
+    assert_eq!(waited["snapshot"]["out"], "~/a\n");
+    let logs = run("logs", json!([started]), json!({"offset":0}));
+    assert_eq!(logs["__vis_page__"]["text"], "/Users/ann/a\n");
+    let shown = run(
+        "session.shell_operation",
+        json!([]),
+        json!({"handle":started,"operation":"snapshot"}),
+    );
+    assert_eq!(shown["snapshot"]["out"], "/Users/ann/a\n");
+    assert!(shown["display"].as_str().unwrap().contains("\n~/a"));
 }

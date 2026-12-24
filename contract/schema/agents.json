@@ -338,8 +338,23 @@
           ],
           "minimum": 0
         },
+        "started_at": {
+          "$comment": "Epoch ms of the first model iteration of the current task, also after the task ended. Only the rows of a transcript turn have it. Another row has busy_started_at.",
+          "type": "integer",
+          "minimum": 0
+        },
         "finished_at": {
           "$comment": "Epoch ms when the current task ended.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "inherited_turns": {
+          "$comment": "The number of turns that the session of the agent had at its spawn. A later turn is work of the agent.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "resumed_turns": {
+          "$comment": "The number of turns that the session of the agent had at the last follow-up Council ping. A later turn is work of the current task.",
           "type": "integer",
           "minimum": 0
         },
@@ -504,7 +519,8 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "minimum": 1
         },
         "iterations_used": {
           "type": [

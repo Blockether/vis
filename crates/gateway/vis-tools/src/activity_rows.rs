@@ -4,9 +4,12 @@
 
 use crate::{Error, listing::Listing, page::Replay};
 use serde_json::Value;
-use vis_contract::activity::{
-    ContentTerminal, ContentTerminalLines, ContentTerminalLinesStream, Evidence, Fallback,
-    Presentation, Presenter, Projection, Resource, Row, Signal, State, Verdict,
+use vis_contract::{
+    activity::{
+        ContentTerminal, ContentTerminalLines, ContentTerminalLinesStream, Evidence, Fallback,
+        Presentation, Presenter, Projection, Resource, Row, Signal, State, Verdict,
+    },
+    shell::{ShellResult, ShellStatus},
 };
 
 /// Most terminal lines that a command row keeps, by the Activity schema.
@@ -55,16 +58,11 @@ pub(crate) fn listing(listings: &[Listing]) -> Row {
 
 /// The current row of one shell command.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
-pub(crate) fn shell(snapshot: &Value) -> Row {
-    let command = snapshot["command"].as_str().unwrap_or_default().trim();
+pub(crate) fn shell(result: &ShellResult) -> Row {
+    let command = result.command.trim();
     let verb = crate::shell::powershell::VERB;
     let head = command.lines().next().unwrap_or(verb);
-    let exit = snapshot["exit"].as_i64();
-    let out: Vec<&str> = snapshot["out"]
-        .as_str()
-        .unwrap_or_default()
-        .lines()
-        .collect();
+    let out: Vec<&str> = result.out.lines().collect();
     let omitted = out.len().saturating_sub(TERMINAL_LINES);
     let mut typed: Vec<String> = command
         .lines()
@@ -85,27 +83,24 @@ pub(crate) fn shell(snapshot: &Value) -> Row {
             })
             .collect(),
         omitted_lines: u64::try_from(omitted).ok().filter(|count| *count > 0),
-        exit,
+        exit: result.exit,
     };
-    let state = match snapshot["status"].as_str() {
-        Some("running") => State::Running,
-        Some("failed") => State::Failed,
-        Some("stopped") => State::Cancelled,
-        _ => State::Succeeded,
+    let state = match result.status {
+        ShellStatus::Running => State::Running,
+        ShellStatus::Failed => State::Failed,
+        ShellStatus::Stopped => State::Cancelled,
+        ShellStatus::Exited => State::Succeeded,
     };
     Row {
         presenter: Presenter::Shell,
         state,
-        duration_ms: snapshot["duration_ms"].as_u64(),
-        handle_id: snapshot["id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned),
+        duration_ms: result.duration_ms,
+        handle_id: Some(result.id.clone()).filter(|id| !id.is_empty()),
         fallback: None,
         presentation: Some(Presentation {
             // A nonzero exit is not a failed call: `rg` with no match or `test -f` exit 1 on
             // purpose. The terminal shows the code; the row gets no failure mark.
-            verdict: (exit == Some(0)).then_some(Verdict::Passed),
+            verdict: (result.exit == Some(0)).then_some(Verdict::Passed),
             ..Presentation::new(clean(head), String::new(), vec![terminal.into()])
         }),
         ..quiet(verb, Signal::External, "Ran", command)
@@ -184,7 +179,11 @@ mod tests {
     // User report: `rg` with no match (exit 1) showed a failed mark and "1 failed".
     #[test]
     fn a_command_that_exits_nonzero_is_no_failed_row() {
-        let row = shell(&json!({"command": "rg -n nope src", "exit": 1, "out": "", "id": "job-1"}));
+        let ended = |command, exit| ShellResult {
+            exit: Some(exit),
+            ..crate::shell_tests::result("job-1", command, ShellStatus::Exited)
+        };
+        let row = shell(&ended("rg -n nope src", 1));
         assert_eq!(row.state, State::Succeeded);
         let shown = row.presentation.clone().unwrap();
         assert_eq!((shown.verdict, shown.outcome), (None, None));
@@ -193,7 +192,7 @@ mod tests {
         };
         assert_eq!(terminal.exit, Some(1));
         assert_eq!(projection(vec![row]).unwrap().counts.failed, 0);
-        let passed = shell(&json!({"command": "git status", "exit": 0, "out": ""}));
+        let passed = shell(&ended("git status", 0));
         assert_eq!(passed.state, State::Succeeded);
         assert_eq!(passed.presentation.unwrap().verdict, Some(Verdict::Passed));
     }

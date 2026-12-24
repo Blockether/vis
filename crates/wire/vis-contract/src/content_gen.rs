@@ -329,7 +329,7 @@ struct BlockFields {
 }
 
 impl BlockFields {
-    fn conversation(self) -> Result<Block, String> {
+    fn into_conversation(self) -> Result<Block, String> {
         Ok(Block::Conversation {
             id: crate::open::needed(self.id, "id")?,
             phase: crate::open::needed(self.phase, "phase")?,
@@ -337,35 +337,35 @@ impl BlockFields {
         })
     }
 
-    fn visual(self) -> Result<Block, String> {
+    fn into_visual(self) -> Result<Block, String> {
         Ok(Block::Visual {
             id: crate::open::needed(self.id, "id")?,
             markdown: crate::open::needed(self.markdown, "markdown")?,
         })
     }
 
-    fn silence(self) -> Result<Block, String> {
+    fn into_silence(self) -> Result<Block, String> {
         Ok(Block::Silence {
             id: crate::open::needed(self.id, "id")?,
             reason: crate::open::needed(self.reason, "reason")?,
         })
     }
 
-    fn prose(self) -> Result<Block, String> {
+    fn into_prose(self) -> Result<Block, String> {
         Ok(Block::Prose {
             id: crate::open::needed(self.id, "id")?,
             markdown: crate::open::needed(self.markdown, "markdown")?,
         })
     }
 
-    fn speech(self) -> Result<Block, String> {
+    fn into_speech(self) -> Result<Block, String> {
         Ok(Block::Speech {
             id: crate::open::needed(self.id, "id")?,
             text: crate::open::needed(self.text, "text")?,
         })
     }
 
-    fn code(self) -> Result<Block, String> {
+    fn into_code(self) -> Result<Block, String> {
         Ok(Block::Code(BlockCode {
             id: crate::open::needed(self.id, "id")?,
             text: crate::open::needed(self.text, "text")?,
@@ -373,7 +373,7 @@ impl BlockFields {
         }))
     }
 
-    fn tool(self) -> Result<Block, String> {
+    fn into_tool(self) -> Result<Block, String> {
         Ok(Block::Tool(BlockTool {
             id: crate::open::needed(self.id, "id")?,
             tool: crate::open::needed(self.tool, "tool")?,
@@ -384,7 +384,7 @@ impl BlockFields {
         }))
     }
 
-    fn reasoning(self) -> Result<Block, String> {
+    fn into_reasoning(self) -> Result<Block, String> {
         Ok(Block::Reasoning(BlockReasoning {
             id: crate::open::needed(self.id, "id")?,
             text: crate::open::needed(self.text, "text")?,
@@ -392,7 +392,7 @@ impl BlockFields {
         }))
     }
 
-    fn error(self) -> Result<Block, String> {
+    fn into_error(self) -> Result<Block, String> {
         Ok(Block::Error(BlockError {
             id: crate::open::needed(self.id, "id")?,
             code: crate::open::needed(self.code, "code")?,
@@ -411,7 +411,7 @@ impl BlockFields {
         }))
     }
 
-    fn attachment(self) -> Result<Block, String> {
+    fn into_attachment(self) -> Result<Block, String> {
         Ok(Block::Attachment {
             id: crate::open::needed(self.id, "id")?,
             attachment_id: crate::open::needed(self.attachment_id, "attachment_id")?,
@@ -420,7 +420,7 @@ impl BlockFields {
         })
     }
 
-    fn notice(self) -> Result<Block, String> {
+    fn into_notice(self) -> Result<Block, String> {
         Ok(Block::Notice {
             id: crate::open::needed(self.id, "id")?,
             code: crate::open::needed(self.code, "code")?,
@@ -434,17 +434,17 @@ impl TryFrom<BlockFields> for Block {
 
     fn try_from(fields: BlockFields) -> Result<Self, String> {
         match fields.r#type {
-            BlockWord::Conversation => fields.conversation(),
-            BlockWord::Visual => fields.visual(),
-            BlockWord::Silence => fields.silence(),
-            BlockWord::Prose => fields.prose(),
-            BlockWord::Speech => fields.speech(),
-            BlockWord::Code => fields.code(),
-            BlockWord::Tool => fields.tool(),
-            BlockWord::Reasoning => fields.reasoning(),
-            BlockWord::Error => fields.error(),
-            BlockWord::Attachment => fields.attachment(),
-            BlockWord::Notice => fields.notice(),
+            BlockWord::Conversation => fields.into_conversation(),
+            BlockWord::Visual => fields.into_visual(),
+            BlockWord::Silence => fields.into_silence(),
+            BlockWord::Prose => fields.into_prose(),
+            BlockWord::Speech => fields.into_speech(),
+            BlockWord::Code => fields.into_code(),
+            BlockWord::Tool => fields.into_tool(),
+            BlockWord::Reasoning => fields.into_reasoning(),
+            BlockWord::Error => fields.into_error(),
+            BlockWord::Attachment => fields.into_attachment(),
+            BlockWord::Notice => fields.into_notice(),
         }
     }
 }

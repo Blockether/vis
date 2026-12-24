@@ -1,4 +1,5 @@
 use serde_json::json;
+use vis_contract::calls::StoredCall;
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -106,9 +107,19 @@ fn usage_counts_current_turn_attempts_and_marks_health_stale() {
             }),
             request_health: Some(json!({"roots":[{"root":"/work"}]})),
             forms: vec![
-                json!({"vis/tool-name":"legacy"}),
-                json!({"tool_name":"runtime", "is_timeout":true}),
-                json!({"tool_name":" "}),
+                StoredCall {
+                    tool_name: Some("legacy".into()),
+                    ..StoredCall::default()
+                },
+                StoredCall {
+                    tool_name: Some("runtime".into()),
+                    is_timeout: true,
+                    ..StoredCall::default()
+                },
+                StoredCall {
+                    tool_name: Some(" ".into()),
+                    ..StoredCall::default()
+                },
             ],
             ..Default::default()
         })
@@ -170,7 +181,11 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
         .iteration_append(&NewIteration {
             turn_id: old.clone(),
             code: "print(1)".into(),
-            forms: vec![json!({"src":"print(1)","stdout":"copied"})],
+            forms: vec![StoredCall {
+                src: Some("print(1)".into()),
+                stdout: Some("copied".into()),
+                ..StoredCall::default()
+            }],
             ..Default::default()
         })
         .unwrap();
@@ -228,8 +243,8 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
     assert_eq!(transcript[0].turn.content[0]["code"], "turn_forked");
     assert_ne!(transcript[0].iterations[0].id, step);
     assert_eq!(
-        transcript[0].iterations[0].forms.as_ref().unwrap()[0]["stdout"],
-        "copied"
+        transcript[0].iterations[0].forms[0].stdout.as_deref(),
+        Some("copied")
     );
     assert_eq!(
         db.session_turns(&sid).unwrap()[0].meta.status,
@@ -967,7 +982,10 @@ fn transcript_search_pages_display_text_in_transcript_order() {
         .iteration_append(&NewIteration {
             turn_id: first.clone(),
             thinking: Some("needle in thought".into()),
-            forms: vec![json!({"stdout":"needle in output"})],
+            forms: vec![StoredCall {
+                stdout: Some("needle in output".into()),
+                ..StoredCall::default()
+            }],
             ..Default::default()
         })
         .unwrap();
@@ -1153,7 +1171,11 @@ fn transcript_search_reads_messages_and_prose_once_per_match() {
         .iteration_append(&NewIteration {
             turn_id: tid.clone(),
             code: "print('needle')".into(),
-            forms: vec![json!({"code": "print('needle')", "stdout": "needle"})],
+            forms: vec![StoredCall {
+                src: Some("print('needle')".into()),
+                stdout: Some("needle".into()),
+                ..StoredCall::default()
+            }],
             thinking: Some("a needle in thought".into()),
             assistant_prose: Some("Found the `needle`.".into()),
             ..Default::default()

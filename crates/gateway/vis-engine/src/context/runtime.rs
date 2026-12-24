@@ -165,18 +165,18 @@ impl SessionContext {
         Ok(())
     }
 
-    pub fn set_agent(&mut self, interactive: bool, child: Option<&Value>) {
+    pub fn set_agent(&mut self, interactive: bool, child: Option<&vis_contract::agents::Agent>) {
         let agent = self.agent.get_or_insert_with(|| Agent {
             role: Some("leader".into()),
             ..Agent::default()
         });
         agent.interactive = Some(interactive);
         if let Some(child) = child {
-            agent.parent_id = decode(child.get("parent_id"));
-            agent.leader_id = decode(child.get("leader_id"));
-            agent.team_id = decode(child.get("team_id"));
-            agent.iterations_used = decode(child.get("iterations_used"));
-            agent.status = decode(child.get("status"));
+            agent.parent_id = Some(child.parent_id.to_string());
+            agent.leader_id = Some(child.leader_id.to_string());
+            agent.team_id = Some(child.team_id.to_string());
+            agent.iterations_used = Some(child.iterations_used);
+            agent.status = Some(child.status);
         }
     }
 

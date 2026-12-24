@@ -4,7 +4,7 @@ mod projects;
 pub use projects::{keep_nested_projects_in, nested_changed, on_nested_projects};
 
 use crate::{Guide, Library};
-use serde_json::Value;
+use serde::Deserialize;
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
@@ -419,26 +419,31 @@ fn read_limited(path: &Path, limit: u64) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// The pages of `assets/guides.json` that the manual builder writes.
+/// The file `assets/guides.json` that the manual builder writes.
+#[derive(Deserialize)]
+struct Manual {
+    pages: Vec<ManualPage>,
+}
+
+#[derive(Deserialize)]
+struct ManualPage {
+    name: String,
+    #[serde(default)]
+    title: String,
+    md: String,
+}
+
+/// The pages of the manual.
 fn pages(manual: &Path) -> Vec<Guide> {
     let Some(text) = read_limited(&manual.join("assets/guides.json"), GUIDES_LIMIT) else {
         return Vec::new();
     };
-    let Ok(json) = serde_json::from_str::<Value>(&text) else {
+    let Ok(manual) = serde_json::from_str::<Manual>(&text) else {
         return Vec::new();
     };
-    let text = |page: &Value, key: &str| page.get(key).and_then(Value::as_str).map(str::to_owned);
-    json.get("pages")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|page| {
-            Some(Guide::page(
-                &text(page, "name")?,
-                &text(page, "title").unwrap_or_default(),
-                &text(page, "md")?,
-            ))
-        })
+    let pages = manual.pages.iter();
+    pages
+        .map(|page| Guide::page(&page.name, &page.title, &page.md))
         .collect()
 }
 

@@ -1,4 +1,4 @@
-use super::{lookup, not_found, path_id, soul, valid_uuid};
+use super::{answer, lookup, not_found, path_id, soul, valid_uuid};
 use crate::{
     ApiError, Gateway, Params, Request, Response,
     services::{ApiFuture, SnapshotImport},
@@ -103,7 +103,7 @@ pub(super) fn import<'a>(
         if created {
             g.services().events.created(&facts);
         }
-        Ok(Response::json(201, &soul(g, &facts)))
+        answer(201, soul(g, &facts))
     })
 }
 

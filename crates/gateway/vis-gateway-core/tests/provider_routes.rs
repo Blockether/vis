@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use std::sync::Arc;
 use vis_codec::lock::Lock;
+use vis_contract::{agents::Agent, gateway::ModelPref};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -26,7 +27,7 @@ fn fixture() -> Value {
 #[derive(Default)]
 struct Host {
     calls: Lock<Vec<(ProviderOp, Value)>>,
-    pin: Lock<Option<Value>>,
+    pin: Lock<Option<ModelPref>>,
     secret: Lock<Option<String>>,
 }
 
@@ -88,7 +89,7 @@ impl Store for Host {
     fn settings_read(&self, _: SettingOwner) -> StoreFuture<'_, Settings> {
         Box::pin(async { Ok(Settings::new()) })
     }
-    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Value>> {
+    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Agent>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -151,12 +152,12 @@ impl Store for Host {
     }
 }
 
-fn pin_value(pin: &ModelPin, account: Option<String>) -> Value {
-    let mut value = json!(pin);
-    if let Some(account) = account {
-        value["account"] = json!(account);
+fn pin_value(pin: &ModelPin, account: Option<String>) -> ModelPref {
+    ModelPref {
+        provider: pin.provider.clone(),
+        model: pin.model.clone(),
+        account,
     }
-    value
 }
 
 impl Routing for Host {
@@ -586,15 +587,15 @@ fn a_pin_names_an_account_of_its_provider() {
     ] {
         let res = ready(g.handle(request("PATCH", &path, body.clone())));
         assert_eq!(res.status, status, "{body}");
-        assert_eq!(host.pin.lock().as_ref(), Some(&pin), "{body}");
+        assert_eq!(json!(*host.pin.lock()), pin, "{body}");
         let res = ready(g.handle(request("POST", "/v1/sessions", body.clone())));
         assert_eq!(res.status, status, "create {body}");
     }
     let plain = json!({"provider":"openai-codex","model":"gpt-5"});
     success(&g, request("PATCH", &path, plain.clone()), "session_model");
-    assert_eq!(host.pin.lock().as_ref(), Some(&plain));
+    assert_eq!(json!(*host.pin.lock()), plain);
     host.pin.replace(None);
     let res = ready(g.handle(request("POST", "/v1/sessions", pin.clone())));
     assert_eq!(res.status, 201, "{}", value(&res));
-    assert_eq!(host.pin.lock().as_ref(), Some(&pin));
+    assert_eq!(json!(*host.pin.lock()), pin);
 }

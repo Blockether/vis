@@ -3,6 +3,7 @@ mod continuation;
 
 use super::*;
 use std::sync::Arc;
+use vis_contract::calls::StoredCall;
 use vis_engine::request_health::estimate_input;
 
 const LIMIT: i64 = 65_536;
@@ -68,8 +69,13 @@ fn seed_history(db: &vis_store_sqlite::SqliteStore, sid: &str, events: &[String]
     for (i, output) in events.iter().enumerate() {
         db.iteration_append(&vis_store::NewIteration {
             turn_id: turn.clone(),
-            forms: vec![json!({"src":"inspect()", "stdout":output,
-                "tool_name":TOOL, "tool_call_id":format!("row{i}")})],
+            forms: vec![StoredCall {
+                src: Some("inspect()".into()),
+                stdout: Some(output.into()),
+                tool_name: Some(TOOL.into()),
+                tool_call_id: Some(format!("row{i}")),
+                ..StoredCall::default()
+            }],
             ..Default::default()
         })
         .unwrap();

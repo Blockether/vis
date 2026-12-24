@@ -1,17 +1,39 @@
 //! Council Task handles issued to this guest.
 
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_codec::lock::Lock;
+use vis_contract::ids::SessionId;
 use vis_gateway_core::{ApiError, Gateway};
 
 const MAX_HANDLES: usize = 1024;
 
+/// A handle as the guest holds it: a subagent task `a2` or a watch `w1`.
+#[derive(Deserialize)]
+struct Handle {
+    id: String,
+    token: String,
+}
+
+/// The issued handles by id.
 #[derive(Default)]
-pub(in crate::host) struct Handles(Lock<BTreeMap<String, Value>>);
+pub(in crate::host) struct Handles(Lock<BTreeMap<String, Issued>>);
+
+struct Issued {
+    token: String,
+    /// The session of a subagent task. A watch has none.
+    child: Option<SessionId>,
+}
 
 impl Handles {
-    pub(super) fn issue(&self, gw: &Gateway, mut row: Value) -> Result<Value, ApiError> {
+    /// Register a task with this guest and return the token of its handle.
+    pub(super) fn issue(
+        &self,
+        gw: &Gateway,
+        id: &str,
+        child: Option<SessionId>,
+    ) -> Result<String, ApiError> {
         let token = gw.ports().random.uuid().ok_or_else(|| {
             ApiError::new(
                 500,
@@ -19,9 +41,9 @@ impl Handles {
                 "Cannot allocate a Council Task token.",
             )
         })?;
-        let id = row["id"].as_str().ok_or_else(invalid)?.to_owned();
         let mut handles = self.0.lock();
-        if handles.len() >= MAX_HANDLES && !handles.contains_key(&id) {
+        let old = handles.get(id);
+        if handles.len() >= MAX_HANDLES && old.is_none() {
             return Err(ApiError::new(
                 409,
                 "task-limit",
@@ -29,19 +51,27 @@ impl Handles {
             ));
         }
         // A follow-up run of a child keeps its id, so the handle the guest holds stays valid.
-        let kept = handles
-            .get(&id)
-            .filter(|old| old["child_session_id"] == row["child_session_id"])
-            .map(|old| old["restore_key"].clone());
-        row["restore_key"] = kept.unwrap_or_else(|| token.into());
-        handles.insert(id, row.clone());
-        Ok(row)
+        let token = old
+            .filter(|old| old.child == child)
+            .map_or(token, |old| old.token.clone());
+        let issued = Issued {
+            token: token.clone(),
+            child,
+        };
+        handles.insert(id.to_owned(), issued);
+        Ok(token)
     }
 
-    pub(super) fn resolve(&self, handle: &Value) -> Option<Value> {
+    /// The id of the task, when this guest owns `handle`.
+    pub(super) fn resolve(&self, handle: &Value) -> Option<String> {
+        let handle = Handle::deserialize(handle).ok()?;
         let handles = self.0.lock();
-        let row = handles.get(handle["id"].as_str()?)?;
-        (handle["token"].is_string() && row["restore_key"] == handle["token"]).then(|| row.clone())
+        (handles.get(&handle.id)?.token == handle.token).then_some(handle.id)
+    }
+
+    fn child(&self, handle: &Value) -> Option<SessionId> {
+        let id = self.resolve(handle)?;
+        self.0.lock().get(&id)?.child.clone()
     }
 
     pub(super) fn resolve_children(&self, row: &mut Value, field: &str) -> Result<(), ApiError> {
@@ -53,19 +83,9 @@ impl Handles {
                 return Err(fault);
             }
             if value.is_object() {
-                let child = self.resolve(value).ok_or_else(missing)?;
-                *value = child
-                    .get("child_session_id")
-                    .filter(|id| id.is_string())
-                    .cloned()
-                    .ok_or_else(missing)?;
-            } else if value.is_string()
-                && self
-                    .0
-                    .lock()
-                    .values()
-                    .any(|row| row["restore_key"] == *value)
-            {
+                let child = self.child(value).ok_or_else(missing)?;
+                *value = child.to_string().into();
+            } else if self.0.lock().values().any(|issued| *value == issued.token) {
                 return Err(super::refused(format!(
                     "{field} received a task token. Pass the whole handle from council.run, not its token"
                 )));
@@ -104,10 +124,6 @@ pub(super) fn old_handle(handle: &Value) -> Option<ApiError> {
     })
 }
 
-fn invalid() -> ApiError {
-    ApiError::new(400, "invalid-request", "Invalid Council Task operation.")
-}
-
 fn missing() -> ApiError {
     ApiError::new(
         404,
@@ -121,15 +137,20 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn issued<const N: usize>(rows: [(&str, &str, Option<&str>); N]) -> Handles {
+        let rows = rows.map(|(id, token, child)| {
+            let issued = Issued {
+                token: token.into(),
+                child: child.map(Into::into),
+            };
+            (id.to_owned(), issued)
+        });
+        Handles(Lock::new(BTreeMap::from(rows)))
+    }
+
     #[test]
     fn council_ping_resolves_owned_children_only() {
-        let handles = Handles(Lock::new(BTreeMap::from([
-            (
-                "a1".into(),
-                json!({"restore_key":"owned", "child_session_id":"child"}),
-            ),
-            ("w1".into(), json!({"restore_key":"watch"})),
-        ])));
+        let handles = issued([("a1", "owned", Some("child")), ("w1", "watch", None)]);
         let mut args = json!({"ping":[{"id":"a1", "token":"owned"}, "peer"]});
         handles.resolve_children(&mut args, "ping").unwrap();
         assert_eq!(args["ping"], json!(["child", "peer"]));
@@ -159,12 +180,7 @@ mod tests {
 
     #[test]
     fn council_task_references_require_the_bound_handle() {
-        let handles = Handles(Lock::new(BTreeMap::from([(
-            "a1".into(),
-            json!({
-                "restore_key":"owned-token", "child_session_id":"owned-child"
-            }),
-        )])));
+        let handles = issued([("a1", "owned-token", Some("owned-child"))]);
         let mut foreign = json!({"tasks":[{"after":[{"id":"a1", "token":"other-token"}]}]});
         assert!(handles.resolve_specs(&mut foreign).is_err());
         let mut owned = foreign;

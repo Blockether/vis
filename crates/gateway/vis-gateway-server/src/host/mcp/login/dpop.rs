@@ -1,12 +1,14 @@
 //! DPoP keys and proofs (RFC 9449) and signed client assertions (RFC 7523).
 
+use super::shapes::{Jwk, KeyRow};
 use ring::{
     rand::SystemRandom,
     signature::{
         ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair, RSA_PKCS1_SHA256, RsaKeyPair,
     },
 };
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::json;
 use vis_codec::base64::{base64_decode, base64_encode};
 use vis_gateway_core::mcp::oauth::base64url;
 
@@ -15,7 +17,7 @@ use vis_gateway_core::mcp::oauth::base64url;
 pub(super) struct Key {
     pair: EcdsaKeyPair,
     pkcs8: String,
-    jwk: Value,
+    jwk: Jwk,
 }
 
 fn unbase64url(text: &str) -> Option<Vec<u8>> {
@@ -93,9 +95,28 @@ fn p256_scalar(der: &[u8]) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn coordinates(point: &[u8]) -> Option<Value> {
+fn coordinates(point: &[u8]) -> Option<Jwk> {
     let (x, y) = point.strip_prefix(&[4])?.split_at_checked(32)?;
-    (y.len() == 32).then(|| json!({"kty":"EC","crv":"P-256","x":base64url(x),"y":base64url(y)}))
+    (y.len() == 32).then(|| Jwk {
+        kty: "EC".into(),
+        crv: "P-256".into(),
+        x: base64url(x),
+        y: base64url(y),
+    })
+}
+
+/// What a proof says about its request (RFC 9449 section 4.2).
+#[derive(Serialize)]
+struct Claims<'a> {
+    jti: String,
+    htm: &'a str,
+    htu: &'a str,
+    iat: u64,
+    /// The digest of the access token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ath: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nonce: Option<&'a str>,
 }
 
 /// The DER of a PKCS#8 key in base64, with or without the PEM lines.
@@ -126,16 +147,15 @@ impl Key {
     }
 
     /// The key of the `dpop` object of a token file, of this gateway or of Vis.
-    pub(super) fn from_row(row: &Value) -> Option<Self> {
-        let text = row.get("private_key")?.as_str()?;
-        let jwk = row.get("jwk")?;
-        let der = pem_der(text)?;
+    pub(super) fn from_row(row: &KeyRow) -> Option<Self> {
+        let jwk = row.jwk.as_ref()?;
+        let der = pem_der(&row.private_key)?;
         let random = SystemRandom::new();
         let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &random)
             .ok()
             .or_else(|| {
-                let x = unbase64url(jwk.get("x")?.as_str()?)?;
-                let y = unbase64url(jwk.get("y")?.as_str()?)?;
+                let x = unbase64url(&jwk.x)?;
+                let y = unbase64url(&jwk.y)?;
                 let mut point = vec![4];
                 point.extend(x);
                 point.extend(y);
@@ -148,15 +168,18 @@ impl Key {
                 .ok()
             })?;
         let own = coordinates(pair.public_key().as_ref())?;
-        (own.get("x") == jwk.get("x") && own.get("y") == jwk.get("y")).then(|| Self {
+        (own.x == jwk.x && own.y == jwk.y).then(|| Self {
             pair,
-            pkcs8: text.into(),
+            pkcs8: row.private_key.clone(),
             jwk: own,
         })
     }
 
-    pub(super) fn to_row(&self) -> Value {
-        json!({"private_key": self.pkcs8, "jwk": self.jwk})
+    pub(super) fn to_row(&self) -> KeyRow {
+        KeyRow {
+            private_key: self.pkcs8.clone(),
+            jwk: Some(self.jwk.clone()),
+        }
     }
 
     /// The proof for one `method` request to `url`. `token` binds the proof to an
@@ -170,19 +193,19 @@ impl Key {
         now_ms: u64,
     ) -> Option<String> {
         let header = json!({"typ":"dpop+jwt","alg":"ES256","jwk":self.jwk});
-        // Without the query and the fragment (section 4.2).
-        let target = url.split(['?', '#']).next()?;
-        let mut claims = json!({"jti":random_id()?,"htm":method,"htu":target,"iat":now_ms / 1000});
-        if let Some(token) = token {
-            claims["ath"] = base64url(&vis_codec::etag::sha256(token.as_bytes())).into();
-        }
-        if let Some(nonce) = nonce {
-            claims["nonce"] = nonce.into();
-        }
+        let claims = Claims {
+            jti: random_id()?,
+            htm: method,
+            // Without the query and the fragment (section 4.2).
+            htu: url.split(['?', '#']).next()?,
+            iat: now_ms / 1000,
+            ath: token.map(|token| base64url(&vis_codec::etag::sha256(token.as_bytes()))),
+            nonce,
+        };
         let input = format!(
             "{}.{}",
             base64url(header.to_string().as_bytes()),
-            base64url(claims.to_string().as_bytes())
+            base64url(json!(claims).to_string().as_bytes())
         );
         let signature = self
             .pair
@@ -270,8 +293,9 @@ pub(super) fn client_assertion(
 pub(super) mod tests {
     use super::*;
     use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
+    use serde_json::Value;
 
-    pub(crate) fn verify(jws: &str, jwk: &Value) -> Value {
+    pub(crate) fn verify(jws: &str, jwk: &Jwk) -> Value {
         let mut parts = jws.split('.');
         let (header, claims, signature) = (
             parts.next().unwrap(),
@@ -279,8 +303,8 @@ pub(super) mod tests {
             parts.next().unwrap(),
         );
         let mut point = vec![4];
-        point.extend(unbase64url(jwk["x"].as_str().unwrap()).unwrap());
-        point.extend(unbase64url(jwk["y"].as_str().unwrap()).unwrap());
+        point.extend(unbase64url(&jwk.x).unwrap());
+        point.extend(unbase64url(&jwk.y).unwrap());
         UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, point)
             .verify(
                 format!("{header}.{claims}").as_bytes(),
@@ -290,7 +314,7 @@ pub(super) mod tests {
         let head: Value = serde_json::from_slice(&unbase64url(header).unwrap()).unwrap();
         assert_eq!(head["typ"], "dpop+jwt");
         assert_eq!(head["alg"], "ES256");
-        assert_eq!(&head["jwk"], jwk);
+        assert_eq!(head["jwk"], json!(jwk));
         serde_json::from_slice(&unbase64url(claims).unwrap()).unwrap()
     }
 
@@ -308,7 +332,7 @@ pub(super) mod tests {
                 1_700_000_000_123,
             )
             .unwrap();
-        let claims = verify(&proof, &row["jwk"]);
+        let claims = verify(&proof, &key.jwk);
         assert_eq!(claims["htm"], "POST");
         assert_eq!(claims["htu"], "https://mcp.example.test/mcp");
         assert_eq!(claims["iat"], 1_700_000_000);
@@ -316,7 +340,7 @@ pub(super) mod tests {
         assert_eq!(claims["ath"], base64url(&vis_codec::etag::sha256(b"tok")));
         assert!(claims["jti"].as_str().is_some_and(|j| j.len() >= 16));
         let bare = key.proof("GET", "https://a.test/t", None, None, 0).unwrap();
-        let claims = verify(&bare, &row["jwk"]);
+        let claims = verify(&bare, &key.jwk);
         assert!(claims.get("ath").is_none() && claims.get("nonce").is_none());
     }
 
@@ -332,14 +356,19 @@ pub(super) mod tests {
             0x30, 0x25, 0x02, 0x01, 0x01, 0x04, 0x20,
         ];
         short.extend(scalar);
-        let row = json!({"private_key": base64_encode(&short), "jwk": key.jwk});
+        let row = KeyRow {
+            private_key: base64_encode(&short),
+            jwk: Some(key.jwk.clone()),
+        };
         let vis = Key::from_row(&row).unwrap();
         verify(
             &vis.proof("GET", "https://a.test/", None, None, 0).unwrap(),
             &key.jwk,
         );
-        let mut other = row.clone();
-        other["jwk"] = Key::generate().unwrap().jwk;
+        let other = KeyRow {
+            jwk: Some(Key::generate().unwrap().jwk),
+            ..row
+        };
         assert!(Key::from_row(&other).is_none());
     }
 

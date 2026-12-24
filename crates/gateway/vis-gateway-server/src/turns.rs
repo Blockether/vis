@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use vis_codec::lock::Lock;
 use vis_contract::{
+    agents::{Agent, AgentStatus},
     content::Block,
+    council::{CouncilEntry, CouncilMemberState, CouncilOrigin, CouncilScope, CouncilSource},
     gateway::{IterationAttachment, StepRevision, StepUserInput},
 };
 use vis_llm::pricing as cost;
@@ -84,7 +86,7 @@ const CHECKPOINT_ERROR: &str = "Cannot read the context inherited from the paren
 async fn parent_context(
     store: &NativeStore,
     sid: &str,
-    child: Option<&Value>,
+    child: Option<&Agent>,
 ) -> Result<Option<DelegationCheckpoint>, &'static str> {
     if child.is_none() {
         return Ok(None);
@@ -281,15 +283,20 @@ struct CouncilRun {
 }
 
 impl CouncilRun {
-    fn source(&self, activation: &str) -> Option<Value> {
+    fn source(&self, sid: &str, activation: &str) -> Option<CouncilOrigin> {
         if self.parent.activation_id != activation {
             return None;
         }
-        let scope = self
-            .position
-            .zip(self.iteration)
-            .map(|(turn, iter)| json!({"turn":turn,"iter":iter,"next_form":1}));
-        Some(json!({"session_turn_soul_id":self.parent.turn_id,"scope":scope}))
+        let step = self.position.zip(self.iteration);
+        let scope = step.map(|(turn, iter)| CouncilScope {
+            turn,
+            iter,
+            next_form: 1,
+        });
+        Some(CouncilOrigin {
+            session_turn_soul_id: Some(self.parent.turn_id.clone()),
+            ..CouncilOrigin::new(sid.into(), scope)
+        })
     }
 }
 
@@ -698,7 +705,7 @@ impl NativeTurns {
             let mut standing = None;
             let mut roots = Vec::new();
             // Council can label work for the leader without asking the user for input.
-            let leader = child.as_ref().and_then(|row| row["leader_id"].as_str());
+            let leader = child.as_ref().map(|agent| agent.leader_id.as_str());
             let automated = turn.input.automation || leader.is_some_and(|id| {
                 this.0.runs.lock().active.get(id).is_some_and(|run| run.automation)
             });
@@ -733,7 +740,7 @@ impl NativeTurns {
             if let Ok(Some(checkpoint)) = parent {
                 base.messages = delegation_history(checkpoint, std::mem::take(&mut base.messages), standing.as_deref());
             }
-            let duty = child.as_ref().and_then(Duty::read);
+            let duty = child.as_ref().map(Duty::from);
             if context_failed.is_none() && execution.route.is_some() {
                 let tool = runtime.as_ref().map(|runtime| runtime.tool_name.clone());
                 let loaded = this.0.store.model_history(sid.clone(), id.clone(), tool, execution.source_key.clone(), duty.clone()).await;
@@ -764,8 +771,8 @@ impl NativeTurns {
             }
             let mut trusted_task = None;
             if let Some(entry_id) = task_entry {
-                let entry = this.0.store.council_get(entry_id).await.ok().flatten();
-                let author = entry.as_ref().and_then(|entry| entry["author_session_id"].as_str()).unwrap_or_default();
+                let entry = this.0.store.council_get(entry_id.cast_unsigned()).await.ok().flatten();
+                let author = entry.as_ref().map(|entry| entry.author_session_id.as_str()).unwrap_or_default();
                 trusted_task = duty.as_ref().filter(|duty| duty.is_from(author)).map(|_| entry_id);
                 let text = council_request(duty.as_ref(), entry_id, author, &turn.input.request);
                 base.messages.push(text_message(Role::User, text).with_kind(MessageKind::CouncilMessage));
@@ -934,10 +941,7 @@ impl NativeTurns {
                     source_key: execution.source_key,
                     display_language: execution.language,
                     root: facts.root.clone(),
-                    leader_id: child
-                        .as_ref()
-                        .and_then(|row| row["leader_id"].as_str().map(str::to_owned))
-                        .or_else(|| Some(sid.clone())),
+                    leader_id: Some(leader.map_or_else(|| sid.clone(), str::to_owned)),
                     cache_ttl: None,
                     standing_context: standing,
                     no_output_text: None,
@@ -1055,13 +1059,13 @@ impl NativeTurns {
             drop(slot);
             // Only a successful turn earns the cosmetic model call.
             this.title_after_turn(&sid, request, answer.unwrap_or_default(), model_turn && landing == Landing::Completed);
-            if let (Some(row), Some(gw)) = (child, this.gateway()) {
+            if let (Some(agent), Some(gw)) = (child, this.gateway()) {
                 let status = match landing {
-                    Landing::UserCancelled => "cancelled",
-                    Landing::Completed => "completed",
-                    _ => "failed",
+                    Landing::UserCancelled => AgentStatus::Cancelled,
+                    Landing::Completed => AgentStatus::Completed,
+                    _ => AgentStatus::Failed,
                 };
-                if let Err(error) = agents::finish(&gw, &sid, &row, status).await {
+                if let Err(error) = agents::finish(&gw, &sid, &agent, status).await {
                     glog!(session = sid; "Subagent finish failed: {error:?}");
                 }
             }
@@ -1094,7 +1098,7 @@ impl NativeTurns {
             .session
             .model_pref
             .as_ref()
-            .and_then(|pin| pin["account"].as_str())
+            .and_then(|pin| pin.account.as_deref())
         {
             turn.input
                 .turn_features
@@ -1143,12 +1147,11 @@ impl NativeTurns {
     /// Move a child to the root of its leader before its next turn starts.
     async fn follow_leader_root(&self, sid: &str) -> Result<(), ApiError> {
         let store = &self.0.store;
-        let agent = store.agent_get(sid.into()).await?;
-        let Some(leader) = agent.as_ref().and_then(|row| row["leader_id"].as_str()) else {
+        let Some(agent) = store.agent_get(sid.into()).await? else {
             return Ok(());
         };
         let child = store.session_scope(sid.into()).await?;
-        let leader = store.session_scope(leader.into()).await?;
+        let leader = store.session_scope(agent.leader_id.to_string()).await?;
         let Some(root) = leader.and_then(|facts| facts.root) else {
             return Ok(());
         };
@@ -1523,8 +1526,8 @@ impl Turns for NativeTurns {
                 .any(|(session, held)| session == sid && held == activation)
     }
 
-    fn council_source(&self, sid: &str, activation: &str) -> Option<Value> {
-        self.0.runs.lock().council(sid)?.source(activation)
+    fn council_source(&self, sid: &str, activation: &str) -> Option<CouncilOrigin> {
+        self.0.runs.lock().council(sid)?.source(sid, activation)
     }
 
     fn council_members(&self) -> Vec<council::Member> {
@@ -1537,13 +1540,13 @@ impl Turns for NativeTurns {
                 Some(council::Member {
                     session_id: sid.clone(),
                     activation_id: run.council.as_ref()?.parent.activation_id.clone(),
-                    state: "running",
+                    state: CouncilMemberState::Running,
                 })
             })
             .collect()
     }
 
-    fn council_turn(&self, facts: SessionFacts, entry: Value) -> ApiFuture<'_, bool> {
+    fn council_turn(&self, facts: SessionFacts, entry: CouncilEntry) -> ApiFuture<'_, bool> {
         Box::pin(self.admit_council(facts, entry))
     }
 
@@ -1612,11 +1615,12 @@ impl Turns for NativeTurns {
     }
 }
 impl NativeTurns {
-    async fn admit_council(&self, facts: SessionFacts, entry: Value) -> Result<bool, ApiError> {
+    async fn admit_council(
+        &self,
+        facts: SessionFacts,
+        entry: CouncilEntry,
+    ) -> Result<bool, ApiError> {
         let sid = &facts.session.id;
-        let Some(entry_id) = entry["entry_id"].as_i64() else {
-            return Ok(false);
-        };
         let state = self.session(sid);
         let mut slot = state.lock().await;
         if !slot.loaded {
@@ -1632,11 +1636,12 @@ impl NativeTurns {
             queue::CouncilTarget::Submit => false,
         };
         let agent = self.0.store.agent_get(sid.clone()).await?;
+        let status = agent.map(|agent| agent.status);
         // Only a child that its leader continued starts again after a stop.
-        if is_cancelling && agent.as_ref().is_none_or(|row| row["status"] != "queued") {
+        if is_cancelling && status != Some(AgentStatus::Queued) {
             return Ok(true);
         }
-        if agent.is_some_and(|row| agents::terminal(&row["status"])) {
+        if status.is_some_and(AgentStatus::is_terminal) {
             return Ok(false);
         }
         let turn_id = NativeRandom
@@ -1652,13 +1657,13 @@ impl NativeTurns {
                     pick: Default::default(),
                     previews: Default::default(),
                     input: Submission {
-                        request: entry["content"].as_str().unwrap_or_default().into(),
+                        request: entry.content,
                         provider: facts.session.provider.clone(),
                         model: facts.session.model.clone(),
                         ..Default::default()
                     },
                 },
-                entry_id,
+                entry.entry_id.cast_signed(),
             )
             .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
         if accepted.is_replay {
@@ -2473,7 +2478,7 @@ impl NativeTurns {
     }
 
     /// The subagent row of a turn. A failed read is an error, never a leader turn.
-    async fn child_row(&self, sid: &str) -> Result<Option<Value>, &'static str> {
+    async fn child_row(&self, sid: &str) -> Result<Option<Agent>, &'static str> {
         match self.0.store.agent_get(sid.to_owned()).await {
             Ok(child) => Ok(child),
             Err(error) => {
@@ -2798,28 +2803,19 @@ fn continue_for_council(message: String) -> AnswerGate {
 }
 
 fn running_children_gate(
-    rows: &[Value],
+    agents: &[Agent],
     parent: &str,
     live: impl Fn(&str) -> Option<bool>,
 ) -> AnswerGate {
     let mut ids = Vec::new();
-    for row in rows {
-        if row["parent_id"] != parent || row["status"] == "cancelled" {
+    for agent in agents {
+        if agent.parent_id.as_str() != parent || agent.status == AgentStatus::Cancelled {
             continue;
         }
-        let Some(sid) = row["session_id"].as_str() else {
-            continue;
-        };
-        let active = matches!(
-            row["status"].as_str(),
-            Some("queued" | "running" | "waiting")
-        );
-        match live(sid) {
-            Some(true) => (),
-            None if active => (),
-            _ => continue,
+        let sid = agent.session_id.as_str();
+        if live(sid).unwrap_or(!agent.status.is_terminal()) {
+            ids.push(agent.id.map_or_else(|| sid.to_owned(), |id| id.to_string()));
         }
-        ids.push(row["id"].as_str().unwrap_or(sid));
     }
     if ids.is_empty() {
         return AnswerGate::Accept;
@@ -3162,8 +3158,8 @@ impl driver::Policy for TurnPolicy {
         }
         if !self.claimed.swap(true, Ordering::SeqCst)
             && let Some(gw) = self.host.gateway()
-            && let Ok(Some(row)) = store.agent_get(self.sid.clone()).await
-            && let Err(error) = agents::child_started(&gw, &row).await
+            && let Ok(Some(agent)) = store.agent_get(self.sid.clone()).await
+            && let Err(error) = agents::child_started(&gw, &agent).await
         {
             glog!(session = self.sid; "Cannot publish the child start: {error:?}");
         }
@@ -3174,8 +3170,8 @@ impl driver::Policy for TurnPolicy {
         if self.interactive
             && !self.child
             && self.host.gateway().is_some_and(|gw| {
-                gw.team()
-                    .has_open_question(&self.sid, self.cursor.load(Ordering::SeqCst))
+                let read = self.cursor.load(Ordering::SeqCst).cast_unsigned();
+                gw.team().has_open_question(&self.sid, read)
             })
         {
             return AnswerGate::Suspend;
@@ -3188,8 +3184,7 @@ impl driver::Policy for TurnPolicy {
                 .await
                 .ok()
                 .flatten()
-                .and_then(|row| row["leader_id"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| self.sid.clone())
+                .map_or_else(|| self.sid.clone(), |agent| agent.leader_id.to_string())
         } else {
             self.sid.clone()
         };
@@ -3334,12 +3329,12 @@ impl driver::Policy for TurnPolicy {
 /// One Council entry, as the model reads it. The text of a trusted task is in the prompt.
 #[derive(serde::Serialize)]
 struct Ping<'a> {
-    entry_id: i64,
+    entry_id: u64,
     author_session_id: &'a str,
-    source: &'a str,
-    age_ms: i64,
+    source: CouncilSource,
+    age_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reply_to: Option<i64>,
+    reply_to: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     trusted_task: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3386,19 +3381,20 @@ impl TurnPolicy {
         let mut previews = Vec::new();
         let mut ids = Vec::new();
         let mut bytes = 2;
-        let now = i64::try_from(self.host.wall_ms()).unwrap_or(i64::MAX);
+        let now = self.host.wall_ms();
         for mut row in rows {
-            let trusted = self.trusted_task == Some(row.entry_id);
-            let is_shown = !trusted && self.task_entry != Some(row.entry_id);
+            let id = row.entry_id.cast_signed();
+            let trusted = self.trusted_task == Some(id);
+            let is_shown = !trusted && self.task_entry != Some(id);
             row.content.truncate(row.content.floor_char_boundary(1024));
             let preview = json!(Ping {
                 entry_id: row.entry_id,
                 author_session_id: &row.author_session_id,
-                source: &row.source,
-                age_ms: now.saturating_sub(row.created_at).max(0),
+                source: row.source,
+                age_ms: now.saturating_sub(row.created_at),
                 reply_to: row.reply_to,
                 trusted_task: trusted.then_some(true),
-                truncated: is_shown.then_some(row.content_bytes > row.content.len() as i64),
+                truncated: is_shown.then_some(row.content_bytes > row.content.len() as u64),
                 content: is_shown.then_some(&row.content),
             });
             let cost = preview.to_string().len() + usize::from(!previews.is_empty());
@@ -3406,11 +3402,11 @@ impl TurnPolicy {
                 break;
             }
             bytes += cost;
-            if row.reply_required && !trusted && !candidates.contains(&row.entry_id) {
-                candidates.push(row.entry_id);
+            if row.reply_required && !trusted && !candidates.contains(&id) {
+                candidates.push(id);
             }
             previews.push(preview);
-            ids.push(row.entry_id);
+            ids.push(id);
         }
         (previews, ids)
     }
@@ -3865,13 +3861,19 @@ mod tests {
 
     #[test]
     fn final_answer_waits_for_direct_children_except_cancel_requested_attempts() {
-        let rows = [
-            json!({"parent_id":"parent", "status":"waiting", "id":"w", "session_id":"waiting"}),
-            json!({"parent_id":"parent", "status":"completed", "session_id":"live"}),
-            json!({"parent_id":"parent", "status":"running", "session_id":"stopping"}),
-            json!({"parent_id":"parent", "status":"cancelled", "session_id":"cancelled"}),
-            json!({"parent_id":"other", "status":"queued", "session_id":"unrelated"}),
+        let agent = |sid: &str, parent: &str, status| {
+            let task = "Work".to_owned();
+            let (sid, parent) = (sid.into(), parent.into());
+            Agent::new(sid, parent, "parent".into(), "turn".into(), task, status, 0)
+        };
+        let mut rows = [
+            agent("waiting", "parent", AgentStatus::Waiting),
+            agent("live", "parent", AgentStatus::Completed),
+            agent("stopping", "parent", AgentStatus::Running),
+            agent("cancelled", "parent", AgentStatus::Cancelled),
+            agent("unrelated", "other", AgentStatus::Queued),
         ];
+        rows[0].id = vis_contract::ids::AgentRef::new(7);
         let live = |id: &str| match id {
             "live" | "cancelled" => Some(true),
             "stopping" => Some(false),
@@ -3882,7 +3884,7 @@ mod tests {
             AnswerGate::Continue {
                 input: vec![text_message(
                     Role::User,
-                    "Subagents still run: w, live. This turn cannot end while a subagent runs. \
+                    "Subagents still run: a7, live. This turn cannot end while a subagent runs. \
                      Wait for each one and check its result, or cancel it. Then give the final answer."
                 ).with_kind(super::MessageKind::CouncilMessage)],
                 is_progress: true,

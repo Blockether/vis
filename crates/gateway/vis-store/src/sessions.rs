@@ -1,4 +1,6 @@
 use crate::prelude::*;
+pub use vis_contract::gateway::ModelPref;
+use vis_contract::gateway::{SessionGoal, SessionOrigin};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointIdentity {
@@ -54,7 +56,7 @@ pub struct NewSession {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub claimed: Option<bool>,
-    pub origin: Option<Value>,
+    pub origin: Option<SessionOrigin>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -66,7 +68,7 @@ pub struct Session {
     pub runtime_id: String,
     pub external_id: Option<String>,
     pub title: Option<String>,
-    pub goal: Option<Value>,
+    pub goal: Option<SessionGoal>,
     pub model: Option<String>,
     pub version: i64,
     pub created_at: i64,
@@ -77,7 +79,7 @@ pub struct Session {
     pub space_ids: Vec<String>,
     pub favorite_rank: Option<i64>,
     pub archived_at: Option<i64>,
-    pub origin: Option<Value>,
+    pub origin: Option<SessionOrigin>,
     pub imported_from: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
@@ -95,7 +97,7 @@ pub struct SessionListRow {
     pub channel: String,
     pub external_id: Option<String>,
     pub title: Option<String>,
-    pub goal: Option<Value>,
+    pub goal: Option<SessionGoal>,
     pub version: i64,
     pub fork_count: i64,
     pub created_at: i64,
@@ -127,15 +129,6 @@ pub struct ForkedFrom {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ModelPref {
-    pub provider: Option<String>,
-    pub model: String,
-    /// The pinned account of `provider`. None: the router picks the account.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SessionState {
     pub state_id: String,
     pub version: i64,
@@ -163,7 +156,7 @@ pub struct DeletedSessionTree {
     pub extension_session_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SessionPageFacts {
     pub session: Session,
     pub state_id: Option<String>,

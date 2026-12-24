@@ -427,11 +427,17 @@ impl Factories for NativeExecution {
                 .as_ref()
                 .and_then(|features| features.get("model_priority"))
                 .and_then(|routes| routes.get(0))
-                .or(facts.session.model_pref.as_ref())
                 .and_then(|pin| {
                     Some(Route {
                         provider: pin["provider"].as_str()?.into(),
                         model: pin["model"].as_str()?.into(),
+                    })
+                })
+                .or_else(|| {
+                    let pin = facts.session.model_pref.as_ref()?;
+                    Some(Route {
+                        provider: pin.provider.clone(),
+                        model: pin.model.clone(),
                     })
                 });
             let provider = self.provider.clone();

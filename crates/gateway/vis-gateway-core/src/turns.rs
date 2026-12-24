@@ -1,6 +1,7 @@
 //! Host admission, execution and read port for session turns.
 use crate::{ApiError, Response, services::ApiFuture, store::SessionFacts};
 use serde_json::{Value, json};
+use vis_contract::council::{CouncilEntry, CouncilOrigin};
 
 pub mod slashes;
 
@@ -90,7 +91,7 @@ pub trait Turns: Send + Sync {
     }
 
     /// Capture trusted coordinates for this activation, not fields from the caller.
-    fn council_source(&self, _session: &str, _activation: &str) -> Option<Value> {
+    fn council_source(&self, _session: &str, _activation: &str) -> Option<CouncilOrigin> {
         None
     }
 
@@ -99,7 +100,7 @@ pub trait Turns: Send + Sync {
     }
 
     /// Admit a host-owned Council turn. An idle session without execution returns false.
-    fn council_turn(&self, _session: SessionFacts, _entry: Value) -> ApiFuture<'_, bool> {
+    fn council_turn(&self, _session: SessionFacts, _entry: CouncilEntry) -> ApiFuture<'_, bool> {
         Box::pin(async { Ok(false) })
     }
 

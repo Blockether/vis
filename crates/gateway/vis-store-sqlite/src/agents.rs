@@ -1,12 +1,17 @@
 use crate::sql;
 use crate::types::*;
-use crate::{Result, SqliteStore, column_error, json_col, new_id, now_ms, one, rows};
+use crate::{Result, SqliteStore, column_error, json_col, new_id, now_ms, one, read_word, rows};
 use rusqlite::{Connection, Row, params, types::ValueRef};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_contract::agents::{
-    AgentOutcome, AgentRole, AgentRun, AgentRunStatus, AgentStatus, TeamClock, TeamCounts,
+use vis_contract::{
+    agents::{
+        AgentMoment, AgentMomentKind, AgentOutcome, AgentRole, AgentRun, AgentRunStatus,
+        AgentStatus, TeamClock, TeamCounts,
+    },
+    content::Block,
+    ids::AgentRef,
 };
 use vis_store::Error as StoreError;
 
@@ -15,7 +20,7 @@ fn now() -> u64 {
     u64::try_from(now_ms()).unwrap_or(0)
 }
 
-const COLUMNS: &str = "session_id,parent_id,leader_id,team_id,task,role,status,iterations_used,inherited_turns,spawn_key,spawn_fingerprint,created_at,resumed_turns,resumed_at,title,result,outcome,finished_at,ordinal,after,runs,worked_ms,turn_ids,started_at";
+const COLUMNS: &str = "session_id,parent_id,leader_id,team_id,task,role,status,iterations_used,inherited_turns,spawn_fingerprint,created_at,resumed_turns,resumed_at,title,result,outcome,finished_at,ordinal,after,runs,worked_ms,turn_ids,started_at";
 
 fn read_json<T: serde::de::DeserializeOwned>(
     r: &Row<'_>,
@@ -26,22 +31,6 @@ fn read_json<T: serde::de::DeserializeOwned>(
         .map(serde_json::from_str)
         .transpose()
         .map_err(|e| column_error(r, col, e))
-}
-
-/// A status or an outcome. A word that the contract does not have is an error of the column.
-fn read_word<T>(
-    r: &Row<'_>,
-    col: &str,
-    from_wire: fn(&str) -> Option<T>,
-) -> rusqlite::Result<Option<T>> {
-    let text = r.get_ref(col)?.as_str_or_null();
-    let Some(text) = text.map_err(|error| column_error(r, col, error))? else {
-        return Ok(None);
-    };
-    from_wire(text).map(Some).ok_or_else(|| {
-        let message = format!("Unknown word {text:?} in column {col}.");
-        column_error(r, col, std::io::Error::other(message))
-    })
 }
 
 fn read_status(r: &Row<'_>) -> rusqlite::Result<AgentStatus> {
@@ -117,7 +106,6 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
         role: read_role(r)?,
         iterations_used: r.get("iterations_used")?,
         inherited_turns: r.get("inherited_turns")?,
-        spawn_key: r.get("spawn_key")?,
         spawn_fingerprint: r.get("spawn_fingerprint")?,
         created_at: r.get("created_at")?,
         resumed_turns: r.get("resumed_turns")?,
@@ -125,11 +113,11 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
         title: r.get("title")?,
         result: r.get("result")?,
         outcome: read_word(r, "outcome", AgentOutcome::from_wire)?,
-        id: r.get::<_, Option<i64>>("ordinal")?.map(|n| format!("a{n}")),
-        after: read_json::<Vec<i64>>(r, "after")?
+        id: r.get::<_, Option<u64>>("ordinal")?.and_then(AgentRef::new),
+        after: read_json::<Vec<u64>>(r, "after")?
             .unwrap_or_default()
             .into_iter()
-            .map(|n| format!("a{n}"))
+            .filter_map(AgentRef::new)
             .collect(),
         runs: read_json(r, "runs")?.unwrap_or_default(),
         worked_ms,
@@ -144,6 +132,10 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
 
 fn agent_info(db: &Connection, sid: &str) -> Result<Option<AgentRow>> {
     one(db, sql::AGENT_INFO, [sid], agent_row)
+}
+
+fn agent_spawned(db: &Connection, parent: &str, key: &str) -> Result<Option<AgentRow>> {
+    one(db, sql::AGENT_SPAWN_KEY, params![parent, key], agent_row)
 }
 
 pub(crate) fn agent_many(db: &Connection, ids: &str) -> Result<BTreeMap<String, AgentRow>> {
@@ -373,19 +365,12 @@ impl AgentStore for SqliteStore {
             if patch.expected_status.is_some_and(|status| status != before.status) {
                 return Ok(Some(before));
             }
-            let runs=patch.runs.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
-            let turns=patch.turn_ids.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
-            let end=if patch.worked_ms.is_none() {
-                patch.finished_at.flatten().or_else(||patch.status.and_then(AgentRunStatus::of).map(|_|now()))
-            } else {None};
+            let end=patch.finished_at.or_else(||patch.status.and_then(AgentRunStatus::of).map(|_|now()));
             let accrual=if let (Some(end),None,Some(start))=(end,before.finished_at,before.started_at) {end.saturating_sub(start)} else {0};
-            let finished_at=end.map(|end|before.finished_at.or(Some(end))).unwrap_or_else(||patch.finished_at.unwrap_or(before.finished_at));
-            let worked_ms=patch.worked_ms.unwrap_or_else(||before.worked_ms.saturating_add(accrual));
-            db.execute("UPDATE session_agent SET status=coalesce(?2,status),resumed_turns=coalesce(?3,resumed_turns),resumed_at=?4,started_at=?5,finished_at=?6,
-                result=?7,outcome=?8,runs=CASE WHEN ?9 THEN ?10 ELSE runs END,turn_ids=CASE WHEN ?11 THEN ?12 ELSE turn_ids END,worked_ms=?13
-                WHERE session_id=?1",params![sid,patch.status.map(AgentStatus::wire),patch.resumed_turns,patch.resumed_at.unwrap_or(before.resumed_at),patch.started_at.unwrap_or(before.started_at),finished_at,
-                    patch.result.as_ref().unwrap_or(&before.result),patch.outcome.unwrap_or(before.outcome).map(AgentOutcome::wire),patch.runs.is_some(),runs,patch.turn_ids.is_some(),turns,worked_ms])?;
-            if patch.status.is_some()||patch.resumed_at.is_some()||patch.started_at.is_some()||patch.finished_at.is_some()||patch.runs.is_some()||patch.turn_ids.is_some(){refresh_teams(db,&before.leader_id)?;}
+            db.execute("UPDATE session_agent SET status=coalesce(?2,status),finished_at=?3,result=coalesce(?4,result),outcome=coalesce(?5,outcome),worked_ms=?6
+                WHERE session_id=?1",params![sid,patch.status.map(AgentStatus::wire),before.finished_at.or(end),
+                    patch.result,patch.outcome.map(AgentOutcome::wire),before.worked_ms.saturating_add(accrual)])?;
+            if patch.status.is_some()||patch.finished_at.is_some(){refresh_teams(db,&before.leader_id)?;}
             agent_info(db,sid)
         })
     }
@@ -406,9 +391,8 @@ impl AgentStore for SqliteStore {
         })
     }
 
-    fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> vis_store::Result<Option<AgentRow>> {
+    fn agent_resume(&self, sid: &str, turns: u64, now: u64) -> vis_store::Result<Option<AgentRow>> {
         self.write(|db|{
-            let now=u64::try_from(now).map_err(|_|crate::Error::Invalid("The time of a follow-up is before 1970."))?;
             let Some(a)=agent_info(db,sid)? else{return Ok(None)};
             if a.status.is_active() {return Ok(None)}
             let marks=rows(db,&format!("{} SELECT q.id,q.created_at FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY q.created_at,c.depth DESC,q.position",crate::turns::CHAIN),[&a.leader_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?;
@@ -427,23 +411,19 @@ impl AgentStore for SqliteStore {
         })
     }
 
+    fn agent_spawned(&self, parent: &str, key: &str) -> vis_store::Result<Option<AgentRow>> {
+        self.read(|db| agent_spawned(db, parent, key))
+    }
+
     fn agent_create(&self, input: &AgentCreate) -> vis_store::Result<AgentRow> {
         let parent = &input.parent;
         let id = &input.id;
         let at = input.created_at;
-        let after = input
-            .after
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
+        let after: Vec<_> = input.after.iter().map(|task| task.number()).collect();
+        let after = as_nonempty_json(&after)?;
         let checkpoint = encode_checkpoint(&input.checkpoint)?;
         self.write(|db| {
-            if let Some(previous) = one(
-                db,
-                sql::AGENT_SPAWN_KEY,
-                params![parent, input.key],
-                agent_row,
-            )? {
+            if let Some(previous) = agent_spawned(db, parent, &input.key)? {
                 return Ok(previous);
             }
             let root_id = new_id(db)?;
@@ -486,44 +466,74 @@ impl AgentStore for SqliteStore {
         })
     }
 
-    fn agent_timeline(&self, sid: &str, since: i64) -> vis_store::Result<Vec<Value>> {
+    fn agent_timeline(&self, sid: &str, since: u64) -> vis_store::Result<Vec<AgentMoment>> {
         self.read(|db| {
-            let turns = rows(db,sql::AGENT_TIMELINE,params![sid,since],|r|Ok((r.get::<_,i64>(1)?,r.get::<_,String>(2)?)))?;
+            let turns = rows(db, sql::AGENT_TIMELINE, params![sid, since], |r| {
+                Ok((r.get(1)?, r.get::<_, String>(2)?))
+            })?;
             let mut out = Vec::new();
-            for (index,(at,state)) in turns.into_iter().enumerate() {
-                out.push(serde_json::json!({"at":at,"kind":if index == 0 { "started" } else { "continued" }}));
-                let steps = rows(db,sql::AGENT_TIMELINE_STEPS,[state],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<String>>(2)?,json_col(r,"council_publications")?)))?;
-                for (start,end,note,published) in steps {
-                    let at = end.unwrap_or(start);
-                    if let Some(note) = note.filter(|s| !s.trim().is_empty()) {
-                        out.push(serde_json::json!({"at":at,"kind":"note","text":note.chars().take(600).collect::<String>()}));
-                    }
-                    if let Some(Value::Array(entries)) = published {
-                        for entry in entries {
-                            let Some(id) = entry["entry_id"].as_i64() else { continue };
-                            if let Some(content) = one(db,sql::COUNCIL_GET,[id],|r|crate::blob_text(r,"content"))?.flatten().filter(|s| !s.trim().is_empty()) {
-                                out.push(serde_json::json!({"at":at,"kind":"message","text":content.chars().take(600).collect::<String>()}));
-                            }
-                        }
-                    }
-                }
+            for (index, (at, state)) in turns.into_iter().enumerate() {
+                let kind = if index == 0 {
+                    AgentMomentKind::Started
+                } else {
+                    AgentMomentKind::Continued
+                };
+                out.push(AgentMoment::new(at, kind));
+                add_steps(db, &state, &mut out)?;
             }
             Ok(out)
         })
     }
 
-    fn agent_answer_content(&self, sid: &str, after: i64) -> vis_store::Result<Option<Value>> {
+    fn agent_answer(&self, sid: &str, after: u64) -> vis_store::Result<Option<Vec<Block>>> {
         self.read(|db| {
-            one(db, sql::AGENT_ANSWER, params![sid, after], |r| {
+            let text = one(db, sql::AGENT_ANSWER, params![sid, after], |r| {
                 r.get::<_, Option<String>>(0)
-            })
-            .and_then(|v| {
-                v.flatten()
-                    .map(|text| Ok(serde_json::from_str(&text)?))
-                    .transpose()
-            })
+            })?;
+            let content = text.flatten().map(|text| serde_json::from_str(&text));
+            Ok(content.transpose()?.and_then(Block::read_all))
         })
     }
+}
+
+/// Add the notes and the Council messages of one turn.
+fn add_steps(db: &Connection, turn: &str, out: &mut Vec<AgentMoment>) -> Result<()> {
+    let mut add = |at: u64, kind: AgentMomentKind, text: Option<String>| {
+        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+            out.push(AgentMoment {
+                text: Some(text.chars().take(600).collect()),
+                ..AgentMoment::new(at, kind)
+            });
+        }
+    };
+    let steps = rows(db, sql::AGENT_TIMELINE_STEPS, [turn], |r| {
+        let end: Option<u64> = r.get(1)?;
+        let at = end.map_or_else(|| r.get(0), Ok)?;
+        Ok((at, r.get(2)?, json_col(r, "council_publications")?))
+    })?;
+    for (at, note, published) in steps {
+        add(at, AgentMomentKind::Note, note);
+        for entry in published.and_then(publications).unwrap_or_default() {
+            let content = |r: &Row<'_>| crate::blob_text(r, "content");
+            let content = one(db, sql::COUNCIL_GET, [entry.entry_id], content)?;
+            add(at, AgentMomentKind::Message, content.flatten());
+        }
+    }
+    Ok(())
+}
+
+/// The part of a stored publication that names its entry.
+#[derive(serde::Deserialize)]
+struct Published {
+    entry_id: i64,
+}
+
+fn publications(stored: Value) -> Option<Vec<Published>> {
+    let Value::Array(entries) = stored else {
+        return None;
+    };
+    let read = |entry| serde_json::from_value(entry).ok();
+    Some(entries.into_iter().filter_map(read).collect())
 }
 
 #[cfg(test)]
@@ -531,6 +541,10 @@ mod tests {
     use super::*;
     use crate::{NewProject, NewSession};
     use serde_json::json;
+    use vis_contract::agents::Agent;
+
+    /// SQLite has no greater number.
+    const LATE: u64 = i64::MAX as u64;
 
     fn sessions() -> (SqliteStore, String, String, String) {
         let db = SqliteStore::memory().unwrap();
@@ -573,14 +587,9 @@ mod tests {
         }
         let notes = || db.agent_latest_notes(std::slice::from_ref(&child)).unwrap();
         assert_eq!(notes()[&child], "Inspecting the worker.");
-        db.agent_update(
-            &child,
-            &AgentPatch {
-                resumed_turns: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        db.agent_claim_iteration(&child).unwrap();
+        db.agent_end_orphan(&child).unwrap();
+        db.agent_resume(&child, 1, now()).unwrap().unwrap();
         assert!(notes().is_empty());
     }
 
@@ -739,12 +748,12 @@ mod tests {
         assert_eq!(end.finished_at, Some(30));
         assert_eq!(end.worked_ms, 10);
         assert_eq!(db.agent_end_orphan(&child).unwrap(), Some(end));
-        let resumed = db.agent_resume(&child, 0, i64::MAX).unwrap().unwrap();
+        let resumed = db.agent_resume(&child, 0, LATE).unwrap().unwrap();
         assert_eq!(resumed.status, AgentStatus::Queued);
         assert_eq!(resumed.runs[0].start, 20);
         assert_eq!(resumed.runs[0].end, 30);
         assert_eq!(resumed.turn_ids, ["team", lead_turn.as_str()]);
-        assert!(db.agent_resume(&child, 0, i64::MAX).unwrap().is_none());
+        assert!(db.agent_resume(&child, 0, LATE).unwrap().is_none());
         assert_eq!(
             db.latest_child_turn(&leader).unwrap().turn.unwrap().id,
             lead_turn
@@ -791,21 +800,14 @@ mod tests {
     fn dispatch_failure_does_not_replace_a_cancelled_status() {
         let (db, _, child, _) = sessions();
         let cancelled = db
-            .agent_update(
-                &child,
-                &AgentPatch {
-                    status: Some(AgentStatus::Cancelled),
-                    ..Default::default()
-                },
-            )
+            .agent_update(&child, &AgentStatus::Cancelled.into())
             .unwrap();
         let attempted = db
             .agent_update(
                 &child,
                 &AgentPatch {
                     expected_status: Some(AgentStatus::Queued),
-                    status: Some(AgentStatus::Failed),
-                    ..Default::default()
+                    ..AgentStatus::Failed.into()
                 },
             )
             .unwrap();
@@ -831,9 +833,6 @@ mod tests {
         let agent = db.agent_info(&child).unwrap().unwrap();
         assert_eq!(agent.busy_started_at, Some(started));
         assert!(agent.elapsed_ms >= 6_000, "{}", agent.elapsed_ms);
-        let wire = serde_json::to_value(&agent).unwrap();
-        assert!(wire["elapsed_ms"].as_i64().unwrap() >= 6_000);
-        assert!(wire.get("busy_since").is_none());
         let clock = db.team_clocks(&leader).unwrap()["team"].clone();
         assert_eq!(clock.busy_started_at, Some(started));
         assert!(clock.elapsed_ms.unwrap() >= 5_000, "{clock:?}");
@@ -852,9 +851,8 @@ mod tests {
         assert_eq!((clock.worked_ms, clock.busy_started_at), (0, Some(started)));
         assert!(clock.elapsed_ms.is_some());
         let patch = AgentPatch {
-            status: Some(AgentStatus::Completed),
-            finished_at: Some(Some(started + 30)),
-            ..Default::default()
+            finished_at: Some(started + 30),
+            ..AgentStatus::Completed.into()
         };
         let ended = db.agent_update(&child, &patch).unwrap().unwrap();
         assert_eq!(ended.worked_ms, 30);
@@ -883,12 +881,14 @@ mod tests {
         );
     }
 
-    /// The gateway core reads these rows as JSON.
+    /// Clients get these rows as JSON.
     #[test]
     fn each_row_keeps_its_json() {
         let (db, leader, child, _) = sessions();
         let read = || {
-            let mut row = json!(db.agent_info(&child).unwrap().unwrap());
+            let row = db.agent_info(&child).unwrap().unwrap();
+            assert_eq!(row.spawn_fingerprint, "f");
+            let mut row = json!(Agent::from(row));
             let elapsed = row.as_object_mut().unwrap().remove("elapsed_ms");
             assert!(elapsed.unwrap().is_u64());
             row
@@ -896,7 +896,7 @@ mod tests {
         let mut row = json!({
             "session_id":child, "parent_id":leader, "leader_id":leader, "team_id":"team",
             "task":"check", "role":"research", "status":"queued", "iterations_used":0,
-            "inherited_turns":0, "spawn_key":"k", "spawn_fingerprint":"f", "created_at":1,
+            "inherited_turns":0, "created_at":1,
             "resumed_turns":0, "resumed_at":null, "worked_ms":0
         });
         let set = |assignments: &str| {
@@ -937,7 +937,7 @@ mod tests {
                 json!({
                     "session_id":child, "parent_id":leader, "leader_id":leader, "team_id":"team",
                     "task":"check", "role":role, "status":"completed", "iterations_used":529,
-                    "inherited_turns":0, "spawn_key":"k", "spawn_fingerprint":"f", "created_at":1,
+                    "inherited_turns":0, "created_at":1,
                     "resumed_turns":2, "resumed_at":15, "title":"Title", "result":"Done.",
                     "outcome":outcome, "started_at":20, "finished_at":30, "id":"a3",
                     "after":["a1","a2"], "worked_ms":40, "turn_ids":["team","t2"],

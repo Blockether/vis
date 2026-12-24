@@ -23,7 +23,6 @@ fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<St
         space_id: Some("group".into()),
         author_session_id: "lead".into(),
         activation_id: "lead-run".into(),
-        source: "host".into(),
         content: "ping".into(),
         title: Some("task".into()),
         reply_required: required,
@@ -35,7 +34,8 @@ fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<St
         .council_insert(&ping, &[sid.to_owned()], false)
         .unwrap()
         .entry
-        .entry_id;
+        .entry_id
+        .cast_signed();
     let mut queue = SessionQueue::new(sid.into());
     let mut launches = Vec::new();
     let mut admitted: Option<String> = None;

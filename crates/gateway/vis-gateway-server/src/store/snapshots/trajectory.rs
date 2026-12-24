@@ -1,6 +1,11 @@
 use super::*;
+use serde::Deserialize as _;
 use std::collections::{BTreeMap, BTreeSet};
-use vis_gateway_core::snapshot::trajectory::{Budget, Parent, Trajectory, add_children};
+use vis_contract::content::Block;
+use vis_gateway_core::snapshot::trajectory::{
+    Budget, CacheWarm, Document, ExtraMetrics, File, Metrics, ModelCall, Parent, StoredTurn,
+    Trajectory,
+};
 
 fn map_err(_: db::Error) -> ApiError {
     unreadable()
@@ -38,9 +43,48 @@ pub(super) fn run(
         scrub: &mut scrub,
         budget: Budget::new(limit),
     };
-    let mut value = build.document(&top, info.as_ref(), 0)?;
+    let mut value = build.document(&top, info.as_ref(), 0)?.json;
     scrub.json(&mut value);
     Ok(Some(value))
+}
+
+fn answer(content: Value) -> Vec<Block> {
+    let Value::Array(blocks) = content else {
+        return Vec::new();
+    };
+    blocks.into_iter().filter_map(Block::read).collect()
+}
+
+fn warms(health: &Value) -> Vec<CacheWarm> {
+    let warms = health["cache-warms"].as_array().into_iter().flatten();
+    warms
+        .filter_map(|warm| CacheWarm::deserialize(warm).ok())
+        .collect()
+}
+
+fn model_call(call: db::Iteration, files: Vec<File>) -> ModelCall {
+    ModelCall {
+        position: call.position,
+        created_at: call.created_at,
+        finished_at: call.finished_at,
+        provider: call.llm_actual_provider,
+        model: call.llm_actual_model,
+        thinking: call.thinking,
+        prose: call.assistant_prose,
+        metrics: Metrics {
+            prompt_tokens: call.input_tokens,
+            completion_tokens: call.output_tokens,
+            cached_tokens: call.input_cache_read_tokens,
+            cost_usd: call.cost_usd,
+            extra: ExtraMetrics {
+                cache_creation_tokens: call.input_cache_write_tokens,
+                reasoning_tokens: call.output_reasoning_tokens,
+            },
+        },
+        warms: call.request_health.as_ref().map(warms).unwrap_or_default(),
+        files,
+        calls: call.forms,
+    }
 }
 
 struct Builder<'a> {
@@ -59,7 +103,7 @@ impl Builder<'_> {
         facts: &SessionFacts,
         info: Option<&db::AgentRow>,
         depth: usize,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<Document, ApiError> {
         let s = &facts.session;
         let sid = &s.id;
         if depth > 12 || self.done.len() >= 128 {
@@ -73,35 +117,42 @@ impl Builder<'_> {
                 .include(redact::new(self.home, Some(root), String::new()));
         }
         let mut trajectory = Trajectory::new(s);
-        let mut attachments = BTreeMap::<String, Vec<Value>>::new();
+        let mut attachments = BTreeMap::<String, Vec<File>>::new();
         for row in self.store.session_attachments_meta(sid).map_err(map_err)? {
             let info = row.attachment.info;
             if info.audience != "model" {
-                attachments.entry(row.iteration_id.unwrap_or(row.turn_soul_id)).or_default()
-                    .push(json!({"filename":info.filename,"media_type":info.media_type,"size_bytes":info.size}));
+                attachments
+                    .entry(row.iteration_id.unwrap_or(row.turn_soul_id))
+                    .or_default()
+                    .push(File {
+                        filename: info.filename,
+                        media_type: info.media_type,
+                        size_bytes: info.size,
+                    });
             }
         }
         for row in self.store.session_turns(sid).map_err(map_err)? {
-            let steps = self
+            let calls = self
                 .store
                 .turn_iterations(&row.meta.id, db::IterationReadOptions::default())
-                .map_err(map_err)?
-                .into_iter()
-                .map(|it| {
-                    let files = attachments.remove(&it.id);
-                    let mut step = json!(it);
-                    if let Some(files) = files {
-                        step["attachments"] = json!(files);
-                    }
-                    step
-                })
-                .collect::<Vec<_>>();
-            let request = super::super::turn_request(&row);
-            let files = attachments.remove(&row.meta.id);
-            let mut row = json!(row);
-            row["request"] = json!(request);
-            row["attachments"] = json!(files);
-            trajectory.turn(&mut self.budget, &row, &steps)?;
+                .map_err(map_err)?;
+            let mut files = |id: &str| attachments.remove(id).unwrap_or_default();
+            let calls = calls.into_iter().map(|call| {
+                let files = files(&call.id);
+                model_call(call, files)
+            });
+            let turn = StoredTurn {
+                calls: calls.collect(),
+                position: row.meta.position,
+                created_at: row.meta.created_at,
+                request: super::super::turn_request(&row),
+                files: files(&row.meta.id),
+                answer: answer(row.content),
+                input_tokens: row.input_tokens,
+                output_tokens: row.output_tokens,
+                cached_tokens: row.input_cache_read_tokens,
+            };
+            trajectory.turn(&mut self.budget, turn)?;
         }
         let cwd = if let Some(pid) = &s.project_id {
             self.store
@@ -128,7 +179,7 @@ impl Builder<'_> {
                 children.push(row);
             }
         }
-        add_children(&mut result, children);
+        result.add_children(children);
         Ok(result)
     }
 }

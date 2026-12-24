@@ -2,26 +2,21 @@
 //! token by itself, with no browser.
 
 use super::{
-    Login, Reply, auth_of, authorize_resource, client_auth, dpop, now, protected, refuse,
-    secret_destination, text, token_auth_method, token_row, wants_dpop,
+    Found, Login, Reply, SignIn, Target, client_auth, client_auth_method, dpop, error_code, now,
+    protected, refuse,
+    shapes::{ClientAuth, Grant, ServerMeta, TokenAnswer},
+    signed_in, wants_dpop,
 };
-use serde_json::{Value, json};
 use std::path::PathBuf;
 use vis_gateway_core::{
     ApiError,
     mcp::{Definition, fault},
     store::SettingOwner,
 };
-use vis_llm_providers::ports::{Headers, Method};
+use vis_llm_providers::ports::Headers;
 use vis_mcp::{HttpMcp, challenge_param};
 
 const JWT_BEARER: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
-const GRANTS: [&str; 3] = ["client_credentials", "jwt_bearer", "enterprise_managed"];
-
-/// The grant of `def` that needs no person, if it has one.
-pub(in crate::host::mcp) fn machine(def: &Definition) -> Option<&str> {
-    text(auth_of(def), "grant").filter(|grant| GRANTS.contains(grant))
-}
 
 /// A refusal of the `auth` block of `server`, in the words of Vis.
 fn failure(server: &str, message: &str) -> ApiError {
@@ -34,14 +29,25 @@ fn failure(server: &str, message: &str) -> ApiError {
 
 /// The value of `key` when it is not an environment reference that the
 /// gateway did not resolve.
-fn plain<'a>(server: &str, auth: &'a Value, key: &str) -> Result<Option<&'a str>, ApiError> {
-    match text(auth, key) {
+fn plain<'a>(
+    server: &str,
+    key: &str,
+    value: Option<&'a String>,
+) -> Result<Option<&'a str>, ApiError> {
+    match value {
         Some(value) if value.contains("${") => Err(failure(
             server,
             &format!("`auth.{key}` names an environment variable that the gateway does not set."),
         )),
-        value => Ok(value),
+        value => Ok(value.map(String::as_str)),
     }
+}
+
+/// A secret of the `auth` block: its text, or the path of the file that has it.
+struct Secret<'a> {
+    key: &'static str,
+    text: Option<&'a String>,
+    file: Option<&'a String>,
 }
 
 async fn read_file(path: PathBuf) -> Option<String> {
@@ -61,176 +67,140 @@ async fn read_file(path: PathBuf) -> Option<String> {
     .filter(|text| !text.is_empty())
 }
 
-/// The text under `key` of `auth`, or the text of the file under `<key>_file`.
-/// A file is read for each grant: a platform replaces a workload token while
-/// the gateway runs. Only a server of the user settings can name a file.
-async fn configured_text(
-    owner: &SettingOwner,
-    server: &str,
-    auth: &Value,
-    key: &str,
-) -> Result<String, ApiError> {
-    if let Some(value) = plain(server, auth, key)? {
-        return Ok(value.into());
-    }
-    let file = format!("{key}_file");
-    let Some(path) = text(auth, &file) else {
-        let grant = text(auth, "grant").unwrap_or_default();
-        return Err(failure(
-            server,
-            &format!("`auth` has no `{key}` for the grant `{grant}`."),
-        ));
-    };
-    if *owner != SettingOwner::Global {
-        return Err(failure(
-            server,
-            &format!("only a server of the user settings can read `auth.{file}`."),
-        ));
-    }
-    read_file(path.into())
-        .await
-        .ok_or_else(|| failure(server, &format!("cannot read `auth.{file}`.")))
+/// One run of a grant for a server.
+struct Request<'a> {
+    owner: &'a SettingOwner,
+    server: &'a str,
+    target: &'a Target,
+    grant: Grant,
+    found: &'a Found,
+    scope: Option<&'a str>,
 }
 
-fn granted(server: &str, step: &str, reply: Reply) -> Result<Value, ApiError> {
-    match reply.body {
-        Some(body) if reply.status < 400 && text(&body, "access_token").is_some() => Ok(body),
-        body => {
-            let error = body
-                .as_ref()
-                .and_then(|b| text(b, "error"))
-                .filter(|e| e.len() <= 64 && e.bytes().all(|b| b.is_ascii_graphic()))
-                .map(|e| format!(" ({e})"))
-                .unwrap_or_default();
-            Err(failure(
-                server,
-                &format!("the {step} answered HTTP {}{error}.", reply.status),
-            ))
+impl Request<'_> {
+    fn failure(&self, message: &str) -> ApiError {
+        failure(self.server, message)
+    }
+
+    /// The text of `secret`. A file is read for each grant: a platform replaces a
+    /// workload token while the gateway runs. Only a server of the user settings can
+    /// name a file.
+    async fn text(&self, secret: Secret<'_>) -> Result<String, ApiError> {
+        let Secret { key, text, file } = secret;
+        if let Some(value) = plain(self.server, key, text)? {
+            return Ok(value.into());
+        }
+        let path = file.ok_or_else(|| {
+            let grant = self.grant.wire();
+            self.failure(&format!("`auth` has no `{key}` for the grant `{grant}`."))
+        })?;
+        if *self.owner != SettingOwner::Global {
+            return Err(self.failure(&format!(
+                "only a server of the user settings can read `auth.{key}_file`."
+            )));
+        }
+        read_file(path.into())
+            .await
+            .ok_or_else(|| self.failure(&format!("cannot read `auth.{key}_file`.")))
+    }
+
+    /// The answer of `step` when it has a token.
+    fn granted(&self, step: &str, reply: Reply) -> Result<(String, TokenAnswer), ApiError> {
+        let mut answer = reply.answer;
+        let token = answer
+            .as_mut()
+            .filter(|_| reply.status < 400)
+            .and_then(|answer| answer.access_token.take());
+        match (token, answer) {
+            (Some(token), Some(answer)) => Ok((token, answer)),
+            (_, answer) => Err(self.failure(&format!(
+                "the {step} answered HTTP {}{}.",
+                reply.status,
+                error_code(answer.as_ref())
+            ))),
         }
     }
-}
 
-/// The client assertion that a private key signs (private_key_jwt).
-async fn signed_client(
-    owner: &SettingOwner,
-    server: &str,
-    grant: &str,
-    auth: &Value,
-    client: Option<&str>,
-    issuer: &str,
-) -> Result<String, ApiError> {
-    let pem = configured_text(owner, server, auth, "private_key").await?;
-    let client = client.ok_or_else(|| {
-        failure(
-            server,
-            &format!("`auth` has no `client_id` for the grant `{grant}`."),
-        )
-    })?;
-    dpop::client_assertion(client, issuer, &pem, text(auth, "signing_algorithm"), now())
-        .map_err(|refusal| failure(server, &refusal.text()))
-}
+    /// The client assertion that a private key signs (private_key_jwt).
+    async fn signed_client(&self, key: Secret<'_>) -> Result<String, ApiError> {
+        let auth = &self.target.auth;
+        let pem = self.text(key).await?;
+        let client = auth.client_id.as_deref().ok_or_else(|| {
+            let grant = self.grant.wire();
+            self.failure(&format!(
+                "`auth` has no `client_id` for the grant `{grant}`."
+            ))
+        })?;
+        let algorithm = auth.signing_algorithm.as_deref();
+        dpop::client_assertion(client, &self.found.issuer, &pem, algorithm, now())
+            .map_err(|refusal| self.failure(&refusal.text()))
+    }
 
-/// How the client of `def` authenticates at the token endpoint: a client
-/// assertion that its private key signs, else its ID and its secret.
-async fn client_fields(
-    owner: &SettingOwner,
-    def: &Definition,
-    meta: &Value,
-    server_url: &str,
-    endpoint: &str,
-) -> Result<(Vec<(String, String)>, Headers), ApiError> {
-    let server = def.name.as_str();
-    let auth = auth_of(def);
-    let issuer = text(meta, "issuer").unwrap_or_default();
-    let client = text(auth, "client_id");
-    let secret = text(auth, "client_secret");
-    if secret.is_some()
-        && (client.is_none()
-            || secret.is_some_and(|value| value.contains("${"))
-            || !secret_destination(auth, server_url, issuer, endpoint))
-    {
-        return Err(refuse(
-            "client credentials need a configured client and issuer",
-        ));
+    /// How the client authenticates at the token endpoint: a client assertion that its
+    /// private key signs, else its ID and its secret.
+    async fn client(
+        &self,
+        endpoint: &str,
+    ) -> Result<(Vec<(&'static str, String)>, Headers), ApiError> {
+        let auth = &self.target.auth;
+        let secret = self.target.secret(&self.found.issuer, endpoint)?;
+        let mut headers = Headers::new();
+        let key = Secret {
+            key: "private_key",
+            text: auth.private_key.as_ref(),
+            file: auth.private_key_file.as_ref(),
+        };
+        if key.text.is_some() || key.file.is_some() {
+            let kind = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+            let fields = vec![
+                ("client_assertion_type", kind.into()),
+                ("client_assertion", self.signed_client(key).await?),
+            ];
+            return Ok((fields, headers));
+        }
+        let mut fields = Vec::new();
+        if let Some(client) = &auth.client_id {
+            let method = client_auth_method(&self.found.server, secret);
+            client_auth(method, client, secret, &mut fields, &mut headers)?;
+        }
+        let owned = fields
+            .into_iter()
+            .map(|(key, value)| (key, value.to_owned()));
+        Ok((owned.collect(), headers))
     }
-    let mut headers = Headers::new();
-    if text(auth, "private_key").is_some() || text(auth, "private_key_file").is_some() {
-        let grant = machine(def).unwrap_or_default();
-        let assertion = signed_client(owner, server, grant, auth, client, issuer).await?;
-        let kind = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
-        let fields = vec![
-            ("client_assertion_type".into(), kind.into()),
-            ("client_assertion".into(), assertion),
-        ];
-        return Ok((fields, headers));
-    }
-    let mut fields = Vec::new();
-    if let Some(client) = client {
-        let method = token_auth_method(meta, secret);
-        client_auth(method, client, secret, &mut fields, &mut headers)?;
-    }
-    let fields = fields
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-    Ok((fields, headers))
-}
-
-/// The token row of a grant. A grant has no refresh token: it runs again.
-fn grant_row(
-    server: &str,
-    previous: &Value,
-    reply: Reply,
-    key: Option<&dpop::Key>,
-) -> Result<Value, ApiError> {
-    let status = reply.status;
-    let mut body = granted(server, "token endpoint", reply)?;
-    if let Some(fields) = body.as_object_mut() {
-        fields.shift_remove("refresh_token");
-    }
-    token_row(
-        previous,
-        Reply {
-            status,
-            nonce: None,
-            body: Some(body),
-        },
-        key,
-    )
 }
 
 impl Login {
-    /// Exchange the identity token of the person at the identity provider for an
-    /// ID-JAG: a grant for the authorization server `issuer` and the MCP server
-    /// `resource` (SEP-990, RFC 8693).
-    async fn id_jag(
-        &self,
-        owner: &SettingOwner,
-        server: &str,
-        auth: &Value,
-        issuer: &str,
-        resource: &str,
-        scope: Option<&str>,
-    ) -> Result<String, ApiError> {
-        let endpoint = match (text(auth, "idp_token_endpoint"), text(auth, "idp_issuer")) {
-            (Some(endpoint), _) => Some(endpoint.to_owned()),
+    /// The token endpoint of the identity provider of `request`.
+    async fn identity_endpoint(&self, request: &Request<'_>) -> Result<String, ApiError> {
+        let auth = &request.target.auth;
+        let endpoint = match (&auth.idp_token_endpoint, &auth.idp_issuer) {
+            (Some(endpoint), _) => Some(endpoint.clone()),
             (None, Some(idp)) => {
-                let url = format!(
-                    "{}/.well-known/openid-configuration",
-                    idp.trim_end_matches('/')
-                );
-                let accept = Headers::from([("accept".into(), "application/json".into())]);
-                self.request(Method::Get, &url, accept, vec![])
-                    .await
-                    .ok()
-                    .flatten()
-                    .and_then(|doc| text(&doc, "token_endpoint").map(str::to_owned))
+                let base = idp.trim_end_matches('/');
+                let url = format!("{base}/.well-known/openid-configuration");
+                let found = self.get::<ServerMeta>(&url).await.ok().flatten();
+                found.and_then(|provider| provider.token_endpoint)
             }
             (None, None) => None,
-        }
-        .filter(|url| protected(url).is_some())
-        .ok_or_else(|| failure(server, "found no token endpoint of the identity provider."))?;
-        let subject = configured_text(owner, server, auth, "idp_id_token").await?;
+        };
+        endpoint
+            .filter(|url| protected(url).is_some())
+            .ok_or_else(|| request.failure("found no token endpoint of the identity provider."))
+    }
+
+    /// Exchange the identity token of the person at the identity provider for an
+    /// ID-JAG: a grant for the authorization server and the MCP server of `request`
+    /// (SEP-990, RFC 8693).
+    async fn id_jag(&self, request: &Request<'_>) -> Result<String, ApiError> {
+        let auth = &request.target.auth;
+        let endpoint = self.identity_endpoint(request).await?;
+        let subject = request.text(Secret {
+            key: "idp_id_token",
+            text: auth.idp_id_token.as_ref(),
+            file: auth.idp_id_token_file.as_ref(),
+        });
+        let subject = subject.await?;
         let mut fields = vec![
             (
                 "grant_type",
@@ -245,29 +215,28 @@ impl Login {
                 "subject_token_type",
                 "urn:ietf:params:oauth:token-type:id_token",
             ),
-            ("audience", issuer),
-            ("resource", resource),
+            ("audience", &request.found.issuer),
+            ("resource", &request.found.audience),
         ];
-        if let Some(scope) = scope {
+        if let Some(scope) = request.scope {
             fields.push(("scope", scope));
         }
         let mut headers = Headers::new();
-        if let Some(client) = text(auth, "idp_client_id") {
-            let secret = plain(server, auth, "idp_client_secret")?;
+        if let Some(client) = &auth.idp_client_id {
+            let secret = auth.idp_client_secret.as_ref();
+            let secret = plain(request.server, "idp_client_secret", secret)?;
             let method = if secret.is_some() {
-                "client_secret_basic"
+                ClientAuth::ClientSecretBasic
             } else {
-                "none"
+                ClientAuth::None
             };
             client_auth(method, client, secret, &mut fields, &mut headers)?;
         }
         let reply = self
             .token_request(&endpoint, &headers, &fields, None)
             .await?;
-        let body = granted(server, "identity provider", reply)?;
-        text(&body, "access_token")
-            .map(str::to_owned)
-            .ok_or_else(|| refuse("missing access token"))
+        let (token, _) = request.granted("identity provider", reply)?;
+        Ok(token)
     }
 
     /// Get a token for `def` with the grant of its `auth` block and save it. One
@@ -278,63 +247,81 @@ impl Login {
         def: &Definition,
         transport: &HttpMcp,
     ) -> Result<String, ApiError> {
-        let server = def.name.as_str();
-        let grant = machine(def).ok_or_else(|| refuse("no grant without a person"))?;
-        let server_url = authorize_resource(def).ok_or_else(|| refuse("invalid server URL"))?;
-        let auth = auth_of(def);
-        let challenge = transport.challenge(server_url);
-        let hint = challenge
-            .as_deref()
-            .and_then(|c| challenge_param(c, "resource_metadata"));
-        let (meta, resource, resource_meta) = self.metadata(server_url, hint).await?;
-        let issuer =
-            text(&meta, "issuer").ok_or_else(|| refuse("metadata names another issuer"))?;
-        let endpoint = text(&meta, "token_endpoint")
-            .filter(|u| protected(u).is_some())
-            .ok_or_else(|| refuse("invalid token endpoint"))?;
+        let target = Target::of(def)?;
+        let auth = &target.auth;
+        let grant = auth
+            .grant
+            .ok_or_else(|| refuse("no grant without a person"))?;
+        let challenge = transport.challenge(&target.url);
+        let challenge = challenge.as_deref();
+        let hint = challenge.and_then(|c| challenge_param(c, "resource_metadata"));
+        let found = self.metadata(&target.url, hint).await?;
+        let endpoint = found.token_endpoint()?;
         let scope = self
-            .scope(owner, def, challenge.as_deref(), &resource_meta, &meta)
+            .scope(owner, &def.name, &target, challenge, &found)
             .await;
-        let client = text(auth, "client_id");
-        let owned = client_fields(owner, def, &meta, server_url, endpoint).await?;
-        let mut fields: Vec<(&str, &str)> = owned
-            .0
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        let token = match grant {
-            "jwt_bearer" => configured_text(owner, server, auth, "assertion").await?,
-            "enterprise_managed" => {
-                self.id_jag(owner, server, auth, issuer, &resource, scope.as_deref())
-                    .await?
-            }
-            _ => String::new(),
+        let request = Request {
+            owner,
+            server: &def.name,
+            target: &target,
+            grant,
+            found: &found,
+            scope: scope.as_deref(),
         };
-        if grant == "client_credentials" {
-            fields.push(("grant_type", "client_credentials"));
-        } else {
+        let (client, headers) = request.client(endpoint).await?;
+        let assertion = match grant {
+            Grant::ClientCredentials => None,
+            Grant::JwtBearer => {
+                let secret = Secret {
+                    key: "assertion",
+                    text: auth.assertion.as_ref(),
+                    file: auth.assertion_file.as_ref(),
+                };
+                Some(request.text(secret).await?)
+            }
+            Grant::EnterpriseManaged => Some(self.id_jag(&request).await?),
+        };
+        let mut fields: Vec<(&str, &str)> = client
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        if let Some(assertion) = &assertion {
             fields.push(("grant_type", JWT_BEARER));
-            fields.push(("assertion", &token));
+            fields.push(("assertion", assertion));
+        } else {
+            fields.push(("grant_type", "client_credentials"));
         }
         if let Some(scope) = &scope {
             fields.push(("scope", scope));
         }
-        fields.push(("resource", &resource));
-        let key = if wants_dpop(auth, challenge.as_deref(), &resource_meta, &meta) {
+        fields.push(("resource", &found.audience));
+        let key = if wants_dpop(auth, challenge, &found) {
             Some(dpop::Key::generate().ok_or_else(|| refuse("cannot make a proof"))?)
         } else {
             None
         };
         let reply = self
-            .token_request(endpoint, &owned.1, &fields, key.as_ref())
+            .token_request(endpoint, &headers, &fields, key.as_ref())
             .await?;
-        let previous = json!({"grant":grant,"client_id":client,"server_url":server_url,"resource":resource,
-            "issuer":issuer,"token_endpoint":endpoint,"dynamic_client":false,"requested_scope":scope});
-        let row = grant_row(server, &previous, reply, key.as_ref())?;
-        let access = text(&row, "access_token")
-            .map(str::to_owned)
-            .ok_or_else(|| refuse("missing access token"))?;
-        self.save(owner, server, row).await?;
+        let (access, answer) = request.granted("token endpoint", reply)?;
+        // A grant has no refresh token: it runs again.
+        let answer = TokenAnswer {
+            access_token: Some(access.clone()),
+            refresh_token: None,
+            ..answer
+        };
+        let previous = SignIn {
+            grant: Some(grant),
+            client_id: auth.client_id.clone(),
+            token_endpoint: Some(endpoint.into()),
+            requested_scope: scope.clone(),
+            server_url: Some(target.url.clone()),
+            resource: Some(found.audience.clone()),
+            issuer: Some(found.issuer.clone()),
+            ..SignIn::default()
+        };
+        let row = signed_in(&previous, answer, key.as_ref())?;
+        self.save(owner, &def.name, &row).await?;
         Ok(access)
     }
 }

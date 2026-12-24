@@ -29,19 +29,11 @@
       "minimum": 0
     },
     "name": {
-      "allOf": [
-        {
-          "$ref": "common.json#/$defs/non_blank_string"
-        }
-      ],
+      "$ref": "common.json#/$defs/non_blank_string",
       "maxLength": 128
     },
     "prompt": {
-      "allOf": [
-        {
-          "$ref": "common.json#/$defs/non_blank_string"
-        }
-      ],
+      "$ref": "common.json#/$defs/non_blank_string",
       "maxLength": 16384
     },
     "cron_trigger": {
@@ -304,11 +296,7 @@
       "type": "object",
       "properties": {
         "extension": {
-          "allOf": [
-            {
-              "$ref": "common.json#/$defs/non_blank_string"
-            }
-          ],
+          "$ref": "common.json#/$defs/non_blank_string",
           "maxLength": 128
         },
         "key": {
@@ -361,7 +349,7 @@
       "additionalProperties": false,
       "description": "POST each run event to this URL, signed as Standard Webhooks with the callback secret. Without events, all events are sent."
     },
-    "delivery": {
+    "delivery_input": {
       "type": "object",
       "properties": {
         "push": {
@@ -381,6 +369,30 @@
       "required": [],
       "additionalProperties": false,
       "description": "Push sends a phone alert for each run. An answer that starts with [SILENT] suppresses the alert and the callback for a completed run."
+    },
+    "delivery": {
+      "type": "object",
+      "properties": {
+        "push": {
+          "type": "boolean"
+        },
+        "callback": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/callback"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "push",
+        "callback"
+      ],
+      "additionalProperties": false,
+      "description": "The delivery of a stored automation. Without a choice, push is on and there is no callback."
     },
     "model_pin": {
       "type": "object",
@@ -425,7 +437,7 @@
           "$ref": "#/$defs/target"
         },
         "delivery": {
-          "$ref": "#/$defs/delivery"
+          "$ref": "#/$defs/delivery_input"
         },
         "model": {
           "anyOf": [
@@ -473,7 +485,7 @@
           "$ref": "#/$defs/target"
         },
         "delivery": {
-          "$ref": "#/$defs/delivery"
+          "$ref": "#/$defs/delivery_input"
         },
         "model": {
           "anyOf": [
@@ -829,14 +841,17 @@
       ],
       "additionalProperties": false
     },
+    "secret_kind": {
+      "enum": [
+        "webhook",
+        "callback"
+      ]
+    },
     "secret_request": {
       "type": "object",
       "properties": {
         "kind": {
-          "enum": [
-            "webhook",
-            "callback"
-          ]
+          "$ref": "#/$defs/secret_kind"
         }
       },
       "required": [
@@ -848,10 +863,7 @@
       "type": "object",
       "properties": {
         "kind": {
-          "enum": [
-            "webhook",
-            "callback"
-          ]
+          "$ref": "#/$defs/secret_kind"
         },
         "secret": {
           "type": "string",
@@ -907,10 +919,15 @@
           ]
         },
         "reason": {
+          "description": "Why no run started: the automation is paused, the event or a filter does not match, or this delivery came before.",
           "anyOf": [
             {
-              "type": "string",
-              "maxLength": 256
+              "enum": [
+                "disabled",
+                "event",
+                "filter",
+                "delivery"
+              ]
             },
             {
               "type": "null"

@@ -2,10 +2,31 @@ use super::*;
 use crate::store::devices::NativeDevices;
 use std::sync::atomic::{AtomicBool, Ordering};
 use vis_codec::lock::Lock;
+use vis_contract::automations::{
+    AutomationOwner, AutomationRecord, Definition, Run, RunOwner, RunRecord, RunStatus,
+    RunTriggerKind, Target, TargetPersistent, TargetTemporary,
+};
+use vis_contract::ids::TurnId;
 use vis_gateway_core::{
     automation::{AutomationIo, Scheduler, deliver_due, webhook},
     turns::{Call, Operation, Turns},
 };
+
+/// A claimed run by hand.
+fn claimed(id: &str, automation: &str, status: RunStatus, pid: Option<i64>) -> RunRecord {
+    let kind = RunTriggerKind::Manual;
+    let mut run = Run::queued(id.into(), automation.into(), "Fixture".into(), kind, 1);
+    run.status = status;
+    RunRecord {
+        run,
+        key: id.into(),
+        request: None,
+        owner: pid.map(|pid| RunOwner {
+            pid,
+            started_at: None,
+        }),
+    }
+}
 
 struct FakeTurns {
     store: Arc<NativeStore>,
@@ -310,6 +331,7 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
             .automation_run(done["id"].as_str().unwrap())
             .unwrap()
             .unwrap()
+            .run
             .answer
             .as_deref(),
         Some("receipt")
@@ -325,24 +347,17 @@ async fn automation_extension_run_does_not_start_a_model_turn() {
     let aid = "00000000-0000-4000-8000-000000000042";
     store
         .call(move |w| {
-            w.db.automation_upsert_owned(
-                &db::Automation {
-                    id: aid.into(),
-                    name: "Extension task".into(),
-                    enabled: true,
-                    definition: json!({"prompt":"Extension code", "target":{"mode":"temporary","root":"/project"}}),
-                    webhook_secret: None,
-                    callback_secret: None,
-                    updated_at: 1000,
-                    created_at: 1000,
-                    owner: None,
-                },
-                &db::AutomationOwner {
-                    extension: "example".into(),
-                    key: "task".into(),
-                    root: "/project".into(),
-                },
-            )?;
+            let target = Target::Temporary(TargetTemporary {
+                root: Some("/project".into()),
+            });
+            let prompt = "Extension code".into();
+            let task = Definition::new("Extension task".into(), Vec::new(), prompt, target);
+            let owner = AutomationOwner {
+                extension: "example".into(),
+                key: "task".into(),
+                root: "/project".into(),
+            };
+            w.db.automation_upsert_owned(aid, &task, &owner, 1000)?;
             Ok(())
         })
         .await
@@ -476,7 +491,7 @@ async fn callback_link_commits_once_and_recovery_only_settles_terminal_turns() {
     opened.await.unwrap().unwrap();
     let links = store
         .call(|w| {
-            let owner = db::AutomationOwner {
+            let owner = AutomationOwner {
                 extension: "fixture".into(),
                 key: "callback".into(),
                 root: "".into(),
@@ -489,41 +504,25 @@ async fn callback_link_commits_once_and_recovery_only_settles_terminal_turns() {
                         ..Default::default()
                     })
                     .expect("create the session");
-                w.db.automation_upsert_owned(
-                    &db::Automation {
-                        id: id.into(),
-                        name: id.into(),
-                        definition: json!({"target":{"mode":"persistent"}}),
-                        ..Default::default()
-                    },
-                    &db::AutomationOwner {
-                        key: id.into(),
-                        ..owner.clone()
-                    },
-                )
-                .expect("register the owner");
+                let owned = AutomationOwner {
+                    key: id.into(),
+                    ..owner.clone()
+                };
+                let target = Target::Persistent(TargetPersistent { root: None });
+                let task = Definition::new(id.into(), Vec::new(), String::new(), target);
+                w.db.automation_upsert_owned(id, &task, &owned, 0)
+                    .expect("register the owner");
                 let input = db::NewTurn {
                     session_id: sid.clone(),
                     ..Default::default()
                 };
-                w.db.automation_claim_run(&db::AutomationRun {
-                    id: id.into(),
-                    automation_id: id.into(),
-                    trigger_kind: "manual".into(),
-                    trigger_key: id.into(),
-                    status: "running".into(),
-                    owner_pid: Some(i64::MAX),
-                    ..Default::default()
-                })
-                .expect("claim a run");
+                w.db.automation_claim_run(&claimed(id, id, RunStatus::Running, Some(i64::MAX)))
+                    .expect("claim a run");
                 assert_eq!(
                     w.db.automation_callback_turn(id, &owner, i64::MAX, &input)?,
                     None
                 );
-                let owner = db::AutomationOwner {
-                    key: id.into(),
-                    ..owner.clone()
-                };
+                let owner = owned;
                 assert_eq!(
                     w.db.automation_callback_turn(id, &owner, i64::MAX - 1, &input)?,
                     None
@@ -563,8 +562,11 @@ async fn callback_link_commits_once_and_recovery_only_settles_terminal_turns() {
     opened.await.unwrap().unwrap();
     let abandoned = store.recover_automations(42).await.unwrap();
     assert_eq!(abandoned.len(), 1);
-    assert_eq!(abandoned[0].1.status, "unknown");
-    assert_eq!(abandoned[0].1.turn_id.as_ref(), Some(&links[1].1));
+    assert_eq!(abandoned[0].1.status, RunStatus::Unknown);
+    assert_eq!(
+        abandoned[0].1.turn_id.as_ref().map(TurnId::as_str),
+        Some(links[1].1.as_str())
+    );
     let g = Gateway::with_services(
         Config::default(),
         Ports {
@@ -583,10 +585,14 @@ async fn callback_link_commits_once_and_recovery_only_settles_terminal_turns() {
         .automation_run("completed".into())
         .await
         .unwrap()
-        .unwrap();
-    assert_eq!(run.status, "completed");
+        .unwrap()
+        .run;
+    assert_eq!(run.status, RunStatus::Completed);
     assert_eq!(run.answer.as_deref(), Some("The receipt."));
-    assert_eq!(run.turn_id.as_ref(), Some(&links[0].1));
+    assert_eq!(
+        run.turn_id.as_ref().map(TurnId::as_str),
+        Some(links[0].1.as_str())
+    );
     let (sid, tid) = links[1].clone();
     let turn = store.session_turn(sid, tid).await.unwrap().unwrap();
     assert_eq!(turn["status"], "interrupted");
@@ -602,35 +608,25 @@ async fn automation_recovery_keeps_live_owners_and_marks_abandoned_runs_once() {
     opened.await.unwrap().unwrap();
     store
         .call(|w| {
-            w.db.automation_put(&db::Automation {
-                id: "automation".into(),
-                name: "Fixture".into(),
-                enabled: false,
-                definition: json!({}),
-                webhook_secret: None,
-                callback_secret: None,
-                created_at: 1,
-                updated_at: 1,
-                owner: None,
-            })?;
-            for (id, status, owner_pid) in [
-                ("queued", "queued", None),
-                ("running", "running", Some(i64::MAX)),
-                ("live", "running", Some(i64::from(std::process::id()))),
+            let mut task = Definition::new(
+                "Fixture".into(),
+                Vec::new(),
+                String::new(),
+                Target::default(),
+            );
+            task.enabled = false;
+            w.db.automation_put(&AutomationRecord::new("automation".into(), task, 1))?;
+            for (id, status, pid) in [
+                ("queued", RunStatus::Queued, None),
+                ("running", RunStatus::Running, Some(i64::MAX)),
+                (
+                    "live",
+                    RunStatus::Running,
+                    Some(i64::from(std::process::id())),
+                ),
             ] {
-                assert!(
-                    w.db.automation_claim_run(&db::AutomationRun {
-                        id: id.into(),
-                        automation_id: "automation".into(),
-                        trigger_kind: "manual".into(),
-                        trigger_key: id.into(),
-                        status: status.into(),
-                        created_at: 1,
-                        owner_pid,
-                        ..Default::default()
-                    })?
-                    .is_some()
-                );
+                let run = claimed(id, "automation", status, pid);
+                assert!(w.db.automation_claim_run(&run)?.is_some());
             }
             Ok(())
         })
@@ -647,7 +643,7 @@ async fn automation_recovery_keeps_live_owners_and_marks_abandoned_runs_once() {
     );
     for (automation, run) in recovered {
         assert_eq!(automation.id, run.automation_id);
-        assert_eq!(run.status, "unknown");
+        assert_eq!(run.status, RunStatus::Unknown);
         assert_eq!(
             run.reason.as_deref(),
             Some("The gateway stopped before the run finished.")
@@ -660,8 +656,9 @@ async fn automation_recovery_keeps_live_owners_and_marks_abandoned_runs_once() {
             .await
             .unwrap()
             .unwrap()
+            .run
             .status,
-        "running"
+        RunStatus::Running
     );
     assert!(store.recover_automations(43).await.unwrap().is_empty());
     drop(store);

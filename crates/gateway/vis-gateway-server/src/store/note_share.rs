@@ -290,7 +290,6 @@ impl Pending {
             space_id: Some(scope.into()),
             author_session_id: route.author.clone(),
             activation_id: nonce()?,
-            source: "host".into(),
             idempotency_key: nonce()?,
             title: Some("Note".into()),
             content: "Shared note".into(),

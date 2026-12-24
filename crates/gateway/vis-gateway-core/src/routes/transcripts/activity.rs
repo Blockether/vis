@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     Body,
     ports::BoxFuture,
-    store::{ActivityPage, ActivityQuery, Store, StoreResult},
+    store::{ActivityPage, ActivityQuery, Store, StoreError, StoreResult},
 };
 use futures_core::Stream;
 use std::{
@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
     task::{Context, Poll},
 };
+use vis_contract::activity::Projection;
 
 mod text;
 
@@ -89,6 +90,10 @@ async fn load(
     Ok((sid.to_ascii_lowercase(), aid.to_ascii_lowercase(), page))
 }
 
+fn rows(page: &ActivityPage) -> StoreResult<Projection> {
+    Projection::deserialize(&page.projection).map_err(|_| StoreError::Failed)
+}
+
 pub(super) fn page<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move { answer(200, load(g, req, p, false).await?.2.projection) })
 }
@@ -100,6 +105,7 @@ pub(super) fn export<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let (sid, aid, page) = load(g, req, p, true).await?;
+        let first = text::chunk(&rows(&page)?, true);
         let mut response = Response::empty(200);
         response
             .headers
@@ -117,7 +123,7 @@ pub(super) fn export<'a>(
             aid,
             revision: page.revision,
             next: page.next_after,
-            first: Some(text::chunk(&page.projection, true)),
+            first: Some(first),
             pending: None,
         }));
         Ok(response)
@@ -171,9 +177,10 @@ impl Stream for Export {
             && page.revision == self.revision
             && page.after == after
             && page.next_after.is_none_or(|next| next > after)
+            && let Ok(rows) = rows(&page)
         {
             self.next = page.next_after;
-            return Poll::Ready(Some(text::chunk(&page.projection, false)));
+            return Poll::Ready(Some(text::chunk(&rows, false)));
         }
         Poll::Ready(Some(INCOMPLETE.to_vec()))
     }

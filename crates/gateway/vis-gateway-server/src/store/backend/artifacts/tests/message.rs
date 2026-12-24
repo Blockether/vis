@@ -32,7 +32,6 @@ fn entry() -> NewCouncilEntry {
         space_id: Some("space:a".into()),
         author_session_id: "sending".into(),
         activation_id: "active".into(),
-        source: "host".into(),
         title: Some("Review".into()),
         content: "review".into(),
         idempotency_key: "once".into(),
@@ -61,7 +60,7 @@ fn restart_resolves_only_the_original_revision_from_current_grants() {
                 &mut db,
                 vec![grant("owner", Publish, d), grant("reader", Fetch, d)],
             );
-            let id: i64 = db
+            let id: u64 = db
                 .attach(
                     &council,
                     session(&db, "sending", "owner", Publish),

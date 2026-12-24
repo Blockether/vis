@@ -48,12 +48,12 @@ use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigSources};
-use vis_contract::activity::Projection;
+use vis_contract::{activity::Projection, agents::Agent, calls::Unfinished};
 use vis_engine::{
     context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
     driver::{Cancel, Invocation, Run, Tools},
     prompt,
-    transcript::{ToolResult, Unfinished},
+    transcript::ToolResult,
 };
 use vis_gateway_core::{
     ApiError,
@@ -2032,7 +2032,7 @@ impl LazyWorker {
         &self,
         worker: &retained::Worker,
         call: &Invocation,
-        child: Option<&Value>,
+        child: Option<&Agent>,
     ) -> io::Result<()> {
         let Some(gw) = self.gateway.upgrade() else {
             return Ok(());
@@ -2373,7 +2373,6 @@ impl LazyWorker {
                     environment: Box::new(
                         ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
                     ),
-                    unix_connect: vec![],
                     egress: egress::egress(proxy.as_deref()),
                 },
                 host: vis_tools::native::HostShell {

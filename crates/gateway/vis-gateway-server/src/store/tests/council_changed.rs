@@ -1,12 +1,12 @@
 //! `council.changed` also wakes on a ping for its session, and takes the ping.
 
 use super::*;
-use vis_gateway_core::agents::{GuestTask, ParentContext, guest_task, host_call};
-use vis_gateway_core::council::{Host, Member};
+use vis_contract::council::{CouncilMemberState, CouncilReplyState};
+use vis_gateway_core::agents::{GuestState, GuestTask, ParentContext, guest_task, host_call};
+use vis_gateway_core::council::Member;
 
 #[derive(Default)]
 struct Active(vis_codec::lock::Lock<Vec<Member>>);
-impl Host for Active {}
 impl vis_gateway_core::turns::Turns for Active {
     fn council_members(&self) -> Vec<Member> {
         self.0.lock().clone()
@@ -44,7 +44,6 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
         Readiness::Ready,
         Services {
             store: store.clone(),
-            council: host.clone(),
             turns: host.clone(),
             routing: Arc::new(TestRouting),
             ..Default::default()
@@ -57,7 +56,7 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
         host.0.lock().push(Member {
             session_id: id.clone(),
             activation_id: format!("act-{id}"),
-            state: "running",
+            state: CouncilMemberState::Running,
         });
         ids.push(id);
     }
@@ -82,17 +81,18 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
     let waiting = guest_task(&g, reader, &activation, task, GuestTask::Inspect)
         .await
         .unwrap();
-    assert_eq!(waiting["state"], "running", "{waiting}");
+    assert_eq!(waiting.state, GuestState::Running);
     let entry = publish(
         &g,
         author,
         json!({"content":"Look","ping":[reader],"reply_required":true}),
     )
     .await;
-    let id = entry["entry_id"].as_i64().unwrap();
+    let id = entry["entry_id"].as_u64().unwrap();
     let done = guest_task(&g, reader, &activation, task, GuestTask::Await)
         .await
         .unwrap();
+    let done = json!(done);
     assert_eq!(done["state"], "done", "{done}");
     assert_eq!(
         done["value"]["pings"],
@@ -110,12 +110,10 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
             .is_empty()
     );
     let stored = store.council_get(id).await.unwrap().unwrap();
-    assert_eq!(stored["replies"][0]["state"], "delivered", "{stored}");
-    assert_eq!(
-        stored["replies"][0]["delivered_turn_id"],
-        format!("turn-{reader}"),
-        "{stored}"
-    );
+    let replies = stored.replies.unwrap();
+    assert_eq!(replies[0].state, CouncilReplyState::Delivered);
+    let turn = replies[0].delivered_turn_id.as_ref().unwrap();
+    assert_eq!(turn.as_str(), format!("turn-{reader}"));
     // A ping that waits already ends a new watch at once.
     let later = publish(&g, author, json!({"content":"More","ping":[reader]})).await;
     let path = format!("/v1/sessions/{reader}/council/changed");

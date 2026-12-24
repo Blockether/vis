@@ -1,4 +1,5 @@
 use super::*;
+use vis_contract::activity::{Counts, State};
 use vis_gateway_core::activity::{self as projection, History, Record};
 
 pub(super) fn page(
@@ -20,14 +21,15 @@ pub(super) fn page(
         return Ok(None);
     };
     let counts = page.metadata.counts;
+    let count = |rows: i64| rows.try_into().unwrap_or_default();
     let history = History {
-        state: state(page.metadata.state).into(),
-        counts: [
-            counts.running,
-            counts.succeeded,
-            counts.failed,
-            counts.cancelled,
-        ],
+        state: state(page.metadata.state),
+        counts: Counts {
+            running: count(counts.running),
+            succeeded: count(counts.succeeded),
+            failed: count(counts.failed),
+            cancelled: count(counts.cancelled),
+        },
         revision: page.metadata.revision,
     };
     projection::page(
@@ -40,7 +42,7 @@ pub(super) fn page(
             .map(|record| Record {
                 id: record.id,
                 sequence: record.sequence,
-                state: state(record.state).into(),
+                state: state(record.state),
                 value: record.row,
             })
             .collect(),
@@ -49,13 +51,12 @@ pub(super) fn page(
     .map_err(|_| db::Error::Invalid("Invalid Activity projection."))
 }
 
-fn state(state: db::ActivityState) -> &'static str {
-    use db::ActivityState::*;
+const fn state(state: db::ActivityState) -> State {
     match state {
-        Idle => "idle",
-        Running => "running",
-        Succeeded => "succeeded",
-        Failed => "failed",
-        Cancelled => "cancelled",
+        db::ActivityState::Idle => State::Idle,
+        db::ActivityState::Running => State::Running,
+        db::ActivityState::Succeeded => State::Succeeded,
+        db::ActivityState::Failed => State::Failed,
+        db::ActivityState::Cancelled => State::Cancelled,
     }
 }

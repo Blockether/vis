@@ -367,25 +367,25 @@ struct ContentFields {
 }
 
 impl ContentFields {
-    fn heading(self) -> Result<Content, String> {
+    fn into_heading(self) -> Result<Content, String> {
         Ok(Content::Heading {
             text: crate::open::needed(self.text, "text")?,
         })
     }
 
-    fn text(self) -> Result<Content, String> {
+    fn into_text(self) -> Result<Content, String> {
         Ok(Content::Text {
             text: crate::open::needed(self.text, "text")?,
         })
     }
 
-    fn markdown(self) -> Result<Content, String> {
+    fn into_markdown(self) -> Result<Content, String> {
         Ok(Content::Markdown {
             text: crate::open::needed(self.text, "text")?,
         })
     }
 
-    fn code(self) -> Result<Content, String> {
+    fn into_code(self) -> Result<Content, String> {
         Ok(Content::Code(ContentCode {
             text: crate::open::needed(self.text, "text")?,
             language: self.language,
@@ -394,39 +394,39 @@ impl ContentFields {
         }))
     }
 
-    fn tally(self) -> Result<Content, String> {
+    fn into_tally(self) -> Result<Content, String> {
         Ok(Content::Tally(ContentTally {
             segments: crate::open::needed(self.segments, "segments")?,
             total: crate::open::field(self.total, "total")?,
         }))
     }
 
-    fn compare(self) -> Result<Content, String> {
+    fn into_compare(self) -> Result<Content, String> {
         Ok(Content::Compare {
             rows: crate::open::needed(crate::open::field(self.rows, "rows")?, "rows")?,
         })
     }
 
-    fn steps(self) -> Result<Content, String> {
+    fn into_steps(self) -> Result<Content, String> {
         Ok(Content::Steps {
             steps: crate::open::needed(self.steps, "steps")?,
         })
     }
 
-    fn badge(self) -> Result<Content, String> {
+    fn into_badge(self) -> Result<Content, String> {
         Ok(Content::Badge {
             badges: crate::open::needed(self.badges, "badges")?,
         })
     }
 
-    fn diff(self) -> Result<Content, String> {
+    fn into_diff(self) -> Result<Content, String> {
         Ok(Content::Diff(ContentDiff {
             text: crate::open::needed(self.text, "text")?,
             language: self.language,
         }))
     }
 
-    fn table(self) -> Result<Content, String> {
+    fn into_table(self) -> Result<Content, String> {
         Ok(Content::Table(ContentTable {
             columns: crate::open::needed(self.columns, "columns")?,
             rows: crate::open::needed(crate::open::field(self.rows, "rows")?, "rows")?,
@@ -434,35 +434,35 @@ impl ContentFields {
         }))
     }
 
-    fn image(self) -> Result<Content, String> {
+    fn into_image(self) -> Result<Content, String> {
         Ok(Content::Image {
             attachment_id: crate::open::needed(self.attachment_id, "attachment_id")?,
             label: crate::open::needed(self.label, "label")?,
         })
     }
 
-    fn video(self) -> Result<Content, String> {
+    fn into_video(self) -> Result<Content, String> {
         Ok(Content::Video {
             attachment_id: crate::open::needed(self.attachment_id, "attachment_id")?,
             label: crate::open::needed(self.label, "label")?,
         })
     }
 
-    fn audio(self) -> Result<Content, String> {
+    fn into_audio(self) -> Result<Content, String> {
         Ok(Content::Audio {
             attachment_id: crate::open::needed(self.attachment_id, "attachment_id")?,
             label: crate::open::needed(self.label, "label")?,
         })
     }
 
-    fn file(self) -> Result<Content, String> {
+    fn into_file(self) -> Result<Content, String> {
         Ok(Content::File {
             attachment_id: crate::open::needed(self.attachment_id, "attachment_id")?,
             label: crate::open::needed(self.label, "label")?,
         })
     }
 
-    fn progress(self) -> Result<Content, String> {
+    fn into_progress(self) -> Result<Content, String> {
         Ok(Content::Progress(ContentProgress {
             label: crate::open::needed(self.label, "label")?,
             value: self.value,
@@ -470,7 +470,7 @@ impl ContentFields {
         }))
     }
 
-    fn terminal(self) -> Result<Content, String> {
+    fn into_terminal(self) -> Result<Content, String> {
         Ok(Content::Terminal(ContentTerminal {
             command: crate::open::needed(self.command, "command")?,
             lines: crate::open::needed(self.lines, "lines")?,
@@ -485,22 +485,22 @@ impl TryFrom<ContentFields> for Content {
 
     fn try_from(fields: ContentFields) -> Result<Self, String> {
         match fields.r#type {
-            ContentWord::Heading => fields.heading(),
-            ContentWord::Text => fields.text(),
-            ContentWord::Markdown => fields.markdown(),
-            ContentWord::Code => fields.code(),
-            ContentWord::Tally => fields.tally(),
-            ContentWord::Compare => fields.compare(),
-            ContentWord::Steps => fields.steps(),
-            ContentWord::Badge => fields.badge(),
-            ContentWord::Diff => fields.diff(),
-            ContentWord::Table => fields.table(),
-            ContentWord::Image => fields.image(),
-            ContentWord::Video => fields.video(),
-            ContentWord::Audio => fields.audio(),
-            ContentWord::File => fields.file(),
-            ContentWord::Progress => fields.progress(),
-            ContentWord::Terminal => fields.terminal(),
+            ContentWord::Heading => fields.into_heading(),
+            ContentWord::Text => fields.into_text(),
+            ContentWord::Markdown => fields.into_markdown(),
+            ContentWord::Code => fields.into_code(),
+            ContentWord::Tally => fields.into_tally(),
+            ContentWord::Compare => fields.into_compare(),
+            ContentWord::Steps => fields.into_steps(),
+            ContentWord::Badge => fields.into_badge(),
+            ContentWord::Diff => fields.into_diff(),
+            ContentWord::Table => fields.into_table(),
+            ContentWord::Image => fields.into_image(),
+            ContentWord::Video => fields.into_video(),
+            ContentWord::Audio => fields.into_audio(),
+            ContentWord::File => fields.into_file(),
+            ContentWord::Progress => fields.into_progress(),
+            ContentWord::Terminal => fields.into_terminal(),
         }
     }
 }
@@ -592,25 +592,25 @@ struct EvidenceFields {
 }
 
 impl EvidenceFields {
-    fn arguments(self) -> Result<Evidence, String> {
+    fn into_arguments(self) -> Result<Evidence, String> {
         Ok(Evidence::Arguments {
             text: crate::open::needed(self.text, "text")?,
         })
     }
 
-    fn result(self) -> Result<Evidence, String> {
+    fn into_result(self) -> Result<Evidence, String> {
         Ok(Evidence::Result {
             text: crate::open::needed(self.text, "text")?,
         })
     }
 
-    fn error(self) -> Result<Evidence, String> {
+    fn into_error(self) -> Result<Evidence, String> {
         Ok(Evidence::Error {
             text: crate::open::needed(self.text, "text")?,
         })
     }
 
-    fn diff(self) -> Result<Evidence, String> {
+    fn into_diff(self) -> Result<Evidence, String> {
         Ok(Evidence::Diff {
             text: crate::open::needed(self.text, "text")?,
             lines: crate::open::needed(self.lines, "lines")?,
@@ -628,10 +628,10 @@ impl TryFrom<EvidenceFields> for Evidence {
 
     fn try_from(fields: EvidenceFields) -> Result<Self, String> {
         match fields.kind {
-            EvidenceWord::Arguments => fields.arguments(),
-            EvidenceWord::Result => fields.result(),
-            EvidenceWord::Error => fields.error(),
-            EvidenceWord::Diff => fields.diff(),
+            EvidenceWord::Arguments => fields.into_arguments(),
+            EvidenceWord::Result => fields.into_result(),
+            EvidenceWord::Error => fields.into_error(),
+            EvidenceWord::Diff => fields.into_diff(),
         }
     }
 }

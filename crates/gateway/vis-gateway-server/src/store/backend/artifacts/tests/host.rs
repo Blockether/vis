@@ -1534,7 +1534,6 @@ fn check_clients<const N: usize>(
             space_id: Some(scope.into()),
             author_session_id: from.clone(),
             activation_id: "active".into(),
-            source: "host".into(),
             idempotency_key: key.into(),
             title: Some("Review".into()),
             content: "review".into(),

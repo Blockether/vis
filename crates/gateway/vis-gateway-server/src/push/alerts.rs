@@ -90,5 +90,5 @@ async fn quiet(gateway: &Gateway, sid: &str, wire: &Value) -> bool {
         .await
         .ok()
         .flatten()
-        .is_some_and(|run| run.session_id.as_deref().is_none_or(|s| s == sid))
+        .is_some_and(|row| row.run.session_id.is_none_or(|id| id.as_str() == sid))
 }

@@ -1,15 +1,19 @@
 use crate::types::*;
 use crate::{Result, SqliteStore, json_col, one, rows};
 use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
-use serde_json::Value;
-use std::collections::BTreeMap;
+use vis_contract::{
+    automations::{
+        AutomationOwner, AutomationRecord, CallbackRecord, CallbackStatus, Definition, DueCallback,
+        Run, RunEventType, RunOwner, RunRecord, RunStatus, RunTriggerKind,
+    },
+    ids::{SessionId, TurnId},
+};
 
-fn automation(r: &Row<'_>) -> rusqlite::Result<Automation> {
-    Ok(Automation {
+fn automation(r: &Row<'_>) -> rusqlite::Result<AutomationRecord> {
+    let stored = json_col(r, "definition")?.unwrap_or_default();
+    Ok(AutomationRecord {
         id: r.get("id")?,
-        name: r.get("name")?,
-        enabled: r.get("enabled")?,
-        definition: json_col(r, "definition")?.unwrap_or(Value::Null),
+        definition: Definition::read(stored, r.get("name")?, r.get("enabled")?),
         webhook_secret: r.get("webhook_secret")?,
         callback_secret: r.get("callback_secret")?,
         created_at: r.get("created_at")?,
@@ -24,10 +28,10 @@ fn automation(r: &Row<'_>) -> rusqlite::Result<Automation> {
         },
     })
 }
-fn get(db: &Connection, id: &str) -> Result<Option<Automation>> {
+fn get(db: &Connection, id: &str) -> Result<Option<AutomationRecord>> {
     one(db, crate::sql::AUTO_GET, [id], automation)
 }
-fn owned(db: &Connection, owner: &AutomationOwner) -> Result<Option<Automation>> {
+fn owned(db: &Connection, owner: &AutomationOwner) -> Result<Option<AutomationRecord>> {
     one(
         db,
         "SELECT * FROM automation WHERE owner_extension=?1 AND owner_key=?2 AND owner_root=?3",
@@ -36,77 +40,68 @@ fn owned(db: &Connection, owner: &AutomationOwner) -> Result<Option<Automation>>
     )
 }
 
-/// Decode one row by its column names.
-macro_rules! decode_row {
-    ($name:ident { $($key:ident),* $(,)? }) => {
-        |r: &Row<'_>| -> rusqlite::Result<$name> { Ok($name { $($key: r.get(stringify!($key))?,)* }) }
+/// The table refuses each word that is not in the contract.
+fn decode_run(r: &Row<'_>) -> rusqlite::Result<RunRecord> {
+    let trigger: String = r.get("trigger_kind")?;
+    let status: String = r.get("status")?;
+    let owner = match r.get("owner_pid")? {
+        Some(pid) => Some(RunOwner {
+            pid,
+            started_at: r.get("owner_started_at")?,
+        }),
+        None => None,
     };
+    Ok(RunRecord {
+        run: Run {
+            id: r.get("id")?,
+            automation_id: r.get("automation_id")?,
+            // The automation of an old run can be gone.
+            automation_name: r
+                .get::<_, Option<String>>("automation_name")?
+                .unwrap_or_else(|| "Automation".into()),
+            trigger: RunTriggerKind::from_wire(&trigger).unwrap_or(RunTriggerKind::Manual),
+            status: RunStatus::from_wire(&status).unwrap_or(RunStatus::Unknown),
+            reason: r.get("reason")?,
+            scheduled_at: r.get("scheduled_at")?,
+            created_at: r.get("created_at")?,
+            started_at: r.get("started_at")?,
+            finished_at: r.get("finished_at")?,
+            session_id: r.get::<_, Option<String>>("session_id")?.map(Into::into),
+            turn_id: r.get::<_, Option<String>>("turn_id")?.map(Into::into),
+            answer: r.get("answer")?,
+            error: r.get("error")?,
+            is_silent: r.get("is_silent")?,
+        },
+        key: r.get("trigger_key")?,
+        request: r.get("request")?,
+        owner,
+    })
 }
 
-/// The SET terms and values of a patch.
-macro_rules! patch_terms {
-    ($patch:expr; $($key:ident),* $(,)?) => {{
-        let patch = $patch;
-        let mut sets: Vec<&'static str> = Vec::new();
-        let mut args: Vec<Sql> = Vec::new();
-        $(if let Some(v) = &patch.$key { sets.push(concat!(stringify!($key), "=?")); args.push(v.clone().into()); })*
-        (sets, args)
-    }};
-}
-
-fn decode_run(r: &Row<'_>) -> rusqlite::Result<AutomationRun> {
-    decode_row!(AutomationRun {
-        id,
-        automation_id,
-        trigger_kind,
-        trigger_key,
-        status,
-        reason,
-        request,
-        scheduled_at,
-        created_at,
-        started_at,
-        finished_at,
-        session_id,
-        turn_id,
-        answer,
-        error,
-        is_silent,
-        owner_pid,
-        owner_started_at,
-        automation_name,
-    })(r)
-}
-
-fn decode_delivery(r: &Row<'_>) -> rusqlite::Result<AutomationDelivery> {
-    decode_row!(AutomationDelivery {
-        id,
-        run_id,
-        event,
-        payload,
-        status,
-        attempts,
-        next_attempt_at,
-        last_error,
-        created_at,
-        updated_at,
-        callback_url,
-        callback_secret,
-    })(r)
-}
-
-fn run_terms(patch: &AutomationRunPatch) -> (Vec<&'static str>, Vec<Sql>) {
-    patch_terms!(patch; status, reason, request, scheduled_at, started_at, finished_at, session_id,
-        turn_id, answer, error, is_silent, owner_pid, owner_started_at)
-}
-
-fn delivery_terms(patch: &AutomationDeliveryPatch) -> (Vec<&'static str>, Vec<Sql>) {
-    patch_terms!(patch; status, attempts, next_attempt_at, last_error, updated_at)
+fn decode_callback(r: &Row<'_>) -> rusqlite::Result<DueCallback> {
+    let event: String = r.get("event")?;
+    let status: String = r.get("status")?;
+    Ok(DueCallback {
+        request: CallbackRecord {
+            id: r.get("id")?,
+            run_id: r.get("run_id")?,
+            event: RunEventType::from_wire(&event).unwrap_or(RunEventType::RunUnknown),
+            payload: r.get("payload")?,
+            status: CallbackStatus::from_wire(&status).unwrap_or(CallbackStatus::Failed),
+            attempts: r.get("attempts")?,
+            next_attempt_at: r.get("next_attempt_at")?,
+            last_error: r.get("last_error")?,
+            created_at: r.get("created_at")?,
+            updated_at: r.get("updated_at")?,
+        },
+        url: r.get("callback_url")?,
+        secret: r.get("callback_secret")?,
+    })
 }
 
 const RUNS: &str = "SELECT r.*,a.name automation_name FROM automation_run r LEFT JOIN automation a ON a.id=r.automation_id";
 const NEWEST: &str = "r.created_at DESC,r.rowid DESC";
-fn run(db: &Connection, id: &str) -> Result<Option<AutomationRun>> {
+fn run(db: &Connection, id: &str) -> Result<Option<RunRecord>> {
     one(db, crate::sql::AUTO_RUN_GET, [id], decode_run)
 }
 fn placeholders(n: usize) -> String {
@@ -119,38 +114,32 @@ fn add_list(sql: &mut String, args: &mut Vec<Sql>, predicate: &str, list: &[&str
     sql.push_str(&format!(" AND {predicate} ({})", placeholders(list.len())));
     args.extend(list.iter().map(|s| Sql::from((*s).to_string())));
 }
-impl SqliteStore {
-    pub fn automation_last_runs(&self) -> vis_store::Result<BTreeMap<String, AutomationRun>> {
-        self.read(|db|Ok(rows(db,"SELECT r.*,NULL automation_name FROM automation a JOIN automation_run r ON r.id=(SELECT x.id FROM automation_run x WHERE x.automation_id=a.id ORDER BY x.created_at DESC,x.rowid DESC LIMIT 1)",[],decode_run)?.into_iter().map(|r|(r.automation_id.clone(),r)).collect()))
-    }
-}
-
 impl AutomationStore for SqliteStore {
-    fn automation_list(&self) -> vis_store::Result<Vec<Automation>> {
+    fn automation_list(&self) -> vis_store::Result<Vec<AutomationRecord>> {
         self.read(|db| rows(db, crate::sql::AUTO_LIST, [], automation))
     }
 
-    fn automation_get(&self, id: &str) -> vis_store::Result<Option<Automation>> {
+    fn automation_get(&self, id: &str) -> vis_store::Result<Option<AutomationRecord>> {
         self.read(|db| get(db, id))
     }
 
-    fn automation_put(&self, a: &Automation) -> vis_store::Result<Option<Automation>> {
-        let def = serde_json::to_string(&a.definition)?;
+    fn automation_put(&self, row: &AutomationRecord) -> vis_store::Result<()> {
+        let definition = serde_json::to_string(&row.definition)?;
         self.write(|db| {
             db.execute(
                 crate::sql::AUTO_PUT,
                 params![
-                    a.id,
-                    a.name,
-                    a.enabled,
-                    def,
-                    a.webhook_secret,
-                    a.callback_secret,
-                    a.created_at,
-                    a.updated_at
+                    row.id,
+                    row.definition.name,
+                    row.definition.enabled,
+                    definition,
+                    row.webhook_secret,
+                    row.callback_secret,
+                    row.created_at,
+                    row.updated_at
                 ],
             )?;
-            get(db, &a.id)
+            Ok(())
         })
     }
 
@@ -160,20 +149,39 @@ impl AutomationStore for SqliteStore {
 
     fn automation_upsert_owned(
         &self,
-        a: &Automation,
+        id: &str,
+        definition: &Definition,
         owner: &AutomationOwner,
-    ) -> vis_store::Result<Option<Automation>> {
-        self.write(|db|{
-            if let Some(old)=owned(db,owner)? {
-                let mut def=a.definition.clone();
-                def.as_object_mut().ok_or(crate::Error::Invalid("An owned automation needs a definition map."))?.insert("enabled".into(),old.enabled.into());
-                if a.name!=old.name || def!=old.definition {
-                    db.execute("UPDATE automation SET name=?2,definition=?3,updated_at=max(?4,updated_at+1) WHERE id=?1",params![old.id,a.name,serde_json::to_string(&def)?,a.updated_at])?;
+        now: u64,
+    ) -> vis_store::Result<Option<AutomationRecord>> {
+        self.write(|db| {
+            if let Some(old) = owned(db, owner)? {
+                let new = Definition {
+                    enabled: old.definition.enabled,
+                    ..definition.clone()
+                };
+                if new != old.definition {
+                    db.execute(
+                        "UPDATE automation SET name=?2,definition=?3,updated_at=max(?4,updated_at+1) WHERE id=?1",
+                        params![old.id, new.name, serde_json::to_string(&new)?, now],
+                    )?;
                 }
-            }else{
-                db.execute("INSERT INTO automation(id,name,enabled,definition,created_at,updated_at,owner_extension,owner_key,owner_root) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(owner_extension,owner_key,owner_root) DO NOTHING",params![a.id,a.name,a.enabled,serde_json::to_string(&a.definition)?,a.created_at,a.updated_at,owner.extension,owner.key,owner.root])?;
+            } else {
+                db.execute(
+                    "INSERT INTO automation(id,name,enabled,definition,created_at,updated_at,owner_extension,owner_key,owner_root) VALUES(?1,?2,?3,?4,?5,?5,?6,?7,?8) ON CONFLICT(owner_extension,owner_key,owner_root) DO NOTHING",
+                    params![
+                        id,
+                        definition.name,
+                        definition.enabled,
+                        serde_json::to_string(definition)?,
+                        now,
+                        owner.extension,
+                        owner.key,
+                        owner.root
+                    ],
+                )?;
             }
-            owned(db,owner)
+            owned(db, owner)
         })
     }
 
@@ -203,7 +211,7 @@ impl AutomationStore for SqliteStore {
         self.write(|db| Ok(db.execute(&sql, params_from_iter(&args))?))
     }
 
-    fn automation_run(&self, id: &str) -> vis_store::Result<Option<AutomationRun>> {
+    fn automation_run(&self, id: &str) -> vis_store::Result<Option<RunRecord>> {
         self.read(|db| run(db, id))
     }
 
@@ -217,21 +225,26 @@ impl AutomationStore for SqliteStore {
         input: &NewTurn,
     ) -> vis_store::Result<Option<CallbackTurn>> {
         self.write(|db| {
-            let Some(run) = run(db, id)? else {
+            let Some(RunRecord {
+                run, owner: host, ..
+            }) = run(db, id)?
+            else {
                 return Ok(None);
             };
             if owned(db, owner)?.is_none_or(|a| a.id != run.automation_id) {
                 return Ok(None);
             }
             if let Some(turn) = run.turn_id {
-                return Ok(
-                    (run.session_id.as_ref() == Some(&input.session_id)).then_some(CallbackTurn {
-                        turn_id: turn,
-                        attempt_id: None,
-                    }),
-                );
+                return Ok((run.session_id.as_ref().map(SessionId::as_str)
+                    == Some(&input.session_id))
+                .then(|| CallbackTurn {
+                    turn_id: turn.as_str().to_owned(),
+                    attempt_id: None,
+                }));
             }
-            if run.status != "running" || run.owner_pid != Some(owner_pid) {
+            if run.status != RunStatus::Running
+                || host.is_none_or(|process| process.pid != owner_pid)
+            {
                 return Ok(None);
             }
             crate::turns::require_idle(db, &input.session_id)?;
@@ -249,36 +262,37 @@ impl AutomationStore for SqliteStore {
         })
     }
 
-    fn automation_claim_run(&self, r: &AutomationRun) -> vis_store::Result<Option<AutomationRun>> {
+    fn automation_claim_run(&self, row: &RunRecord) -> vis_store::Result<Option<RunRecord>> {
+        let r = &row.run;
         self.write(|db| {
             let n = db.execute(
                 crate::sql::AUTO_CLAIM,
                 params![
                     r.id,
                     r.automation_id,
-                    r.trigger_kind,
-                    r.trigger_key,
-                    r.status,
+                    r.trigger.wire(),
+                    row.key,
+                    r.status.wire(),
                     r.reason,
-                    r.request,
+                    row.request,
                     r.scheduled_at,
                     r.created_at,
                     r.started_at,
                     r.finished_at,
-                    r.session_id,
-                    r.turn_id,
+                    r.session_id.as_ref().map(SessionId::as_str),
+                    r.turn_id.as_ref().map(TurnId::as_str),
                     r.answer,
                     r.error,
                     r.is_silent,
-                    r.owner_pid,
-                    r.owner_started_at
+                    row.owner.map(|process| process.pid),
+                    row.owner.and_then(|process| process.started_at)
                 ],
             )?;
             if n > 0 { run(db, &r.id) } else { Ok(None) }
         })
     }
 
-    fn automation_runs(&self, f: AutomationRunFilter<'_>) -> vis_store::Result<Vec<AutomationRun>> {
+    fn automation_runs(&self, f: AutomationRunFilter<'_>) -> vis_store::Result<Vec<RunRecord>> {
         let mut sql = format!("{RUNS} WHERE 1");
         let mut args = Vec::new();
         for (field, val) in [
@@ -290,136 +304,88 @@ impl AutomationStore for SqliteStore {
                 args.push(Sql::from(s.to_string()));
             }
         }
-        add_list(&mut sql, &mut args, "r.status IN", f.statuses);
+        let statuses: Vec<_> = f.statuses.iter().map(|status| status.wire()).collect();
+        add_list(&mut sql, &mut args, "r.status IN", &statuses);
         sql.push_str(&format!(" ORDER BY {NEWEST} LIMIT ?"));
         args.push(f.limit.unwrap_or(50).into());
         self.read(|db| rows(db, &sql, params_from_iter(&args), decode_run))
-    }
-
-    fn automation_update_run(
-        &self,
-        id: &str,
-        statuses: &[&str],
-        patch: &AutomationRunPatch,
-    ) -> vis_store::Result<Option<AutomationRun>> {
-        let (sets, mut args) = run_terms(patch);
-        if sets.is_empty() {
-            return Ok(None);
-        }
-        let mut sql = format!("UPDATE automation_run SET {} WHERE id=?", sets.join(","));
-        args.push(id.to_string().into());
-        add_list(&mut sql, &mut args, "status IN", statuses);
-        self.write(|db| {
-            if db.execute(&sql, params_from_iter(&args))? > 0 {
-                run(db, id)
-            } else {
-                Ok(None)
-            }
-        })
     }
 
     fn automation_prune_runs(&self, id: &str, limit: i64) -> vis_store::Result<usize> {
         self.write(|db|Ok(db.execute(&format!("DELETE FROM automation_run WHERE automation_id=?1 AND status NOT IN ('queued','running') AND id NOT IN (SELECT r.id FROM automation_run r WHERE r.automation_id=?1 ORDER BY {NEWEST} LIMIT ?2)"),params![id,limit])?))
     }
 
-    fn automation_enqueue_delivery(&self, d: &AutomationDelivery) -> vis_store::Result<bool> {
+    fn automation_enqueue_callback(&self, row: &CallbackRecord) -> vis_store::Result<bool> {
         self.write(|db| {
             Ok(db.execute(
                 crate::sql::AUTO_DELIVERY_PUT,
                 params![
-                    d.id,
-                    d.run_id,
-                    d.event,
-                    d.payload,
-                    d.status,
-                    d.attempts,
-                    d.next_attempt_at,
-                    d.last_error,
-                    d.created_at,
-                    d.updated_at
+                    row.id,
+                    row.run_id,
+                    row.event.wire(),
+                    row.payload,
+                    row.status.wire(),
+                    row.attempts,
+                    row.next_attempt_at,
+                    row.last_error,
+                    row.created_at,
+                    row.updated_at
                 ],
             )? > 0)
         })
     }
 
-    fn automation_due_deliveries(
+    fn automation_due_callbacks(
         &self,
-        now: i64,
+        now: u64,
         limit: i64,
-    ) -> vis_store::Result<Vec<AutomationDelivery>> {
+    ) -> vis_store::Result<Vec<DueCallback>> {
         self.read(|db| {
             rows(
                 db,
                 crate::sql::AUTO_DELIVERY_DUE,
                 params![now, limit],
-                decode_delivery,
+                decode_callback,
             )
         })
     }
 
-    fn automation_update_delivery(
-        &self,
-        id: &str,
-        patch: &AutomationDeliveryPatch,
-    ) -> vis_store::Result<bool> {
-        let (sets, mut args) = delivery_terms(patch);
-        if sets.is_empty() {
-            return Ok(false);
-        }
-        args.push(id.to_string().into());
+    fn automation_update_callback(&self, row: &CallbackRecord) -> vis_store::Result<bool> {
         self.write(|db| {
             Ok(db.execute(
-                &format!(
-                    "UPDATE automation_delivery SET {} WHERE id=?",
-                    sets.join(",")
-                ),
-                params_from_iter(&args),
+                "UPDATE automation_delivery SET status=?2,attempts=?3,next_attempt_at=?4,last_error=?5,updated_at=?6 WHERE id=?1",
+                params![
+                    row.id,
+                    row.status.wire(),
+                    row.attempts,
+                    row.next_attempt_at,
+                    row.last_error,
+                    row.updated_at
+                ],
             )? > 0)
         })
     }
 
     /// A status transition used by both gateway hosts. Starting a queued run
     /// cannot race another gateway into a second run for the same automation.
-    fn automation_transition(
-        &self,
-        id: &str,
-        expected: &str,
-        patch: &AutomationRunPatch,
-    ) -> vis_store::Result<bool> {
+    fn automation_transition(&self, run: &Run, expected: RunStatus) -> vis_store::Result<bool> {
         self.write(|db| {
             Ok(db.execute(
                 crate::sql::AUTO_UPDATE,
                 params![
-                    id,
-                    patch.status,
-                    patch.reason.as_ref().and_then(Option::as_ref),
-                    patch.started_at.flatten(),
-                    patch.finished_at.flatten(),
-                    patch.session_id.as_ref().and_then(Option::as_ref),
-                    patch.turn_id.as_ref().and_then(Option::as_ref),
-                    patch.answer.as_ref().and_then(Option::as_ref),
-                    patch.error.as_ref().and_then(Option::as_ref),
-                    patch.is_silent,
-                    expected
+                    run.id,
+                    run.status.wire(),
+                    run.reason,
+                    run.started_at,
+                    run.finished_at,
+                    run.session_id.as_ref().map(SessionId::as_str),
+                    run.turn_id.as_ref().map(TurnId::as_str),
+                    run.answer,
+                    run.error,
+                    run.is_silent,
+                    expected.wire()
                 ],
             )? > 0)
-        })
-    }
-
-    fn automation_filtered_runs(
-        &self,
-        automation_id: Option<&str>,
-        status: Option<&str>,
-        session_id: Option<&str>,
-        limit: i64,
-    ) -> vis_store::Result<Vec<AutomationRun>> {
-        self.read(|db| {
-            rows(
-                db,
-                crate::sql::AUTO_RUNS,
-                params![automation_id, status, session_id, limit],
-                decode_run,
-            )
         })
     }
 }

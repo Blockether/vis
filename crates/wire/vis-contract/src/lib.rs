@@ -16,7 +16,10 @@
 
 pub mod activity;
 pub mod agents;
+pub mod automations;
+pub mod calls;
 pub mod content;
+pub mod council;
 pub mod gateway;
 pub mod ids;
 pub mod language;

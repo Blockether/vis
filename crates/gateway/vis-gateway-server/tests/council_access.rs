@@ -3,7 +3,7 @@
 //! either explicitly grants all backlog or starts after the current head.
 //! Only Council storage is real. No transport, revocation of delivered bytes,
 //! or production membership policy is assumed.
-use vis_store::{CouncilPage, CouncilStore, NewCouncilEntry};
+use vis_store::{CouncilStore, NewCouncilEntry};
 use vis_store_sqlite::SqliteStore;
 
 const HISTORY: u8 = 1;
@@ -46,7 +46,7 @@ use Step::{Deliver, Dispatch, Join, Narrow, Queue, Rejoin, Remove};
 #[derive(Default)]
 struct Access {
     epoch: Option<usize>,
-    after: i64,
+    after: u64,
     parent: u8,
     queued: Option<usize>,
     dispatched: Option<usize>,
@@ -61,7 +61,7 @@ impl Access {
         ticket.is_some() && self.epoch == ticket && self.rights() & FETCH != 0
     }
 
-    fn apply(&mut self, step: Step, position: usize, head: i64, backlog: bool) -> bool {
+    fn apply(&mut self, step: Step, position: usize, head: u64, backlog: bool) -> bool {
         match step {
             Join | Rejoin => {
                 self.epoch = Some(position);
@@ -86,24 +86,20 @@ impl Access {
         false
     }
 
-    fn history(&self, db: &SqliteStore) -> Vec<i64> {
+    fn history(&self, db: &SqliteStore) -> Vec<u64> {
         if self.rights() & HISTORY == 0 {
             return vec![];
         }
-        let CouncilPage::Entries(rows) = db.council_page("g", None, false, self.after, 10).unwrap()
-        else {
-            panic!("expected entries")
-        };
+        let rows = db.council_page("g", None, self.after, 10).unwrap();
         rows.into_iter().map(|row| row.entry_id).collect()
     }
 }
 
-fn publish(db: &SqliteStore, n: usize) -> i64 {
+fn publish(db: &SqliteStore, n: usize) -> u64 {
     let entry = NewCouncilEntry {
         space_id: Some("g".into()),
         author_session_id: "publisher".into(),
         activation_id: "active".into(),
-        source: "host".into(),
         content: format!("entry-{n}"),
         title: Some("test".into()),
         idempotency_key: n.to_string(),
@@ -126,7 +122,6 @@ fn thread_pages_respect_group_and_history_floor() {
         space_id: Some("g".into()),
         author_session_id: "publisher".into(),
         activation_id: "active".into(),
-        source: "host".into(),
         content: "question".into(),
         title: Some("topic".into()),
         reply_required: true,
@@ -165,11 +160,7 @@ fn thread_pages_respect_group_and_history_floor() {
     let answer = db.council_insert(&reply, &[], false).unwrap().entry;
     assert_eq!(answer.reply_to, Some(root));
     let page = |group: &str, thread, after, limit| {
-        let CouncilPage::Entries(rows) =
-            db.council_page(group, thread, false, after, limit).unwrap()
-        else {
-            panic!("expected entries")
-        };
+        let rows = db.council_page(group, thread, after, limit).unwrap();
         rows.into_iter().map(|row| row.entry_id).collect::<Vec<_>>()
     };
     assert_eq!(

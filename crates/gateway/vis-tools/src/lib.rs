@@ -38,15 +38,16 @@ pub use glob::Pattern as PathGlob;
 pub use listing::{Entry, Listing, Search, WalkOptions};
 pub use search::{Candidate, Candidates, GrepSpec};
 pub use shell::{
-    ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, RlimitResource, ShellDoor,
-    ShellEnvironment, ShellLaunchOp, ShellMode, ShellRequest, ShellSession, Started, powershell,
+    ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, ShellDoor,
+    ShellEnvironment, ShellMode, ShellRequest, ShellSession, Started, powershell,
 };
 pub use vis_gateway_core::ports::{Clock, Random};
 pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};
 
-use page::{Page, Pages, Replay, Window, page_count};
-use serde_json::{Value, json};
-use vis_contract::activity::Row;
+use page::{Door, Page, PageCall, Pages, Replay, Window, page_count};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use vis_contract::{activity::Row, shell::ShellResult};
 
 /// The peer verifies the namespace and call before dispatch. Never use payload
 /// `session` as the caller. The application session can own several namespaces.
@@ -200,7 +201,7 @@ fn integer(value: &Value) -> Option<String> {
 /// The engine supplies the Activity sink. It is not part of the guest reply.
 pub trait Activity {
     fn listing(&self, _caller: &Caller, _listings: &[Listing], _patterns: &[Option<String>]) {}
-    fn shell(&self, _caller: &Caller, _snapshot: &Value) {}
+    fn shell(&self, _caller: &Caller, _result: &ShellResult) {}
     /// One finished call of a file or search verb, as its Activity row.
     fn call(&self, _caller: &Caller, _row: Row) {}
 }
@@ -380,7 +381,7 @@ impl<'a> Tools<'a> {
         cancel: impl Fn() -> bool + 'static,
     ) -> Result<Value, vis_gateway_core::ApiError> {
         self.cancel = Some(Box::new(cancel));
-        let answer = shell::sdk(self, caller, request);
+        let answer = shell::sdk::call(self, caller, request);
         self.cancel = None;
         answer
     }
@@ -396,18 +397,16 @@ impl<'a> Tools<'a> {
 
     fn file_bridge(&mut self, caller: &Caller, value: &Value) -> Result<Value, Error> {
         self.policy.tool(caller, "__vis_file_call__")?;
-        let name = value["tool"]
-            .as_str()
-            .filter(|name| matches!(*name, "show" | "edit"))
-            .ok_or_else(|| Error::tool("Unknown file operation."))?;
-        let args = Replay::new(
-            name,
-            value["args"].as_array().cloned().unwrap_or_default(),
-            value["kwargs"].as_object().cloned().unwrap_or_default(),
-        );
+        let FileCall { tool, args, kwargs } =
+            FileCall::deserialize(value).map_err(|_| Error::tool("Unknown file operation."))?;
+        let name = match tool {
+            FileVerb::Show => "show",
+            FileVerb::Edit => "edit",
+        };
+        let args = Replay::new(name, args.unwrap_or_default(), kwargs.unwrap_or_default());
         let window = self.invoke(caller, &args)?;
         let mut result = self.seal(caller, window)?;
-        if name == "edit"
+        if tool == FileVerb::Edit
             && let Some(map) = result.as_object_mut()
         {
             map.remove("__vis_print__");
@@ -542,16 +541,17 @@ impl<'a> Tools<'a> {
 
     fn page_call(&mut self, caller: &Caller, request: &Value) -> Result<Value, Error> {
         self.policy.tool(caller, "__vis_page_call__")?;
-        let saved = self.pages.admit(caller, request)?;
-        match request["door"].as_str() {
-            Some("page_next") => {
+        let call = PageCall::read(request)?;
+        let saved = self.pages.admit(caller, &call)?;
+        match call.door {
+            Door::Next => {
                 let next = saved.next.ok_or_else(page::expired)?;
                 let window = self.invoke(caller, &next)?;
                 self.seal(caller, window)
             }
-            Some("page_all") => {
+            Door::All => {
                 let mut all = saved.all;
-                let count = request.get("max_pages").cloned().unwrap_or_else(|| {
+                let count = call.max_pages.unwrap_or_else(|| {
                     if all.tool == "grep" {
                         json!(10)
                     } else {
@@ -563,10 +563,10 @@ impl<'a> Tools<'a> {
                 let window = self.invoke(caller, &all)?;
                 self.seal(caller, window)
             }
-            Some("page_pages") => {
-                let count = match &request["max_pages"] {
-                    Value::Null => 10,
-                    n => integer(n)
+            Door::Pages => {
+                let count = match &call.max_pages {
+                    None | Some(Value::Null) => 10,
+                    Some(n) => integer(n)
                         .ok_or_else(|| {
                             Error::file(
                                 "ValueError",
@@ -590,9 +590,23 @@ impl<'a> Tools<'a> {
                 }
                 Ok(json!(result))
             }
-            _ => Err(page::expired()),
         }
     }
+}
+
+/// A file call of a runtime that keeps the page objects itself.
+#[derive(Deserialize)]
+struct FileCall {
+    tool: FileVerb,
+    args: Option<Vec<Value>>,
+    kwargs: Option<Map<String, Value>>,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum FileVerb {
+    Show,
+    Edit,
 }
 
 #[cfg(test)]

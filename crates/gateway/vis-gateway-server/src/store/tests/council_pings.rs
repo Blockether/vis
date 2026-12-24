@@ -3,11 +3,11 @@
 use super::*;
 use crate::review::Review;
 use vis_codec::lock::Lock;
-use vis_gateway_core::council::{Host, Member};
+use vis_contract::council::CouncilMemberState;
+use vis_gateway_core::council::Member;
 
 #[derive(Default)]
 struct Active(Lock<Vec<Member>>);
-impl Host for Active {}
 impl vis_gateway_core::turns::Turns for Active {
     fn council_members(&self) -> Vec<Member> {
         self.0.lock().clone()
@@ -47,7 +47,6 @@ async fn review_stays_offline_and_council_only_accepts_direct_pings_and_broadcas
         Readiness::Ready,
         Services {
             store: store.clone(),
-            council: host.clone(),
             turns: host.clone(),
             routing: Arc::new(TestRouting),
             review: Some(Arc::new(Review)),
@@ -64,7 +63,7 @@ async fn review_stays_offline_and_council_only_accepts_direct_pings_and_broadcas
         host.0.lock().push(Member {
             session_id: id.clone(),
             activation_id: format!("act-{id}"),
-            state: "running",
+            state: CouncilMemberState::Running,
         });
         ids.push(id);
     }

@@ -130,7 +130,7 @@ impl Launcher for ShellJail {
     ) -> Result<ShellChild, Error> {
         if Path::new(&request.cwd.path) != self.run
             || !request.env.is_empty()
-            || !request.jail_requests.is_empty()
+            || !request.allow_read_write.is_empty()
             || !request.args.is_empty()
         {
             return Err(Error::tool(

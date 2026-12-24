@@ -16,6 +16,10 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
+use vis_contract::{
+    agents::{Agent, AgentCreate, AgentRole, AgentStatus},
+    calls::StoredCall,
+};
 use vis_engine::{
     driver::{CallRequest, Invocation, Provider, ProviderFrame, ProviderStream, Tools},
     transcript::ToolResult,
@@ -941,7 +945,13 @@ fn a_child_follow_up_stays_on_the_route_it_ran_on() {
         h.until(async || status(&h, &child, tid).await == "completed")
             .await;
         h.until(async || {
-            h.store.agent_get(child.clone()).await.unwrap().unwrap()["status"] == "completed"
+            h.store
+                .agent_get(child.clone())
+                .await
+                .unwrap()
+                .unwrap()
+                .status
+                == AgentStatus::Completed
         })
         .await;
         let (_, before) = h.call("GET", "/v1/settings", Value::Null).await;
@@ -1007,7 +1017,7 @@ fn a_pinned_child_runs_on_its_pin() {
 pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: Value) -> String {
     let child = NativeRandom.uuid().unwrap();
     h.store
-        .agent_create(vis_gateway_core::agents::NewAgent {
+        .agent_create(AgentCreate {
             id: child.clone(),
             state_id: "child-state".into(),
             parent: parent.into(),
@@ -1015,8 +1025,8 @@ pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: Value) -> St
             task: "Try once.".into(),
             session_title: "Child".into(),
             title: None,
-            role: "research".into(),
-            status: "failed".into(),
+            role: AgentRole::Research,
+            status: AgentStatus::Failed,
             model: "test-model".into(),
             provider: "test".into(),
             inherited_turns: 0,
@@ -1024,7 +1034,7 @@ pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: Value) -> St
             fingerprint: "fixture".into(),
             checkpoint,
             created_at: 1,
-            after: None,
+            after: vec![],
         })
         .await
         .unwrap();
@@ -1051,7 +1061,7 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
         let sid = h.session(Some("Leader")).await;
         let child = child_of(&h, &sid, json!([])).await;
         h.store
-            .agent_patch(child.clone(), json!({"status":"running"}))
+            .agent_patch(child.clone(), AgentStatus::Running.into())
             .await
             .unwrap();
         let receipt = h.submit(&sid, json!({"request":"check CI"})).await;
@@ -1063,7 +1073,7 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
         assert_eq!(row["status"], "streaming");
         let (_, pending) = h.call("GET", &steps, Value::Null).await;
         h.store
-            .agent_patch(child, json!({"status":"completed"}))
+            .agent_patch(child, AgentStatus::Completed.into())
             .await
             .unwrap();
         script.release.notify_one();
@@ -1104,15 +1114,12 @@ fn a_child_past_its_old_step_limit_takes_another_step() {
         }
         let receipt = h.submit(&child, json!({"request":"Check."})).await;
         let tid = receipt["turn_id"].as_str().unwrap();
-        let mut row = Value::Null;
-        h.until(async || {
-            row = h.store.agent_get(child.clone()).await.unwrap().unwrap();
-            row["finished_at"].is_i64()
-        })
-        .await;
+        let agent = async || h.store.agent_get(child.clone()).await.unwrap().unwrap();
+        h.until(async || agent().await.finished_at.is_some()).await;
+        let agent = agent().await;
         assert_eq!(status(&h, &child, tid).await, "completed");
-        assert_eq!(row["status"], "completed");
-        assert_eq!(row["iterations_used"], 5);
+        assert_eq!(agent.status, AgentStatus::Completed);
+        assert_eq!(agent.iterations_used, 5);
         assert_eq!(script.calls.lock().len(), 1);
         h.stop().await;
     });
@@ -1128,7 +1135,7 @@ impl Tools for CancelRow {
             let target = self.0.lock().take();
             if let Some((store, child)) = target {
                 store
-                    .agent_patch(child, json!({"status":"cancelled"}))
+                    .agent_patch(child, AgentStatus::Cancelled.into())
                     .await
                     .unwrap();
             }
@@ -1162,10 +1169,10 @@ fn a_child_cancelled_between_two_steps_never_ends_as_failed() {
         h.until(async || !h.turns.0.runs.lock().active.contains_key(&child))
             .await;
         let turn = status(&h, &child, tid).await;
-        let row = h.store.agent_get(child).await.unwrap().unwrap();
+        let agent = h.store.agent_get(child).await.unwrap().unwrap();
         h.stop().await;
         assert_eq!(turn, "cancelled");
-        assert_eq!(row["status"], "cancelled");
+        assert_eq!(agent.status, AgentStatus::Cancelled);
         assert_eq!(script.calls.lock().len(), 1);
     });
 }
@@ -1213,8 +1220,8 @@ fn check_tool_fields(automation: bool) {
             if sid == child && automation {
                 h.until(async || !h.turns.0.runs.lock().active.contains_key(leader))
                     .await;
-                let row = h.store.agent_get(child.clone()).await.unwrap().unwrap();
-                assert_eq!(row["leader_id"], leader);
+                let agent = h.store.agent_get(child.clone()).await.unwrap().unwrap();
+                assert_eq!(agent.leader_id.as_str(), leader);
                 h.turns.0.runs.lock().active.insert(
                     leader.into(),
                     ActiveRun {
@@ -1284,7 +1291,13 @@ fn a_retry_and_a_follow_up_of_a_child_keep_its_spawn_context() {
         assert!(sent.contains("Inherited checkpoint dialogue."));
 
         h.until(async || {
-            h.store.agent_get(child.clone()).await.unwrap().unwrap()["status"] == "completed"
+            h.store
+                .agent_get(child.clone())
+                .await
+                .unwrap()
+                .unwrap()
+                .status
+                == AgentStatus::Completed
         })
         .await;
         assert!(
@@ -1888,6 +1901,7 @@ fn send_now_wakes_a_task_wait_without_stopping_the_child() {
                 .await
                 .unwrap()
                 .unwrap();
+                let result = json!(result);
                 self.result.replace(Some(result.clone()));
                 ToolResult {
                     stdout: Some(result.to_string()),
@@ -1948,12 +1962,12 @@ fn send_now_wakes_a_task_wait_without_stopping_the_child() {
             1
         );
         assert_eq!(
-            h.store.agent_list(sid.clone()).await.unwrap()[0]["status"],
-            "running"
+            h.store.agent_list(sid.clone()).await.unwrap()[0].status,
+            AgentStatus::Running
         );
         script.release.notify_one();
         h.until(async || {
-            h.store.agent_list(sid.clone()).await.unwrap()[0]["status"] == "completed"
+            h.store.agent_list(sid.clone()).await.unwrap()[0].status == AgentStatus::Completed
         })
         .await;
         script.release.notify_one();
@@ -2942,10 +2956,13 @@ fn image_rescue(compact: Option<&'static str>) {
                     input: Some(810),
                     ..Default::default()
                 }),
-                forms: vec![json!({
-                    "src":"read()", "stdout":"x".repeat(8000),
-                    "tool_name": TOOL, "tool_call_id":"pictures"
-                })],
+                forms: vec![StoredCall {
+                    src: Some("read()".into()),
+                    stdout: Some("x".repeat(8000)),
+                    tool_name: Some(TOOL.into()),
+                    tool_call_id: Some("pictures".into()),
+                    ..StoredCall::default()
+                }],
                 attachments: vec![vis_store::NewAttachment {
                     tool_call_id: Some("pictures".into()),
                     ..replay_png("result.png")
@@ -3655,10 +3672,13 @@ fn seed_settled_tool_pair(home: &Home, db: &str, sid: &str) {
     store
         .iteration_append(&vis_store::NewIteration {
             turn_id: turn.clone(),
-            forms: vec![json!({
-                "src":"read()", "stdout":"all tests pass",
-                "tool_name": TOOL, "tool_call_id":"one"
-            })],
+            forms: vec![StoredCall {
+                src: Some("read()".into()),
+                stdout: Some("all tests pass".into()),
+                tool_name: Some(TOOL.into()),
+                tool_call_id: Some("one".into()),
+                ..StoredCall::default()
+            }],
             ..Default::default()
         })
         .unwrap();

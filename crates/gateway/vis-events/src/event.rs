@@ -1,4 +1,5 @@
 use serde_json::{Map, Value, json};
+use vis_contract::agents::{Agent, TeamClock};
 
 pub type Fields = Map<String, Value>;
 
@@ -227,8 +228,8 @@ pub const AUDIT_AFTER_MS: u64 = 300_000;
 pub struct ReadyMetadata {
     pub goal: Value,
     pub agent_name: Option<String>,
-    pub agents: Vec<Value>,
-    pub team_clocks: Vec<Value>,
+    pub agents: Vec<Agent>,
+    pub team_clocks: Vec<TeamClock>,
     pub tasks: Option<(u64, Vec<Value>)>,
 }
 

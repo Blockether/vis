@@ -53,10 +53,14 @@ pub(super) use {
     sampling::Model as SamplingModel,
 };
 mod favicon;
+mod foreign;
 mod login;
 
-use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
+use foreign::{Block, Message, loose};
+use login::Remote;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigSources, Tier};
 use vis_gateway_core::{
     ApiError,
@@ -198,7 +202,7 @@ impl Host {
 
     /// A new token from the grant without a person of `server`, if it has one.
     async fn machine_grant(&self, owner: &SettingOwner, server: &Definition) -> Option<String> {
-        login::machine(server)?;
+        Remote::of(&server.spec).auth.grant?;
         self.login.grant(owner, server, &self.http).await.ok()
     }
 
@@ -217,26 +221,22 @@ impl Host {
                 }
             }
         }
-        if server.spec["auth"]["client_secret"].as_str().is_some() {
+        if Remote::of(&server.spec).auth.client_secret.is_some() {
             return;
         }
         let Some(path) = self.secret_path(owner, &server.name, &server.spec) else {
             return;
         };
-        if let Ok(row) = login::vault(path, login::Vault::Read).await
-            && let Some(secret) = row["client_secret"].as_str()
-        {
-            server.spec["auth"]["client_secret"] = secret.into();
+        if let Ok(row) = login::read_vault::<ClientSecret>(path).await {
+            server.spec["auth"]["client_secret"] = row.client_secret.into();
         }
     }
 
     fn secret_path(&self, owner: &SettingOwner, name: &str, spec: &Value) -> Option<PathBuf> {
-        let url = spec["url"].as_str()?;
-        let client = spec["auth"]["client_id"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())?;
+        let Remote { url, auth, .. } = Remote::of(spec);
+        let client = auth.client_id.filter(|id| !id.trim().is_empty())?;
         let scope = credential_scope(owner);
-        let key = json!([scope, name, url, client, spec["auth"]["issuer"]]);
+        let key = json!([scope, name, url?, client, auth.issuer]);
         let key = vis_codec::etag::sha256_hex(key.to_string().as_bytes());
         Some(
             PathBuf::from(&self.configuration.paths.home)
@@ -244,6 +244,43 @@ impl Host {
                 .join(format!("{key}.client-secret.json")),
         )
     }
+}
+
+/// The file of an OAuth client secret that is not in the configuration.
+#[derive(Deserialize, Serialize)]
+struct ClientSecret {
+    client_secret: String,
+}
+
+/// The keys of a definition that start a server as a child process.
+#[derive(Deserialize)]
+struct Stdio {
+    command: String,
+    #[serde(default)]
+    args: Vec<String>,
+    cwd: Option<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+}
+
+/// The keys of the global configuration that decide how a child process runs.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Admission {
+    #[serde(deserialize_with = "loose")]
+    jail: JailKeys,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct JailKeys {
+    #[serde(deserialize_with = "loose")]
+    mcp_stdio: bool,
+}
+
+/// The servers that a configuration file names. A hand-edited file can hold anything.
+fn configured(raw: &Value) -> Option<&Map<String, Value>> {
+    raw.pointer("/mcp/servers")?.as_object()
 }
 
 /// The text with each `${NAME}` replaced by `lookup(NAME)`, or `None` when nothing
@@ -304,9 +341,8 @@ impl mcp::Host for Host {
             } else {
                 config.project_raw()
             };
-            let managed = &config.layer(tier)["mcp"]["servers"];
-            Ok(raw["mcp"]["servers"]
-                .as_object()
+            let managed = configured(config.layer(tier));
+            Ok(configured(&raw)
                 .into_iter()
                 .flatten()
                 .filter_map(|(name, spec)| {
@@ -317,7 +353,7 @@ impl mcp::Host for Host {
                     Some(Definition {
                         name: name.clone(),
                         spec: mcp::normalize_spec(&spec, None).ok()?,
-                        managed: managed.get(name).is_some(),
+                        managed: managed.is_some_and(|servers| servers.contains_key(name)),
                     })
                 })
                 .collect())
@@ -393,10 +429,13 @@ impl mcp::Host for Host {
                 )
                 .await
                 .map_err(|_| config_error())?;
+                let global = config.global_raw();
                 let jail = process::Jail {
                     home: paths.home.into(),
                     root: paths.root.map(PathBuf::from),
-                    global: config.global_raw(),
+                    is_confined: Admission::deserialize(&global)
+                        .is_ok_and(|admission| admission.jail.mcp_stdio),
+                    global,
                     raw: config.raw(),
                 };
                 vis_mcp::stdio::StdioMcp::new(Arc::new(jail), self.clock.clone())
@@ -434,16 +473,16 @@ impl mcp::Host for Host {
                     "A client secret requires an OAuth client ID and server URL.",
                 )
             })?;
-            login::vault(path, login::Vault::Save(json!({"client_secret":secret})))
-                .await
-                .map(|_| ())
-                .map_err(|_| {
-                    mcp::fault(
-                        503,
-                        "mcp/vault-unavailable",
-                        "Cannot save the MCP client secret.",
-                    )
-                })
+            let row = ClientSecret {
+                client_secret: secret,
+            };
+            login::save_vault(path, &row).await.map_err(|_| {
+                mcp::fault(
+                    503,
+                    "mcp/vault-unavailable",
+                    "Cannot save the MCP client secret.",
+                )
+            })
         })
     }
 
@@ -471,7 +510,8 @@ impl mcp::Host for Host {
     ) -> ApiFuture<'_, Value> {
         Box::pin(async move {
             self.resolve_client_secret(&owner, &mut def).await;
-            self.login.start(owner, def, mode, &self.http).await
+            let flow = self.login.start(owner, def, mode, &self.http).await?;
+            Ok(json!(flow))
         })
     }
 
@@ -532,7 +572,7 @@ async fn restore_secrets(
         .effective(owners)
         .await?
         .get(server)
-        .and_then(|(_, def)| def.spec.get("url")?.as_str().and_then(url_host))
+        .and_then(|(_, def)| url_host(&Remote::of(&def.spec).url?))
         .map(|host| vec![host]);
     let tool = format!("mcp:{server}");
     super::callbacks::secrets::restore_value(&gw, sid, arguments, &tool, hosts.as_deref())
@@ -583,12 +623,37 @@ pub(super) async fn tool_call(
             Some(&form as &dyn mcp::CallInput),
         )
         .await?;
-    let is_error = reply["isError"] == true;
-    let mut result = json!({"op":"mcp/call","server":server,"tool":binding.tool,"content":reply["content"],"is_error":is_error});
-    if let Some(content) = reply.get("structuredContent") {
-        result["structured_content"] = content.clone();
+    let reply: ToolReply = serde_json::from_value(reply).unwrap_or_default();
+    let mut result = json!({"op":"mcp/call","server":server,"tool":binding.tool,"content":reply.content,"is_error":reply.is_error});
+    if let Some(content) = reply.structured_content {
+        result["structured_content"] = content;
     }
     Ok(result)
+}
+
+/// The answer of `tools/call`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ToolReply {
+    content: Value,
+    #[serde(deserialize_with = "loose")]
+    is_error: bool,
+    #[serde(deserialize_with = "present")]
+    structured_content: Option<Value>,
+}
+
+/// A null that the server sent stays a null.
+fn present<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(from).map(Some)
+}
+
+/// The answer of `prompts/get`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PromptReply {
+    description: Value,
+    #[serde(deserialize_with = "loose")]
+    messages: Vec<Value>,
 }
 
 #[cfg(any(
@@ -606,7 +671,7 @@ pub(super) async fn prompt_call(
     arguments: Value,
 ) -> Result<Value, ApiError> {
     let server = binding.server.as_str();
-    let arguments: serde_json::Map<String, Value> = arguments
+    let arguments: Map<String, Value> = arguments
         .as_object()
         .into_iter()
         .flatten()
@@ -627,49 +692,43 @@ pub(super) async fn prompt_call(
             false,
         )
         .await?;
-    let messages = reply["messages"].as_array().cloned().unwrap_or_default();
-    let text = messages
-        .iter()
-        .map(|message| {
-            format!(
-                "{}: {}",
-                message["role"].as_str().unwrap_or("user"),
-                content_text(&message["content"])
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let reply: PromptReply = serde_json::from_value(reply).unwrap_or_default();
+    let text = reply.messages.iter().map(|message| {
+        let message = Message::deserialize(message).unwrap_or_default();
+        let role = message.role.as_deref().unwrap_or("user");
+        format!("{role}: {}", content_text(&message.content))
+    });
+    let text = text.collect::<Vec<_>>().join("\n\n");
     Ok(json!({
         "op": "mcp/prompt",
         "server": server,
         "prompt": binding.tool,
-        "description": reply["description"],
-        "messages": messages,
+        "description": reply.description,
+        "messages": reply.messages,
         "text": text,
     }))
 }
 
-/// One content of a prompt message as text: a text, the text of a resource,
-/// or `[type mimeType]` for anything else.
-fn content_text(content: &Value) -> String {
-    if let Some(parts) = content.as_array() {
-        return parts
-            .iter()
-            .map(content_text)
-            .collect::<Vec<_>>()
-            .join("\n\n");
+/// The content of a prompt message as text.
+fn content_text(blocks: &[Block]) -> String {
+    blocks
+        .iter()
+        .map(block_text)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The text of a block or of its resource, or `[type mimeType]` for anything else.
+fn block_text(block: &Block) -> String {
+    let kind = block.kind.as_deref().unwrap_or_default();
+    if kind == "text" {
+        return block.text.clone().unwrap_or_default();
     }
-    if content["type"] == "text" {
-        return content["text"].as_str().unwrap_or_default().to_owned();
+    if let Some(text) = &block.resource.text {
+        return text.clone();
     }
-    if let Some(text) = content["resource"]["text"].as_str() {
-        return text.to_owned();
-    }
-    let kind = content["type"].as_str().unwrap_or_default();
-    let what = content["mimeType"]
-        .as_str()
-        .or_else(|| content["resource"]["uri"].as_str())
-        .unwrap_or_default();
+    let what = block.mime_type.as_ref().or(block.resource.uri.as_ref());
+    let what = what.map(String::as_str).unwrap_or_default();
     let words: Vec<_> = [kind, what].into_iter().filter(|w| !w.is_empty()).collect();
     format!("[{}]", words.join(" "))
 }
@@ -711,21 +770,25 @@ mod tests {
 
     #[test]
     fn prompt_contents_read_as_text_as_in_the_old_client() {
-        assert_eq!(content_text(&json!({"type":"text","text":"hi"})), "hi");
+        let text = |content: Value| {
+            let message = json!({"role":"user","content":content});
+            content_text(&serde_json::from_value::<Message>(message).unwrap().content)
+        };
+        assert_eq!(text(json!({"type":"text","text":"hi"})), "hi");
         assert_eq!(
-            content_text(&json!({"type":"resource","resource":{"uri":"u://a","text":"body"}})),
+            text(json!({"type":"resource","resource":{"uri":"u://a","text":"body"}})),
             "body"
         );
         assert_eq!(
-            content_text(&json!({"type":"image","mimeType":"image/png","data":"x"})),
+            text(json!({"type":"image","mimeType":"image/png","data":"x"})),
             "[image image/png]"
         );
         assert_eq!(
-            content_text(&json!({"type":"resource","resource":{"uri":"u://a","blob":"eA=="}})),
+            text(json!({"type":"resource","resource":{"uri":"u://a","blob":"eA=="}})),
             "[resource u://a]"
         );
         assert_eq!(
-            content_text(&json!([{"type":"text","text":"a"},{"type":"text","text":"b"}])),
+            text(json!([{"type":"text","text":"a"},{"type":"text","text":"b"}])),
             "a\n\nb"
         );
     }

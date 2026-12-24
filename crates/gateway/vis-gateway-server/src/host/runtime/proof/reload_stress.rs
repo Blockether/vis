@@ -359,7 +359,7 @@ async fn a_session_reload_refreshes_the_automations() {
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn a_loose_project_automation_runs_only_in_its_scope() {
     use crate::host::extensions::{AutomationCall, InstalledContext, run_automation};
-    use vis_gateway_core::automation::Owner;
+    use vis_contract::automations::AutomationOwner;
     use vis_guest::CallId;
 
     run(Box::pin(async {
@@ -403,7 +403,7 @@ def tick(event):
                 rig.host.package(&rig.facts.session.runtime_id).unwrap(),
                 &host,
                 AutomationCall {
-                    owner: Owner {
+                    owner: AutomationOwner {
                         extension: "clock".into(),
                         key: "tick".into(),
                         root: rig.root.to_string_lossy().into_owned(),
@@ -521,7 +521,7 @@ async fn a_stop_in_a_block_keeps_its_output_so_far() {
         let out = out.unwrap();
         assert_eq!(
             out.unfinished,
-            Some(vis_engine::transcript::Unfinished::Interrupted)
+            Some(vis_contract::calls::Unfinished::Interrupted)
         );
         assert_eq!(out.stdout.as_deref().map(str::trim), Some("half done"));
         assert_eq!(out.error, None);

@@ -2,7 +2,8 @@
 
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-use vis_gateway_core::automation::Owner;
+use vis_contract::automations::AutomationOwner;
+use vis_gateway_core::automation::declared;
 
 pub(in crate::host) fn cannot_ask() -> &'static str {
     "The automation asked for input. An automation cannot answer questions."
@@ -11,7 +12,7 @@ pub(in crate::host) fn cannot_ask() -> &'static str {
 pub(in crate::host) type Watch = Box<dyn Fn(&Arc<Extensions>) + Send + Sync>;
 
 pub(in crate::host) struct AutomationCall {
-    pub owner: Owner,
+    pub owner: AutomationOwner,
     pub root: Option<PathBuf>,
     pub sources: ConfigSources,
     pub id: CallId,
@@ -27,7 +28,7 @@ async fn resolve_owner(
     resources: &Path,
     exact: ConfigSources,
     runtime: &Arc<Package>,
-    owner: &Owner,
+    owner: &AutomationOwner,
 ) -> Option<(Arc<Package>, PathBuf, Snapshot)> {
     let (mut reviewed, user) = scan_reviewed(
         home.to_owned(),
@@ -57,8 +58,9 @@ async fn resolve_owner(
         }
         (runtime, rows.into_iter().find(owns)?)
     };
-    items(&snapshot.declaration["automations"])
-        .any(|row| row["key"] == owner.key)
+    declared(&snapshot.declaration)
+        .iter()
+        .any(|row| row.key == owner.key)
         .then_some(())?;
     Some((runtime, user, snapshot))
 }

@@ -4,44 +4,23 @@
 
 use super::{activity, transcript::descriptors, turn_status};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
 use vis_contract::{
     activity::Projection,
+    calls::{StoredCall, Unfinished},
     gateway::{IterationAttachment, Step, StepBlock, StepError, StepRevision, StepStatus},
     ids::{BlockId, StepId},
     nullable::Nullable,
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::{
-    activity::history_id,
     store::{ActivityQuery, CallRoute, ModelRoute, StepCall},
     trace_run,
 };
 use vis_store as db;
-
-/// The block fields that a stored form carries under the same key.
-const BLOCK_FIELDS: [&str; 16] = [
-    "display_code",
-    "block_kind",
-    "display_language",
-    "scope",
-    "started_at",
-    "op",
-    "render_segments",
-    "result_kind",
-    "result_detail",
-    "tag",
-    "tool_call_id",
-    "llm_model",
-    "silent",
-    "duration_ms",
-    "activity",
-    "code",
-];
 
 #[derive(Default)]
 pub(super) struct TurnSteps {
@@ -182,12 +161,7 @@ fn calls_without_steps(
                 let first = calls.get(*id).and_then(|calls| calls.first());
                 read.first().is_some_and(|read| {
                     first.is_some_and(|first| first.position < read.position)
-                        && !trace_run::opens(&from_call(
-                            &turns[*id],
-                            read,
-                            Vec::new(),
-                            &BTreeMap::new(),
-                        ))
+                        && !trace_run::opens(&without_blocks(&turns[*id], read))
                 })
             })
             .map(|(id, _)| id.clone())
@@ -282,9 +256,8 @@ fn from_calls(
 ) -> db::Result<Vec<Step>> {
     let history: BTreeSet<_> = calls
         .iter()
-        .filter_map(|call| call.forms.as_ref())
-        .flatten()
-        .filter_map(history_id)
+        .flat_map(|call| &call.forms)
+        .filter_map(|call| Some(call.saved_activity.as_ref()?.history.id.clone()))
         .collect();
     let mut pages = BTreeMap::new();
     for id in history {
@@ -293,15 +266,15 @@ fn from_calls(
             limit: 32,
             search: None,
         };
-        if let Some(page) = activity::page(db, sid, id, query)? {
-            pages.insert(id.to_owned(), Projection::deserialize(page.projection)?);
+        if let Some(page) = activity::page(db, sid, &id, query)? {
+            pages.insert(id, Projection::deserialize(page.projection)?);
         }
     }
     let mut steps: Vec<_> = calls
         .into_iter()
         .map(|call| {
             let files = attachments.remove(&call.id).unwrap_or_default();
-            from_call(turn, &call, files, &pages)
+            from_call(turn, call, files, &pages)
         })
         .collect();
     let error = turn.error.as_ref().map(StepError::deserialize);
@@ -314,90 +287,82 @@ fn text(value: Option<&String>) -> Option<String> {
     value.filter(|text| !text.trim().is_empty()).cloned()
 }
 
-fn from_call(
-    turn: &db::Turn,
-    call: &db::Iteration,
-    attachments: Vec<IterationAttachment>,
-    pages: &BTreeMap<String, Projection>,
-) -> Step {
+/// The step of a model call, without its blocks and attachments.
+fn without_blocks(turn: &db::Turn, call: &db::Iteration) -> Step {
     let position = count(call.position);
     let id = StepId::at(&turn.meta.id, position);
-    let open = left_open(turn);
-    let forms = call.forms.iter().flatten().zip(0..);
-    let blocks = forms
-        .map(|(form, index)| block(&id, index, form, open, pages))
-        .collect();
-    let status = call_status(call.status, open);
+    let status = call_status(call.status, left_open(turn));
     Step {
         duration_ms: call.duration_ms.and_then(|ms| ms.try_into().ok()),
         thinking: text(call.thinking.as_ref()),
         assistant_prose: text(call.assistant_prose.as_ref()),
         llm_model: text(call.llm_actual_model.as_ref()),
         user_input: call.user_input.clone().filter(|rows| !rows.is_empty()),
-        attachments: Some(attachments).filter(|rows| !rows.is_empty()),
-        ..Step::new(id, position, 1, status, blocks)
+        ..Step::new(id, position, 1, status, Vec::new())
     }
 }
 
-/// The block of a stored form. A form names its call `src`, a block `code`.
+fn from_call(
+    turn: &db::Turn,
+    call: db::Iteration,
+    attachments: Vec<IterationAttachment>,
+    pages: &BTreeMap<String, Projection>,
+) -> Step {
+    let mut step = without_blocks(turn, &call);
+    let open = left_open(turn);
+    let calls = call.forms.into_iter().zip(0..);
+    step.blocks = calls
+        .map(|(call, index)| block(BlockId::at(&step.id, index), index, call, open, pages))
+        .collect();
+    step.attachments = Some(attachments).filter(|rows| !rows.is_empty());
+    step
+}
+
 fn block(
-    step: &StepId,
+    id: BlockId,
     index: u64,
-    form: &Value,
+    call: StoredCall,
     open: Option<StepStatus>,
     pages: &BTreeMap<String, Projection>,
 ) -> StepBlock {
-    let error = match form.get("error") {
-        Some(Value::String(message)) => Some(message.clone()),
-        Some(Value::Object(error)) => Some(
-            error
-                .get("message")
-                .and_then(Value::as_str)
-                .map_or_else(|| Value::Object(error.clone()).to_string(), str::to_owned),
-        ),
-        _ => None,
-    };
-    let status = match form["unfinished"].as_str() {
-        _ if error.is_some() => StepStatus::Failed,
+    let status = match call.unfinished {
+        _ if call.error.is_some() => StepStatus::Failed,
         None => StepStatus::Done,
-        Some("interrupted") => open.unwrap_or(StepStatus::Interrupted),
-        Some(_) => open.unwrap_or(StepStatus::Cancelled),
+        Some(Unfinished::Interrupted) => open.unwrap_or(StepStatus::Interrupted),
+        Some(Unfinished::NotRun) => open.unwrap_or(StepStatus::Cancelled),
     };
-    let empty = StepBlock::new(BlockId::at(step, index), index, status);
-    let mut fields = Map::from_iter([
-        ("id".to_owned(), json!(empty.id)),
-        ("index".to_owned(), json!(index)),
-        ("status".to_owned(), json!(status)),
-    ]);
-    for key in BLOCK_FIELDS {
-        if let Some(value) = form.get(key).filter(|value| !value.is_null()) {
-            fields.insert(key.into(), value.clone());
-        }
+    let saved = call.saved_activity.as_ref();
+    let output = call.stdout.as_deref();
+    StepBlock {
+        code: call.src.map_or(Nullable::Null, Nullable::Value),
+        display_code: call.display_code,
+        block_kind: call.block_kind,
+        display_language: call.display_language,
+        scope: call.scope,
+        started_at: call.started_at,
+        op: call.op,
+        render_segments: call
+            .render_segments
+            .map_or(Nullable::Absent, Nullable::Value),
+        result_kind: call.result_kind,
+        result_detail: call.result_detail.map_or(Nullable::Absent, Nullable::Value),
+        tag: call.tag,
+        tool_call_id: call.tool_call_id,
+        llm_model: call.llm_model,
+        silent: call.silent,
+        stdout: output.map(|output| vis_gateway_core::tool_output::inline(output).0.into()),
+        error: call.error,
+        duration_ms: call.duration_ms,
+        activity: saved.map_or(call.activity, |saved| pages.get(&saved.history.id).cloned()),
+        ..StepBlock::new(id, index, status)
     }
-    let mut block = StepBlock::read(Value::Object(fields)).unwrap_or(empty);
-    if block.code.is_absent()
-        && let Some(source) = form.get("src")
-    {
-        block.code = source
-            .as_str()
-            .map_or(Nullable::Null, |code| Nullable::Value(code.to_owned()));
-    }
-    if let Some(id) = history_id(form) {
-        block.activity = pages.get(id).cloned();
-    }
-    block.stdout = form
-        .get("stdout_preview")
-        .or_else(|| form.get("stdout"))
-        .and_then(Value::as_str)
-        .map(|output| vis_gateway_core::tool_output::inline(output).0.into());
-    block.error = error;
-    block
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::{NativeStore, tests::Shadow};
+    use serde_json::json;
 
     /// A limited read of a turn of an earlier Vis gives the same last steps, runs and
     /// revisions as a whole one, and does not unpack the rest.
@@ -444,7 +409,10 @@ mod tests {
                     for (index, text) in texts.into_iter().enumerate() {
                         w.db.iteration_append(&db::NewIteration {
                             turn_id: id.clone(),
-                            forms: vec![json!({"src":format!("call({index})")})],
+                            forms: vec![StoredCall {
+                                src: Some(format!("call({index})")),
+                                ..StoredCall::default()
+                            }],
                             assistant_prose: text.map(str::to_owned),
                             ..Default::default()
                         })?;
@@ -504,9 +472,20 @@ mod tests {
                     w.db.iteration_append(&db::NewIteration {
                         turn_id: id.clone(),
                         forms: vec![
-                            json!({"src":"done()"}),
-                            json!({"src":"ran()","unfinished":"interrupted"}),
-                            json!({"src":"never()","unfinished":"not_run"}),
+                            StoredCall {
+                                src: Some("done()".into()),
+                                ..StoredCall::default()
+                            },
+                            StoredCall {
+                                src: Some("ran()".into()),
+                                unfinished: Some(Unfinished::Interrupted),
+                                ..StoredCall::default()
+                            },
+                            StoredCall {
+                                src: Some("never()".into()),
+                                unfinished: Some(Unfinished::NotRun),
+                                ..StoredCall::default()
+                            },
                         ],
                         ..Default::default()
                     })?;

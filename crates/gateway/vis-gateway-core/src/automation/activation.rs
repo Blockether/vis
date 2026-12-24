@@ -1,13 +1,13 @@
 //! Start an installed extension callback without a model turn.
 
-use super::{Automation, Owner, Run};
 use crate::{services::ApiFuture, store::SessionFacts};
 use serde_json::{Value, json};
+use vis_contract::automations::{AutomationOwner, AutomationRecord, RunRecord};
 
 const TIMEOUT_MS: u64 = 10_800_000;
 
 pub struct AutomationActivation<'a> {
-    pub owner: &'a Owner,
+    pub owner: &'a AutomationOwner,
     pub request: String,
     pub idempotency_key: String,
     pub timeout_ms: u64,
@@ -22,18 +22,25 @@ impl std::fmt::Debug for AutomationActivation<'_> {
 }
 
 impl<'a> AutomationActivation<'a> {
-    pub(super) fn new(owner: &'a Owner, row: &Automation, run: &Run, session: &str) -> Self {
+    pub(super) fn new(
+        owner: &'a AutomationOwner,
+        row: &AutomationRecord,
+        record: &RunRecord,
+        session: &str,
+    ) -> Self {
+        let (name, run) = (&row.definition.name, &record.run);
+        let trigger = run.trigger.wire();
         Self {
             owner,
             request: format!(
-                "Automation \"{}\" ran the callback \"{}\" of the extension \"{}\" (trigger: {}, run {}).",
-                row.name, owner.key, owner.extension, run.trigger_kind, run.id,
+                "Automation \"{name}\" ran the callback \"{}\" of the extension \"{}\" (trigger: {trigger}, run {}).",
+                owner.key, owner.extension, run.id,
             ),
             idempotency_key: format!("automation-{}", run.id),
             timeout_ms: TIMEOUT_MS,
             payload: json!({
-                "automation": {"id": row.id, "name": row.name, "key": owner.key},
-                "run": {"id": run.id, "trigger_kind": run.trigger_kind, "request": run.request},
+                "automation": {"id": row.id, "name": name, "key": owner.key},
+                "run": {"id": run.id, "trigger_kind": trigger, "request": record.request},
                 "session_id": session,
             }),
         }
@@ -46,7 +53,7 @@ impl<'a> AutomationActivation<'a> {
 /// reads its terminal result through the same store as other automation turns.
 pub trait AutomationRunner: Send + Sync {
     /// A new session must select the runtime that owns the callback.
-    fn runtime<'a>(&'a self, _owner: &'a Owner) -> ApiFuture<'a, Option<String>> {
+    fn runtime<'a>(&'a self, _owner: &'a AutomationOwner) -> ApiFuture<'a, Option<String>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -60,24 +67,33 @@ pub trait AutomationRunner: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::automations::{Definition, Run, RunTriggerKind, Target};
 
     #[test]
     fn passes_only_the_owned_callback_payload_and_contract_deadline() {
-        let owner = Owner {
+        let owner = AutomationOwner {
             extension: "fixture".into(),
             key: "report".into(),
             root: "/project".into(),
         };
-        let row = Automation {
-            id: "automation".into(),
-            name: "Fixture".into(),
-            ..Default::default()
-        };
-        let run = Run {
-            id: "run".into(),
-            trigger_kind: "webhook".into(),
+        let definition = Definition::new(
+            "Fixture".into(),
+            Vec::new(),
+            String::new(),
+            Target::default(),
+        );
+        let row = AutomationRecord::new("automation".into(), definition, 0);
+        let run = RunRecord {
+            run: Run::queued(
+                "run".into(),
+                "automation".into(),
+                "Fixture".into(),
+                RunTriggerKind::Webhook,
+                0,
+            ),
+            key: "webhook:1".into(),
             request: Some("payload".into()),
-            ..Default::default()
+            owner: None,
         };
         let activation = AutomationActivation::new(&owner, &row, &run, "session");
         assert_eq!(activation.owner, &owner);

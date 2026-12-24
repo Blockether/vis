@@ -2,68 +2,186 @@
 
 pub mod artifact;
 
-use crate::{ApiError, Gateway, secrets::Origin, services::ApiFuture, store::SessionFacts};
+use crate::{
+    ApiError, Gateway, agents::is_own, secrets::Origin, services::ApiFuture, store::SessionFacts,
+};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Recipient {
-    pub session_id: String,
-    /// The recipient has an active turn in this Space now.
-    pub active: bool,
-}
+use vis_contract::{
+    agents::{Agent, AgentStatus},
+    council::{
+        CouncilBinding, CouncilEntry, CouncilEntryPage, CouncilMember, CouncilMemberState,
+        CouncilOrigin, CouncilSource, CouncilTask, CouncilThreadPage,
+    },
+};
 
 #[derive(Clone, Debug)]
 pub struct Publication {
     pub space_id: String,
     pub author_session_id: String,
     pub activation_id: String,
-    pub source: &'static str,
-    pub source_ref: Option<Value>,
-    pub thread_id: Option<i64>,
+    pub source: CouncilSource,
+    pub source_ref: Option<CouncilOrigin>,
+    pub thread_id: Option<u64>,
     pub reply_required: bool,
-    pub reply_to: Option<i64>,
+    pub reply_to: Option<u64>,
     pub title: Option<String>,
     pub content: String,
     pub created_at: u64,
     pub idempotency_key: String,
     pub fingerprint: String,
-    pub recipients: Vec<Recipient>,
+    pub recipients: Vec<String>,
     pub infer_reply: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Replay {
     pub fingerprint: String,
-    pub entry: Value,
+    pub entry: CouncilEntry,
     pub inserted: bool,
 }
 
+/// A session with a turn that can read pings now.
 #[derive(Clone, Debug)]
 pub struct Member {
     pub session_id: String,
     pub activation_id: String,
-    pub state: &'static str,
+    pub state: CouncilMemberState,
 }
 
-/// The runtime owns active sessions, child controls and turn scheduling.
-pub trait Host: Send + Sync {
-    fn members(&self) -> Vec<Member> {
-        Vec::new()
+/// The sessions that a message pings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ping {
+    /// `"all"`: each active session of the Space.
+    All,
+    Sessions(Vec<String>),
+}
+
+/// What a message is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Purpose {
+    #[default]
+    Talk,
+    /// The session wakes itself. It needs no active turn.
+    Wake,
+    /// The host starts a child with it. A child that does not start is an error.
+    Task,
+}
+
+/// A message to publish.
+#[derive(Clone, Debug)]
+pub struct Message {
+    pub purpose: Purpose,
+    pub source: CouncilSource,
+    /// The guest block that publishes it, when the host verified that block.
+    pub source_ref: Option<CouncilOrigin>,
+    pub activation_id: Option<String>,
+    pub content: String,
+    pub title: Option<String>,
+    pub space_id: Option<String>,
+    pub thread_id: Option<u64>,
+    pub reply_to: Option<u64>,
+    pub reply_required: bool,
+    pub ping: Option<Ping>,
+    pub idempotency_key: Option<String>,
+}
+
+impl Message {
+    /// A message of the host for the turn `activation_id`.
+    #[must_use]
+    pub const fn new(content: String, activation_id: Option<String>) -> Self {
+        Self {
+            purpose: Purpose::Talk,
+            source: CouncilSource::Host,
+            source_ref: None,
+            activation_id,
+            content,
+            title: None,
+            space_id: None,
+            thread_id: None,
+            reply_to: None,
+            reply_required: false,
+            ping: None,
+            idempotency_key: None,
+        }
     }
 
-    fn source(&self, _session: &str) -> Option<Value> {
-        None
-    }
-
-    fn inserted<'a>(&'a self, _entry: &'a Value) -> ApiFuture<'a, ()> {
-        Box::pin(async { Ok(()) })
+    /// Read the fields that a client or a guest sent.
+    ///
+    /// # Errors
+    /// Names the first field that breaks the contract.
+    pub fn read(mut opts: Map<String, Value>, purpose: Purpose) -> Result<Self, ApiError> {
+        const WAKE: &[&str] = &[
+            "content",
+            "space_id",
+            "idempotency_key",
+            "thread_id",
+            "title",
+        ];
+        const PUBLISH: &[&str] = &[
+            "activation_id",
+            "content",
+            "space_id",
+            "idempotency_key",
+            "ping",
+            "reply_required",
+            "reply_to",
+            "thread_id",
+            "title",
+        ];
+        let is_wake = purpose == Purpose::Wake;
+        if !is_wake && (opts.contains_key("thread_id") || opts.contains_key("reply_to")) {
+            opts.remove("title");
+        }
+        fields(&opts, if is_wake { WAKE } else { PUBLISH })?;
+        let text = |key: &str| {
+            let text = opts
+                .get(key)
+                .map(|value| nonempty(value, key))
+                .transpose()?;
+            Ok::<_, ApiError>(text.map(str::to_owned))
+        };
+        let content = text("content")?
+            .ok_or_else(|| field_error(&[], "request", "required [\"content\"]"))?;
+        let title = text("title")?;
+        let idempotency_key = text("idempotency_key")?;
+        let activation_id = match opts.get("activation_id") {
+            _ if is_wake => Some("council-self-wake".into()),
+            None | Some(Value::Null) => None,
+            Some(_) => text("activation_id")?,
+        };
+        Ok(Self {
+            purpose,
+            title,
+            idempotency_key,
+            space_id: text("space_id")?,
+            thread_id: bound(&opts, "thread_id", 1, u64::MAX)?,
+            reply_to: bound(&opts, "reply_to", 1, u64::MAX)?,
+            reply_required: opts
+                .get("reply_required")
+                .map(|v| {
+                    v.as_bool()
+                        .ok_or_else(|| field_error(&[], "reply_required", "type \"boolean\""))
+                })
+                .transpose()?
+                .unwrap_or(false),
+            ping: opts.get("ping").map(read_ping).transpose()?,
+            ..Self::new(content, activation_id)
+        })
     }
 }
 
-pub(crate) struct Offline;
-impl Host for Offline {}
+fn read_ping(ping: &Value) -> Result<Ping, ApiError> {
+    if ping == "all" {
+        return Ok(Ping::All);
+    }
+    let ids = ping
+        .as_array()
+        .ok_or_else(|| field_error(&[], "ping", "oneOf"))?;
+    let ids = ids.iter().map(|id| nonempty(id, "ping").map(str::to_owned));
+    Ok(Ping::Sessions(ids.collect::<Result<_, _>>()?))
+}
 
 pub fn position(epoch: &str, session: &str, after: Option<&Value>) -> Result<i64, ApiError> {
     let Some(after) = after.filter(|v| !v.is_null()) else {
@@ -129,18 +247,19 @@ fn nonempty<'a>(value: &'a Value, field: &str) -> Result<&'a str, ApiError> {
 pub(crate) fn bound(
     opts: &Map<String, Value>,
     name: &str,
-    min: i64,
-    max: i64,
-) -> Result<Option<i64>, ApiError> {
+    min: u64,
+    max: u64,
+) -> Result<Option<u64>, ApiError> {
     let Some(value) = opts.get(name) else {
         return Ok(None);
     };
     let value = value
         .as_i64()
         .ok_or_else(|| field_error(&[], name, "type \"integer\""))?;
-    if value < min {
-        return Err(field_error(&[], name, &format!("minimum {min}")));
-    }
+    let value = u64::try_from(value)
+        .ok()
+        .filter(|value| *value >= min)
+        .ok_or_else(|| field_error(&[], name, &format!("minimum {min}")))?;
     if value > max {
         return Err(field_error(&[], name, &format!("maximum {max}")));
     }
@@ -189,10 +308,9 @@ async fn scopes_of(gw: &Gateway, facts: &SessionFacts) -> Result<Scopes, ApiErro
     let session = &facts.session;
     let store = &gw.services().store;
     if let Some(row) = store.agent_get(session.id.clone()).await? {
-        let leader = row["leader_id"].as_str().unwrap_or(&session.id);
         return Ok(Scopes {
             spaces: Vec::new(),
-            team: team_scope(leader),
+            team: team_scope(row.leader_id.as_str()),
             is_child: true,
             legacy: Vec::new(),
         });
@@ -270,7 +388,7 @@ pub async fn space(
     gw: &Gateway,
     sid: &str,
     requested: Option<&str>,
-    entry: Option<i64>,
+    entry: Option<u64>,
 ) -> Result<String, ApiError> {
     let scopes = scopes(gw, sid).await?;
     if let Some(gid) = requested {
@@ -287,10 +405,10 @@ pub async fn space(
     only_space(gw, &scopes).await
 }
 
-async fn entry_space(gw: &Gateway, entry: Option<i64>) -> Result<Option<String>, ApiError> {
+async fn entry_space(gw: &Gateway, entry: Option<u64>) -> Result<Option<String>, ApiError> {
     let Some(id) = entry else { return Ok(None) };
-    let row = gw.services().store.council_get(id).await?;
-    Ok(row.and_then(|e| e["space_id"].as_str().map(str::to_owned)))
+    let entry = gw.services().store.council_get(id).await?;
+    Ok(entry.and_then(|entry| entry.space_id))
 }
 
 /// The log of a new entry. A thread keeps its log. A message only to own
@@ -299,7 +417,7 @@ async fn publish_space(
     gw: &Gateway,
     sid: &str,
     requested: Option<&str>,
-    entry: Option<i64>,
+    entry: Option<u64>,
     targets: &[String],
 ) -> Result<String, ApiError> {
     let scopes = scopes(gw, sid).await?;
@@ -314,13 +432,12 @@ async fn publish_space(
     }
     let mut own = !targets.is_empty();
     for id in targets {
+        let store = &gw.services().store;
         own = own
-            && gw
-                .services()
-                .store
+            && store
                 .agent_get(id.clone())
                 .await?
-                .is_some_and(|row| row["leader_id"] == sid || row["parent_id"] == sid);
+                .is_some_and(|row| is_own(&row, sid));
     }
     if own {
         return Ok(scopes.team);
@@ -330,17 +447,14 @@ async fn publish_space(
 
 pub fn snapshot(gw: &Gateway) -> Vec<Member> {
     let mut members = gw.services().turns.council_members();
-    members.extend(gw.services().council.members());
     members.sort_unstable_by(|a, b| a.session_id.cmp(&b.session_id));
     members.dedup_by(|a, b| a.session_id == b.session_id);
     members
 }
 
-pub async fn members(gw: &Gateway, gid: &str) -> Result<Vec<(Member, SessionFacts)>, ApiError> {
-    let members = snapshot(gw);
-
+async fn members(gw: &Gateway, gid: &str) -> Result<Vec<(Member, SessionFacts)>, ApiError> {
     let mut out = Vec::new();
-    for member in members {
+    for member in snapshot(gw) {
         if let Some(facts) = gw
             .services()
             .store
@@ -354,92 +468,136 @@ pub async fn members(gw: &Gateway, gid: &str) -> Result<Vec<(Member, SessionFact
     Ok(out)
 }
 
-pub async fn get(gw: &Gateway, gid: &str, id: i64) -> Result<Value, ApiError> {
-    gw.services()
-        .store
-        .council_get(id)
-        .await?
-        .filter(|e| e["space_id"] == gid)
-        .ok_or_else(|| {
-            error(
-                404,
-                "entry-not-found",
-                "Council entry not found in this Space",
-            )
+/// The active sessions of a log, as the clients and the guests see them.
+pub async fn member_rows(gw: &Gateway, gid: &str) -> Result<Vec<CouncilMember>, ApiError> {
+    let rows = members(gw, gid).await?.into_iter();
+    Ok(rows
+        .map(|(member, facts)| CouncilMember {
+            session_id: member.session_id.into(),
+            title: facts.session.title.unwrap_or_default(),
+            state: member.state,
         })
+        .collect())
 }
 
-async fn root(gw: &Gateway, gid: &str, thread: Option<i64>) -> Result<(), ApiError> {
-    if let Some(id) = thread {
-        let entry = gw
-            .services()
-            .store
-            .council_get(id)
-            .await?
-            .filter(|e| e["space_id"] == gid)
-            .ok_or_else(|| {
-                error(
-                    400,
-                    "invalid-thread",
-                    "Council thread must identify a root in this Space",
-                )
-            })?;
-        if entry["thread_id"] != id {
-            let thread = &entry["thread_id"];
-            return Err(error(
-                400,
-                "invalid-thread",
-                format!(
-                    "Council entry_id={id} is a reply in thread_id={thread}. Use thread_id={thread} to read or continue this thread."
-                ),
-            ));
-        }
+/// The Spaces of a session and its active turn.
+pub async fn binding(gw: &Gateway, sid: &str) -> Result<CouncilBinding, ApiError> {
+    let member = snapshot(gw).into_iter().find(|m| m.session_id == sid);
+    Ok(CouncilBinding {
+        space_ids: scopes(gw, sid).await?.spaces,
+        activation_id: member.map(|member| member.activation_id),
+    })
+}
+
+async fn entry_in(gw: &Gateway, gid: &str, id: u64) -> Result<Option<CouncilEntry>, ApiError> {
+    let entry = gw.services().store.council_get(id).await?;
+    Ok(entry.filter(|entry| entry.space_id.as_deref() == Some(gid)))
+}
+
+pub async fn get(gw: &Gateway, gid: &str, id: u64) -> Result<CouncilEntry, ApiError> {
+    entry_in(gw, gid, id).await?.ok_or_else(|| {
+        error(
+            404,
+            "entry-not-found",
+            "Council entry not found in this Space",
+        )
+    })
+}
+
+/// Check that `thread` names the root of a thread of this log.
+async fn root(gw: &Gateway, gid: &str, thread: Option<u64>) -> Result<(), ApiError> {
+    let Some(id) = thread else {
+        return Ok(());
+    };
+    let entry = entry_in(gw, gid, id).await?.ok_or_else(|| {
+        error(
+            400,
+            "invalid-thread",
+            "Council thread must identify a root in this Space",
+        )
+    })?;
+    let thread = entry.thread_id;
+    if thread != id {
+        return Err(error(
+            400,
+            "invalid-thread",
+            format!(
+                "Council entry_id={id} is a reply in thread_id={thread}. Use thread_id={thread} to read or continue this thread."
+            ),
+        ));
     }
     Ok(())
 }
 
-pub async fn page(
+/// The entries of a log after an entry, oldest first.
+pub async fn entries(
     gw: &Gateway,
     gid: String,
-    thread: Option<i64>,
-    roots: bool,
-    after: i64,
-    limit: i64,
-) -> Result<Value, ApiError> {
+    thread: Option<u64>,
+    after: u64,
+    limit: u64,
+) -> Result<CouncilEntryPage, ApiError> {
     root(gw, &gid, thread).await?;
-    let rows = gw
-        .services()
-        .store
-        .council_page(gid, thread, roots, after, limit + 1)
+    let store = &gw.services().store;
+    let rows = store
+        .council_page(gid, thread, after, limit.saturating_add(1))
         .await?;
-    Ok(bounded(
-        rows,
+    let (entries, after, has_more) = bounded(rows, after, limit, |entry| entry.entry_id);
+    Ok(CouncilEntryPage {
+        entries,
         after,
-        limit as usize,
-        if roots { "thread_id" } else { "entry_id" },
-    ))
+        has_more,
+    })
 }
 
-fn bounded(rows: Vec<Value>, mut after: i64, limit: usize, key: &str) -> Value {
+/// The roots of the threads of a log after a thread, oldest first.
+pub async fn threads(
+    gw: &Gateway,
+    gid: String,
+    after: u64,
+    limit: u64,
+) -> Result<CouncilThreadPage, ApiError> {
+    let store = &gw.services().store;
+    let rows = store
+        .council_threads(gid, after, limit.saturating_add(1))
+        .await?;
+    let (entries, after, has_more) = bounded(rows, after, limit, |thread| thread.thread_id);
+    Ok(CouncilThreadPage {
+        entries,
+        after,
+        has_more,
+    })
+}
+
+/// The rows that fit in one reply, the cursor after them, and whether more rows follow.
+fn bounded<T: Serialize>(
+    rows: Vec<T>,
+    mut after: u64,
+    limit: u64,
+    cursor: impl Fn(&T) -> u64,
+) -> (Vec<T>, u64, bool) {
+    const MAX_BYTES: usize = 262_144;
+    const FRAME: usize = r#"{"entries":[],"after":,"has_more":false}"#.len();
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut entries = Vec::new();
-    let mut used = 0;
+    let mut used: usize = 0;
     let total = rows.len();
     for row in rows.into_iter().take(limit) {
-        let next = row[key].as_i64().unwrap_or(after);
-        let size = used + usize::from(!entries.is_empty()) + row.to_string().len();
-        if size
-            + json!({"entries":[],"after":next,"has_more":false})
-                .to_string()
-                .len()
-            > 262_144
-        {
+        let next = cursor(&row);
+        let text = serde_json::to_string(&row).map_or(MAX_BYTES, |text| text.len());
+        let size = used
+            .saturating_add(usize::from(!entries.is_empty()))
+            .saturating_add(text);
+        let frame = FRAME.saturating_add(next.to_string().len());
+        if size.saturating_add(frame) > MAX_BYTES {
             break;
         }
         entries.push(row);
         used = size;
         after = next;
     }
-    json!({"has_more": entries.len() < total, "entries": entries, "after": after})
+    let has_more = entries.len() < total;
+    (entries, after, has_more)
 }
 
 /// `ping="all"`: active top-level sessions, and for a child also its own team.
@@ -452,20 +610,17 @@ async fn everyone(
     let author = store.agent_get(sid.into()).await?;
     let mut out = Vec::new();
     for (member, _) in members.iter().filter(|(m, _)| m.session_id != sid) {
-        let same = |me: &Value, row: &Value, key: &str| me.get(key) == row.get(key);
-        let keep = store
-            .agent_get(member.session_id.clone())
-            .await?
-            .is_none_or(|row| {
-                author
-                    .as_ref()
-                    .is_some_and(|me| same(me, &row, "leader_id") && same(me, &row, "team_id"))
-            });
-        if keep {
+        let row = store.agent_get(member.session_id.clone()).await?;
+        if row.is_none_or(|row| author.as_ref().is_some_and(|me| same_team(me, &row))) {
             out.push(member.session_id.clone());
         }
     }
     Ok(out)
+}
+
+/// The children that one leader started in one turn are a team.
+fn same_team(one: &Agent, other: &Agent) -> bool {
+    one.leader_id == other.leader_id && one.team_id == other.team_id
 }
 
 pub(crate) fn safe_text(text: &str, limit: usize) -> Result<&str, ApiError> {
@@ -486,7 +641,7 @@ fn clip(text: &str, n: usize) -> &str {
     text.get(..text.floor_char_boundary(n)).unwrap_or(text)
 }
 
-fn replay(record: Replay, fingerprint: &str) -> Result<Value, ApiError> {
+fn replay(record: Replay, fingerprint: &str) -> Result<CouncilEntry, ApiError> {
     if record.fingerprint != fingerprint {
         return Err(error(
             409,
@@ -504,39 +659,42 @@ pub fn call_id(gw: &Gateway) -> Result<String, ApiError> {
         .ok_or_else(|| error(503, "random-unavailable", "Random data is unavailable."))
 }
 
-fn resumable(row: &Value, leader_active: bool) -> bool {
-    !matches!(row["status"].as_str(), Some("waiting" | "blocked"))
-        && (row["status"] != "cancelled" || leader_active)
+fn resumable(row: &Agent, leader_active: bool) -> bool {
+    match row.status {
+        AgentStatus::Waiting | AgentStatus::Blocked => false,
+        AgentStatus::Cancelled => leader_active,
+        AgentStatus::Queued
+        | AgentStatus::Running
+        | AgentStatus::Completed
+        | AgentStatus::Failed => true,
+    }
 }
 
 fn can_wake(
     author: &str,
-    author_row: Option<&Value>,
+    author_row: Option<&Agent>,
     target: &str,
-    target_row: Option<&Value>,
+    target_row: Option<&Agent>,
     leader_active: bool,
     reply: bool,
 ) -> bool {
-    let target_ready = target_row.is_some_and(|row| resumable(row, leader_active));
-    if reply && target_row.is_some_and(|row| row["status"] == "cancelled") {
+    let is_cancelled = |row: &Agent| row.status == AgentStatus::Cancelled;
+    if reply && target_row.is_some_and(is_cancelled) {
         return false;
     }
-    if author_row.is_none() && target_row.is_none() {
-        return author != target;
-    }
-    if target_ready && target_row.is_some_and(|row| row["leader_id"] == author) {
+    let ready = target_row.filter(|row| resumable(row, leader_active));
+    let Some(from) = author_row else {
+        return match target_row {
+            None => author != target,
+            Some(_) => ready.is_some_and(|row| row.leader_id.as_str() == author),
+        };
+    };
+    if ready.is_some_and(|row| row.leader_id.as_str() == author) {
         return true;
     }
-    author_row.is_some_and(|from| {
-        from["status"] != "cancelled"
-            && (((from["leader_id"] == target || from["parent_id"] == target)
-                && (target_row.is_none() || target_ready))
-                || (resumable(from, false)
-                    && target_ready
-                    && target_row.is_some_and(|to| {
-                        from["leader_id"] == to["leader_id"] && from["team_id"] == to["team_id"]
-                    })))
-    })
+    let to_own_leader = is_own(from, target) && (target_row.is_none() || ready.is_some());
+    let to_own_team = resumable(from, false) && ready.is_some_and(|to| same_team(from, to));
+    !is_cancelled(from) && (to_own_leader || to_own_team)
 }
 
 fn dispatch_refused() -> ApiError {
@@ -547,24 +705,23 @@ fn dispatch_refused() -> ApiError {
     )
 }
 
-async fn dispatched(gw: &Gateway, entry: &Value, task: bool) -> Result<Vec<Value>, ApiError> {
+/// Start the pinged sessions without a turn. Gives a Task for each own child that continues.
+async fn dispatched(
+    gw: &Gateway,
+    entry: &CouncilEntry,
+    task: bool,
+) -> Result<Vec<CouncilTask>, ApiError> {
     let snapshot = snapshot(gw);
     let mut tasks = Vec::new();
     let store = &gw.services().store;
-    let id = entry["entry_id"].as_i64().unwrap_or_default();
-    let required = entry["reply_required"] == true;
-    let author = entry["author_session_id"].as_str().unwrap_or_default();
+    let required = entry.reply_required == Some(true);
+    let author = entry.author_session_id.as_str();
     let author_row = store.agent_get(author.into()).await?;
-    for recipient in entry["ping"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        if snapshot.iter().any(|m| m.session_id == recipient) {
+    for recipient in &entry.ping {
+        if snapshot.iter().any(|m| m.session_id == *recipient) {
             continue;
         }
-        let reply = entry.get("reply_to").is_some_and(|reply| !reply.is_null());
+        let reply = entry.reply_to.is_some();
         let (allowed, resumed) =
             prepare_recipient(gw, author, author_row.as_ref(), recipient, reply).await?;
         let admission = if allowed {
@@ -573,14 +730,16 @@ async fn dispatched(gw: &Gateway, entry: &Value, task: bool) -> Result<Vec<Value
             Ok(false)
         };
         if matches!(admission, Ok(true)) {
-            if let Some(row) = resumed.filter(|row| row["parent_id"] == author) {
-                tasks.push(crate::agents::follow_up(gw, author, &row).await?);
+            if let Some(row) = resumed.filter(|row| row.parent_id.as_str() == author) {
+                tasks.push(crate::agents::follow_up(gw, author, &row).await?.into());
             }
             continue;
         }
         // A plain ping waits for the recipient's next turn, also behind a paused queue.
         let skipped = if required || task || resumed.is_some() {
-            store.council_unavailable(id, recipient.into()).await
+            store
+                .council_unavailable(entry.entry_id, recipient.clone())
+                .await
         } else {
             Ok(())
         };
@@ -590,7 +749,8 @@ async fn dispatched(gw: &Gateway, entry: &Value, task: bool) -> Result<Vec<Value
                 .err()
                 .cloned()
                 .unwrap_or_else(dispatch_refused);
-            fail_resumed_recipient(gw, &row, &failure).await?;
+            crate::agents::fail_dispatch(gw, &row, failure.message()).await?;
+            crate::agents::advance_waiting(gw, row.leader_id.as_str()).await?;
         }
         admission?;
         skipped?;
@@ -601,257 +761,175 @@ async fn dispatched(gw: &Gateway, entry: &Value, task: bool) -> Result<Vec<Value
     Ok(tasks)
 }
 
+fn is_leader_active(gw: &Gateway, row: &Agent) -> bool {
+    let turns = &gw.services().turns;
+    turns.parent_context(row.leader_id.as_str()).is_some()
+}
+
 async fn prepare_recipient(
     gw: &Gateway,
     author: &str,
-    author_row: Option<&Value>,
+    author_row: Option<&Agent>,
     recipient: &str,
     reply: bool,
-) -> Result<(bool, Option<Value>), ApiError> {
+) -> Result<(bool, Option<Agent>), ApiError> {
     let store = &gw.services().store;
     let child = store.agent_get(recipient.into()).await?;
-    let leader_active = child
-        .as_ref()
-        .and_then(|row| row.get("leader_id"))
-        .and_then(Value::as_str)
-        .is_some_and(|leader| gw.services().turns.parent_context(leader).is_some());
-    let allowed = can_wake(
-        author,
-        author_row,
-        recipient,
-        child.as_ref(),
-        leader_active,
-        reply,
-    );
-    if !allowed
-        || !child
-            .as_ref()
-            .and_then(|row| row.get("status"))
-            .is_some_and(crate::agents::terminal)
-    {
+    let child = child.as_ref();
+    let leader_active = child.is_some_and(|row| is_leader_active(gw, row));
+    let allowed = can_wake(author, author_row, recipient, child, leader_active, reply);
+    if !allowed || !child.is_some_and(|row| row.status.is_terminal()) {
         return Ok((allowed, None));
     }
-    let turns = store
-        .session_get(recipient.into())
-        .await?
-        .map(|f| f.turn_count)
-        .unwrap_or_default();
-    let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
-    let resumed = store.agent_resume(recipient.into(), turns, at).await?;
+    let facts = store.session_get(recipient.into()).await?;
+    let turns = facts.and_then(|facts| u64::try_from(facts.turn_count).ok());
+    let at = gw.ports().clock.wall_ms();
+    let resumed = store
+        .agent_resume(recipient.into(), turns.unwrap_or_default(), at)
+        .await?;
     Ok((resumed.is_some(), resumed))
 }
 
-async fn fail_resumed_recipient(
-    gw: &Gateway,
-    row: &Value,
-    failure: &ApiError,
-) -> Result<(), ApiError> {
-    crate::agents::fail_dispatch(gw, row, failure.message()).await?;
-    if let Some(leader) = row.get("leader_id").and_then(Value::as_str) {
-        crate::agents::advance_waiting(gw, leader).await?;
-    }
-    Ok(())
-}
-
-fn follow_up_refusal(row: &Value, leader_active: bool) -> Option<ApiError> {
-    let label = row["id"].as_str().unwrap_or("child");
-    let refusal = |message| error(409, "invalid-recipient", message);
-    match row["status"].as_str() {
-        Some("queued" | "running") => return None,
-        Some("waiting") => {
-            let after = row["after"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Some(refusal(format!(
-                "Subagent {label} waits for {after}. It starts by itself when they complete."
-            )));
+/// Why this child takes no follow-up task now.
+fn follow_up_refusal(row: &Agent, leader_active: bool) -> Option<ApiError> {
+    let label = row.id.map_or_else(|| "child".into(), |id| id.to_string());
+    let message = match row.status {
+        AgentStatus::Waiting => {
+            let after = row.after.iter().flatten().map(ToString::to_string);
+            let after = after.collect::<Vec<_>>().join(", ");
+            format!("Subagent {label} waits for {after}. It starts by itself when they complete.")
         }
-        Some("blocked") => {
-            return Some(refusal(format!(
-                "Subagent {label} never started: a task in its after did not complete. Run its task again with council.run."
-            )));
-        }
-        Some("cancelled") if !leader_active => return Some(refusal(
+        AgentStatus::Blocked => format!(
+            "Subagent {label} never started: a task in its after did not complete. Run its task again with council.run."
+        ),
+        AgentStatus::Cancelled if !leader_active => {
             "A cancelled subagent takes a follow-up task only during a running turn of its leader"
-                .into(),
-        )),
-        _ => (),
+                .into()
+        }
+        AgentStatus::Queued
+        | AgentStatus::Running
+        | AgentStatus::Completed
+        | AgentStatus::Failed
+        | AgentStatus::Cancelled => return None,
+    };
+    Some(error(409, "invalid-recipient", message))
+}
+
+/// The thread and the author of the request that a reply answers.
+async fn answered(
+    gw: &Gateway,
+    sid: &str,
+    gid: &str,
+    message: &Message,
+    targets: &[String],
+) -> Result<Option<(u64, String)>, ApiError> {
+    let Some(id) = message.reply_to else {
+        return Ok(None);
+    };
+    let request = entry_in(gw, gid, id).await?;
+    let thread = request.as_ref().map(|request| request.thread_id);
+    let open = request.filter(|request| {
+        let from = request.author_session_id.as_str();
+        let answers_author = match &message.ping {
+            None => true,
+            Some(Ping::All) => false,
+            Some(Ping::Sessions(_)) => targets == [from],
+        };
+        request.reply_to.is_none()
+            && request.ping.iter().any(|id| id == sid)
+            && !message.reply_required
+            && message.thread_id.is_none_or(|id| Some(id) == thread)
+            && answers_author
+    });
+    let Some(request) = open else {
+        let hint = thread
+            .map(|n| format!(". To add to thread {n}, publish with thread_id={n} and no reply_to"))
+            .unwrap_or_default();
+        return Err(error(
+            400,
+            "invalid-reply",
+            format!("Reply must answer a request addressed to this session{hint}"),
+        ));
+    };
+    Ok(Some((
+        request.thread_id,
+        request.author_session_id.to_string(),
+    )))
+}
+
+/// Check that the author can ping this session in this log.
+async fn check_recipient(
+    gw: &Gateway,
+    sid: &str,
+    gid: &str,
+    message: &Message,
+    recipient: &str,
+) -> Result<(), ApiError> {
+    let store = &gw.services().store;
+    let refusal = |message: String| error(409, "invalid-recipient", message);
+    let facts = store
+        .session_get(recipient.into())
+        .await?
+        .ok_or_else(|| refusal(format!("Ping recipient {recipient} is not a known session. Use council.members() to get the session ids of this Space.")))?;
+    let child = store.agent_get(recipient.into()).await?;
+    if !scopes_of(gw, &facts).await?.writes(gid) {
+        return Err(refusal(format!(
+            "Ping recipient {recipient} is not in this Space ({gid}). Add it to the Space, then ping it again. To read its history without an answer, use read_session(id)."
+        )));
     }
-    None
+    child
+        .filter(|row| message.reply_to.is_none() && is_own(row, sid))
+        .and_then(|row| follow_up_refusal(&row, is_leader_active(gw, &row)))
+        .map_or(Ok(()), Err)
 }
 
-pub async fn publish(
-    gw: &Gateway,
-    sid: &str,
-    opts: Map<String, Value>,
-    wake: bool,
-    source: &'static str,
-) -> Result<Value, ApiError> {
-    publish_future(gw, sid, opts, wake, source, None, false).await
+/// The title of a new thread without one: the first line of its text.
+fn first_title(content: &str) -> &str {
+    let mut lines = content.lines().map(str::trim);
+    clip(lines.find(|line| !line.is_empty()).unwrap_or(content), 256)
 }
 
-pub(crate) async fn publish_task(
-    gw: &Gateway,
-    sid: &str,
-    opts: Map<String, Value>,
-) -> Result<Value, ApiError> {
-    publish_future(gw, sid, opts, false, "host", None, true).await
-}
-
-/// Publish with the source of the active guest block, verified by the host.
-pub async fn publish_from_host(
-    gw: &Gateway,
-    sid: &str,
-    activation: &str,
-    mut opts: Map<String, Value>,
-    source_ref: Value,
-) -> Result<Value, ApiError> {
-    opts.insert("activation_id".into(), activation.into());
-    publish_future(gw, sid, opts, false, "host", Some(source_ref), false).await
+/// Store a message, then start the pinged sessions that have no turn.
+// Share one poll function with HTTP routes and host callbacks.
+#[inline(never)]
+pub fn publish<'a>(gw: &'a Gateway, sid: &'a str, message: Message) -> ApiFuture<'a, CouncilEntry> {
+    Box::pin(publish_inner(gw, sid, message))
 }
 
 // Share one poll function with HTTP routes and host callbacks.
-#[inline(never)]
-fn publish_future<'a>(
-    gw: &'a Gateway,
-    sid: &'a str,
-    opts: Map<String, Value>,
-    wake: bool,
-    source: &'static str,
-    source_ref: Option<Value>,
-    task: bool,
-) -> ApiFuture<'a, Value> {
-    Box::pin(publish_inner(gw, sid, opts, wake, source, source_ref, task))
-}
-
 async fn publish_inner(
     gw: &Gateway,
     sid: &str,
-    mut opts: Map<String, Value>,
-    wake: bool,
-    source: &'static str,
-    source_ref: Option<Value>,
-    task: bool,
-) -> Result<Value, ApiError> {
-    const WAKE: &[&str] = &[
-        "content",
-        "space_id",
-        "idempotency_key",
-        "thread_id",
-        "title",
-    ];
-    const PUBLISH: &[&str] = &[
-        "activation_id",
-        "content",
-        "space_id",
-        "idempotency_key",
-        "ping",
-        "reply_required",
-        "reply_to",
-        "thread_id",
-        "title",
-    ];
-    if !wake && (opts.contains_key("thread_id") || opts.contains_key("reply_to")) {
-        opts.remove("title");
-    }
-    fields(&opts, if wake { WAKE } else { PUBLISH })?;
-    let content = opts
-        .get("content")
-        .ok_or_else(|| field_error(&[], "request", "required [\"content\"]"))?;
-    let content = nonempty(content, "content")?;
-    let title = opts
-        .get("title")
-        .map(|v| nonempty(v, "title"))
-        .transpose()?;
-    let key = opts
-        .get("idempotency_key")
-        .map(|v| nonempty(v, "idempotency_key"))
-        .transpose()?;
-    let activation = if wake {
-        Some("council-self-wake")
-    } else {
-        opts.get("activation_id")
-            .filter(|v| !v.is_null())
-            .map(|v| nonempty(v, "activation_id"))
-            .transpose()?
-    };
-    let explicit_thread = bound(&opts, "thread_id", 1, i64::MAX)?;
-    let reply_to = bound(&opts, "reply_to", 1, i64::MAX)?;
-    let required = opts
-        .get("reply_required")
-        .map(|v| {
-            v.as_bool()
-                .ok_or_else(|| field_error(&[], "reply_required", "type \"boolean\""))
-        })
-        .transpose()?
-        .unwrap_or(false);
+    mut message: Message,
+) -> Result<CouncilEntry, ApiError> {
+    let store = &gw.services().store;
+    let is_wake = message.purpose == Purpose::Wake;
+    let is_task = message.purpose == Purpose::Task;
+    let all = message.ping == Some(Ping::All);
+    let required = message.reply_required;
     let mut targets = Vec::new();
-    let all = opts.get("ping").is_some_and(|v| v == "all");
-    if wake {
-        targets.push(sid.to_string());
-    } else if let Some(ping) = opts.get("ping").filter(|_| !all) {
-        for id in ping
-            .as_array()
-            .ok_or_else(|| field_error(&[], "ping", "oneOf"))?
-        {
-            targets.push(crate::agents::resolve(gw, sid, nonempty(id, "ping")?).await?);
+    if is_wake {
+        targets.push(sid.to_owned());
+    } else if let Some(Ping::Sessions(ids)) = &message.ping {
+        for id in ids {
+            targets.push(crate::agents::resolve(gw, sid, id).await?);
         }
     }
     if all && required {
         const ALL: &str = "ping=\"all\" cannot require a reply. Name the sessions that must answer: ping=[session_id, ...].";
         return Err(invalid(ALL).public(ALL));
     }
-    let gid = publish_space(
-        gw,
-        sid,
-        opts.get("space_id").and_then(Value::as_str),
-        reply_to.or(explicit_thread),
-        &targets,
-    )
-    .await?;
+    let named = message.reply_to.or(message.thread_id);
+    let gid = publish_space(gw, sid, message.space_id.as_deref(), named, &targets).await?;
     // Mask with the author's vault before anything is stored or shown to a recipient.
-    let content = gw.secrets_mask(sid, content, Origin::Tool).await?;
+    let content = gw.secrets_mask(sid, &message.content, Origin::Tool).await?;
     let content = safe_text(&content, 65_536)?;
-    let mut thread = explicit_thread;
-    if let Some(id) = reply_to {
-        let request = gw
-            .services()
-            .store
-            .council_get(id)
-            .await?
-            .filter(|e| e["space_id"] == gid);
-        let from = request
-            .as_ref()
-            .and_then(|e| e["author_session_id"].as_str())
-            .unwrap_or_default();
-        thread = request.as_ref().and_then(|e| e["thread_id"].as_i64());
-        if request.as_ref().is_none_or(|e| {
-            !e["reply_to"].is_null()
-                || !e["ping"]
-                    .as_array()
-                    .is_some_and(|ids| ids.iter().any(|id| id == sid))
-        }) || required
-            || explicit_thread.is_some_and(|id| Some(id) != thread)
-            || (opts.contains_key("ping") && (all || targets != [from]))
-        {
-            let hint = thread
-                .map(|n| {
-                    format!(". To add to thread {n}, publish with thread_id={n} and no reply_to")
-                })
-                .unwrap_or_default();
-            return Err(error(
-                400,
-                "invalid-reply",
-                format!("Reply must answer a request addressed to this session{hint}"),
-            ));
-        }
-        targets = vec![from.into()];
+    let mut thread = message.thread_id;
+    if let Some((id, author)) = answered(gw, sid, &gid, &message, &targets).await? {
+        thread = Some(id);
+        targets = vec![author];
     }
-    let title = match title.filter(|_| thread.is_none()) {
+    let title = match message.title.take().filter(|_| thread.is_none()) {
         Some(text) => Some(gw.secrets_mask(sid, text.trim(), Origin::Tool).await?),
         None => None,
     };
@@ -861,10 +939,12 @@ async fn publish_inner(
     }
     targets.sort_unstable();
     targets.dedup();
-    let key = match key {
-        Some(key) => safe_text(key, 256)?.into(),
+    let key = match message.idempotency_key.take() {
+        Some(key) => safe_text(&key, 256)?.to_owned(),
         None => call_id(gw)?,
     };
+    let activation = message.activation_id.as_deref();
+    let reply_to = message.reply_to;
     let selector = if all { json!("all") } else { json!(targets) };
     let fingerprint = sha256_hex(
         canonical_json_str(&json!([
@@ -872,17 +952,16 @@ async fn publish_inner(
         ]))
         .as_bytes(),
     );
-    let store = &gw.services().store;
     if let Some(record) = store.council_replay(sid.into(), key.clone()).await? {
         let entry = replay(record, &fingerprint)?;
-        return if task {
+        return if is_task {
             Err(dispatch_refused())
         } else {
             Ok(entry)
         };
     }
     let members = members(gw, &gid).await?;
-    if !wake
+    if !is_wake
         && !members
             .iter()
             .any(|(m, _)| m.session_id == sid && Some(m.activation_id.as_str()) == activation)
@@ -908,79 +987,36 @@ async fn publish_inner(
     }
     let infer_reply =
         thread.is_some() && reply_to.is_none() && !required && targets.is_empty() && !all;
-    let mut recipients = Vec::with_capacity(targets.len());
-    for session_id in targets {
-        if !wake && session_id == sid {
+    for id in &targets {
+        if !is_wake && id == sid {
             return Err(error(
                 409,
                 "invalid-recipient",
                 "A ping cannot name its own session. Ping another session in this Space.",
             ));
         }
-        let member = members.iter().find(|(row, _)| row.session_id == session_id);
-        let active = if member.is_some() {
-            true
-        } else {
-            let facts = store.session_get(session_id.clone()).await?.ok_or_else(|| error(409, "invalid-recipient", format!("Ping recipient {session_id} is not a known session. Use council.members() to get the session ids of this Space.")))?;
-            let own = store.agent_get(session_id.clone()).await?.filter(|row| {
-                reply_to.is_none() && (row["parent_id"] == sid || row["leader_id"] == sid)
-            });
-            if !scopes_of(gw, &facts).await?.writes(&gid) {
-                return Err(error(
-                    409,
-                    "invalid-recipient",
-                    format!(
-                        "Ping recipient {session_id} is not in this Space ({gid}). Add it to the Space, then ping it again. To read its history without an answer, use read_session(id)."
-                    ),
-                ));
-            }
-            if let Some(row) = own {
-                let leader_active = row["leader_id"]
-                    .as_str()
-                    .is_some_and(|leader| gw.services().turns.parent_context(leader).is_some());
-                if let Some(refusal) = follow_up_refusal(&row, leader_active) {
-                    return Err(refusal);
-                }
-            }
-            false
-        };
-        recipients.push(Recipient { session_id, active });
+        if !members.iter().any(|(member, _)| member.session_id == *id) {
+            check_recipient(gw, sid, &gid, &message, id).await?;
+        }
     }
-    let host = &gw.services().council;
     root(gw, &gid, thread).await?;
-    let title = if thread.is_none() {
-        Some(
-            title
-                .unwrap_or_else(|| {
-                    clip(
-                        content
-                            .lines()
-                            .map(str::trim)
-                            .find(|line| !line.is_empty())
-                            .unwrap_or(content),
-                        256,
-                    )
-                })
-                .to_string(),
-        )
-    } else {
+    let title = thread
+        .is_none()
+        .then(|| title.unwrap_or_else(|| first_title(content)).to_owned());
+    let turns = &gw.services().turns;
+    let source_ref = if is_wake {
         None
+    } else {
+        let given = message.source_ref.take();
+        given.or_else(|| activation.and_then(|id| turns.council_source(sid, id)))
     };
     let record = store
         .council_insert(Publication {
             space_id: gid,
             author_session_id: sid.into(),
             activation_id: activation.unwrap_or_default().into(),
-            source,
-            source_ref: if wake {
-                None
-            } else {
-                source_ref
-                    .or_else(|| {
-                        activation.and_then(|id| gw.services().turns.council_source(sid, id))
-                    })
-                    .or_else(|| host.source(sid))
-            },
+            source: message.source,
+            source_ref,
             thread_id: thread,
             reply_required: required,
             reply_to,
@@ -989,39 +1025,51 @@ async fn publish_inner(
             created_at: gw.ports().clock.wall_ms(),
             idempotency_key: key,
             fingerprint: fingerprint.clone(),
-            recipients,
+            recipients: targets,
             infer_reply,
         })
         .await?;
     let inserted = record.inserted;
     let mut entry = replay(record, &fingerprint)?;
-    let mut tasks = Vec::new();
-    if inserted {
-        gw.team().published(&entry);
-        host.inserted(&entry).await?;
-        tasks = dispatched(gw, &entry, task).await?;
-    } else if task {
-        return Err(dispatch_refused());
+    if !inserted {
+        return if is_task {
+            Err(dispatch_refused())
+        } else {
+            Ok(entry)
+        };
     }
-    if inserted && required {
-        entry = store
-            .council_get(entry["entry_id"].as_i64().unwrap_or_default())
-            .await?
-            .unwrap_or(entry);
+    gw.team().published(&entry);
+    let tasks = dispatched(gw, &entry, is_task).await?;
+    if required {
+        entry = store.council_get(entry.entry_id).await?.unwrap_or(entry);
     }
-    if !tasks.is_empty() {
-        entry["tasks"] = tasks.into();
-    }
+    entry.tasks = (!tasks.is_empty()).then_some(tasks);
     Ok(entry)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::ids::AgentRef;
+
+    fn child(status: AgentStatus) -> Agent {
+        let leader = || "leader".into();
+        let task = "check".to_owned();
+        Agent::new(
+            "child".into(),
+            leader(),
+            leader(),
+            "first".into(),
+            task,
+            status,
+            3,
+        )
+    }
 
     #[test]
     fn a_blocked_child_is_told_to_run_again() {
-        let row = json!({"id":"a2","status":"blocked","after":["a1"]});
+        let mut row = child(AgentStatus::Blocked);
+        row.after = AgentRef::new(1).map(|id| vec![id]);
         let text = follow_up_refusal(&row, true).unwrap().message().to_owned();
         assert!(text.contains("council.run"), "{text}");
         assert!(
@@ -1032,7 +1080,7 @@ mod tests {
 
     #[test]
     fn idle_wake_respects_the_managed_team() {
-        let mut child = json!({"status":"completed","parent_id":"leader","leader_id":"leader","team_id":"first","iterations_used":3});
+        let mut child = child(AgentStatus::Completed);
         assert!(can_wake("leader", None, "child", Some(&child), true, false));
         assert!(!can_wake("peer", None, "child", Some(&child), false, false));
         assert!(can_wake(
@@ -1044,7 +1092,7 @@ mod tests {
             false
         ));
         assert!(follow_up_refusal(&child, true).is_none());
-        child["status"] = "cancelled".into();
+        child.status = AgentStatus::Cancelled;
         assert!(!can_wake("leader", None, "child", Some(&child), true, true));
         assert!(!can_wake(
             "leader",

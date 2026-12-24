@@ -9,8 +9,8 @@ use crate::{
     reducer::{AnswerGate, Outcome, Reducer, Settled, Streamed, bounded, error_block},
     step_view::{Change, StepViews, Steps, form_block},
     transcript::{
-        Form, Step, ToolResult, Unfinished, answer_text, finish_replay, normalize_calls,
-        progress_prose, replay_current, text_message,
+        Form, Step, ToolResult, answer_text, finish_replay, normalize_calls, progress_prose,
+        replay_current, text_message,
     },
 };
 use serde_json::{Value, json};
@@ -28,6 +28,7 @@ use vis_codec::etag::sha256_hex;
 use vis_codec::lock::Lock;
 use vis_contract::{
     activity::Projection,
+    calls::Unfinished,
     content::Block,
     gateway::{
         self, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus, StepTextField,

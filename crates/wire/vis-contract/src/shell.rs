@@ -1,9 +1,13 @@
-//! The body of a request that starts a Shell process.
+//! A Shell process: the request that starts it and the result of each call. `vis-gen` writes
+//! the result from `contract/schema`.
 //!
-//! HTTP clients, extension workers and the Rust SDK send this one shape.
+//! The request is written by hand: it refuses unknown keys and null flags, which the generated
+//! types let through. HTTP clients, extension workers and the Rust SDK send this one shape.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+include!("shell_gen.rs");
 
 /// Start a Shell process: `POST /v1/sessions/:sid/shell`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -54,20 +58,28 @@ pub struct ShellStart {
     pub launch_ops: Vec<LaunchOp>,
 }
 
+/// The most launch steps of one start.
+pub const MAX_LAUNCH_OPS: usize = 16;
+
 /// One declarative step before exec, applied by the launcher.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LaunchOp {
     Setpgid {},
     Umask {
         value: u32,
     },
+    /// Raise niceness by 1 to 19.
     Nice {
         value: i32,
     },
+    /// `None` means unlimited.
     Setrlimit {
         resource: Rlimit,
+        // The reader makes the key required.
+        #[serde(deserialize_with = "Option::deserialize")]
         soft: Option<u64>,
+        #[serde(deserialize_with = "Option::deserialize")]
         hard: Option<u64>,
     },
     ResetSignal {
@@ -75,7 +87,7 @@ pub enum LaunchOp {
     },
 }
 
-/// A resource that `setrlimit` limits. `None` means unlimited.
+/// A resource that `setrlimit` limits.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rlimit {
@@ -91,16 +103,19 @@ pub enum Rlimit {
 }
 
 impl LaunchOp {
-    const fn is_valid(&self) -> bool {
+    /// The bounds that serde cannot state.
+    #[must_use]
+    pub const fn is_valid(&self) -> bool {
         match *self {
             Self::Setpgid {} => true,
             Self::Umask { value } => value <= 0o777,
             Self::Nice { value } => 1 <= value && value <= 19,
             Self::Setrlimit { soft, hard, .. } => match (soft, hard) {
                 (Some(soft), Some(hard)) => soft <= hard,
-                _ => true,
+                (None, Some(_)) => false,
+                (_, None) => true,
             },
-            Self::ResetSignal { signal } => signal >= 1,
+            Self::ResetSignal { signal } => 1 <= signal && signal <= 128,
         }
     }
 }
@@ -157,7 +172,7 @@ impl ShellStart {
             && !matches!(&self.stdin, Some(Stdin::Text(text)) if text == "tty" || text == "null")
             && self.timeout.is_none_or(|t| t.is_finite() && t > 0.0)
             && self.allow_read_write.iter().all(|path| !path.is_empty())
-            && self.launch_ops.len() <= 16
+            && self.launch_ops.len() <= MAX_LAUNCH_OPS
             && self.launch_ops.iter().all(LaunchOp::is_valid)
     }
 }
@@ -267,7 +282,10 @@ mod tests {
             json!({"command":"true","launch_ops":[{"op":"nice","value":0}]}),
             json!({"command":"true","launch_ops":[{"op":"nice","value":20}]}),
             json!({"command":"true","launch_ops":[{"op":"reset_signal","signal":0}]}),
+            json!({"command":"true","launch_ops":[{"op":"reset_signal","signal":129}]}),
             json!({"command":"true","launch_ops":[{"op":"setrlimit","resource":"cpu","soft":2,"hard":1}]}),
+            json!({"command":"true","launch_ops":[{"op":"setrlimit","resource":"cpu","soft":null,"hard":1}]}),
+            json!({"command":"true","launch_ops":[{"op":"setrlimit","resource":"cpu","soft":1}]}),
             json!({"command":"true","launch_ops":[{"op":"setrlimit","resource":"rss","soft":1,"hard":1}]}),
             json!({"command":"true","launch_ops":vec![json!({"op":"setpgid"}); 17]}),
         ] {

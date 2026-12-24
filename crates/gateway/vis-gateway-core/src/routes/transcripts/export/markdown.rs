@@ -1,11 +1,15 @@
 use super::*;
+use vis_contract::{
+    activity::{Row, Signal, State},
+    gateway::{RequestKind, TurnCouncil},
+};
 
-pub(super) fn markdown(data: &Value) -> String {
-    let session = &data["session"];
-    let turns = array(&data["turns"]);
-    let title = nonblank(&session["title"]).unwrap_or("Session");
-    let agent = nonblank(&session["agent_name"]).unwrap_or("Vis");
-    let id = string(&session["id"]);
+pub(super) fn markdown(document: &Document) -> String {
+    let session = &document.session;
+    let turns = &document.turns;
+    let title = session.title.as_deref().and_then(nonblank);
+    let title = title.unwrap_or("Session");
+    let id = &session.id;
     let mut out = format!(
         "# {title}
 
@@ -14,7 +18,7 @@ _Session `{id}` · {}_
 ",
         noun(turns.len(), "turn")
     );
-    metrics(&mut out, session, &data["usage"]);
+    metrics(&mut out, document);
     let failed = failed_tools(turns);
     if !failed.is_empty() {
         let _ = write!(
@@ -25,18 +29,17 @@ _Session `{id}` · {}_
 ",
             failed.len()
         );
-        for form in failed {
+        for tool in failed {
             let _ = write!(
                 out,
                 "**{}** · {}
 
 ",
-                string(&form["scope"]),
-                escape(string(&form["message"]))
+                tool.scope,
+                escape(&tool.message)
             );
-            let code = string(&form["code"]);
-            if !code.is_empty() {
-                fenced(&mut out, code, string(&form["language"]));
+            if !tool.code.is_empty() {
+                fenced(&mut out, &tool.code, &tool.language);
             }
         }
         out.push_str(
@@ -59,7 +62,7 @@ _Session `{id}` · {}_
 ",
             );
         }
-        turn_markdown(&mut out, agent, turn);
+        turn_markdown(&mut out, session.agent_name, turn);
     }
     out
 }
@@ -68,11 +71,11 @@ fn noun(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-fn numbering(v: &Value) -> String {
-    let n = v.as_f64().unwrap_or_default();
-    if n < 1000.0 {
+fn rounded(n: i64) -> String {
+    if n < 1000 {
         return n.to_string();
     }
+    let n = n as f64;
     if n < 1_000_000.0 {
         let d = usize::from(n < 10_000.0);
         return format!("{:.d$}k", n / 1000.0);
@@ -84,8 +87,7 @@ fn numbering(v: &Value) -> String {
     format!("{:.1}B", n / 1_000_000_000.0)
 }
 
-fn usd(value: &Value) -> String {
-    let n = value.as_f64().unwrap_or_default();
+fn usd(n: f64) -> String {
     if n <= 0.0 {
         return "$0".into();
     }
@@ -106,9 +108,8 @@ fn usd(value: &Value) -> String {
     out
 }
 
-fn active_duration(value: &Value) -> String {
-    let n = value.as_f64().unwrap_or_default();
-    let sec = (n.max(0.0) / 1000.0).round();
+fn active_duration(ms: i64) -> String {
+    let sec = (ms.max(0) as f64 / 1000.0).round();
     if sec < 60.0 {
         format!("{sec:.0}s")
     } else if sec < 3600.0 {
@@ -120,27 +121,46 @@ fn active_duration(value: &Value) -> String {
     }
 }
 
-fn duration(value: &Value) -> Option<String> {
-    let ms = value.as_i64().filter(|n| *n >= 0)?;
-    Some(if ms == 0 {
-        "<1ms".into()
-    } else if ms < 1000 {
-        format!("{ms}ms")
-    } else if ms < 60_000 {
-        format!("{:.1}s", ms as f64 / 1000.0)
-    } else {
-        format!("{}m {}s", ms / 60_000, ms / 1000 % 60)
-    })
+/// The usage that the metrics show, from the usage that the clients get.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Usage {
+    input_tokens: i64,
+    output_tokens: i64,
+    cost_usd: f64,
+    total_cost_usd: f64,
+    fold_count: i64,
+    turn_count: i64,
+    iteration_count: i64,
+    tool_call_count: i64,
+    tool_failure_count: i64,
+    subagents: Option<SubagentUsage>,
+    cache_read_share_percent: Option<i64>,
+    reusable_prefix_coverage_percent: Option<i64>,
+    reusable_prefix_estimated: bool,
+    model: Option<String>,
+    duration_ms: i64,
 }
 
-fn metrics(out: &mut String, session: &Value, usage: &Value) {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SubagentUsage {
+    agent_count: i64,
+    active_count: i64,
+    iteration_count: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    cost_usd: f64,
+}
+
+fn metrics(out: &mut String, document: &Document) {
     out.push_str(
         "<details>
 <summary>Metrics</summary>
 
 ",
     );
-    if usage.is_null() {
+    let Some(usage) = &document.usage else {
         out.push_str(
             "_No measured calls yet._
 
@@ -149,86 +169,73 @@ fn metrics(out: &mut String, session: &Value, usage: &Value) {
 ",
         );
         return;
-    }
+    };
+    let usage = Usage::deserialize(usage).unwrap_or_default();
     out.push_str(
         "| Metric | Value |
 | --- | --- |
 ",
     );
-    let sub = &usage["subagents"];
-    let row = |out: &mut String, label, value: &str| {
+    for (label, value) in metric_rows(&document.session, usage) {
         let _ = writeln!(out, "| {label} | {} |", value.replace('|', r"\|"));
-    };
-    row(out, "Total input", &numbering(&usage["input_tokens"]));
-    row(out, "Total output", &numbering(&usage["output_tokens"]));
-    row(
-        out,
-        if sub.is_null() {
-            "Cost"
-        } else {
-            "Session cost"
-        },
-        &usd(&usage["cost_usd"]),
-    );
-    for (label, key) in [
-        ("Folds", "fold_count"),
-        ("Turns", "turn_count"),
-        ("Calls", "iteration_count"),
-        ("Tools", "tool_call_count"),
-        ("Tool failures", "tool_failure_count"),
-    ] {
-        row(out, label, &numbering(&usage[key]));
     }
-    if !sub.is_null() {
-        row(
-            out,
-            "Subagents",
-            &format!(
-                "{} · {} active",
-                numbering(&sub["agent_count"]),
-                numbering(&sub["active_count"])
-            ),
-        );
-        for (label, key) in [
-            ("Subagent calls", "iteration_count"),
-            ("Subagent input", "input_tokens"),
-            ("Subagent output", "output_tokens"),
-        ] {
-            row(out, label, &numbering(&sub[key]));
-        }
-        row(out, "Subagent cost", &usd(&sub["cost_usd"]));
-        row(out, "Total cost", &usd(&usage["total_cost_usd"]));
-    }
-    let pct = |key| usage[key].as_i64().map(|n| format!("{n}%"));
-    row(
-        out,
-        "Cached input",
-        &pct("cache_read_share_percent").unwrap_or_else(|| "—".into()),
-    );
-    let mut reuse = pct("reusable_prefix_coverage_percent").unwrap_or_else(|| "—".into());
-    if reuse != "—" && usage["reusable_prefix_estimated"] == true {
-        reuse.insert(0, '≈');
-    }
-    row(out, "Reuse coverage", &reuse);
-    row(
-        out,
-        "Model",
-        [
-            &usage["model"],
-            &session["model_pref"]["model"],
-            &session["model"],
-        ]
-        .into_iter()
-        .find_map(nonblank)
-        .unwrap_or("—"),
-    );
-    row(out, "Active", &active_duration(&usage["duration_ms"]));
     out.push_str(
         "
 </details>
 
 ",
     );
+}
+
+fn metric_rows(session: &ExportedSession, usage: Usage) -> Vec<(&'static str, String)> {
+    let cost = if usage.subagents.is_some() {
+        "Session cost"
+    } else {
+        "Cost"
+    };
+    let mut rows = vec![
+        ("Total input", rounded(usage.input_tokens)),
+        ("Total output", rounded(usage.output_tokens)),
+        (cost, usd(usage.cost_usd)),
+        ("Folds", rounded(usage.fold_count)),
+        ("Turns", rounded(usage.turn_count)),
+        ("Calls", rounded(usage.iteration_count)),
+        ("Tools", rounded(usage.tool_call_count)),
+        ("Tool failures", rounded(usage.tool_failure_count)),
+    ];
+    if let Some(team) = usage.subagents {
+        let (count, active) = (rounded(team.agent_count), rounded(team.active_count));
+        rows.extend([
+            ("Subagents", format!("{count} · {active} active")),
+            ("Subagent calls", rounded(team.iteration_count)),
+            ("Subagent input", rounded(team.input_tokens)),
+            ("Subagent output", rounded(team.output_tokens)),
+            ("Subagent cost", usd(team.cost_usd)),
+            ("Total cost", usd(usage.total_cost_usd)),
+        ]);
+    }
+    let percent = |n: Option<i64>| n.map(|n| format!("{n}%"));
+    let unknown = || "—".to_owned();
+    let cached = percent(usage.cache_read_share_percent);
+    let reused = percent(usage.reusable_prefix_coverage_percent).map(|reused| {
+        let about = if usage.reusable_prefix_estimated {
+            "≈"
+        } else {
+            ""
+        };
+        format!("{about}{reused}")
+    });
+    let pinned = session.model_pref.as_ref().map(|pin| pin.model.clone());
+    let models = [usage.model, pinned, session.model.clone()];
+    let mut models = models.into_iter().flatten();
+    let model = models.find(|model| nonblank(model).is_some());
+    rows.extend([
+        ("Cached input", cached.unwrap_or_else(unknown)),
+        ("Reuse coverage", reused.unwrap_or_else(unknown)),
+        ("Model", model.unwrap_or_else(unknown)),
+        ("Active", active_duration(usage.duration_ms)),
+    ]);
+    rows
 }
 
 fn escape(text: &str) -> String {
@@ -291,15 +298,24 @@ fn strip_ansi(value: &str) -> String {
     out
 }
 
-fn attachments(out: &mut String, rows: impl IntoIterator<Item = Value>) {
+/// A file in a list: its name, its kind and its media type.
+#[derive(Deserialize)]
+struct File {
+    filename: Option<String>,
+    kind: Option<String>,
+    media_type: Option<String>,
+}
+
+fn attachments(out: &mut String, files: impl IntoIterator<Item = File>) {
     let mut any = false;
-    for row in rows {
+    for file in files {
         any = true;
-        let filename = nonblank(&row["filename"])
-            .or_else(|| nonblank(&row["kind"]))
-            .unwrap_or("file");
-        let _ = write!(out, "- Attachment: `{filename}`");
-        if let Some(media) = row["media_type"].as_str() {
+        let mut names = [&file.filename, &file.kind].into_iter().flatten();
+        let name = names.find_map(|name| nonblank(name));
+        out.push_str("- Attachment: `");
+        out.push_str(name.unwrap_or("file"));
+        out.push('`');
+        if let Some(media) = file.media_type {
             let _ = write!(out, " · {media}");
         }
         out.push('\n');
@@ -309,151 +325,142 @@ fn attachments(out: &mut String, rows: impl IntoIterator<Item = Value>) {
     }
 }
 
-fn state<'a>(form: &Value, row: &'a Value) -> &'a str {
-    let status = string(&row["state"]);
-    if status != "running" {
-        return status;
-    }
-    let error = &form["error"];
-    let interrupted = matches!(
-        error["type"].as_str(),
-        Some("vis/interrupted" | ":vis/interrupted")
-    );
-    if error.is_null() || interrupted {
-        "cancelled"
-    } else {
-        "failed"
+fn rows(block: &StepBlock) -> &[Row] {
+    block
+        .activity
+        .as_ref()
+        .map_or(&[], |activity| &activity.rows)
+}
+
+/// The state of a row in a turn that does not run any more.
+fn state(block: &StepBlock, row: &Row) -> State {
+    match (row.state, &block.error) {
+        (State::Running, None) => State::Cancelled,
+        (State::Running, Some(_)) => State::Failed,
+        (state, _) => state,
     }
 }
 
-fn digest_summary(forms: &[&Value]) -> String {
-    let mut signals = BTreeMap::<&str, usize>::new();
-    let mut errors = BTreeMap::<&str, usize>::new();
-    let mut measured = 0_i64;
-    for form in forms {
-        let mut reported = false;
-        for row in array(&form["activity"]["rows"]) {
-            *signals.entry(string(&row["signal"])).or_default() += 1;
-            let status = state(form, row);
-            reported |= matches!(status, "failed" | "cancelled");
-            *errors.entry(status).or_default() += 1;
-        }
-        if !reported && !form["error"].is_null() {
-            *errors.entry("failed").or_default() += 1;
-        }
-        measured = measured.saturating_add(form["duration_ms"].as_i64().unwrap_or_default().max(0));
-    }
+fn stopped(state: State) -> Option<&'static str> {
+    matches!(state, State::Failed | State::Cancelled).then(|| state.wire())
+}
+
+fn digest_summary(blocks: &[&StepBlock]) -> String {
+    let all = || blocks.iter().flat_map(|block| rows(block));
     let mut parts = Vec::new();
-    for (key, label) in [
-        ("mutation", "mutation"),
-        ("observation", "observation"),
-        ("verification", "verification"),
-        ("external", "external action"),
+    for (signal, label) in [
+        (Signal::Mutation, "mutation"),
+        (Signal::Observation, "observation"),
+        (Signal::Verification, "verification"),
+        (Signal::External, "external action"),
     ] {
-        if let Some(&n) = signals.get(key) {
-            parts.push(noun(n, label));
+        let count = all().filter(|row| row.signal == signal).count();
+        if count > 0 {
+            parts.push(noun(count, label));
         }
     }
-    for key in ["failed", "cancelled"] {
-        if let Some(n) = errors.get(key) {
-            parts.push(format!("{n} {key}"));
+    let mut ends = Vec::new();
+    for block in blocks {
+        let before = ends.len();
+        ends.extend(
+            rows(block)
+                .iter()
+                .filter_map(|row| stopped(state(block, row))),
+        );
+        // An error that no row reports is a failure of its own.
+        if ends.len() == before && block.error.is_some() {
+            ends.push(State::Failed.wire());
+        }
+    }
+    for word in [State::Failed.wire(), State::Cancelled.wire()] {
+        let count = ends.iter().filter(|end| **end == word).count();
+        if count > 0 {
+            parts.push(format!("{count} {word}"));
         }
     }
     if parts.is_empty() {
-        parts.push(
-            if forms.is_empty() {
-                "THINKING"
-            } else {
-                "RAW EXECUTION"
-            }
-            .into(),
-        );
+        let title = if blocks.is_empty() {
+            "THINKING"
+        } else {
+            "RAW EXECUTION"
+        };
+        parts.push(title.into());
     }
-    if measured > 0
-        && let Some(time) = duration(&json!(measured))
-    {
-        parts.push(time);
+    let measured = blocks.iter().filter_map(|block| block.duration_ms);
+    let measured = measured.fold(0, u64::saturating_add);
+    if measured > 0 {
+        parts.push(duration(measured));
     }
     parts.join(" · ")
 }
 
-fn form_markdown(out: &mut String, form: &Value) {
-    let code = form_code(form);
+fn block_markdown(out: &mut String, block: &StepBlock) {
+    let code = code(block);
     if !code.is_empty() {
-        let language = nonblank(&form["display_language"]).unwrap_or("text");
-        fenced(out, code, language);
+        fenced(out, code, language(block));
     }
-    let rows = array(&form["activity"]["rows"]);
+    let rows = rows(block);
     for row in rows {
-        let headline = row_headline(row);
+        let headline = headline(row);
         let _ = write!(out, "- {headline}");
-        if let Some(detail) = [&row["error_summary"], &row["presentation"]["summary"]]
+        let summary = row.presentation.as_ref().map(|view| &view.summary);
+        let details = [row.error_summary.as_ref(), summary];
+        let detail = details
             .into_iter()
-            .find_map(nonblank)
-            .filter(|s| *s != headline)
-        {
+            .flatten()
+            .find_map(|text| nonblank(text));
+        if let Some(detail) = detail.filter(|detail| *detail != headline) {
             let _ = write!(out, " — {detail}");
         }
-        let status = state(form, row);
-        if matches!(status, "failed" | "cancelled") {
-            let _ = write!(out, " _({status})_");
+        if let Some(end) = stopped(state(block, row)) {
+            let _ = write!(out, " _({end})_");
         }
         out.push('\n');
     }
     if !rows.is_empty() {
         out.push('\n');
-    } else if let Some(stdout) = nonblank(&form["stdout"]) {
+    } else if let Some(stdout) = block.stdout.as_deref().and_then(nonblank) {
         fenced(out, strip_ansi(stdout).trim_end(), "text");
     }
-    if !form["error"].is_null() {
+    if let Some(error) = &block.error {
         out.push_str(
             "**Error**
 
 ",
         );
-        fenced(out, &error_text(&form["error"]), "text");
+        fenced(out, error, "text");
     }
 }
 
 /// The headline of an Activity row. A quiet row, without a presentation, reads `verb · object`.
-fn row_headline(row: &Value) -> String {
-    let fallback = |key: &str| {
-        row.get("fallback")
-            .and_then(|f| f.get(key))
-            .and_then(nonblank)
-    };
-    let quiet = row.get("presentation").is_none_or(Value::is_null).then(|| {
-        let verb = fallback("headline")?;
-        Some(
-            fallback("object")
-                .map_or_else(|| verb.to_owned(), |object| format!("{verb} · {object}")),
-        )
-    });
-    quiet.flatten().unwrap_or_else(|| {
-        [
-            &row["presentation"]["headline"],
-            &row["summary"],
-            &row["operation"],
-        ]
-        .into_iter()
-        .find_map(nonblank)
-        .unwrap_or_default()
-        .to_owned()
-    })
+fn headline(row: &Row) -> String {
+    let quiet = row.fallback.as_ref();
+    if row.presentation.is_none()
+        && let Some(quiet) = quiet.filter(|quiet| nonblank(&quiet.headline).is_some())
+    {
+        let object = quiet.object.as_deref().and_then(nonblank);
+        let object = object.map(|object| format!(" · {object}"));
+        return format!("{}{}", quiet.headline, object.unwrap_or_default());
+    }
+    let shown = row.presentation.as_ref().map(|view| &view.headline);
+    let names = [shown, Some(&row.summary), Some(&row.operation)];
+    let mut names = names.into_iter().flatten();
+    let name = names.find_map(|name| nonblank(name));
+    name.unwrap_or_default().to_owned()
 }
 
-fn run_markdown(out: &mut String, run: &[(&str, &Value)]) {
+fn run_markdown(out: &mut String, run: &[(&str, &Step)]) {
     let Some(&(prose, step)) = run.first() else {
         return;
     };
-    for user in array(&step["user_input"]) {
-        let message =
-            nonblank(&user["display_request"]).unwrap_or_else(|| string(&user["request"]));
+    for input in step.user_input.iter().flatten() {
+        let message = input.display_request.as_deref().and_then(nonblank);
         let _ = write!(
             out,
-            "**You →** {message}
+            "**You →** {}
 
-"
+",
+            message.unwrap_or(&input.request)
         );
     }
     if !prose.is_empty() {
@@ -464,20 +471,20 @@ fn run_markdown(out: &mut String, run: &[(&str, &Value)]) {
 "
         );
     }
-    let forms: Vec<_> = run.iter().flat_map(|(_, s)| array(&s["blocks"])).collect();
+    let blocks: Vec<_> = run.iter().flat_map(|(_, step)| &step.blocks).collect();
     let thinking: Vec<_> = run
         .iter()
-        .filter_map(|(_, s)| nonblank(&s["thinking"]))
+        .filter_map(|(_, step)| nonblank(step.thinking.as_deref()?))
         .map(str::trim)
         .collect();
-    if !forms.is_empty() || !thinking.is_empty() {
+    if !blocks.is_empty() || !thinking.is_empty() {
         let _ = write!(
             out,
             "<details>
 <summary>▸ {}</summary>
 
 ",
-            escape(&digest_summary(&forms))
+            escape(&digest_summary(&blocks))
         );
         if !thinking.is_empty() {
             for line in thinking
@@ -492,8 +499,8 @@ fn run_markdown(out: &mut String, run: &[(&str, &Value)]) {
             }
             out.push('\n');
         }
-        for form in forms {
-            form_markdown(out, form);
+        for block in blocks {
+            block_markdown(out, block);
         }
         out.push_str(
             "</details>
@@ -501,47 +508,71 @@ fn run_markdown(out: &mut String, run: &[(&str, &Value)]) {
 ",
         );
     }
+    let files = run.iter().flat_map(|(_, step)| &step.attachments).flatten();
     attachments(
         out,
-        run.iter()
-            .flat_map(|(_, s)| array(&s["attachments"]).iter().cloned()),
+        files.map(|file| File {
+            filename: file.filename.clone(),
+            kind: Some(file.kind.clone()),
+            media_type: Some(file.media_type.clone()),
+        }),
     );
 }
 
-fn turn_markdown(out: &mut String, agent: &str, turn: &Value) {
-    let request = nonblank(&turn["display_request"])
-        .unwrap_or_else(|| string(&turn["request"]))
-        .trim();
-    if turn["request_kind"] == "council" {
-        let council = &turn["council"];
-        out.push_str(
+/// What the Markdown says of a turn beside its steps.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TurnText {
+    request: Option<String>,
+    display_request: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    request_kind: Option<RequestKind>,
+    #[serde(deserialize_with = "or_default")]
+    council: Option<TurnCouncil>,
+    #[serde(deserialize_with = "or_default")]
+    attachments: Vec<File>,
+    #[serde(deserialize_with = "content::stored")]
+    content: Vec<Block>,
+    #[serde(deserialize_with = "or_default")]
+    duration_ms: Option<u64>,
+    meta_summary: Option<String>,
+}
+
+fn council_text(council: Option<&TurnCouncil>, request: &str) -> String {
+    let Some(council) = council else {
+        return request.to_owned();
+    };
+    let text = |note: &Option<String>, content: &str| {
+        let note = note.as_deref().and_then(nonblank);
+        note.map_or_else(|| content.to_owned(), plain)
+    };
+    let entries = council.entries.iter().flatten();
+    let entries: Vec<_> = entries
+        .map(|entry| text(&entry.note, &entry.content))
+        .collect();
+    if entries.is_empty() {
+        return text(&council.note, &council.content);
+    }
+    entries.join(
+        "
+
+",
+    )
+}
+
+fn turn_markdown(out: &mut String, agent: &str, turn: &Turn) {
+    let text = TurnText::deserialize(&turn.fields).unwrap_or_default();
+    let request = text.display_request.as_deref().and_then(nonblank);
+    let request = request.or(text.request.as_deref()).unwrap_or("").trim();
+    if text.request_kind == Some(RequestKind::Council) {
+        let _ = write!(
+            out,
             "## Council
 
-",
-        );
-        let entries = array(&council["entries"]);
-        if entries.is_empty() {
-            if let Some(note) = nonblank(&council["note"]) {
-                out.push_str(&plain(note));
-            } else {
-                out.push_str(council["content"].as_str().unwrap_or(request));
-            }
-        } else {
-            let body = entries
-                .iter()
-                .map(|e| nonblank(&e["note"]).map_or_else(|| string(&e["content"]).into(), plain))
-                .collect::<Vec<_>>()
-                .join(
-                    "
+{}
 
 ",
-                );
-            out.push_str(&body);
-        }
-        out.push_str(
-            "
-
-",
+            council_text(text.council.as_ref(), request)
         );
     } else {
         let _ = write!(
@@ -557,7 +588,7 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Value) {
                 request
             }
         );
-        attachments(out, array(&turn["attachments"]).iter().cloned());
+        attachments(out, text.attachments);
     }
     let _ = write!(
         out,
@@ -565,33 +596,13 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Value) {
 
 "
     );
-    let answer: Vec<_> = array(&turn["content"])
+    let answer: Vec<_> = text
+        .content
         .iter()
-        .filter(|b| b["type"] == "prose")
-        .filter_map(|b| nonblank(&b["markdown"]).or_else(|| nonblank(&b["text"])))
+        .filter_map(|block| nonblank(block.prose()?))
         .map(str::trim)
         .collect();
-    let mut run = Vec::new();
-    for step in array(&turn["steps"]) {
-        let prose = string(&step["assistant_prose"]).trim();
-        let prose = if answer.contains(&prose) { "" } else { prose };
-        let inputs = !array(&step["user_input"]).is_empty();
-        if !prose.is_empty() || inputs {
-            if !run.is_empty() {
-                run_markdown(out, &run);
-                run.clear();
-            }
-        } else if nonblank(&step["thinking"]).is_none()
-            && array(&step["blocks"]).is_empty()
-            && array(&step["attachments"]).is_empty()
-        {
-            continue;
-        }
-        run.push((prose, step));
-    }
-    if !run.is_empty() {
-        run_markdown(out, &run);
-    }
+    steps_markdown(out, &turn.steps, &answer);
     if !answer.is_empty() {
         let _ = write!(
             out,
@@ -605,32 +616,72 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Value) {
             )
         );
     }
-    let time = duration(&turn["duration_ms"]).unwrap_or_default();
-    let footer = [string(&turn["meta_summary"]), &time]
-        .into_iter()
-        .filter(|s| !s.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let time = text.duration_ms.map(duration);
+    let footer = [text.meta_summary, time].into_iter().flatten();
+    let footer: Vec<_> = footer.filter(|part| nonblank(part).is_some()).collect();
     if !footer.is_empty() {
         let _ = write!(
             out,
-            "_{footer}_
+            "_{}_
 
-"
+",
+            footer.join(" · ")
         );
     }
+}
+
+/// The steps in runs. A run starts at a step with prose or with a message of the user. Prose that
+/// is also in the answer shows only there.
+fn steps_markdown(out: &mut String, steps: &[Step], answer: &[&str]) {
+    let mut run = Vec::new();
+    for step in steps {
+        let prose = step.assistant_prose.as_deref().unwrap_or("").trim();
+        let prose = if answer.contains(&prose) { "" } else { prose };
+        let is_thinking = step.thinking.as_deref().and_then(nonblank).is_some();
+        if !prose.is_empty() || step.user_input.iter().flatten().next().is_some() {
+            run_markdown(out, &run);
+            run.clear();
+        } else if !is_thinking
+            && step.blocks.is_empty()
+            && step.attachments.iter().flatten().next().is_none()
+        {
+            continue;
+        }
+        run.push((prose, step));
+    }
+    run_markdown(out, &run);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::{
+        activity::{Fallback, Presentation, Projection},
+        gateway::StepStatus,
+        ids::{BlockId, StepId},
+    };
+
+    fn block(index: u64) -> StepBlock {
+        let id = BlockId::at(&StepId::at("a", 1), index);
+        StepBlock::new(id, index, StepStatus::Done)
+    }
 
     #[test]
     fn the_code_of_a_block_is_in_the_export() {
-        let step = json!({"blocks": [
-            {"code": "show()", "stdout": "one"},
-            {"code": "wrapped", "display_code": "show()", "display_language": "echo"},
-        ]});
+        let blocks = vec![
+            StepBlock {
+                code: Nullable::Value("show()".into()),
+                stdout: Some("one".into()),
+                ..block(0)
+            },
+            StepBlock {
+                code: Nullable::Value("wrapped".into()),
+                display_code: Some("show()".into()),
+                display_language: Some("echo".into()),
+                ..block(1)
+            },
+        ];
+        let step = Step::new(StepId::at("a", 1), 1, 1, StepStatus::Done, blocks);
         let mut out = String::new();
         run_markdown(&mut out, &[("", &step)]);
         assert!(
@@ -642,13 +693,24 @@ mod tests {
 
     #[test]
     fn a_quiet_activity_row_reads_verb_and_object() {
-        let form = json!({"activity": {"rows": [
-            {"fallback": {"headline": "Read", "object": "src/main.rs"}, "summary": "read_file"},
-            {"fallback": {"headline": "Searched"}, "operation": "grep"},
-            {"presentation": {"headline": "Edited app.rs"}, "fallback": {"headline": "Edit"}},
-        ]}});
+        let row = |operation: &str, summary: &str, verb: &str| Row {
+            fallback: Some(Fallback::new(verb.into())),
+            ..Row::quiet(operation.into(), Signal::Generic, summary.into())
+        };
+        let mut read = row("cat", "read_file", "Read");
+        read.fallback.as_mut().unwrap().object = Some("src/main.rs".into());
+        let mut edited = row("patch", "", "Edit");
+        edited.presentation = Some(Presentation::new(
+            "Edited app.rs".into(),
+            String::new(),
+            Vec::new(),
+        ));
+        let form = StepBlock {
+            activity: Projection::of(vec![read, row("grep", "", "Searched"), edited]),
+            ..block(0)
+        };
         let mut out = String::new();
-        form_markdown(&mut out, &form);
+        block_markdown(&mut out, &form);
         assert!(out.contains("- Read · src/main.rs"), "{out}");
         assert!(out.contains("- Searched\n"), "{out}");
         assert!(out.contains("- Edited app.rs"), "{out}");

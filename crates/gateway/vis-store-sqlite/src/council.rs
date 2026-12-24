@@ -1,26 +1,40 @@
 use crate::sql;
 use crate::types::*;
-use crate::{Error, Result, SqliteStore, blob_text, json_col, one, rows};
+use crate::{Error, Result, SqliteStore, blob_text, json_col, one, read_word, rows};
 use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use vis_contract::council::{
+    CouncilEntry, CouncilOrigin, CouncilReply, CouncilReplyState, CouncilSource, CouncilThread,
+};
+
+fn read_source(r: &Row<'_>) -> rusqlite::Result<CouncilSource> {
+    Ok(read_word(r, "source", CouncilSource::from_wire)?.unwrap_or_default())
+}
+
+/// An old entry can name its source in another shape. Such an entry has no source.
+fn read_origin(r: &Row<'_>) -> rusqlite::Result<Option<CouncilOrigin>> {
+    let origin = json_col(r, "source_ref")?;
+    Ok(origin.and_then(|origin| serde_json::from_value(origin).ok()))
+}
 
 fn entry(r: &Row<'_>) -> rusqlite::Result<CouncilEntry> {
     let id = r.get("id")?;
     Ok(CouncilEntry {
         entry_id: id,
-        thread_id: r.get::<_, Option<i64>>("thread_id")?.unwrap_or(id),
+        thread_id: r.get::<_, Option<u64>>("thread_id")?.unwrap_or(id),
         space_id: r.get("space_id")?,
-        author_session_id: r.get("author_sid")?,
+        author_session_id: r.get::<_, String>("author_sid")?.into(),
         content: blob_text(r, "content")?.unwrap_or_default(),
         created_at: r.get("created_at")?,
-        source: r.get("source")?,
-        source_ref: json_col(r, "source_ref")?,
+        source: read_source(r)?,
+        source_ref: read_origin(r)?,
         ping: vec![],
         replies: None,
         title: r.get("title")?,
         reply_to: r.get("reply_to")?,
-        reply_required: r.get("reply_required")?,
+        reply_required: r.get::<_, bool>("reply_required")?.then_some(true),
+        tasks: None,
     })
 }
 fn marks(n: usize) -> String {
@@ -38,30 +52,31 @@ fn hydrate(db: &Connection, mut entries: Vec<CouncilEntry>) -> Result<Vec<Counci
             params_from_iter(batch.iter().map(|e| e.entry_id)),
             |r| {
                 Ok((
-                    r.get::<_, i64>(0)?,
+                    r.get::<_, u64>(0)?,
                     CouncilReply {
-                        session_id: r.get(1)?,
-                        state: r.get(2)?,
+                        session_id: r.get::<_, String>(1)?.into(),
+                        state: read_word(r, "state", CouncilReplyState::from_wire)?
+                            .unwrap_or(CouncilReplyState::Pending),
                         reply_entry_id: r.get(3)?,
-                        delivered_turn_id: r.get(4)?,
+                        delivered_turn_id: r.get::<_, Option<String>>(4)?.map(Into::into),
                         delivered_at: r.get(5)?,
                     },
                 ))
             },
         )?;
-        let mut by_entry = BTreeMap::<i64, Vec<_>>::new();
+        let mut by_entry = BTreeMap::<u64, Vec<_>>::new();
         for (id, p) in pings {
             by_entry.entry(id).or_default().push(p);
         }
         for e in batch {
             let pings = by_entry.remove(&e.entry_id).unwrap_or_default();
-            e.ping = pings.iter().map(|p| p.session_id.clone()).collect();
-            e.replies = e.reply_required.then_some(pings);
+            e.ping = pings.iter().map(|p| p.session_id.to_string()).collect();
+            e.replies = e.reply_required.map(|_| pings);
         }
     }
     Ok(entries)
 }
-fn get(db: &Connection, id: i64) -> Result<Option<CouncilEntry>> {
+fn get(db: &Connection, id: u64) -> Result<Option<CouncilEntry>> {
     Ok(hydrate(db, rows(db, sql::COUNCIL_GET, [id], entry)?)?.pop())
 }
 fn replay(db: &Connection, sid: &str, key: &str) -> Result<Option<CouncilReplay>> {
@@ -151,7 +166,7 @@ impl SqliteStore {
     /// Keep the idempotency key and fingerprint off the wire.
     pub fn council_direct_root(
         &self,
-        id: i64,
+        id: u64,
         group: &str,
         recipient: &str,
     ) -> vis_store::Result<Option<NewCouncilEntry>> {
@@ -165,12 +180,12 @@ impl SqliteStore {
                 let root = entry(r)?;
                 Ok(NewCouncilEntry {
                     space_id: root.space_id,
-                    author_session_id: root.author_session_id,
+                    author_session_id: root.author_session_id.to_string(),
                     activation_id: r.get("activation_id")?,
                     source: root.source,
                     title: root.title,
                     content: root.content,
-                    reply_required: root.reply_required,
+                    reply_required: root.reply_required == Some(true),
                     created_at: root.created_at,
                     idempotency_key: r.get("idempotency_key")?,
                     fingerprint: r.get("fingerprint")?,
@@ -198,7 +213,7 @@ impl SqliteStore {
         let source_ref = e
             .source_ref
             .as_ref()
-            .map(crate::payload::pack)
+            .map(|origin| crate::payload::pack(&json!(origin)))
             .transpose()?;
         self.write(|db| {
             if let Some(hit) = replay(db, &e.author_session_id, &e.idempotency_key)? {
@@ -213,10 +228,10 @@ impl SqliteStore {
                     params![e.author_session_id, e.space_id, thread],
                     |r| {
                         Ok((
-                            r.get::<_, i64>(0)?,
+                            r.get::<_, u64>(0)?,
                             r.get::<_, String>(1)?,
-                            r.get::<_, Option<i64>>(2)?,
-                            r.get::<_, Option<i64>>(3)?,
+                            r.get::<_, Option<u64>>(2)?,
+                            r.get::<_, Option<u64>>(3)?,
                             r.get::<_, String>(4)?,
                             r.get::<_, bool>(5)?,
                         ))
@@ -235,7 +250,7 @@ impl SqliteStore {
                     db,
                     sql::COUNCIL_REPLY,
                     params![id, e.author_session_id],
-                    |r| r.get::<_, Option<i64>>(0),
+                    |r| r.get::<_, Option<u64>>(0),
                 )? {
                     None => return Err(Error::Invalid("Reply author is not a request recipient.")),
                     Some(Some(_)) => reply = None,
@@ -248,7 +263,7 @@ impl SqliteStore {
                     e.space_id,
                     e.author_session_id,
                     e.activation_id,
-                    e.source,
+                    e.source.wire(),
                     source_ref,
                     e.thread_id,
                     e.reply_required,
@@ -285,7 +300,7 @@ impl SqliteStore {
 }
 
 impl CouncilStore for SqliteStore {
-    fn council_get(&self, id: i64) -> vis_store::Result<Option<CouncilEntry>> {
+    fn council_get(&self, id: u64) -> vis_store::Result<Option<CouncilEntry>> {
         self.read(|db| get(db, id))
     }
 
@@ -303,41 +318,38 @@ impl CouncilStore for SqliteStore {
         self.council_insert_guarded(e, recipients, infer_reply, || true)
     }
 
-    fn council_unavailable(&self, id: i64, sid: &str) -> vis_store::Result<usize> {
+    fn council_unavailable(&self, id: u64, sid: &str) -> vis_store::Result<usize> {
         self.write(|db| Ok(db.execute(sql::COUNCIL_UNAVAILABLE, params![id, sid])?))
     }
 
     fn council_page(
         &self,
         gid: &str,
-        thread: Option<i64>,
-        roots: bool,
-        after: i64,
-        limit: i64,
-    ) -> vis_store::Result<CouncilPage> {
+        thread: Option<u64>,
+        after: u64,
+        limit: u64,
+    ) -> vis_store::Result<Vec<CouncilEntry>> {
         self.read(|db| {
-            if roots {
-                return Ok(CouncilPage::Roots(rows(
-                    db,
-                    sql::COUNCIL_ROOTS,
-                    params![gid, after, limit, thread],
-                    |r| {
-                        Ok(CouncilRoot {
-                            thread_id: r.get(0)?,
-                            title: r.get(1)?,
-                            author_session_id: r.get(2)?,
-                            created_at: r.get(3)?,
-                        })
-                    },
-                )?));
-            }
-            let entries = rows(
-                db,
-                sql::COUNCIL_PAGE,
-                params![gid, after, limit, thread],
-                entry,
-            )?;
-            Ok(CouncilPage::Entries(hydrate(db, entries)?))
+            let args = params![gid, after, limit, thread];
+            hydrate(db, rows(db, sql::COUNCIL_PAGE, args, entry)?)
+        })
+    }
+
+    fn council_threads(
+        &self,
+        gid: &str,
+        after: u64,
+        limit: u64,
+    ) -> vis_store::Result<Vec<CouncilThread>> {
+        self.read(|db| {
+            rows(db, sql::COUNCIL_ROOTS, params![gid, after, limit], |r| {
+                Ok(CouncilThread {
+                    thread_id: r.get(0)?,
+                    title: r.get(1)?,
+                    author_session_id: r.get::<_, String>(2)?.into(),
+                    created_at: r.get(3)?,
+                })
+            })
         })
     }
 
@@ -355,8 +367,8 @@ impl CouncilStore for SqliteStore {
                     space_id: r.get(2)?,
                     author_session_id: r.get(3)?,
                     created_at: r.get(4)?,
-                    source: r.get(5)?,
-                    source_ref: json_col(r, "source_ref")?,
+                    source: read_source(r)?,
+                    source_ref: read_origin(r)?,
                     reply_required: r.get(7)?,
                     reply_to: r.get(8)?,
                     content: r.get(9)?,
@@ -448,42 +460,24 @@ impl CouncilStore for SqliteStore {
         })
     }
 
-    fn council_source(
-        &self,
-        sid: &str,
-        source: &CouncilSourceInput,
-    ) -> vis_store::Result<CouncilSource> {
+    fn council_source(&self, origin: CouncilOrigin) -> vis_store::Result<CouncilOrigin> {
         self.read(|db| {
+            let sid = origin.session_id.as_str();
             let state = crate::sessions::latest_state(db, sid)?;
-            let pos = source
-                .scope
-                .as_ref()
-                .and_then(|s| s.get("turn"))
-                .and_then(Value::as_i64);
+            let position = origin.scope.as_ref().map(|scope| scope.turn);
             let turn = one(
                 db,
                 sql::COUNCIL_SOURCE_TURN,
-                params![sid, source.session_turn_soul_id, state, pos],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                    ))
-                },
+                params![sid, origin.session_turn_soul_id, state, position],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
-            let (session_turn_soul_id, session_state_id, session_turn_state_id) = turn
-                .map_or((None, state, None), |(id, state, attempt)| {
-                    (Some(id), Some(state), attempt)
-                });
-            Ok(CouncilSource {
-                operation_id: source.operation_id.clone(),
-                tool_call_id: source.tool_call_id.clone(),
-                scope: source.scope.clone(),
-                session_id: sid.into(),
+            let (session_turn_soul_id, session_state_id, session_turn_state_id) =
+                turn.unwrap_or((None, state, None));
+            Ok(CouncilOrigin {
                 session_state_id,
                 session_turn_soul_id,
                 session_turn_state_id,
+                ..origin.clone()
             })
         })
     }

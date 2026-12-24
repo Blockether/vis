@@ -1,5 +1,7 @@
 //! Bind form elicitation, sampling and roots to the calling turn, not to the server connection.
 
+use super::foreign::{loose, rows, word};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{fmt::Write as _, path::Path, sync::Weak};
 use tokio::sync::oneshot;
@@ -31,7 +33,7 @@ impl<'a> Form<'a> {
 impl Form<'_> {
     /// Show the View `body` to the person of the calling turn. `None` when the
     /// turn ends or the View closes without an answer.
-    async fn ask(&self, body: Value) -> Option<Value> {
+    async fn ask(&self, body: Value) -> Option<Answered> {
         let gateway = self.context.gateway.clone();
         let sid = self.context.sid.to_owned();
         let activation = self.context.activation.to_owned();
@@ -40,8 +42,18 @@ impl Form<'_> {
         // A dropped request closes this View even if the caller is no
         // longer polling the MCP future.
         crate::server::spawn(Box::pin(show(gateway, sid, activation, cancel, body, send)));
-        answer.await.ok()?.ok()
+        serde_json::from_value(answer.await.ok()?.ok()?).ok()
     }
+}
+
+/// The answer of the person to a View.
+#[derive(Deserialize)]
+struct Answered {
+    #[serde(default)]
+    is_submitted: bool,
+    reason: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    values: Map<String, Value>,
 }
 
 type Answer = Result<Value, vis_gateway_core::ApiError>;
@@ -92,19 +104,24 @@ impl CallInput for Form<'_> {
 
     fn form(&self, params: Value) -> ApiFuture<'_, Value> {
         Box::pin(async move {
-            let Some((body, properties)) = request(self.server, &params) else {
+            let Some((body, fields)) = request(self.server, params) else {
                 return Ok(json!({"action":"cancel"}));
             };
-            match self.ask(body).await {
-                Some(value) if value["is_submitted"] == true => {
-                    let content = content(&properties, &value["values"]);
-                    Ok(
-                        json!({"action":if content.is_some() { "accept" } else { "cancel" },"content":content}),
-                    )
+            Ok(match self.ask(body).await {
+                Some(answer) if answer.is_submitted => {
+                    let content = content(&fields, &answer.values);
+                    let action = if content.is_some() {
+                        "accept"
+                    } else {
+                        "cancel"
+                    };
+                    json!({"action":action,"content":content})
                 }
-                Some(value) if value["reason"] == "cancelled" => Ok(json!({"action":"decline"})),
-                _ => Ok(json!({"action":"cancel"})),
-            }
+                Some(answer) if answer.reason.as_deref() == Some("cancelled") => {
+                    json!({"action":"decline"})
+                }
+                Some(_) | None => json!({"action":"cancel"}),
+            })
         })
     }
 
@@ -114,11 +131,11 @@ impl CallInput for Form<'_> {
             let Some(model) = self.context.model else {
                 return Ok(Value::Null);
             };
-            let request = super::sampling::Request::of(&params);
+            let request = super::sampling::Request::of(params);
             let allowed = self
                 .ask(request.view(self.server))
                 .await
-                .is_some_and(|value| value.get("is_submitted") == Some(&Value::Bool(true)));
+                .is_some_and(|answer| answer.is_submitted);
             if !allowed || request.is_empty() {
                 return Ok(Value::Null);
             }
@@ -127,150 +144,304 @@ impl CallInput for Form<'_> {
     }
 }
 
-fn request(server: &str, params: &Value) -> Option<(Value, Map<String, Value>)> {
-    let schema = &params["requestedSchema"];
-    let properties = schema["properties"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    if properties.len() > 32
-        || properties.iter().any(|(name, spec)| {
-            name.trim() != name || name.is_empty() || name.len() > 128 || !spec.is_object()
-        })
-    {
-        return None;
-    }
-    let message = params["message"].as_str().unwrap_or("").trim();
-    let mut nodes = Vec::new();
-    for (name, spec) in &properties {
-        let required = schema["required"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|n| n == name));
-        let label = spec["title"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(name);
-        let mut node = json!({"id":name,"type":"plaintext","label":label,"is_required":required});
-        if let Some(desc) = spec["description"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-        {
-            node["description"] = json!(desc);
-        }
-        let multi = spec["type"] == "array";
-        let options = choices(if multi { &spec["items"] } else { spec });
-        let default = &spec["default"];
-        if !options.is_empty() {
-            node["type"] = json!("select");
-            if multi {
-                node["is_multiple"] = json!(true);
-                let mut values = Vec::new();
-                if let Some(default) = default.as_array() {
-                    values.extend(
-                        options
-                            .iter()
-                            .map(|o| &o["value"])
-                            .filter(|v| default.contains(v)),
-                    );
-                }
-                node["default"] = json!(values);
-            } else if options.iter().any(|o| &o["value"] == default) {
-                node["default"] = default.clone();
-            }
-            node["options"] = json!(options);
-        } else if spec["type"] == "boolean" {
-            node["type"] = json!("checkbox");
-            node["is_required"] = json!(false);
-            node["default"] = json!(*default == true);
-        } else if matches!(spec["type"].as_str(), Some("integer" | "number")) {
-            if default.is_number() {
-                node["default"] = json!(default.to_string());
-            }
-        } else if spec["type"] == "string" {
-            for (field, key) in [("minLength", "min_length"), ("maxLength", "max_length")] {
-                if let Some(n) = spec[field].as_u64().filter(|n| *n > 0)
-                    && let Some(node) = node.as_object_mut()
-                {
-                    node.insert(key.into(), json!(n));
-                }
-            }
-            if let Some(hint) = match spec["format"].as_str() {
-                Some("date") => Some("YYYY-MM-DD"),
-                Some("date-time") => Some("YYYY-MM-DDThh:mm:ssZ"),
-                Some("email") => Some("name@example.com"),
-                Some("uri") => Some("https://example.com"),
-                _ => None,
-            } {
-                node["placeholder"] = json!(hint);
-            }
-            if default.as_str().is_some_and(|s| !s.trim().is_empty()) {
-                node["default"] = default.clone();
-            }
+/// The parameters of `elicitation/create`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Elicitation {
+    #[serde(deserialize_with = "word")]
+    message: Option<String>,
+    #[serde(deserialize_with = "loose")]
+    requested_schema: Schema,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Schema {
+    #[serde(deserialize_with = "loose")]
+    properties: Map<String, Value>,
+    #[serde(deserialize_with = "rows")]
+    required: Vec<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    String,
+    Boolean,
+    Integer,
+    Number,
+    Array,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Property {
+    #[serde(rename = "type", deserialize_with = "loose")]
+    kind: Option<Kind>,
+    #[serde(deserialize_with = "word")]
+    title: Option<String>,
+    #[serde(deserialize_with = "word")]
+    description: Option<String>,
+    #[serde(deserialize_with = "word")]
+    format: Option<String>,
+    default: Value,
+    #[serde(deserialize_with = "loose")]
+    min_length: Option<u64>,
+    #[serde(deserialize_with = "loose")]
+    max_length: Option<u64>,
+    #[serde(deserialize_with = "loose")]
+    minimum: Option<f64>,
+    #[serde(deserialize_with = "loose")]
+    maximum: Option<f64>,
+    /// The choices of a list.
+    #[serde(deserialize_with = "loose")]
+    items: Choices,
+}
+
+/// The values that a schema allows, in each form that MCP has for them.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Choices {
+    #[serde(deserialize_with = "rows")]
+    one_of: Vec<Choice>,
+    #[serde(deserialize_with = "rows")]
+    any_of: Vec<Choice>,
+    #[serde(rename = "enum", deserialize_with = "rows")]
+    values: Vec<String>,
+    #[serde(deserialize_with = "loose")]
+    enum_names: Vec<Option<String>>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    #[serde(rename = "const")]
+    value: String,
+    #[serde(default, deserialize_with = "loose")]
+    title: Option<String>,
+}
+
+/// One choice of a View.
+#[derive(Serialize)]
+struct Item {
+    value: String,
+    label: String,
+}
+
+/// One input of the form.
+struct Field {
+    name: String,
+    is_required: bool,
+    property: Property,
+    options: Vec<Item>,
+}
+
+/// One node of the View.
+#[derive(Serialize)]
+struct Node<'a> {
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    label: &'a str,
+    is_required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_multiple: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default: Option<Value>,
+    #[serde(skip_serializing_if = "<[Item]>::is_empty")]
+    options: &'a [Item],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_length: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_length: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    placeholder: Option<&'static str>,
+}
+
+impl Choices {
+    fn items(self) -> Vec<Item> {
+        let rows = if self.one_of.is_empty() {
+            self.any_of
         } else {
+            self.one_of
+        };
+        if rows.is_empty() {
+            let mut names = self.enum_names.into_iter();
+            let item = |value: String| Item {
+                label: names.next().flatten().unwrap_or_else(|| value.clone()),
+                value,
+            };
+            return self.values.into_iter().map(item).collect();
+        }
+        let item = |row: Choice| Item {
+            label: row.title.unwrap_or_else(|| row.value.clone()),
+            value: row.value,
+        };
+        rows.into_iter().map(item).collect()
+    }
+}
+
+fn filled(text: Option<&String>) -> Option<&str> {
+    text.map(String::as_str)
+        .filter(|text| !text.trim().is_empty())
+}
+
+impl Field {
+    /// `None` for a name or a schema that a form cannot show.
+    fn read(name: String, spec: Value, required: &[String]) -> Option<Self> {
+        if name.trim() != name || name.is_empty() || name.len() > 128 || !spec.is_object() {
             return None;
         }
-        nodes.push(node);
+        let mut property = Property::deserialize(&spec).unwrap_or_default();
+        let choices = if property.kind == Some(Kind::Array) {
+            std::mem::take(&mut property.items)
+        } else {
+            serde_json::from_value(spec).unwrap_or_default()
+        };
+        Some(Self {
+            is_required: required.contains(&name),
+            name,
+            property,
+            options: choices.items(),
+        })
     }
+
+    /// The default of a select: only values that it offers.
+    fn selected(&self) -> Option<Value> {
+        let default = &self.property.default;
+        let values = self.options.iter().map(|option| &option.value);
+        if self.property.kind == Some(Kind::Array) {
+            let chosen = default.as_array().map_or(&[][..], Vec::as_slice);
+            let kept = values.filter(|value| chosen.iter().any(|v| v == *value));
+            return Some(kept.cloned().collect());
+        }
+        values
+            .into_iter()
+            .any(|value| default == value)
+            .then(|| default.clone())
+    }
+
+    fn node(&self) -> Option<Node<'_>> {
+        let property = &self.property;
+        let default = &property.default;
+        let mut node = Node {
+            id: &self.name,
+            kind: "plaintext",
+            label: filled(property.title.as_ref()).unwrap_or(&self.name),
+            is_required: self.is_required,
+            description: filled(property.description.as_ref()),
+            is_multiple: false,
+            default: None,
+            options: &self.options,
+            min_length: None,
+            max_length: None,
+            placeholder: None,
+        };
+        if !self.options.is_empty() {
+            node.kind = "select";
+            node.is_multiple = property.kind == Some(Kind::Array);
+            node.default = self.selected();
+            return Some(node);
+        }
+        match property.kind? {
+            Kind::Boolean => {
+                node.kind = "checkbox";
+                node.is_required = false;
+                node.default = Some((*default == true).into());
+            }
+            Kind::Integer | Kind::Number => {
+                node.default = default.is_number().then(|| default.to_string().into());
+            }
+            Kind::String => {
+                node.min_length = property.min_length.filter(|n| *n > 0);
+                node.max_length = property.max_length.filter(|n| *n > 0);
+                node.placeholder = match property.format.as_deref() {
+                    Some("date") => Some("YYYY-MM-DD"),
+                    Some("date-time") => Some("YYYY-MM-DDThh:mm:ssZ"),
+                    Some("email") => Some("name@example.com"),
+                    Some("uri") => Some("https://example.com"),
+                    _ => None,
+                };
+                let is_filled = default.as_str().is_some_and(|s| !s.trim().is_empty());
+                node.default = is_filled.then(|| default.clone());
+            }
+            Kind::Array => return None,
+        }
+        Some(node)
+    }
+
+    /// Add the value for the server. An empty input adds nothing, and `None` is a bad one.
+    fn answer(&self, value: Option<&Value>, content: &mut Map<String, Value>) -> Option<()> {
+        let text = value.and_then(Value::as_str).map(str::trim);
+        let text = text.filter(|text| !text.is_empty());
+        let answer = match self.property.kind {
+            Some(Kind::Boolean) => Some((value == Some(&Value::Bool(true))).into()),
+            Some(Kind::Array) => {
+                let list = value.filter(|value| value.is_array()).cloned();
+                Some(list.unwrap_or_else(|| json!([])))
+            }
+            Some(kind @ (Kind::Integer | Kind::Number)) => match text {
+                Some(text) => Some(self.number(kind, text)?),
+                None => None,
+            },
+            Some(Kind::String) | None => text.and(value).cloned(),
+        };
+        content.extend(answer.map(|value| (self.name.clone(), value)));
+        Some(())
+    }
+
+    fn number(&self, kind: Kind, text: &str) -> Option<Value> {
+        let number = match text.parse::<i64>() {
+            Ok(n) => json!(n),
+            Err(_) if kind == Kind::Number => {
+                json!(text.parse::<f64>().ok().filter(|n| n.is_finite())?)
+            }
+            Err(_) => return None,
+        };
+        let n = number.as_f64()?;
+        let Property {
+            minimum, maximum, ..
+        } = &self.property;
+        let is_in_range =
+            minimum.is_none_or(|minimum| n >= minimum) && maximum.is_none_or(|max| n <= max);
+        is_in_range.then_some(number)
+    }
+}
+
+/// The View and the fields of a request. `None` when a form cannot show it.
+fn request(server: &str, params: Value) -> Option<(Value, Vec<Field>)> {
+    let params: Elicitation = serde_json::from_value(params).unwrap_or_default();
+    let Schema {
+        properties,
+        required,
+    } = params.requested_schema;
+    if properties.len() > 32 {
+        return None;
+    }
+    let fields = properties
+        .into_iter()
+        .map(|(name, spec)| Field::read(name, spec, &required))
+        .collect::<Option<Vec<_>>>()?;
+    let nodes = fields.iter().map(Field::node).collect::<Option<Vec<_>>>()?;
+    let message = filled(params.message.as_ref()).map(str::trim);
     let mut body = json!({"title":format!("MCP server {server} asks for input"),"submit_label":"Send","cancel_label":"Decline"});
     if nodes.is_empty() {
-        nodes.push(json!({"id":"question","type":"paragraph","text":if message.is_empty() { "Continue?" } else { message }}));
-    } else if !message.is_empty() {
-        body["description"] = json!(message);
+        let text = message.unwrap_or("Continue?");
+        body["nodes"] = json!([{"id":"question","type":"paragraph","text":text}]);
+    } else {
+        body["nodes"] = json!(nodes);
+        if let Some(message) = message {
+            body["description"] = message.into();
+        }
     }
-    body["nodes"] = json!(nodes);
-    Some((body, properties))
+    Some((body, fields))
 }
 
-fn choices(schema: &Value) -> Vec<Value> {
-    let values: Vec<_> = schema
-        .get("oneOf")
-        .or_else(|| schema.get("anyOf"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let value = row["const"].as_str()?;
-            Some(json!({"value":value,"label":row["title"].as_str().unwrap_or(value)}))
-        })
-        .collect();
-    if !values.is_empty() {
-        return values;
-    }
-    schema["enum"].as_array().into_iter().flatten().filter_map(Value::as_str).enumerate()
-        .map(|(i, value)| json!({"value":value,"label":schema["enumNames"].get(i).and_then(Value::as_str).unwrap_or(value)})).collect()
-}
-
-fn content(properties: &Map<String, Value>, values: &Value) -> Option<Value> {
+fn content(fields: &[Field], values: &Map<String, Value>) -> Option<Value> {
     let mut content = Map::new();
-    for (key, spec) in properties {
-        let value = &values[key];
-        let value = match spec["type"].as_str() {
-            Some("boolean") => json!(*value == true),
-            Some("array") => Value::Array(value.as_array().cloned().unwrap_or_default()),
-            Some(kind @ ("integer" | "number")) => {
-                let Some(text) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
-                    continue;
-                };
-                let number = if let Ok(n) = text.parse::<i64>() {
-                    json!(n)
-                } else if kind == "number" {
-                    let n = text.parse::<f64>().ok()?;
-                    json!(n.is_finite().then_some(n)?)
-                } else {
-                    return None;
-                };
-                let n = number.as_f64()?;
-                if spec["minimum"].as_f64().is_some_and(|min| n < min)
-                    || spec["maximum"].as_f64().is_some_and(|max| n > max)
-                {
-                    return None;
-                }
-                number
-            }
-            _ if value.as_str().is_some_and(|s| !s.trim().is_empty()) => value.clone(),
-            _ => continue,
-        };
-        content.insert(key.clone(), value);
+    for field in fields {
+        field.answer(values.get(&field.name), &mut content)?;
     }
     Some(Value::Object(content))
 }
@@ -357,5 +528,49 @@ mod tests {
             file_uri(Path::new("/z/\u{e9}t\u{e9}/")),
             "file:///z/%C3%A9t%C3%A9"
         );
+    }
+
+    #[test]
+    fn a_form_shows_each_kind_of_input_and_sends_typed_values() {
+        let params = json!({"message":" Fill in ","requestedSchema":{"required":["name","size"],"properties":{
+            "name":{"type":"string","title":"Name","description":"Full name","minLength":2,"maxLength":0,"format":"email","default":"a@b.c"},
+            "size":{"type":"integer","minimum":1,"maximum":9,"default":3},
+            "rate":{"type":"number"},
+            "ok":{"type":"boolean","default":true},
+            "color":{"type":"string","oneOf":[{"const":"r","title":"Red"},{"const":"g"}],"default":"g"},
+            "tags":{"type":"array","items":{"enum":["x","y"],"enumNames":["Ex"]},"default":["y","z"]}
+        }}});
+        let (body, fields) = request("docs", params).unwrap();
+        assert_eq!(
+            body,
+            json!({"title":"MCP server docs asks for input","submit_label":"Send","cancel_label":"Decline","description":"Fill in","nodes":[
+                {"id":"name","type":"plaintext","label":"Name","is_required":true,"description":"Full name","min_length":2,"placeholder":"name@example.com","default":"a@b.c"},
+                {"id":"size","type":"plaintext","label":"size","is_required":true,"default":"3"},
+                {"id":"rate","type":"plaintext","label":"rate","is_required":false},
+                {"id":"ok","type":"checkbox","label":"ok","is_required":false,"default":true},
+                {"id":"color","type":"select","label":"color","is_required":false,"default":"g","options":[{"value":"r","label":"Red"},{"value":"g","label":"g"}]},
+                {"id":"tags","type":"select","label":"tags","is_required":false,"is_multiple":true,"default":["y"],"options":[{"value":"x","label":"Ex"},{"value":"y","label":"y"}]}
+            ]})
+        );
+        let send = |values: Value| content(&fields, values.as_object().unwrap());
+        assert_eq!(
+            send(json!({"name":"Ann","size":" 4 ","rate":"1.5","color":"r","tags":["x"]})),
+            Some(json!({"name":"Ann","size":4,"rate":1.5,"ok":false,"color":"r","tags":["x"]}))
+        );
+        assert_eq!(send(json!({})), Some(json!({"ok":false,"tags":[]})));
+        assert_eq!(send(json!({"size":"10"})), None, "above the maximum");
+        assert_eq!(send(json!({"size":"1.5"})), None, "not an integer");
+    }
+
+    #[test]
+    fn a_form_without_inputs_asks_a_question_and_an_unknown_input_is_refused() {
+        let (body, fields) = request("docs", json!({"message":"  "})).unwrap();
+        assert!(fields.is_empty());
+        assert_eq!(
+            body["nodes"],
+            json!([{"id":"question","type":"paragraph","text":"Continue?"}])
+        );
+        let nested = json!({"requestedSchema":{"properties":{"a":{"type":"object"}}}});
+        assert!(request("docs", nested).is_none());
     }
 }

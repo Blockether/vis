@@ -6,6 +6,7 @@ use crate::{
     Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
     native::{OwnedShell, ShellChild},
 };
+use serde::Deserialize;
 use std::{
     ffi::{OsStr, OsString},
     fmt,
@@ -16,6 +17,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vis_contract::shell::{LaunchOp, Rlimit};
 use vis_guest::jail::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
 use vis_guest::native::ControlPipes;
 use vis_guest::native::{
@@ -412,6 +414,19 @@ pub struct PackageTool<'a> {
     pub output_limit: usize,
 }
 
+/// The keys of a package tool reply that say how the operation ended.
+#[derive(Default, Deserialize)]
+struct PackageReply {
+    ok: Option<bool>,
+    #[serde(default)]
+    error: serde_json::Value,
+}
+
+#[derive(Default, Deserialize)]
+struct PackageError {
+    message: String,
+}
+
 /// Run one package tool operation in a new jail context with no network.
 pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_json::Value> {
     if tool.output_limit == 0 {
@@ -489,13 +504,17 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
         ));
     }
     let reply: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-    let refusal = match reply.get("ok").and_then(serde_json::Value::as_bool) {
+    let outcome = PackageReply::deserialize(&reply).unwrap_or_default();
+    let error;
+    let refusal = match outcome.ok {
         Some(true) if status.success() => return Ok(reply),
         Some(true) => "Make the package tool exit with status zero on success.",
-        Some(false) => reply["error"]["message"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("The package tool refused the operation. Check its error reply."),
+        Some(false) => {
+            error = PackageError::deserialize(&outcome.error).unwrap_or_default();
+            Some(error.message.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("The package tool refused the operation. Check its error reply.")
+        }
         None => "Set ok to true or false in the package tool reply.",
     };
     Err(io::Error::other(refusal.to_owned()))
@@ -1390,30 +1409,29 @@ fn check_handle_values(values: &[i32]) -> Result<(), Error> {
 /// Map checked launch steps to `visjail_launch_op` as `(kind, target, value, hard)`.
 /// Windows has no current limit to read, so a limit must be a number. A
 /// resource keeps its Linux number; the provider refuses what it cannot apply.
-fn windows_launch_ops(ops: &[crate::ShellLaunchOp]) -> Result<Vec<(i32, i32, i64, i64)>, Error> {
-    use crate::{RlimitResource, ShellLaunchOp};
+fn windows_launch_ops(ops: &[LaunchOp]) -> Result<Vec<(i32, i32, i64, i64)>, Error> {
     ops.iter()
         .map(|op| {
             Ok(match *op {
-                ShellLaunchOp::Setpgid => (1, 0, 0, 0),
-                ShellLaunchOp::Umask(mask) => (2, 0, i64::from(mask), 0),
-                ShellLaunchOp::Nice(step) => (5, 0, i64::from(step), 0),
-                ShellLaunchOp::ResetSignal(signal) => (4, signal, 0, 0),
-                ShellLaunchOp::Setrlimit {
+                LaunchOp::Setpgid {} => (1, 0, 0, 0),
+                LaunchOp::Umask { value: mask } => (2, 0, i64::from(mask), 0),
+                LaunchOp::Nice { value: step } => (5, 0, i64::from(step), 0),
+                LaunchOp::ResetSignal { signal } => (4, signal, 0, 0),
+                LaunchOp::Setrlimit {
                     resource,
                     soft,
                     hard,
                 } => {
                     let target = match resource {
-                        RlimitResource::Cpu => 0,
-                        RlimitResource::Fsize => 1,
-                        RlimitResource::Core => 4,
-                        RlimitResource::Nofile => 7,
-                        RlimitResource::As => 9,
-                        RlimitResource::Data
-                        | RlimitResource::Memlock
-                        | RlimitResource::Nproc
-                        | RlimitResource::Stack => {
+                        Rlimit::Cpu => 0,
+                        Rlimit::Fsize => 1,
+                        Rlimit::Core => 4,
+                        Rlimit::Nofile => 7,
+                        Rlimit::As => 9,
+                        Rlimit::Data
+                        | Rlimit::Memlock
+                        | Rlimit::Nproc
+                        | Rlimit::Stack => {
                             return Err(Error::tool(
                                 "setrlimit: the jail sets only as, core, cpu, fsize and nofile.",
                             ));
@@ -1462,7 +1480,7 @@ impl crate::native::Launcher for JailedShell {
                 "This session does not allow an unconfined shell.",
             ));
         }
-        if !request.jail_requests.is_empty() {
+        if !request.allow_read_write.is_empty() {
             return Err(Error::tool("The Windows shell does not take jail grants."));
         }
         let steps = windows_launch_ops(&request.launch_ops)?;
@@ -1552,14 +1570,13 @@ mod tests {
 
     #[test]
     fn launch_ops_map_to_the_jail_abi() {
-        use crate::{RlimitResource, ShellLaunchOp};
         let steps = windows_launch_ops(&[
-            ShellLaunchOp::Setpgid,
-            ShellLaunchOp::Umask(0o22),
-            ShellLaunchOp::Nice(3),
-            ShellLaunchOp::ResetSignal(15),
-            ShellLaunchOp::Setrlimit {
-                resource: RlimitResource::Nofile,
+            LaunchOp::Setpgid {},
+            LaunchOp::Umask { value: 0o22 },
+            LaunchOp::Nice { value: 3 },
+            LaunchOp::ResetSignal { signal: 15 },
+            LaunchOp::Setrlimit {
+                resource: Rlimit::Nofile,
                 soft: None,
                 hard: Some(256),
             },
@@ -1575,14 +1592,14 @@ mod tests {
                 (3, 7, 256, 256)
             ]
         );
-        let unlimited = ShellLaunchOp::Setrlimit {
-            resource: RlimitResource::Cpu,
+        let unlimited = LaunchOp::Setrlimit {
+            resource: Rlimit::Cpu,
             soft: Some(1),
             hard: None,
         };
         assert!(windows_launch_ops(&[unlimited]).is_err());
-        let stack = ShellLaunchOp::Setrlimit {
-            resource: RlimitResource::Stack,
+        let stack = LaunchOp::Setrlimit {
+            resource: Rlimit::Stack,
             soft: Some(1),
             hard: Some(1),
         };
@@ -2039,7 +2056,7 @@ mod tests {
             environment: crate::ShellEnvironment::Inherit,
             session: crate::ShellSession::Default,
             env: serde_json::Map::new(),
-            jail_requests: serde_json::Map::new(),
+            allow_read_write: Vec::new(),
             tty: false,
             stdin: None,
             stdin_open: false,

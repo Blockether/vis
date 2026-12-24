@@ -4,10 +4,12 @@
 use crate::types::*;
 use crate::{Result, SqliteStore, now_ms, packed_json, rows, turns::latest_run};
 use rusqlite::{Connection, Row, params};
-use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use vis_contract::gateway::{Step, StepBlock, StepRecord, StepRevision, StepStatus};
-use vis_contract::ids::StepId;
+use vis_contract::{
+    calls::{StoredCall, Unfinished},
+    gateway::{Step, StepBlock, StepRecord, StepRevision, StepStatus},
+    ids::StepId,
+};
 
 /// Write one step of the turn state `state`.
 fn upsert(db: &Connection, state: &str, step: &PackedStep) -> Result<()> {
@@ -219,36 +221,31 @@ fn unfinished(position: i64, mut record: StepRecord) -> ReplayIteration {
     step.blocks.sort_by_key(|block| block.index);
     ReplayIteration {
         position,
-        forms: step.blocks.into_iter().map(form).collect(),
+        forms: step.blocks.into_iter().map(stored_call).collect(),
         assistant_prose: step.assistant_prose.filter(|text| !text.trim().is_empty()),
         user_input: step.user_input.unwrap_or_default(),
         is_unfinished: true,
     }
 }
 
-/// The stored form of a call.
-fn form(block: StepBlock) -> Value {
+/// The call that a block shows.
+fn stored_call(block: StepBlock) -> StoredCall {
     let unfinished = match block.status {
         StepStatus::Cancelled | StepStatus::Interrupted => Some(if block.started_at.is_some() {
-            "interrupted"
+            Unfinished::Interrupted
         } else {
-            "not_run"
+            Unfinished::NotRun
         }),
         StepStatus::Running | StepStatus::Done | StepStatus::Failed => None,
     };
-    let fields = [
-        ("tool_call_id", block.tool_call_id),
-        ("stdout", block.stdout),
-        ("error", block.error),
-        ("unfinished", unfinished.map(str::to_owned)),
-    ];
-    let mut form = Map::from_iter([("src".to_owned(), json!(block.code.value()))]);
-    form.extend(
-        fields
-            .into_iter()
-            .filter_map(|(key, value)| Some((key.to_owned(), value?.into()))),
-    );
-    Value::Object(form)
+    StoredCall {
+        src: block.code.given().flatten(),
+        tool_call_id: block.tool_call_id,
+        stdout: block.stdout,
+        error: block.error,
+        unfinished,
+        ..StoredCall::default()
+    }
 }
 
 impl StepStore for SqliteStore {
