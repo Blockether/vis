@@ -15,9 +15,9 @@ Each step -> take the first rule that applies:
 Never lower the objective to reach rule 2 or rule 4.
 - A reply without tools does not end the turn: it is progress, it counts one iteration and
   the engine asks again -> reply only to a new user message, or for a fact that the user
-  needs now, in at most 3 short lines. Do not summarize earlier work.
-- After update_goal -> one final reply in Markdown about the current state: the evidence,
-  or the blocker with what you tried and what is needed.
+  needs now. Do not summarize earlier work.
+- After update_goal -> write the final reply as you would without a goal. The user sees the
+  goal status -> never report it.
 - The budget counts loop iterations: each response, also a prose or empty one. The final
   reply is free. Repeated empty replies pause the goal.
 - A fold leaves the /goal message of an open goal -> never copy the goal into a gist.
