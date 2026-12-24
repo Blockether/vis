@@ -556,3 +556,90 @@ async fn old_project_and_root_logs_stay_readable_and_take_no_entries() {
     drop(store);
     worker.join().unwrap();
 }
+
+/// The access of a Space comes from its ID and members, never from its name or a project.
+#[tokio::test]
+async fn spaces_with_one_name_keep_their_logs_and_broadcasts_apart() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let root = home.0.to_string_lossy().into_owned();
+    let (ids, projects) = store
+        .call(move |w| {
+            let mut projects = Vec::new();
+            for name in ["Billing", "Search"] {
+                let project = db::NewProject {
+                    name: name.into(),
+                    ..Default::default()
+                };
+                projects.push(w.db.project_create(&project)?.id);
+            }
+            let mut ids = Vec::new();
+            for project in [0, 1, 1, 0] {
+                let sid = w.db.session_create(&db::NewSession {
+                    root: root.clone(),
+                    ..Default::default()
+                })?;
+                w.db.session_set_project(&sid, Some(&projects[project]))?;
+                ids.push(sid);
+            }
+            Ok((ids, projects))
+        })
+        .await
+        .unwrap();
+    let [author, peer, stranger, idle] = &ids[..] else {
+        panic!("four sessions")
+    };
+    let store = Arc::new(store);
+    let host = Arc::new(Active::default());
+    for sid in [author, peer, stranger] {
+        join(&host, sid);
+    }
+    let g = gateway(&store, &host);
+    // The author and its peer are in different projects. The stranger shares the project
+    // of the peer and the name of the Space, but not the Space.
+    let first = space(
+        &store,
+        "Notes",
+        &[author.clone(), peer.clone(), idle.clone()],
+    )
+    .await;
+    let second = space(&store, "Notes", std::slice::from_ref(stranger)).await;
+    assert_ne!(first, second);
+
+    let news = json!({"title":"News","content":"Private","ping":"all"});
+    let entry = publish(&g, author, news.clone(), 200).await;
+    assert_eq!(entry["space_id"], first);
+    assert_eq!(entry["ping"], json!([peer]), "{entry}");
+    let path = |sid: &str| format!("/v1/sessions/{sid}/council/entries/{}", entry["entry_id"]);
+    call(&g, "GET", &path(peer), Value::Null, 200, None).await;
+    call(&g, "GET", &path(stranger), Value::Null, 404, None).await;
+    let direct = json!({"content":"Hello","ping":[stranger]});
+    let refused = publish(&g, author, direct, 409).await;
+    assert_eq!(refused["error"]["type"], "invalid-recipient", "{refused}");
+
+    // Another project changes neither the Spaces of the session nor its log.
+    let (sid, project) = (author.clone(), projects[1].clone());
+    store
+        .call(move |w| w.db.session_set_project(&sid, Some(&project)))
+        .await
+        .unwrap();
+    let saved = call(&g, "GET", &path(author), Value::Null, 200, None).await;
+    assert_eq!(saved["content"], "Private");
+    let entry = publish(&g, author, news.clone(), 200).await;
+    assert_eq!(entry["space_id"], first);
+    assert_eq!(entry["ping"], json!([peer]), "{entry}");
+
+    // A session in both Spaces gets only the news of the Space that the author named.
+    let member = format!("/v1/sessions/{author}/spaces/{second}");
+    call(&g, "PUT", &member, Value::Null, 200, None).await;
+    for (space, reached) in [(&first, peer), (&second, stranger)] {
+        let mut body = news.clone();
+        body["space_id"] = json!(space);
+        let entry = publish(&g, author, body, 200).await;
+        assert_eq!(entry["ping"], json!([reached]), "{entry}");
+    }
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
