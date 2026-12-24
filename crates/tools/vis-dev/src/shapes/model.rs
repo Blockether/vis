@@ -1,12 +1,21 @@
-//! Reads one object schema into a struct, or names the place that it cannot read.
+//! Reads the schemas of the contract, and gives each place in them one name.
 use std::{collections::BTreeMap, fmt, io, path::Path};
 
 use serde_json::{Map, Value};
 
-use super::Shape;
-use crate::vocab::VOCABULARIES;
-
 pub(super) const NOTES: &[&str] = &["$comment", "description", "title"];
+/// Keys that tell about a value and do not limit it.
+pub(super) const ABOUT: &[&str] = &[
+    "$defs",
+    "$id",
+    "$schema",
+    "contentEncoding",
+    "contentMediaType",
+    "contentSchema",
+    "default",
+    "examples",
+    "readOnly",
+];
 pub(super) const BOUNDS: &[&str] = &[
     "format",
     "maxItems",
@@ -18,6 +27,19 @@ pub(super) const BOUNDS: &[&str] = &[
     "pattern",
     "uniqueItems",
 ];
+/// Keys that limit a value inside its type, beside `BOUNDS`.
+pub(super) const LIMITS: &[&str] = &[
+    "contains",
+    "exclusiveMaximum",
+    "exclusiveMinimum",
+    "maxContains",
+    "maxProperties",
+    "minContains",
+    "minProperties",
+    "multipleOf",
+];
+/// Keys that tie fields together. A type has the true fields, but it cannot say the rule.
+pub(super) const RULES: &[&str] = &["dependentRequired", "else", "if", "not", "then"];
 
 pub(super) type Result<T> = std::result::Result<T, String>;
 
@@ -44,6 +66,28 @@ impl Documents {
             .map_or_else(|| at.refuse("no schema is here"), Ok)
     }
 
+    pub(super) fn object(&self, at: &At) -> Result<&Map<String, Value>> {
+        let schema = self.value(at)?.as_object();
+        schema.map_or_else(|| at.refuse("this is not a schema with a type"), Ok)
+    }
+
+    /// The place that `at` tells about, after its references.
+    pub(super) fn resolved(&self, at: &At) -> Result<At> {
+        let mut seen = vec![at.clone()];
+        let mut here = at.clone();
+        while let Some(schema) = self.value(&here)?.as_object()
+            && schema.contains_key("$ref")
+        {
+            let next = target(&here, schema)?;
+            if seen.contains(&next) {
+                return here.child("$ref").refuse("this reference leads to itself");
+            }
+            seen.push(next.clone());
+            here = next;
+        }
+        Ok(here)
+    }
+
     /// The places of the definitions in one file.
     pub(super) fn definitions(&self, file: &str) -> Vec<At> {
         let at = At::new(file, "").child("$defs");
@@ -60,7 +104,7 @@ impl Documents {
 }
 
 /// A place in the contract, as `agents.json/$defs/role`.
-#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct At {
     pub file: String,
     pub pointer: String,
@@ -90,342 +134,16 @@ impl At {
         self.file == outer.file && rest.is_some_and(|rest| rest.starts_with('/'))
     }
 
+    /// The place around this one, and the last key.
+    pub(super) fn parent(&self) -> Option<(Self, String)> {
+        let (outer, key) = self.pointer.rsplit_once('/')?;
+        let key = key.replace("~1", "/").replace("~0", "~");
+        Some((Self::new(&self.file, outer), key))
+    }
+
     pub(super) fn refuse<T>(&self, why: impl fmt::Display) -> Result<T> {
         Err(format!("{self}: {why}"))
     }
-}
-
-pub(super) struct Structure {
-    pub name: &'static str,
-    pub place: String,
-    pub doc: Option<String>,
-    pub derives: &'static [&'static str],
-    pub fields: Vec<Field>,
-}
-
-pub(super) struct Field {
-    pub name: String,
-    pub doc: Option<String>,
-    pub bounds: Vec<String>,
-    pub is_required: bool,
-    pub is_nullable: bool,
-    pub kind: Kind,
-}
-
-pub(super) enum Kind {
-    Text,
-    Id(&'static str),
-    Bool,
-    Signed,
-    Unsigned,
-    List {
-        item: Box<Self>,
-        is_nullable: bool,
-    },
-    Named {
-        module: &'static str,
-        name: &'static str,
-    },
-}
-
-/// What one value schema says after its references are followed.
-struct Read {
-    kind: Kind,
-    is_nullable: bool,
-    doc: Option<String>,
-    bounds: Vec<String>,
-}
-
-pub(super) struct Model<'a> {
-    pub documents: &'a Documents,
-    pub shapes: &'a [Shape],
-}
-
-impl Model<'_> {
-    pub(super) fn structure(&self, shape: &Shape) -> Result<Structure> {
-        let at = At::new(shape.file, shape.pointer);
-        let schema = self.object(&at)?;
-        let mut known = vec!["type", "properties", "required", "additionalProperties"];
-        if at.pointer.is_empty() {
-            known.extend(["$schema", "$id", "$defs"]);
-        }
-        only(&at, schema, &known, false)?;
-        let kind = schema.get("type").unwrap_or(&Value::Null);
-        if without_null(kind) != Some("object") {
-            return at.refuse("this listed shape is not an object");
-        }
-        openness(&at, schema, shape.is_open)?;
-        let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
-            return at.refuse("this object has no properties");
-        };
-        let required = required(&at, schema)?;
-        if let Some(name) = required
-            .iter()
-            .find(|name| !properties.contains_key(**name))
-        {
-            return at.refuse(format_args!("required {name:?} is not a property"));
-        }
-        if let Some((name, _)) = shape
-            .ids
-            .iter()
-            .find(|(id, _)| !properties.contains_key(*id))
-        {
-            return at.refuse(format_args!(
-                "the list gives an id type to {name:?}, which is not a property"
-            ));
-        }
-        let fields = properties
-            .keys()
-            .map(|name| self.field(&at, shape, name, required.contains(&name.as_str())))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Structure {
-            name: shape.name,
-            place: format!(
-                "`{}.json` `{}`",
-                shape.file,
-                if shape.pointer.is_empty() {
-                    "/"
-                } else {
-                    shape.pointer
-                }
-            ),
-            doc: note(schema),
-            derives: shape.derives,
-            fields,
-        })
-    }
-
-    fn field(&self, shape_at: &At, shape: &Shape, name: &str, is_required: bool) -> Result<Field> {
-        let at = shape_at.child("properties").child(name);
-        let is_plain = name.starts_with(|c: char| c.is_ascii_lowercase())
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-        if !is_plain {
-            return at.refuse("this key is not a plain field name");
-        }
-        let mut read = self.value(&at, &mut Vec::new())?;
-        if let Some((_, id)) = shape.ids.iter().find(|(field, _)| *field == name) {
-            let text = if let Kind::List { item, .. } = &mut read.kind {
-                &mut **item
-            } else {
-                &mut read.kind
-            };
-            if !matches!(text, Kind::Text) {
-                return at.refuse(format_args!(
-                    "the list gives it the id type {id}, but it is not text"
-                ));
-            }
-            *text = Kind::Id(id);
-        }
-        Ok(Field {
-            name: name.to_owned(),
-            doc: read.doc,
-            bounds: read.bounds,
-            is_required,
-            is_nullable: read.is_nullable,
-            kind: read.kind,
-        })
-    }
-
-    /// `seen` holds the references that led here.
-    fn value(&self, at: &At, seen: &mut Vec<At>) -> Result<Read> {
-        let schema = self.object(at)?;
-        if schema.contains_key("$ref") {
-            return self.reference(at, schema, seen);
-        }
-        if let Some(kind) = self.listed(at) {
-            return named(at, schema, kind);
-        }
-        for union in ["anyOf", "oneOf"] {
-            if schema.contains_key(union) {
-                return self.nullable(at, schema, union, seen);
-            }
-        }
-        let Some(kind) = schema.get("type") else {
-            let form = schema.keys().find(|key| !NOTES.contains(&key.as_str()));
-            return at.refuse(form.map_or_else(
-                || "this value has no type".to_owned(),
-                |form| format!("{form:?} without a listed type is not supported"),
-            ));
-        };
-        let Some(word) = without_null(kind) else {
-            return at.refuse(format_args!("the type {kind} is not supported"));
-        };
-        if word == "object" {
-            return at.refuse("this object is not in the list of shapes");
-        }
-        let known: &[&str] = if word == "array" {
-            &["type", "items"]
-        } else {
-            &["type"]
-        };
-        only(at, schema, known, true)?;
-        let mut bounds = bounds(schema);
-        let kind = match word {
-            "string" => Kind::Text,
-            "boolean" => Kind::Bool,
-            "integer" if schema.get("minimum").and_then(Value::as_u64).is_some() => {
-                bounds.retain(|bound| bound != "`minimum` 0");
-                Kind::Unsigned
-            }
-            "integer" => Kind::Signed,
-            "array" if schema.contains_key("items") => {
-                let item = self.value(&at.child("items"), seen)?;
-                bounds.extend(item.bounds.into_iter().map(|bound| format!("each {bound}")));
-                Kind::List {
-                    item: Box::new(item.kind),
-                    is_nullable: item.is_nullable,
-                }
-            }
-            "array" => return at.refuse("this array has no items"),
-            word => return at.refuse(format_args!("the type {word:?} is not supported")),
-        };
-        Ok(Read {
-            kind,
-            is_nullable: has_null(schema),
-            doc: note(schema),
-            bounds,
-        })
-    }
-
-    fn reference(&self, at: &At, schema: &Map<String, Value>, seen: &mut Vec<At>) -> Result<Read> {
-        only(at, schema, &["$ref"], false)?;
-        let Some((file, pointer)) = schema["$ref"]
-            .as_str()
-            .and_then(|text| text.split_once('#'))
-        else {
-            return at.child("$ref").refuse("a reference needs a `#`");
-        };
-        let file = if file.is_empty() {
-            Some(at.file.as_str())
-        } else {
-            file.strip_suffix(".json")
-        };
-        let Some(file) = file.filter(|_| !pointer.contains('%')) else {
-            return at.child("$ref").refuse("this reference is not supported");
-        };
-        let target = At::new(file, pointer);
-        if seen.contains(&target) {
-            return at.child("$ref").refuse("this reference leads to itself");
-        }
-        seen.push(target.clone());
-        let read = self.value(&target, seen);
-        seen.pop();
-        let mut read = read?;
-        read.doc = note(schema).or(read.doc);
-        Ok(read)
-    }
-
-    /// `anyOf` or `oneOf` of one value and null. Each other union is refused.
-    fn nullable(
-        &self,
-        at: &At,
-        schema: &Map<String, Value>,
-        union: &str,
-        seen: &mut Vec<At>,
-    ) -> Result<Read> {
-        only(at, schema, &[union], false)?;
-        let here = at.child(union);
-        let rows = schema[union].as_array().map_or(&[][..], Vec::as_slice);
-        let is_null = |row: &Value| {
-            row.as_object().is_some_and(|row| {
-                row.len() == 1 && row.get("type").is_some_and(|kind| kind == "null")
-            })
-        };
-        let values: Vec<usize> = (0..)
-            .zip(rows)
-            .filter(|(_, row)| !is_null(row))
-            .map(|(index, _)| index)
-            .collect();
-        let (&[value], 2) = (values.as_slice(), rows.len()) else {
-            return here.refuse("only a union of one value and null is supported");
-        };
-        let mut read = self.value(&here.child(&value.to_string()), seen)?;
-        read.is_nullable = true;
-        read.doc = note(schema).or(read.doc);
-        Ok(read)
-    }
-
-    fn listed(&self, at: &At) -> Option<Kind> {
-        let words = VOCABULARIES
-            .iter()
-            .find(|(_, file, pointer)| at.file == *file && at.pointer == *pointer)
-            .map(|(name, ..)| Kind::Named {
-                module: "vocab",
-                name,
-            });
-        words.or_else(|| {
-            let shape = self
-                .shapes
-                .iter()
-                .find(|shape| at.file == shape.file && at.pointer == shape.pointer)?;
-            Some(Kind::Named {
-                module: shape.module,
-                name: shape.name,
-            })
-        })
-    }
-
-    fn object(&self, at: &At) -> Result<&Map<String, Value>> {
-        let Some(schema) = self.documents.value(at)?.as_object() else {
-            return at.refuse("this is not a schema with a type");
-        };
-        Ok(schema)
-    }
-}
-
-fn named(at: &At, schema: &Map<String, Value>, kind: Kind) -> Result<Read> {
-    // `structure` checks a shape. A word list has no other check.
-    if is_word_list(at) {
-        only(at, schema, &["enum", "oneOf", "type"], false)?;
-        if schema.get("type").is_some_and(|kind| kind != "string") {
-            return at
-                .child("type")
-                .refuse("a word list has the type \"string\"");
-        }
-    }
-    Ok(Read {
-        kind,
-        is_nullable: has_null(schema),
-        doc: note(schema),
-        bounds: Vec::new(),
-    })
-}
-
-fn openness(at: &At, schema: &Map<String, Value>, is_listed_open: bool) -> Result<()> {
-    let is_open = match schema.get("additionalProperties") {
-        None | Some(Value::Bool(true)) => true,
-        Some(Value::Bool(false)) => false,
-        Some(_) => {
-            return at
-                .child("additionalProperties")
-                .refuse("a map beside fields is not supported");
-        }
-    };
-    match (is_open, is_listed_open) {
-        (true, false) => {
-            at.refuse("this object allows other keys, but the list does not say `is_open`")
-        }
-        (false, true) => at.refuse("this object is closed, but the list says `is_open`"),
-        _ => Ok(()),
-    }
-}
-
-fn is_word_list(at: &At) -> bool {
-    VOCABULARIES
-        .iter()
-        .any(|(_, file, pointer)| at.file == *file && at.pointer == *pointer)
-}
-
-/// Refuse each key that is not in `known`, a note, or a bound where bounds are allowed.
-fn only(at: &At, schema: &Map<String, Value>, known: &[&str], has_bounds: bool) -> Result<()> {
-    let unknown = schema.keys().map(String::as_str).find(|key| {
-        !known.contains(key) && !NOTES.contains(key) && !(has_bounds && BOUNDS.contains(key))
-    });
-    unknown.map_or(Ok(()), |key| {
-        at.child(key).refuse("this keyword is not supported here")
-    })
 }
 
 pub(super) fn required<'a>(at: &At, schema: &'a Map<String, Value>) -> Result<Vec<&'a str>> {
@@ -440,18 +158,30 @@ pub(super) fn required<'a>(at: &At, schema: &'a Map<String, Value>) -> Result<Ve
         )
 }
 
-/// The one type word of `"x"`, `["x"]` or `["x", "null"]`.
-fn without_null(kind: &Value) -> Option<&str> {
-    if let Some(rows) = kind.as_array() {
-        let mut words = rows.iter().filter(|row| *row != "null");
-        return words.next()?.as_str().filter(|_| words.next().is_none());
-    }
-    kind.as_str()
+/// The place that the `$ref` of `schema` names.
+pub(super) fn target(at: &At, schema: &Map<String, Value>) -> Result<At> {
+    let place = schema["$ref"]
+        .as_str()
+        .filter(|text| !text.contains('%'))
+        .map(|text| text.split_once('#').unwrap_or((text, "")))
+        .and_then(|(file, pointer)| match file {
+            "" => Some(At::new(&at.file, pointer)),
+            file => Some(At::new(file.strip_suffix(".json")?, pointer)),
+        });
+    place.map_or_else(
+        || at.child("$ref").refuse("this reference is not supported"),
+        Ok,
+    )
 }
 
-fn has_null(schema: &Map<String, Value>) -> bool {
-    let rows = schema.get("type").and_then(Value::as_array);
-    rows.is_some_and(|rows| rows.iter().any(|row| row == "null"))
+/// A schema for any JSON with bounds at each depth: its items and its values are itself.
+pub(super) fn is_any_json(at: &At, schema: &Map<String, Value>) -> bool {
+    ["items", "additionalProperties"].iter().all(|key| {
+        let inner = schema.get(*key).and_then(Value::as_object);
+        inner.is_some_and(|inner| {
+            inner.contains_key("$ref") && target(at, inner).is_ok_and(|target| target == *at)
+        })
+    })
 }
 
 pub(super) fn note(schema: &Map<String, Value>) -> Option<String> {
@@ -461,15 +191,13 @@ pub(super) fn note(schema: &Map<String, Value>) -> Option<String> {
     text.as_str().map(str::to_owned)
 }
 
-fn bounds(schema: &Map<String, Value>) -> Vec<String> {
-    let rows = BOUNDS
-        .iter()
-        .filter_map(|key| Some((key, schema.get(*key)?)));
-    rows.map(|(key, value)| {
-        value.as_str().map_or_else(
-            || format!("`{key}` {value}"),
-            |text| format!("`{key}` `{text}`"),
-        )
-    })
-    .collect()
+/// `turn_view` is `TurnView`.
+pub(super) fn title(name: &str) -> String {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|word| {
+            let mut letters = word.chars();
+            let first = letters.next().map(|c| c.to_ascii_uppercase());
+            first.into_iter().chain(letters).collect::<String>()
+        })
+        .collect()
 }

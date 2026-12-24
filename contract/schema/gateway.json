@@ -12798,20 +12798,41 @@
         "goals"
       ]
     },
+    "goal_status": {
+      "oneOf": [
+        {
+          "const": "active",
+          "title": "Active"
+        },
+        {
+          "const": "paused",
+          "title": "Paused"
+        },
+        {
+          "const": "blocked",
+          "title": "Blocked"
+        },
+        {
+          "const": "budget_limited",
+          "title": "Iteration limit reached"
+        },
+        {
+          "const": "complete",
+          "title": "Complete"
+        },
+        {
+          "const": "cleared",
+          "title": "Cleared",
+          "description": "The user dropped the goal with /goal clear, or set the next goal while this one was open. Clients show no open goal, and the model works toward none."
+        }
+      ]
+    },
     "goal_transition": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "status": {
-          "type": "string",
-          "enum": [
-            "active",
-            "paused",
-            "blocked",
-            "budget_limited",
-            "complete",
-            "cleared"
-          ]
+          "$ref": "#/$defs/goal_status"
         },
         "changed_at": {
           "type": "integer",
@@ -12868,33 +12889,7 @@
           "pattern": "\\S"
         },
         "status": {
-          "oneOf": [
-            {
-              "const": "active",
-              "title": "Active"
-            },
-            {
-              "const": "paused",
-              "title": "Paused"
-            },
-            {
-              "const": "blocked",
-              "title": "Blocked"
-            },
-            {
-              "const": "budget_limited",
-              "title": "Iteration limit reached"
-            },
-            {
-              "const": "complete",
-              "title": "Complete"
-            },
-            {
-              "const": "cleared",
-              "title": "Cleared",
-              "description": "The user dropped the goal with /goal clear, or set the next goal while this one was open. Clients show no open goal, and the model works toward none."
-            }
-          ]
+          "$ref": "#/$defs/goal_status"
         },
         "history": {
           "type": "array",
@@ -15960,6 +15955,13 @@
         "text"
       ]
     },
+    "transcription_status": {
+      "enum": [
+        "silent",
+        "unavailable"
+      ],
+      "description": "Why a recording has no words: silent when nobody spoke, unavailable when the gateway could not read it."
+    },
     "iteration_attachment": {
       "type": "object",
       "description": "A file that a tool call saved, without its bytes. Read them by iteration_id and index.",
@@ -16032,11 +16034,7 @@
           "description": "The words of a recording."
         },
         "transcription_status": {
-          "enum": [
-            "silent",
-            "unavailable"
-          ],
-          "description": "Why a recording has no words: silent when nobody spoke, unavailable when the gateway could not read it."
+          "$ref": "#/$defs/transcription_status"
         },
         "transcription_segments": {
           "type": "array",
@@ -16210,11 +16208,7 @@
           ]
         },
         "transcription_status": {
-          "enum": [
-            "silent",
-            "unavailable"
-          ],
-          "description": "Why a recording has no words: silent when nobody spoke, unavailable when the gateway could not read it."
+          "$ref": "#/$defs/transcription_status"
         },
         "transcription_segments": {
           "anyOf": [

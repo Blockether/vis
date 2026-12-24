@@ -2555,7 +2555,7 @@ describe('session goal revisions', () => {
     await client.session('s1');
     const properties = gatewaySchema.$defs.session_goal.properties;
     let revision = 1;
-    for (const { const: status } of properties.status.oneOf) {
+    for (const { const: status } of gatewaySchema.$defs.goal_status.oneOf) {
       const goal = {
         ...STORY_GOAL,
         status,

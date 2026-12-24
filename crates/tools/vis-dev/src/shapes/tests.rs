@@ -22,14 +22,14 @@ fn contract() -> Documents {
 fn edited(file: &str, edit: impl FnOnce(&mut Value)) -> Result<Vec<(String, String)>, String> {
     let mut documents = contract();
     edit(documents.file(file));
-    render(&mut documents, list::AGENTS)
+    render(&documents, list::SHAPES)
 }
 
 fn refusal(file: &str, edit: impl FnOnce(&mut Value)) -> String {
     edited(file, edit).unwrap_err()
 }
 
-/// One closed object with a field `value`, read as the shape `Probe`.
+/// One closed object with a field `value`, read as the shape `Probe` of the module `task`.
 fn probe(value: Value) -> Result<String, String> {
     let shape = Shape {
         name: "Probe",
@@ -38,12 +38,13 @@ fn probe(value: Value) -> Result<String, String> {
         pointer: "/$defs/probe",
         derives: &[],
         ids: &[],
-        is_open: false,
     };
     let mut documents = contract();
     documents.file("task")["$defs"]["probe"] =
         json!({"type": "object", "additionalProperties": false, "properties": {"value": value}});
-    render(&mut documents, &[shape]).map(|mut files| files.remove(0).1)
+    let files = render(&documents, &[shape])?;
+    let mut files = files.into_iter();
+    Ok(files.find(|(name, _)| name == "task_gen.rs").unwrap().1)
 }
 
 #[test]
@@ -53,6 +54,20 @@ fn the_committed_structs_are_current() {
         let path = root.join("crates/wire/vis-contract/src").join(name);
         assert_eq!(std::fs::read_to_string(path).unwrap(), source);
     }
+}
+
+/// The hook before a push formats each `.rs` file and compares.
+#[test]
+fn the_committed_structs_have_the_style_of_rustfmt() {
+    let root = root();
+    let names = generate(&root).unwrap().into_iter().map(|(name, _)| name);
+    let paths = names.map(|name| root.join("crates/wire/vis-contract/src").join(name));
+    let status = std::process::Command::new("rustfmt")
+        .args(["--edition", "2024", "--check"])
+        .args(paths)
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 #[test]
@@ -103,7 +118,8 @@ fn null_and_absent_have_their_own_types() {
                     .push("label".into());
             }
         });
-        files.unwrap().remove(1).1
+        let mut files = files.unwrap().into_iter();
+        files.find(|(name, _)| name == "task_gen.rs").unwrap().1
     };
     assert!(source(true, json!("string")).contains("    pub label: String,"));
     assert!(source(true, json!(["string", "null"])).contains("    pub label: Option<String>,"));
@@ -120,22 +136,31 @@ fn a_known_form_gives_its_type() {
         (json!({"type": "integer"}), "i64"),
         (json!({"type": "integer", "minimum": -1}), "i64"),
         (json!({"type": "integer", "minimum": 1}), "u64"),
+        (json!({"type": "number"}), "f64"),
         (json!({"type": "boolean"}), "bool"),
+        (json!({"const": true}), "bool"),
+        (json!({"type": "object"}), "crate::open::Object"),
         (
             json!({"type": "array", "items": {"type": ["integer", "null"]}}),
             "Vec<Option<i64>>",
+        ),
+        (
+            json!({"type": "object", "additionalProperties": {"type": "integer"}}),
+            "std::collections::BTreeMap<String, i64>",
         ),
         (
             json!({"$ref": "agents.json#/$defs/agent/properties/after"}),
             "Vec<String>",
         ),
         (
-            json!({"$ref": "agents.json#/$defs/agent/properties/status"}),
-            "crate::vocab::AgentStatus",
+            json!({"$ref": "agents.json#/$defs/role"}),
+            "crate::agents::Role",
         ),
+        (json!({"enum": ["a", "live-view"]}), "ProbeValue"),
+        (json!({"type": ["string", "integer"]}), "ProbeValue"),
         (
-            json!({"$ref": "gateway.json#/$defs/session_team/properties/total"}),
-            "u64",
+            json!({"type": "object", "properties": {"a": {"type": "string"}}}),
+            "ProbeValue",
         ),
     ] {
         let source = probe(schema.clone()).unwrap();
@@ -152,6 +177,78 @@ fn a_known_form_gives_its_type() {
 }
 
 #[test]
+fn any_json_can_be_null() {
+    for schema in [json!({}), json!(true), json!({"description": "Any."})] {
+        let source = probe(schema).unwrap();
+        assert!(source.contains("Nullable<crate::open::Any>,"), "{source}");
+    }
+}
+
+/// Two objects that `kind` tells apart. `count` is text in one and a number in the other.
+fn tagged() -> Value {
+    let row = |words: Value, count: &str| {
+        json!({"type": "object", "additionalProperties": false, "required": ["kind", "count"],
+            "properties": {"kind": words, "count": {"type": count}, "note": {"type": "string"}}})
+    };
+    json!({"oneOf": [row(json!({"enum": ["a", "b"]}), "string"),
+        row(json!({"const": "c"}), "number")]})
+}
+
+#[test]
+fn a_tagged_union_has_a_variant_for_each_word() {
+    let source = probe(tagged()).unwrap();
+    for part in [
+        "#[serde(tag = \"kind\", try_from = \"ProbeValueFields\")]\npub enum ProbeValue {",
+        "    A {\n        count: String,",
+        "    B {\n        count: String,",
+        "    C {\n        count: f64,",
+        "    count: Option<serde_json::Value>,\n    note: Option<String>,\n}",
+    ] {
+        assert!(source.contains(part), "{part}\n{source}");
+    }
+}
+
+#[test]
+fn a_union_of_json_types_has_a_branch_for_each() {
+    let object = json!({"type": "object", "properties": {"message": {"type": "string"}}});
+    let source = probe(json!({"anyOf": [{"type": "string"}, object]})).unwrap();
+    assert!(
+        source.contains("    Text(String),\n    Object(ProbeValueObject),"),
+        "{source}"
+    );
+}
+
+#[test]
+fn a_float_takes_eq_from_each_type_around_it() {
+    let inner = |kind: &str| {
+        let row = json!({"type": "object", "properties": {"a": {"type": kind}}});
+        let source = probe(json!({"type": "array", "items": row})).unwrap();
+        source.matches(", Eq, ").count()
+    };
+    assert_eq!((inner("integer"), inner("number")), (2, 0));
+}
+
+#[test]
+fn the_same_words_twice_are_refused() {
+    let words = json!({"enum": ["a", "b"]});
+    let row = |words: &Value| json!({"type": "object", "properties": {"kind": words}});
+    let pair = json!({"type": "object", "properties": {"one": row(&words), "two": row(&words)}});
+    let error = probe(pair).unwrap_err();
+    assert!(error.contains("has the same words"), "{error}");
+}
+
+#[test]
+fn a_copy_of_a_recursive_shape_must_be_equal() {
+    let error = refusal("activity", |activity| {
+        activity["$defs"]["row2"]["properties"]["summary"] = json!({"type": "integer"});
+    });
+    assert!(
+        error.starts_with("activity.json/$defs/row2: \"summary\""),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_bound_and_a_note_become_comments() {
     let source =
         probe(json!({"type": "string", "description": "A [name].", "maxLength": 9})).unwrap();
@@ -165,36 +262,25 @@ fn a_bound_and_a_note_become_comments() {
 fn an_unknown_form_is_refused_with_its_place() {
     let place = "task.json/$defs/probe/properties/value";
     for (schema, at) in [
-        (json!({}), ""),
-        (json!(true), ""),
-        (json!({"type": "number"}), ""),
         (json!({"type": "null"}), ""),
-        (json!({"type": ["string", "integer"]}), ""),
-        (json!({"type": "object"}), ""),
-        (
-            json!({"type": "object", "properties": {"a": {"type": "string"}}}),
-            "",
-        ),
         (json!({"type": "array"}), ""),
-        (
-            json!({"type": "array", "items": {"type": "object"}}),
-            "/items",
-        ),
         (json!({"const": 1}), ""),
-        (json!({"enum": ["a", "b"]}), ""),
-        (json!({"type": "string", "default": "a"}), "/default"),
-        (json!({"type": "string", "not": {"const": "a"}}), "/not"),
-        (json!({"type": "string", "x-vis-new": 1}), "/x-vis-new"),
+        (json!({"enum": ["a", null, 2]}), "/enum"),
+        (json!({"enum": ["Not a word"]}), ""),
+        (json!({"enum": ["a_b", "a-b"]}), ""),
+        (json!({"type": "string", "items": {}}), "/items"),
+        (json!({"type": "string", "new": 1}), "/new"),
         (json!({"allOf": [{"type": "string"}]}), ""),
         (
-            json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}),
-            "/anyOf",
+            json!({"anyOf": [{"type": "string"}, {"type": "string", "minLength": 1}]}),
+            "",
         ),
         (json!({"oneOf": [{"type": "null"}]}), "/oneOf"),
         (
-            json!({"$ref": "#/$defs/kind", "maxLength": 3}),
-            "/maxLength",
+            json!({"type": "object", "patternProperties": {"^a": {"type": "string"}}}),
+            "/patternProperties",
         ),
+        (json!({"$ref": "#/$defs/kind", "items": {}}), "/items"),
         (json!({"$ref": "#/$defs/probe/properties/value"}), "/$ref"),
         (json!({"$ref": "other"}), "/$ref"),
     ] {
@@ -218,25 +304,21 @@ fn an_unknown_form_of_an_object_is_refused_with_its_place() {
             task["$defs"]["origin"][key] = value;
         }
     };
-    for key in [
-        "if",
-        "allOf",
-        "oneOf",
-        "dependentRequired",
-        "patternProperties",
+    for (key, value) in [
+        ("allOf", json!([{"properties": {"a": {"type": "string"}}}])),
+        ("oneOf", json!([{"properties": {"a": {"type": "string"}}}])),
+        ("patternProperties", json!({})),
     ] {
-        let error = refusal("task", set(key, json!({})));
+        let error = refusal("task", set(key, value));
         assert!(
-            error.starts_with(&format!("task.json/$defs/origin/{key}: ")),
-            "{error}"
+            error.starts_with("task.json/$defs/origin/"),
+            "{key}: {error}"
         );
     }
     for (key, value) in [
-        ("additionalProperties", json!(true)),
-        ("additionalProperties", json!({"type": "string"})),
         ("required", json!(["nothing"])),
         ("type", json!("array")),
-        ("properties", json!({"notPlain": {"type": "string"}})),
+        ("properties", json!({"turn": {"type": "decimal"}})),
     ] {
         let error = refusal("task", set(key, value));
         assert!(
@@ -244,14 +326,27 @@ fn an_unknown_form_of_an_object_is_refused_with_its_place() {
             "{key}: {error}"
         );
     }
-    let error = refusal("agents", |agents| {
-        let clock = &mut agents["$defs"]["team_clock"];
-        clock["properties"]["turn_id"] = json!({"type": "integer"});
+    let error = refusal("gateway", |gateway| {
+        gateway["$defs"]["step"]["properties"]["id"] = json!({"type": "integer"});
     });
     assert!(
-        error.starts_with("agents.json/$defs/team_clock/properties/turn_id: "),
+        error.starts_with("gateway.json/$defs/step/properties/id: "),
         "{error}"
     );
+}
+
+#[test]
+fn an_id_has_its_own_type() {
+    let source = |name: &str, value: Value| {
+        let files = edited("task", |task| task["properties"][name] = value).unwrap();
+        let mut files = files.into_iter();
+        files.find(|(name, _)| name == "task_gen.rs").unwrap().1
+    };
+    let text = json!({"type": "string"});
+    let list = json!({"type": "array", "items": text});
+    assert!(source("into_turn_id", text).contains("into_turn_id: Option<crate::ids::TurnId>,"));
+    assert!(source("turn_ids", list).contains("turn_ids: Option<Vec<crate::ids::TurnId>>,"));
+    assert!(source("turn_id", json!({"type": "integer"})).contains("turn_id: Option<i64>,"));
 }
 
 /// The TypeScript type `Probe` of one gateway definition, and whether it is an open place.

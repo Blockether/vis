@@ -9,7 +9,10 @@ use std::{
 
 use serde_json::{Map, Value};
 
-use super::model::{At, BOUNDS, Documents, NOTES, Result, note, required};
+use super::model::{
+    self, ABOUT, At, BOUNDS, Documents, LIMITS, NOTES, RULES, Result, is_any_json, note, required,
+    target,
+};
 
 /// The schema that the Companion reads. The other wire schemas are those that it names.
 const ROOT: &str = "gateway";
@@ -20,31 +23,6 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("task", "/$defs/status", "TaskStatusRecord"),
 ];
 
-/// Keys that tell about a value and do not limit it.
-const ABOUT: &[&str] = &[
-    "$defs",
-    "$id",
-    "$schema",
-    "contentEncoding",
-    "contentMediaType",
-    "contentSchema",
-    "default",
-    "examples",
-    "readOnly",
-];
-/// Keys that limit a value inside its type, beside `BOUNDS`.
-const LIMITS: &[&str] = &[
-    "contains",
-    "exclusiveMaximum",
-    "exclusiveMinimum",
-    "maxContains",
-    "maxProperties",
-    "minContains",
-    "minProperties",
-    "multipleOf",
-];
-/// Keys that tie fields together. The type has the true fields, but it cannot say the rule.
-const RULES: &[&str] = &["dependentRequired", "else", "if", "not", "then"];
 const SHAPE: &[&str] = &[
     "$ref",
     "additionalProperties",
@@ -203,14 +181,7 @@ fn title(at: &At) -> String {
     } else {
         format!("{} {name}", at.file)
     };
-    words
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .map(|word| {
-            let mut letters = word.chars();
-            let first = letters.next().map(|c| c.to_ascii_uppercase());
-            first.into_iter().chain(letters).collect::<String>()
-        })
-        .collect()
+    model::title(&words)
 }
 
 /// The definition that `at` only points to.
@@ -225,21 +196,6 @@ fn wrapped(documents: &Documents, at: &At) -> Result<Option<At>> {
         Some(_) if is_wrapper => target(at, schema).map(Some),
         _ => Ok(None),
     }
-}
-
-fn target(at: &At, schema: &Map<String, Value>) -> Result<At> {
-    let place = schema["$ref"]
-        .as_str()
-        .filter(|text| !text.contains('%'))
-        .map(|text| text.split_once('#').unwrap_or((text, "")))
-        .and_then(|(file, pointer)| match file {
-            "" => Some(At::new(&at.file, pointer)),
-            file => Some(At::new(file.strip_suffix(".json")?, pointer)),
-        });
-    place.map_or_else(
-        || at.child("$ref").refuse("this reference is not supported"),
-        Ok,
-    )
 }
 
 fn has_shape(schema: &Value) -> bool {
@@ -406,13 +362,7 @@ impl Printer<'_> {
             return literal(at, list(&at.child("enum"), values)?, &types).map(Some);
         }
         let has = |keys: &[&str]| keys.iter().any(|key| schema.contains_key(*key));
-        let is_itself = |key| {
-            let inner = schema.get(key).and_then(Value::as_object);
-            inner.is_some_and(|inner| {
-                inner.contains_key("$ref") && target(at, inner).is_ok_and(|target| target == *at)
-            })
-        };
-        if types.is_empty() && is_itself("items") && is_itself("additionalProperties") {
+        if types.is_empty() && is_any_json(at, schema) {
             // Any JSON with bounds at each depth.
             return Ok(Some(self.open(at)));
         }

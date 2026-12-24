@@ -1162,7 +1162,7 @@ fn upgrades_generations_49_and_50_without_agent_limits() {
             let agent = store.agent_info(id).unwrap().unwrap();
             assert_eq!(
                 (agent.status, agent.iterations_used),
-                (vis_contract::vocab::AgentStatus::Running, used)
+                (vis_contract::agents::AgentStatus::Running, used)
             );
         }
     }

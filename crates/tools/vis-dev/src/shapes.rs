@@ -1,37 +1,47 @@
-//! The shapes of the contract as types: Rust structs for `vis-contract` and TypeScript types for
+//! The shapes of the contract as types: Rust types for `vis-contract` and TypeScript types for
 //! the Companion.
 //!
-//! `model` reads the schema and refuses each form that it does not know. `rust` prints the model.
-//! `list` names the shapes for Rust. Add a shape there when code uses it. `typescript` prints
-//! every definition of the wire schemas.
+//! `model` reads the schemas. `list` names the shapes that Rust code uses. `types` reads them and
+//! each shape that they lead to, and refuses a form that it cannot say without a loss. `rust`
+//! prints these types. `typescript` prints every definition of the wire schemas.
 use std::{io, path::Path};
 
 mod list;
 mod model;
 mod rust;
+mod types;
 mod typescript;
 
-use model::{Documents, Model};
+use model::Documents;
 
-/// One object schema and its Rust name. The choices here belong to Rust, not to the contract.
+/// One place of the contract and its Rust name. The choices here belong to Rust, not to the
+/// contract.
 struct Shape {
     name: &'static str,
     /// The module of `vis-contract` that includes the generated file.
     module: &'static str,
     file: &'static str,
     pointer: &'static str,
-    /// Derives other than `Clone`, `Debug`, `PartialEq`, `Serialize` and `Deserialize`.
+    /// Derives beside those that each type has.
     derives: &'static [&'static str],
-    /// The id type of a text field, or of the texts in a list field.
+    /// The id type of a text field, or of the texts in a list field, that its name does not tell.
     ids: &'static [(&'static str, &'static str)],
-    /// True for a schema that allows other keys. The struct ignores them.
-    is_open: bool,
 }
 
 /// The file name and the source of each generated module.
 pub(crate) fn generate(root: &Path) -> io::Result<Vec<(String, String)>> {
-    let mut documents = Documents::read(root)?;
-    render(&mut documents, list::AGENTS).map_err(io::Error::other)
+    let files = render(&Documents::read(root)?, list::SHAPES).map_err(io::Error::other)?;
+    let source = root.join("crates/wire/vis-contract/src");
+    for (name, _) in &files {
+        let module = name.trim_end_matches("_gen.rs");
+        let own = std::fs::read_to_string(source.join(format!("{module}.rs"))).unwrap_or_default();
+        if !own.contains(&format!("include!(\"{name}\");")) {
+            return Err(io::Error::other(format!(
+                "vis-contract/src/{module}.rs must have `include!(\"{name}\");`."
+            )));
+        }
+    }
+    Ok(files)
 }
 
 /// The source of the wire types of the Companion.
@@ -39,21 +49,8 @@ pub(crate) fn typescript(root: &Path) -> io::Result<String> {
     typescript::print(&Documents::read(root)?).map_err(io::Error::other)
 }
 
-fn render(documents: &mut Documents, shapes: &[Shape]) -> Result<Vec<(String, String)>, String> {
-    let mut modules: Vec<&str> = shapes.iter().map(|shape| shape.module).collect();
-    modules.dedup();
-    let model = Model { documents, shapes };
-    modules
-        .into_iter()
-        .map(|module| {
-            let structs = shapes
-                .iter()
-                .filter(|shape| shape.module == module)
-                .map(|shape| model.structure(shape))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok((format!("{module}_gen.rs"), rust::print(module, &structs)))
-        })
-        .collect()
+fn render(documents: &Documents, shapes: &[Shape]) -> Result<Vec<(String, String)>, String> {
+    types::Types::read(documents, shapes, list::SAME).map(|items| rust::print(&items))
 }
 
 #[cfg(test)]

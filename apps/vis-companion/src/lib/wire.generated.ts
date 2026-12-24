@@ -1153,8 +1153,10 @@ export interface SessionGoals {
   goals: SessionGoal[];
 }
 
+export type GoalStatus = 'active' | 'paused' | 'blocked' | 'budget_limited' | 'complete' | 'cleared';
+
 export interface GoalTransition {
-  status: 'active' | 'paused' | 'blocked' | 'budget_limited' | 'complete' | 'cleared';
+  status: GoalStatus;
   changed_at: number;
   actor: 'user' | 'model' | 'gateway';
   reason:
@@ -1175,7 +1177,7 @@ export interface GoalTransition {
 export interface SessionGoal {
   id: string;
   objective: string;
-  status: 'active' | 'paused' | 'blocked' | 'budget_limited' | 'complete' | 'cleared';
+  status: GoalStatus;
   /** The latest status changes of this goal, oldest first. */
   history?: GoalTransition[];
   /** Maximum loop iterations for this goal; null means unlimited. */
@@ -1974,6 +1976,9 @@ export interface TranscriptionSegment {
   text: string;
 }
 
+/** Why a recording has no words: silent when nobody spoke, unavailable when the gateway could not read it. */
+export type TranscriptionStatus = 'silent' | 'unavailable';
+
 /** A file that a tool call saved, without its bytes. */
 export interface IterationAttachment {
   /** Place among the files of the model call. */
@@ -1996,8 +2001,7 @@ export interface IterationAttachment {
   path?: string;
   /** The words of a recording. */
   transcription?: string;
-  /** Why a recording has no words: silent when nobody spoke, unavailable when the gateway could not read it. */
-  transcription_status?: 'silent' | 'unavailable';
+  transcription_status?: TranscriptionStatus;
   /** The words of a recording as lines with their times. */
   transcription_segments?: TranscriptionSegment[];
   /** Length of an audio file. */
@@ -2036,8 +2040,7 @@ export interface TurnAttachment {
   /** The bytes. */
   base64?: string | null;
   transcription: string | null;
-  /** Why a recording has no words: silent when nobody spoke, unavailable when the gateway could not read it. */
-  transcription_status?: 'silent' | 'unavailable';
+  transcription_status?: TranscriptionStatus;
   transcription_segments: TranscriptionSegment[] | null;
   /** Length of an audio file. */
   duration_ms?: number;

@@ -5,9 +5,8 @@ use rusqlite::{Connection, Row, params, types::ValueRef};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_contract::{
-    agents::{AgentRun, TeamClock, TeamCounts},
-    vocab::{AgentOutcome, AgentRole, AgentRunStatus, AgentStatus},
+use vis_contract::agents::{
+    AgentOutcome, AgentRole, AgentRun, AgentRunStatus, AgentStatus, TeamClock, TeamCounts,
 };
 use vis_store::Error as StoreError;
 

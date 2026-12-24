@@ -4,14 +4,12 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use vis_contract::{
-    agents::{AgentRun, TeamClock, TeamCounts},
+    agents::{
+        AgentOutcome, AgentRole, AgentRun, AgentRunStatus, AgentStatus, TeamClock, TeamCounts,
+    },
     ids::AgentRef,
     nullable::Nullable,
-    task::{Task, TaskOrigin},
-    vocab::{
-        AgentOutcome, AgentRole, AgentRunStatus, AgentStatus, RecordErrorCode, RecordStatus,
-        TaskCancelReason, TaskKind, TaskState, TimelineKind,
-    },
+    task::{Task, TaskCancelReason, TaskKind, TaskOrigin, TaskState},
 };
 
 /// `file` and the pointer of one object schema.
@@ -208,9 +206,6 @@ fn each_word_reads_and_writes_as_itself() {
         AgentRunStatus,
         AgentRole,
         AgentOutcome,
-        RecordStatus,
-        RecordErrorCode,
-        TimelineKind,
         TaskState,
         TaskKind,
         TaskCancelReason

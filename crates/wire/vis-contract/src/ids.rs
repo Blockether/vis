@@ -39,7 +39,9 @@ macro_rules! ids {
 }
 
 ids! {
+    BlockId,
     SessionId,
+    StepId,
     TurnId,
 }
 

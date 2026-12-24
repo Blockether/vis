@@ -1,16 +1,16 @@
-//! The closed vocabularies of the contract as enums.
+//! The closed word lists of the contract as enums.
 //!
-//! `vis-gen` writes the lists from `contract/schema`. Match the enum. Never compare its
-//! word, so there is no `Display` and no `PartialEq<str>`.
-
-use serde::{Deserialize, Serialize};
+//! `vis-gen` writes the lists from `contract/schema` into the module of their file. Match the
+//! enum. Never compare its word, so there is no `Display` and no `PartialEq<str>`.
 
 macro_rules! vocabulary {
-    ($($(#[$doc:meta])* $name:ident { $($variant:ident => $wire:literal,)* })*) => {$(
+    ($($(#[$doc:meta])* $name:ident {
+        $($(#[$word:meta])* $variant:ident => $wire:literal,)*
+    })*) => {$(
         $(#[$doc])*
-        #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
         pub enum $name {
-            $(#[serde(rename = $wire)] $variant,)*
+            $($(#[$word])* #[serde(rename = $wire)] $variant,)*
         }
 
         impl $name {
@@ -36,4 +36,4 @@ macro_rules! vocabulary {
     )*};
 }
 
-include!("vocab_gen.rs");
+pub(crate) use vocabulary;

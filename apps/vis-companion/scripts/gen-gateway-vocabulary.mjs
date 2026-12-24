@@ -17,7 +17,7 @@ const constants = {
   GOAL_REASONS: defs.goal_transition.properties.reason.enum,
   GOAL_ACTORS: defs.goal_transition.properties.actor.enum,
   GOAL_OBJECTIVE_LIMIT: defs.session_goal.properties.objective.maxLength,
-  GOAL_STATUSES: defs.session_goal.properties.status.oneOf.map(({ const: status, title }) => ({ status, title })),
+  GOAL_STATUSES: defs.goal_status.oneOf.map(({ const: status, title }) => ({ status, title })),
   MCP_APP_PROTOCOL: defs.mcp_app_envelope.properties.protocol_version.const,
   MCP_APP_SERVER_METHODS: defs.mcp_app_rpc.properties.method.enum,
   BRAND_PROPERTIES: defs.web_brand.properties,

@@ -1,7 +1,5 @@
 //! The subagents of a leader session. `vis-gen` writes the structs from `contract/schema`.
 
-use crate::vocab::AgentStatus;
-
 include!("agents_gen.rs");
 
 impl AgentStatus {
@@ -12,7 +10,7 @@ impl AgentStatus {
     }
 }
 
-impl crate::vocab::AgentRunStatus {
+impl AgentRunStatus {
     /// How a task with `status` ended. `None` while it has no end, and for a blocked task: that
     /// task never started.
     #[must_use]

@@ -14,7 +14,10 @@
     )
 )]
 
+pub mod activity;
 pub mod agents;
+pub mod content;
+pub mod gateway;
 pub mod ids;
 pub mod language;
 
@@ -30,11 +33,14 @@ mod media_gen;
 pub use limits_gen::{MAX_ACTIVE_CHILDREN, MAX_SSE_FRAME_BYTES};
 pub mod naming;
 pub mod nullable;
+pub mod open;
 pub mod refs;
 pub mod routes;
 mod routes_gen;
+pub mod runtime;
 pub mod shell;
 pub mod task;
-pub mod vocab;
+pub mod view;
+mod vocab;
 
 pub use routes::{Found, Method, Params, Route, find};

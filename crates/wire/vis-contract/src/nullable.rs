@@ -24,6 +24,16 @@ impl<T> Nullable<T> {
             Self::Absent | Self::Null => None,
         }
     }
+
+    /// `None` for an absent field, else its value or null.
+    #[must_use]
+    pub fn given(self) -> Option<Option<T>> {
+        match self {
+            Self::Absent => None,
+            Self::Null => Some(None),
+            Self::Value(value) => Some(Some(value)),
+        }
+    }
 }
 
 impl<T: Serialize> Serialize for Nullable<T> {

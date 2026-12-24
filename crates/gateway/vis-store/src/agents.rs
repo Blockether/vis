@@ -1,8 +1,5 @@
 use crate::prelude::*;
-use vis_contract::{
-    agents::AgentRun,
-    vocab::{AgentOutcome, AgentRole, AgentStatus},
-};
+use vis_contract::agents::{AgentOutcome, AgentRole, AgentRun, AgentStatus};
 
 /// One row of `session_agent`.
 

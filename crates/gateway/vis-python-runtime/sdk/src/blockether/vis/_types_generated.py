@@ -2446,15 +2446,18 @@ class SpaceDeleted(TypedDict):
     session_count: int
 
 
+GoalStatus: TypeAlias = Literal[
+    "active",
+    "paused",
+    "blocked",
+    "budget_limited",
+    "complete",
+    "cleared",
+]
+
+
 class GoalTransition(TypedDict):
-    status: Literal[
-        "active",
-        "paused",
-        "blocked",
-        "budget_limited",
-        "complete",
-        "cleared",
-    ]
+    status: GoalStatus
     changed_at: int
     actor: Literal["user", "model", "gateway"]
     reason: Literal[
@@ -2476,14 +2479,7 @@ class GoalTransition(TypedDict):
 class SessionGoal(TypedDict):
     id: str
     objective: str
-    status: Literal[
-        "active",
-        "paused",
-        "blocked",
-        "budget_limited",
-        "complete",
-        "cleared",
-    ]
+    status: GoalStatus
     history: NotRequired[list[GoalTransition]]
     iteration_budget: int | None
     tokens_used: int
@@ -2739,6 +2735,9 @@ class TurnCost(TypedDict):
 AttachmentAudience: TypeAlias = Literal["both", "user", "model"]
 
 
+TranscriptionStatus: TypeAlias = Literal["silent", "unavailable"]
+
+
 class TranscriptionSegment(TypedDict):
     """One line of the words in a recording, with its place in the recording."""
 
@@ -2777,7 +2776,7 @@ class TurnAttachment(TypedDict):
     queued_turn_id: NotRequired[str]
     base64: NotRequired[str | None]
     transcription: str | None
-    transcription_status: NotRequired[Literal["silent", "unavailable"]]
+    transcription_status: NotRequired[TranscriptionStatus]
     transcription_segments: list[TranscriptionSegment] | None
     duration_ms: NotRequired[int]
     peaks: NotRequired[list[float]]
@@ -2972,7 +2971,7 @@ class IterationAttachment(TypedDict):
     storage: NotRequired[Literal["reference"]]
     path: NotRequired[str]
     transcription: NotRequired[str]
-    transcription_status: NotRequired[Literal["silent", "unavailable"]]
+    transcription_status: NotRequired[TranscriptionStatus]
     transcription_segments: NotRequired[list[TranscriptionSegment]]
     duration_ms: NotRequired[int]
     peaks: NotRequired[list[float]]
@@ -3915,7 +3914,7 @@ class SessionArtifactRow(TypedDict):
     storage: NotRequired[Literal["reference"]]
     path: NotRequired[str]
     transcription: NotRequired[str]
-    transcription_status: NotRequired[Literal["silent", "unavailable"]]
+    transcription_status: NotRequired[TranscriptionStatus]
     transcription_segments: NotRequired[list[TranscriptionSegment]]
     duration_ms: NotRequired[int]
     peaks: NotRequired[list[float]]

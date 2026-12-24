@@ -1,6 +1,6 @@
 use super::{NativeStore, db};
 use serde_json::Value;
-use vis_contract::vocab::{AgentRole, AgentStatus};
+use vis_contract::agents::{AgentRole, AgentStatus};
 use vis_gateway_core::{agents::NewAgent, store::StoreFuture};
 
 fn optional(agent: Option<db::AgentRow>) -> db::Result<Option<Value>> {
