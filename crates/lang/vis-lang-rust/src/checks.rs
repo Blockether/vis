@@ -312,6 +312,49 @@ impl Tool for FormatTool {
     }
 }
 
+/// The message with what the compiler prints around it: `mismatched types` alone does not
+/// name the types.
+fn explained(msg: &Value, primary: &Value) -> String {
+    fn said(row: &Value, key: &str) -> Option<String> {
+        let text = row[key].as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+    fn rows(row: &Value, key: &str) -> Vec<Value> {
+        row[key].as_array().cloned().unwrap_or_default()
+    }
+    let mut message = said(msg, "message").unwrap_or_default();
+    if let Some(label) = said(primary, "label").filter(|label| !message.contains(label)) {
+        message.push_str(&format!(": {label}"));
+    }
+    let labels = rows(msg, "spans").into_iter().filter_map(|span| {
+        let label = said(&span, "label").filter(|_| span["is_primary"] != true)?;
+        let line = span["line_start"].as_u64()?;
+        let place = if span["file_name"] == primary["file_name"] {
+            format!("line {line}")
+        } else {
+            format!("{}:{line}", said(&span, "file_name")?)
+        };
+        Some(format!("\n  {place}: {label}"))
+    });
+    let advice = rows(msg, "children").into_iter().filter_map(|child| {
+        let level = said(&child, "level")?;
+        // Where a lint is on, and a link to its page, do not help to fix it.
+        let text = said(&child, "message").filter(|text| {
+            !text.starts_with("`#[") && !text.starts_with("for further information visit")
+        })?;
+        let spans = rows(&child, "spans");
+        let code = match spans.as_slice() {
+            [span] => said(span, "suggested_replacement"),
+            _ => None,
+        };
+        let code = code.map_or_else(String::new, |code| format!(": `{code}`"));
+        Some(format!("\n  {level}: {text}{code}"))
+    });
+    message.extend(labels.take(3));
+    message.extend(advice.take(3));
+    message
+}
+
 /// Read each error, and the warnings of the packages `own` or of all packages. Cargo also
 /// reports the warnings of the workspace crates that `own` depends on.
 pub(crate) fn diagnostics(output: &str, own: Option<&[String]>) -> Result<LintResult, Error> {
@@ -347,7 +390,7 @@ pub(crate) fn diagnostics(output: &str, own: Option<&[String]>) -> Result<LintRe
             line: span["line_start"].as_u64().unwrap_or_default() as u32,
             column: span["column_start"].as_u64().unwrap_or_default() as u32,
             level,
-            message: msg["message"].as_str().unwrap_or_default().into(),
+            message: explained(msg, span),
             rule: msg["code"]["code"].as_str().unwrap_or_default().into(),
         });
     }
@@ -450,5 +493,23 @@ mod tests {
         assert_eq!(result.diagnostics[0].line, 4);
         assert_eq!(result.diagnostics[0].rule, "unused_variables");
         assert!(!result.is_clean);
+    }
+
+    #[test]
+    fn a_finding_carries_what_the_compiler_prints_around_it() {
+        let event = serde_json::json!({"reason":"compiler-message","message":{
+            "level":"error","message":"mismatched types","code":{"code":"E0308"},
+            "spans":[
+                {"is_primary":true,"file_name":"src/lib.rs","line_start":22,"column_start":5,"label":"expected `String`, found `u64`"},
+                {"is_primary":false,"file_name":"src/lib.rs","line_start":21,"label":"expected because of return type"}],
+            "children":[
+                {"level":"note","message":"`#[warn(x)]` on by default","spans":[]},
+                {"level":"help","message":"for further information visit https://example.com","spans":[]},
+                {"level":"help","message":"try a conversion","spans":[{"suggested_replacement":".to_string()"}]}]}});
+        let result = diagnostics(&event.to_string(), None).unwrap();
+        assert_eq!(
+            result.diagnostics[0].message,
+            "mismatched types: expected `String`, found `u64`\n  line 21: expected because of return type\n  help: try a conversion: `.to_string()`"
+        );
     }
 }

@@ -248,6 +248,14 @@ fn level(severity: Severity) -> &'static str {
     }
 }
 
+fn rank(severity: Severity) -> u8 {
+    match severity {
+        Severity::Error => 0,
+        Severity::Warning => 1,
+        Severity::Info => 2,
+    }
+}
+
 fn tally(rows: &[&Diagnostic]) -> String {
     [Severity::Error, Severity::Warning, Severity::Info]
         .into_iter()
@@ -312,12 +320,16 @@ fn found(label: &str, rows: &[Diagnostic], checked: u64, mut after: Vec<Value>) 
     } else {
         files(flagged)
     };
-    let rows: Vec<_> = rows.iter().collect();
+    let mut rows: Vec<_> = rows.iter().collect();
+    // A long list of warnings must not hide an error.
+    rows.sort_by_key(|row| rank(row.level));
     let summary = format!("{} in {where_}", tally(&rows));
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for &row in &rows {
         groups.entry(dirname(&row.path)).or_default().push(row);
     }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(_, rows)| rows.first().map(|row| rank(row.level)));
     let mut content = Vec::new();
     if groups.len() == 1 {
         content = findings(&rows, false);

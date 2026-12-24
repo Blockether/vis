@@ -2,6 +2,7 @@
 
 | Dependency | Why | Size cost |
 |---|---|---|
+| serde | The typed Oxlint report | Already in the gateway |
 | serde_json | Tool arguments, results and the declaration | Already in the gateway |
 | tokio | Timeouts and REPL state across calls | Already in the gateway |
 | vis-extension | Call context, jailed shells and the worker loop | Already in the gateway |

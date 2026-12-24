@@ -48,6 +48,22 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
     assert_eq!(value["summary"], "2 warnings in 2 of 3 files");
     assert_eq!(value["sections"][0]["headline"], "src");
     assert_eq!(value["sections"][0]["content"][0]["rows"][0][0], "a.py:1");
+    let row = |path: &str, line: u64, level: Severity| Diagnostic {
+        path: path.into(),
+        line,
+        column: 1,
+        level,
+        message: "finding".into(),
+        rule: "R01".into(),
+    };
+    let rows = vec![
+        row("a/a.py", 1, Severity::Warning),
+        row("z/z.py", 1, Severity::Warning),
+        row("z/z.py", 9, Severity::Error),
+    ];
+    let value = lint_presentation("Lint", &LintResult::of("go", rows, 2));
+    assert_eq!(value["sections"][0]["headline"], "z", "errors come first");
+    assert_eq!(value["sections"][0]["content"][0]["rows"][0][0], "z.py:9");
     let value = syntax_presentation("Check", &SyntaxResult::of("go", Vec::new(), 3));
     assert_presentation(&value);
     assert_eq!(value["verdict"], "passed");

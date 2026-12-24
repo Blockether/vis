@@ -81,26 +81,78 @@ fn formatted(value: &Value) -> String {
     }
 }
 
-fn append_row(line: &mut String, row: &Value) {
-    let path = text(row, "path");
-    line.push('\n');
-    if !path.is_empty() {
-        line.push_str(&format!(
-            "{path}:{}:{} ",
-            count(row, "line"),
-            count(row, "column")
-        ));
-    }
-    for key in ["test", "rule", "message"] {
-        let part = text(row, key);
-        if !part.is_empty() {
-            line.push_str(&part);
-            line.push(' ');
+/// `path:line:column`, without the parts that the tool did not give.
+fn location(row: &Value) -> String {
+    let mut place = text(row, "path");
+    for key in ["line", "column"] {
+        match count(row, key) {
+            0 => break,
+            n => place.push_str(&format!(":{n}")),
         }
     }
-    if count(row, "count") > 1 {
-        line.push_str(&format!("(×{})", count(row, "count")));
+    place
+}
+
+/// Where a repeated finding is too, the path only when it is another one.
+fn other_places(row: &Value) -> Option<String> {
+    const SHOWN: usize = 6;
+    let also = row
+        .get("also")?
+        .as_array()
+        .filter(|also| !also.is_empty())?;
+    let path = text(row, "path");
+    let places: Vec<_> = also
+        .iter()
+        .take(SHOWN)
+        .map(|site| match (text(site, "path"), count(site, "line")) {
+            (other, 0) => other,
+            (other, line) if other == path => format!(":{line}"),
+            (other, line) => format!("{other}:{line}"),
+        })
+        .collect();
+    let left = hidden(also.len(), SHOWN).map_or_else(String::new, |n| format!(" and {n} more"));
+    Some(format!("\n  also {}{left}", places.join(", ")))
+}
+
+/// Print a row. True when its message was cut.
+fn append_row(line: &mut String, row: &Value) -> bool {
+    // Output of a whole script has no path, and no other row explains it.
+    let limit = if text(row, "path").is_empty() {
+        4_000
+    } else {
+        1_200
+    };
+    let message = text(row, "message");
+    let shown = crate::run::clip(message.trim(), limit);
+    // A file that did not load has its own name as the test.
+    let test = text(row, "test");
+    let is_file = !test.is_empty() && text(row, "path").ends_with(test.as_str());
+    let parts = [
+        location(row),
+        if is_file { String::new() } else { test },
+        text(row, "rule"),
+        shown.to_string(),
+    ];
+    let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    line.push('\n');
+    line.push_str(&parts.join(" "));
+    if let Some(places) = other_places(row) {
+        line.push_str(&places);
     }
+    shown.len() != message.trim().len()
+}
+
+/// Errors first: a list of warnings must not hide one.
+fn rank(row: &Value) -> u8 {
+    match row.get("level").and_then(Value::as_str) {
+        Some("warning") => 1,
+        Some("info") => 2,
+        _ => 0,
+    }
+}
+
+fn plural(n: u64, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
 fn tests_line(value: &Value) -> String {
@@ -173,10 +225,10 @@ fn heading(value: &Value) -> Option<(&'static str, String)> {
         (
             "LintResult",
             format!(
-                "{}{} errors, {} warnings",
+                "{}{}, {}",
                 checked_by(value),
-                count(value, "errors"),
-                count(value, "warnings")
+                plural(count(value, "errors"), "error"),
+                plural(count(value, "warnings"), "warning")
             ),
         )
     } else if value.get("changed").is_some() {
@@ -232,8 +284,20 @@ fn summary(value: &Value) -> Option<(&'static str, String)> {
             line.push_str("\nTest run did not pass.");
         }
     }
-    for row in rows.iter().take(10) {
-        append_row(&mut line, row);
+    let mut ordered: Vec<_> = rows.iter().collect();
+    ordered.sort_by_key(|row| rank(row));
+    let is_mixed = ordered.first().map(|row| rank(row)) != ordered.last().map(|row| rank(row));
+    let mut last = 0;
+    let mut is_cut = false;
+    for row in ordered.into_iter().take(10) {
+        if is_mixed && rank(row) != last {
+            last = rank(row);
+            line.push_str(if last == 1 { "\nWarnings:" } else { "\nInfo:" });
+        }
+        is_cut |= append_row(&mut line, row);
+    }
+    if is_cut {
+        line.push_str(&format!("\nFull messages in result[\"{field}\"]"));
     }
     if rows.len() > 10 {
         line.push_str(&format!(
@@ -410,6 +474,41 @@ mod tests {
         let mut raw = json!({"value":1});
         time_reply(&mut raw, 10);
         assert_eq!(raw, json!({"value":1}));
+    }
+
+    #[test]
+    fn a_row_gives_the_place_and_the_reason_without_noise() {
+        let shown = present(json!({"errors":1,"warnings":3,"diagnostics":[
+            {"level":"warning","path":"a.py","line":1,"column":8,"rule":"F401","message":"unused","count":3,
+             "also":[{"position":1,"path":"a.py","line":4,"column":8},{"position":2,"path":"b.py","line":2,"column":8}]},
+            {"level":"error","path":"z.ts","line":7,"column":0,"rule":"TS1","message":"wrong type \n"},
+        ]}));
+        assert_eq!(
+            shown["text"],
+            "1 error, 3 warnings\nz.ts:7 TS1 wrong type\nWarnings:\na.py:1:8 F401 unused\n  also :4, b.py:2"
+        );
+        let failure = present(json!({"passed":0,"failed":1,"total":1,"is_passed":false,
+            "failures":[{"test":"adds","path":"a.test.ts","line":0,"message":"boom"}]}));
+        assert_eq!(failure["text"], "0 passed, 1 failed\na.test.ts adds boom");
+    }
+
+    #[test]
+    fn an_error_shows_before_a_long_list_of_warnings() {
+        let mut rows = vec![json!({"level":"warning","path":"a","line":1,"message":"minor"}); 12];
+        rows.push(json!({"level":"error","path":"z","line":1,"message":"broken"}));
+        let shown = present(json!({"errors":1,"warnings":12,"diagnostics":rows}));
+        assert!(text(&shown, "text").contains("\nz:1 broken\nWarnings:\n"));
+    }
+
+    #[test]
+    fn a_long_message_is_cut_and_names_the_field() {
+        let long = format!("start{}end", "x".repeat(5000));
+        let shown = present(json!({"errors":1,"diagnostics":[
+            {"level":"error","path":"a","line":1,"message":long}]}));
+        let printed = text(&shown, "text");
+        assert!(printed.len() < 1400 && printed.contains("start") && printed.contains("end\n"));
+        assert!(printed.ends_with("Full messages in result[\"diagnostics\"]"));
+        assert_eq!(shown["diagnostics"][0]["message"], long);
     }
 
     #[test]

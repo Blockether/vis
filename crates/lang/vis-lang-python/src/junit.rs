@@ -141,17 +141,58 @@ impl Case {
     }
 
     fn failure(&self, problem: Node<'_, '_>) -> TestFailure {
-        let said = problem
+        let body = junit::body(problem);
+        let mut message = problem
             .attribute("message")
             .filter(|s| !s.trim().is_empty())
-            .map_or_else(|| junit::body(problem), str::to_owned);
+            .map_or_else(|| body.clone(), str::to_owned)
+            .trim()
+            .to_owned();
+        // pytest keeps the cause of a broken module in the body only.
+        if message == "collection failure"
+            && let Some(cause) = cause(&body)
+        {
+            message = cause;
+        }
+        let (mut path, mut line) = (self.file.clone(), self.line);
+        match raised_at(&body) {
+            Some((at, row)) if path.is_empty() || at == path => (path, line) = (at.into(), row),
+            Some((at, row)) => message.push_str(&format!("\n  at {at}:{row}")),
+            None => (),
+        }
         TestFailure {
             test: self.test_name(),
-            path: self.file.clone(),
-            line: self.line,
-            message: said.trim().to_owned(),
+            path,
+            line,
+            message,
         }
     }
+}
+
+/// The lines that pytest marks with `E`.
+fn cause(body: &str) -> Option<String> {
+    let lines: Vec<_> = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("E "))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The last `path:line: ` of the trace inside the project: pytest prints these relative.
+fn raised_at(body: &str) -> Option<(&str, u32)> {
+    body.lines().rev().find_map(|line| {
+        let (place, _) = line.split_once(": ")?;
+        let (path, row) = place.rsplit_once(':')?;
+        let is_project = Path::new(path).is_relative()
+            && !path.starts_with("..")
+            && !path.contains("site-packages")
+            && path.ends_with(".py")
+            && !path.contains(char::is_whitespace);
+        let row = row.parse().ok()?;
+        is_project.then_some((path, row))
+    })
 }
 
 fn count(start: Node<'_, '_>, key: &str) -> u32 {
@@ -212,6 +253,46 @@ E       assert 1 == 2</failure>
         assert_eq!(result.failures[0].message, "assert 1 == 2");
         assert_eq!(result.failures[1].test, "test_boom");
         assert_eq!(result.failures[1].message, "fixture 'db' not found");
+    }
+
+    #[test]
+    fn a_module_that_does_not_load_gives_its_cause_and_place() {
+        // The report pytest 9 writes.
+        let xml = r#"<testsuite errors="1" tests="1"><testcase classname="" name="tests.test_broken"><error message="collection failure">ImportError while importing test module '/repo/tests/test_broken.py'.
+Traceback:
+/usr/lib/py/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+tests/test_broken.py:3: in &lt;module&gt;
+    from cart import nothing
+E   ImportError: cannot import name 'nothing' from 'cart'</error></testcase></testsuite>"#;
+        let failure = &result_of(xml, "", 0).unwrap().failures[0];
+        assert_eq!((&*failure.path, failure.line), ("tests/test_broken.py", 3));
+        assert_eq!(
+            failure.message,
+            "ImportError: cannot import name 'nothing' from 'cart'"
+        );
+    }
+
+    #[test]
+    fn a_failure_names_the_line_that_raised() {
+        let failure = |raised: &str| {
+            let xml = format!(
+                r#"<testsuite failures="1" tests="1"><testcase classname="tests.test_a" name="test_x" file="tests/test_a.py" line="2"><failure message="KeyError: 'a'">    def test_x():
+tests/test_a.py:5:
+E       KeyError: 'a'
+
+{raised}: KeyError</failure></testcase></testsuite>"#
+            );
+            result_of(&xml, "", 0).unwrap().failures.remove(0)
+        };
+        let own = failure("tests/test_a.py:6");
+        assert_eq!((own.line, &*own.message), (6, "KeyError: 'a'"));
+        let deeper = failure("cart/total.py:12");
+        assert_eq!(
+            (&*deeper.path, deeper.line, &*deeper.message),
+            ("tests/test_a.py", 3, "KeyError: 'a'\n  at cart/total.py:12")
+        );
+        assert_eq!(failure("/usr/lib/py/json.py:9").line, 3);
     }
 
     #[test]

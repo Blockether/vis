@@ -9,6 +9,7 @@ use std::{
 };
 use vis_lang::fs::PathExt as _;
 
+use serde::Deserialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Result};
 use vis_lang::{Diagnostic, Level, LintResult, ToolRun};
@@ -196,9 +197,10 @@ fn declares(manifest: &Value, tool: &str) -> bool {
         .any(Value::is_string)
 }
 
-fn coverage(level: Level, message: impl Into<String>) -> Diagnostic {
+/// A check that the project asks for and that did not happen. `chosen_by` names what ran.
+fn missing(message: impl Into<String>) -> Diagnostic {
     Diagnostic {
-        level,
+        level: Level::Warning,
         rule: "check/coverage".into(),
         message: message.into(),
         ..Diagnostic::default()
@@ -278,12 +280,15 @@ struct Part {
     commands: Vec<Vec<String>>,
     /// The checkers that ran.
     ran: Vec<String>,
+    /// The scripts whose work these checkers do.
+    covers: Vec<String>,
 }
 
 impl Part {
-    fn skipped(level: Level, message: &str) -> Self {
+    /// Nothing to say about a tool that the project does not use.
+    fn skipped(is_expected: bool, message: &str) -> Self {
         Self {
-            diagnostics: vec![coverage(level, message)],
+            diagnostics: is_expected.then(|| missing(message)).into_iter().collect(),
             ..Self::default()
         }
     }
@@ -305,6 +310,7 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
     if args["lint"].as_bool().unwrap_or(true) {
         parts.push(Box::pin(eslint(cx, root, timeout)));
         parts.push(Box::pin(biome(cx, root, timeout)));
+        parts.push(Box::pin(oxlint(cx, root, timeout)));
         parts.push(Box::pin(lint_script(cx, root, timeout)));
     }
     let mut all = Part::default();
@@ -314,15 +320,17 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
         all.diagnostics.extend(part.diagnostics);
         all.commands.extend(part.commands);
         all.ran.extend(part.ran);
+        all.covers.extend(part.covers);
     }
     let Part {
         files,
         mut diagnostics,
         mut commands,
-        ran,
+        mut ran,
+        covers,
     } = all;
     if ran.is_empty() {
-        diagnostics.push(coverage(Level::Warning, "No project checks ran"));
+        diagnostics.push(missing("No project checks ran"));
     }
     // The type check script can start the same compiler.
     let mut seen = HashSet::new();
@@ -337,12 +345,10 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
             ))
     });
     diagnostics.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
-    let clean = !ran.is_empty()
-        && diagnostics
-            .iter()
-            .all(|row| row.rule == "check/coverage" && row.level == Level::Info);
     let mut result = LintResult::of("javascript", files, diagnostics);
-    result.is_clean = clean;
+    if !ran.is_empty() {
+        ran.extend(covers);
+    }
     result.chosen_by = ran.join(" + ");
     if commands.len() == 1 {
         result.command = commands.pop().unwrap_or_default();
@@ -350,46 +356,190 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
     Ok(result)
 }
 
-/// The level of a coverage note: a checker that saw no file is a warning.
-fn seen(files: u32) -> Level {
-    if files == 0 {
-        Level::Warning
-    } else {
-        Level::Info
+/// A checker that saw no file checked nothing.
+fn saw_files(tool: &str, files: u32, found: &[Diagnostic]) -> Option<Diagnostic> {
+    (files == 0 && found.is_empty())
+        .then(|| missing(format!("{tool}: found no files in the project directory")))
+}
+
+/// The arguments of `tool` in the `lint` script, without those that write files or shape the
+/// report. `None` when the script does not start it in a plain way.
+fn script_args(line: &str, tool: &str) -> Option<Vec<String>> {
+    if line.contains(['\'', '"', '`', '$', '(', '<', '>', '|', ';']) {
+        return None;
     }
+    let mut starts = line.split("&&").filter_map(|step| {
+        let mut words = step.split_whitespace().skip_while(|word| *word == "npx");
+        (words.next() == Some(tool)).then(|| words.collect::<Vec<_>>())
+    });
+    // Two starts need two reports, and `cd` moves the paths: then the whole project is right.
+    let step = starts.next().filter(|_| starts.next().is_none())?;
+    if line.split("&&").any(|step| step.trim().starts_with("cd ")) {
+        return None;
+    }
+    let mut args = Vec::new();
+    let mut words = step.into_iter();
+    while let Some(word) = words.next() {
+        match word {
+            "-f" | "--format" | "--max-warnings" | "-o" | "--output-file" => drop(words.next()),
+            _ if ["--fix", "--format=", "--max-warnings=", "--output-file="]
+                .iter()
+                .any(|flag| word.starts_with(flag)) => {}
+            _ => args.push(word.to_owned()),
+        }
+    }
+    Some(args)
+}
+
+fn lint_line(root: &Path) -> String {
+    let manifest = runtime::json(root.join("package.json"));
+    manifest["scripts"]["lint"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 async fn eslint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
-    let program = binary(root, "eslint");
     // A transitive eslint binary without a project config checks no files.
     let wanted = lint_expected(root);
-    let Some(eslint) = program.clone().filter(|_| wanted) else {
-        let (level, message) = match (wanted, program.is_some()) {
-            (true, _) => (
-                Level::Warning,
-                "ESLint: skipped; no project-local executable",
-            ),
-            (false, true) => (
-                Level::Info,
-                "ESLint: skipped; the project has no ESLint config",
-            ),
-            (false, false) => (Level::Info, "ESLint: skipped; no project-local executable"),
-        };
-        return Ok(Part::skipped(level, message));
+    let Some(eslint) = binary(root, "eslint").filter(|_| wanted) else {
+        return Ok(Part::skipped(
+            wanted,
+            "ESLint: skipped; no project-local executable",
+        ));
     };
-    let argv = vec![eslint, "--format".into(), "json".into(), ".".into()];
+    let mut argv = vec![eslint, "--format".into(), "json".into()];
+    let args = script_args(&lint_line(root), "eslint").filter(|args| !args.is_empty());
+    argv.extend(args.unwrap_or_else(|| vec![".".into()]));
     let output = invoke(cx, root, argv, timeout).await?;
     let (files, mut diagnostics) = lint_findings(root, &output);
-    diagnostics.push(coverage(
-        seen(files),
-        format!("ESLint: reported {files} files in the project directory"),
-    ));
+    diagnostics.extend(saw_files("ESLint", files, &diagnostics));
     Ok(Part {
         files,
         diagnostics,
         commands: vec![output.command],
         ran: vec!["ESLint".into()],
+        ..Part::default()
     })
+}
+
+const OXLINT_CONFIGS: [&str; 3] = [".oxlintrc.json", ".oxlintrc.jsonc", "oxlint.config.ts"];
+
+/// The lint script decides when there is one: a script of the project can give the same
+/// config to a wrapper that brings its own plugins.
+fn oxlint_expected(root: &Path) -> bool {
+    let line = lint_line(root);
+    if !line.is_empty() {
+        return line.split_whitespace().any(|word| word == "oxlint");
+    }
+    scope(root).any(|dir| {
+        declares(&runtime::json(dir.join("package.json")), "oxlint")
+            || OXLINT_CONFIGS
+                .iter()
+                .any(|name| dir.join(name).file_exists())
+    })
+}
+
+async fn oxlint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
+    // Other tools bring an oxlint binary of their own.
+    let wanted = oxlint_expected(root);
+    let Some(oxlint) = binary(root, "oxlint").filter(|_| wanted) else {
+        return Ok(Part::skipped(
+            wanted,
+            "Oxlint: skipped; no project-local executable",
+        ));
+    };
+    // Without a .gitignore it also reads the installed packages.
+    let mut argv = vec![
+        oxlint,
+        "--format=json".into(),
+        "--ignore-pattern=node_modules".into(),
+    ];
+    argv.extend(script_args(&lint_line(root), "oxlint").unwrap_or_default());
+    let output = invoke(cx, root, argv, timeout).await?;
+    let (files, mut diagnostics) = oxlint_findings(root, &output);
+    diagnostics.extend(saw_files("Oxlint", files, &diagnostics));
+    Ok(Part {
+        files,
+        diagnostics,
+        commands: vec![output.command],
+        ran: vec!["Oxlint".into()],
+        ..Part::default()
+    })
+}
+
+#[derive(Deserialize)]
+struct OxlintReport {
+    diagnostics: Vec<OxlintRow>,
+    #[serde(default)]
+    number_of_files: u32,
+}
+
+#[derive(Deserialize)]
+struct OxlintRow {
+    message: String,
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    severity: String,
+    #[serde(default)]
+    help: String,
+    #[serde(default)]
+    filename: String,
+    #[serde(default)]
+    labels: Vec<OxlintLabel>,
+}
+
+#[derive(Deserialize)]
+struct OxlintLabel {
+    span: OxlintSpan,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+struct OxlintSpan {
+    #[serde(default)]
+    line: u32,
+    #[serde(default)]
+    column: u32,
+}
+
+fn oxlint_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
+    // With no file to lint, a line of text comes before the report.
+    let json = run.out.find('{').and_then(|at| run.out.get(at..));
+    let Some(Ok(report)) = json.map(serde_json::from_str::<OxlintReport>) else {
+        return (0, vec![failed(root, "oxlint", run)]);
+    };
+    let mut diagnostics: Vec<_> = report
+        .diagnostics
+        .into_iter()
+        .map(|row| {
+            let at = row
+                .labels
+                .first()
+                .map(|label| label.span)
+                .unwrap_or_default();
+            Diagnostic {
+                path: relative(root, Path::new(&row.filename)),
+                line: at.line,
+                column: at.column,
+                level: if row.severity == "error" {
+                    Level::Error
+                } else {
+                    Level::Warning
+                },
+                message: if row.help.is_empty() {
+                    row.message
+                } else {
+                    format!("{}\n  help: {}", row.message, row.help)
+                },
+                rule: row.code,
+            }
+        })
+        .collect();
+    if !run.is_ok() && diagnostics.is_empty() && report.number_of_files > 0 {
+        diagnostics.push(failed(root, "oxlint", run));
+    }
+    (report.number_of_files, diagnostics)
 }
 
 async fn biome(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
@@ -400,28 +550,21 @@ async fn biome(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part>
                 .any(|name| dir.join(name).file_exists())
                 || declares(&runtime::json(dir.join("package.json")), "@biomejs/biome")
         });
-        let level = if expected {
-            Level::Warning
-        } else {
-            Level::Info
-        };
         return Ok(Part::skipped(
-            level,
+            expected,
             "Biome: skipped; no project-local executable",
         ));
     };
     let argv = vec![biome, "lint".into(), "--reporter=json".into(), ".".into()];
     let output = invoke(cx, root, argv, timeout).await?;
     let (files, mut diagnostics) = biome_findings(root, &output);
-    diagnostics.push(coverage(
-        seen(files),
-        format!("Biome: reported {files} files in the project directory"),
-    ));
+    diagnostics.extend(saw_files("Biome", files, &diagnostics));
     Ok(Part {
         files,
         diagnostics,
         commands: vec![output.command],
         ran: vec!["Biome".into()],
+        ..Part::default()
     })
 }
 
@@ -481,14 +624,20 @@ fn plan_types_script(line: &str, has_tsc: bool) -> Script {
 fn plan_lint_script(line: &str, has: impl Fn(&str) -> bool) -> Script {
     plan_script(line, |step| {
         step.first()
-            .is_some_and(|tool| matches!(*tool, "eslint" | "biome") && has(tool))
+            .is_some_and(|tool| matches!(*tool, "eslint" | "biome" | "oxlint") && has(tool))
     })
 }
 
 /// Run the `lint` script of the project. Many projects keep their own linters there.
 async fn lint_script(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
-    let has =
-        |name: &str| binary(root, name).is_some() && (name != "eslint" || lint_expected(root));
+    let has = |name: &str| {
+        binary(root, name).is_some()
+            && match name {
+                "eslint" => lint_expected(root),
+                "oxlint" => oxlint_expected(root),
+                _ => true,
+            }
+    };
     script(cx, root, timeout, &["lint"], |line| {
         plan_lint_script(line, has)
     })
@@ -532,14 +681,14 @@ async fn script(
         .to_vec();
     let argv = match plan(line) {
         Script::Covered => {
-            return Ok(Part::skipped(
-                Level::Info,
-                &format!("{shown}: covered; it only starts tools that this check runs"),
-            ));
+            return Ok(Part {
+                covers: vec![shown],
+                ..Part::default()
+            });
         }
         Script::Writes => {
             return Ok(Part::skipped(
-                Level::Warning,
+                true,
                 &format!("{shown}: skipped; it can change files. Run it in the shell."),
             ));
         }
@@ -557,7 +706,7 @@ async fn script(
     };
     let output = invoke(cx, root, argv, timeout).await?;
     Ok(Part {
-        diagnostics: script_findings(root, &shown, name, &output),
+        diagnostics: script_findings(root, &shown, &output),
         commands: vec![output.command],
         ran: vec![shown],
         ..Part::default()
@@ -565,9 +714,9 @@ async fn script(
 }
 
 /// The type errors that a script printed, or the end of its output when it failed otherwise.
-fn script_findings(root: &Path, shown: &str, name: &str, run: &ToolRun) -> Vec<Diagnostic> {
+fn script_findings(root: &Path, shown: &str, run: &ToolRun) -> Vec<Diagnostic> {
     if run.is_ok() {
-        return vec![coverage(Level::Info, format!("{shown}: passed"))];
+        return Vec::new();
     }
     let types = type_errors(root, run);
     if !types.is_empty() {
@@ -575,9 +724,9 @@ fn script_findings(root: &Path, shown: &str, name: &str, run: &ToolRun) -> Vec<D
     }
     let printed = runner::strip_ansi(&format!("{}{}", run.out, run.err));
     vec![Diagnostic {
-        rule: name.into(),
+        rule: shown.into(),
         message: format!(
-            "{shown} failed with exit code {}.\n{}",
+            "failed with exit code {}.\n{}",
             run.exit_code,
             runner::tail(printed.trim(), SCRIPT_TAIL)
         ),
@@ -589,19 +738,14 @@ async fn types(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part>
     let Some(config) = ts_config(root) else {
         let expected =
             scope(root).any(|dir| declares(&runtime::json(dir.join("package.json")), "typescript"));
-        let level = if expected {
-            Level::Warning
-        } else {
-            Level::Info
-        };
         return Ok(Part::skipped(
-            level,
+            expected,
             "TypeScript: skipped; no tsconfig.json or jsconfig.json",
         ));
     };
     let Some(tsc) = binary(root, "tsc") else {
         return Ok(Part::skipped(
-            Level::Warning,
+            true,
             "TypeScript: skipped; no project-local tsc",
         ));
     };
@@ -637,18 +781,15 @@ async fn types(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part>
     };
     for (project, output) in projects.iter().zip(runs) {
         let output = output?;
-        part.diagnostics.extend(type_findings(root, &output));
-        let project = relative(root, project);
-        part.diagnostics.push(match type_files(&output) {
-            Some(n) if n > 0 => coverage(
-                Level::Info,
-                format!("TypeScript: checked {project} ({n} files including libraries)"),
-            ),
-            _ => coverage(
-                Level::Warning,
-                format!("TypeScript: no files reported for {project}"),
-            ),
-        });
+        let found = type_findings(root, &output);
+        let is_silent = found.is_empty();
+        part.diagnostics.extend(found);
+        if is_silent && type_files(&output).is_none_or(|files| files == 0) {
+            let project = relative(root, project);
+            part.diagnostics.push(missing(format!(
+                "TypeScript: no files reported for {project}"
+            )));
+        }
         part.commands.push(output.command);
     }
     Ok(part)
@@ -894,6 +1035,95 @@ mod tests {
     }
 
     #[test]
+    fn a_linter_gets_the_arguments_of_the_lint_script() {
+        let args = |line: &str| script_args(line, "oxlint").map(|args| args.join(" "));
+        for (line, expected) in [
+            ("oxlint", Some("")),
+            (
+                "npx oxlint --type-aware --deny-warnings",
+                Some("--type-aware --deny-warnings"),
+            ),
+            ("oxlint src --fix --max-warnings 0 -f github", Some("src")),
+            ("eslint . && oxlint -c lint.json", Some("-c lint.json")),
+            ("oxlint src && oxlint test", None),
+            ("cd web && oxlint src", None),
+            ("oxlint 'src/**'", None),
+            ("eslint .", None),
+        ] {
+            assert_eq!(args(line).as_deref(), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn oxlint_counts_files_and_keeps_source_locations() {
+        // The report of oxlint 1.93.0.
+        let run = ToolRun {
+            exit_code: 1,
+            out: r#"{ "diagnostics": [{"message": "`debugger` statement is not allowed","code": "eslint(no-debugger)","severity": "error","url": "https://oxc.rs/no-debugger.html","help": "Remove the debugger statement","filename": "src/a.js","labels": [{"span": {"offset": 34,"length": 9,"line": 2,"column": 24}}]}],
+              "number_of_files": 3, "number_of_rules": 96, "threads_count": 14, "start_time": 0.007 }"#.into(),
+            ..ToolRun::default()
+        };
+        let (files, diagnostics) = oxlint_findings(Path::new("/project"), &run);
+        assert_eq!((files, diagnostics.len()), (3, 1));
+        let row = &diagnostics[0];
+        assert_eq!((&*row.path, row.line, row.column), ("src/a.js", 2, 24));
+        assert_eq!(
+            (row.level, &*row.rule),
+            (Level::Error, "eslint(no-debugger)")
+        );
+        assert_eq!(
+            row.message,
+            "`debugger` statement is not allowed\n  help: Remove the debugger statement"
+        );
+    }
+
+    #[test]
+    fn oxlint_runs_when_the_lint_script_or_the_project_asks_for_it() {
+        let root = std::env::temp_dir().join(format!("vis-oxlint-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let expected = |manifest: &str, has_config: bool| {
+            std::fs::write(root.join("package.json"), manifest).unwrap();
+            let config = root.join(".oxlintrc.json");
+            if has_config {
+                std::fs::write(&config, "{}").unwrap();
+            } else {
+                std::fs::remove_file(&config).ok();
+            }
+            oxlint_expected(&root)
+        };
+        let script = |line: &str| serde_json::json!({"scripts":{"lint":line}}).to_string();
+        assert!(expected(&script("oxlint --type-aware"), false));
+        assert!(!expected(&script("node scripts/lint.mjs"), true));
+        assert!(expected("{}", true) && !expected("{}", false));
+        assert!(expected(r#"{"devDependencies":{"oxlint":"1"}}"#, false));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn oxlint_without_files_checked_nothing() {
+        let run = ToolRun {
+            exit_code: 1,
+            out: "No files found to lint.\n{ \"diagnostics\": [], \"number_of_files\": 0 }".into(),
+            ..ToolRun::default()
+        };
+        let (files, found) = oxlint_findings(Path::new("/project"), &run);
+        assert!(found.is_empty() && saw_files("Oxlint", files, &found).is_some());
+    }
+
+    #[test]
+    fn a_check_names_only_what_the_project_expects_and_did_not_get() {
+        assert!(
+            Part::skipped(false, "Biome: skipped")
+                .diagnostics
+                .is_empty()
+        );
+        assert_eq!(Part::skipped(true, "Biome: skipped").diagnostics.len(), 1);
+        assert!(saw_files("ESLint", 0, &[]).is_some());
+        assert!(saw_files("ESLint", 2, &[]).is_none());
+        assert!(saw_files("ESLint", 0, &[missing("it did not start")]).is_none());
+    }
+
+    #[test]
     fn a_check_runs_the_type_check_script_that_does_more_than_tsc() {
         let plan = |line: &str| plan_types_script(line, true);
         for line in ["tsc", "tsc --noEmit", "npx tsc -b --noEmit"] {
@@ -921,7 +1151,7 @@ mod tests {
                 exit_code: 2,
                 ..ToolRun::default()
             };
-            script_findings(Path::new("/app"), "npm run typecheck", "typecheck", &run)
+            script_findings(Path::new("/app"), "npm run typecheck", &run)
         };
         let types = findings("src/a.ts(3,5): error TS2322: Wrong type.\n  Detail.\n");
         assert_eq!(
@@ -929,12 +1159,8 @@ mod tests {
             (1, "src/a.ts", 3)
         );
         let other = findings("The vocabulary is stale.\n");
-        assert_eq!(other[0].rule, "typecheck");
-        assert!(
-            other[0]
-                .message
-                .contains("npm run typecheck failed with exit code 2")
-        );
+        assert_eq!(other[0].rule, "npm run typecheck");
+        assert!(other[0].message.starts_with("failed with exit code 2"));
         assert!(other[0].message.contains("The vocabulary is stale."));
     }
 

@@ -46,6 +46,11 @@ console.log(JSON.stringify([{filePath:process.cwd()+'/a.js',messages:[{severity:
 if (process.argv.slice(2).join(' ') !== 'lint --reporter=json .') process.exit(2);
 console.log(JSON.stringify({summary:{unchanged:1},diagnostics:[{category:'lint/suspicious/noDebugger',severity:'warning',description:'Unexpected debugger statement',location:{path:{file:'a.js'},span:[0,8],sourceCode:'debugger;'}}]}));
 `,{mode:0o755});
+ writeFileSync(join(project,'.oxlintrc.json'),'{}');
+ writeFileSync(join(tools,'oxlint'),`#!/usr/bin/env node
+if (process.argv.slice(2).join(' ') !== '--format=json --ignore-pattern=node_modules') process.exit(2);
+console.log(JSON.stringify({diagnostics:[{message:'Empty file',code:'unicorn(no-empty-file)',severity:'warning',filename:'c.js',labels:[]}],number_of_files:1}));
+`,{mode:0o755});
  writeFileSync(join(tools,'tsc'),`#!/usr/bin/env node
 if (!process.argv.includes('--noEmit') || !process.argv.includes('--tsBuildInfoFile')) process.exit(1);
 console.log('b.ts(3,4): error TS2322: type mismatch');
@@ -53,8 +58,8 @@ console.log('Files: 1');
 process.exitCode=2;
 `,{mode:0o755});
  await run(`report=await js.check(cwd='checks')
-assert report['files']==1 and report['errors']==1 and report['warnings']==2,report
-assert {d['rule'] for d in report['diagnostics']}=={'check/coverage','no-unused-vars','lint/suspicious/noDebugger','TS2322'},report
+assert report['files']==1 and report['errors']==1 and report['warnings']==3,report
+assert {d['rule'] for d in report['diagnostics']}=={'no-unused-vars','lint/suspicious/noDebugger','unicorn(no-empty-file)','TS2322'},report
 assert isinstance(report['text'],str) and report['text'].strip(),report
 print(report['text'])`);
  await run(`assert (await js.repl_stop(cwd='checks'))['state']=='stopped'`);

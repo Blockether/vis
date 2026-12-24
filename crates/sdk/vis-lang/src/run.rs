@@ -40,10 +40,20 @@ pub struct ToolRun {
 
 /// Keep the cause at the top and the final status below a long stack trace.
 pub(crate) fn excerpt(text: &str) -> std::borrow::Cow<'_, str> {
-    let Some((head, _)) = text.char_indices().nth(700) else {
+    clip(text, 1_000)
+}
+
+/// Like [`excerpt`], with about `limit` characters: 70 % from the top.
+pub(crate) fn clip(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
+    let below = limit.saturating_mul(3) / 10;
+    let Some((head, _)) = text.char_indices().nth(limit.saturating_sub(below)) else {
         return text.into();
     };
-    let tail = text.char_indices().rev().nth(299).map_or(0, |(at, _)| at);
+    let tail = text
+        .char_indices()
+        .rev()
+        .nth(below.saturating_sub(1))
+        .map_or(0, |(at, _)| at);
     if tail <= head {
         return text.into();
     }

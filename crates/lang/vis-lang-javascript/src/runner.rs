@@ -413,6 +413,47 @@ fn line_in(text: &str, path: &str) -> u32 {
         .unwrap_or(0)
 }
 
+fn tidy(mut failures: Vec<TestFailure>, root: &Path) -> Vec<TestFailure> {
+    for row in &mut failures {
+        row.message = readable(&row.message, root, &row.path, row.line);
+    }
+    failures
+}
+
+/// A failure without the frames of the test runner. The row names `path` and `line`, and the
+/// runner log keeps the whole stack.
+fn readable(message: &str, root: &Path, path: &str, line: u32) -> String {
+    const LIBRARY_FRAMES: usize = 3;
+    let is_frame = |row: &str| row.trim_start().starts_with("at ");
+    let is_library = |row: &str| {
+        ["node_modules", "node:", "<anonymous>", "(native"]
+            .iter()
+            .any(|part| row.contains(part))
+    };
+    let has_own = message.lines().any(|row| is_frame(row) && !is_library(row));
+    let place = format!("{}:{line}:", root.join(path).to_string_lossy());
+    let mut library = 0_usize;
+    let kept: Vec<_> = message
+        .lines()
+        .filter(|row| {
+            if !is_frame(row) {
+                return true;
+            }
+            if is_library(row) {
+                library = library.saturating_add(1);
+                return !has_own && library <= LIBRARY_FRAMES;
+            }
+            !row.contains(&place)
+        })
+        .collect();
+    let base = format!("{}/", root.to_string_lossy());
+    kept.join("\n")
+        .replace(&format!("file://{base}"), "")
+        .replace(&base, "")
+        .trim_end()
+        .to_owned()
+}
+
 /// The file and line of the first stack frame outside `node_modules`.
 fn stack_location(text: &str) -> (String, u32) {
     #[cfg(windows)]
@@ -551,7 +592,7 @@ fn junit_result(
         counted.failed.saturating_add(more),
         counted.skipped,
         duration_ms,
-        failures,
+        tidy(failures, root),
         output.to_owned(),
     ))
 }
@@ -625,8 +666,14 @@ impl JUnit<'_> {
         if path.is_empty() {
             (path, line) = stack_location(&body);
         }
-        let message = if body.is_empty() || body == reason {
+        // Runners give the reason once more in the body, after the kind of the error.
+        let head = reason.lines().next().unwrap_or_default();
+        let repeats = body.contains(reason.as_str())
+            && body.lines().next().is_some_and(|line| line.contains(head));
+        let message = if body.is_empty() {
             reason
+        } else if repeats {
+            body
         } else {
             format!("{reason}\n{body}")
         };
@@ -715,7 +762,7 @@ fn json_result(report: &Value, root: &Path, output: &str, duration_ms: u64) -> T
         count(report, "numFailedTests").saturating_add(broken),
         skipped,
         duration_ms,
-        failures,
+        tidy(failures, root),
         output.to_owned(),
     )
 }
@@ -1001,8 +1048,11 @@ Error [ERR_TEST_FAILURE]: 2 == 3
             (failure.test.as_str(), failure.path.as_str(), failure.line),
             ("math › fails", "test/math.test.ts", 6)
         );
-        assert!(failure.message.starts_with("2 == 3"));
-        assert!(failure.message.contains("ERR_TEST_FAILURE"));
+        assert!(
+            failure
+                .message
+                .starts_with("Error [ERR_TEST_FAILURE]: 2 == 3\n")
+        );
     }
     #[test]
     fn a_bun_junit_report_keeps_the_file_suite_out_of_its_test_names() {
@@ -1047,9 +1097,9 @@ Error [ERR_TEST_FAILURE]: 2 == 3
         assert!(
             failure
                 .message
-                .starts_with("expect(received).toBe(expected)")
+                .starts_with("AssertionError: expect(received).toBe(expected)")
         );
-        assert!(failure.message.contains("Expected: 3"));
+        assert_eq!(failure.message.matches("Expected: 3").count(), 1);
     }
     #[test]
     fn a_node_case_without_a_file_is_located_by_its_stack() {
@@ -1069,8 +1119,26 @@ Error [ERR_TEST_FAILURE]: 2 == 3
         };
         assert_eq!((failure.path.as_str(), failure.line), ("src/plain.js", 9));
         assert_eq!(
-            failure.message,
-            "boom\nError: boom\n    at run (/project/node_modules/x/index.js:1:1)\n    at /project/src/plain.js:9:7"
+            failure.message, "Error: boom",
+            "the row has the place, and the other frame is a library"
+        );
+    }
+
+    #[test]
+    fn a_failure_keeps_its_own_frames_and_drops_the_runner() {
+        let root = Path::new("/project");
+        let message = "AssertionError: expected 1 to be 2\n    at total (/project/src/cart.ts:4:9)\n    at /project/test/cart.test.ts:7:20\n    at file:///project/node_modules/vitest/dist/runner.js:155:11\n    at new Promise (<anonymous>)\n    at node:internal/process/task_queues:103:5";
+        assert_eq!(
+            readable(message, root, "test/cart.test.ts", 7),
+            "AssertionError: expected 1 to be 2\n    at total (src/cart.ts:4:9)"
+        );
+        let library = "TypeError: bad config\n    at a (/project/node_modules/x/1.js:1:1)\n    at b (/project/node_modules/x/2.js:1:1)\n    at c (/project/node_modules/x/3.js:1:1)\n    at d (/project/node_modules/x/4.js:1:1)";
+        assert_eq!(
+            readable(library, root, "test/cart.test.ts", 0)
+                .lines()
+                .count(),
+            4,
+            "without an own frame the first library frames are the only trace"
         );
     }
 

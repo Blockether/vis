@@ -279,6 +279,19 @@ pub(crate) fn combine(mut lint: LintResult, types: Option<Types>) -> LintResult 
         lint.chosen_by = MISSING.into();
         return lint;
     };
+    // Ruff and the type checker both report an undefined name.
+    lint.diagnostics.retain(|row| {
+        row.rule != "F821"
+            || !types.found.iter().any(|other| {
+                (&other.path, other.line) == (&row.path, row.line)
+                    && [
+                        "reportUndefinedVariable",
+                        "name-defined",
+                        "unresolved-reference",
+                    ]
+                    .contains(&other.rule.as_str())
+            })
+    });
     lint.diagnostics.extend(types.found);
     lint.diagnostics
         .sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
@@ -339,5 +352,32 @@ mod tests {
                 .path,
             r"C:\repo\a.py"
         );
+    }
+
+    #[test]
+    fn an_undefined_name_shows_once() {
+        let row = |line: u32, rule: &str| Diagnostic {
+            path: "a.py".into(),
+            line,
+            rule: rule.into(),
+            ..Diagnostic::default()
+        };
+        let lint = LintResult::of(
+            "any",
+            1,
+            vec![row(3, "F821"), row(9, "F821"), row(3, "F401")],
+        );
+        let types = Types {
+            checker: Checker::Pyright,
+            command: Vec::new(),
+            found: vec![row(3, "reportUndefinedVariable")],
+        };
+        let rules: Vec<_> = combine(lint, Some(types))
+            .diagnostics
+            .into_iter()
+            .map(|row| (row.line, row.rule))
+            .collect();
+        let expected = [(3, "F401"), (3, "reportUndefinedVariable"), (9, "F821")];
+        assert_eq!(rules, expected.map(|(line, rule)| (line, rule.to_owned())));
     }
 }

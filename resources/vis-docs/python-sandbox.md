@@ -41,9 +41,9 @@ Use named arguments. Pick `py` for Python, `js` for JavaScript and TypeScript,
 
 One `check` call covers types and lint together:
 
-- `js.check` runs the TypeScript compiler, ESLint, Biome and the `typecheck` and `lint`
-  scripts of `package.json`. It skips a script that can change files. `lint=False`
-  checks only types.
+- `js.check` runs the TypeScript compiler, ESLint, Oxlint, Biome and the `typecheck`
+  and `lint` scripts of `package.json`. ESLint and Oxlint get the arguments of the `lint`
+  script. It skips a script that can change files. `lint=False` checks only types.
 - `rs.check` runs Clippy, which also does the work of `cargo check`. It covers tests,
   examples and benches. `package` takes one crate or a list.
 - `py.check` runs Ruff and the type checker of the project: Pyright, mypy or ty.
@@ -51,6 +51,8 @@ One `check` call covers types and lint together:
 - `clj.check` runs clj-kondo and the Clojure compiler.
 
 The first line of the result names what ran, for example `Checked by tsc + npm run lint`.
+Errors come first, then warnings. Repeats of one finding share a row. A warning
+`check/coverage` names a check that the project expects and that did not run.
 
 `format` writes the files you name in `paths`. Without `paths`, `rs.format(dry=True)`,
 `py.format(dry=True)` and `clj.format(dry=True)` check the whole project, like

@@ -530,19 +530,38 @@ fn test_result(done: &ToolRun) -> TestResult {
             result.failed = result.failed.saturating_add(failed);
             result.skipped = result.skipped.saturating_add(ignored);
         } else if let Some(item) = &mut failure {
-            item.message.push_str(line);
-            item.message.push('\n');
+            // The row has the place of the panic already.
             if item.path.is_empty()
                 && let Some((path, line)) = panic_site(line)
             {
                 item.path = path.into();
                 item.line = line;
+            } else if !line.starts_with("note: run with `RUST_BACKTRACE") {
+                item.message.push_str(line);
+                item.message.push('\n');
             }
         }
+    }
+    if result.passed == 0 && result.failed == 0 && !done.is_ok() {
+        result.failures = unbuilt(&parsed.messages);
     }
     result.total = result.passed.saturating_add(result.failed);
     result.is_passed &= result.total > 0 && result.failed == 0 && result.failures.is_empty();
     result
+}
+
+/// The errors of tests that do not compile.
+fn unbuilt(messages: &str) -> Vec<TestFailure> {
+    let rows = diagnostics(messages, None).map_or_else(|_| Vec::new(), |lint| lint.diagnostics);
+    rows.into_iter()
+        .filter(|row| row.level == vis_lang::Level::Error)
+        .map(|row| TestFailure {
+            test: row.rule,
+            path: row.path,
+            line: row.line,
+            message: row.message,
+        })
+        .collect()
 }
 
 fn suite_counts(line: &str) -> Option<(u32, u32, u32)> {
@@ -779,6 +798,7 @@ mod tests {
             "test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 8 filtered out; finished in 0.00s\n",
             "failures:\n\n---- tests::bad stdout ----\n",
             "thread 'tests::bad' panicked at C:\\repo\\src\\lib.rs:5:9:\nwrong value\n",
+            "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n",
             "\nfailures:\n    tests::bad\n\n",
             "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
         ).into(), ..Default::default() };
@@ -793,7 +813,7 @@ mod tests {
         let failure = &result.failures[0];
         assert_eq!(failure.test, "tests::bad");
         assert_eq!((&*failure.path, failure.line), (r"C:\repo\src\lib.rs", 5));
-        assert!(failure.message.contains("wrong value"));
+        assert_eq!(failure.message, "wrong value");
     }
 
     #[test]
@@ -809,6 +829,7 @@ mod tests {
         assert_eq!(result.total, 0);
         assert!(result.output.contains("error: type mismatch"));
         assert!(!result.output.contains("compiler-message"));
+        assert_eq!(result.failures[0].message, "type mismatch");
     }
 
     #[test]
