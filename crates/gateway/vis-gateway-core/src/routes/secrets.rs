@@ -48,8 +48,7 @@ fn refused(error: SecretError) -> ApiError {
 fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let sid = known(g, &path_id(p, "sid")).await?;
-        g.secrets_load(&sid).await?;
-        let secrets = g.secrets().lock().list(&sid);
+        let secrets = g.with_secrets(&sid, |secrets| secrets.list(&sid)).await?;
         answer(200, json!({"secrets": secrets}))
     })
 }
@@ -97,8 +96,9 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
             hosts,
             created_at: now,
         };
-        g.secrets_load(&sid).await?;
-        g.secrets().lock().put(row.clone()).map_err(refused)?;
+        g.with_secrets(&sid, |secrets| secrets.put(row.clone()))
+            .await?
+            .map_err(refused)?;
         g.services().store.secret_put(row.clone()).await?;
         answer(200, row.info())
     })
@@ -108,11 +108,13 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
     Box::pin(async move {
         let sid = known(g, &path_id(p.clone(), "sid")).await?;
         let name = path_id(p, "name");
-        g.secrets_load(&sid).await?;
-        let own = g
-            .secrets()
-            .lock()
-            .delete(Some(&sid), &name)
+        // A secret that this session stored for every session goes from here too.
+        let (own, global) = g
+            .with_secrets(&sid, |secrets| {
+                let own = secrets.delete(Some(&sid), &name)?;
+                Ok((own, !own && secrets.delete(None, &name)?))
+            })
+            .await?
             .map_err(refused)?;
         let gone = if own {
             g.services()
@@ -120,8 +122,6 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
                 .secret_delete(Some(sid), name.clone())
                 .await?
         } else {
-            // A secret that this session stored for every session goes from here too.
-            let global = g.secrets().lock().delete(None, &name).map_err(refused)?;
             global && g.services().store.secret_delete(None, name.clone()).await?
         };
         answer(200, json!(gone))

@@ -783,7 +783,7 @@ impl<'a> PipeLease<'a> {
                 peer: Some(peer),
                 is_reusable: false,
             }),
-            other => {
+            other @ (Pipe::Busy | Pipe::Closed) => {
                 *state = other;
                 Err(fault(
                     503,

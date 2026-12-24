@@ -1,6 +1,6 @@
 use super::{
-    Entry, EntryRef, Owner, SECRET_PREFIX, ViewGuestAction, ViewRecord, ViewRegistry, id, invalid,
-    invalid_patch,
+    Edit, Entry, EntryRef, Owner, SECRET_PREFIX, ViewGuestAction, ViewRecord, ViewRegistry, id,
+    invalid, invalid_patch,
     materialize::{log_window, matches, node, nonblank},
     publish, publish_at, publish_opened, status,
 };
@@ -8,14 +8,14 @@ use crate::{ApiError, Gateway, services::ApiFuture};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Weak, atomic::Ordering},
+    sync::{Arc, Weak},
 };
 use vis_events::Kind;
 
 #[derive(Debug)]
 pub(super) struct Validation {
     fields: Vec<String>,
-    picture_seq: u64,
+    pub(super) picture_seq: u64,
     deadline: u64,
     errors: Option<Value>,
 }
@@ -27,11 +27,9 @@ struct ValidationTicket<'a> {
 
 impl Drop for ValidationTicket<'_> {
     fn drop(&mut self) {
-        self.entry.validation.lock().remove(&self.id);
-        self.entry
-            .events
-            .lock()
-            .retain(|v| v["request_id"] != self.id);
+        let mut feed = self.entry.feed.state.lock();
+        feed.validations.remove(&self.id);
+        feed.events.retain(|v| v["request_id"] != self.id);
     }
 }
 
@@ -112,7 +110,7 @@ pub(super) fn flatten(items: &Value) -> Vec<&Value> {
     rows
 }
 
-pub(super) fn capture_logs(entry: &Entry, ops: Option<&[Value]>) {
+pub(super) fn capture_logs(row: &mut ViewRecord, ops: Option<&[Value]>) {
     fn logs(nodes: &mut Value, rows: &mut BTreeMap<String, Vec<(String, Value)>>) {
         let Some(nodes) = nodes.as_array_mut() else {
             return;
@@ -144,10 +142,9 @@ pub(super) fn capture_logs(entry: &Entry, ops: Option<&[Value]>) {
             })
             .collect()
     }
-    let mut row = entry.record.lock();
     let ViewRecord {
         view, logs: rows, ..
-    } = &mut *row;
+    } = row;
     if let Some(ops) = ops {
         for op in ops {
             if let Some(id) = op["node_id"].as_str() {
@@ -207,16 +204,19 @@ impl Entry {
 }
 
 fn finish_input(entry: &Entry, reason: &str, values: Option<Value>) -> bool {
-    if !entry.is_open() {
-        return false;
-    }
     let answer = json!({"is_submitted":reason == "submitted","request_id":entry.id(),"reason":reason,
         "values":values.unwrap_or_else(|| json!({}))});
-    entry.record.lock().result = Some(answer);
+    {
+        let mut row = entry.record.lock();
+        if row.result.is_some() {
+            return false;
+        }
+        row.result = Some(answer);
+    }
     if let Some(input) = &entry.worker_input {
         input.end();
     }
-    entry.signal.notify();
+    entry.feed.signal.notify();
     true
 }
 
@@ -402,10 +402,10 @@ impl ViewRegistry {
         ms: u64,
     ) -> Result<Value, ApiError> {
         let clock = &*gw.ports().clock;
-        let serial = entry.signal.serial.load(Ordering::SeqCst);
+        let serial = entry.feed.signal.serial();
         // The form's monotonic timer ends the request. A receipt only waits for it.
         if ms > 0 && entry.is_open() {
-            entry.signal.wait(serial, clock, ms).await;
+            entry.feed.signal.wait(serial, clock, ms).await;
         }
         Ok(json!({"answer":entry.result()}))
     }
@@ -515,9 +515,11 @@ impl ViewRegistry {
                     return Ok(answer);
                 }
             }
+            let base = body["base_seq"].as_u64().filter(|_| is_app);
             if (is_app || name == "reorder")
-                && let Some(base) = body["base_seq"].as_u64()
-                && base != entry.sequence()
+                && body["base_seq"]
+                    .as_u64()
+                    .is_some_and(|base| view["seq"] != base)
             {
                 return Ok(refuse("conflict"));
             }
@@ -526,7 +528,9 @@ impl ViewRegistry {
                     if view["is_cancellable"] == false {
                         return Ok(refuse("not_cancellable"));
                     }
-                    self.settle_input(gw, entry, "cancelled", None).await?;
+                    if !self.settle_input(gw, entry, "cancelled", None).await? {
+                        return Ok(refuse("closed"));
+                    }
                 }
                 "interrupt" => {
                     self.close(
@@ -626,9 +630,10 @@ impl ViewRegistry {
                             }
                         }
                         self.stash_secrets(secrets);
-                        self.settle_input(gw, entry, "submitted", Some(values))
+                        let is_first = self
+                            .settle_input(gw, entry, "submitted", Some(values))
                             .await?;
-                        return Ok(answer);
+                        return Ok(if is_first { answer } else { refuse("closed") });
                     }
                     if let Some(outcome) = self.guest(gw, entry, &body).await? {
                         return Ok(outcome);
@@ -651,11 +656,11 @@ impl ViewRegistry {
                         let ticket = ValidationTicket { entry, id: id(gw)? };
                         let clock = &*gw.ports().clock;
                         let deadline = clock.monotonic_ms().saturating_add(5_000);
-                        entry.validation.lock().insert(
+                        entry.feed.state.lock().validations.insert(
                             ticket.id.clone(),
                             Validation {
                                 fields: checked.clone(),
-                                picture_seq: entry.sequence(),
+                                picture_seq: view["seq"].as_u64().unwrap_or_default(),
                                 deadline,
                                 errors: None,
                             },
@@ -666,7 +671,7 @@ impl ViewRegistry {
                         }
                         entry.event("validate", event, now);
                         loop {
-                            let serial = entry.signal.serial.load(Ordering::SeqCst);
+                            let serial = entry.feed.signal.serial();
                             if self.current(entry)
                                 && entry.is_open()
                                 && let Some(key) = nonblank(&body["idempotency_key"])
@@ -679,8 +684,10 @@ impl ViewRegistry {
                                 return Ok(refuse(reason));
                             }
                             let errors = entry
-                                .validation
+                                .feed
+                                .state
                                 .lock()
+                                .validations
                                 .get_mut(&ticket.id)
                                 .and_then(|row| row.errors.take());
                             let left = deadline.saturating_sub(clock.monotonic_ms());
@@ -693,7 +700,7 @@ impl ViewRegistry {
                                 }
                                 break;
                             }
-                            entry.signal.wait(serial, clock, left).await;
+                            entry.feed.signal.wait(serial, clock, left).await;
                         }
                     }
                     let mut ops = Vec::new();
@@ -704,8 +711,10 @@ impl ViewRegistry {
                         let id = field["id"].as_str().unwrap_or_default();
                         json!({"op":"set-value","node_id":id,"value":values[id]})
                     }));
-                    self.submit_live(gw, entry, &body, values, ops, &mut answer)
-                        .await?;
+                    let edit = self.submit_live(gw, entry, &body, &view, values, ops, &mut answer);
+                    if let Some(reason) = edit.await? {
+                        return Ok(refuse(reason));
+                    }
                 }
                 "change" => {
                     let Some(target) = target.filter(|n| known_field(n)) else {
@@ -717,15 +726,15 @@ impl ViewRegistry {
                     let Some(id) = node_id else {
                         return Ok(refuse("unknown_node"));
                     };
-                    self.apply(
-                        gw,
-                        entry,
-                        vec![json!({"op":"set-value","node_id":id,"value":body["value"]})],
-                    )
-                    .await?;
-                    entry.event("change", json!({"node_id":id,"value":body["value"]}), now);
+                    let seq = self.edit_node(gw, entry, id, base, |_| Edit {
+                        ops: vec![json!({"op":"set-value","node_id":id,"value":body["value"]})],
+                        event: Some(("change", json!({"node_id":id,"value":body["value"]}))),
+                    });
+                    match seq.await? {
+                        Ok(seq) => answer["seq"] = json!(seq),
+                        Err(reason) => return Ok(refuse(reason)),
+                    }
                     answer["node_id"] = json!(id);
-                    answer["seq"] = json!(entry.sequence());
                 }
                 "select" => {
                     let Some(target) = target else {
@@ -738,13 +747,13 @@ impl ViewRegistry {
                         return Ok(refuse("unknown_node"));
                     };
                     let item_ids = body["item_ids"].clone();
-                    self.apply(
-                        gw,
-                        entry,
-                        vec![json!({"op":"set","node_id":id,"selected_ids":item_ids})],
-                    )
-                    .await?;
-                    entry.event("select", json!({"node_id":id,"item_ids":item_ids}), now);
+                    let seq = self.edit_node(gw, entry, id, base, |_| Edit {
+                        ops: vec![json!({"op":"set","node_id":id,"selected_ids":item_ids})],
+                        event: Some(("select", json!({"node_id":id,"item_ids":item_ids}))),
+                    });
+                    if let Err(reason) = seq.await? {
+                        return Ok(refuse(reason));
+                    }
                     answer["node_id"] = json!(id);
                     answer["item_ids"] = item_ids;
                 }
@@ -764,15 +773,21 @@ impl ViewRegistry {
                     let Some(id) = node_id else {
                         return Ok(refuse("unknown_node"));
                     };
-                    if let Some(n) = target["clicks"].as_u64().filter(|_| !is_copy) {
-                        self.apply(
-                            gw,
-                            entry,
-                            vec![json!({"op":"set","node_id":id,"clicks":n.saturating_add(1)})],
-                        )
-                        .await?;
+                    let press = super::logic::press_event(id, copy);
+                    if is_copy || !target["clicks"].is_u64() {
+                        entry.event("activate", press, now);
+                    } else {
+                        let seq = self.edit_node(gw, entry, id, None, |node| {
+                            let clicks = node["clicks"].as_u64().unwrap_or_default();
+                            Edit {
+                                ops: vec![json!({"op":"set","node_id":id,"clicks":clicks.saturating_add(1)})],
+                                event: Some(("activate", press)),
+                            }
+                        });
+                        if let Err(reason) = seq.await? {
+                            return Ok(refuse(reason));
+                        }
                     }
-                    entry.event("activate", super::logic::press_event(id, copy), now);
                     answer["node_id"] = json!(id);
                 }
                 "reorder" => {
@@ -830,6 +845,33 @@ impl ViewRegistry {
         })
     }
 
+    /// Change the node `id` for a person and record the event. The refusal says
+    /// why the node cannot change. `base` is the sequence that the person saw.
+    async fn edit_node(
+        &self,
+        gw: &Gateway,
+        entry: &Entry,
+        id: &str,
+        base: Option<u64>,
+        make: impl FnOnce(&Value) -> Edit,
+    ) -> Result<Result<u64, &'static str>, ApiError> {
+        let mut refusal = "closed";
+        let seq = self
+            .edit(gw, entry, |view| {
+                if base.is_some_and(|base| view["seq"] != base) {
+                    refusal = "conflict";
+                    return Ok(None);
+                }
+                let Some(target) = node(&view["nodes"], id) else {
+                    refusal = "unknown_node";
+                    return Ok(None);
+                };
+                Ok(Some(make(target)))
+            })
+            .await?;
+        Ok(seq.ok_or(refusal))
+    }
+
     fn submit_refusal(&self, entry: &Entry, picture: &Value) -> Option<&'static str> {
         if !self.current(entry) {
             Some("stale")
@@ -873,27 +915,34 @@ impl ViewRegistry {
         let call = ViewGuestAction {
             owner,
             session: entry.sid(),
-            view_id: entry.id(),
+            view_id: entry.id().to_owned(),
             action: action.clone(),
         };
         gw.services().views.action(call).await
     }
 
+    /// Record a checked submission. The value is the reason of a refusal.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one submission needs the request, its picture and its checked values"
+    )]
     async fn submit_live(
         &self,
         gw: &Gateway,
         entry: &Entry,
         request: &Value,
+        picture: &Value,
         values: Value,
         mut ops: Vec<Value>,
         ans: &mut Value,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Option<&'static str>, ApiError> {
         let now = gw.ports().clock.wall_ms();
         let mut event = json!({"values":values});
         if let Some(node_id) = request.get("node_id") {
             event["node_id"] = node_id.clone();
             ans["node_id"] = node_id.clone();
         }
+        let mut receipt = Value::Null;
         if entry.is_app() {
             let submission_id = id(gw)?;
             let key = nonblank(&request["idempotency_key"]).unwrap_or(&submission_id);
@@ -903,30 +952,44 @@ impl ViewRegistry {
                 .flatten()
                 .map(|(id, value)| json!({"node_id":id,"value":value}))
                 .collect::<Vec<_>>();
-            let mut receipt = json!({"id":submission_id,"idempotency_key":key,"status":"accepted","created_at":now,"updated_at":now,"values":fields,"comments":[]});
+            receipt = json!({"id":submission_id,"idempotency_key":key,"status":"accepted","created_at":now,"updated_at":now,"values":fields,"comments":[]});
             for k in ["node_id", "revision"] {
                 if let Some(v) = request.get(k) {
                     receipt[k] = v.clone();
                 }
             }
-            let picture = entry.picture();
-            if let Some(old) = find_receipt(&picture, key) {
-                ans["submission"] = old.clone();
-                ans["seq"] = json!(entry.sequence());
-                return Ok(());
-            }
             ops.push(json!({"op":"submission","submission":receipt}));
             event["submission_id"] = json!(submission_id);
-            ans["submission"] = receipt;
         }
-        if !ops.is_empty() {
-            self.apply(gw, entry, ops).await?;
+        let mut refusal = Some("closed");
+        let seq = self
+            .edit(gw, entry, |view| {
+                if let Some(old) = receipt["idempotency_key"]
+                    .as_str()
+                    .and_then(|key| find_receipt(view, key))
+                {
+                    receipt = old.clone();
+                    refusal = None;
+                    return Ok(None);
+                }
+                if view["seq"] != picture["seq"] {
+                    refusal = Some("stale");
+                    return Ok(None);
+                }
+                Ok(Some(Edit {
+                    ops,
+                    event: Some(("submit", event)),
+                }))
+            })
+            .await?;
+        if seq.is_none() && refusal.is_some() {
+            return Ok(refusal);
         }
         if entry.is_app() {
-            ans["seq"] = json!(entry.sequence());
+            ans["submission"] = receipt;
+            ans["seq"] = json!(seq.unwrap_or_else(|| entry.sequence()));
         }
-        entry.event("submit", event, now);
-        Ok(())
+        Ok(None)
     }
 
     pub(crate) fn validate(
@@ -937,15 +1000,17 @@ impl ViewRegistry {
     ) -> Result<Value, ApiError> {
         let key = nonblank(&body["request_id"])
             .ok_or_else(|| invalid_patch("request_id must name a validation"))?;
-        let mut pending = entry.validation.lock();
         let is_open = self.current(entry) && entry.is_open();
+        let (is_stale, seq) = (entry.is_stale(), entry.sequence());
+        let now = gw.ports().clock.monotonic_ms();
+        let mut feed = entry.feed.state.lock();
         let accepted = if is_open
-            && !entry.is_stale()
-            && let Some(row) = pending.get_mut(key).filter(|v| {
-                v.errors.is_none()
-                    && v.picture_seq == entry.sequence()
-                    && gw.ports().clock.monotonic_ms() < v.deadline
-            }) {
+            && !is_stale
+            && let Some(row) = feed
+                .validations
+                .get_mut(key)
+                .filter(|v| v.errors.is_none() && v.picture_seq == seq && now < v.deadline)
+        {
             let errors = body["errors"]
                 .as_object()
                 .into_iter()
@@ -965,9 +1030,9 @@ impl ViewRegistry {
         } else {
             false
         };
-        drop(pending);
+        drop(feed);
         if accepted {
-            entry.signal.notify();
+            entry.feed.signal.notify();
         }
         Ok(json!({"view_id":entry.id(),"is_open":is_open,"is_accepted":accepted}))
     }
@@ -982,37 +1047,22 @@ impl ViewRegistry {
             if !entry.is_app() {
                 return Err(invalid_patch("submission is only for an app"));
             }
-            if !entry.is_open() {
+            let now = gw.ports().clock.wall_ms();
+            let mut row = Value::Null;
+            let make = |view: &Value| {
+                let is_moved;
+                (row, is_moved) = move_submission(view, body, now)?;
+                Ok(is_moved.then(|| vec![json!({"op":"submission","submission":row})].into()))
+            };
+            let seq = self.edit(gw, entry, make).await?;
+            if row.is_null() {
                 return Ok(status(entry));
             }
-            let v = entry.picture();
-            let mut row = v["submissions"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|r| r["id"] == body["submission_id"])
-                .cloned()
-                .ok_or_else(|| invalid_patch("no such submission"))?;
-            let steps = ["accepted", "delivered", "processing", "answered", "failed"];
-            let from = steps.iter().position(|v| row["status"] == *v).unwrap_or(0);
-            let to = steps
-                .iter()
-                .position(|v| body["status"] == *v)
-                .ok_or_else(|| invalid_patch("status must name a submission status"))?;
-            if from == to {
-                return Ok(json!({"view_id":entry.id(),"is_open":true,"submission":row}));
+            let mut answer = json!({"view_id":entry.id(),"is_open":true,"submission":row});
+            if let Some(seq) = seq {
+                answer["seq"] = json!(seq);
             }
-            if from >= 3 || from > to {
-                return Err(invalid_patch("the submission cannot move to that status"));
-            }
-            row["status"] = body["status"].clone();
-            row["updated_at"] = json!(gw.ports().clock.wall_ms());
-            if let Some(note) = nonblank(&body["note"]) {
-                row["note"] = json!(note);
-            }
-            self.apply(gw, entry, vec![json!({"op":"submission","submission":row})])
-                .await?;
-            Ok(json!({"view_id":entry.id(),"is_open":true,"submission":row,"seq":entry.sequence()}))
+            Ok(answer)
         })
     }
 
@@ -1034,56 +1084,101 @@ impl ViewRegistry {
             if let Some(reply) = self.guest(gw, entry, &action).await? {
                 return Ok(reply);
             }
-            let pic = entry.picture();
             let node_id = body["node_id"].as_str().unwrap_or_default();
-            let target = node(&pic["nodes"], node_id).ok_or_else(|| {
-                invalid_patch(format!("app {} has no node {node_id}", entry.id()))
-            })?;
-            if target["type"] != "thread"
-                || body.get("thread_id").is_some()
-                || body.get("item_id").is_some()
-                || body.get("anchor").is_some()
-            {
-                return Err(invalid_patch(
-                    "reply needs a thread node or a supported thread reference",
-                ));
-            }
-            let mut messages = target["messages"].clone();
             let message_id = id(gw)?;
             let now = gw.ports().clock.wall_ms();
-            let mut message = json!({"id":message_id,"author":{"kind":"extension","name":entry.record.lock().owner.name().unwrap_or_else(||"Vis".into())},"body":body["body"],"created_at":now});
+            let author = entry.record.lock().owner.name();
+            let message = json!({"id":message_id,"author":{"kind":"extension","name":author.unwrap_or_else(|| "Vis".into())},"body":body["body"],"created_at":now});
             let mut answer = json!({"view_id":entry.id(),"is_open":true,"node_id":node_id,"thread_id":node_id,"message_id":message_id});
-            let mut receipt = None;
-            if let Some(id) = nonblank(&body["submission_id"]) {
-                let mut row = pic["submissions"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|row| row["id"] == id)
-                    .cloned()
-                    .ok_or_else(|| {
-                        invalid_patch(format!("app {} has no submission {id}", entry.id()))
-                    })?;
-                message["submission_id"] = json!(id);
-                if row["status"] != "answered" && row["status"] != "failed" {
-                    row["status"] = json!("answered");
-                    row["updated_at"] = json!(now);
-                    receipt = Some(json!({"op":"submission","submission":row}));
+            let make = |view: &Value| {
+                let (ops, submission) = reply_ops(entry.id(), view, body, message, now)?;
+                if let Some(submission) = submission {
+                    answer["submission"] = submission;
                 }
-                answer["submission"] = row;
-            }
-            if let Some(list) = messages.as_array_mut() {
-                list.push(message);
-            }
-            let mut ops = vec![
-                json!({"op":"thread","node_id":node_id,"thread":{"id":node_id,"messages":messages}}),
-            ];
-            ops.extend(receipt);
-            self.apply(gw, entry, ops).await?;
-            answer["seq"] = json!(entry.sequence());
+                Ok(Some(ops.into()))
+            };
+            let seq = self.edit(gw, entry, make).await?;
+            let Some(seq) = seq else {
+                return Ok(status(entry));
+            };
+            answer["seq"] = json!(seq);
             Ok(answer)
         })
     }
+}
+
+/// The submission that `body` names after its step, and whether it moved.
+fn move_submission(view: &Value, body: &Value, now: u64) -> Result<(Value, bool), ApiError> {
+    let mut row = submission_row(view, &body["submission_id"])
+        .ok_or_else(|| invalid_patch("no such submission"))?;
+    let steps = ["accepted", "delivered", "processing", "answered", "failed"];
+    let from = steps.iter().position(|v| row["status"] == *v).unwrap_or(0);
+    let to = steps
+        .iter()
+        .position(|v| body["status"] == *v)
+        .ok_or_else(|| invalid_patch("status must name a submission status"))?;
+    if from == to {
+        return Ok((row, false));
+    }
+    if from >= 3 || from > to {
+        return Err(invalid_patch("the submission cannot move to that status"));
+    }
+    row["status"] = body["status"].clone();
+    row["updated_at"] = json!(now);
+    if let Some(note) = nonblank(&body["note"]) {
+        row["note"] = json!(note);
+    }
+    Ok((row, true))
+}
+
+fn submission_row(view: &Value, id: &Value) -> Option<Value> {
+    let rows = view["submissions"].as_array()?;
+    rows.iter().find(|row| row["id"] == *id).cloned()
+}
+
+/// The ops that add `message` to a thread, and the submission that it answers.
+fn reply_ops(
+    app: &str,
+    view: &Value,
+    body: &Value,
+    mut message: Value,
+    now: u64,
+) -> Result<(Vec<Value>, Option<Value>), ApiError> {
+    let node_id = body["node_id"].as_str().unwrap_or_default();
+    let target = node(&view["nodes"], node_id)
+        .ok_or_else(|| invalid_patch(format!("app {app} has no node {node_id}")))?;
+    if target["type"] != "thread"
+        || body.get("thread_id").is_some()
+        || body.get("item_id").is_some()
+        || body.get("anchor").is_some()
+    {
+        return Err(invalid_patch(
+            "reply needs a thread node or a supported thread reference",
+        ));
+    }
+    let mut submission = nonblank(&body["submission_id"])
+        .map(|id| {
+            submission_row(view, &json!(id))
+                .ok_or_else(|| invalid_patch(format!("app {app} has no submission {id}")))
+        })
+        .transpose()?;
+    let mut receipt = None;
+    if let Some(row) = &mut submission {
+        message["submission_id"] = row["id"].clone();
+        if row["status"] != "answered" && row["status"] != "failed" {
+            row["status"] = json!("answered");
+            row["updated_at"] = json!(now);
+            receipt = Some(json!({"op":"submission","submission":row}));
+        }
+    }
+    let mut messages = target["messages"].clone();
+    if let Some(list) = messages.as_array_mut() {
+        list.push(message);
+    }
+    let mut ops =
+        vec![json!({"op":"thread","node_id":node_id,"thread":{"id":node_id,"messages":messages}})];
+    ops.extend(receipt);
+    Ok((ops, submission))
 }
 
 async fn wait_input(
@@ -1094,11 +1189,11 @@ async fn wait_input(
 ) -> Option<Value> {
     let response = async {
         loop {
-            let serial = entry.signal.serial.load(Ordering::SeqCst);
+            let serial = entry.feed.signal.serial();
             if let Some(answer) = entry.result() {
                 return answer;
             }
-            entry.signal.wait(serial, clock, 30_000).await;
+            entry.feed.signal.wait(serial, clock, 30_000).await;
         }
     };
     let mut response = std::pin::pin!(response);

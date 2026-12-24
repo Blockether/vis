@@ -4,10 +4,10 @@ use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
-    secrets::SecretRow,
+    secrets::{Origin, SecretRow, Source},
     services::Services,
     store::{Session, SessionFacts, Store, StoreFuture},
-    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+    testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
 };
 
 const SID: &str = "00000000-0000-4000-8000-000000000055";
@@ -214,4 +214,58 @@ fn bad_requests_are_refused() {
         Some(json!({"value":"v","hosts":[""]})),
     );
     assert_eq!(hosts.0, 400);
+}
+
+/// A jailed session with one stored secret.
+struct Jailed;
+
+impl Store for Jailed {
+    fn session_get(&self, _: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn secret_jail(&self, _: String) -> StoreFuture<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn secret_rows(&self, session: String) -> StoreFuture<'_, Vec<SecretRow>> {
+        Box::pin(async move {
+            Ok(vec![SecretRow {
+                session: Some(session),
+                name: "DB_PASSWORD".into(),
+                kind: "password".into(),
+                source: Source::User,
+                value: "hunter2-long-value".into(),
+                hosts: None,
+                created_at: 1,
+            }])
+        })
+    }
+}
+
+#[test]
+fn a_reset_never_lets_a_secret_through() {
+    race(
+        || {
+            Gateway::with_services(
+                Config::default(),
+                Ports {
+                    clock: Arc::new(ManualClock::new(1)),
+                    random: Arc::new(CountedIds::default()),
+                    spawner: Arc::new(InlineSpawner),
+                },
+                Readiness::Ready,
+                Services {
+                    store: Arc::new(Jailed),
+                    ..Services::default()
+                },
+            )
+        },
+        |gw| {
+            let masked = ready(gw.secrets_mask(SID, "pw hunter2-long-value", Origin::Tool));
+            assert_eq!(masked.unwrap(), "pw [secret:DB_PASSWORD]");
+        },
+        |gw| gw.secrets().lock().reset(),
+        |_| (),
+    );
 }

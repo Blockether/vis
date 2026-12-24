@@ -80,7 +80,10 @@ fn app_settings_decide_the_surfaces_that_a_reader_gets() {
 use serde_json::{Value, json};
 use std::{
     future::Future,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     task::{Context, Waker},
 };
 use vis_gateway_core::{
@@ -88,7 +91,7 @@ use vis_gateway_core::{
     ports::Readiness,
     services::Services,
     store::{Session, SessionFacts, Store, StoreFuture},
-    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+    testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     views::{Owner, WorkerViews},
 };
 use vis_testkit::{assert_schema, load_fixture};
@@ -1135,4 +1138,162 @@ fn an_sdk_patch_refusal_names_the_node_fault_as_an_invalid_request() {
     let toggle = json!({"ops":[{"op":"add-node","node_spec":{"id":"pick","type":"toggle",
         "options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}}]});
     call(&g, "PATCH", &route, &a, toggle, 200);
+}
+
+struct Shared {
+    gw: Gateway,
+    lease: String,
+    route: String,
+}
+
+fn shared(nodes: &Value) -> Shared {
+    let gw = setup();
+    let lease = lease(&gw);
+    let (_, route) = open(&gw, &lease, nodes, &[]);
+    Shared { gw, lease, route }
+}
+
+impl Shared {
+    fn patch(&self, node: &str) {
+        let patch = json!({"ops":[{"op":"set","node_id":node,"text":"new"}]});
+        call(&self.gw, "PATCH", &self.route, &self.lease, patch, 200);
+    }
+
+    fn act(&self, action: Value) -> Value {
+        let path = format!("{}/actions", self.route);
+        call(&self.gw, "POST", &path, "", action, 200)
+    }
+
+    fn view(&self) -> Value {
+        let path = format!("{}/state", self.route);
+        call(&self.gw, "GET", &path, &self.lease, Value::Null, 200)["view"].clone()
+    }
+
+    fn events(&self) -> Value {
+        let path = format!("{}/events?after=0", self.route);
+        call(&self.gw, "GET", &path, &self.lease, Value::Null, 200)
+    }
+}
+
+#[test]
+fn two_patches_at_once_both_stay() {
+    let nodes = json!([{"id":"a","type":"paragraph","text":"old"},{"id":"b","type":"paragraph","text":"old"}]);
+    race(
+        || shared(&nodes),
+        |app| app.patch("a"),
+        |app| app.patch("b"),
+        |app| {
+            let view = app.view();
+            assert_eq!(view["seq"], 2);
+            assert_eq!(view["nodes"][0]["text"], "new");
+            assert_eq!(view["nodes"][1]["text"], "new");
+        },
+    );
+}
+
+#[test]
+fn two_presses_at_once_make_two_events_and_two_clicks() {
+    let nodes = json!([{"id":"go","type":"button","label":"Go","action":"activate","is_disabled":false,"clicks":0}]);
+    let press = |app: &Shared| {
+        app.act(json!({"action":"activate","node_id":"go"}));
+    };
+    race(
+        || shared(&nodes),
+        press,
+        press,
+        |app| {
+            assert_eq!(app.view()["nodes"][0]["clicks"], 2);
+            let page = app.events();
+            assert_eq!(page["events"][0]["seq"], 1);
+            assert_eq!(page["events"][1]["seq"], 2);
+            assert_eq!(page["cursor"], 2);
+        },
+    );
+}
+
+#[test]
+fn one_key_submits_once() {
+    let nodes = json!([{"id":"name","type":"plaintext","label":"Name"}]);
+    let submit = |app: &Shared| {
+        app.act(json!({"action":"submit","values":{"name":"x"},"idempotency_key":"same-key-1"}));
+    };
+    race(
+        || shared(&nodes),
+        submit,
+        submit,
+        |app| {
+            assert_eq!(app.view()["submissions"].as_array().unwrap().len(), 1);
+            assert_eq!(app.events()["cursor"], 1);
+        },
+    );
+}
+
+const SID: &str = "00000000-0000-4000-8000-000000000001";
+
+#[test]
+fn an_input_takes_one_of_two_answers() {
+    let submit = |(gw, id, accepted): &(Gateway, String, AtomicU64)| {
+        let path = format!("/v1/sessions/{SID}/views/{id}/actions");
+        let submit = json!({"action":"submit","values":{"name":"x"}});
+        let answer = ready(gw.handle(request("POST", &path, "", submit)));
+        // A late answer finds a closed view (404) or a refusal.
+        if answer.status == 200 && body(answer, 200)["is_accepted"] == true {
+            accepted.fetch_add(1, Ordering::SeqCst);
+        }
+    };
+    race(
+        || {
+            let gw = setup_store(Arc::new(ManualClock::new(10_000)), Arc::new(ViewSession));
+            let body = json!({"title":"Name","timeout_ms":0,"nodes":[{"id":"name","type":"plaintext","label":"Name"}]});
+            let opened = ready(gw.views().open_input(&gw, SID, Owner::Guest, body)).unwrap();
+            let id = opened["request_id"].as_str().unwrap().to_owned();
+            (gw, id, AtomicU64::new(0))
+        },
+        submit,
+        submit,
+        |(_, _, accepted)| assert_eq!(accepted.into_inner(), 1),
+    );
+}
+
+#[test]
+fn a_new_generation_opens_the_same_app_and_keeps_each_event() {
+    let open = |gw: &Gateway| {
+        let binding = Arc::new(ExtensionGeneration::default());
+        binding.active.store(true, Ordering::SeqCst);
+        let view = json!({"title":"Board","key":"board","placement":"attachment",
+            "nodes":[{"id":"go","type":"button","label":"Go","action":"activate","is_disabled":false}]});
+        let envelope = json!({"op":"open","view":view});
+        let opened = gw
+            .views()
+            .extension_live(gw, Some(SID), "sample", binding, envelope);
+        ready(opened).unwrap()
+    };
+    let setup = || setup_store(Arc::new(ManualClock::new(10_000)), Arc::new(ViewSession));
+    let reopen = |gw: &Gateway| drop(open(gw));
+    race(setup, reopen, reopen, |gw| {
+        let path = format!("/v1/sessions/{SID}?include=live_views");
+        let views = call(&gw, "GET", &path, "", Value::Null, 200)["live_views"]["views"].clone();
+        assert_eq!(views.as_array().unwrap().len(), 1);
+    });
+    race(
+        || {
+            let gw = setup();
+            let id = open(&gw)["view_id"].as_str().unwrap().to_owned();
+            (gw, id, AtomicU64::new(0))
+        },
+        |(gw, id, accepted)| {
+            let path = format!("/v1/sessions/{SID}/views/{id}/actions");
+            let press = json!({"action":"activate","node_id":"go"});
+            // A press on the replaced generation is refused, not lost.
+            if call(gw, "POST", &path, "", press, 200)["is_accepted"] == true {
+                accepted.fetch_add(1, Ordering::SeqCst);
+            }
+        },
+        |(gw, ..)| reopen(gw),
+        |(gw, id, accepted)| {
+            let opened = open(&gw);
+            assert_eq!(opened["view_id"], id);
+            assert_eq!(opened["events_cursor"], accepted.into_inner());
+        },
+    );
 }

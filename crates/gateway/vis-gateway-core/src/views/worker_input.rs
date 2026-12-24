@@ -9,7 +9,6 @@ use super::{
 use crate::{ApiError, Gateway, ports::Clock};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 use vis_codec::lock::Lock;
 
 const VALIDATE_MS: u64 = 10_000;
@@ -79,7 +78,7 @@ impl ViewRegistry {
 
 impl WorkerReceipt {
     pub fn id(&self) -> String {
-        self.0.id()
+        self.0.id().to_owned()
     }
 
     #[expect(
@@ -95,12 +94,14 @@ impl WorkerReceipt {
         let input = self.input();
         let deadline = clock.monotonic_ms().saturating_add(wait_ms.min(60_000));
         loop {
-            let serial = entry.signal.serial.load(Ordering::SeqCst);
+            let serial = entry.feed.signal.serial();
             if let Some(answer) = entry.result() {
+                // A form that closed under a submission gives no secret away.
+                let handles = (answer["is_submitted"] == true).then(|| input.handles.take());
                 return InputDelivery {
                     value: answer,
                     masked: vec![],
-                    handles: input.handles.take(),
+                    handles: handles.unwrap_or_default(),
                 };
             }
             let now = clock.monotonic_ms();
@@ -128,7 +129,7 @@ impl WorkerReceipt {
                     handles: vec![],
                 };
             }
-            entry.signal.wait(serial, clock, remaining).await;
+            entry.feed.signal.wait(serial, clock, remaining).await;
         }
     }
 
@@ -180,7 +181,7 @@ impl WorkerReceipt {
             }
         };
         pending.verdict = Some(message);
-        self.0.signal.notify();
+        self.0.feed.signal.notify();
         Ok(json!({"is_validated":true}))
     }
 
@@ -291,7 +292,18 @@ impl Input {
             }
             answer
         };
-        if self.round.lock().is_some() {
+        let clock = &*gw.ports().clock;
+        let deadline = clock.monotonic_ms().saturating_add(VALIDATE_MS);
+        let is_busy = {
+            let mut round = self.round.lock();
+            let is_busy = round.is_some();
+            round.get_or_insert(Round {
+                deadline,
+                pending: None,
+            });
+            is_busy
+        };
+        if is_busy {
             let errors = self
                 .fields
                 .iter()
@@ -302,12 +314,6 @@ impl Input {
                 .collect();
             return Ok(refused(answer, "invalid", errors));
         }
-        let clock = &*gw.ports().clock;
-        let deadline = clock.monotonic_ms().saturating_add(VALIDATE_MS);
-        self.round.replace(Some(Round {
-            deadline,
-            pending: None,
-        }));
         let _release = Submission(self);
         let mut values = Map::new();
         let mut errors = Map::new();
@@ -408,10 +414,10 @@ impl Input {
                 verdict: None,
             });
         }
-        entry.signal.notify();
+        entry.feed.signal.notify();
         let clock = &*gw.ports().clock;
         loop {
-            let serial = entry.signal.serial.load(Ordering::SeqCst);
+            let serial = entry.feed.signal.serial();
             if !entry.is_open() {
                 return Ok(Some("The form is closed.".into()));
             }
@@ -429,7 +435,7 @@ impl Input {
             if remaining == 0 {
                 return Ok(Some("The validator did not reply in time.".into()));
             }
-            entry.signal.wait(serial, clock, remaining).await;
+            entry.feed.signal.wait(serial, clock, remaining).await;
         }
     }
 }

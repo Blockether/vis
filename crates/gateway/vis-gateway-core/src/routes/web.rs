@@ -1,6 +1,6 @@
 use crate::{ApiError, Gateway, Method, Params, Request, Response, services::ApiFuture};
 use serde_json::{Value, json};
-use std::sync::atomic::Ordering;
+use std::collections::BTreeMap;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/web/launches", mint),
@@ -11,6 +11,29 @@ pub(super) const ROUTES: super::Area = &[
 ];
 
 const TTL_MS: u64 = 5 * 60 * 1000;
+
+/// The one-time codes of `vis-agent web`.
+#[derive(Debug, Default)]
+pub(crate) struct Launches {
+    /// Each code with the wall time when it expires.
+    codes: BTreeMap<String, u64>,
+    /// A browser can suspend a tab and has no process lease. After its first
+    /// launch the gateway stays up for reloads until the operator stops it.
+    is_opened: bool,
+}
+
+impl Launches {
+    /// Whether a browser opened, or can still open, the web client.
+    pub(crate) fn is_used(&self, now: u64) -> bool {
+        self.is_opened || self.codes.values().any(|expiry| *expiry > now)
+    }
+
+    fn redeem(&mut self, code: &str, now: u64) -> bool {
+        let is_valid = self.codes.remove(code).is_some_and(|expiry| expiry > now);
+        self.is_opened |= is_valid;
+        is_valid
+    }
+}
 
 fn mint<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
@@ -35,7 +58,7 @@ fn mint<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .replace('/', "_");
         let now = g.ports.clock.wall_ms();
         let expires = now.saturating_add(TTL_MS);
-        let mut codes = g.launches.lock();
+        let codes = &mut g.web.lock().codes;
         codes.retain(|_, expiry| *expiry > now);
         if codes.len() >= 1024 {
             return Err(ApiError::new(
@@ -59,17 +82,14 @@ fn redeem<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             .await
             .ok()
             .and_then(|body| body["code"].as_str().map(|s| s.trim().to_owned()));
-        let expiry = code.and_then(|code| g.launches.lock().remove(&code));
-        if !expiry.is_some_and(|expires| expires > g.ports.clock.wall_ms()) {
+        let now = g.ports.clock.wall_ms();
+        if !code.is_some_and(|code| g.web.lock().redeem(&code, now)) {
             return Err(ApiError::new(
                 404,
                 "launch-not-found",
                 "This launch link was already used or has expired. Run `vis-agent web` again.",
             ));
         }
-        // A browser can suspend a tab and has no process lease. Keep its gateway
-        // available for reloads until the operator stops it.
-        g.web_opened.store(true, Ordering::SeqCst);
         let mut grant =
             json!({"gateway_id":g.id,"token":g.config.token,"require_token":g.requires_token()});
         if let Some(name) = g.status().await.get("machine_name") {
@@ -301,9 +321,24 @@ mod tests {
     use crate::{
         Body, Config, Ports,
         ports::Readiness,
-        testing::{CountedIds, InlineSpawner, ManualClock, ready},
+        testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     };
     use std::sync::Arc;
+    use vis_codec::lock::Lock;
+
+    #[test]
+    fn a_launch_keeps_the_gateway_in_use_at_each_moment() {
+        race(
+            || {
+                let launches = Lock::new(Launches::default());
+                launches.lock().codes.insert("code".into(), 10);
+                launches
+            },
+            |web| assert!(web.lock().redeem("code", 1)),
+            |web| assert!(web.lock().is_used(1)),
+            |web| assert!(web.lock().is_used(20)),
+        );
+    }
 
     #[test]
     fn launch_needs_a_secret_and_redeems_only_once_before_expiry() {

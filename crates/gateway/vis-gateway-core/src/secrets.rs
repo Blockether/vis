@@ -556,12 +556,17 @@ impl Gateway {
         if !self.secrets_redact() {
             return Ok(text.to_owned());
         }
-        self.secrets_load(session).await?;
-        if !self.secrets.lock().is_jailed(session) {
-            return Ok(text.to_owned());
-        }
         let now = i64::try_from(self.ports().clock.wall_ms()).unwrap_or(i64::MAX);
-        let masked = self.secrets.lock().mask(session, text, now);
+        let masked = self
+            .with_secrets(session, |secrets| {
+                secrets
+                    .is_jailed(session)
+                    .then(|| secrets.mask(session, text, now))
+            })
+            .await?;
+        let Some(masked) = masked else {
+            return Ok(text.to_owned());
+        };
         self.secrets_announce(session, masked.found, origin).await?;
         Ok(masked.text)
     }
@@ -603,6 +608,23 @@ impl Gateway {
             self.secrets.lock().reset();
         }
         Ok(gone)
+    }
+
+    /// Run `work` while the secrets of `session` are loaded. A reset can empty them
+    /// between `secrets_load` and a later lock; then a jailed session looks like one
+    /// without a jail.
+    pub async fn with_secrets<T>(
+        &self,
+        session: &str,
+        work: impl FnOnce(&mut Secrets) -> T,
+    ) -> Result<T, StoreError> {
+        loop {
+            self.secrets_load(session).await?;
+            let mut secrets = self.secrets.lock();
+            if secrets.is_loaded(session) {
+                return Ok(work(&mut secrets));
+            }
+        }
     }
 
     /// Load the stored secrets of `session`, and whether it runs jailed, unless they

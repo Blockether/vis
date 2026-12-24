@@ -216,7 +216,7 @@ impl ViewRegistry {
             }
             if entry.is_app() {
                 entry.record.lock().view["is_stale"] = json!(true);
-                entry.clear_validations();
+                entry.feed.clear_validations(u64::MAX);
                 self.notify_watches(&entry);
                 let _ = publish_opened(gw, &entry, entry.picture()).await;
             } else {
@@ -240,7 +240,7 @@ impl ViewRegistry {
         if !entry.is_stale() {
             return Ok(true);
         }
-        let (session, view_id) = (entry.sid(), entry.id());
+        let (session, view_id) = (entry.sid(), entry.id().to_owned());
         let call = {
             let row = entry.record.lock();
             let (Owner::Extension(extension), Some(hook), Some(key)) =
@@ -260,7 +260,7 @@ impl ViewRegistry {
             return Ok(false);
         }
         Ok(self
-            .get(entry.sid().as_deref(), &entry.id())
+            .get(entry.sid().as_deref(), entry.id())
             .is_some_and(|active| active.is_open() && !active.is_stale()))
     }
 }

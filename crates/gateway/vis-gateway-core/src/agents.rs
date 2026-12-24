@@ -3,6 +3,7 @@
 use crate::{
     ApiError, Gateway, council,
     services::{ApiFuture, RouteRow},
+    signal::Signal,
     store::{ModelPin, SessionFacts},
     turns::{Call, Operation, Query},
 };
@@ -11,12 +12,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     future::Future,
-    pin::Pin,
     sync::{
-        Arc,
-        atomic::{AtomicI64, AtomicU64, Ordering},
+        Arc, OnceLock,
+        atomic::{AtomicI64, Ordering},
     },
-    task::{Context, Poll, Waker},
 };
 use vis_codec::lock::Lock;
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
@@ -112,55 +111,29 @@ struct ChildProgress {
 #[derive(Debug, Default)]
 pub struct Team {
     progress: Lock<BTreeMap<String, ChildProgress>>,
-    epoch: Lock<Option<String>>,
+    epoch: OnceLock<String>,
     sequence: AtomicI64,
     requests: Lock<BTreeMap<String, OpenRequest>>,
     watches: Lock<BTreeMap<(String, String), Watch>>,
     stopping: Lock<BTreeSet<String>>,
     advancing: Lock<BTreeMap<String, bool>>,
     attempts: Lock<BTreeMap<String, Attempt>>,
-    generation: AtomicU64,
-    wakers: Lock<Vec<Waker>>,
-}
-
-/// Resolves when a Council Task may have changed after `since`.
-#[derive(Debug)]
-pub struct Woken<'a> {
-    team: &'a Team,
-    since: u64,
-}
-
-impl Future for Woken<'_> {
-    type Output = ();
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        if self.team.generation.load(Ordering::SeqCst) != self.since {
-            return Poll::Ready(());
-        }
-        let mut wakers = self.team.wakers.lock();
-        if !wakers.iter().any(|waker| waker.will_wake(cx.waker())) {
-            wakers.push(cx.waker().clone());
-        }
-        Poll::Pending
-    }
+    changes: Signal,
 }
 
 impl Team {
     /// The change count that `woken` compares against.
     pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::SeqCst)
+        self.changes.serial()
     }
 
     /// Wait until a Task, a watch or a child request changes after `since`.
-    pub fn woken(&self, since: u64) -> Woken<'_> {
-        Woken { team: self, since }
+    pub fn woken(&self, since: u64) -> impl Future<Output = ()> {
+        self.changes.changed(since)
     }
 
     fn wake(&self) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        for waker in self.wakers.take() {
-            waker.wake();
-        }
+        self.changes.notify();
     }
 
     /// A delivered question that a person can answer when the leader suspends.
@@ -179,13 +152,12 @@ impl Team {
             .any(|request| request.parent == parent && request.entry <= through)
     }
 
-    fn epoch(&self, gw: &Gateway) -> Result<String, ApiError> {
-        if let Some(epoch) = self.epoch.lock().as_ref() {
-            return Ok(epoch.clone());
+    fn epoch(&self, gw: &Gateway) -> Result<&str, ApiError> {
+        if let Some(epoch) = self.epoch.get() {
+            return Ok(epoch);
         }
         let epoch = council::call_id(gw)?;
-        self.epoch.replace(Some(epoch.clone()));
-        Ok(epoch)
+        Ok(self.epoch.get_or_init(|| epoch))
     }
 
     fn batch(&self, epoch: &str, parent: &str, since: i64) -> (Value, bool) {
@@ -214,11 +186,11 @@ impl Team {
         after: Option<&Value>,
     ) -> Result<Value, ApiError> {
         let epoch = self.epoch(gw)?;
-        let since = council::position(&epoch, session, after)?;
+        let since = council::position(epoch, session, after)?;
         let id = self.new_watch(gw, session).await?;
         let children = has_open_children(gw, session).await?;
         let logs = council_logs(gw, session).await?;
-        let (mut batch, any) = self.batch(&epoch, session, since);
+        let (mut batch, any) = self.batch(epoch, session, since);
         let pings = take_pings(gw, session, &logs).await?;
         let any = any || !pings.is_empty();
         batch["pings"] = pings.into();
@@ -250,25 +222,29 @@ impl Team {
     }
 
     pub fn open(&self, parent: &str, child: &str, entry: i64, question: &str) {
-        let sequence = self
-            .sequence
-            .fetch_add(1, Ordering::SeqCst)
-            .saturating_add(1);
-        self.requests.lock().insert(
-            child.into(),
-            OpenRequest {
-                parent: parent.into(),
-                entry,
-                sequence,
-                question: question.into(),
-            },
-        );
+        {
+            // A reader with this lock sees no gap: a cursor past a request that
+            // is not in the map yet would hide it for good.
+            let mut requests = self.requests.lock();
+            let sequence = self
+                .sequence
+                .fetch_add(1, Ordering::SeqCst)
+                .saturating_add(1);
+            requests.insert(
+                child.into(),
+                OpenRequest {
+                    parent: parent.into(),
+                    entry,
+                    sequence,
+                    question: question.into(),
+                },
+            );
+        }
         self.settle_watches(parent, false);
     }
 
     fn settle_watches(&self, parent: &str, children_ended: bool) {
-        let epoch = self.epoch.lock();
-        let Some(epoch) = epoch.as_deref() else {
+        let Some(epoch) = self.epoch.get() else {
             return;
         };
         for ((owner, _), watch) in self.watches.lock().iter_mut() {
@@ -1774,34 +1750,60 @@ pub async fn recover_queued(gw: &Gateway, leader: &str) -> Result<(), ApiError> 
 
 /// Move waiting tasks into slots freed by completed or refused attempts.
 pub async fn advance_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
-    struct Pass<'a>(&'a Lock<BTreeMap<String, bool>>, &'a str);
-    impl Drop for Pass<'_> {
-        fn drop(&mut self) {
-            self.0.lock().remove(self.1);
-        }
-    }
-
-    let passes = &gw.team().advancing;
-    {
-        let mut passes = passes.lock();
-        if let Some(recheck) = passes.get_mut(leader) {
-            *recheck = true;
-            return Ok(());
-        }
-        passes.insert(leader.into(), false);
-    }
-    let _pass = Pass(passes, leader);
+    let Some(mut pass) = Pass::start(&gw.team().advancing, leader) else {
+        return Ok(());
+    };
     loop {
         if gw.team().stopping.lock().contains(leader) {
             return Ok(());
         }
         promote_waiting(gw, leader).await?;
-        if !passes
-            .lock()
-            .insert(leader.into(), false)
-            .unwrap_or_default()
-        {
+        if pass.is_done() {
             return Ok(());
+        }
+    }
+}
+
+/// One pass for each leader. A second caller asks the first one to look again.
+struct Pass<'a> {
+    passes: &'a Lock<BTreeMap<String, bool>>,
+    leader: Option<&'a str>,
+}
+
+impl<'a> Pass<'a> {
+    fn start(passes: &'a Lock<BTreeMap<String, bool>>, leader: &'a str) -> Option<Self> {
+        let mut open = passes.lock();
+        if let Some(is_asked) = open.get_mut(leader) {
+            *is_asked = true;
+            return None;
+        }
+        open.insert(leader.into(), false);
+        Some(Self {
+            passes,
+            leader: Some(leader),
+        })
+    }
+
+    /// End the pass unless a caller asked meanwhile. Both happen in one step, so
+    /// no request falls between the last look and the end.
+    fn is_done(&mut self) -> bool {
+        let Some(leader) = self.leader else {
+            return true;
+        };
+        let mut open = self.passes.lock();
+        if open.get_mut(leader).is_some_and(std::mem::take) {
+            return false;
+        }
+        open.remove(leader);
+        self.leader = None;
+        true
+    }
+}
+
+impl Drop for Pass<'_> {
+    fn drop(&mut self) {
+        if let Some(leader) = self.leader {
+            self.passes.lock().remove(leader);
         }
     }
 }
@@ -2222,7 +2224,7 @@ async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>,
     {
         return Ok(None);
     }
-    let (mut batch, _) = gw.team().batch(&gw.team().epoch(gw)?, sid, watch.since);
+    let (mut batch, _) = gw.team().batch(gw.team().epoch(gw)?, sid, watch.since);
     let mut watches = gw.team().watches.lock();
     let w = watches
         .get_mut(&key)
@@ -2462,7 +2464,8 @@ pub(crate) async fn task_status(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::testing::race;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     #[test]
     fn a_sticky_account_leads_and_keeps_the_same_model_on_the_other_accounts() {
@@ -2562,9 +2565,53 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_never_ends_over_a_new_request() {
+        race(
+            || {
+                let passes = Lock::new(BTreeMap::from([("leader".to_owned(), false)]));
+                (passes, AtomicU64::new(0))
+            },
+            |(passes, looks)| {
+                let mut pass = Pass {
+                    passes,
+                    leader: Some("leader"),
+                };
+                while !pass.is_done() {
+                    looks.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+            |(passes, looks)| {
+                // Either the first pass looks again or this caller has its own.
+                if let Some(mut pass) = Pass::start(passes, "leader") {
+                    looks.fetch_add(1, Ordering::SeqCst);
+                    assert!(pass.is_done());
+                }
+            },
+            |(passes, looks)| {
+                assert!(passes.lock().is_empty());
+                assert_eq!(looks.into_inner(), 1);
+            },
+        );
+    }
+
+    #[test]
+    fn a_reader_never_passes_a_request_that_is_not_there() {
+        race(
+            Team::default,
+            |team| team.open("leader", "one", 1, "?"),
+            |team| team.open("leader", "two", 2, "?"),
+            |team| {
+                let (batch, _) = team.batch("epoch", "leader", 0);
+                assert_eq!(batch["cursor"], "epoch:leader:2");
+                assert_eq!(batch["requests"].as_array().unwrap().len(), 2);
+            },
+        );
+    }
+
+    #[test]
     fn ready_watch_keeps_the_request_after_reply_and_is_scoped_to_owner() {
         let team = Team::default();
-        team.epoch.replace(Some("epoch".into()));
+        team.epoch.set("epoch".into()).unwrap();
         for owner in ["leader", "other"] {
             team.watches.lock().insert(
                 (owner.into(), "w1".into()),

@@ -148,7 +148,7 @@ impl State {
     fn take(&mut self) -> Option<Wire> {
         match std::mem::replace(&mut self.pipe, Pipe::Taken) {
             Pipe::Free(wire) => Some(wire),
-            other => {
+            other @ (Pipe::Taken | Pipe::Closed) => {
                 self.pipe = other;
                 None
             }
@@ -168,6 +168,21 @@ impl State {
 }
 
 impl Slot {
+    /// Reserve the pipe for one call. The listener wakes and gives it back.
+    fn start_call(&self) -> bool {
+        let mut state = self.0.lock();
+        if state.is_calling || state.is_closed() {
+            return false;
+        }
+        state.is_calling = true;
+        let listener = state.listener.take();
+        drop(state);
+        if let Some(listener) = listener {
+            listener.wake();
+        }
+        true
+    }
+
     fn close(&self) {
         let mut state = self.0.lock();
         let old = state.give(None);
@@ -430,22 +445,14 @@ impl StdioRpc {
                     "MCP stdio transport is busy or closed",
                 )
             };
-            let listener = {
-                let mut state = self.slot.0.lock();
-                if state.is_calling || state.is_closed() {
-                    return Err(unavailable());
-                }
-                state.is_calling = true;
-                state.listener.take()
-            };
+            if !self.slot.start_call() {
+                return Err(unavailable());
+            }
             let mut lease = Lease {
                 rpc: self,
                 wire: None,
                 reusable: true,
             };
-            if let Some(listener) = listener {
-                listener.wake();
-            }
             let result = deadline(
                 &*self.clock,
                 self.timeout,

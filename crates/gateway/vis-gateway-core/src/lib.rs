@@ -41,6 +41,7 @@ mod protocol;
 mod routes;
 pub mod secrets;
 pub mod services;
+mod signal;
 pub mod skills;
 pub mod snapshot;
 pub mod store;
@@ -61,10 +62,7 @@ use ports::{Clock, LocalBoxFuture, Random, Readiness, Spawner};
 use serde_json::{Value, json};
 use std::{
     fmt,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock, atomic::AtomicBool},
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
@@ -165,16 +163,15 @@ pub struct Gateway {
     services: services::Services,
     id: String,
     started_at: u64,
-    web_opened: AtomicBool,
     readiness: Lock<Readiness>,
     awake: Lock<AwakeStatus>,
     leases: Lock<leases::Leases>,
     subscriptions: routes::events::Subscriptions,
     views: Arc<views::ViewRegistry>,
-    settings_secret_key: Lock<Option<[u8; 32]>>,
+    settings_secret_key: OnceLock<[u8; 32]>,
     automation_rate: Lock<automation::Rate>,
     team: agents::Team,
-    launches: Lock<std::collections::BTreeMap<String, u64>>,
+    web: Lock<routes::web::Launches>,
     ticket_key: routes::tickets::Key,
     uploads: routes::transcripts::Uploads,
     secrets: Lock<secrets::Secrets>,
@@ -231,11 +228,10 @@ impl Gateway {
             leases: Lock::default(),
             subscriptions: Default::default(),
             views: Arc::new(views::ViewRegistry::default()),
-            settings_secret_key: Lock::new(None),
+            settings_secret_key: OnceLock::new(),
             automation_rate: Lock::default(),
             team: agents::Team::default(),
-            web_opened: AtomicBool::new(false),
-            launches: Lock::default(),
+            web: Lock::default(),
             ticket_key,
             uploads: Default::default(),
             secrets: Lock::default(),
@@ -249,13 +245,13 @@ impl Gateway {
 
     pub(crate) fn settings_secret_key(&self) -> [u8; 32] {
         if let Some(key) = self.settings_secret_key.get() {
-            return key;
+            return *key;
         }
         let mut key = [0; 32];
-        if self.ports.random.fill(&mut key) {
-            self.settings_secret_key.set(Some(key));
+        if !self.ports.random.fill(&mut key) {
+            return key;
         }
-        key
+        *self.settings_secret_key.get_or_init(|| key)
     }
 
     pub fn ports(&self) -> &Ports {
@@ -338,15 +334,10 @@ impl Gateway {
     pub fn managed_idle(&self) -> bool {
         let leases = self.leases.lock();
         self.config.managed
-            && !self.web_opened.load(Ordering::SeqCst)
             && self.ready()
             && leases.len() == 0
             && self.services.turns.running_count() == 0
-            && !self
-                .launches
-                .lock()
-                .values()
-                .any(|expiry| *expiry > self.ports.clock.wall_ms())
+            && !self.web.lock().is_used(self.ports.clock.wall_ms())
             && (leases.registrations != 0
                 || self
                     .ports

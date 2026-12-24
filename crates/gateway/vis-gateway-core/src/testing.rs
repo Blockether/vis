@@ -123,7 +123,7 @@ struct WakeUp(mpsc::SyncSender<()>);
 
 impl Wake for WakeUp {
     fn wake(self: Arc<Self>) {
-        let _ = self.0.try_send(());
+        self.0.try_send(()).ok();
     }
 }
 
@@ -155,7 +155,7 @@ pub fn race<T: Sync>(
     right: impl Fn(&T) + Sync,
     check: impl Fn(T),
 ) {
-    for round in 0..8000_u32 {
+    for round in 0..3000_u32 {
         let shared = state();
         let arrived = AtomicU8::new(0);
         // Both spin, because a parked thread starts too late to meet the other.

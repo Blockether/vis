@@ -86,7 +86,7 @@ impl Features {
     /// The result of `roots/list`, or `None` when the client has no roots.
     pub(crate) fn read_roots(&self) -> Option<Value> {
         let mut roots = self.roots.as_ref()?.lock();
-        roots.reads += 1;
+        roots.reads = roots.reads.wrapping_add(1);
         let list = roots.list.clone();
         let waker = roots.waker.take();
         drop(roots);

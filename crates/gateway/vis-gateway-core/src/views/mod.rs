@@ -26,6 +26,7 @@ use crate::{
     events::ViewReader,
     ports::Clock,
     services::{ApiFuture, Events},
+    signal::Signal,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -34,9 +35,9 @@ use std::{
     future::poll_fn,
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
-    task::{Poll, Waker},
+    task::Poll,
 };
 use vis_codec::lock::Lock;
 use vis_events::{Fields, Kind};
@@ -130,51 +131,53 @@ pub trait ViewHost: Send + Sync {
 pub(crate) struct Offline;
 impl ViewHost for Offline {}
 
+/// The events of one view. A new generation of an app takes the feed of the old
+/// one, so that a reader and an event between them lose nothing.
 #[derive(Debug, Default)]
-struct Signal {
-    serial: AtomicU64,
-    waiters: Lock<Vec<Weak<Lock<Option<Waker>>>>>,
+struct Feed {
+    signal: Signal,
+    state: Lock<FeedState>,
 }
 
-impl Signal {
-    fn notify(&self) {
-        self.serial.fetch_add(1, Ordering::SeqCst);
-        let pending = self.waiters.take();
-        for w in pending {
-            if let Some(slot) = w.upgrade()
-                && let Some(waker) = slot.lock().take()
-            {
-                waker.wake();
-            }
+#[derive(Debug, Default)]
+struct FeedState {
+    events: VecDeque<Value>,
+    cursor: u64,
+    public_cursor: u64,
+    validations: BTreeMap<String, operator::Validation>,
+}
+
+impl Feed {
+    /// End the validations of each picture before `seq`.
+    fn clear_validations(&self, seq: u64) {
+        let mut state = self.state.lock();
+        let FeedState {
+            events,
+            validations,
+            ..
+        } = &mut *state;
+        if !validations.is_empty() {
+            validations.retain(|_, row| row.picture_seq >= seq);
+            events.retain(|event| {
+                event["type"] != "validate"
+                    || event["request_id"]
+                        .as_str()
+                        .is_some_and(|id| validations.contains_key(id))
+            });
         }
-    }
-
-    async fn wait(&self, serial: u64, clock: &dyn Clock, ms: u64) {
-        let slot = Arc::new(Lock::new(None::<Waker>));
-        self.waiters.lock().retain(|slot| slot.strong_count() != 0);
-        self.waiters.lock().push(Arc::downgrade(&slot));
-        let mut sleep = clock.sleep(ms);
-        poll_fn(|cx| {
-            if self.serial.load(Ordering::SeqCst) != serial || sleep.as_mut().poll(cx).is_ready() {
-                return Poll::Ready(());
-            }
-            *slot.lock() = Some(cx.waker().clone());
-            Poll::Pending
-        })
-        .await;
+        drop(state);
+        self.signal.notify();
     }
 }
 
+/// Take `record` before `deltas` and before the state of `feed`.
 #[derive(Debug)]
 pub(crate) struct Entry {
+    id: String,
     record: Lock<ViewRecord>,
-    signal: Signal,
-    events: Lock<VecDeque<Value>>,
-    cursor: AtomicU64,
-    public_cursor: AtomicU64,
+    feed: Arc<Feed>,
     deltas: Lock<VecDeque<Value>>,
     validators: Lock<Vec<String>>,
-    validation: Lock<BTreeMap<String, operator::Validation>>,
     is_input: bool,
     owner_gone: AtomicBool,
     inline_worker: Lock<Option<Weak<()>>>,
@@ -182,19 +185,63 @@ pub(crate) struct Entry {
     extension: Option<extension::Generation>,
 }
 
+/// A new view in the registry and the write of its row.
+struct Opened<'a> {
+    entry: EntryRef,
+    old: Option<EntryRef>,
+    saved: ApiFuture<'a, ()>,
+    is_new_picture: bool,
+}
+
+/// A change in memory. `stored` has the patch and the write of the row, or
+/// `None` when only an event was added.
+struct Change<'a> {
+    seq: u64,
+    stored: Option<(Value, ApiFuture<'a, ()>)>,
+}
+
+/// One change of a picture and the event that tells the app about it.
+#[derive(Default)]
+struct Edit {
+    ops: Vec<Value>,
+    event: Option<(&'static str, Value)>,
+}
+
+impl From<Vec<Value>> for Edit {
+    fn from(ops: Vec<Value>) -> Self {
+        Self { ops, event: None }
+    }
+}
+
+impl ViewRecord {
+    /// The picture that a reader gets. `is_owner_gone` is true when the worker
+    /// of the owner stopped after the picture was stored.
+    fn picture(&self, is_owner_gone: bool) -> Value {
+        let mut view = self.view.clone();
+        if self.result.is_none()
+            && matches!(self.owner, Owner::Extension(_))
+            && (is_owner_gone || view["is_stale"] == true)
+        {
+            view["is_stale"] = json!(true);
+            if self.reload.is_some() && view["placement"] == "attachment" {
+                view["is_reconnectable"] = json!(true);
+            }
+        }
+        view
+    }
+}
+
 pub(crate) type EntryRef = Arc<Entry>;
 
 impl Entry {
     fn new(record: ViewRecord, is_input: bool) -> Self {
         Self {
+            // The open path gives each stored View a string id.
+            id: record.view["id"].as_str().unwrap_or_default().to_owned(),
             record: Lock::new(record),
-            signal: Signal::default(),
-            events: Lock::default(),
-            cursor: AtomicU64::new(0),
-            public_cursor: AtomicU64::new(0),
+            feed: Arc::default(),
             deltas: Lock::default(),
             validators: Lock::default(),
-            validation: Lock::default(),
             is_input,
             owner_gone: AtomicBool::new(false),
             inline_worker: Lock::default(),
@@ -219,24 +266,11 @@ impl Entry {
         self.record.lock().result.is_none()
     }
     pub(crate) fn picture(&self) -> Value {
-        let (mut view, is_reloadable) = {
-            let row = self.record.lock();
-            (row.view.clone(), row.reload.is_some())
-        };
-        if self.is_open() && self.is_extension_owned() && self.is_stale() {
-            view["is_stale"] = json!(true);
-            if is_reloadable && self.is_app() {
-                view["is_reconnectable"] = json!(true);
-            }
-        }
-        view
+        let is_owner_gone = self.is_owner_gone();
+        self.record.lock().picture(is_owner_gone)
     }
-    fn id(&self) -> String {
-        // The open path gives each stored View a string id.
-        self.record.lock().view["id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
+    fn id(&self) -> &str {
+        &self.id
     }
     fn sid(&self) -> Option<String> {
         self.record.lock().view["session_id"]
@@ -249,23 +283,15 @@ impl Entry {
     fn result(&self) -> Option<Value> {
         self.record.lock().result.clone()
     }
-    fn is_stale(&self) -> bool {
+    fn is_owner_gone(&self) -> bool {
         self.owner_gone.load(Ordering::SeqCst)
             || self
                 .extension
                 .as_ref()
                 .is_some_and(|generation| !generation.binding.is_active())
-            || self.record.lock().view["is_stale"] == true
     }
-
-    fn clear_validations(&self) {
-        if !self.validation.lock().is_empty() {
-            self.validation.lock().clear();
-            self.events
-                .lock()
-                .retain(|event| event["type"] != "validate");
-        }
-        self.signal.notify();
+    fn is_stale(&self) -> bool {
+        self.is_owner_gone() || self.record.lock().view["is_stale"] == true
     }
 
     pub(crate) fn answer(&self, since: Option<u64>) -> Value {
@@ -293,37 +319,111 @@ impl Entry {
     }
 
     fn event(&self, typ: &str, body: Value, now: u64) {
-        let seq = self.cursor.load(Ordering::SeqCst).saturating_add(1);
-        self.cursor.store(seq, Ordering::SeqCst);
-        if typ != "validate" {
-            self.public_cursor.store(seq, Ordering::SeqCst);
-        }
         let mut fields = body.as_object().cloned().unwrap_or_default();
-        fields.insert("type".into(), json!(typ));
-        fields.insert("seq".into(), json!(seq));
-        fields.insert("at".into(), json!(now));
-        let mut events = self.events.lock();
-        if events.len() == EVENT_LIMIT {
-            events.pop_front();
+        let listener = self
+            .extension
+            .as_ref()
+            .filter(|generation| generation.binding.is_active())
+            .and_then(|generation| Some((&generation.binding, generation.listener.as_ref()?)));
+        let mut feed = self.feed.state.lock();
+        feed.cursor = feed.cursor.saturating_add(1);
+        if typ != "validate" {
+            feed.public_cursor = feed.cursor;
         }
+        fields.insert("type".into(), json!(typ));
+        fields.insert("seq".into(), json!(feed.cursor));
+        fields.insert("at".into(), json!(now));
         let event = Value::Object(fields);
-        if let Some(generation) = &self.extension
-            && let Some(target) = &generation.listener
-            && generation.binding.is_active()
-        {
+        if let Some((binding, target)) = listener {
             let mut payload = event.clone();
             payload["view_id"] = json!(self.id());
-            generation.binding.event(target, payload);
+            binding.event(target, payload);
         }
-        events.push_back(event);
-        drop(events);
-        self.signal.notify();
+        if feed.events.len() == EVENT_LIMIT {
+            feed.events.pop_front();
+        }
+        feed.events.push_back(event);
+        drop(feed);
+        self.feed.signal.notify();
+    }
+
+    /// Change the open view under its lock. See [`ViewRegistry::edit`].
+    fn change<'a>(
+        &self,
+        gw: &'a Gateway,
+        make: impl FnOnce(&Value) -> Result<Option<Edit>, ApiError>,
+    ) -> Result<Option<Change<'a>>, ApiError> {
+        let is_owner_gone = self.is_owner_gone();
+        let now = gw.ports().clock.wall_ms();
+        let mut row = self.record.lock();
+        if row.result.is_some() {
+            return Ok(None);
+        }
+        let view = row.picture(is_owner_gone);
+        let Some(Edit { mut ops, event }) = make(&view)? else {
+            return Ok(None);
+        };
+        let seq = view["seq"].as_u64().unwrap_or_default();
+        let (seq, stored) = if ops.is_empty() && event.is_some() {
+            (seq, None)
+        } else {
+            let seq = seq
+                .checked_add(1)
+                .ok_or_else(|| invalid_patch("the View sequence is exhausted"))?;
+            row.view = materialize::apply(view, &mut ops, seq, now)?;
+            operator::capture_logs(&mut row, Some(&ops));
+            let patch = json!({"view_id":self.id(),"seq":seq,"ops":ops});
+            if row.view["placement"] == "attachment" {
+                let mut deltas = self.deltas.lock();
+                if deltas.len() == 32 {
+                    deltas.pop_front();
+                }
+                deltas.push_back(json!({"first_seq":seq,"patch":patch,"splices":[]}));
+            }
+            (seq, Some((patch, save(gw, self, &row))))
+        };
+        if let Some((typ, body)) = event {
+            self.event(typ, body, now);
+        }
+        Ok(Some(Change { seq, stored }))
+    }
+
+    /// Close the view under its lock, or return `None` when it is closed.
+    fn close<'a>(
+        &self,
+        gw: &'a Gateway,
+        reason: &str,
+        ending: &Value,
+        human: bool,
+    ) -> Option<(Value, ApiFuture<'a, ()>)> {
+        let is_owner_gone = self.is_owner_gone();
+        let mut row = self.record.lock();
+        if row.result.is_some() {
+            return None;
+        }
+        let mut picture = row.picture(is_owner_gone);
+        let mut verdict = json!({"view_id":self.id(),"is_completed":reason == "completed","is_from_human":human,"reason":reason,
+        "view":{"title":picture["title"],"nodes":picture["nodes"]}});
+        for field in ["summary", "error", "artifact_id", "note"] {
+            if let Some(text) = nonblank(&ending[field]) {
+                verdict[field] = json!(text);
+            }
+        }
+        if let Some(desc) = picture.get("description") {
+            verdict["view"]["description"] = desc.clone();
+        }
+        if picture["placement"] == "attachment" {
+            picture["is_closed"] = json!(true);
+        }
+        row.view = picture;
+        row.result = Some(verdict.clone());
+        Some((verdict, save(gw, self, &row)))
     }
 
     async fn page(&self, after: u64, ms: u64, public: bool, clock: &dyn Clock) -> Value {
         let deadline = clock.monotonic_ms().saturating_add(ms);
         loop {
-            let serial = self.signal.serial.load(Ordering::SeqCst);
+            let serial = self.feed.signal.serial();
             if self.owner_gone.load(Ordering::SeqCst) {
                 return json!({"events":[],"cursor":after,"is_open":false});
             }
@@ -333,26 +433,24 @@ impl Entry {
             if self.is_stale() {
                 return json!({"events":[],"cursor":0,"is_open":true,"is_stale":true});
             }
-            let events = self
-                .events
-                .lock()
-                .iter()
-                .filter(|v| {
+            let (events, cursor) = {
+                let feed = self.feed.state.lock();
+                let events = feed.events.iter().filter(|v| {
                     v["seq"].as_u64().unwrap_or_default() > after
                         && (!public || v["type"] != "validate")
-                })
-                .cloned()
-                .collect::<Vec<_>>();
+                });
+                let cursor = if public {
+                    feed.public_cursor
+                } else {
+                    feed.cursor
+                };
+                (events.cloned().collect::<Vec<_>>(), cursor)
+            };
             let left = deadline.saturating_sub(clock.monotonic_ms());
             if !events.is_empty() || left == 0 {
-                let cursor = if public {
-                    self.public_cursor.load(Ordering::SeqCst)
-                } else {
-                    self.cursor.load(Ordering::SeqCst)
-                };
                 return json!({"events":events,"cursor":cursor,"is_open":true,"seq":self.sequence()});
             }
-            self.signal.wait(serial, clock, left).await;
+            self.feed.signal.wait(serial, clock, left).await;
         }
     }
 
@@ -473,7 +571,7 @@ impl ViewRegistry {
     fn current(&self, entry: &Entry) -> bool {
         self.entries
             .lock()
-            .get(&entry.id())
+            .get(entry.id())
             .is_some_and(|live| std::ptr::eq(live.as_ref(), entry))
     }
 
@@ -564,7 +662,7 @@ impl ViewRegistry {
                         .and_then(Value::as_u64),
                 )
             })
-            .map(|entry| (entry.id(), entry.is_open() && !entry.is_stale()))
+            .map(|entry| (entry.id().to_owned(), entry.is_open() && !entry.is_stale()))
     }
 
     pub(crate) async fn list(
@@ -583,7 +681,7 @@ impl ViewRegistry {
         for row in rows {
             self.restore(row);
         }
-        let mut rows = self
+        let shown = self
             .entries
             .lock()
             .values()
@@ -596,8 +694,9 @@ impl ViewRegistry {
                     && (view["is_archived"] == true) == archived
                     && placement.is_none_or(|p| view["placement"] == p)
             })
-            .map(|e| e.picture())
+            .cloned()
             .collect::<Vec<_>>();
+        let mut rows = shown.iter().map(|e| e.picture()).collect::<Vec<_>>();
         rows.sort_by_key(|v| v["created_at"].as_u64().unwrap_or(0));
         let mut rows = self.shown(gw, rows).await;
         if summary {
@@ -631,7 +730,7 @@ impl ViewRegistry {
                     return true;
                 }
                 entry.owner_gone.store(true, Ordering::SeqCst);
-                entry.clear_validations();
+                entry.feed.clear_validations(u64::MAX);
                 if entry.is_input {
                     removed.push(entry.clone());
                     false
@@ -703,13 +802,14 @@ async fn publish_at(
         .await
 }
 
-async fn save(gw: &Gateway, entry: &Entry) -> Result<(), ApiError> {
+/// Queue the row while the caller holds its lock. Then the store gets two
+/// changes of one view in their order.
+fn save<'a>(gw: &'a Gateway, entry: &Entry, row: &ViewRecord) -> ApiFuture<'a, ()> {
     if entry.is_input {
-        return Ok(());
+        return Box::pin(std::future::ready(Ok(())));
     }
-    let row = entry.record.lock().clone();
-    gw.services().store.view_put(row).await?;
-    Ok(())
+    let saved = gw.services().store.view_put(row.clone());
+    Box::pin(async move { Ok(saved.await?) })
 }
 
 fn status(entry: &Entry) -> Value {
@@ -945,7 +1045,8 @@ impl ViewRegistry {
             };
             let now = gw.ports().clock.wall_ms();
             // An open app with the same scope, owner and key can be adopted.
-            let old = if place == "attachment" && key.is_some() {
+            let app_key = key.as_deref().filter(|_| place == "attachment");
+            if app_key.is_some() {
                 for row in gw
                     .services()
                     .store
@@ -954,26 +1055,8 @@ impl ViewRegistry {
                 {
                     self.restore(row);
                 }
-                self.entries
-                    .lock()
-                    .values()
-                    .filter(|entry| {
-                        let row = entry.record.lock();
-                        row.owner == owner
-                            && row.result.is_none()
-                            && row.view["session_id"].as_str() == sid
-                            && row.view["key"].as_str() == key.as_deref()
-                            && row.view["placement"] == "attachment"
-                            && row.view["is_archived"] != true
-                    })
-                    .max_by_key(|entry| entry.record.lock().view["created_at"].as_u64())
-                    .cloned()
-            } else {
-                None
-            };
-            let view_id = old
-                .as_ref()
-                .map_or_else(|| id(gw), |entry| Ok(entry.id()))?;
+            }
+            let new_id = id(gw)?;
             view.retain(|k, _| {
                 [
                     "description",
@@ -990,7 +1073,7 @@ impl ViewRegistry {
                 .contains(&k.as_str())
             });
             for (k, v) in [
-                ("id", json!(view_id)),
+                ("id", json!(new_id)),
                 ("title", json!(title)),
                 ("placement", json!(place)),
                 ("nodes", nodes),
@@ -1020,99 +1103,116 @@ impl ViewRegistry {
                     "the live View fields do not match the contract",
                 ));
             }
-            let reload = generation.as_ref().and_then(|owner| owner.reload.clone());
-            let (mut entry, publish_open) = if let Some(old) = &old
-                && generation.is_some()
-            {
-                let mut row = old.record.lock().clone();
-                let Some(saved) = row.view.as_object_mut() else {
-                    return Err(invalid_patch(
-                        "the live View fields do not match the contract",
-                    ));
-                };
-                let mut changed = false;
-                for field in [
-                    "title",
-                    "description",
-                    "shortcuts",
-                    "header",
-                    "icon",
-                    "settings_name",
-                    "state",
-                ] {
-                    if let Some(value) = view.get(field) {
-                        changed |= saved.get(field) != Some(value);
-                        saved.insert(field.into(), value.clone());
-                    } else if field != "settings_name" {
-                        changed |= saved.remove(field).is_some();
-                    }
-                }
-                if changed {
-                    let seq = old
-                        .sequence()
-                        .checked_add(1)
-                        .ok_or_else(|| invalid_patch("the View sequence is exhausted"))?;
-                    saved.insert("seq".into(), json!(seq));
-                }
-                saved.remove("is_stale");
-                row.reload = reload;
-                let entry = Entry::new(row, false);
-                entry
-                    .cursor
-                    .store(old.cursor.load(Ordering::SeqCst), Ordering::SeqCst);
-                entry
-                    .public_cursor
-                    .store(old.public_cursor.load(Ordering::SeqCst), Ordering::SeqCst);
-                entry.events.replace(
-                    old.events
-                        .lock()
-                        .iter()
-                        .filter(|v| v["type"] != "validate")
-                        .cloned()
-                        .collect(),
-                );
-                if !changed {
-                    entry.deltas.replace(old.deltas.lock().clone());
-                }
-                (entry, changed || old.is_stale())
-            } else {
-                let entry = Entry::new(
-                    ViewRecord {
-                        owner,
-                        view,
-                        result: None,
-                        reload,
-                        logs: BTreeMap::new(),
-                    },
-                    false,
-                );
-                operator::capture_logs(&entry, None);
-                (entry, true)
+            let mut row = ViewRecord {
+                owner,
+                view,
+                result: None,
+                reload: generation.as_ref().and_then(|owner| owner.reload.clone()),
+                logs: BTreeMap::new(),
             };
+            operator::capture_logs(&mut row, None);
+            let mut entry = Entry::new(row, false);
             entry.extension = generation;
-            entry.validators.replace(validator_ids);
-            if place == "inline"
-                && let Some(worker) = worker
-            {
-                entry.inline_worker.replace(Some(worker.identity.clone()));
+            entry.validators = Lock::new(validator_ids);
+            entry.inline_worker = Lock::new(
+                worker
+                    .filter(|_| place == "inline")
+                    .map(|worker| worker.identity.clone()),
+            );
+            let Opened {
+                entry,
+                old,
+                saved,
+                is_new_picture,
+            } = self.put_open(gw, entry, app_key)?;
+            if let Err(error) = saved.await {
+                self.undo_open(&entry, old);
+                return Err(error);
             }
-            let entry = Arc::new(entry);
-            save(gw, &entry).await?;
-            let old = self.entries.lock().insert(view_id.clone(), entry.clone());
             if let Some(old) = old {
-                old.record.lock().result = Some(json!("superseded"));
-                old.clear_validations();
                 self.notify_watches(&old);
             }
             let view = entry.picture();
-            if publish_open {
+            if is_new_picture {
                 publish_opened(gw, &entry, view.clone()).await?;
             }
+            let cursor = entry.feed.state.lock().public_cursor;
             Ok((
-                json!({"view_id":view_id,"is_open":true,"events_cursor":entry.public_cursor.load(Ordering::SeqCst),"view":view}),
+                json!({"view_id":entry.id(),"is_open":true,"events_cursor":cursor,"view":view}),
                 entry,
             ))
         })
+    }
+
+    /// Put a new view in the registry. An open app with the same scope, owner and
+    /// `key` closes in the same step, and a new worker generation takes over its
+    /// picture and its feed. Else a change of the old app could get lost.
+    fn put_open<'a>(
+        &self,
+        gw: &'a Gateway,
+        mut entry: Entry,
+        key: Option<&str>,
+    ) -> Result<Opened<'a>, ApiError> {
+        let mut entries = self.entries.lock();
+        let found = key.and_then(|key| open_app(&entries, entry.record.get_mut(), key));
+        let is_stale = found.as_ref().is_some_and(|old| old.is_stale());
+        // A close since the search leaves no app to replace.
+        let mut old_row = found
+            .as_ref()
+            .map(|old| old.record.lock())
+            .filter(|row| row.result.is_none());
+        let old = found.as_ref().filter(|_| old_row.is_some());
+        let mut is_new_picture = true;
+        if let (Some(old), Some(old_row)) = (old, old_row.as_deref()) {
+            entry.id.clone_from(&old.id);
+            let row = entry.record.get_mut();
+            if entry.extension.is_some() {
+                let mut view = old_row.view.clone();
+                let is_changed = adopt(&mut view, &row.view)?;
+                row.view = view;
+                row.logs.clone_from(&old_row.logs);
+                entry.feed = old.feed.clone();
+                if !is_changed {
+                    entry.deltas = Lock::new(old.deltas.lock().clone());
+                }
+                is_new_picture = is_changed || is_stale;
+            } else {
+                row.view["id"] = json!(old.id());
+            }
+        }
+        let entry = Arc::new(entry);
+        let saved = save(gw, &entry, &entry.record.lock());
+        if let Some(row) = &mut old_row {
+            row.result = Some(json!("superseded"));
+        }
+        drop(old_row);
+        if let Some(old) = old {
+            old.feed.clear_validations(u64::MAX);
+        }
+        entries.insert(entry.id.clone(), entry.clone());
+        Ok(Opened {
+            entry,
+            old: old.cloned(),
+            saved,
+            is_new_picture,
+        })
+    }
+
+    /// The store refused the new app: the old one stays open.
+    fn undo_open(&self, entry: &EntryRef, old: Option<EntryRef>) {
+        let mut entries = self.entries.lock();
+        if !entries
+            .get(entry.id())
+            .is_some_and(|live| Arc::ptr_eq(live, entry))
+        {
+            return;
+        }
+        if let Some(old) = old {
+            old.record.lock().result = None;
+            entries.insert(old.id().to_owned(), old);
+        } else {
+            entries.remove(entry.id());
+        }
     }
 
     pub(crate) fn patch<'a>(
@@ -1123,65 +1223,44 @@ impl ViewRegistry {
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
             let validator_ids = validators(&body)?;
-            if !entry.is_open() {
+            let make = |view: &Value| Ok(Some(patch_ops(view, &body)?.into()));
+            let Some(seq) = self.edit(gw, entry, make).await? else {
                 return Ok(status(entry));
-            }
-            let view = entry.picture();
-            let ops = if let Some(nodes) = body["nodes"].as_array() {
-                view["nodes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|n| json!({"op":"remove-node","node_id":n["id"]}))
-                    .chain(nodes.iter().map(|n| json!({"op":"add-node","node_spec":n})))
-                    .collect::<Vec<_>>()
-            } else {
-                body["ops"]
-                    .as_array()
-                    .cloned()
-                    .ok_or_else(|| invalid_patch("a patch needs ops"))?
             };
-            self.apply(gw, entry, ops).await?;
             if let Some(ids) = validator_ids {
                 entry.validators.replace(ids);
             }
-            Ok(json!({"view_id":entry.id(),"is_open":true,"seq":entry.sequence()}))
+            Ok(json!({"view_id":entry.id(),"is_open":true,"seq":seq}))
         })
     }
 
-    fn apply<'a>(
+    /// Change an open view in one step. `make` reads the picture that it changes
+    /// and returns `None` to change nothing. The value is the new sequence, or
+    /// `None` when nothing changed.
+    fn edit<'a>(
         &'a self,
         gw: &'a Gateway,
         entry: &'a Entry,
-        mut ops: Vec<Value>,
-    ) -> ApiFuture<'a, ()> {
+        make: impl FnOnce(&Value) -> Result<Option<Edit>, ApiError> + 'a,
+    ) -> ApiFuture<'a, Option<u64>> {
         Box::pin(async move {
-            let seq = entry
-                .sequence()
-                .checked_add(1)
-                .ok_or_else(|| invalid_patch("the View sequence is exhausted"))?;
-            let view =
-                materialize::apply(entry.picture(), &mut ops, seq, gw.ports().clock.wall_ms())?;
-            entry.record.lock().view = view;
-            operator::capture_logs(entry, Some(&ops));
-            let patch = json!({"view_id":entry.id(),"seq":seq,"ops":ops});
-            if entry.is_app() {
-                let mut deltas = entry.deltas.lock();
-                if deltas.len() == 32 {
-                    deltas.pop_front();
-                }
-                deltas.push_back(json!({"first_seq":seq,"patch":patch,"splices":[]}));
-            }
+            let Some(Change { seq, stored }) = entry.change(gw, make)? else {
+                return Ok(None);
+            };
+            let Some((patch, saved)) = stored else {
+                return Ok(Some(seq));
+            };
             self.notify_watches(entry);
-            entry.clear_validations();
-            save(gw, entry).await?;
+            entry.feed.clear_validations(seq);
+            saved.await?;
             publish(
                 gw,
                 entry,
                 Kind::ViewPatch,
                 json!({"first_seq":seq,"patch":patch}),
             )
-            .await
+            .await?;
+            Ok(Some(seq))
         })
     }
 
@@ -1203,28 +1282,13 @@ impl ViewRegistry {
             if !term("settlement_reason", reason) {
                 return Err(invalid_patch(":reason must name a live ending"));
             }
-            let mut picture = entry.picture();
-            let mut verdict = json!({"view_id":entry.id(),"is_completed":reason == "completed","is_from_human":human,"reason":reason,
-            "view":{"title":picture["title"],"nodes":picture["nodes"]}});
-            for field in ["summary", "error", "artifact_id", "note"] {
-                if let Some(text) = nonblank(&ending[field]) {
-                    verdict[field] = json!(text);
-                }
-            }
-            if let Some(desc) = picture.get("description") {
-                verdict["view"]["description"] = desc.clone();
-            }
-            if entry.is_app() {
-                picture["is_closed"] = json!(true);
-            }
-            {
-                let mut row = entry.record.lock();
-                row.view = picture;
-                row.result = Some(verdict.clone());
-            }
+            let closed = entry.close(gw, reason, ending, human);
+            let Some((verdict, saved)) = closed else {
+                return Ok(status(entry));
+            };
             self.notify_watches(entry);
-            entry.clear_validations();
-            save(gw, entry).await?;
+            entry.feed.clear_validations(u64::MAX);
+            saved.await?;
             publish(
                 gw,
                 entry,
@@ -1250,8 +1314,12 @@ impl ViewRegistry {
                 )
                 .await?;
             }
-            entry.record.lock().view["is_archived"] = json!(true);
-            save(gw, entry).await?;
+            let saved = {
+                let mut row = entry.record.lock();
+                row.view["is_archived"] = json!(true);
+                save(gw, entry, &row)
+            };
+            saved.await?;
             Ok(json!({"view_id":entry.id(),"is_open":false,"is_closed":true,"is_archived":true}))
         })
     }
@@ -1302,7 +1370,7 @@ impl ViewRegistry {
         let clock = &*gw.ports().clock;
         let deadline = clock.monotonic_ms().saturating_add(ms);
         loop {
-            let serial = entry.signal.serial.load(Ordering::SeqCst);
+            let serial = entry.feed.signal.serial();
             let left = deadline.saturating_sub(clock.monotonic_ms());
             {
                 let now = clock.monotonic_ms();
@@ -1315,7 +1383,7 @@ impl ViewRegistry {
                 if cancel {
                     watches.remove(id);
                     drop(watches);
-                    entry.signal.notify();
+                    entry.feed.signal.notify();
                     return json!({"readiness":"cancelled"});
                 }
                 if let Some(reply) = watch
@@ -1331,15 +1399,85 @@ impl ViewRegistry {
                 }
                 watch.expires = now.saturating_add(WATCH_LEASE_MS);
             }
-            entry.signal.wait(serial, clock, left).await;
+            entry.feed.signal.wait(serial, clock, left).await;
         }
     }
+}
+
+fn patch_ops(view: &Value, body: &Value) -> Result<Vec<Value>, ApiError> {
+    let Some(nodes) = body["nodes"].as_array() else {
+        return body["ops"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| invalid_patch("a patch needs ops"));
+    };
+    Ok(view["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| json!({"op":"remove-node","node_id":n["id"]}))
+        .chain(nodes.iter().map(|n| json!({"op":"add-node","node_spec":n})))
+        .collect())
+}
+
+/// The newest open app with the scope and the owner of `new` and this `key`.
+fn open_app(entries: &BTreeMap<String, EntryRef>, new: &ViewRecord, key: &str) -> Option<EntryRef> {
+    let is_same = |entry: &&EntryRef| {
+        let row = entry.record.lock();
+        row.owner == new.owner
+            && row.result.is_none()
+            && row.view["session_id"] == new.view["session_id"]
+            && row.view["key"] == key
+            && row.view["placement"] == "attachment"
+            && row.view["is_archived"] != true
+    };
+    entries
+        .values()
+        .filter(is_same)
+        .max_by_key(|entry| entry.record.lock().view["created_at"].as_u64())
+        .cloned()
+}
+
+/// Give the saved picture `saved` of an app the fields that the new generation
+/// declares. The value says whether the picture changed.
+fn adopt(saved: &mut Value, view: &Value) -> Result<bool, ApiError> {
+    let seq = saved["seq"].as_u64().unwrap_or_default();
+    let Some(saved) = saved.as_object_mut() else {
+        return Err(invalid_patch(
+            "the live View fields do not match the contract",
+        ));
+    };
+    let mut is_changed = false;
+    for field in [
+        "title",
+        "description",
+        "shortcuts",
+        "header",
+        "icon",
+        "settings_name",
+        "state",
+    ] {
+        if let Some(value) = view.get(field) {
+            is_changed |= saved.get(field) != Some(value);
+            saved.insert(field.into(), value.clone());
+        } else if field != "settings_name" {
+            is_changed |= saved.remove(field).is_some();
+        }
+    }
+    if is_changed {
+        let seq = seq
+            .checked_add(1)
+            .ok_or_else(|| invalid_patch("the View sequence is exhausted"))?;
+        saved.insert("seq".into(), json!(seq));
+    }
+    saved.remove("is_stale");
+    Ok(is_changed)
 }
 
 fn readiness(entry: &Entry, after: u64, after_seq: u64) -> Option<Value> {
     if let Some(result) = entry.result() {
         Some(json!({"readiness":"closed","result":result}))
-    } else if entry.public_cursor.load(Ordering::SeqCst) > after {
+    } else if entry.feed.state.lock().public_cursor > after {
         Some(json!({"readiness":"event"}))
     } else if entry.sequence() != after_seq {
         Some(json!({"readiness":"changed"}))

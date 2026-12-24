@@ -39,7 +39,7 @@ pub(crate) mod transcripts;
 mod turns;
 mod views;
 pub(crate) mod voice;
-mod web;
+pub(crate) mod web;
 
 use crate::{Handler, Method};
 use serde_json::{Value, json};
