@@ -1787,6 +1787,8 @@ mod tests {
             Ok("jailed") => true,
             _ => return,
         };
+        // The parent reads only stdout. Without this a failed check has no reason.
+        std::panic::set_hook(Box::new(|info| println!("worker probe failed: {info}")));
         assert_eq!(in_app_container(), jailed);
         let port = std::env::var(PROBE_PORT).unwrap().parse::<u16>().unwrap();
         let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
