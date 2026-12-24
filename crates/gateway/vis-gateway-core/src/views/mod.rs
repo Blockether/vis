@@ -191,6 +191,8 @@ struct Opened<'a> {
     old: Option<EntryRef>,
     saved: ApiFuture<'a, ()>,
     is_new_picture: bool,
+    /// The last public event before the new view. Its owner reads from here.
+    events_cursor: u64,
 }
 
 /// A change in memory. `stored` has the patch and the write of the row, or
@@ -456,14 +458,15 @@ impl Entry {
 
     pub(crate) fn state(&self) -> Value {
         let id = self.id();
-        if let Some(result) = self.result() {
-            let mut answer = json!({"view_id":id,"is_open":false,"result":result});
-            if self.is_app() {
-                answer["view"] = self.picture();
+        let is_owner_gone = self.is_owner_gone();
+        let row = self.record.lock();
+        let view = row.picture(is_owner_gone);
+        match &row.result {
+            None => json!({"view_id":id,"is_open":true,"view":view}),
+            Some(result) if view["placement"] == "attachment" => {
+                json!({"view_id":id,"is_open":false,"result":result,"view":view})
             }
-            answer
-        } else {
-            json!({"view_id":id,"is_open":true,"view":self.picture()})
+            Some(result) => json!({"view_id":id,"is_open":false,"result":result}),
         }
     }
 }
@@ -768,13 +771,24 @@ pub(crate) fn id(gw: &Gateway) -> Result<String, ApiError> {
 /// Publish `view.open`. An opened app carries the surfaces that the settings of
 /// the person give it. A view that closed in the meantime closes again: a client
 /// that got the close first else keeps it open.
-async fn publish_opened(gw: &Gateway, entry: &Entry, view: Value) -> Result<(), ApiError> {
-    let view = gw.views().shown_one(gw, view).await;
-    publish(gw, entry, Kind::ViewOpen, json!({"view":view})).await?;
-    // A replaced app has a text as its result, and its id is open again.
-    match entry.result().filter(Value::is_object) {
-        Some(result) => publish(gw, entry, Kind::ViewClose, closing(entry, &result)).await,
-        None => Ok(()),
+async fn publish_opened(gw: &Gateway, entry: &EntryRef, mut view: Value) -> Result<(), ApiError> {
+    let mut entry = entry.clone();
+    loop {
+        let shown = gw.views().shown_one(gw, view).await;
+        publish(gw, &entry, Kind::ViewOpen, json!({"view":shown})).await?;
+        let Some(result) = entry.result() else {
+            return Ok(());
+        };
+        if result.is_object() {
+            return publish(gw, &entry, Kind::ViewClose, closing(&entry, &result)).await;
+        }
+        // A new app took this id, and its picture can be out already. It must be the last one.
+        let live = gw.views().entries.lock().get(entry.id()).cloned();
+        match live.filter(|live| !Arc::ptr_eq(live, &entry)) {
+            Some(live) => entry = live,
+            None => return Ok(()),
+        }
+        view = entry.picture();
     }
 }
 
@@ -828,8 +842,9 @@ fn save<'a>(gw: &'a Gateway, entry: &Entry, row: &ViewRecord) -> ApiFuture<'a, (
 }
 
 fn status(entry: &Entry) -> Value {
-    let mut value = json!({"view_id":entry.id(),"is_open":entry.is_open()});
-    if let Some(result) = entry.result() {
+    let result = entry.result();
+    let mut value = json!({"view_id":entry.id(),"is_open":result.is_none()});
+    if let Some(result) = result {
         value["result"] = result;
     }
     value
@@ -1139,6 +1154,7 @@ impl ViewRegistry {
                 old,
                 saved,
                 is_new_picture,
+                events_cursor,
             } = self.put_open(gw, entry, app_key)?;
             if let Err(error) = saved.await {
                 self.undo_open(&entry, old);
@@ -1151,9 +1167,8 @@ impl ViewRegistry {
             if is_new_picture {
                 publish_opened(gw, &entry, view.clone()).await?;
             }
-            let cursor = entry.feed.state.lock().public_cursor;
             Ok((
-                json!({"view_id":entry.id(),"is_open":true,"events_cursor":cursor,"view":view}),
+                json!({"view_id":entry.id(),"is_open":true,"events_cursor":events_cursor,"view":view}),
                 entry,
             ))
         })
@@ -1200,6 +1215,7 @@ impl ViewRegistry {
         if let Some(row) = &mut old_row {
             row.result = Some(json!("superseded"));
         }
+        let events_cursor = entry.feed.state.lock().public_cursor;
         drop(old_row);
         if let Some(old) = old {
             old.feed.clear_validations(u64::MAX);
@@ -1210,6 +1226,7 @@ impl ViewRegistry {
             old: old.cloned(),
             saved,
             is_new_picture,
+            events_cursor,
         })
     }
 

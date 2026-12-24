@@ -1297,3 +1297,125 @@ fn a_new_generation_opens_the_same_app_and_keeps_each_event() {
         },
     );
 }
+
+type Act = Box<dyn FnOnce() + Send>;
+
+/// Another thread acts before the next `view.open` is sent. Keeps the title of each one.
+#[derive(Default)]
+struct Slow {
+    hub: vis_events::Hub,
+    act: vis_codec::lock::Lock<Option<Act>>,
+    opened: vis_codec::lock::Lock<Vec<Value>>,
+}
+
+impl vis_gateway_core::services::Events for Slow {
+    fn hub(&self) -> &vis_events::Hub {
+        &self.hub
+    }
+
+    fn publish_view<'a>(
+        &'a self,
+        _: Option<&'a str>,
+        kind: vis_events::Kind,
+        _: u64,
+        fields: vis_events::Fields,
+        _: bool,
+    ) -> vis_gateway_core::services::ApiFuture<'a, ()> {
+        if kind == vis_events::Kind::ViewOpen {
+            if let Some(act) = self.act.take() {
+                act();
+            }
+            self.opened.lock().push(fields["view"].clone());
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn slow() -> (Arc<Slow>, Arc<Gateway>) {
+    let events = Arc::new(Slow::default());
+    let gw = Gateway::with_services(
+        Config {
+            token: "test-token".into(),
+            ..Config::default()
+        },
+        Ports {
+            clock: Arc::new(ManualClock::new(10_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Arc::new(ViewSession),
+            events: events.clone(),
+            ..Services::default()
+        },
+    );
+    (events, Arc::new(gw))
+}
+
+fn open_board(gw: &Gateway) -> (Value, Arc<ExtensionGeneration>) {
+    let binding = Arc::new(ExtensionGeneration::default());
+    binding.active.store(true, Ordering::SeqCst);
+    let view = json!({"title":"Board","key":"board","placement":"attachment",
+        "nodes":[{"id":"go","type":"button","label":"Go","action":"activate","is_disabled":false}]});
+    let envelope = json!({"op":"open","view":view});
+    let opened = gw
+        .views()
+        .extension_live(gw, Some(SID), "sample", binding.clone(), envelope);
+    (ready(opened).unwrap(), binding)
+}
+
+// The worker reads events after `events_cursor`. A press before the answer was below the cursor.
+#[test]
+fn a_press_while_the_app_opens_is_not_lost() {
+    let (events, gw) = slow();
+    let other = gw.clone();
+    events.act.set(Some(Box::new(move || {
+        let list = format!("/v1/sessions/{SID}?include=live_views");
+        let views = call(&other, "GET", &list, "", Value::Null, 200)["live_views"]["views"].clone();
+        let path = format!(
+            "/v1/sessions/{SID}/views/{}/actions",
+            views[0]["id"].as_str().unwrap()
+        );
+        let press = json!({"action":"activate","node_id":"go"});
+        assert_eq!(
+            call(&other, "POST", &path, "", press, 200)["is_accepted"],
+            true
+        );
+    })));
+    let (opened, _) = open_board(&gw);
+    assert_eq!(opened["events_cursor"], 0);
+}
+
+// A client keeps the last `view.open` of an app. The stale picture must not come after the new one.
+#[test]
+fn a_new_generation_stays_the_last_picture_of_its_app() {
+    let (events, gw) = slow();
+    let (_, binding) = open_board(&gw);
+    binding.active.store(false, Ordering::SeqCst);
+    let other = gw.clone();
+    events.act.set(Some(Box::new(move || {
+        open_board(&other);
+    })));
+    ready(gw.views().retire_extension_views(&gw, None));
+    let opened = events.opened.take();
+    assert_ne!(opened.last().unwrap()["is_stale"], true, "{opened:?}");
+}
+
+#[test]
+fn a_state_with_a_result_is_closed() {
+    let nodes = json!([{"id":"a","type":"paragraph","text":"old"}]);
+    race(
+        || shared(&nodes),
+        |app| {
+            call(&app.gw, "DELETE", &app.route, &app.lease, Value::Null, 200);
+        },
+        |app| {
+            let path = format!("{}/state", app.route);
+            let state = call(&app.gw, "GET", &path, &app.lease, Value::Null, 200);
+            let is_closed = state["view"]["is_closed"] == true;
+            assert_eq!(state["is_open"], !is_closed, "{state}");
+        },
+        |_| (),
+    );
+}
