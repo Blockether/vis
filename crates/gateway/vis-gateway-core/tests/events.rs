@@ -428,8 +428,7 @@ impl vis_gateway_core::events::ViewReader for TestView {
         after: u64,
         timeout_ms: u64,
         public_only: bool,
-    ) -> vis_gateway_core::ports::LocalBoxFuture<'_, Result<Value, vis_gateway_core::ApiError>>
-    {
+    ) -> vis_gateway_core::ports::BoxFuture<'_, Result<Value, vis_gateway_core::ApiError>> {
         self.0.lock().push((after, timeout_ms, public_only));
         Box::pin(async move {
             Ok(json!({
@@ -445,7 +444,7 @@ impl vis_gateway_core::events::Sources for Producers {
     fn topic<'a>(
         &'a self,
         _: &'a Request,
-    ) -> vis_gateway_core::ports::LocalBoxFuture<
+    ) -> vis_gateway_core::ports::BoxFuture<
         'a,
         Result<vis_gateway_core::events::ByteStream, vis_gateway_core::ApiError>,
     > {
@@ -456,8 +455,7 @@ impl vis_gateway_core::events::Sources for Producers {
         &'a self,
         _: &'a Request,
         _: vis_gateway_core::Params<'a>,
-    ) -> vis_gateway_core::ports::LocalBoxFuture<'a, Result<Response, vis_gateway_core::ApiError>>
-    {
+    ) -> vis_gateway_core::ports::BoxFuture<'a, Result<Response, vis_gateway_core::ApiError>> {
         unreachable!()
     }
 
@@ -466,7 +464,7 @@ impl vis_gateway_core::events::Sources for Producers {
         _: &'a Request,
         _: Option<&'a str>,
         _: &'a str,
-    ) -> vis_gateway_core::ports::LocalBoxFuture<
+    ) -> vis_gateway_core::ports::BoxFuture<
         'a,
         Result<Arc<dyn vis_gateway_core::events::ViewReader>, vis_gateway_core::ApiError>,
     > {
@@ -479,7 +477,7 @@ impl vis_gateway_core::events::Sources for Producers {
         &'a self,
         kind: vis_events::JobKind,
         id: &'a str,
-    ) -> vis_gateway_core::ports::LocalBoxFuture<
+    ) -> vis_gateway_core::ports::BoxFuture<
         'a,
         Result<Option<vis_gateway_core::events::JobWatch>, vis_gateway_core::ApiError>,
     > {

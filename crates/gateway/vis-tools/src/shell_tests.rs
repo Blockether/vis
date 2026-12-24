@@ -3,7 +3,7 @@ use super::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use vis_codec::lock::Lock;
 use vis_contract::shell::ShellStart;
-use vis_gateway_core::ports::LocalBoxFuture;
+use vis_gateway_core::ports::BoxFuture;
 use vis_testkit::{assert_schema, load_fixture};
 
 struct Time(AtomicU64);
@@ -14,7 +14,7 @@ impl Clock for Time {
     fn monotonic_ms(&self) -> u64 {
         self.0.load(Ordering::SeqCst)
     }
-    fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()> {
+    fn sleep(&self, ms: u64) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             self.0.fetch_add(ms, Ordering::SeqCst);
         })

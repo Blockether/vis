@@ -32,7 +32,7 @@ impl ClockPort for Host {
     }
 }
 impl TimerPort for Host {
-    fn sleep_ms(&self, ms: u64) -> LocalFuture<'_, ()> {
+    fn sleep_ms(&self, ms: u64) -> BoxFuture<'_, ()> {
         // The port also times the reads. Those limits are longer than every retry wait.
         if ms > 100_000 {
             return Box::pin(std::future::pending());
@@ -57,7 +57,7 @@ impl Abort for NoAbort {
     fn abort(&self) {}
 }
 impl HttpPort for Host {
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         self.sent.lock().push(request.url);
         let answer = self.answers.lock().pop_front();
         let Answer(status, headers, frames) = answer.unwrap_or_else(|| self.last.clone());
@@ -86,7 +86,7 @@ impl Credentials for Host {
         &'a self,
         _: &'a str,
         _: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async {
             Ok(Resolved {
                 credential: Some("k".into()),

@@ -251,39 +251,38 @@ def token():
         .await
         .unwrap();
     assert!(created);
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let lease = host
-                .provider_scope(&facts.session.id, false)
-                .await
-                .unwrap()
-                .expect("Bind the restored session root");
-            assert_eq!(lease.ids().collect::<Vec<_>>(), ["restore-proof"]);
-            assert_eq!(host.extension_scopes.counts().0, 1);
-            // Listing providers of a session without one starts no worker.
-            let plain = store
-                .session_create(NewSession {
-                    runtime_id: Some(package.descriptor().id.clone()),
-                    root: Some(plain.to_string_lossy().into_owned()),
-                    ..Default::default()
-                })
-                .await
-                .unwrap();
-            let none = host
-                .provider_scope(&plain.facts.session.id, false)
-                .await
-                .unwrap();
-            assert!(none.is_none());
-            assert_eq!(host.extension_scopes.counts().0, 1);
-            // A turn loads the scope once, without a separate review first.
-            let turn = host
-                .provider_scope(&plain.facts.session.id, true)
-                .await
-                .unwrap();
-            assert!(turn.is_some());
-            assert_eq!(host.extension_scopes.counts().0, 2);
-        })
-        .await;
+    async {
+        let lease = host
+            .provider_scope(&facts.session.id, false)
+            .await
+            .unwrap()
+            .expect("Bind the restored session root");
+        assert_eq!(lease.ids().collect::<Vec<_>>(), ["restore-proof"]);
+        assert_eq!(host.extension_scopes.counts().0, 1);
+        // Listing providers of a session without one starts no worker.
+        let plain = store
+            .session_create(NewSession {
+                runtime_id: Some(package.descriptor().id.clone()),
+                root: Some(plain.to_string_lossy().into_owned()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let none = host
+            .provider_scope(&plain.facts.session.id, false)
+            .await
+            .unwrap();
+        assert!(none.is_none());
+        assert_eq!(host.extension_scopes.counts().0, 1);
+        // A turn loads the scope once, without a separate review first.
+        let turn = host
+            .provider_scope(&plain.facts.session.id, true)
+            .await
+            .unwrap();
+        assert!(turn.is_some());
+        assert_eq!(host.extension_scopes.counts().0, 2);
+    }
+    .await;
     drop(host);
     drop(gw);
     drop(store);
@@ -293,9 +292,7 @@ def token():
 #[tokio::test]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn discovered_project_extensions_refuse_client_collisions_before_session_create() {
-    tokio::task::LocalSet::new()
-        .run_until(check_client_collisions())
-        .await;
+    check_client_collisions().await;
 }
 
 async fn check_client_collisions() {
@@ -472,10 +469,9 @@ ext.expose(hello, name="hello")
 #[tokio::test]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn reload_gives_a_running_turn_the_new_extensions() {
-    let tasks = tokio::task::LocalSet::new();
-    let store = tasks.run_until(Box::pin(reload_during_a_turn())).await;
-    // Background tasks keep the store open until their set ends.
-    drop(tasks);
+    let store = Box::pin(reload_during_a_turn()).await;
+    // Background tasks keep the store open until they stop.
+    crate::server::stop_detached().await;
     store.join().unwrap();
 }
 

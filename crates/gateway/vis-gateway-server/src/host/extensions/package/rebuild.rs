@@ -64,7 +64,7 @@ pub(crate) fn start(gateway: &Weak<vis_gateway_core::Gateway>) {
             continue;
         }
         let gateway = gateway.clone();
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             let Ok(lines) = done.await else { return };
             finish(&gateway, &lines).await;
         }));

@@ -68,7 +68,7 @@ pub trait Turns: Send + Sync {
         &'a self,
         _session: &'a str,
         _activation: &'a str,
-    ) -> crate::ports::LocalBoxFuture<'a, ()> {
+    ) -> crate::ports::BoxFuture<'a, ()> {
         Box::pin(std::future::pending())
     }
 

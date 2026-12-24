@@ -9,14 +9,13 @@ use futures_core::Stream;
 use serde_json::Value;
 use std::{
     fmt,
-    future::Future,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
 };
-use vis_codec::sse;
+use vis_codec::{future::BoxFuture, sse};
 
-pub type Sleep = Pin<Box<dyn Future<Output = ()>>>;
+pub type Sleep = BoxFuture<'static, ()>;
 
 pub trait StreamClock: Send + Sync {
     fn wall_ms(&self) -> u64;

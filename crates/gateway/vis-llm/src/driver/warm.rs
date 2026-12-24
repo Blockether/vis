@@ -9,7 +9,7 @@ use vis_codec::etag::sha256_hex;
 
 pub(super) struct Binding {
     warmer: CacheWarmer,
-    spawn: fn(LocalFuture<'static, ()>),
+    spawn: fn(BoxFuture<'static, ()>),
 }
 
 pub(super) struct Source<'a> {
@@ -35,7 +35,7 @@ struct Replay {
 
 impl ModelDriver {
     /// Keep a refreshable cache alive for this session. The host runs the local timer task.
-    pub fn warming(&self, warmer: CacheWarmer, spawn: fn(LocalFuture<'static, ()>)) -> Self {
+    pub fn warming(&self, warmer: CacheWarmer, spawn: fn(BoxFuture<'static, ()>)) -> Self {
         let binding = Binding { warmer, spawn };
         Self(self.0.clone(), Some(Arc::new(binding)))
     }

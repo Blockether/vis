@@ -248,7 +248,7 @@ impl NativeInference {
                     seed: None,
                     language: None,
                 };
-                tokio::task::spawn_local(async move {
+                tokio::spawn(async move {
                     let spoken = remote
                         .synthesize(work)
                         .await
@@ -794,8 +794,7 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        let local = tokio::task::LocalSet::new();
-        let (spoken, row) = local.block_on(&runtime, async {
+        let (spoken, row) = runtime.block_on(async {
             let spoken = port
                 .synthesize(SpeechWork {
                     engine: "openai/gpt-4o-mini-tts".into(),
@@ -862,8 +861,7 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        let local = tokio::task::LocalSet::new();
-        let (opened, empty_feed, finals, frames) = local.block_on(&runtime, async {
+        let (opened, empty_feed, finals, frames) = runtime.block_on(async {
             let collect = |updates: LiveUpdates| updates.map(Result::unwrap).collect::<Vec<_>>();
             let id = || "voice/1".to_owned();
             let opened = collect(

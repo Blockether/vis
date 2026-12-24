@@ -11,7 +11,7 @@ pub(crate) async fn wait(
     activation: &str,
     ids: &[&str],
     end: Instant,
-    waiting: &dyn Fn(bool),
+    waiting: &(dyn Fn(bool) + Sync),
     cancelled: impl Future<Output = ()>,
 ) -> Result<Option<Value>, ApiError> {
     tokio::pin!(cancelled);

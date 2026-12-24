@@ -9,7 +9,7 @@ impl Credentials for Key {
         &'a self,
         _: &'a str,
         _: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async {
             Ok(Resolved {
                 credential: Some(self.0.into()),
@@ -23,7 +23,7 @@ impl Credentials for Key {
 struct CountTimeout(AtomicU64);
 
 impl TimerPort for CountTimeout {
-    fn sleep_ms(&self, ms: u64) -> LocalFuture<'_, ()> {
+    fn sleep_ms(&self, ms: u64) -> BoxFuture<'_, ()> {
         if ms == 10_000 {
             Box::pin(async move { self.0.store(ms, Ordering::SeqCst) })
         } else {

@@ -153,7 +153,7 @@ impl Routes {
             if let Ok(guard) = cache.refresh.clone().try_lock_owned()
                 && let Some(routes) = self.weak.upgrade()
             {
-                tokio::task::spawn_local(async move {
+                tokio::spawn(async move {
                     routes.refresh_openrouter().await;
                     drop(guard);
                 });
@@ -240,7 +240,7 @@ mod tests {
     };
     use vis_gateway_core::testing::race;
     use vis_llm_providers::{
-        ports::{Abort, ByteStream, HttpResponse, LocalFuture, Method, PortError},
+        ports::{Abort, BoxFuture, ByteStream, HttpResponse, Method, PortError},
         presets::PRESETS,
     };
     use vis_testkit::assert_schema;
@@ -265,7 +265,7 @@ mod tests {
         }
     }
     impl HttpPort for Script {
-        fn send(&self, req: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        fn send(&self, req: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
             let (path, status, body) = self.0.lock().pop_front().expect("unexpected request");
             assert_eq!(req.url, format!("https://openrouter.ai/api/v1/{path}"));
             assert_eq!(req.method, Method::Get);
@@ -501,7 +501,7 @@ mod tests {
     /// Answers each request at once with a spent limit.
     struct Spent;
     impl HttpPort for Spent {
-        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        fn send(&self, _: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
             let body = json!({"data":{"limit":1,"usage":1,"limit_remaining":0}});
             Box::pin(async move {
                 Ok(HttpResponse {
@@ -659,36 +659,35 @@ mod tests {
             503,
             Value::Null,
         )]))));
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                let host = native_providers_with_http(
-                    config(),
-                    NativeOptions::new(home.path().into()),
-                    failed.clone(),
+        async {
+            let host = native_providers_with_http(
+                config(),
+                NativeOptions::new(home.path().into()),
+                failed.clone(),
+            );
+            for _ in 0..3 {
+                let models = host
+                    .routes
+                    .provider(
+                        ProviderOp::Models,
+                        Some("openrouter".into()),
+                        None,
+                        json!({"show_all":true}),
+                    )
+                    .await
+                    .unwrap();
+                assert!(
+                    models["models"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("test/previous"))
                 );
-                for _ in 0..3 {
-                    let models = host
-                        .routes
-                        .provider(
-                            ProviderOp::Models,
-                            Some("openrouter".into()),
-                            None,
-                            json!({"show_all":true}),
-                        )
-                        .await
-                        .unwrap();
-                    assert!(
-                        models["models"]
-                            .as_array()
-                            .unwrap()
-                            .contains(&json!("test/previous"))
-                    );
-                    tokio::task::yield_now().await;
-                }
-                assert!(failed.0.lock().is_empty());
-                assert_eq!(cache.load(100).unwrap().0[0].tool_call, Some(false));
-            })
-            .await;
+                tokio::task::yield_now().await;
+            }
+            assert!(failed.0.lock().is_empty());
+            assert_eq!(cache.load(100).unwrap().0[0].tool_call, Some(false));
+        }
+        .await;
         let mut override_config = config();
         override_config.providers[0].base_url = Some("http://127.0.0.1:1/v1".into());
         let host = native_providers_with_http(

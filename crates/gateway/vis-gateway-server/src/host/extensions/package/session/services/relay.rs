@@ -268,7 +268,7 @@ impl Relay {
             return Err(stopped());
         }
         if let Some(listener) = listener {
-            crate::server::spawn_local(Box::pin(forward(
+            crate::server::spawn(Box::pin(forward(
                 peer,
                 Arc::downgrade(gw),
                 sid.to_owned(),

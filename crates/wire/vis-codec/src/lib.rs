@@ -1,4 +1,5 @@
-//! Pure codecs for Vis gateway wire and storage boundaries, and the shared lock.
+//! Pure codecs for Vis gateway wire and storage boundaries, and the
+//! shared lock and future types.
 
 #![cfg_attr(
     not(test),
@@ -15,6 +16,7 @@ pub mod attachment;
 pub mod base64;
 pub mod compression;
 pub mod etag;
+pub mod future;
 pub mod id;
 pub mod lock;
 pub mod sse;

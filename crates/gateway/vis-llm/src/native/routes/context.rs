@@ -356,7 +356,7 @@ impl ProviderRoutes for BoundProvider {
                             lines.push(line.to_owned());
                         }
                     });
-                    let task = tokio::task::spawn_local(async move {
+                    let task = tokio::spawn(async move {
                         bindings
                             .authorize(&provider, print)
                             .await

@@ -10,7 +10,7 @@ pub(super) const ROUTES: super::Area = &[
 
 use crate::{
     ApiError, Gateway, Params, Request, Response, contract_data::*, http::decode, leases,
-    ports::LocalBoxFuture,
+    ports::BoxFuture,
 };
 use serde_json::{Value, json};
 
@@ -18,7 +18,7 @@ fn proxy<'a>(
     g: &'a Gateway,
     _: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let data = match &g.services().site {
             Some(host) => host.proxy().await?,
@@ -32,7 +32,7 @@ pub(super) fn register<'a>(
     gateway: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let body = request.body_json().await?;
         let name = &body["name"];
@@ -93,7 +93,7 @@ pub(super) fn release<'a>(
     gateway: &'a Gateway,
     _: &'a Request,
     params: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let raw = params.get("cid").unwrap_or_default();
         let id = decode(raw, false).unwrap_or_else(|| raw.into());
@@ -110,7 +110,7 @@ pub(super) fn capabilities<'a>(
     gateway: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         use crate::ports::Direction;
         let voice = super::speech::caps(gateway, Direction::Transcribe).await;

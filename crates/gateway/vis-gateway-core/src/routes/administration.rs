@@ -1,4 +1,4 @@
-use crate::{ApiError, Gateway, Method, Params, Request, Response, ports::LocalBoxFuture};
+use crate::{ApiError, Gateway, Method, Params, Request, Response, ports::BoxFuture};
 use serde_json::{Value, json};
 
 pub(super) const ROUTES: super::Area = &[
@@ -11,7 +11,7 @@ pub(super) fn status<'a>(
     gateway: &'a Gateway,
     _: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let mut data = gateway.status().await;
         if gateway.ready() {
@@ -25,7 +25,7 @@ fn stop<'a>(
     gateway: &'a Gateway,
     _: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         // The native host schedules shutdown after it sends this response.
         Ok(Response::json(
@@ -39,7 +39,7 @@ fn drain<'a>(
     gateway: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let body = request.body_json().await?;
         let valid = |v: &Value| v.is_null() || v.as_u64().is_some_and(|n| n <= 3_600_000);

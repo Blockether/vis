@@ -181,7 +181,7 @@ impl Dispatcher {
             tools: Arc::clone(&extensions.tools),
         });
         let mut rx = self.1;
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             while let Some(Invocation {
                 worker,
                 owner,
@@ -192,7 +192,7 @@ impl Dispatcher {
             }) = rx.recv().await
             {
                 let state = Arc::clone(&state);
-                crate::server::spawn_local(Box::pin(async move {
+                crate::server::spawn(Box::pin(async move {
                     if cancel.is_cancelled() {
                         return;
                     }

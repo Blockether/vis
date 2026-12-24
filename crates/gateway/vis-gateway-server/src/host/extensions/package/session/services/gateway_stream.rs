@@ -12,7 +12,7 @@ use vis_codec::base64::base64_encode;
 use vis_codec::lock::Lock;
 use vis_gateway_core::{
     events::{ByteStream, ExtensionSession},
-    ports::LocalBoxFuture,
+    ports::BoxFuture,
 };
 use vis_guest::{CallId, HostResult};
 
@@ -305,7 +305,7 @@ impl Streams {
             row.source = Some(source);
             row.last_demand = Instant::now();
             let mut until = row.last_demand + IDLE;
-            let work: LocalBoxFuture<'static, ()> = Box::pin(async move {
+            let work: BoxFuture<'static, ()> = Box::pin(async move {
                 loop {
                     sleep_until(until).await;
                     let Some(table) = weak.upgrade() else { break };
@@ -319,7 +319,7 @@ impl Streams {
                     }
                 }
             });
-            row.idle_timer = Some(tokio::task::spawn_local(work).abort_handle());
+            row.idle_timer = Some(tokio::spawn(work).abort_handle());
         }
         reservation.keep = true;
         value(
@@ -435,9 +435,7 @@ mod tests {
 
     #[tokio::test]
     async fn gateway_stream_fixture() {
-        tokio::task::LocalSet::new()
-            .run_until(replay_fixture())
-            .await;
+        replay_fixture().await;
     }
 
     async fn replay_fixture() {
@@ -539,7 +537,7 @@ mod tests {
 
     #[tokio::test]
     async fn gateway_stream_limits_and_reserved_slots() {
-        tokio::task::LocalSet::new().run_until(check_limits()).await;
+        check_limits().await;
     }
 
     async fn check_limits() {

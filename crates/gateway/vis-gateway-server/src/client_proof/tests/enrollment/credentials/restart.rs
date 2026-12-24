@@ -170,7 +170,7 @@ fn gateway_restart_with_client_tickets() {
         options.host = "127.0.0.1".into();
         let pipe = UnixStream::from(io::stdin().as_fd().try_clone_to_owned().unwrap());
         let rt = crate::gateway_runtime().unwrap();
-        tokio::task::LocalSet::new().block_on(&rt,async move {
+        rt.block_on(async move {
             tokio::select! {
                 result=crate::server::serve(options)=> panic!("early shutdown: {result:?}"),
                 result=tokio::task::spawn_blocking(move ||run_phase(&dir,&phase,pipe))=>result.unwrap(),

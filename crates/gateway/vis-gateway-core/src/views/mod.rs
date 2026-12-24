@@ -1256,7 +1256,7 @@ impl ViewRegistry {
         &'a self,
         gw: &'a Gateway,
         entry: &'a Entry,
-        make: impl FnOnce(&Value) -> Result<Option<Edit>, ApiError> + 'a,
+        make: impl FnOnce(&Value) -> Result<Option<Edit>, ApiError> + Send + 'a,
     ) -> ApiFuture<'a, Option<u64>> {
         Box::pin(async move {
             let Some(Change { seq, stored }) = entry.change(gw, make)? else {

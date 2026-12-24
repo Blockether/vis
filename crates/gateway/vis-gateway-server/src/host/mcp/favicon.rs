@@ -76,7 +76,7 @@ impl Cache {
         let http = self.http.clone();
         let slots = self.slots.clone();
         let store = self.entries.clone();
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             let Ok(_slot) = slots.acquire().await else {
                 return;
             };

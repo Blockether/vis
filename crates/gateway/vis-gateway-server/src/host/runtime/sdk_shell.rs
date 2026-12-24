@@ -49,10 +49,7 @@ impl ShellHost for Installed {
         })
     }
 
-    fn sample_shells<'a>(
-        &'a self,
-        session: &'a str,
-    ) -> vis_gateway_core::ports::LocalBoxFuture<'a, ()> {
+    fn sample_shells<'a>(&'a self, session: &'a str) -> vis_gateway_core::ports::BoxFuture<'a, ()> {
         Box::pin(self.shell_context.sample(session))
     }
 
@@ -302,11 +299,7 @@ mod native {
             let period =
                 crate::host::retention_duration("VIS_SDK_SHELL_REAPER_INTERVAL_MS", 60_000);
             if !ttl.is_zero() && !period.is_zero() {
-                crate::server::spawn_local(Box::pin(retention_loop(
-                    Arc::downgrade(host),
-                    period,
-                    ttl,
-                )));
+                crate::server::spawn(Box::pin(retention_loop(Arc::downgrade(host), period, ttl)));
             }
         }
 

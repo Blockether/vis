@@ -10,7 +10,7 @@ use std::{
 };
 use vis_codec::base64::base64_decode;
 use vis_codec::lock::Lock;
-use vis_llm_providers::ports::{HttpPort, HttpRequest, LocalFuture};
+use vis_llm_providers::ports::{BoxFuture, HttpPort, HttpRequest};
 
 pub(super) fn setting(side: &Value, key: &str) -> Option<String> {
     side[key]
@@ -109,7 +109,7 @@ pub(super) fn stamp(values: &[&str]) -> digest::Digest {
 pub(super) fn request(
     http: &dyn HttpPort,
     req: HttpRequest,
-) -> LocalFuture<'_, Option<(u16, Value)>> {
+) -> BoxFuture<'_, Option<(u16, Value)>> {
     Box::pin(async move {
         tokio::time::timeout(Duration::from_secs(15), async {
             let mut response = http.send(req).await.ok()?;

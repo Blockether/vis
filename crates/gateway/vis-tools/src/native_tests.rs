@@ -14,7 +14,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use vis_gateway_core::ports::LocalBoxFuture;
+use vis_gateway_core::ports::BoxFuture;
 use vis_testkit::assert_schema;
 
 struct Scratch(PathBuf);
@@ -68,7 +68,7 @@ impl Clock for Time {
     fn monotonic_ms(&self) -> u64 {
         self.0.elapsed().as_millis() as u64
     }
-    fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()> {
+    fn sleep(&self, ms: u64) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             std::thread::sleep(Duration::from_millis(ms));
         })

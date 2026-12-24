@@ -153,14 +153,14 @@ struct SlowStop {
     release: Notify,
 }
 impl Tools for SlowStop {
-    fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
+    fn run(&self, _: Invocation) -> BoxFuture<'_, ToolResult> {
         Box::pin(async { ToolResult::default() })
     }
     fn run_cancellable<'a>(
         &'a self,
         _: Invocation,
         _: &'a Cancel,
-    ) -> LocalFuture<'a, Option<ToolResult>> {
+    ) -> BoxFuture<'a, Option<ToolResult>> {
         Box::pin(async {
             if !self.started.swap(true, Ordering::SeqCst) {
                 self.release.notified().await;

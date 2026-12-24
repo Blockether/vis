@@ -242,7 +242,7 @@ pub(super) async fn call_observed(
     binding: Option<&extensions::client::Binding>,
     name: &str,
     args: vis_guest::HostArguments,
-    waiting: &dyn Fn(bool),
+    waiting: &(dyn Fn(bool) + Sync),
 ) -> Result<serde_json::Value, vis_gateway_core::ApiError> {
     use vis_gateway_core::ApiError;
     let binding = binding.ok_or_else(|| {

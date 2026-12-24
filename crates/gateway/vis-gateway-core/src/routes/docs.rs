@@ -1,6 +1,6 @@
 pub(super) const ROUTES: super::Area = &[(crate::Method::Get, "/openapi.json", openapi)];
 
-use crate::{ApiError, Gateway, Params, Request, Response, coding, ports::LocalBoxFuture};
+use crate::{ApiError, Gateway, Params, Request, Response, coding, ports::BoxFuture};
 
 const ETAG: &str = include_str!("openapi-etag.gen.txt");
 
@@ -8,7 +8,7 @@ pub(super) fn openapi<'a>(
     _: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let mut response = if request.headers.get("if-none-match") == Some(ETAG) {
             Response::empty(304)

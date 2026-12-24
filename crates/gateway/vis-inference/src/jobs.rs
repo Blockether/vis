@@ -182,7 +182,7 @@ impl Jobs {
     ) -> Result<Value, ApiError> {
         let (id, row) = self.admit(&work)?;
         let jobs = self.clone();
-        tokio::task::spawn_local(async move {
+        tokio::spawn(async move {
             let result = match work.clone() {
                 SpeechBatch::Transcribe { engine, wav, .. } => {
                     jobs.advance(&id, "transcribing", 0, None, None);

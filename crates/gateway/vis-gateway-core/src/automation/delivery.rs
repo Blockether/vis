@@ -121,7 +121,7 @@ pub async fn terminal(g: &Gateway, row: &Automation, run: &Run) -> Result<(), Ap
 
 const EQUIPMENT_RETRY: [i64; 5] = [30_000, 120_000, 600_000, 3_600_000, 21_600_000];
 
-/// One callback pass. The host can run it on a separate local task.
+/// One callback pass. The host can run it in a separate task.
 pub async fn deliver_due(g: &Gateway) -> Result<(), ApiError> {
     let Some(io) = &g.services().automation_io else {
         return Ok(());

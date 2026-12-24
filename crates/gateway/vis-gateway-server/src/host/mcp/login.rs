@@ -20,7 +20,7 @@ use vis_gateway_core::{
     },
     store::SettingOwner,
 };
-use vis_llm_providers::ports::{Headers, HttpPort, HttpRequest, LocalFuture, Method, header};
+use vis_llm_providers::ports::{BoxFuture, Headers, HttpPort, HttpRequest, Method, header};
 use vis_mcp::challenge_param;
 
 mod dpop;
@@ -358,7 +358,7 @@ impl Login {
         url: &'a str,
         headers: Headers,
         body: Vec<u8>,
-    ) -> LocalFuture<'a, Result<Reply, ApiError>> {
+    ) -> BoxFuture<'a, Result<Reply, ApiError>> {
         Box::pin(async move {
             if protected(url).is_none() {
                 return Err(refuse("invalid endpoint"));
@@ -816,7 +816,7 @@ impl Login {
                          "callback_mode":if listener.is_some() { "loopback" } else { "app" },
                          "expires_at":expires_at,"status":"pending"});
         let socket = listener.map(|socket| {
-            tokio::task::spawn_local(callback(
+            tokio::spawn(callback(
                 Arc::downgrade(self),
                 id.clone(),
                 redirect.clone(),
@@ -881,7 +881,7 @@ impl Login {
         &'a self,
         id: &'a str,
         input: &'a str,
-    ) -> LocalFuture<'a, Result<Value, ApiError>> {
+    ) -> BoxFuture<'a, Result<Value, ApiError>> {
         Box::pin(async move {
             let (code, verifier, owner, server, attrs, redirect, secret, key) = {
                 let mut flows = self.flows.lock();
@@ -999,7 +999,7 @@ impl Login {
         owner: &'a SettingOwner,
         def: &'a Definition,
         stale: Option<&'a str>,
-    ) -> LocalFuture<'a, Option<String>> {
+    ) -> BoxFuture<'a, Option<String>> {
         Box::pin(async move {
             let resource = authorize_resource(def)?;
             if def.spec["headers"].as_object().is_some_and(|map| {
@@ -1374,7 +1374,7 @@ mod tests {
         fn send(
             &self,
             _: HttpRequest,
-        ) -> LocalFuture<
+        ) -> BoxFuture<
             '_,
             Result<vis_llm_providers::ports::HttpResponse, vis_llm_providers::ports::PortError>,
         > {

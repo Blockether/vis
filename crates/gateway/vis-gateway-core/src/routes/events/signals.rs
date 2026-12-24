@@ -104,7 +104,7 @@ impl Subscriptions {
         &self,
         g: &Gateway,
         id: &str,
-        owned: &dyn Fn(&Row) -> bool,
+        owned: &(dyn Fn(&Row) -> bool + Sync),
         ms: u64,
     ) -> Result<Value, ApiError> {
         let clock = &g.ports().clock;

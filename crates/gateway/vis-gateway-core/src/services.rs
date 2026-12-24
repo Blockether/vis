@@ -3,14 +3,14 @@
 use crate::{
     ApiError, Request, Response,
     events::Sources,
-    ports::{Inference, LiveReadiness, LocalBoxFuture},
+    ports::{BoxFuture, Inference, LiveReadiness},
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc};
 pub use vis_contract::shell::ShellStart;
 
-pub type ApiFuture<'a, T> = LocalBoxFuture<'a, Result<T, ApiError>>;
+pub type ApiFuture<'a, T> = BoxFuture<'a, Result<T, ApiError>>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Probe {
@@ -62,7 +62,7 @@ impl RouteRow {
 /// The router owns the model catalog and makes no live call for `Probe::None`.
 pub trait Routing: Send + Sync {
     /// Refresh shared quota state without probing model catalogs.
-    fn refresh_limits(&self) -> LocalBoxFuture<'_, ()> {
+    fn refresh_limits(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
 
@@ -205,7 +205,7 @@ pub trait Events: Send + Sync {
         self.load_session(session)
     }
     fn created(&self, _session: &SessionFacts) {}
-    fn renamed<'a>(&'a self, _session: &'a str, _title: &'a str) -> LocalBoxFuture<'a, ()> {
+    fn renamed<'a>(&'a self, _session: &'a str, _title: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
     fn cursor(&self, session: &str) -> i64 {
@@ -242,7 +242,7 @@ pub trait Events: Send + Sync {
     fn queued(&self, _session: &str) -> Value {
         json!([])
     }
-    fn deleted<'a>(&'a self, sessions: &'a [String]) -> LocalBoxFuture<'a, ()> {
+    fn deleted<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             for session in sessions {
                 self.hub().forget(session);
@@ -455,7 +455,7 @@ pub trait SessionHost: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    fn release_session(&self, _id: String) -> LocalBoxFuture<'_, ()> {
+    fn release_session(&self, _id: String) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
 
@@ -464,7 +464,7 @@ pub trait SessionHost: Send + Sync {
         Vec::new()
     }
 
-    fn release_leases(&self, _ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+    fn release_leases(&self, _ids: Vec<String>) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
 }
@@ -721,7 +721,7 @@ pub trait ShellHost: Send + Sync {
         Box::pin(async { Ok(ResourceReport::unavailable()) })
     }
 
-    fn sample_shells<'a>(&'a self, _session: &'a str) -> LocalBoxFuture<'a, ()> {
+    fn sample_shells<'a>(&'a self, _session: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
 
@@ -869,7 +869,7 @@ pub trait FileHost: Send + Sync {
 
     /// Start the file index of the session root in the background.
     /// Never fail and never delay the caller.
-    fn prewarm(&self, _session: String) -> LocalBoxFuture<'_, ()> {
+    fn prewarm(&self, _session: String) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
 }

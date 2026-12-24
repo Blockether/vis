@@ -27,7 +27,7 @@ macro_rules! route {
             g: &'a Gateway,
             r: &'a Request,
             p: Params<'a>,
-        ) -> crate::ports::LocalBoxFuture<'a, Result<Response, ApiError>> {
+        ) -> crate::ports::BoxFuture<'a, Result<Response, ApiError>> {
             Box::pin(run(g, r, p, Op::$op))
         }
     };

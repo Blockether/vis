@@ -4,7 +4,7 @@ use ring::{rand, signature};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use vis_gateway_core::devices::{Alert, Verdict, usable_relay};
-use vis_llm_providers::ports::{Headers, HttpPort, HttpRequest, LocalFuture, Method};
+use vis_llm_providers::ports::{BoxFuture, Headers, HttpPort, HttpRequest, Method};
 
 const OAUTH: &str = "https://oauth2.googleapis.com/token";
 const FCM: &str = "https://fcm.googleapis.com";
@@ -124,7 +124,7 @@ pub(super) fn send<'a>(
     cache: &'a mobile::Token,
     token: &'a str,
     alert: &'a Alert,
-) -> LocalFuture<'a, Verdict> {
+) -> BoxFuture<'a, Verdict> {
     Box::pin(async move {
         let config = Config::read(home);
         let Some(project) = config

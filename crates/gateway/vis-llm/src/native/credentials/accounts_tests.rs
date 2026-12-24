@@ -4,10 +4,7 @@ use vis_llm_providers::ports::{HttpRequest, HttpResponse, PortError};
 
 struct NoHttp;
 impl HttpPort for NoHttp {
-    fn send(
-        &self,
-        _: HttpRequest,
-    ) -> LocalFuture<'_, std::result::Result<HttpResponse, PortError>> {
+    fn send(&self, _: HttpRequest) -> BoxFuture<'_, std::result::Result<HttpResponse, PortError>> {
         panic!("no request expected")
     }
 }

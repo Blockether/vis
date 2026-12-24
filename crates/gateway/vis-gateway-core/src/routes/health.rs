@@ -3,14 +3,14 @@ pub(super) const ROUTES: super::Area = &[
     (crate::Method::Get, "/readyz", health),
 ];
 
-use crate::{ApiError, Gateway, Params, Request, Response, ports::LocalBoxFuture, secret_eq};
+use crate::{ApiError, Gateway, Params, Request, Response, ports::BoxFuture, secret_eq};
 use serde_json::json;
 
 pub(super) fn health<'a>(
     gateway: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         if request.path == "/readyz" && !gateway.ready() {
             return Err(ApiError::new(

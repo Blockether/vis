@@ -10,7 +10,7 @@ use vis_engine::driver::{CallRequest, Provider, ProviderStream};
 use vis_gateway_core::Gateway;
 use vis_gateway_core::secrets::{Origin, SecretRow, Secrets};
 use vis_llm_providers::canonical::{CanonicalRequest, Content, StreamFailure};
-use vis_llm_providers::ports::LocalFuture;
+use vis_llm_providers::ports::BoxFuture;
 
 /// A provider whose requests are masked with the secrets of one session.
 pub(crate) struct Guarded {
@@ -56,7 +56,7 @@ impl Provider for Guarded {
     fn request(
         &self,
         mut call: CallRequest,
-    ) -> LocalFuture<'_, Result<std::pin::Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+    ) -> BoxFuture<'_, Result<std::pin::Pin<Box<dyn ProviderStream>>, StreamFailure>> {
         Box::pin(async move {
             let gw = self
                 .gateway

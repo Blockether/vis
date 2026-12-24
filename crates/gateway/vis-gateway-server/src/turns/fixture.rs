@@ -19,7 +19,7 @@ use vis_llm::native::NativeHttp;
 use vis_llm_providers::{
     canonical::{CanonicalRequest, Route, StreamEvent, StreamFailure, ToolDefinition},
     codec::{ProviderFacts, StreamCodec, chat},
-    ports::{HttpPort, HttpResponse, LocalFuture},
+    ports::{BoxFuture, HttpPort, HttpResponse},
     sse::Reader,
 };
 
@@ -156,7 +156,7 @@ struct FixtureTools {
     gateway: Lock<Weak<Gateway>>,
 }
 impl Tools for FixtureTools {
-    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+    fn run(&self, call: Invocation) -> BoxFuture<'_, ToolResult> {
         Box::pin(async move {
             let gateway = self.gateway.lock().upgrade();
             // Interpret only fixture data. Never run source code here.
@@ -214,7 +214,7 @@ impl Provider for Chat {
     fn request(
         &self,
         call: CallRequest,
-    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+    ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
         Box::pin(async move {
             let request = chat::build_request(&call.request, &self.facts);
             let response = self

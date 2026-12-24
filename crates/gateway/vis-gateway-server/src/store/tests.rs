@@ -1432,7 +1432,7 @@ async fn archived_and_deleted_sessions_give_back_their_host_resources() {
                 Ok(input)
             })
         }
-        fn release_session(&self, id: String) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
+        fn release_session(&self, id: String) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
             self.0.lock().push(id);
             Box::pin(async {})
         }
@@ -2479,12 +2479,12 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
     let store = Arc::new(store);
     // A timer is not Send. The test runs them on its own thread.
     thread_local! {
-        static TIMERS: std::cell::RefCell<Vec<LocalBoxFuture<'static, ()>>> =
+        static TIMERS: std::cell::RefCell<Vec<BoxFuture<'static, ()>>> =
             const { std::cell::RefCell::new(Vec::new()) };
     }
     struct Timers;
     impl vis_gateway_core::ports::Spawner for Timers {
-        fn spawn(&self, work: LocalBoxFuture<'static, ()>) {
+        fn spawn(&self, work: BoxFuture<'static, ()>) {
             TIMERS.with_borrow_mut(|timers| timers.push(work));
         }
     }
@@ -2512,7 +2512,7 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
         fn monotonic_ms(&self) -> u64 {
             self.elapsed.monotonic_ms()
         }
-        fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()> {
+        fn sleep(&self, ms: u64) -> BoxFuture<'_, ()> {
             self.elapsed.sleep(ms)
         }
     }

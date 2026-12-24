@@ -119,7 +119,7 @@ async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
         fn send(
             &self,
             _: HttpRequest,
-        ) -> LocalFuture<'_, std::result::Result<HttpResponse, PortError>> {
+        ) -> BoxFuture<'_, std::result::Result<HttpResponse, PortError>> {
             panic!("A Keychain read must not use HTTP");
         }
     }
@@ -128,7 +128,7 @@ async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
         let reads = Arc::new(AtomicUsize::new(0));
         let read = {
             let reads = reads.clone();
-            Arc::new(move || -> LocalFuture<'static, Option<String>> {
+            Arc::new(move || -> BoxFuture<'static, Option<String>> {
                 reads.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async move { answer.map(str::to_owned) })
             })

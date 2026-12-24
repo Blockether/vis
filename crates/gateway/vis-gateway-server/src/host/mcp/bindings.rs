@@ -8,11 +8,10 @@ use crate::host::{
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    future::Future,
-    pin::Pin,
     task::Poll,
     time::Duration,
 };
+use vis_codec::future::BoxFuture;
 use vis_gateway_core::{
     mcp::{self, Registry},
     store::SettingOwner,
@@ -321,7 +320,7 @@ pub(in crate::host) async fn tool_bindings(
                     tokio::time::timeout(DISCOVERY, lists)
                         .await
                         .unwrap_or_default()
-                }) as Pin<Box<dyn Future<Output = (Vec<Value>, Vec<Value>)> + '_>>
+                }) as BoxFuture<'_, (Vec<Value>, Vec<Value>)>
             })
             .collect(),
     )
@@ -380,9 +379,7 @@ pub(in crate::host) async fn tool_bindings(
     out
 }
 
-pub(super) async fn join_all<'a, T>(
-    mut work: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>,
-) -> Vec<T> {
+pub(super) async fn join_all<'a, T>(mut work: Vec<BoxFuture<'a, T>>) -> Vec<T> {
     let mut done: Vec<Option<T>> = work.iter().map(|_| None).collect();
     std::future::poll_fn(|cx| {
         let mut pending = false;

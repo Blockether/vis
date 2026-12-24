@@ -7,7 +7,7 @@ use hyper_util::client::proxy::matcher::Matcher;
 use std::{io, path::Path, sync::Arc};
 use vis_codec::lock::Lock;
 use vis_llm_providers::ports::{
-    Abort, ByteStream, HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError,
+    Abort, BoxFuture, ByteStream, HttpPort, HttpRequest, HttpResponse, PortError,
 };
 use wire::Body;
 
@@ -80,7 +80,7 @@ impl NativeHttp {
     pub fn bounded_h2_post(
         &self,
         request: HttpRequest,
-    ) -> LocalFuture<'_, Result<(u16, Vec<u8>), PortError>> {
+    ) -> BoxFuture<'_, Result<(u16, Vec<u8>), PortError>> {
         Box::pin(async move {
             tokio::time::timeout(
                 std::time::Duration::from_secs(15),
@@ -222,7 +222,7 @@ impl Abort for CancelBody {
 }
 
 impl HttpPort for NativeHttp {
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             let (response, lease) = self.0.request(request).await?;
             let state = Arc::new(Lock::new(ResponseState {

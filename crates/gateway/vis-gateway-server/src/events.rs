@@ -23,7 +23,7 @@ use vis_events::{
 };
 use vis_gateway_core::{
     ApiError,
-    ports::{Clock, LocalBoxFuture},
+    ports::{BoxFuture, Clock},
     services::{ApiFuture, Events, WorkCall},
     store::{SessionFacts, Store, StoreFuture},
 };
@@ -1040,7 +1040,7 @@ impl Events for NativeEvents {
         );
     }
 
-    fn renamed<'a>(&'a self, sid: &'a str, title: &'a str) -> LocalBoxFuture<'a, ()> {
+    fn renamed<'a>(&'a self, sid: &'a str, title: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let fields = [("title".into(), json!(title))].into_iter().collect();
             let _ = self
@@ -1049,7 +1049,7 @@ impl Events for NativeEvents {
         })
     }
 
-    fn deleted<'a>(&'a self, sessions: &'a [String]) -> LocalBoxFuture<'a, ()> {
+    fn deleted<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             for sid in sessions {
                 let lock = self.lock(sid);

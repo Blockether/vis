@@ -17,7 +17,7 @@ use std::{
     task::{Poll, Waker},
     thread,
 };
-use vis_codec::lock::Lock;
+use vis_codec::{future::BoxFuture, lock::Lock};
 use vis_engine::{
     driver::{self, Invocation, Tools as _},
     transcript::ToolResult,
@@ -36,7 +36,7 @@ use vis_guest::{
 mod shell_context;
 pub use shell_context::ShellContext;
 
-pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn HostCalls>) -> Box<dyn Runtime>>;
+pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn HostCalls>) -> Box<dyn Runtime> + Send>;
 
 /// The host supplies live authority and native service adapters. Read-only calls use the
 /// callback threads. The dispatcher owns shell, edit and attachment state.
@@ -127,10 +127,10 @@ impl BlockActivity {
 }
 
 impl PendingActivity {
-    async fn follow<T>(
+    async fn follow<'a, T>(
         queue: &Mutex<Self>,
         evaluation: impl Future<Output = T>,
-        mut publish: impl AsyncFnMut(Value),
+        publish: impl Fn(Value) -> BoxFuture<'a, ()>,
     ) -> (T, Option<Value>) {
         let mut evaluation = std::pin::pin!(evaluation);
         let mut activity = BlockActivity::default();
@@ -902,11 +902,8 @@ impl driver::Tools for Session {
             .then(|| "The session worker was stopped.".into())
     }
 
-    fn run(
-        &self,
-        invocation: Invocation,
-    ) -> std::pin::Pin<Box<dyn Future<Output = ToolResult> + '_>> {
-        self.run_with_activity(invocation, async |_| {})
+    fn run(&self, invocation: Invocation) -> BoxFuture<'_, ToolResult> {
+        self.run_with_activity(invocation, |_| Box::pin(async {}))
     }
 }
 
@@ -946,8 +943,8 @@ impl Session {
     pub fn run_with_activity<'a>(
         &'a self,
         invocation: Invocation,
-        publish: impl AsyncFnMut(Value) + 'a,
-    ) -> std::pin::Pin<Box<dyn Future<Output = ToolResult> + 'a>> {
+        publish: impl Fn(Value) -> BoxFuture<'a, ()> + Send + 'a,
+    ) -> BoxFuture<'a, ToolResult> {
         Box::pin(async move {
             if let Some(error) = self.preflight(&invocation) {
                 return failed(error, true);
@@ -1147,8 +1144,9 @@ mod evaluation_tests {
         let mut run = std::pin::pin!(PendingActivity::follow(
             &lease.activity,
             evaluation,
-            async |view| {
+            |view| {
                 views.lock().push(view);
+                Box::pin(async {})
             }
         ));
         assert!(run.as_mut().poll(&mut cx).is_pending());
@@ -1296,7 +1294,7 @@ mod tests {
         fn monotonic_ms(&self) -> u64 {
             0
         }
-        fn sleep(&self, _: u64) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
+        fn sleep(&self, _: u64) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
             Box::pin(std::future::pending())
         }
     }

@@ -67,7 +67,7 @@ impl Settings {
         let reads = (gateway.strong_count() > 0 && specs.iter().any(|spec| !spec.is_external))
             .then(|| {
                 let (send, mut recv) = mpsc::channel::<Read>(1);
-                crate::server::spawn_local(Box::pin(async move {
+                crate::server::spawn(Box::pin(async move {
                     while let Some(Read { spec, reply }) = recv.recv().await {
                         let value = match gateway.upgrade() {
                             Some(gateway) => {

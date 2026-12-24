@@ -51,7 +51,7 @@ pub(super) fn get<'a>(
     g: &'a Gateway,
     req: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let mut data = g.services().events.metrics();
         data.entry("turn_concurrency_limit")

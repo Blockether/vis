@@ -9,7 +9,7 @@ use vis_llm::{CredentialError, Credentials, Definition, Resolved};
 use vis_llm_providers::{
     catalog::Catalog,
     limits,
-    ports::{Headers, LocalFuture},
+    ports::{BoxFuture, Headers},
     presets::{ApiStyle, AuthKind},
 };
 
@@ -288,7 +288,7 @@ impl Credentials for ScopedCredentials {
         &'a self,
         id: &'a str,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async move {
             let _guard = self.gate.lock().await;
             let first = self.read(id, rejected).await;
@@ -306,7 +306,7 @@ impl ScopedCredentials {
         &'a self,
         id: &'a str,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async move {
             let lease = self.lease().await?;
             let row = lease.provider(id).ok_or(CredentialError::Unavailable)?;

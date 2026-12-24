@@ -32,7 +32,7 @@ use vis_llm_providers::{
         Role, Route, StreamEvent, StreamFailure, ToolCall,
     },
     error::Category,
-    ports::LocalFuture,
+    ports::BoxFuture,
 };
 
 pub trait Clock: Send + Sync {
@@ -44,13 +44,13 @@ pub trait Provider: Send + Sync {
     fn request(
         &self,
         request: CallRequest,
-    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>>;
+    ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>>;
 }
 
 /// Prepared input for a pending fold. May change on rerouting or repair.
-pub type InputObserver = Arc<dyn Fn(u64) -> LocalFuture<'static, ()> + Send + Sync>;
+pub type InputObserver = Arc<dyn Fn(u64) -> BoxFuture<'static, ()> + Send + Sync>;
 
-pub trait ProviderStream {
+pub trait ProviderStream: Send {
     fn observe_input(self: Pin<&mut Self>, _observer: InputObserver) {}
 
     fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>>;
@@ -139,11 +139,11 @@ pub trait Tools: Send + Sync {
         None
     }
     /// Format the display copy before the block runs. Do not execute the form.
-    fn display_source(&self, _call: &Invocation) -> LocalFuture<'_, Option<String>> {
+    fn display_source(&self, _call: &Invocation) -> BoxFuture<'_, Option<String>> {
         Box::pin(async { None })
     }
     /// On drop, stop work and revoke any authority to publish later results.
-    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult>;
+    fn run(&self, call: Invocation) -> BoxFuture<'_, ToolResult>;
 
     /// Stop this form before returning `None`. Tools that can unwind in place
     /// may wait for bounded cleanup. Return `Some` if the form had already settled, or
@@ -152,7 +152,7 @@ pub trait Tools: Send + Sync {
         &'a self,
         call: Invocation,
         cancel: &'a Cancel,
-    ) -> LocalFuture<'a, Option<ToolResult>> {
+    ) -> BoxFuture<'a, Option<ToolResult>> {
         Box::pin(cancel.race(self.run(call)))
     }
 }
@@ -217,19 +217,19 @@ pub enum ClaimRefusal {
 }
 
 /// The run journal: each record of a run, in order. The host writes it to its store.
-pub trait Journal {
+pub trait Journal: Send + Sync {
     fn stores_generated_images(&self) -> bool {
         false
     }
 
     /// A host checks ownership as part of the write. End or Park claims the terminal slot.
-    fn write<'a>(&'a self, run: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>>;
+    fn write<'a>(&'a self, run: &'a Run, record: Record) -> BoxFuture<'a, Result<(), RunError>>;
 }
 
 pub trait Events: Send + Sync {
     /// The host adds the session envelope and suppresses writes after run replacement.
     /// Only turn.progress is transient in this slice.
-    fn emit<'a>(&'a self, run: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>>;
+    fn emit<'a>(&'a self, run: &'a Run, event: Event) -> BoxFuture<'a, Result<(), RunError>>;
 }
 
 /// The host refreshes boundaries and supplies requests for the exact provider route.
@@ -319,7 +319,7 @@ pub trait Policy {
     }
     /// Mask each secret of `session` in the text a tool produced, as `[secret:NAME]`.
     /// The transcript and the model then see only the marker.
-    fn mask<'a>(&'a self, _session: &'a str, text: &'a str) -> LocalFuture<'a, String> {
+    fn mask<'a>(&'a self, _session: &'a str, text: &'a str) -> BoxFuture<'a, String> {
         Box::pin(std::future::ready(text.to_owned()))
     }
     /// A structural delta joins the result message, keeping the prefix fixed.

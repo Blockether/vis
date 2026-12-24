@@ -53,7 +53,7 @@ pub enum AnthropicThinking {
     Disabled,
 }
 
-pub trait StreamCodec {
+pub trait StreamCodec: Send {
     fn feed(&mut self, event: Event) -> Vec<StreamEvent>;
     fn set_http_facts(&mut self, status: u16, headers: &Headers);
     fn eof(&mut self) -> Vec<StreamEvent>;

@@ -1,6 +1,6 @@
 //! Transport-neutral request and response types.
 
-use crate::{coding, ports::LocalBoxFuture};
+use crate::{coding, ports::BoxFuture};
 use futures_core::Stream;
 use serde_json::{Map, Value};
 use std::{
@@ -57,11 +57,11 @@ type BodyRead = Result<Vec<u8>, ApiError>;
 enum InputBody {
     Absent,
     Bytes(Vec<u8>),
-    Deferred(Lock<Option<LocalBoxFuture<'static, BodyRead>>>),
+    Deferred(Lock<Option<BoxFuture<'static, BodyRead>>>),
     Stream(Lock<Option<BodyChunks>>),
 }
 
-pub(crate) type BodyChunks = Pin<Box<dyn Stream<Item = BodyRead>>>;
+pub(crate) type BodyChunks = Pin<Box<dyn Stream<Item = BodyRead> + Send>>;
 
 struct Chunks<F>(F);
 
@@ -160,7 +160,7 @@ impl Request {
     }
 
     /// The host supplies a reader that runs only if a handler needs the request body.
-    pub fn with_body_reader(mut self, reader: LocalBoxFuture<'static, BodyRead>) -> Self {
+    pub fn with_body_reader(mut self, reader: BoxFuture<'static, BodyRead>) -> Self {
         self.body = InputBody::Deferred(Lock::new(Some(reader)));
         self
     }
@@ -169,7 +169,7 @@ impl Request {
     /// rest of an upload once it has enough bytes to reject it.
     pub fn with_body_chunks(
         mut self,
-        poll: impl FnMut(&mut Context<'_>) -> Poll<Option<BodyRead>> + Unpin + 'static,
+        poll: impl FnMut(&mut Context<'_>) -> Poll<Option<BodyRead>> + Unpin + Send + 'static,
     ) -> Self {
         self.body = InputBody::Stream(Lock::new(Some(Box::pin(Chunks(poll)))));
         self
@@ -366,21 +366,21 @@ pub fn byte_range(header: &str, len: u64) -> Option<Result<(u64, u64), Unsatisfi
 pub enum Body {
     Empty,
     Bytes(Vec<u8>),
-    Stream(Pin<Box<dyn Stream<Item = Vec<u8>>>>),
+    Stream(Pin<Box<dyn Stream<Item = Vec<u8>> + Send>>),
 }
 
 impl Body {
     /// A finite binary body supplied by a host on demand.
     pub fn from_poll(
-        poll: impl FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin + 'static,
+        poll: impl FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin + Send + 'static,
     ) -> Self {
         Self::Stream(poll_stream(poll))
     }
 }
 
 pub(crate) fn poll_stream(
-    poll: impl FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin + 'static,
-) -> Pin<Box<dyn Stream<Item = Vec<u8>>>> {
+    poll: impl FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin + Send + 'static,
+) -> Pin<Box<dyn Stream<Item = Vec<u8>> + Send>> {
     struct StreamBody<F>(F);
     impl<F: FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin> Stream for StreamBody<F> {
         type Item = Vec<u8>;

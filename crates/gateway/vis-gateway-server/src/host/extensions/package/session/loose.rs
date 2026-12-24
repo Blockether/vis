@@ -362,7 +362,7 @@ pub(super) async fn pick(
     }
     // Each unknown file needs its own process. Read them at the same time.
     let permits = tokio::sync::Semaphore::new(8);
-    let mut reads: Vec<vis_gateway_core::ports::LocalBoxFuture<'_, _>> = Vec::new();
+    let mut reads: Vec<vis_gateway_core::ports::BoxFuture<'_, _>> = Vec::new();
     for (_, snapshot, cached) in &rows {
         let (permits, limits) = (&permits, &limits);
         reads.push(Box::pin(async move {

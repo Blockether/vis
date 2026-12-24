@@ -58,7 +58,7 @@ pub use http::{ApiError, Body, Headers, Peer, Request, Response, byte_range};
 pub use protocol::Verdict;
 pub use vis_contract::{Method, refs, relay, routes::Params};
 
-use ports::{Clock, LocalBoxFuture, Random, Readiness, Spawner};
+use ports::{BoxFuture, Clock, Random, Readiness, Spawner};
 use serde_json::{Value, json};
 use std::{
     fmt,
@@ -138,11 +138,8 @@ impl fmt::Debug for Ports {
     }
 }
 
-pub type Handler = for<'a> fn(
-    &'a Gateway,
-    &'a Request,
-    Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>>;
+pub type Handler =
+    for<'a> fn(&'a Gateway, &'a Request, Params<'a>) -> BoxFuture<'a, Result<Response, ApiError>>;
 
 /// State of this gateway's idle sleep assertion, not the configured policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]

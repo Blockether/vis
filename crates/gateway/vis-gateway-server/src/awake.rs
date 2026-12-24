@@ -148,25 +148,37 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
+    use std::sync::mpsc::{Sender, channel};
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn SetThreadExecutionState(flags: u32) -> u32;
     }
     const CONTINUOUS: u32 = 0x8000_0000;
     const SYSTEM_REQUIRED: u32 = 1;
-    // Execution state belongs to the gateway's local task thread.
-    pub(super) struct Hold(std::marker::PhantomData<std::rc::Rc<()>>);
+    /// Windows ties the execution state to one thread. A thread of its own keeps the
+    /// state until this value drops the sender.
+    pub(super) struct Hold(
+        #[expect(dead_code, reason = "the thread waits for its drop")] Sender<()>,
+    );
     impl Hold {
         pub(super) fn acquire() -> Option<Self> {
-            // SAFETY: valid execution flags, no pointers.
-            let previous = unsafe { SetThreadExecutionState(CONTINUOUS | SYSTEM_REQUIRED) };
-            (previous != 0).then(|| Self(std::marker::PhantomData))
-        }
-    }
-    impl Drop for Hold {
-        fn drop(&mut self) {
-            // SAFETY: Hold cannot move to another thread.
-            unsafe { SetThreadExecutionState(CONTINUOUS) };
+            let (release, released) = channel::<()>();
+            let (ready, held) = channel();
+            std::thread::Builder::new()
+                .name("vis-awake".into())
+                .spawn(move || {
+                    // SAFETY: valid execution flags, no pointers.
+                    let previous = unsafe { SetThreadExecutionState(CONTINUOUS | SYSTEM_REQUIRED) };
+                    if ready.send(previous != 0).is_ok() && previous != 0 {
+                        // Ends with an error when the hold is gone.
+                        let _ = released.recv();
+                    }
+                    // SAFETY: the same thread set the state.
+                    unsafe { SetThreadExecutionState(CONTINUOUS) };
+                })
+                .ok()?;
+            held.recv().ok()?.then_some(Self(release))
         }
     }
 }

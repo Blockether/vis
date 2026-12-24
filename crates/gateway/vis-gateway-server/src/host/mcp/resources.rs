@@ -3,7 +3,8 @@
 //! `mcp:<server>:<uri>`.
 
 use serde_json::{Value, json};
-use std::{future::Future, pin::Pin, time::Duration};
+use std::time::Duration;
+use vis_codec::future::BoxFuture;
 use vis_gateway_core::{ApiError, mcp::Registry, store::SettingOwner};
 
 /// The source of an MCP resource row.
@@ -100,7 +101,7 @@ pub(in crate::host) async fn rows(registry: &Registry, owners: &[SettingOwner]) 
                         .ok()
                         .flatten();
                     live.unwrap_or_else(|| cached.clone())
-                }) as Pin<Box<dyn Future<Output = Vec<Value>> + '_>>
+                }) as BoxFuture<'_, Vec<Value>>
             })
             .collect(),
     )

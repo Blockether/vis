@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Config, Ports as GatewayPorts,
-    ports::{LocalBoxFuture, Readiness, Spawner},
+    ports::{BoxFuture, Readiness, Spawner},
     services::{ApiFuture, Events, Services},
     store::{SessionFacts, Store, StoreFuture},
     testing::{CountedIds, ManualClock},
@@ -53,7 +53,7 @@ impl Store for StoreStub {
 #[derive(Default)]
 struct ActiveTurn(Notify);
 impl vis_gateway_core::turns::Turns for ActiveTurn {
-    fn wait_for_input<'a>(&'a self, sid: &'a str, activation: &'a str) -> LocalBoxFuture<'a, ()> {
+    fn wait_for_input<'a>(&'a self, sid: &'a str, activation: &'a str) -> BoxFuture<'a, ()> {
         assert!(self.active_activation(sid, activation));
         Box::pin(self.0.notified())
     }
@@ -65,8 +65,8 @@ impl vis_gateway_core::turns::Turns for ActiveTurn {
 
 struct LocalSpawner;
 impl Spawner for LocalSpawner {
-    fn spawn(&self, task: LocalBoxFuture<'static, ()>) {
-        tokio::task::spawn_local(task);
+    fn spawn(&self, task: BoxFuture<'static, ()>) {
+        tokio::spawn(task);
     }
 }
 
@@ -262,167 +262,162 @@ async fn steering_returns_pending_shells_without_cancelling_or_restarting_them()
             })
         }
     }
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let turn = Arc::new(ActiveTurn::default());
-            let (gw, _, _) = gateway_with_turn(Arc::new(StoreStub), turn.clone());
-            let bridge = worker(&gw, Arc::new(PendingShell), Arc::new(AtomicBool::new(true)));
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            let args =
-                json!({"handles":[{"id":"p1", "token":"own"}],"timeout":30,"steerable":true});
-            send(&bridge, &tx, 1, "session.shell_wait", args.clone());
-            loop {
-                match event(&mut rx).await {
-                    Event::Park(1, true) => break,
-                    Event::Park(1, false) => continue,
-                    other => panic!("expected a parked shell wait, got {other:?}"),
-                }
+    async {
+        let turn = Arc::new(ActiveTurn::default());
+        let (gw, _, _) = gateway_with_turn(Arc::new(StoreStub), turn.clone());
+        let bridge = worker(&gw, Arc::new(PendingShell), Arc::new(AtomicBool::new(true)));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let args = json!({"handles":[{"id":"p1", "token":"own"}],"timeout":30,"steerable":true});
+        send(&bridge, &tx, 1, "session.shell_wait", args.clone());
+        loop {
+            match event(&mut rx).await {
+                Event::Park(1, true) => break,
+                Event::Park(1, false) => continue,
+                other => panic!("expected a parked shell wait, got {other:?}"),
             }
-            turn.0.notify_one();
-            let (id, reply) = finish(&mut rx).await;
-            assert_eq!(id, 1);
-            assert_eq!(
-                reply.unwrap(),
-                json!({"done":[],"pending":[0],"finished":[],"steered":true})
-            );
-            // A subprocess wait must not return a false exit or spin on queued input.
-            turn.0.notify_one();
-            let mut strict = args;
-            strict.as_object_mut().unwrap().remove("steerable");
-            strict["timeout"] = json!(0.08);
-            send(&bridge, &tx, 2, "session.shell_wait", strict);
-            assert_eq!(
-                finish(&mut rx).await.1.unwrap(),
-                json!({"done":[],"pending":[0],"finished":[]})
-            );
-        })
-        .await;
+        }
+        turn.0.notify_one();
+        let (id, reply) = finish(&mut rx).await;
+        assert_eq!(id, 1);
+        assert_eq!(
+            reply.unwrap(),
+            json!({"done":[],"pending":[0],"finished":[],"steered":true})
+        );
+        // A subprocess wait must not return a false exit or spin on queued input.
+        turn.0.notify_one();
+        let mut strict = args;
+        strict.as_object_mut().unwrap().remove("steerable");
+        strict["timeout"] = json!(0.08);
+        send(&bridge, &tx, 2, "session.shell_wait", strict);
+        assert_eq!(
+            finish(&mut rx).await.1.unwrap(),
+            json!({"done":[],"pending":[0],"finished":[]})
+        );
+    }
+    .await;
 }
 
 #[tokio::test]
 async fn attachment_chunks_fit_the_wire_and_read_the_file_once() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let (gw, _, _) = gateway();
-            let (_, held) = std::sync::mpsc::channel();
-            let (started, mut running) = mpsc::unbounded_channel();
-            let bridge = worker(
-                &gw,
-                Arc::new(Echo {
-                    release: SyncMutex::new(held),
-                    started,
-                }),
-                Arc::new(AtomicBool::new(true)),
-            );
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            let mut target = json!("large.wav");
-            let mut data = String::new();
-            for id in 1..10 {
-                send(
-                    &bridge,
-                    &tx,
-                    id,
-                    "session.read_attachment",
-                    json!({"target":target}),
-                );
-                let result = finish(&mut rx).await.1.unwrap();
-                assert!(result.to_string().len() <= 1 << 20);
-                if let Some(last) = result.as_str() {
-                    data.push_str(last);
-                    break;
-                }
-                data.push_str(result["data"].as_str().unwrap());
-                target = json!({"__vis_attachment_next__":result["__vis_attachment_next__"]});
-            }
-            assert_eq!(data, "YWJj".repeat(566_092));
-            assert_eq!(running.try_recv().unwrap(), "large.wav");
-            assert!(running.try_recv().is_err());
+    async {
+        let (gw, _, _) = gateway();
+        let (_, held) = std::sync::mpsc::channel();
+        let (started, mut running) = mpsc::unbounded_channel();
+        let bridge = worker(
+            &gw,
+            Arc::new(Echo {
+                release: SyncMutex::new(held),
+                started,
+            }),
+            Arc::new(AtomicBool::new(true)),
+        );
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut target = json!("large.wav");
+        let mut data = String::new();
+        for id in 1..10 {
             send(
                 &bridge,
                 &tx,
-                10,
+                id,
                 "session.read_attachment",
                 json!({"target":target}),
             );
-            assert!(finish(&mut rx).await.1.is_err());
-        })
-        .await;
+            let result = finish(&mut rx).await.1.unwrap();
+            assert!(result.to_string().len() <= 1 << 20);
+            if let Some(last) = result.as_str() {
+                data.push_str(last);
+                break;
+            }
+            data.push_str(result["data"].as_str().unwrap());
+            target = json!({"__vis_attachment_next__":result["__vis_attachment_next__"]});
+        }
+        assert_eq!(data, "YWJj".repeat(566_092));
+        assert_eq!(running.try_recv().unwrap(), "large.wav");
+        assert!(running.try_recv().is_err());
+        send(
+            &bridge,
+            &tx,
+            10,
+            "session.read_attachment",
+            json!({"target":target}),
+        );
+        assert!(finish(&mut rx).await.1.is_err());
+    }
+    .await;
 }
 
 #[tokio::test]
 async fn fake_peer_replies_out_of_order_and_rechecks_lost_grants() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let (gw, _, _) = gateway();
-            let active = Arc::new(AtomicBool::new(true));
-            let (release, held) = std::sync::mpsc::channel();
-            let (started, mut running) = mpsc::unbounded_channel();
-            let bridge = worker(
-                &gw,
-                Arc::new(Echo {
-                    release: SyncMutex::new(held),
-                    started,
-                }),
-                active.clone(),
-            );
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            send(&bridge, &tx, 1, "session.show", json!({"path":"slow"}));
-            assert_eq!(running.recv().await.as_deref(), Some("slow"));
-            send(&bridge, &tx, 2, "session.show", json!({"path":"fast"}));
-            let (id, result) = finish(&mut rx).await;
-            assert_eq!((id, result.unwrap()), (2, json!("fast")));
-            assert_eq!(running.recv().await.as_deref(), Some("fast"));
-            active.store(false, Ordering::SeqCst);
-            release.send(()).unwrap();
-            let (id, result) = finish(&mut rx).await;
-            assert_eq!((id, result.unwrap_err().status), (1, 409));
-            send(&bridge, &tx, 3, "session.show", json!({"path":"third"}));
-            let (id, result) = finish(&mut rx).await;
-            assert_eq!((id, result.unwrap_err().status), (3, 409));
-            assert!(running.try_recv().is_err());
-        })
-        .await;
+    async {
+        let (gw, _, _) = gateway();
+        let active = Arc::new(AtomicBool::new(true));
+        let (release, held) = std::sync::mpsc::channel();
+        let (started, mut running) = mpsc::unbounded_channel();
+        let bridge = worker(
+            &gw,
+            Arc::new(Echo {
+                release: SyncMutex::new(held),
+                started,
+            }),
+            active.clone(),
+        );
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send(&bridge, &tx, 1, "session.show", json!({"path":"slow"}));
+        assert_eq!(running.recv().await.as_deref(), Some("slow"));
+        send(&bridge, &tx, 2, "session.show", json!({"path":"fast"}));
+        let (id, result) = finish(&mut rx).await;
+        assert_eq!((id, result.unwrap()), (2, json!("fast")));
+        assert_eq!(running.recv().await.as_deref(), Some("fast"));
+        active.store(false, Ordering::SeqCst);
+        release.send(()).unwrap();
+        let (id, result) = finish(&mut rx).await;
+        assert_eq!((id, result.unwrap_err().status), (1, 409));
+        send(&bridge, &tx, 3, "session.show", json!({"path":"third"}));
+        let (id, result) = finish(&mut rx).await;
+        assert_eq!((id, result.unwrap_err().status), (3, 409));
+        assert!(running.try_recv().is_err());
+    }
+    .await;
 }
 
 #[tokio::test]
 async fn replacing_eval_scope_does_not_adopt_an_in_flight_result() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let (gw, _, _) = gateway();
-            let (release, held) = std::sync::mpsc::channel();
-            let (started, mut running) = mpsc::unbounded_channel();
-            let (bridge, scope, catalog) = setup(
-                &gw,
-                Arc::new(Echo {
-                    release: SyncMutex::new(held),
-                    started,
-                }),
-            );
-            let install = |block: &str| {
-                scope.set(Some(EvalScope {
-                    ticket: TICKET,
-                    block: CallId(block.into()),
-                    catalog: catalog.clone(),
-                    current: Arc::new(|| true),
-                }))
-            };
-            install("first");
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            send(&bridge, &tx, 1, "session.show", json!({"path":"slow"}));
-            assert_eq!(running.recv().await.as_deref(), Some("slow"));
-            install("second");
-            release.send(()).unwrap();
-            let (id, result) = finish(&mut rx).await;
-            assert_eq!((id, result.unwrap_err().status), (1, 409));
-            send(&bridge, &tx, 2, "session.show", json!({"path":"fast"}));
-            assert_eq!(finish(&mut rx).await.1.unwrap(), json!("fast"));
-        })
-        .await;
+    async {
+        let (gw, _, _) = gateway();
+        let (release, held) = std::sync::mpsc::channel();
+        let (started, mut running) = mpsc::unbounded_channel();
+        let (bridge, scope, catalog) = setup(
+            &gw,
+            Arc::new(Echo {
+                release: SyncMutex::new(held),
+                started,
+            }),
+        );
+        let install = |block: &str| {
+            scope.set(Some(EvalScope {
+                ticket: TICKET,
+                block: CallId(block.into()),
+                catalog: catalog.clone(),
+                current: Arc::new(|| true),
+            }))
+        };
+        install("first");
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send(&bridge, &tx, 1, "session.show", json!({"path":"slow"}));
+        assert_eq!(running.recv().await.as_deref(), Some("slow"));
+        install("second");
+        release.send(()).unwrap();
+        let (id, result) = finish(&mut rx).await;
+        assert_eq!((id, result.unwrap_err().status), (1, 409));
+        send(&bridge, &tx, 2, "session.show", json!({"path":"fast"}));
+        assert_eq!(finish(&mut rx).await.1.unwrap(), json!("fast"));
+    }
+    .await;
 }
 
 #[tokio::test]
 async fn client_grant_revocation_rejects_later_calls_in_the_same_eval() {
-    tokio::task::LocalSet::new().run_until(async {
+    async {
         let (gw, _, _) = gateway();
         let registry = &gw.services().client_extensions;
         let manifest = json!({"extensions":[{"name":"fixture","description":"Fixture extension.","alias":"fixture","symbols":[{
@@ -449,70 +444,69 @@ async fn client_grant_revocation_rejects_later_calls_in_the_same_eval() {
         assert!(matches!(event(&mut rx).await, Event::Park(2, false)));
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 403);
         assert_eq!(registry.pending("session", "replacement").unwrap()["calls"], json!([]));
-    }).await;
+    }.await;
 }
 
 #[tokio::test]
 async fn native_mutations_follow_arrival_order_without_blocking_independent_reads() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let (gw, _, _) = gateway();
-            let (release, held) = std::sync::mpsc::channel();
-            let (started, mut running) = mpsc::unbounded_channel();
-            let bridge = worker(
-                &gw,
-                Arc::new(Echo {
-                    release: SyncMutex::new(held),
-                    started,
-                }),
-                Arc::new(AtomicBool::new(true)),
-            );
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            send(
-                &bridge,
-                &tx,
-                1,
-                "session.edit",
-                json!({"path":"slow","old":"a","new":"b"}),
-            );
-            assert_eq!(running.recv().await.as_deref(), Some("slow"));
-            send(
-                &bridge,
-                &tx,
-                2,
-                "session.edit",
-                json!({"path":"second","old":"b","new":"c"}),
-            );
-            send(
-                &bridge,
-                &tx,
-                3,
-                "session.edit",
-                json!({"path":"third","old":"c","new":"d"}),
-            );
-            send(&bridge, &tx, 4, "session.show", json!({"path":"read"}));
-            assert_eq!(finish(&mut rx).await.0, 4);
-            assert_eq!(running.try_recv().unwrap(), "read");
-            send(
-                &bridge,
-                &tx,
-                5,
-                "session.shell",
-                json!({"options":{"command":"shell"}}),
-            );
-            assert_eq!(finish(&mut rx).await.0, 5);
-            assert_eq!(running.try_recv().unwrap(), "shell");
-            assert!(running.try_recv().is_err());
-            release.send(()).unwrap();
-            for id in 1..=3 {
-                // The next operation may finish before the previous reply is sent.
-                let (_, result) = finish(&mut rx).await;
-                assert!(result.is_ok(), "mutation {id}: {result:?}");
-            }
-            assert_eq!(running.try_recv().unwrap(), "second");
-            assert_eq!(running.try_recv().unwrap(), "third");
-        })
-        .await;
+    async {
+        let (gw, _, _) = gateway();
+        let (release, held) = std::sync::mpsc::channel();
+        let (started, mut running) = mpsc::unbounded_channel();
+        let bridge = worker(
+            &gw,
+            Arc::new(Echo {
+                release: SyncMutex::new(held),
+                started,
+            }),
+            Arc::new(AtomicBool::new(true)),
+        );
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send(
+            &bridge,
+            &tx,
+            1,
+            "session.edit",
+            json!({"path":"slow","old":"a","new":"b"}),
+        );
+        assert_eq!(running.recv().await.as_deref(), Some("slow"));
+        send(
+            &bridge,
+            &tx,
+            2,
+            "session.edit",
+            json!({"path":"second","old":"b","new":"c"}),
+        );
+        send(
+            &bridge,
+            &tx,
+            3,
+            "session.edit",
+            json!({"path":"third","old":"c","new":"d"}),
+        );
+        send(&bridge, &tx, 4, "session.show", json!({"path":"read"}));
+        assert_eq!(finish(&mut rx).await.0, 4);
+        assert_eq!(running.try_recv().unwrap(), "read");
+        send(
+            &bridge,
+            &tx,
+            5,
+            "session.shell",
+            json!({"options":{"command":"shell"}}),
+        );
+        assert_eq!(finish(&mut rx).await.0, 5);
+        assert_eq!(running.try_recv().unwrap(), "shell");
+        assert!(running.try_recv().is_err());
+        release.send(()).unwrap();
+        for id in 1..=3 {
+            // The next operation may finish before the previous reply is sent.
+            let (_, result) = finish(&mut rx).await;
+            assert!(result.is_ok(), "mutation {id}: {result:?}");
+        }
+        assert_eq!(running.try_recv().unwrap(), "second");
+        assert_eq!(running.try_recv().unwrap(), "third");
+    }
+    .await;
 }
 
 #[tokio::test]
@@ -539,7 +533,7 @@ async fn full_admission_does_not_open_wait_credit() {
 
 #[tokio::test]
 async fn steering_returns_the_open_app_without_consuming_events() {
-    tokio::task::LocalSet::new().run_until(async {
+    async {
         let turn = Arc::new(ActiveTurn::default());
         let (gw, _, _) = gateway_with_turn(Arc::new(StoreStub), turn.clone());
         let (_, held) = std::sync::mpsc::channel();
@@ -555,12 +549,12 @@ async fn steering_returns_the_open_app_without_consuming_events() {
         let state = finish(&mut rx).await.1.unwrap();
         assert_eq!(state["view"], opened["view"]);
         assert_eq!(state["is_open"], true);
-    }).await;
+    }.await;
 }
 
 #[tokio::test]
 async fn apps_are_generation_owned_and_media_uses_the_view_port() {
-    tokio::task::LocalSet::new().run_until(async {
+    async {
         let (gw, _, _) = gateway();
         let (_, held) = std::sync::mpsc::channel();
         let (started, _) = mpsc::unbounded_channel();
@@ -581,7 +575,7 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
         assert_eq!(finish(&mut rx).await.1.unwrap(), services::media_reply("media", &body).unwrap());
         send(&bridge, &tx, 4, "session.view_media", json!({"operation":"media","request":{"url":"https://example.com/image.png","path":"foo"}}));
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 400);
-    }).await;
+    }.await;
 }
 
 #[tokio::test]
@@ -613,7 +607,7 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         }
     }
 
-    tokio::task::LocalSet::new().run_until(async {
+    async {
         let store = Arc::new(ViewStore::default());
         let (original, _, _) = gateway_with_store(store.clone());
         let opened = original.views().guest_app_open(&original, "session", "gen", json!({
@@ -637,12 +631,12 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         assert!(views.1.lock().is_empty());
         assert!(store.row.lock().as_ref().unwrap().result.is_none());
         assert_eq!(gw.views().guest_app_operation(&gw, ("session", "activation"), "gen", close, &|_| {}, &|| Ok(())).await.unwrap()["is_open"], false);
-    }).await;
+    }.await;
 }
 
 #[tokio::test]
 async fn real_input_credits_park_and_closes_on_interrupt() {
-    tokio::task::LocalSet::new().run_until(async {
+    async {
         let (gw, clock, views) = gateway();
         let (_, held) = std::sync::mpsc::channel();
         let (started, _) = mpsc::unbounded_channel();
@@ -669,5 +663,5 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
                 *kind == vis_events::Kind::ViewClose && fields["result"]["reason"] == "interrupted"
             }) { tokio::task::yield_now().await; }
         }).await.unwrap();
-    }).await;
+    }.await;
 }

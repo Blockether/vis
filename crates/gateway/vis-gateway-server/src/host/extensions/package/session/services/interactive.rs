@@ -57,7 +57,7 @@ impl Interactive {
         let (close, mut next_close) = mpsc::unbounded_channel::<Cleanup>();
         let secrets = Secrets::default();
         let input_secrets = secrets.clone();
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             let mut inputs = Arc::new(Inputs::new(input_secrets.clone()));
             loop {
                 tokio::select! {
@@ -73,7 +73,7 @@ impl Interactive {
                         let binding = binding.clone();
                         let activity = activity.clone();
                         let (gw, sid, owner, relay, inputs) = (gw.clone(), sid.clone(), owner.clone(), relay.clone(), inputs.clone());
-                        crate::server::spawn_local(Box::pin(async move {
+                        crate::server::spawn(Box::pin(async move {
                             let result = if matches!(call.door, Door::Activity) {
                                 activity.publish(&call.block, call.payload).await
                             } else if matches!(call.door, Door::Input) {

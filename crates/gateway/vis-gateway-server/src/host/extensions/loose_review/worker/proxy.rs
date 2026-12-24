@@ -14,11 +14,9 @@ use hyper::{
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::{
     convert::Infallible,
-    future::Future,
     io,
     net::{Ipv4Addr, SocketAddr},
     path::Path,
-    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -42,7 +40,7 @@ const DIAL: Duration = Duration::from_secs(8);
 const CONNECTION: Duration = Duration::from_secs(120);
 
 /// The answer of a [`Gate`]: `None` allows the destination, a text refuses it.
-pub(crate) type Verdict<'a> = Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
+pub(crate) type Verdict<'a> = vis_codec::future::BoxFuture<'a, Option<String>>;
 
 /// Decides which destinations the proxy dials.
 pub(crate) trait Gate: Send + Sync {

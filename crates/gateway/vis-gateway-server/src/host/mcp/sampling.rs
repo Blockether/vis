@@ -207,7 +207,7 @@ mod tests {
         fn request(
             &self,
             request: CallRequest,
-        ) -> vis_llm_providers::ports::LocalFuture<
+        ) -> vis_llm_providers::ports::BoxFuture<
             '_,
             Result<Pin<Box<dyn ProviderStream>>, StreamFailure>,
         > {

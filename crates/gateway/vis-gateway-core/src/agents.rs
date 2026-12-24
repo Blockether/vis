@@ -1940,7 +1940,7 @@ pub async fn host_call_observed(
     activation: &str,
     name: &str,
     args: Value,
-    waiting: &dyn Fn(bool),
+    waiting: &(dyn Fn(bool) + Sync),
 ) -> Result<Value, ApiError> {
     if !args.is_object() {
         return Err(invalid("Expected a Council argument object"));
@@ -2040,7 +2040,7 @@ async fn ask(
     sid: &str,
     activation: &str,
     args: Value,
-    waiting: &dyn Fn(bool),
+    waiting: &(dyn Fn(bool) + Sync),
 ) -> Result<Value, ApiError> {
     let store = &gw.services().store;
     let Some(child) = store.agent_get(sid.into()).await? else {
@@ -2992,14 +2992,14 @@ mod tests {
     #[test]
     fn finish_stops_shells_for_each_terminal_child_but_not_the_leader() {
         use crate::{
-            ports::LocalBoxFuture,
+            ports::BoxFuture,
             services::{ApiFuture, SessionHost, ShellHost, WorkCall},
             testing::ready,
         };
         #[derive(Default)]
         struct Released(Lock<Vec<String>>);
         impl SessionHost for Released {
-            fn release_session(&self, id: String) -> LocalBoxFuture<'_, ()> {
+            fn release_session(&self, id: String) -> BoxFuture<'_, ()> {
                 self.0.lock().push(id);
                 Box::pin(async {})
             }

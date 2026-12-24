@@ -26,7 +26,7 @@ use vis_llm::native::{
 use vis_llm_providers::{
     canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
     error::Category,
-    ports::LocalFuture,
+    ports::BoxFuture,
     presets::PRESETS,
 };
 use vis_testkit::assert_schema;
@@ -152,19 +152,19 @@ impl Clock for Turn {
     }
 }
 impl Events for Turn {
-    fn emit<'a>(&'a self, _: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>> {
+    fn emit<'a>(&'a self, _: &'a Run, event: Event) -> BoxFuture<'a, Result<(), RunError>> {
         self.events.lock().push(event);
         Box::pin(async { Ok(()) })
     }
 }
 impl Journal for Turn {
-    fn write<'a>(&'a self, _: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
+    fn write<'a>(&'a self, _: &'a Run, record: Record) -> BoxFuture<'a, Result<(), RunError>> {
         self.records.lock().push(record);
         Box::pin(async { Ok(()) })
     }
 }
 impl Tools for Turn {
-    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+    fn run(&self, call: Invocation) -> BoxFuture<'_, ToolResult> {
         self.calls.lock().push(call);
         Box::pin(async {
             ToolResult {
@@ -576,7 +576,7 @@ async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
 
     struct Offline;
     impl HttpPort for Offline {
-        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        fn send(&self, _: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
             panic!("a recorded rejection must stop before a model request")
         }
     }
@@ -776,7 +776,7 @@ mod fake {
     };
     use vis_codec::lock::Lock;
     use vis_llm_providers::ports::{
-        Abort, ByteStream, HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError,
+        Abort, BoxFuture, ByteStream, HttpPort, HttpRequest, HttpResponse, PortError,
     };
 
     struct Bytes(Option<Vec<u8>>);
@@ -805,7 +805,7 @@ mod fake {
         }
     }
     impl<F: Fn(&HttpRequest) -> (u16, Value) + Send + Sync> HttpPort for Http<F> {
-        fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
             let (status, reply) = (self.answer)(&request);
             self.seen.lock().push(request);
             Box::pin(async move {

@@ -35,8 +35,8 @@ impl ViewRegistry {
         (sid, activation): (&str, &str),
         generation_owner: &str,
         args: Value,
-        waiting: &dyn Fn(bool),
-        recheck: &dyn Fn() -> Result<(), ApiError>,
+        waiting: &(dyn Fn(bool) + Sync),
+        recheck: &(dyn Fn() -> Result<(), ApiError> + Sync),
     ) -> Result<Value, ApiError> {
         let invalid = || invalid_patch("Invalid session app operation.");
         let id = args.get("view_id").and_then(nonblank).ok_or_else(invalid)?;
@@ -123,8 +123,8 @@ async fn wait_app(
     clock: &dyn Clock,
     after: u64,
     seq: u64,
-    waiting: &dyn Fn(bool),
-    mut input: crate::ports::LocalBoxFuture<'_, ()>,
+    waiting: &(dyn Fn(bool) + Sync),
+    mut input: crate::ports::BoxFuture<'_, ()>,
 ) {
     let start = clock.monotonic_ms();
     loop {

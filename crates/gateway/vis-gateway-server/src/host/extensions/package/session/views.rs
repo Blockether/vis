@@ -25,7 +25,7 @@ impl Binding {
             session,
         });
         let generation = Arc::downgrade(&binding);
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             while let Some(call) = recv.recv().await {
                 let until = tokio::time::Instant::now() + Duration::from_secs(5);
                 loop {

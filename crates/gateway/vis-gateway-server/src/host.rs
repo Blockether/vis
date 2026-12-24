@@ -58,7 +58,7 @@ use vis_gateway_core::{
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::{
     canonical::{CanonicalRequest, Route},
-    ports::{HttpPort, LocalFuture},
+    ports::{BoxFuture, HttpPort},
 };
 
 // Share one Tokio task type across blocking host operations.
@@ -550,7 +550,7 @@ impl Factories for NativeExecution {
                     })
                 },
                 limits,
-                provider: Arc::new(provider.warming(warmer, crate::server::spawn_local)),
+                provider: Arc::new(provider.warming(warmer, crate::server::spawn)),
                 tools,
                 request: CanonicalRequest {
                     stream: true,
@@ -572,7 +572,7 @@ impl Tools for Unavailable {
         Some("No confined worker for this session runtime is installed.".into())
     }
 
-    fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
+    fn run(&self, _: Invocation) -> BoxFuture<'_, ToolResult> {
         Box::pin(async {
             ToolResult {
                 error: Some("No confined worker for this session runtime is installed.".into()),

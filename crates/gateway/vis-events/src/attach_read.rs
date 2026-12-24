@@ -2,14 +2,13 @@
 
 use crate::{ATTACH_MATERIALIZE_MS, ATTACH_MATERIALIZE_READS, Event, Sleep, StreamClock};
 use std::{
-    future::Future,
-    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
     task::{Context, Poll},
 };
+use vis_codec::future::BoxFuture;
 
 #[derive(Debug)]
 pub enum AttachRead {
@@ -36,7 +35,7 @@ impl Drop for AttachReadPermit {
     }
 }
 
-pub type AttachReadFuture = Pin<Box<dyn Future<Output = Option<Vec<Event>>>>>;
+pub type AttachReadFuture = BoxFuture<'static, Option<Vec<Event>>>;
 /// Return `None` when the captured events do not need journal I/O.
 pub type AttachReader =
     Arc<dyn Fn(AttachRead, AttachReadPermit) -> Option<AttachReadFuture> + Send + Sync>;

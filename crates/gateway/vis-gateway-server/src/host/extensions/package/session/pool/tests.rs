@@ -100,13 +100,12 @@ async fn installed_packages_keep_their_own_state_in_shared_and_dedicated_workers
         .find(|package| package.descriptor().id == vis_config::distribution_runtime())
         .unwrap();
     let runtime = Arc::new(crate::host::runtime::interpreter::bind(package, &Value::Null).unwrap());
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            prove(runtime.clone(), &resources, false, shared).await;
-            prove(runtime, &resources, true, false).await;
-            crate::server::stop_detached().await;
-        })
-        .await;
+    async {
+        prove(runtime.clone(), &resources, false, shared).await;
+        prove(runtime, &resources, true, false).await;
+        crate::server::stop_detached().await;
+    }
+    .await;
 }
 
 /// A loose file of the project, as `gamma`.

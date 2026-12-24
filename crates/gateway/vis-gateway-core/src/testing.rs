@@ -1,6 +1,6 @@
 //! Fakes for deterministic gateway tests.
 
-use crate::ports::{Clock, LocalBoxFuture, Random, Spawner};
+use crate::ports::{BoxFuture, Clock, Random, Spawner};
 use std::{
     future::{Future, poll_fn},
     sync::{
@@ -61,7 +61,7 @@ impl Clock for ManualClock {
     fn monotonic_ms(&self) -> u64 {
         self.now.load(Ordering::SeqCst)
     }
-    fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()> {
+    fn sleep(&self, ms: u64) -> BoxFuture<'_, ()> {
         let deadline = self.now.load(Ordering::SeqCst).saturating_add(ms);
         Box::pin(poll_fn(move |cx| {
             if self.now.load(Ordering::SeqCst) >= deadline {
@@ -101,7 +101,7 @@ impl Random for CountedIds {
 pub struct InlineSpawner;
 
 impl Spawner for InlineSpawner {
-    fn spawn(&self, work: LocalBoxFuture<'static, ()>) {
+    fn spawn(&self, work: BoxFuture<'static, ()>) {
         ready(work);
     }
 }

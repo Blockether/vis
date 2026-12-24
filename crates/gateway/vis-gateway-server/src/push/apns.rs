@@ -8,7 +8,7 @@ use std::{
 };
 use vis_gateway_core::devices::{Alert, Device, Verdict, usable_relay};
 use vis_llm::native::NativeHttp;
-use vis_llm_providers::ports::{Headers, HttpRequest, LocalFuture, Method};
+use vis_llm_providers::ports::{BoxFuture, Headers, HttpRequest, Method};
 
 struct Config {
     path: Option<PathBuf>,
@@ -122,7 +122,7 @@ pub(super) fn send<'a>(
     cache: &'a mobile::Token,
     device: &'a Device,
     alert: &'a Alert,
-) -> LocalFuture<'a, Verdict> {
+) -> BoxFuture<'a, Verdict> {
     Box::pin(async move {
         let config = Config::read(home);
         let Some(topic) = config.topic.as_deref() else {

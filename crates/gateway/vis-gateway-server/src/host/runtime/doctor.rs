@@ -71,8 +71,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Vec<Message> {
         Ok(rt) => rt,
         Err(error) => return vec![threw("vis", &error)],
     };
-    let local = tokio::task::LocalSet::new();
-    let config = local.block_on(&rt, read_config(inputs));
+    let config = rt.block_on(read_config(inputs));
     // A gateway GET drives its own runtime, so it must not run inside this one.
     let gateway = Gateway {
         providers: config
@@ -80,7 +79,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Vec<Message> {
             .map(|config| checks::providers(&config.raw(), inputs.gateway)),
         speech: checks::speech(inputs.gateway),
     };
-    local.block_on(&rt, run_async(inputs, config, gateway))
+    rt.block_on(run_async(inputs, config, gateway))
 }
 
 /// The checks that read the running gateway, done before the runtime starts.
@@ -156,7 +155,7 @@ pub(crate) fn purge(
         .enable_all()
         .build()
         .map_err(|_| refused())?;
-    tokio::task::LocalSet::new().block_on(&rt, async {
+    rt.block_on(async {
         let store = housekeeping::open_store(home, db)
             .await
             .ok_or_else(refused)?;

@@ -187,7 +187,7 @@ impl Registry {
             return;
         }
         let record = self.record.get().cloned();
-        self.media.lock().spawn_local(async move {
+        self.media.lock().spawn(async move {
             let guard = Attachment(lease.clone());
             if let Ok(Ok(socket)) = tokio::time::timeout(LEASE, request.transport).await {
                 if lease.dictation {

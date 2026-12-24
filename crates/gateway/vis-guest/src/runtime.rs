@@ -3,7 +3,8 @@
 use crate::{CallId, FrameId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::{collections::BTreeMap, future::Future, pin::Pin};
+use std::collections::BTreeMap;
+use vis_codec::future::BoxFuture;
 
 pub mod file_text;
 pub mod package;
@@ -251,11 +252,11 @@ fn present_value<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Va
     Value::deserialize(input).map(Some)
 }
 
-pub type RuntimeFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Fault>> + 'a>>;
+pub type RuntimeFuture<'a, T> = BoxFuture<'a, Result<T, Fault>>;
 
 /// The host selects an installed runtime by descriptor. The engine does not
-/// choose an adapter by language, and none of these futures require Send.
-pub trait Runtime {
+/// choose an adapter by language.
+pub trait Runtime: Send + Sync {
     fn start(
         &self,
         descriptor: Descriptor,

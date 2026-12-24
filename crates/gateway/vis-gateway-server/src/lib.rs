@@ -665,7 +665,7 @@ fn serve(
         #[cfg(windows)]
         &rt,
     );
-    tokio::task::LocalSet::new().block_on(&rt, server::serve(options))
+    rt.block_on(server::serve(options))
 }
 
 fn gateway_runtime() -> std::io::Result<tokio::runtime::Runtime> {

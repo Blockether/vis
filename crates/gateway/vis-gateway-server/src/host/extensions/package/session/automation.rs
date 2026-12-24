@@ -8,7 +8,7 @@ pub(in crate::host) fn cannot_ask() -> &'static str {
     "The automation asked for input. An automation cannot answer questions."
 }
 
-pub(in crate::host) type Watch = Box<dyn Fn(&Arc<Extensions>)>;
+pub(in crate::host) type Watch = Box<dyn Fn(&Arc<Extensions>) + Send + Sync>;
 
 pub(in crate::host) struct AutomationCall {
     pub owner: Owner,
@@ -69,7 +69,7 @@ pub(in crate::host) fn run_automation<'a>(
     runtime: Arc<Package>,
     host: &'a HostContext,
     call: AutomationCall,
-) -> vis_gateway_core::ports::LocalBoxFuture<'a, Result<Value, String>> {
+) -> vis_gateway_core::ports::BoxFuture<'a, Result<Value, String>> {
     Box::pin(async move {
         let AutomationCall {
             owner,

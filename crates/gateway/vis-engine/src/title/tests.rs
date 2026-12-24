@@ -245,7 +245,7 @@ mod tests_support {
         fn request(
             &self,
             _: CallRequest,
-        ) -> vis_llm_providers::ports::LocalFuture<
+        ) -> vis_llm_providers::ports::BoxFuture<
             '_,
             Result<
                 std::pin::Pin<Box<dyn crate::driver::ProviderStream>>,

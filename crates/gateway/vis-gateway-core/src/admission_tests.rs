@@ -169,7 +169,7 @@ impl events::Sources for Source {
     fn topic<'a>(
         &'a self,
         req: &'a Request,
-    ) -> LocalBoxFuture<'a, Result<events::ByteStream, ApiError>> {
+    ) -> BoxFuture<'a, Result<events::ByteStream, ApiError>> {
         Box::pin(async move {
             let mut chunk = Some(self.read(req).await?);
             let Body::Stream(stream) = Body::from_poll(move |_| Poll::Ready(chunk.take())) else {
@@ -182,14 +182,14 @@ impl events::Sources for Source {
         &'a self,
         req: &'a Request,
         _: Params<'a>,
-    ) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+    ) -> BoxFuture<'a, Result<Response, ApiError>> {
         Box::pin(async move { Ok(Response::bytes(200, "text/plain", self.read(req).await?)) })
     }
     fn job<'a>(
         &'a self,
         _: vis_events::JobKind,
         _: &'a str,
-    ) -> LocalBoxFuture<'a, Result<Option<events::JobWatch>, ApiError>> {
+    ) -> BoxFuture<'a, Result<Option<events::JobWatch>, ApiError>> {
         unreachable!()
     }
 }

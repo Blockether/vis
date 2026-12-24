@@ -189,7 +189,7 @@ impl Lease {
         let mut state = state.lock();
         if !state.reaping && !state.idle.is_empty() && idle_ttl().is_some() {
             state.reaping = true;
-            crate::server::spawn_local(Box::pin(reap(self.state.clone())));
+            crate::server::spawn(Box::pin(reap(self.state.clone())));
         }
     }
 }

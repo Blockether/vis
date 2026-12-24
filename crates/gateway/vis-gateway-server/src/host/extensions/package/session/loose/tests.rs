@@ -421,9 +421,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
 #[tokio::test]
 #[ignore = "needs both pinned extension worker packages and OS jail resources"]
 async fn pinned_workers_call_scoped_metadata_services() {
-    tokio::task::LocalSet::new()
-        .run_until(prove_metadata())
-        .await;
+    prove_metadata().await;
 }
 
 async fn prove_metadata() {

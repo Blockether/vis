@@ -27,7 +27,7 @@ impl ClockPort for ManualTime {
 }
 
 impl TimerPort for ManualTime {
-    fn sleep_ms(&self, duration: u64) -> LocalFuture<'_, ()> {
+    fn sleep_ms(&self, duration: u64) -> BoxFuture<'_, ()> {
         let due = self.monotonic_ms() + duration;
         Box::pin(poll_fn(move |_| {
             if self.monotonic_ms() >= due {
@@ -62,7 +62,7 @@ fn charged(at: i64) -> WarmCost {
 struct Harness {
     warmer: CacheWarmer,
     time: Arc<ManualTime>,
-    task: LocalFuture<'static, ()>,
+    task: BoxFuture<'static, ()>,
 }
 
 impl Harness {

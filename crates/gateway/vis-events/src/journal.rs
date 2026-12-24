@@ -1,8 +1,8 @@
 use crate::{Event, Fields};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{fmt, future::Future, pin::Pin};
-use vis_codec::wire::canonical_json_str;
+use std::fmt;
+use vis_codec::{future::BoxFuture, wire::canonical_json_str};
 
 pub const RESERVATION_COUNT: u64 = 100_000;
 pub const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
@@ -20,7 +20,7 @@ impl fmt::Display for JournalError {
 
 impl std::error::Error for JournalError {}
 
-pub type JournalFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, JournalError>> + 'a>>;
+pub type JournalFuture<'a, T> = BoxFuture<'a, Result<T, JournalError>>;
 
 pub type JournalReceipt = JournalFuture<'static, bool>;
 

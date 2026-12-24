@@ -25,7 +25,7 @@ impl NativeTurns {
         let events = self.0.events.clone();
         let sid = sid.to_owned();
         let tid = tid.to_owned();
-        Some(self.0.tasks.lock().spawn_local(async move {
+        Some(self.0.tasks.lock().spawn(async move {
             if let Some(text) = sample.next_prompt(&titler, &tid).await {
                 let fields = vis_events::Fields::from_iter([
                     ("turn_id".into(), tid.into()),
@@ -65,6 +65,6 @@ impl NativeTurns {
             .0
             .titling
             .after_turn(gw, titler, sid.to_owned(), request, reply);
-        self.0.tasks.lock().spawn_local(work);
+        self.0.tasks.lock().spawn(work);
     }
 }

@@ -21,8 +21,7 @@ use vis_codec::lock::Lock;
 const MAX_MESSAGE_HEADER: &str = "x-codex-websocket-max-message-bytes";
 use vis_llm_providers::{
     ports::{
-        Abort, ByteStream, Headers, LocalFuture, PortError, SocketLease, SocketSender,
-        WebSocketPort,
+        Abort, BoxFuture, ByteStream, Headers, PortError, SocketLease, SocketSender, WebSocketPort,
     },
     sse::MAX_EVENT_BYTES,
 };
@@ -133,7 +132,7 @@ impl Drop for Frames {
 }
 
 impl SocketSender for Writer {
-    fn send(&mut self, frame: Vec<u8>) -> LocalFuture<'_, Result<(), PortError>> {
+    fn send(&mut self, frame: Vec<u8>) -> BoxFuture<'_, Result<(), PortError>> {
         Box::pin(async move {
             if frame.len() > self.0.lock().limit {
                 return Err(PortError::LimitExceeded);
@@ -226,7 +225,7 @@ impl WebSocketPort for NativeWebSocket {
         &self,
         url: String,
         headers: Headers,
-    ) -> LocalFuture<'_, Result<SocketLease, PortError>> {
+    ) -> BoxFuture<'_, Result<SocketLease, PortError>> {
         Box::pin(async move {
             let request = upgrade_request(url, headers)?;
             let config = WebSocketConfig::default()

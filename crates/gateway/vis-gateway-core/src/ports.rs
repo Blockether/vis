@@ -4,14 +4,14 @@ pub mod identity;
 mod inference;
 pub use inference::*;
 
-use std::{fmt::Write as _, future::Future, pin::Pin};
+use std::fmt::Write as _;
 
-pub type LocalBoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+pub use vis_codec::future::BoxFuture;
 
 pub trait Clock: Send + Sync {
     fn wall_ms(&self) -> u64;
     fn monotonic_ms(&self) -> u64;
-    fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()>;
+    fn sleep(&self, ms: u64) -> BoxFuture<'_, ()>;
 }
 
 /// The host fills random bytes or reports that it cannot do so.
@@ -37,7 +37,7 @@ pub trait Random: Send + Sync {
 }
 
 pub trait Spawner: Send + Sync {
-    fn spawn(&self, work: LocalBoxFuture<'static, ()>);
+    fn spawn(&self, work: BoxFuture<'static, ()>);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

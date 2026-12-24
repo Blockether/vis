@@ -21,7 +21,7 @@ impl ClockPort for Time {
     }
 }
 impl TimerPort for Time {
-    fn sleep_ms(&self, _: u64) -> LocalFuture<'_, ()> {
+    fn sleep_ms(&self, _: u64) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
 }
@@ -64,7 +64,7 @@ impl Default for Accounts {
     }
 }
 impl HttpPort for Accounts {
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         let token = vis_llm_providers::ports::header(&request.headers, "authorization")
             .map(|v| v.trim_start_matches("Bearer ").to_owned())
             .unwrap_or_default();
@@ -114,7 +114,7 @@ impl Credentials for Accounts {
         &'a self,
         id: &'a str,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         self.resolve_account(id, None, rejected)
     }
     fn accounts(&self, provider: &str) -> Vec<Account> {
@@ -136,7 +136,7 @@ impl Credentials for Accounts {
         _: &'a str,
         account: Option<&'a str>,
         _: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         let primary = self.order.lock()[0];
         let credential = account.unwrap_or(primary).to_uppercase();
         Box::pin(async move {
@@ -455,7 +455,7 @@ impl Credentials for Project {
         &'a self,
         _: &'a str,
         _: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async {
             Ok(Resolved {
                 credential: Some("A".into()),

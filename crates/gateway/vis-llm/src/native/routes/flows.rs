@@ -207,11 +207,9 @@ impl Routes {
         let weak = self.weak.clone();
         let job_id = flow_id.to_owned();
         match (kind, listener) {
-            (Kind::Device(..), _) => Some(Job(tokio::task::spawn_local(device_loop(
-                weak, job_id, wait,
-            )))),
+            (Kind::Device(..), _) => Some(Job(tokio::spawn(device_loop(weak, job_id, wait)))),
             (Kind::Pkce(a, _), Some(listener)) => redirect_uri(*a).map(|redirect| {
-                Job(tokio::task::spawn_local(callback_loop(
+                Job(tokio::spawn(callback_loop(
                     weak, job_id, redirect, listener,
                 )))
             }),
@@ -381,7 +379,7 @@ impl Routes {
             "expires_at": end,
         });
         let job = listener.map(|listener| {
-            Job(tokio::task::spawn_local(callback_loop(
+            Job(tokio::spawn(callback_loop(
                 self.weak.clone(),
                 flow_id.clone(),
                 oauth::REDIRECT_URI,

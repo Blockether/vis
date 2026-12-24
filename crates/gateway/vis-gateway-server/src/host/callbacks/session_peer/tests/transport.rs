@@ -180,74 +180,72 @@ async fn wait_for_view(views: &Views, ready: impl Fn(&ViewLog) -> bool) {
 
 #[tokio::test]
 async fn supervisor_routes_replies_and_cancels_a_parked_input() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let (gw, clock, views) = gateway();
-            let (_, held) = std::sync::mpsc::channel();
-            let (started, _) = mpsc::unbounded_channel();
-            let (bridge, scope, catalog) = setup(
-                &gw,
-                Arc::new(Echo {
-                    release: SyncMutex::new(held),
-                    started,
-                }),
-            );
-            let tools = catalog.tools();
-            let session = Arc::new(
-                tokio::task::spawn_blocking(move || connect(bridge, tools))
-                    .await
-                    .unwrap(),
-            );
-            let (ticket, install) = tokio::sync::oneshot::channel();
-            let (installed, ready) = std::sync::mpsc::channel();
-            let worker = session.clone();
-            let report = tokio::task::spawn_blocking(move || {
-                worker
-                    .eval_with("", None, FOREGROUND, |key| {
-                        ticket
-                            .send(key)
-                            .map_err(|_| SessionError::Lost("scope receiver dropped".into()))?;
-                        ready
-                            .recv_timeout(IO_LIMIT)
-                            .map_err(|error| SessionError::Lost(error.to_string()))
-                    })
-                    .unwrap()
-            });
-            scope.set(Some(EvalScope {
-                ticket: install.await.unwrap().into(),
-                block: CallId("block".into()),
-                catalog,
-                current: Arc::new(|| true),
-            }));
-            installed.send(()).unwrap();
-
-            let opened = |log: &ViewLog, count| {
-                log.iter()
-                    .filter(|(_, kind, _, _)| *kind == vis_events::Kind::ViewOpen)
-                    .count()
-                    == count
-            };
-            wait_for_view(&views, |log| opened(log, 1)).await;
-            // The form's manual clock remains stopped past the supervisor's foreground limit.
-            tokio::time::sleep(FOREGROUND).await;
-            clock.advance(100);
-            wait_for_view(&views, |log| opened(log, 2)).await;
-            assert!(session.interrupt(InterruptReason::User).unwrap());
-            let report = report.await.unwrap();
-            assert!(report.reusable && !report.incomplete, "{report:?}");
-            assert_eq!(report.cancelled, Some(InterruptReason::User));
-            wait_for_view(&views, |log| {
-                log.iter().any(|(_, kind, fields, _)| {
-                    *kind == vis_events::Kind::ViewClose
-                        && fields["result"]["reason"] == "interrupted"
-                })
-            })
-            .await;
-            scope.set(None);
-            tokio::task::spawn_blocking(move || session.shutdown(Instant::now() + IO_LIMIT))
+    async {
+        let (gw, clock, views) = gateway();
+        let (_, held) = std::sync::mpsc::channel();
+        let (started, _) = mpsc::unbounded_channel();
+        let (bridge, scope, catalog) = setup(
+            &gw,
+            Arc::new(Echo {
+                release: SyncMutex::new(held),
+                started,
+            }),
+        );
+        let tools = catalog.tools();
+        let session = Arc::new(
+            tokio::task::spawn_blocking(move || connect(bridge, tools))
                 .await
+                .unwrap(),
+        );
+        let (ticket, install) = tokio::sync::oneshot::channel();
+        let (installed, ready) = std::sync::mpsc::channel();
+        let worker = session.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            worker
+                .eval_with("", None, FOREGROUND, |key| {
+                    ticket
+                        .send(key)
+                        .map_err(|_| SessionError::Lost("scope receiver dropped".into()))?;
+                    ready
+                        .recv_timeout(IO_LIMIT)
+                        .map_err(|error| SessionError::Lost(error.to_string()))
+                })
                 .unwrap()
-                .unwrap();
+        });
+        scope.set(Some(EvalScope {
+            ticket: install.await.unwrap().into(),
+            block: CallId("block".into()),
+            catalog,
+            current: Arc::new(|| true),
+        }));
+        installed.send(()).unwrap();
+
+        let opened = |log: &ViewLog, count| {
+            log.iter()
+                .filter(|(_, kind, _, _)| *kind == vis_events::Kind::ViewOpen)
+                .count()
+                == count
+        };
+        wait_for_view(&views, |log| opened(log, 1)).await;
+        // The form's manual clock remains stopped past the supervisor's foreground limit.
+        tokio::time::sleep(FOREGROUND).await;
+        clock.advance(100);
+        wait_for_view(&views, |log| opened(log, 2)).await;
+        assert!(session.interrupt(InterruptReason::User).unwrap());
+        let report = report.await.unwrap();
+        assert!(report.reusable && !report.incomplete, "{report:?}");
+        assert_eq!(report.cancelled, Some(InterruptReason::User));
+        wait_for_view(&views, |log| {
+            log.iter().any(|(_, kind, fields, _)| {
+                *kind == vis_events::Kind::ViewClose && fields["result"]["reason"] == "interrupted"
+            })
         })
         .await;
+        scope.set(None);
+        tokio::task::spawn_blocking(move || session.shutdown(Instant::now() + IO_LIMIT))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    .await;
 }

@@ -283,13 +283,13 @@ impl Publication {
 
     // Cancellation drops only the reply. Block settlement and both writers
     // wait for the ledger and the issuing block's count to advance together.
-    pub(crate) fn publish<E: 'static>(
+    pub(crate) fn publish<E: Send + 'static>(
         self,
         issued: Option<IssuedFold>,
-        save: impl Future<Output = Result<(String, FoldSnapshot), E>> + 'static,
+        save: impl Future<Output = Result<(String, FoldSnapshot), E>> + Send + 'static,
     ) -> oneshot::Receiver<Result<String, E>> {
         let (send, receive) = oneshot::channel();
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             let result = save.await.map(|(reply, snapshot)| {
                 self.apply(snapshot, issued);
                 reply

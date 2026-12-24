@@ -20,9 +20,7 @@ fn copy(source: &Path, destination: &Path) {
 #[tokio::test]
 #[ignore = "Needs a staged Python or MicroPython package and jail resources"]
 async fn staged_sdk_greeter_in_jail() {
-    tokio::task::LocalSet::new()
-        .run_until(check_greeter())
-        .await;
+    check_greeter().await;
 }
 
 async fn check_greeter() {

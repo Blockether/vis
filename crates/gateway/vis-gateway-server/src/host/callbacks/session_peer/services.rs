@@ -486,8 +486,8 @@ impl Services {
 
 fn interruptible<'a>(
     cancel: &'a Cancellation,
-    pending: impl Future<Output = Answer> + 'a,
-) -> vis_gateway_core::ports::LocalBoxFuture<'a, Answer> {
+    pending: impl Future<Output = Answer> + Send + 'a,
+) -> vis_gateway_core::ports::BoxFuture<'a, Answer> {
     Box::pin(async move {
         tokio::select! {
             biased;

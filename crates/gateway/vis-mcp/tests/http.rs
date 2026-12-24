@@ -12,11 +12,11 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_gateway_core::{
     mcp::Definition,
-    ports::{LocalBoxFuture, Spawner},
+    ports::{BoxFuture, Spawner},
     testing::{InlineSpawner, ManualClock, ready},
 };
 use vis_llm_providers::ports::{
-    Abort, ByteStream, Headers, HttpPort, HttpRequest, HttpResponse, LocalFuture, Method, PortError,
+    Abort, ByteStream, Headers, HttpPort, HttpRequest, HttpResponse, Method, PortError,
 };
 use vis_mcp::HttpMcp;
 
@@ -52,7 +52,7 @@ struct Peer {
     cursor: AtomicBool,
 }
 impl HttpPort for Peer {
-    fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, r: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             assert_eq!(r.method, Method::Post);
             if r.url.ends_with("/auth") {
@@ -146,7 +146,7 @@ struct TaskPeer {
 }
 
 impl HttpPort for TaskPeer {
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             let frame: Value = serde_json::from_slice(&request.body).unwrap();
             let method = frame["method"].as_str().unwrap();
@@ -266,7 +266,7 @@ fn stateless_task_polls_with_a_floor_and_returns_only_its_result() {
 
 struct CrossOrigin(AtomicUsize);
 impl HttpPort for CrossOrigin {
-    fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, r: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             self.0.fetch_add(1, Ordering::SeqCst);
             assert_eq!(r.method, Method::Get);
@@ -296,7 +296,7 @@ struct FormPeer {
 }
 
 impl HttpPort for FormPeer {
-    fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, r: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             let frame: Value = serde_json::from_slice(&r.body).unwrap();
             let method = frame["method"].as_str().unwrap();
@@ -420,13 +420,13 @@ fn modern_server_cannot_open_an_undeclared_input() {
 
 // The listener is not Send. This test runs it on its own thread.
 thread_local! {
-    static TASK: std::cell::RefCell<Option<LocalBoxFuture<'static, ()>>> =
+    static TASK: std::cell::RefCell<Option<BoxFuture<'static, ()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
 struct LocalTask;
 impl Spawner for LocalTask {
-    fn spawn(&self, work: LocalBoxFuture<'static, ()>) {
+    fn spawn(&self, work: BoxFuture<'static, ()>) {
         assert!(TASK.replace(Some(work)).is_none());
     }
 }
@@ -476,7 +476,7 @@ impl Abort for WatchAbort {
 }
 
 impl HttpPort for ListenPeer {
-    fn send(&self, req: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, req: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             if req.method == Method::Get {
                 assert_eq!(req.url, "http://127.0.0.1:19001/listen");
@@ -676,7 +676,7 @@ struct DpopPeer {
     seen: Lock<Vec<(String, String, String)>>,
 }
 impl HttpPort for DpopPeer {
-    fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, r: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             let m: Value = serde_json::from_slice(&r.body).unwrap();
             let method = m["method"].as_str().unwrap().to_owned();
@@ -800,7 +800,7 @@ struct InputPeer {
 }
 
 impl HttpPort for InputPeer {
-    fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, r: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             let frame: Value = serde_json::from_slice(&r.body).unwrap();
             let id = &frame["id"];

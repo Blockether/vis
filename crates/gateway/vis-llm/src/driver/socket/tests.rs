@@ -25,7 +25,7 @@ impl ClockPort for Time {
     }
 }
 impl TimerPort for Time {
-    fn sleep_ms(&self, ms: u64) -> LocalFuture<'_, ()> {
+    fn sleep_ms(&self, ms: u64) -> BoxFuture<'_, ()> {
         if self.1.load(Ordering::SeqCst) && ms == 1000 {
             self.0.fetch_add(ms, Ordering::SeqCst);
             Box::pin(async {})
@@ -47,7 +47,7 @@ impl ClockPort for Sleeps {
     }
 }
 impl TimerPort for Sleeps {
-    fn sleep_ms(&self, ms: u64) -> LocalFuture<'_, ()> {
+    fn sleep_ms(&self, ms: u64) -> BoxFuture<'_, ()> {
         if ms >= 10_000 {
             return Box::pin(pending());
         }
@@ -143,7 +143,7 @@ fn terminal(text: &str) -> Value {
     json!({"type":"response.completed","response":{"id":"resp_first","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":text}]}]}})
 }
 impl SocketSender for ReplyTo {
-    fn send(&mut self, frame: Vec<u8>) -> LocalFuture<'_, Result<(), PortError>> {
+    fn send(&mut self, frame: Vec<u8>) -> BoxFuture<'_, Result<(), PortError>> {
         if let Some(error) = self.send_errors.lock().pop_front() {
             return Box::pin(async { Err(error) });
         }
@@ -168,7 +168,7 @@ impl WebSocketPort for Mock {
         &self,
         _: String,
         headers: Headers,
-    ) -> LocalFuture<'_, Result<SocketLease, PortError>> {
+    ) -> BoxFuture<'_, Result<SocketLease, PortError>> {
         self.handshakes.fetch_add(1, Ordering::SeqCst);
         assert_eq!(headers["chatgpt-account-id"], "account");
         Box::pin(async {
@@ -198,7 +198,7 @@ impl WebSocketPort for Mock {
     }
 }
 impl HttpPort for Mock {
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         self.http.fetch_add(1, Ordering::SeqCst);
         let mut status = 200;
         if self.reject_encoding.load(Ordering::SeqCst) {
@@ -264,7 +264,7 @@ impl Credentials for Mock {
         &'a self,
         _: &'a str,
         _: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async {
             Ok(Resolved {
                 credential: Some("example".into()),
@@ -554,7 +554,7 @@ struct ScriptedHttp {
 }
 
 impl HttpPort for ScriptedHttp {
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         let held = self
             .held_count
             .as_ref()
@@ -1223,7 +1223,7 @@ fn one_failing_call_does_not_cool_the_provider_for_later_calls() {
 /// Each attempt takes 190 s and then drops the connection, before any byte.
 struct SlowDrop(Arc<Time>, AtomicUsize);
 impl HttpPort for SlowDrop {
-    fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, _: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         self.1.fetch_add(1, Ordering::SeqCst);
         self.0.0.fetch_add(190_000, Ordering::SeqCst);
         Box::pin(async { Err(PortError::Transport) })

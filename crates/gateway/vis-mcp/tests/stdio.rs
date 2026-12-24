@@ -11,7 +11,7 @@ use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ApiError,
     mcp::Definition,
-    ports::{LocalBoxFuture, Spawner},
+    ports::{BoxFuture, Spawner},
     services::ApiFuture,
     testing::{InlineSpawner, ManualClock, block_on, ready},
 };
@@ -256,13 +256,13 @@ fn drop_during_poll() {
 
 // The listener is not Send. This test runs it on its own thread.
 thread_local! {
-    static TASK: std::cell::RefCell<Option<LocalBoxFuture<'static, ()>>> =
+    static TASK: std::cell::RefCell<Option<BoxFuture<'static, ()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
 struct LocalTask;
 impl Spawner for LocalTask {
-    fn spawn(&self, work: LocalBoxFuture<'static, ()>) {
+    fn spawn(&self, work: BoxFuture<'static, ()>) {
         assert!(TASK.replace(Some(work)).is_none());
     }
 }

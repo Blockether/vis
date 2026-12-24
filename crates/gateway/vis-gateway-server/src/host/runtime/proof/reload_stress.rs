@@ -234,11 +234,10 @@ async fn until(what: &str, mut ready: impl FnMut() -> bool) {
 
 async fn run(test: impl Future<Output = ()>) {
     let limit = Duration::from_secs(400);
-    tokio::task::LocalSet::new()
-        .run_until(Box::pin(async {
-            tokio::time::timeout(limit, test).await.expect("deadlock");
-        }))
-        .await;
+    Box::pin(async {
+        tokio::time::timeout(limit, test).await.expect("deadlock");
+    })
+    .await;
 }
 
 #[tokio::test]

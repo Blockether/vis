@@ -332,7 +332,7 @@ impl ViewRegistry {
         sid: &'a str,
         owner: Owner,
         body: Value,
-        interrupted: crate::ports::LocalBoxFuture<'a, ()>,
+        interrupted: crate::ports::BoxFuture<'a, ()>,
     ) -> ApiFuture<'a, Value> {
         self.ask_input_observed(gw, sid, owner, body, interrupted, Box::new(|_| {}))
     }
@@ -344,8 +344,8 @@ impl ViewRegistry {
         sid: &'a str,
         owner: Owner,
         body: Value,
-        interrupted: crate::ports::LocalBoxFuture<'a, ()>,
-        waiting: Box<dyn Fn(bool) + 'a>,
+        interrupted: crate::ports::BoxFuture<'a, ()>,
+        waiting: Box<dyn Fn(bool) + Send + Sync + 'a>,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
             let (opened, clock) = {
@@ -853,7 +853,7 @@ impl ViewRegistry {
         entry: &Entry,
         id: &str,
         base: Option<u64>,
-        make: impl FnOnce(&Value) -> Edit,
+        make: impl FnOnce(&Value) -> Edit + Send,
     ) -> Result<Result<u64, &'static str>, ApiError> {
         let mut refusal = "closed";
         let seq = self
@@ -1184,8 +1184,8 @@ fn reply_ops(
 async fn wait_input(
     entry: &Entry,
     clock: &dyn crate::ports::Clock,
-    mut interrupted: crate::ports::LocalBoxFuture<'_, ()>,
-    waiting: &dyn Fn(bool),
+    mut interrupted: crate::ports::BoxFuture<'_, ()>,
+    waiting: &(dyn Fn(bool) + Sync),
 ) -> Option<Value> {
     let response = async {
         loop {

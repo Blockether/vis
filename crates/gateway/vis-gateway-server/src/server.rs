@@ -1,4 +1,4 @@
-//! Tokio owns TCP and timers. Gateway logic stays on the local executor.
+//! The sockets, timers and tasks of the gateway. Tokio runs a task on any free thread.
 
 use crate::{
     Options, build_id,
@@ -22,19 +22,20 @@ use std::{
     io::{self, Write},
     net::SocketAddr,
     pin::Pin,
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, LazyLock, atomic::Ordering},
     task::{Context, Poll},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     net::{TcpListener, TcpStream},
+    runtime,
     sync::watch,
     task::JoinSet,
 };
 use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Body, BuildKind, Config, DEFAULT_HOST, Gateway, Peer, Ports, Request, Response,
-    ports::{Clock, LocalBoxFuture, Random, Readiness, Spawner},
+    ports::{BoxFuture, Clock, Random, Readiness, Spawner},
     services::{ApiFuture, Services, SessionHost},
 };
 
@@ -66,7 +67,7 @@ impl Clock for NativeClock {
     fn monotonic_ms(&self) -> u64 {
         self.0.elapsed().as_millis() as u64
     }
-    fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()> {
+    fn sleep(&self, ms: u64) -> BoxFuture<'_, ()> {
         Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
     }
 }
@@ -80,27 +81,25 @@ impl Random for NativeRandom {
 
 pub(crate) struct NativeSpawner;
 impl Spawner for NativeSpawner {
-    fn spawn(&self, work: LocalBoxFuture<'static, ()>) {
-        spawn_local(work);
+    fn spawn(&self, work: BoxFuture<'static, ()>) {
+        spawn(work);
     }
 }
 
-thread_local! {
-    /// The detached host tasks of this thread: a local task runs only on the thread that started
-    /// it. Shutdown stops them, so that no task keeps the store open after the gateway stops.
-    static DETACHED: std::cell::RefCell<JoinSet<()>> = std::cell::RefCell::new(JoinSet::new());
-}
+/// The detached host tasks of each runtime. Shutdown stops them, so that no task keeps
+/// the store open after the gateway stops.
+static DETACHED: LazyLock<Lock<HashMap<runtime::Id, JoinSet<()>>>> = LazyLock::new(Lock::default);
 
 /// How often the gateway deletes expired secrets and checks the age of their key.
 const SECRET_MAINTENANCE_MS: u64 = 3_600_000;
 
 // Keep one task allocation and scheduling path for these host services.
 #[inline(never)]
-pub(crate) fn spawn_local(work: LocalBoxFuture<'static, ()>) {
-    DETACHED.with_borrow_mut(|tasks| {
-        while tasks.try_join_next().is_some() {}
-        tasks.spawn_local(work);
-    });
+pub(crate) fn spawn(work: BoxFuture<'static, ()>) {
+    let mut detached = DETACHED.lock();
+    let tasks = detached.entry(runtime::Handle::current().id()).or_default();
+    while tasks.try_join_next().is_some() {}
+    tasks.spawn(work);
 }
 
 /// How often the gateway checks that its thread still runs tasks.
@@ -167,10 +166,16 @@ fn a_stall_says_if_the_thread_computed_or_waited() {
     assert_eq!(text(None), "The gateway thread was blocked for 400 ms.");
 }
 
-/// Stop each detached host task of this thread and wait until it is dropped.
+/// Stop each detached host task of this runtime and wait until it is dropped.
 pub(crate) async fn stop_detached() {
-    let mut tasks = DETACHED.take();
-    tasks.shutdown().await;
+    let id = runtime::Handle::current().id();
+    // A task that still runs can start another one before it stops.
+    loop {
+        let Some(mut tasks) = DETACHED.lock().remove(&id) else {
+            return;
+        };
+        tasks.shutdown().await;
+    }
 }
 
 pub(crate) mod voice;
@@ -312,7 +317,7 @@ impl SessionHost for NativeSessionHost {
             .unwrap_or_default()
     }
 
-    fn release_session(&self, id: String) -> LocalBoxFuture<'_, ()> {
+    fn release_session(&self, id: String) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if let Some(turns) = &self.turns {
                 turns.release_session(&id).await;
@@ -338,7 +343,7 @@ impl SessionHost for NativeSessionHost {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+    fn release_leases(&self, ids: Vec<String>) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if let Some(runtime) = &self.runtime {
                 runtime.shells.release(|(lease, _)| ids.contains(lease));
@@ -808,7 +813,7 @@ pub(crate) async fn build_gateway(
     }
     inference.bind_dictation_languages((*store).clone());
     inference.bind_remote(speech);
-    spawn_local(Box::pin(model_settings(
+    spawn(Box::pin(model_settings(
         Arc::downgrade(&inference),
         services.configuration.files.clone(),
         services.configuration.paths.clone(),
@@ -999,7 +1004,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let mut tasks = JoinSet::new();
     let (stop, _) = watch::channel(false);
     let mut event_tasks = JoinSet::new();
-    event_tasks.spawn_local(watch_stalls());
+    event_tasks.spawn(watch_stalls());
     let (requested, mut shutdown) = watch::channel(false);
     let mut reaper = tokio::time::interval(Duration::from_secs(1));
     reaper.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1025,13 +1030,13 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         let owners = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
                         if !owners.is_empty() {
                             // An updated gateway can start while the old one still exits.
-                            event_tasks.spawn_local(settle_old_owners(startup_store.clone()));
+                            event_tasks.spawn(settle_old_owners(startup_store.clone()));
                         }
                         gateway.services().turns.restore().await.map_err(|error| io::Error::other(format!("Cannot restore pending turns: {error:?}")))?;
                         let at = gateway.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
                         let runs = startup_store.recover_automations(at).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned automations: {error:?}")))?;
                         let deliveries = gateway.clone();
-                        event_tasks.spawn_local(async move {
+                        event_tasks.spawn(async move {
                             for (automation, run) in runs {
                                 let _ = vis_gateway_core::automation::deliver_terminal(&deliveries, &automation, &run).await;
                             }
@@ -1042,7 +1047,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         // Log maintenance: delete old logs by age and total size.
                         let logs = crate::runtime_dir::logs(&options.home);
                         let outputs = options.home.join(crate::log_retention::OUTPUT_DIR);
-                        event_tasks.spawn_local(async move {
+                        event_tasks.spawn(async move {
                             let policy = crate::log_retention::Policy::from_env();
                             loop {
                                 let root = logs.clone();
@@ -1057,7 +1062,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         });
                         // Secrets: delete expired ones and rotate the key, now and each hour.
                         let keeper = gateway.clone();
-                        event_tasks.spawn_local(async move {
+                        event_tasks.spawn(async move {
                             loop {
                                 // A failed pass leaves the rows; the next pass tries again.
                                 keeper.secrets_maintain().await.ok();
@@ -1065,13 +1070,13 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                             }
                         });
                         let tail = events.clone();
-                        event_tasks.spawn_local(async move { tail.tails_loop().await });
+                        event_tasks.spawn(async move { tail.tails_loop().await });
                         let fleet = events.clone();
-                        event_tasks.spawn_local(async move { fleet.fleet_loop().await });
+                        event_tasks.spawn(async move { fleet.fleet_loop().await });
                         gateway.set_readiness(Readiness::Ready);
                         if gateway.services().automation_io.is_some() {
                             let callbacks=gateway.clone();
-                            event_tasks.spawn_local(async move {
+                            event_tasks.spawn(async move {
                                 loop {
                                     let _=vis_gateway_core::automation::deliver_due(&callbacks).await;
                                     callbacks.ports().clock.sleep(1000).await;
@@ -1079,10 +1084,10 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                             });
                         }
                         let automation_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                        event_tasks.spawn_local(crate::awake::monitor(gateway.clone(), automation_running.clone()));
+                        event_tasks.spawn(crate::awake::monitor(gateway.clone(), automation_running.clone()));
                         let automation_busy=automation_busy.clone();
                         let gateway = gateway.clone();
-                        event_tasks.spawn_local(async move {
+                        event_tasks.spawn(async move {
                             if gateway.services().extensions.automation_runner().is_some() {
                                 let _ = gateway.services().extensions.reload(vis_gateway_core::extensions::ReloadTarget::Startup).await;
                             }
@@ -1133,7 +1138,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
             }
             _ = tasks.join_next(), if !tasks.is_empty() => (),
             accepted = accept(&listeners) => match accepted {
-                Ok((socket, peer)) => { tasks.spawn_local(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(),
+                Ok((socket, peer)) => { tasks.spawn(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(),
                     voice.clone(),
                 )); }
                 Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) => (),
@@ -1245,7 +1250,7 @@ async fn connection(
     tokio::pin!(server);
     tokio::select! {
         _ = &mut server => (),
-        _ = stop.wait_for(|&stop| stop) => { server.as_mut().graceful_shutdown(); let _ = server.await; },
+        () = async { drop(stop.wait_for(|&stop| stop).await) } => { server.as_mut().graceful_shutdown(); let _ = server.await; },
     }
 }
 
@@ -1354,7 +1359,7 @@ async fn answer(
     });
     let response = gateway.handle(request).await;
     if stopping && response.status == 200 {
-        tokio::task::spawn_local(async move {
+        tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(25)).await;
             requested.send_replace(true);
         });
@@ -1452,10 +1457,10 @@ mod detached_tests {
             .enable_all()
             .build()
             .unwrap();
-        tokio::task::LocalSet::new().block_on(&runtime, async {
+        runtime.block_on(async {
             let held = Arc::new(());
             let task = held.clone();
-            spawn_local(Box::pin(async move {
+            spawn(Box::pin(async move {
                 pending::<()>().await;
                 drop(task);
             }));

@@ -20,9 +20,7 @@ fn copy(source: &Path, destination: &Path) {
 #[tokio::test]
 #[ignore = "Needs a staged session package and jail resources"]
 async fn staged_sdk_services_in_jail() {
-    tokio::task::LocalSet::new()
-        .run_until(check_services())
-        .await;
+    check_services().await;
 }
 
 async fn check_services() {

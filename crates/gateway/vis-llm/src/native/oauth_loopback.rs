@@ -5,7 +5,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     time::timeout,
 };
-use vis_llm_providers::ports::LocalFuture;
+use vis_llm_providers::ports::BoxFuture;
 
 #[derive(Debug)]
 pub enum Outcome {
@@ -47,7 +47,7 @@ pub async fn listen(
     listener: TcpListener,
     redirect: &str,
     lifetime: Duration,
-    complete: &dyn Fn(String) -> LocalFuture<'static, Option<Outcome>>,
+    complete: &(dyn Fn(String) -> BoxFuture<'static, Option<Outcome>> + Sync),
 ) {
     let Some(path) = redirect.splitn(4, '/').nth(3) else {
         return;

@@ -34,7 +34,7 @@ pub(in crate::host) enum Output {
     Prepared(PreparedReply),
 }
 
-pub(in crate::host) trait Reply: Send {
+pub(in crate::host) trait Reply: Send + Sync {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn encoder(&self) -> Option<ReplyEncoder> {
         None
@@ -223,7 +223,7 @@ pub(in crate::host) fn start(ports: Ports) -> (Bridge, ScopeControl) {
     let (send, mut recv) = mpsc::channel::<Job>(IN_FLIGHT);
     let scope = ScopeControl::default();
     let services = Arc::new(Services::new(ports, scope.clone()));
-    crate::server::spawn_local(Box::pin(async move {
+    crate::server::spawn(Box::pin(async move {
         let mut running = JoinSet::new();
         loop {
             tokio::select! {
@@ -231,7 +231,7 @@ pub(in crate::host) fn start(ports: Ports) -> (Bridge, ScopeControl) {
                 job = recv.recv() => {
                     let Some(job) = job else { break };
                     let services = services.clone();
-                    running.spawn_local(async move { services.run(job).await });
+                    running.spawn(async move { services.run(job).await });
                 }
             }
         }

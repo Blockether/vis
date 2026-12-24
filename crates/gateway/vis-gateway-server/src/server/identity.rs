@@ -163,7 +163,7 @@ where
         // A closed connection must not stop a change halfway.
         Some(Ok(Reply::Later(work))) => {
             let (done, finished) = tokio::sync::oneshot::channel();
-            super::spawn_local(Box::pin(async move {
+            super::spawn(Box::pin(async move {
                 let _ = done.send(work.await);
             }));
             finished.await.unwrap_or(Err(vis_crypto::jws::Invalid))
@@ -200,10 +200,7 @@ pub(crate) async fn alone() -> tokio::sync::MutexGuard<'static, ()> {
 pub(crate) async fn probe(
     request: HttpRequest<http_body_util::Full<hyper::body::Bytes>>,
 ) -> (u16, hyper::HeaderMap, Vec<u8>) {
-    let (parts, body) = tokio::task::LocalSet::new()
-        .run_until(answer(request))
-        .await
-        .into_parts();
+    let (parts, body) = answer(request).await.into_parts();
     let Ok(body) = body.collect().await;
     (
         parts.status.as_u16(),
@@ -241,25 +238,24 @@ mod tests {
     async fn a_dropped_request_still_finishes_its_work() {
         let _turn = alone().await;
         let finished = Arc::new(AtomicBool::new(false));
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                install(Box::new(Slow(finished.clone())));
-                let request = HttpRequest::post("/v1/identity/council/invite")
-                    .header("host", "gateway")
-                    .header("content-type", "application/json")
-                    .body(http_body_util::Full::new(hyper::body::Bytes::from("{}")))
-                    .unwrap();
-                {
-                    let mut pending = Box::pin(answer(request));
-                    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-                    assert!(pending.as_mut().poll(&mut context).is_pending());
-                }
-                for _ in 0..5 {
-                    tokio::task::yield_now().await;
-                }
-                assert!(finished.load(Ordering::SeqCst));
-                close();
-            })
-            .await;
+        async {
+            install(Box::new(Slow(finished.clone())));
+            let request = HttpRequest::post("/v1/identity/council/invite")
+                .header("host", "gateway")
+                .header("content-type", "application/json")
+                .body(http_body_util::Full::new(hyper::body::Bytes::from("{}")))
+                .unwrap();
+            {
+                let mut pending = Box::pin(answer(request));
+                let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+                assert!(pending.as_mut().poll(&mut context).is_pending());
+            }
+            for _ in 0..5 {
+                tokio::task::yield_now().await;
+            }
+            assert!(finished.load(Ordering::SeqCst));
+            close();
+        }
+        .await;
     }
 }

@@ -67,7 +67,7 @@ use vis_gateway_core::{
 use vis_llm::cache_warmer::CacheWarmer;
 use vis_llm_providers::{
     canonical::{self, Message, MessageKind, Role},
-    ports::LocalFuture,
+    ports::BoxFuture,
 };
 
 pub(crate) type LiveCapabilities = Lock<Option<String>>;
@@ -155,7 +155,7 @@ pub(crate) trait Factories: Send + Sync {
 }
 pub(crate) use vis_engine::title::Titler;
 pub(crate) struct Execution {
-    pub accepts_audio: Box<dyn Fn(&str) -> bool>,
+    pub accepts_audio: Box<dyn Fn(&str) -> bool + Send + Sync>,
     pub(crate) extension_command: Option<host_commands::ExtensionCommand>,
     pub provider: Arc<dyn driver::Provider>,
     pub tools: Arc<dyn driver::Tools>,
@@ -542,11 +542,11 @@ impl NativeTurns {
 
     pub(crate) fn start_retention(&self) {
         let ttl = crate::host::retention_duration("VIS_SESSION_IDLE_TTL_MS", SESSION_IDLE_MS);
-        crate::server::spawn_local(Box::pin(Self::retention_loop(Arc::downgrade(&self.0), ttl)));
+        crate::server::spawn(Box::pin(Self::retention_loop(Arc::downgrade(&self.0), ttl)));
         let ttl = crate::host::retention_duration("VIS_FILE_INDEX_IDLE_TTL_MS", 600_000);
         let period = crate::host::retention_duration("VIS_FILE_INDEX_REAPER_INTERVAL_MS", 60_000);
         if !ttl.is_zero() && !period.is_zero() {
-            crate::server::spawn_local(Box::pin(Self::index_retention_loop(
+            crate::server::spawn(Box::pin(Self::index_retention_loop(
                 Arc::downgrade(&self.0),
                 period,
                 ttl,
@@ -620,7 +620,7 @@ impl NativeTurns {
         id: &str,
         request: &str,
         attachments: Vec<serde_json::Map<String, Value>>,
-        accepts_audio: &dyn Fn(&str) -> bool,
+        accepts_audio: &(dyn Fn(&str) -> bool + Sync),
     ) -> Message {
         let mut message = text_message(Role::User, request).with_kind(MessageKind::UserRequest);
         let mut descriptors = Vec::new();
@@ -674,7 +674,7 @@ impl NativeTurns {
         }
         let mut tasks = self.0.tasks.lock();
         while tasks.try_join_next().is_some() {}
-        tasks.spawn_local(async move {
+        tasks.spawn(async move {
             let id = turn.turn_id.clone();
             let goal = Arc::new(Lock::new(goals::Active::default()));
             {
@@ -1282,7 +1282,7 @@ pub(crate) fn mcp_owners(facts: &SessionFacts) -> Vec<SettingOwner> {
     owners
 }
 
-fn mark_audio(row: &mut serde_json::Map<String, Value>, accepts: &dyn Fn(&str) -> bool) {
+fn mark_audio(row: &mut serde_json::Map<String, Value>, accepts: &(dyn Fn(&str) -> bool + Sync)) {
     if row.get("native_input").is_none()
         && row
             .get("media_type")
@@ -1485,7 +1485,7 @@ impl Turns for NativeTurns {
             .map(|council| council.parent.clone())
     }
 
-    fn wait_for_input<'a>(&'a self, sid: &'a str, activation: &'a str) -> LocalFuture<'a, ()> {
+    fn wait_for_input<'a>(&'a self, sid: &'a str, activation: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let state = self.session(sid);
             let changed = state.lock().await.changed.clone();
@@ -1736,7 +1736,7 @@ impl NativeTurns {
     fn watch_edit_hold(&self, sid: &str, expires_at: u64) {
         let host = Arc::downgrade(&self.0);
         let sid = sid.to_owned();
-        self.0.tasks.lock().spawn_local(async move {
+        self.0.tasks.lock().spawn(async move {
             let Some(inner) = host.upgrade() else { return };
             Self(inner).sleep_until(expires_at).await;
             let Some(inner) = host.upgrade() else { return };
@@ -2194,7 +2194,7 @@ impl driver::Journal for NativeTurns {
         &'a self,
         run: &'a Run,
         mut record: Record,
-    ) -> LocalFuture<'a, Result<(), RunError>> {
+    ) -> BoxFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
             if let Record::View(step) = &mut record
                 && let Some(row) = self
@@ -2373,7 +2373,7 @@ impl driver::Journal for NativeTurns {
     }
 }
 impl driver::Events for NativeTurns {
-    fn emit<'a>(&'a self, run: &'a Run, mut event: Event) -> LocalFuture<'a, Result<(), RunError>> {
+    fn emit<'a>(&'a self, run: &'a Run, mut event: Event) -> BoxFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
             let current = self
                 .0
@@ -2592,7 +2592,7 @@ impl RuntimePrompt {
 struct TurnPolicy {
     turn_id: String,
     sample: Lock<Option<vis_engine::title::ThreadSample>>,
-    accepts_audio: Box<dyn Fn(&str) -> bool>,
+    accepts_audio: Box<dyn Fn(&str) -> bool + Send + Sync>,
     turn_position: u64,
     /// Token count and the fold revision the provider actually saw.
     measured: Lock<pressure::Measurement>,
@@ -2904,7 +2904,7 @@ impl driver::Policy for TurnPolicy {
         self.host.draining()
     }
 
-    fn mask<'a>(&'a self, session: &'a str, text: &'a str) -> LocalFuture<'a, String> {
+    fn mask<'a>(&'a self, session: &'a str, text: &'a str) -> BoxFuture<'a, String> {
         let Some(gateway) = self.host.gateway() else {
             return Box::pin(std::future::ready(text.to_owned()));
         };

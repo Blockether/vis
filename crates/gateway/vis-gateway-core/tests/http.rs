@@ -707,7 +707,7 @@ fn managed_idle_requires_readiness_and_either_age_or_a_released_lease() {
 fn ended_leases_release_host_and_store_resources_once() {
     use vis_codec::lock::Lock;
     use vis_gateway_core::{
-        ports::LocalBoxFuture,
+        ports::BoxFuture,
         services::{Services, SessionHost},
         store::Store,
     };
@@ -715,7 +715,7 @@ fn ended_leases_release_host_and_store_resources_once() {
     #[derive(Default)]
     struct Cleanup(Lock<Vec<(&'static str, String)>>);
     impl Store for Cleanup {
-        fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+        fn release_leases(&self, ids: Vec<String>) -> BoxFuture<'_, ()> {
             Box::pin(async move {
                 self.0
                     .lock()
@@ -724,7 +724,7 @@ fn ended_leases_release_host_and_store_resources_once() {
         }
     }
     impl SessionHost for Cleanup {
-        fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+        fn release_leases(&self, ids: Vec<String>) -> BoxFuture<'_, ()> {
             Box::pin(async move {
                 self.0.lock().extend(ids.into_iter().map(|id| ("host", id)));
             })

@@ -90,7 +90,7 @@ impl Bus {
         let (send, mut recv) = mpsc::unbounded_channel::<Event>();
         let shell = Arc::new(Mutex::new(shell));
         let shared = shell.clone();
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             let binding = Arc::new(Binding {
                 name,
                 peer,
@@ -121,7 +121,7 @@ impl Bus {
                 }
                 let (binding, streams) = (binding.clone(), streams.clone());
                 // A long poll does not block a publish, a close, or call cleanup.
-                crate::server::spawn_local(Box::pin(async move {
+                crate::server::spawn(Box::pin(async move {
                     if !request.current() {
                         return;
                     }

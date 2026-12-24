@@ -22,8 +22,8 @@ struct Flight {
 pub(super) struct Cache(Lock<Option<Flight>>);
 
 impl Cache {
-    // Select the flight synchronously on the gateway's local executor. Never
-    // hold the slot or a watch read guard while waiting for the worker.
+    // Select the flight under one lock. Never hold the slot or a watch read
+    // guard while waiting for the worker.
     fn select(
         &self,
         now: Instant,

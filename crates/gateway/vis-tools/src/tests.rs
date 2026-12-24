@@ -402,7 +402,7 @@ impl Clock for TestClock {
     fn monotonic_ms(&self) -> u64 {
         0
     }
-    fn sleep(&self, _: u64) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
+    fn sleep(&self, _: u64) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
         Box::pin(async {})
     }
 }

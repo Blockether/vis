@@ -3,7 +3,6 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    task::LocalSet,
     time::timeout,
 };
 use vis_codec::lock::Lock;
@@ -18,7 +17,7 @@ use vis_llm::native::{
     ConfiguredModel, ConfiguredProvider, HostHooks, NativeHttp, NativeOptions, OAuthClient,
     ProjectProviderRow, ProviderConfig, native_providers_with_http,
 };
-use vis_llm_providers::ports::{HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError};
+use vis_llm_providers::ports::{BoxFuture, HttpPort, HttpRequest, HttpResponse, PortError};
 use vis_testkit::assert_schema;
 
 /// The primary account file of a provider kind; creates its directory.
@@ -38,7 +37,7 @@ struct Script {
     http: NativeHttp,
 }
 impl HttpPort for Script {
-    fn send(&self, mut req: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, mut req: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         let expected = self.urls.lock().pop_front();
         assert_eq!(expected, Some(req.url.as_str()));
         let path = req
@@ -551,7 +550,7 @@ async fn redirect(port: u16, url: &str, query: &str) -> String {
 
 #[tokio::test]
 async fn pkce_callback_validates_state_and_status_refreshes_the_saved_token() {
-    LocalSet::new().run_until(timeout(Duration::from_secs(8), async {
+    timeout(Duration::from_secs(8), async {
         let home = tempfile::tempdir().unwrap();
         let (script, server) = scripted(vec![
             (ANTHROPIC_TOKEN, 200, json!({"access_token":"sk-ant-oat-fixture","refresh_token":"fixture-refresh","expires_in":120,"account":{"uuid":"fixture-account"}})),
@@ -600,12 +599,12 @@ async fn pkce_callback_validates_state_and_status_refreshes_the_saved_token() {
         assert_eq!(logout["status"], "logged-out");
         assert!(!token_path.exists());
         server.await.unwrap();
-    })).await.unwrap();
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn app_callback_binds_the_uri_and_state_to_the_exchange() {
-    LocalSet::new().run_until(timeout(Duration::from_secs(8), async {
+    timeout(Duration::from_secs(8), async {
         let home = tempfile::tempdir().unwrap();
         let (script, server) = scripted(vec![(ANTHROPIC_TOKEN, 200,
             json!({"access_token":"sk-ant-oat-app","refresh_token":"fixture-refresh","expires_in":3600}))]).await;
@@ -635,50 +634,89 @@ async fn app_callback_binds_the_uri_and_state_to_the_exchange() {
             assert_eq!(exchange["state"], state);
         }
         server.await.unwrap();
-    })).await.unwrap();
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn codex_device_worker_retains_verdict_and_does_not_need_client_polling() {
-    LocalSet::new().run_until(timeout(Duration::from_secs(8), async {
+    timeout(Duration::from_secs(8), async {
         let home = tempfile::tempdir().unwrap();
         let (script, server) = scripted(vec![
-            (CODEX_START, 200, json!({"user_code":"FIXTURE","device_auth_id":"internal-device","interval":1})),
+            (
+                CODEX_START,
+                200,
+                json!({"user_code":"FIXTURE","device_auth_id":"internal-device","interval":1}),
+            ),
             (CODEX_POLL, 403, json!({})),
-            (CODEX_POLL, 200, json!({"authorization_code":"internal-code","code_verifier":"internal-verifier"})),
-            (CODEX_TOKEN, 200, json!({"access_token":JWT,"refresh_token":"test-refresh","expires_in":3600})),
-        ]).await;
+            (
+                CODEX_POLL,
+                200,
+                json!({"authorization_code":"internal-code","code_verifier":"internal-verifier"}),
+            ),
+            (
+                CODEX_TOKEN,
+                200,
+                json!({"access_token":JWT,"refresh_token":"test-refresh","expires_in":3600}),
+            ),
+        ])
+        .await;
         let g = gateway(home.path(), script.clone(), None);
         let flow = auth(&g, CODEX, "start", Value::Null).await;
         assert_eq!(flow["kind"], "device");
         assert_eq!(flow["user_code"], "FIXTURE");
         assert!(!flow.to_string().contains("internal-device"));
         let input = json!({"flow_id":flow["flow_id"]});
-        assert_eq!(auth(&g, CODEX, "poll", input.clone()).await["status"], "pending");
+        assert_eq!(
+            auth(&g, CODEX, "poll", input.clone()).await["status"],
+            "pending"
+        );
         server.await.unwrap();
         let saved = auth_path(home.path(), "openai-codex");
-        while !saved.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+        while !saved.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         assert_eq!(auth(&g, CODEX, "poll", input.clone()).await["status"], "ok");
         let credentials: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
         assert_eq!(credentials["account_id"], "sample");
         assert_eq!(credentials["refresh_token"], "test-refresh");
         {
             let requests = script.sent.lock();
-            assert_eq!(serde_json::from_slice::<Value>(&requests[0].body).unwrap(), json!({"client_id":"fixture-client"}));
-            assert_eq!(serde_json::from_slice::<Value>(&requests[1].body).unwrap(), json!({"device_auth_id":"internal-device","user_code":"FIXTURE"}));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&requests[0].body).unwrap(),
+                json!({"client_id":"fixture-client"})
+            );
+            assert_eq!(
+                serde_json::from_slice::<Value>(&requests[1].body).unwrap(),
+                json!({"device_auth_id":"internal-device","user_code":"FIXTURE"})
+            );
             assert_eq!(requests[1].body, requests[2].body);
             let exchange = std::str::from_utf8(&requests[3].body).unwrap();
             assert!(exchange.contains("code_verifier=internal-verifier"));
-            assert!(exchange.contains("redirect_uri=https%3A%2F%2Fauth.openai.com%2Fdeviceauth%2Fcallback"));
+            assert!(
+                exchange
+                    .contains("redirect_uri=https%3A%2F%2Fauth.openai.com%2Fdeviceauth%2Fcallback")
+            );
         }
-        assert_eq!(auth(&g, CODEX, "cancel", input.clone()).await["status"], "cancelled");
-        send(&g, "POST", format!("/v1/providers/{CODEX}/auth/poll"), input, 404).await;
-    })).await.unwrap();
+        assert_eq!(
+            auth(&g, CODEX, "cancel", input.clone()).await["status"],
+            "cancelled"
+        );
+        send(
+            &g,
+            "POST",
+            format!("/v1/providers/{CODEX}/auth/poll"),
+            input,
+            404,
+        )
+        .await;
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn copilot_device_login_exchanges_the_saved_github_token_for_a_lease() {
-    LocalSet::new().run_until(timeout(Duration::from_secs(15), async {
+    timeout(Duration::from_secs(15), async {
         let home = tempfile::tempdir().unwrap();
         let (script, server) = scripted(vec![
             (COPILOT_START, 200, json!({"user_code":"FIXTURE","device_code":"private-device","verification_uri":"https://github.com/login/device","interval":5,"expires_in":120})),
@@ -715,12 +753,12 @@ async fn copilot_device_login_exchanges_the_saved_github_token_for_a_lease() {
         assert_eq!(logout["status"], "logged-out");
         assert!(!saved.exists());
         server.await.unwrap();
-    })).await.unwrap();
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn copilot_enterprise_uses_only_the_configured_realm_and_its_credential() {
-    LocalSet::new().run_until(timeout(Duration::from_secs(12), async {
+    timeout(Duration::from_secs(12), async {
         let home = tempfile::tempdir().unwrap();
         let public_file = auth_path(home.path(), "github-copilot");
         let public = br#"{"oauth_token":"fixture-public","account_type":"individual","created_at":0}"#;
@@ -753,12 +791,12 @@ async fn copilot_enterprise_uses_only_the_configured_realm_and_its_credential() 
         assert_eq!(logout["status"], "logged-out");
         assert_eq!(std::fs::read(public_file).unwrap(), public);
         server.await.unwrap();
-    })).await.unwrap();
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn antigravity_manual_callback_saves_user_info_without_exposing_the_client_secret() {
-    LocalSet::new().run_until(timeout(Duration::from_secs(8), async {
+    timeout(Duration::from_secs(8), async {
         let home = tempfile::tempdir().unwrap();
         let (script, server) = scripted(vec![
             (ANTIGRAVITY_TOKEN, 200, json!({"access_token":"fixture-access","refresh_token":"fixture-refresh","expires_in":3600})),
@@ -791,7 +829,7 @@ async fn antigravity_manual_callback_saves_user_info_without_exposing_the_client
         assert_eq!(logout["status"], "logged-out");
         assert!(!saved.exists());
         server.await.unwrap();
-    })).await.unwrap();
+    }).await.unwrap();
 }
 
 #[tokio::test]
@@ -819,190 +857,188 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
         "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
         "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
     );
-    LocalSet::new()
-        .run_until(timeout(Duration::from_secs(8), async {
-            let home = tempfile::tempdir().unwrap();
-            let token = auth_path(home.path(), "anthropic-coding-plan");
-            let seed = |expiry: i64| {
-                std::fs::write(
-                    &token,
-                    json!({
-                        "access_token":"sk-ant-oat-a","refresh_token":"fixture-refresh-a",
-                        "account_uuid":"fixture-a","expires_at_ms":expiry,
-                    })
-                    .to_string(),
-                )
-                .unwrap()
-            };
-            seed(4_000_000_000_000);
-            let (script, server) = scripted(vec![
-                (MESSAGES, 200, json!(format!("{START}{REFUSED}"))),
-                (ANTHROPIC_TOKEN, 400, json!({"error":"invalid_grant"})),
-                (
-                    ANTHROPIC_TOKEN,
-                    200,
-                    json!({"access_token":"sk-ant-oat-b","refresh_token":"fixture-refresh-b",
+    timeout(Duration::from_secs(8), async {
+        let home = tempfile::tempdir().unwrap();
+        let token = auth_path(home.path(), "anthropic-coding-plan");
+        let seed = |expiry: i64| {
+            std::fs::write(
+                &token,
+                json!({
+                    "access_token":"sk-ant-oat-a","refresh_token":"fixture-refresh-a",
+                    "account_uuid":"fixture-a","expires_at_ms":expiry,
+                })
+                .to_string(),
+            )
+            .unwrap()
+        };
+        seed(4_000_000_000_000);
+        let (script, server) = scripted(vec![
+            (MESSAGES, 200, json!(format!("{START}{REFUSED}"))),
+            (ANTHROPIC_TOKEN, 400, json!({"error":"invalid_grant"})),
+            (
+                ANTHROPIC_TOKEN,
+                200,
+                json!({"access_token":"sk-ant-oat-b","refresh_token":"fixture-refresh-b",
                 "expires_in":3600,"account":{"uuid":"fixture-b"}}),
-                ),
-                (MESSAGES, 200, json!(format!("{START}{DONE}"))),
-            ])
-            .await;
-            let mut options = NativeOptions::new(home.path().to_owned());
-            options.app_callbacks.insert(ANTHROPIC.into());
-            options.oauth_clients.insert(
-                ANTHROPIC.into(),
-                OAuthClient {
-                    id: "fixture-client".into(),
-                    secret: None,
-                },
-            );
-            let hub =
-                native_providers_with_http(ProviderConfig::default(), options, script.clone());
-            let g = gateway_for_host(hub.clone());
-            let call = || CallRequest {
-                run: Run {
-                    session_id: "fixture-session".into(),
-                    turn_id: "fixture-turn".into(),
-                    run_id: "fixture-run".into(),
-                },
-                iteration: 1,
-                attempt: 0,
-                route: Some(Route {
-                    provider: ANTHROPIC.into(),
-                    model: MODEL.into(),
-                }),
-                request: CanonicalRequest {
-                    model: MODEL.into(),
-                    stream: true,
-                    messages: vec![text_message(Role::User, "test")],
-                    ..Default::default()
-                }
-                .into(),
-                reasoning_default: Value::Null,
-                standing_context: None,
-                extra_body: None,
-                turn_features: json!({"provider_fallback":false}).as_object().cloned(),
-                cache: None,
-                history: None,
-            };
-            let mut a = hub.driver.request(call()).await.unwrap();
-            let mut emitted = false;
-            loop {
-                match poll_fn(|cx| a.as_mut().poll_frame(cx)).await.unwrap() {
-                    ProviderFrame::Event(StreamEvent::TextDelta { text, .. }) => {
-                        assert_eq!(text, "ok");
-                        emitted = true;
-                        seed(0);
-                    }
-                    ProviderFrame::Classified(failure) => {
-                        assert!(emitted && failure.stream.reached_output);
-                        assert_eq!(failure.classification.category, Category::Auth);
-                        assert_eq!(failure.stream.message, "Fixture token expired.");
-                        break;
-                    }
-                    ProviderFrame::Reply(_) | ProviderFrame::Failure(_) => {
-                        panic!("expected stream rejection")
-                    }
-                    _ => {}
-                }
+            ),
+            (MESSAGES, 200, json!(format!("{START}{DONE}"))),
+        ])
+        .await;
+        let mut options = NativeOptions::new(home.path().to_owned());
+        options.app_callbacks.insert(ANTHROPIC.into());
+        options.oauth_clients.insert(
+            ANTHROPIC.into(),
+            OAuthClient {
+                id: "fixture-client".into(),
+                secret: None,
+            },
+        );
+        let hub = native_providers_with_http(ProviderConfig::default(), options, script.clone());
+        let g = gateway_for_host(hub.clone());
+        let call = || CallRequest {
+            run: Run {
+                session_id: "fixture-session".into(),
+                turn_id: "fixture-turn".into(),
+                run_id: "fixture-run".into(),
+            },
+            iteration: 1,
+            attempt: 0,
+            route: Some(Route {
+                provider: ANTHROPIC.into(),
+                model: MODEL.into(),
+            }),
+            request: CanonicalRequest {
+                model: MODEL.into(),
+                stream: true,
+                messages: vec![text_message(Role::User, "test")],
+                ..Default::default()
             }
-            assert_eq!(script.sent.lock().len(), 1);
-            let mut expired = hub.driver.request(call()).await.unwrap();
-            let ProviderFrame::Classified(failure) =
-                poll_fn(|cx| expired.as_mut().poll_frame(cx)).await.unwrap()
-            else {
-                panic!("expected refusal before any model request")
-            };
-            let recorded: Value = serde_json::from_str(include_str!(
-                "../../../../tests/providers/reauthentication.json"
-            ))
-            .unwrap();
-            assert_eq!(
-                failure.stream.code.as_deref(),
-                Some("reauthentication_required")
-            );
-            assert_eq!(
-                failure.stream.message,
-                recorded["failure"]["message"].as_str().unwrap()
-            );
-            assert_eq!(failure.stream.status, None);
-            assert_eq!(failure.classification.category, Category::Auth);
-            assert!(!failure.classification.retryable);
-            let status = send(
-                &g,
-                "GET",
-                format!("/v1/providers/{ANTHROPIC}/status"),
-                Value::Null,
-                200,
-            )
-            .await;
-            assert_schema("gateway", "provider_status", &status);
-            assert_eq!(status["status"], recorded["status"]);
-            assert_eq!(script.sent.lock().len(), 2);
-
-            let flow = auth(&g, ANTHROPIC, "start", Value::Null).await;
-            let state = flow["url"]
-                .as_str()
-                .unwrap()
-                .split('&')
-                .find_map(|pair| pair.strip_prefix("state="))
-                .unwrap();
-            let redirect = format!(
-                "{}?code=b&state={state}",
-                flow["redirect_uri"].as_str().unwrap()
-            );
-            assert_eq!(
-                auth(
-                    &g,
-                    ANTHROPIC,
-                    "complete",
-                    json!({"flow_id":flow["flow_id"],"redirect_url":redirect})
-                )
-                .await["status"],
-                "ok"
-            );
-            let saved: Value = serde_json::from_slice(&std::fs::read(&token).unwrap()).unwrap();
-            assert!(hub.driver.probe_status(ANTHROPIC).is_none());
-            assert_eq!(saved["account_uuid"], "fixture-b");
-            assert!(saved.get("reauth_required").is_none());
-            let mut b = hub.driver.request(call()).await.unwrap();
-            loop {
-                match poll_fn(|cx| b.as_mut().poll_frame(cx)).await.unwrap() {
-                    ProviderFrame::Reply(reply) => {
-                        assert_eq!(reply.route.unwrap().provider, ANTHROPIC);
-                        break;
-                    }
-                    ProviderFrame::Classified(failure) => panic!("{:?}", failure.stream),
-                    _ => {}
+            .into(),
+            reasoning_default: Value::Null,
+            standing_context: None,
+            extra_body: None,
+            turn_features: json!({"provider_fallback":false}).as_object().cloned(),
+            cache: None,
+            history: None,
+        };
+        let mut a = hub.driver.request(call()).await.unwrap();
+        let mut emitted = false;
+        loop {
+            match poll_fn(|cx| a.as_mut().poll_frame(cx)).await.unwrap() {
+                ProviderFrame::Event(StreamEvent::TextDelta { text, .. }) => {
+                    assert_eq!(text, "ok");
+                    emitted = true;
+                    seed(0);
                 }
+                ProviderFrame::Classified(failure) => {
+                    assert!(emitted && failure.stream.reached_output);
+                    assert_eq!(failure.classification.category, Category::Auth);
+                    assert_eq!(failure.stream.message, "Fixture token expired.");
+                    break;
+                }
+                ProviderFrame::Reply(_) | ProviderFrame::Failure(_) => {
+                    panic!("expected stream rejection")
+                }
+                _ => {}
             }
-            {
-                let sent = script.sent.lock();
-                assert_eq!(sent[0].headers["authorization"], "Bearer sk-ant-oat-a");
-                assert_eq!(sent[3].headers["authorization"], "Bearer sk-ant-oat-b");
-                let refresh: Value = serde_json::from_slice(&sent[1].body).unwrap();
-                assert_eq!(refresh["refresh_token"], "fixture-refresh-a");
-            }
-            let logout = send(
-                &g,
-                "POST",
-                format!("/v1/providers/{ANTHROPIC}/logout"),
-                Value::Null,
-                200,
-            )
-            .await;
-            assert_eq!(logout["status"], "logged-out");
-            assert!(!token.exists());
-            server.await.unwrap();
-        }))
-        .await
+        }
+        assert_eq!(script.sent.lock().len(), 1);
+        let mut expired = hub.driver.request(call()).await.unwrap();
+        let ProviderFrame::Classified(failure) =
+            poll_fn(|cx| expired.as_mut().poll_frame(cx)).await.unwrap()
+        else {
+            panic!("expected refusal before any model request")
+        };
+        let recorded: Value = serde_json::from_str(include_str!(
+            "../../../../tests/providers/reauthentication.json"
+        ))
         .unwrap();
+        assert_eq!(
+            failure.stream.code.as_deref(),
+            Some("reauthentication_required")
+        );
+        assert_eq!(
+            failure.stream.message,
+            recorded["failure"]["message"].as_str().unwrap()
+        );
+        assert_eq!(failure.stream.status, None);
+        assert_eq!(failure.classification.category, Category::Auth);
+        assert!(!failure.classification.retryable);
+        let status = send(
+            &g,
+            "GET",
+            format!("/v1/providers/{ANTHROPIC}/status"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_schema("gateway", "provider_status", &status);
+        assert_eq!(status["status"], recorded["status"]);
+        assert_eq!(script.sent.lock().len(), 2);
+
+        let flow = auth(&g, ANTHROPIC, "start", Value::Null).await;
+        let state = flow["url"]
+            .as_str()
+            .unwrap()
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("state="))
+            .unwrap();
+        let redirect = format!(
+            "{}?code=b&state={state}",
+            flow["redirect_uri"].as_str().unwrap()
+        );
+        assert_eq!(
+            auth(
+                &g,
+                ANTHROPIC,
+                "complete",
+                json!({"flow_id":flow["flow_id"],"redirect_url":redirect})
+            )
+            .await["status"],
+            "ok"
+        );
+        let saved: Value = serde_json::from_slice(&std::fs::read(&token).unwrap()).unwrap();
+        assert!(hub.driver.probe_status(ANTHROPIC).is_none());
+        assert_eq!(saved["account_uuid"], "fixture-b");
+        assert!(saved.get("reauth_required").is_none());
+        let mut b = hub.driver.request(call()).await.unwrap();
+        loop {
+            match poll_fn(|cx| b.as_mut().poll_frame(cx)).await.unwrap() {
+                ProviderFrame::Reply(reply) => {
+                    assert_eq!(reply.route.unwrap().provider, ANTHROPIC);
+                    break;
+                }
+                ProviderFrame::Classified(failure) => panic!("{:?}", failure.stream),
+                _ => {}
+            }
+        }
+        {
+            let sent = script.sent.lock();
+            assert_eq!(sent[0].headers["authorization"], "Bearer sk-ant-oat-a");
+            assert_eq!(sent[3].headers["authorization"], "Bearer sk-ant-oat-b");
+            let refresh: Value = serde_json::from_slice(&sent[1].body).unwrap();
+            assert_eq!(refresh["refresh_token"], "fixture-refresh-a");
+        }
+        let logout = send(
+            &g,
+            "POST",
+            format!("/v1/providers/{ANTHROPIC}/logout"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(logout["status"], "logged-out");
+        assert!(!token.exists());
+        server.await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn anthropic_limits_refresh_once_on_rejection() {
     const USAGE: &str = "https://api.anthropic.com/api/oauth/usage";
-    LocalSet::new().run_until(async {
+    async {
         for (first, second) in [(401, 200), (403, 403)] {
             let home = tempfile::tempdir().unwrap();
             std::fs::write(auth_path(home.path(), "anthropic-coding-plan"), json!({
@@ -1025,7 +1061,7 @@ async fn anthropic_limits_refresh_once_on_rejection() {
             assert_eq!(script.sent.lock()[2].headers["authorization"], "Bearer sk-ant-oat-b");
             server.await.unwrap();
         }
-    }).await;
+    }.await;
 }
 
 #[tokio::test]
@@ -1035,77 +1071,121 @@ async fn subscription_limits_refresh_after_rejection() {
     const MODELS: &str =
         "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
     const USAGE: &str = "https://chatgpt.com/backend-api/wham/usage";
-    LocalSet::new().run_until(async {
-        let project = || (PROJECT, 200, json!({"cloudaicompanionProject":"fixture-project"}));
+    async {
+        let project = || {
+            (
+                PROJECT,
+                200,
+                json!({"cloudaicompanionProject":"fixture-project"}),
+            )
+        };
         for (provider, _file, replies) in [
-            (CODEX, OAuth::Codex.file(), vec![
-                (USAGE, 403, json!({})),
-                (CODEX_TOKEN, 200, json!({"access_token":JWT,"refresh_token":"next","expires_in":3600})),
-                (USAGE, 200, json!({"rate_limit":{"primary_window":{"used_percent":23}}})),
-            ]),
-            (ANTIGRAVITY, OAuth::Antigravity.file(), vec![
-                project(), (MODELS, 401, json!({})),
-                (ANTIGRAVITY_TOKEN, 200, json!({"access_token":"new","refresh_token":"next","expires_in":3600})),
-                project(), (MODELS, 200, json!({"models":{"gemini-pro":{"quotaInfo":{"remainingFraction":0.77}}}})),
-            ]),
+            (
+                CODEX,
+                OAuth::Codex.file(),
+                vec![
+                    (USAGE, 403, json!({})),
+                    (
+                        CODEX_TOKEN,
+                        200,
+                        json!({"access_token":JWT,"refresh_token":"next","expires_in":3600}),
+                    ),
+                    (
+                        USAGE,
+                        200,
+                        json!({"rate_limit":{"primary_window":{"used_percent":23}}}),
+                    ),
+                ],
+            ),
+            (
+                ANTIGRAVITY,
+                OAuth::Antigravity.file(),
+                vec![
+                    project(),
+                    (MODELS, 401, json!({})),
+                    (
+                        ANTIGRAVITY_TOKEN,
+                        200,
+                        json!({"access_token":"new","refresh_token":"next","expires_in":3600}),
+                    ),
+                    project(),
+                    (
+                        MODELS,
+                        200,
+                        json!({"models":{"gemini-pro":{"quotaInfo":{"remainingFraction":0.77}}}}),
+                    ),
+                ],
+            ),
         ] {
             let home = tempfile::tempdir().unwrap();
-            std::fs::write(auth_path(home.path(), provider), json!({
-                "access_token":"old","refresh_token":"fixture-refresh","account_id":"sample",
-                "expires_at_ms":4_000_000_000_000_i64
-            }).to_string()).unwrap();
-            let (script, server) = scripted(replies).await;
-            let g = gateway(home.path(), script, None);
-            let limits = send(&g, "GET", format!("/v1/providers/{provider}/limits"), Value::Null, 200).await;
-            assert_eq!(limits["report"]["dynamic"]["quota_mark"], "77%", "{limits}");
-            server.await.unwrap();
-        }
-    }).await;
-}
-
-#[tokio::test]
-async fn rejected_refresh_during_limits_requests_reconnect() {
-    LocalSet::new()
-        .run_until(async {
-            let home = tempfile::tempdir().unwrap();
             std::fs::write(
-                auth_path(home.path(), "anthropic-coding-plan"),
+                auth_path(home.path(), provider),
                 json!({
-                    "access_token":"sk-ant-oat-a","refresh_token":"fixture-refresh-a",
+                    "access_token":"old","refresh_token":"fixture-refresh","account_id":"sample",
                     "expires_at_ms":4_000_000_000_000_i64
                 })
                 .to_string(),
             )
             .unwrap();
-            let (script, server) = scripted(vec![
-                ("https://api.anthropic.com/api/oauth/usage", 401, json!({})),
-                (ANTHROPIC_TOKEN, 400, json!({"error":"invalid_grant"})),
-            ])
-            .await;
-            let mut options = NativeOptions::new(home.path().to_owned());
-            options.oauth_clients.insert(
-                ANTHROPIC.into(),
-                OAuthClient {
-                    id: "fixture-client".into(),
-                    secret: None,
-                },
-            );
-            let host = native_providers_with_http(ProviderConfig::default(), options, script);
-            let g = gateway_for_host(host.clone());
-            send(
+            let (script, server) = scripted(replies).await;
+            let g = gateway(home.path(), script, None);
+            let limits = send(
                 &g,
                 "GET",
-                format!("/v1/providers/{ANTHROPIC}/limits"),
+                format!("/v1/providers/{provider}/limits"),
                 Value::Null,
                 200,
             )
             .await;
-            let status = host.driver.probe_status(ANTHROPIC).unwrap_or_default();
-            assert_eq!(status["auth_state"], "rejected");
-            assert_eq!(status["is_authenticated"], false);
+            assert_eq!(limits["report"]["dynamic"]["quota_mark"], "77%", "{limits}");
             server.await.unwrap();
-        })
+        }
+    }
+    .await;
+}
+
+#[tokio::test]
+async fn rejected_refresh_during_limits_requests_reconnect() {
+    async {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            auth_path(home.path(), "anthropic-coding-plan"),
+            json!({
+                "access_token":"sk-ant-oat-a","refresh_token":"fixture-refresh-a",
+                "expires_at_ms":4_000_000_000_000_i64
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (script, server) = scripted(vec![
+            ("https://api.anthropic.com/api/oauth/usage", 401, json!({})),
+            (ANTHROPIC_TOKEN, 400, json!({"error":"invalid_grant"})),
+        ])
         .await;
+        let mut options = NativeOptions::new(home.path().to_owned());
+        options.oauth_clients.insert(
+            ANTHROPIC.into(),
+            OAuthClient {
+                id: "fixture-client".into(),
+                secret: None,
+            },
+        );
+        let host = native_providers_with_http(ProviderConfig::default(), options, script);
+        let g = gateway_for_host(host.clone());
+        send(
+            &g,
+            "GET",
+            format!("/v1/providers/{ANTHROPIC}/limits"),
+            Value::Null,
+            200,
+        )
+        .await;
+        let status = host.driver.probe_status(ANTHROPIC).unwrap_or_default();
+        assert_eq!(status["auth_state"], "rejected");
+        assert_eq!(status["is_authenticated"], false);
+        server.await.unwrap();
+    }
+    .await;
 }
 
 /// Start and finish an Anthropic sign-in through `base`; answers `auth/complete`.
@@ -1128,7 +1208,7 @@ async fn anthropic_sign_in(g: &Gateway, base: &str) -> (Value, Value) {
 
 #[tokio::test]
 async fn a_shared_organization_id_asks_the_person_before_it_saves() {
-    LocalSet::new().run_until(timeout(Duration::from_secs(8), async {
+    timeout(Duration::from_secs(8), async {
         let home = tempfile::tempdir().unwrap();
         let org = |token: &str| json!({"access_token":token,"refresh_token":"r","expires_in":3600,"organization":{"uuid":"org-1"}});
         let (script, server) = scripted(vec![
@@ -1183,7 +1263,7 @@ async fn a_shared_organization_id_asks_the_person_before_it_saves() {
         assert_eq!(token(&second)["access_token"], "sk-ant-oat-two");
         assert!(!file(&third).exists());
         server.await.unwrap();
-    })).await.unwrap();
+    }).await.unwrap();
 }
 
 /// Start a Codex device sign-in through `base` and wait for the worker's verdict.
@@ -1203,7 +1283,7 @@ async fn codex_device_sign_in(g: &Gateway, base: &str) -> (Value, Value) {
 
 #[tokio::test]
 async fn a_shared_codex_workspace_asks_the_person_before_a_device_sign_in_saves() {
-    LocalSet::new().run_until(timeout(Duration::from_secs(20), async {
+    timeout(Duration::from_secs(20), async {
         let home = tempfile::tempdir().unwrap();
         let round = |refresh: &str| [
             (CODEX_START, 200, json!({"user_code":"FIXTURE","device_auth_id":"internal-device","interval":1})),
@@ -1261,5 +1341,5 @@ async fn a_shared_codex_workspace_asks_the_person_before_a_device_sign_in_saves(
         assert_eq!(refresh(&second), "r-two");
         assert!(!file(&third).exists());
         server.await.unwrap();
-    })).await.unwrap();
+    }).await.unwrap();
 }

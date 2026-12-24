@@ -7,7 +7,7 @@ use vis_codec::lock::Lock;
 use vis_engine::driver::Cancel;
 use vis_llm_providers::{
     canonical::{CacheTtl, Route, Usage},
-    ports::{ClockPort, LocalFuture, TimerPort},
+    ports::{BoxFuture, ClockPort, TimerPort},
 };
 
 const MARGIN_MS: i64 = 10_000;
@@ -144,8 +144,8 @@ impl CacheWarmer {
         plan: Plan,
         clock: Arc<dyn ClockPort>,
         timer: Arc<dyn TimerPort>,
-        send: impl Fn(i64) -> LocalFuture<'static, Option<WarmCost>> + 'static,
-    ) -> Option<LocalFuture<'static, ()>> {
+        send: impl Fn(i64) -> BoxFuture<'static, Option<WarmCost>> + Send + Sync + 'static,
+    ) -> Option<BoxFuture<'static, ()>> {
         let ttl = match plan.ttl {
             CacheTtl::FiveMinutes => 300_000,
             CacheTtl::OneHour => 3_600_000,
@@ -215,7 +215,7 @@ impl WarmLoop {
     async fn run(
         &self,
         mut from: i64,
-        send: impl Fn(i64) -> LocalFuture<'static, Option<WarmCost>>,
+        send: impl Fn(i64) -> BoxFuture<'static, Option<WarmCost>>,
     ) -> Option<()> {
         loop {
             let due = from.saturating_add(self.delay);

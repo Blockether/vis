@@ -387,8 +387,8 @@ impl Installed {
             return;
         };
         let host: Weak<Self> = Arc::downgrade(self);
-        crate::server::spawn_local(Box::pin(warm_recent(host.clone())));
-        crate::server::spawn_local(Box::pin(rebuild_on_change(host, changed)));
+        crate::server::spawn(Box::pin(warm_recent(host.clone())));
+        crate::server::spawn(Box::pin(rebuild_on_change(host, changed)));
     }
 
     /// Build the parts of the most recently used sessions again.
@@ -410,7 +410,7 @@ impl Installed {
     /// Build the prompt parts of a new session in the background.
     pub(crate) fn warm_prompt(self: &Arc<Self>, facts: SessionFacts) {
         let host = Arc::downgrade(self);
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             let Some(host) = host.upgrade() else { return };
             let _ = host.prompt_base(&facts).await;
         }));

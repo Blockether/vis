@@ -39,7 +39,7 @@ impl WallClock for TestClock {
     fn monotonic_ms(&self) -> u64 {
         self.0.load(Ordering::SeqCst)
     }
-    fn sleep(&self, ms: u64) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
+    fn sleep(&self, ms: u64) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
         Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
     }
 }
@@ -121,7 +121,7 @@ impl Script {
     }
 }
 
-struct Once(Option<ProviderFrame>, Option<LocalFuture<'static, ()>>);
+struct Once(Option<ProviderFrame>, Option<BoxFuture<'static, ()>>);
 
 impl ProviderStream for Once {
     fn observe_input(mut self: Pin<&mut Self>, observer: driver::InputObserver) {
@@ -147,7 +147,7 @@ impl Provider for Model {
     fn request(
         &self,
         call: CallRequest,
-    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+    ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
         if call.run.turn_id.starts_with("next-prompt-") {
             self.0.predictions.lock().push(call);
             return Box::pin(async {
@@ -228,7 +228,7 @@ impl Provider for Model {
                     reached_output: false,
                 });
             }
-            let hold = step.hold.then(|| -> LocalFuture<'static, ()> {
+            let hold = step.hold.then(|| -> BoxFuture<'static, ()> {
                 let script = self.0.clone();
                 Box::pin(async move { script.release.notified().await })
             });
@@ -280,7 +280,7 @@ pub(super) const SMALL_MODEL: &str = "small-model";
 
 struct ScriptTools(Option<String>);
 impl Tools for ScriptTools {
-    fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
+    fn run(&self, _: Invocation) -> BoxFuture<'_, ToolResult> {
         Box::pin(async {
             ToolResult {
                 stdout: self.0.clone(),
@@ -443,7 +443,7 @@ pub(super) struct Host {
     pub(super) end: Notify,
 }
 impl vis_gateway_core::services::SessionHost for Host {
-    fn release_session(&self, id: String) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
+    fn release_session(&self, id: String) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
         self.released.lock().push(id);
         Box::pin(async {})
     }
@@ -644,7 +644,7 @@ pub(super) fn run<F: Future<Output = ()>>(test: F) {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(tokio::task::LocalSet::new().run_until(test));
+        .block_on(test);
 }
 
 struct Speech;
@@ -1121,7 +1121,7 @@ fn a_child_past_its_old_step_limit_takes_another_step() {
 #[derive(Default)]
 struct CancelRow(Lock<Option<(Arc<NativeStore>, String)>>);
 impl Tools for CancelRow {
-    fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
+    fn run(&self, _: Invocation) -> BoxFuture<'_, ToolResult> {
         Box::pin(async {
             let target = self.0.lock().take();
             if let Some((store, child)) = target {
@@ -1858,7 +1858,7 @@ fn send_now_wakes_a_task_wait_without_stopping_the_child() {
         result: Lock<Option<Value>>,
     }
     impl Tools for WaitForChild {
-        fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+        fn run(&self, call: Invocation) -> BoxFuture<'_, ToolResult> {
             Box::pin(async move {
                 let gw = self.gateway.lock().upgrade().unwrap();
                 let (sid, turn) = (&call.run.session_id, &call.run.turn_id);

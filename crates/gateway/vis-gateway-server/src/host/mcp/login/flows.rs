@@ -93,7 +93,7 @@ impl Fake {
 }
 
 impl HttpPort for Fake {
-    fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, r: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             let seen = Seen {
                 url: r.url.clone(),

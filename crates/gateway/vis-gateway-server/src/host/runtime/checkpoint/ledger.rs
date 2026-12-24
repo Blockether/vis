@@ -37,7 +37,7 @@ pub(crate) struct Report {
 /// Cancellation can discard a stage, but cannot undo a publication already in flight.
 pub(crate) struct CaptureInterrupt<'a> {
     pub signal: &'a Notify,
-    pub abort: &'a dyn Fn(),
+    pub abort: &'a (dyn Fn() + Sync),
 }
 
 impl CaptureInterrupt<'_> {

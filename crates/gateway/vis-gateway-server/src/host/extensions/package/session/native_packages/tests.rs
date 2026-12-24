@@ -349,21 +349,20 @@ async fn install_native_greet_for_language_and_session_only_runtimes() {
     let fixture = session_only(target, &home.0);
     let (store, opened, _) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            for runtime in [Arc::new(language_runtime), Arc::new(fixture)] {
-                let extensions = load(&home.0, &resources, runtime.clone(), store.clone()).await;
-                greet(&extensions).await;
-                cancel(&extensions).await;
-                let extensions = load(&home.0, &resources, runtime.clone(), store.clone()).await;
-                greet(&extensions).await;
-                extensions.retire();
-                assert!(!extensions.workers[0].peer.is_active());
-                greet(&load(&home.0, &resources, runtime, store.clone()).await).await;
-            }
-            fs::write(installed.join("vis-extension.json"), "{}").unwrap();
-            assert!(native::read(&home.0, &installed, &installed, target).is_err());
-            crate::server::stop_detached().await;
-        })
-        .await;
+    async {
+        for runtime in [Arc::new(language_runtime), Arc::new(fixture)] {
+            let extensions = load(&home.0, &resources, runtime.clone(), store.clone()).await;
+            greet(&extensions).await;
+            cancel(&extensions).await;
+            let extensions = load(&home.0, &resources, runtime.clone(), store.clone()).await;
+            greet(&extensions).await;
+            extensions.retire();
+            assert!(!extensions.workers[0].peer.is_active());
+            greet(&load(&home.0, &resources, runtime, store.clone()).await).await;
+        }
+        fs::write(installed.join("vis-extension.json"), "{}").unwrap();
+        assert!(native::read(&home.0, &installed, &installed, target).is_err());
+        crate::server::stop_detached().await;
+    }
+    .await;
 }

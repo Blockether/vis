@@ -291,8 +291,8 @@ fn hook_refusal(reply: &Value) -> Option<String> {
 }
 
 /// Run an `is_async` hook in the background.
-fn detach(call: impl Future<Output = Option<Value>> + 'static) {
-    crate::server::spawn_local(Box::pin(async move {
+fn detach(call: impl Future<Output = Option<Value>> + Send + 'static) {
+    crate::server::spawn(Box::pin(async move {
         call.await;
     }));
 }
@@ -759,7 +759,7 @@ fn scan_reviewed(
     sources: ConfigSources,
     runtimes: Vec<Arc<Package>>,
     settings: bool,
-) -> vis_gateway_core::ports::LocalBoxFuture<'static, io::Result<(Vec<Reviewed>, PathBuf)>> {
+) -> vis_gateway_core::ports::BoxFuture<'static, io::Result<(Vec<Reviewed>, PathBuf)>> {
     Box::pin(async move {
         let raw = if runtimes
             .iter()
@@ -940,8 +940,8 @@ fn extension_shell(
     shell
 }
 
-/// Run local futures at the same time and give their results in order.
-async fn join_all<T>(mut futures: Vec<vis_gateway_core::ports::LocalBoxFuture<'_, T>>) -> Vec<T> {
+/// Run futures at the same time and give their results in order.
+async fn join_all<T>(mut futures: Vec<vis_gateway_core::ports::BoxFuture<'_, T>>) -> Vec<T> {
     let mut done: Vec<Option<T>> = futures.iter().map(|_| None).collect();
     std::future::poll_fn(|cx| {
         let mut pending = false;
@@ -966,20 +966,20 @@ async fn join_all<T>(mut futures: Vec<vis_gateway_core::ports::LocalBoxFuture<'_
 const CALLBACK_BUDGET: Duration = Duration::from_secs(1);
 
 /// Queue time counts against the same deadline as worker time.
-async fn callback_batch<T>(
-    calls: impl Iterator<Item = (usize, impl Future<Output = Option<T>>)>,
+async fn callback_batch<T: Send>(
+    calls: impl Iterator<Item = (usize, impl Future<Output = Option<T>> + Send)>,
     budget: Duration,
 ) -> Vec<Option<T>> {
     use tokio::sync::Semaphore;
     use tokio::time::{Instant, timeout_at};
-    use vis_gateway_core::ports::LocalBoxFuture;
+    use vis_gateway_core::ports::BoxFuture;
 
     let Some(deadline) = Instant::now().checked_add(budget) else {
         return calls.map(|_| None).collect();
     };
     let permits = Semaphore::new(8);
     let mut processes = BTreeMap::new();
-    let mut pending: Vec<LocalBoxFuture<'_, Option<T>>> = Vec::new();
+    let mut pending: Vec<BoxFuture<'_, Option<T>>> = Vec::new();
     for (key, call) in calls {
         let process = processes
             .entry(key)
@@ -1028,7 +1028,7 @@ struct Load<'a> {
     realm: ConfigSources,
 }
 
-type Started<'a> = vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>>;
+type Started<'a> = vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Value)>>;
 
 impl<'a> Load<'a> {
     /// Reject conflicting settings before starting the package.
@@ -1600,7 +1600,7 @@ fn start<'a>(
     snapshot: Snapshot,
     host: &'a HostContext,
     options: StartOptions,
-) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
+) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
     start_pooled(runtime, resources, user, snapshot, host, options, None)
 }
 
@@ -1612,7 +1612,7 @@ fn start_pooled<'a>(
     host: &'a HostContext,
     options: StartOptions,
     pool: Option<Arc<pool::Pool>>,
-) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
+) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
     Box::pin(async move {
         let mut prepared = prepare(&runtime, user, snapshot, host, options)?;
         #[cfg(test)]
@@ -1892,7 +1892,7 @@ impl Extensions {
         realm: ConfigSources,
         runtime: Arc<Package>,
         host: HostContext,
-    ) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<LoadReport>> {
+    ) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<LoadReport>> {
         Box::pin(async move {
             let mut failure = None;
             let bound = if can_extend(&runtime) {
@@ -2858,11 +2858,11 @@ mod tests {
         // User report: each new session waited about 3.5 seconds while its seven
         // extension workers started one after another.
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        let first: vis_gateway_core::ports::LocalBoxFuture<'_, u8> = Box::pin(async move {
+        let first: vis_gateway_core::ports::BoxFuture<'_, u8> = Box::pin(async move {
             rx.await.ok();
             1
         });
-        let second: vis_gateway_core::ports::LocalBoxFuture<'_, u8> = Box::pin(async move {
+        let second: vis_gateway_core::ports::BoxFuture<'_, u8> = Box::pin(async move {
             tx.send(()).ok();
             2
         });

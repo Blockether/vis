@@ -1035,7 +1035,7 @@ async fn poll_rows<F: Future>(mut work: Vec<std::pin::Pin<Box<F>>>) {
 }
 
 impl Routing for Routes {
-    fn refresh_limits(&self) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
+    fn refresh_limits(&self) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
         Box::pin(async move {
             let defs = self.definitions();
             // Every account reads its own report, so quota blocks one account.

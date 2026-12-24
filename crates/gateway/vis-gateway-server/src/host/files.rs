@@ -6,7 +6,7 @@ use std::{io, path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigSources};
 use vis_gateway_core::{
     ApiError, Request, Response,
-    ports::LocalBoxFuture,
+    ports::BoxFuture,
     services::{ApiFuture, Configuration, FileCall, FileContent, FileHost},
     store::Store,
 };
@@ -168,7 +168,7 @@ impl FileHost for SessionFiles {
         })
     }
 
-    fn prewarm(&self, sid: String) -> LocalBoxFuture<'_, ()> {
+    fn prewarm(&self, sid: String) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if let Ok(grant) = self.grant(sid).await {
                 index::prewarm(grant.scope.root);

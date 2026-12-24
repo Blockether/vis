@@ -1,7 +1,7 @@
 //! The version-control state of session roots.
 //!
 //! No route waits for a version-control process. `GET /v1/sessions/:sid/vc`
-//! answers from a cache. Each work tree root has one refresher: a local task
+//! answers from a cache. Each work tree root has one refresher: a task
 //! that reads `git status` on a blocking thread, one process at a time. A file
 //! system watcher and each turn end start a new read after a short quiet time.
 //! When the state changes, each session that read the root gets `session.vc`.
@@ -102,7 +102,7 @@ impl VcWatch {
             // No other reader waits while the watcher starts.
             let watcher = watch(top, entry.kick.clone());
             entry.snapshot.lock().watched = watcher.is_some();
-            crate::server::spawn_local(Box::pin(refresh(
+            crate::server::spawn(Box::pin(refresh(
                 Arc::downgrade(self),
                 top.to_path_buf(),
                 Arc::downgrade(&entry),

@@ -10,10 +10,10 @@ use vis_llm_providers::{
 
 thread_local! {
     // The tasks are not Send. Each test runs its own.
-    static TASKS: std::cell::RefCell<Vec<LocalFuture<'static, ()>>> = std::cell::RefCell::default();
+    static TASKS: std::cell::RefCell<Vec<BoxFuture<'static, ()>>> = std::cell::RefCell::default();
 }
 
-fn spawn(task: LocalFuture<'static, ()>) {
+fn spawn(task: BoxFuture<'static, ()>) {
     TASKS.with_borrow_mut(|tasks| tasks.push(task));
 }
 
@@ -36,7 +36,7 @@ impl Credentials for Key {
         &'a self,
         _: &'a str,
         _: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async move {
             Ok(Resolved {
                 credential: Some(self.token.get().into()),
@@ -70,7 +70,7 @@ impl Abort for Close {
 }
 
 impl HttpPort for Http {
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             self.seen.lock().push(request);
             let (status, reply) = self

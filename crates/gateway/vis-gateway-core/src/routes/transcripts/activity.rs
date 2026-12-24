@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     Body,
-    ports::LocalBoxFuture,
+    ports::BoxFuture,
     store::{ActivityPage, ActivityQuery, Store, StoreResult},
 };
 use futures_core::Stream;
@@ -124,7 +124,7 @@ pub(super) fn export<'a>(
     })
 }
 
-type ReadPage = LocalBoxFuture<'static, StoreResult<Option<ActivityPage>>>;
+type ReadPage = BoxFuture<'static, StoreResult<Option<ActivityPage>>>;
 
 struct Export {
     store: Arc<dyn Store>,

@@ -530,7 +530,7 @@ pub(super) fn events<'a>(
             }
             let delay = tick.get_or_insert_with(|| {
                 let clock = clock.clone();
-                let delay: crate::ports::LocalBoxFuture<'static, ()> =
+                let delay: crate::ports::BoxFuture<'static, ()> =
                     Box::pin(async move { clock.sleep(sse::HEARTBEAT_MS).await });
                 delay
             });

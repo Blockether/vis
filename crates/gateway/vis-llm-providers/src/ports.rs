@@ -1,12 +1,11 @@
-//! Local, object-safe host I/O. None of these types requires `Send`.
+//! Object-safe host I/O. Any thread of the host can use it.
 use core::{
-    future::Future,
     pin::Pin,
     task::{Context, Poll},
 };
 use std::collections::BTreeMap;
 
-pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+pub use vis_codec::future::BoxFuture;
 pub type Headers = BTreeMap<String, String>;
 
 /// The value of the header `name` in any letter case. HTTP header names ignore case.
@@ -88,7 +87,7 @@ impl core::fmt::Debug for HttpResponse {
 
 pub trait HttpPort: Send + Sync {
     /// The host stops a pending send when its future is dropped.
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>>;
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>>;
 }
 
 pub trait ClockPort: Send + Sync {
@@ -98,7 +97,7 @@ pub trait ClockPort: Send + Sync {
 
 pub trait TimerPort: Send + Sync {
     /// Dropping the future cancels the timer.
-    fn sleep_ms(&self, duration: u64) -> LocalFuture<'_, ()>;
+    fn sleep_ms(&self, duration: u64) -> BoxFuture<'_, ()>;
 }
 
 pub trait EntropyPort: Send + Sync {
@@ -110,11 +109,11 @@ pub trait WebSocketPort: Send + Sync {
         &self,
         url: String,
         headers: Headers,
-    ) -> LocalFuture<'_, Result<SocketLease, PortError>>;
+    ) -> BoxFuture<'_, Result<SocketLease, PortError>>;
 }
 
 pub trait SocketSender: Send + Sync {
-    fn send(&mut self, frame: Vec<u8>) -> LocalFuture<'_, Result<(), PortError>>;
+    fn send(&mut self, frame: Vec<u8>) -> BoxFuture<'_, Result<(), PortError>>;
 }
 
 pub struct SocketLease {

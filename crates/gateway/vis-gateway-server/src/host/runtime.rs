@@ -71,7 +71,7 @@ use vis_guest::{
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
 type Jail = PathBuf;
-use vis_llm_providers::{canonical::ToolDefinition, ports::LocalFuture};
+use vis_llm_providers::{canonical::ToolDefinition, ports::BoxFuture};
 #[cfg(target_os = "linux")]
 use vis_policy::Egress;
 use vis_policy::{Access, Policy, Rule};
@@ -1151,7 +1151,7 @@ impl Tools for LazyWorker {
     fn cancelled_activity(&self, run: &Run, iteration: u64, index: usize) -> Option<Value> {
         self.extensions().cancelled_activity(run, iteration, index)
     }
-    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+    fn run(&self, call: Invocation) -> BoxFuture<'_, ToolResult> {
         self.evaluate(call, None)
     }
 
@@ -1159,7 +1159,7 @@ impl Tools for LazyWorker {
         &'a self,
         call: Invocation,
         cancel: &'a Cancel,
-    ) -> LocalFuture<'a, Option<ToolResult>> {
+    ) -> BoxFuture<'a, Option<ToolResult>> {
         Box::pin(async move {
             let interrupt = EvalInterrupt::default();
             let mut run = self.evaluate(call, Some(&interrupt));
@@ -1203,44 +1203,43 @@ async fn take_folds(
 #[cfg(test)]
 #[tokio::test]
 async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let ledger = Arc::new(vis_engine::fold::Ledger::default());
-            let block = Arc::new(crate::store::folds::BlockFolds::default());
-            for commit in [true, false] {
-                let (release, wait) = tokio::sync::oneshot::channel();
-                let guard = crate::store::folds::publication(&ledger).await;
-                let reply = guard.publish(Some(block.issued(Some(4..9))), async move {
-                    wait.await.unwrap();
-                    let intent = vis_engine::fold::Intent {
-                        compaction: None,
-                        issued_turn: 2,
-                        issued_iteration: Some(1),
-                        turns: [1].into(),
-                        scopes: Default::default(),
-                        gist: None,
-                    };
-                    let snapshot = vis_engine::fold::FoldSnapshot::new(1, vec![intent]);
-                    commit.then_some((String::new(), snapshot)).ok_or(())
-                });
-                drop(reply);
-                let mut settlement = Box::pin(take_folds(&ledger, &block));
-                tokio::select! {
-                    biased;
-                    _ = &mut settlement => panic!("settled with a save in flight"),
-                    () = std::future::ready(()) => {}
-                }
-                release.send(()).unwrap();
-                assert_eq!(
-                    settlement.await,
-                    (u64::from(commit), commit.then_some(4..9))
-                );
-                assert_eq!(ledger.revision(), 1);
-                assert_eq!(ledger.snapshot().intents().len(), 1);
-                assert_eq!(take_folds(&ledger, &block).await, (0, None));
+    async {
+        let ledger = Arc::new(vis_engine::fold::Ledger::default());
+        let block = Arc::new(crate::store::folds::BlockFolds::default());
+        for commit in [true, false] {
+            let (release, wait) = tokio::sync::oneshot::channel();
+            let guard = crate::store::folds::publication(&ledger).await;
+            let reply = guard.publish(Some(block.issued(Some(4..9))), async move {
+                wait.await.unwrap();
+                let intent = vis_engine::fold::Intent {
+                    compaction: None,
+                    issued_turn: 2,
+                    issued_iteration: Some(1),
+                    turns: [1].into(),
+                    scopes: Default::default(),
+                    gist: None,
+                };
+                let snapshot = vis_engine::fold::FoldSnapshot::new(1, vec![intent]);
+                commit.then_some((String::new(), snapshot)).ok_or(())
+            });
+            drop(reply);
+            let mut settlement = Box::pin(take_folds(&ledger, &block));
+            tokio::select! {
+                biased;
+                _ = &mut settlement => panic!("settled with a save in flight"),
+                () = std::future::ready(()) => {}
             }
-        })
-        .await;
+            release.send(()).unwrap();
+            assert_eq!(
+                settlement.await,
+                (u64::from(commit), commit.then_some(4..9))
+            );
+            assert_eq!(ledger.revision(), 1);
+            assert_eq!(ledger.snapshot().intents().len(), 1);
+            assert_eq!(take_folds(&ledger, &block).await, (0, None));
+        }
+    }
+    .await;
 }
 
 #[derive(Default)]
@@ -1307,7 +1306,7 @@ impl LazyWorker {
         }
         if let Some(gw) = self.gateway.upgrade() {
             let sid = self.facts.session.id.clone();
-            crate::server::spawn_local(Box::pin(async move {
+            crate::server::spawn(Box::pin(async move {
                 gw.views().retire_extension_views(&gw, Some(&sid)).await;
             }));
         }
@@ -1377,7 +1376,7 @@ impl LazyWorker {
     /// when this start failed.
     fn prestart(self: &Arc<Self>) {
         let lazy = Arc::downgrade(self);
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             let Some(lazy) = lazy.upgrade() else { return };
             let mut slot = lazy.worker.lock().await;
             if slot.is_some() {
@@ -1539,9 +1538,7 @@ impl LazyWorker {
         }
         let extensions = self.extensions();
         let mut result = worker
-            .run_with_activity(call, async |view| {
-                extensions.native_activity(view).await;
-            })
+            .run_with_activity(call, |view| Box::pin(extensions.native_activity(view)))
             .await;
         if let Some(interrupt) = interrupt {
             interrupt.settled.store(true, Ordering::SeqCst);
@@ -1561,7 +1558,7 @@ impl LazyWorker {
         &'a self,
         mut call: Invocation,
         interrupt: Option<&'a EvalInterrupt>,
-    ) -> LocalFuture<'a, ToolResult> {
+    ) -> BoxFuture<'a, ToolResult> {
         Box::pin(async move {
             if let Some(error) = self.preflight(&call) {
                 return failed(error);
@@ -2930,7 +2927,7 @@ impl Clock for ToolClock {
     fn monotonic_ms(&self) -> u64 {
         self.0.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
     }
-    fn sleep(&self, ms: u64) -> LocalFuture<'_, ()> {
+    fn sleep(&self, ms: u64) -> BoxFuture<'_, ()> {
         Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
     }
 }

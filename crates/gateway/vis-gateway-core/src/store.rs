@@ -1,6 +1,6 @@
 //! Local storage port. Each method completes one store operation.
 
-use crate::{ApiError, ports::LocalBoxFuture};
+use crate::{ApiError, ports::BoxFuture};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ pub mod attachment;
 pub mod context;
 
 pub type StoreResult<T> = Result<T, StoreError>;
-pub type StoreFuture<'a, T> = LocalBoxFuture<'a, StoreResult<T>>;
+pub type StoreFuture<'a, T> = BoxFuture<'a, StoreResult<T>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoreError {
@@ -284,8 +284,7 @@ macro_rules! store_methods {
     };
 }
 
-/// The core calls this port on its local executor. Its futures need not be `Send`.
-/// The host implements it over one `vis_store::Store` on the store thread, so the
+/// The host implements this port over one `vis_store::Store` on the store thread, so the
 /// core never blocks on storage.
 pub trait Store: Send + Sync {
     /// Look up session and root facts without transcript statistics.
@@ -441,7 +440,7 @@ pub trait Store: Send + Sync {
     }
 
     /// The host releases any store resources associated with these leases.
-    fn release_leases(&self, _ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+    fn release_leases(&self, _ids: Vec<String>) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
 }

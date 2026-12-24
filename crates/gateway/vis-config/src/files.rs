@@ -1,7 +1,7 @@
 use crate::{Problem, ProviderConfig, schema::removed_runtime_setting, validate};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, fmt, future::Future, path::Path, pin::Pin, sync::Arc};
-use vis_codec::lock::Lock;
+use std::{collections::BTreeMap, fmt, path::Path, sync::Arc};
+use vis_codec::{future::BoxFuture, lock::Lock};
 
 pub(crate) const ROUTER_KEYS: [&str; 4] = [
     "default_provider",
@@ -13,7 +13,7 @@ pub(crate) const GLOBAL_FILES: [&str; 4] = ["config.yml", "config.yaml", "vis.ym
 pub(crate) const PROJECT_FILES: [&str; 2] = ["vis.yml", "vis.yaml"];
 pub(crate) const OVERLAY_FILES: [&str; 2] = ["config.yml", "config.yaml"];
 
-pub type ConfigFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ConfigError>> + 'a>>;
+pub type ConfigFuture<'a, T> = BoxFuture<'a, Result<T, ConfigError>>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConfigError {
@@ -477,7 +477,7 @@ impl Config {
     pub async fn update(
         &self,
         tier: Tier,
-        edit: impl FnOnce(&mut Value),
+        edit: impl FnOnce(&mut Value) + Send,
     ) -> Result<(), ConfigError> {
         let mut edit = Some(edit);
         self.update_boxed(tier, &mut |value| {
@@ -491,7 +491,7 @@ impl Config {
     pub fn update_boxed<'a>(
         &'a self,
         tier: Tier,
-        edit: &'a mut dyn FnMut(&mut Value),
+        edit: &'a mut (dyn FnMut(&mut Value) + Send),
     ) -> ConfigFuture<'a, ()> {
         Box::pin(async move {
             let path = match tier {

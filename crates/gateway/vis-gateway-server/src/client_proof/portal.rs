@@ -62,7 +62,7 @@ impl Bearer {
 
 /// Work that waits for the store thread. It owns its data and checks access
 /// again there, because the portal is free for other requests meanwhile.
-pub(crate) type Later = std::pin::Pin<Box<dyn Future<Output = Result<Value, Invalid>>>>;
+pub(crate) type Later = vis_codec::future::BoxFuture<'static, Result<Value, Invalid>>;
 
 pub(crate) enum Reply {
     Ready(Value),

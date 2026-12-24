@@ -12,7 +12,7 @@ pub(super) struct Held {
     pub(super) release: Notify,
 }
 impl Tools for Held {
-    fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
+    fn run(&self, _: Invocation) -> BoxFuture<'_, ToolResult> {
         Box::pin(async move {
             self.started.fetch_add(1, Ordering::SeqCst);
             self.release.notified().await;

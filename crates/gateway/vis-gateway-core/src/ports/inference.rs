@@ -74,7 +74,7 @@ pub enum SpeechBatch {
     Synthesize(SpeechWork),
 }
 
-pub type JobUpdates = Pin<Box<dyn Stream<Item = Value>>>;
+pub type JobUpdates = Pin<Box<dyn Stream<Item = Value> + Send>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Residency {
@@ -214,7 +214,7 @@ impl From<DecisionRefusal> for ApiError {
     }
 }
 
-pub type DecisionFuture<'a, T> = super::LocalBoxFuture<'a, Result<T, DecisionRefusal>>;
+pub type DecisionFuture<'a, T> = super::BoxFuture<'a, Result<T, DecisionRefusal>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct LiveReadiness {
@@ -336,7 +336,7 @@ pub enum LiveUpdate {
     Unheard,
 }
 
-pub type LiveUpdates = Pin<Box<dyn Stream<Item = Result<LiveUpdate, ApiError>>>>;
+pub type LiveUpdates = Pin<Box<dyn Stream<Item = Result<LiveUpdate, ApiError>> + Send>>;
 
 /// Speech engines of the configured model providers. An engine id is
 /// `<provider>/<model>`; local engine ids have no slash. Each call signs its
@@ -361,7 +361,7 @@ pub fn remote_engine(engine: &str) -> bool {
 }
 
 /// Reads must not load a model or start a download. Preparation starts only on
-/// request. Work owns its inputs and returns local futures and streams.
+/// request. Work owns its inputs.
 pub trait Inference: Send + Sync {
     fn generate(&self, _input: LocalGeneration) -> ApiFuture<'_, Value> {
         unavailable()

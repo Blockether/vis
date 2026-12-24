@@ -448,7 +448,7 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value.get(key).unwrap_or(&Value::Null)
 }
 
-fn cli_wait<T>(rt: &tokio::runtime::Runtime, work: impl Future<Output = T>) -> T {
+fn cli_wait<T: Send>(rt: &tokio::runtime::Runtime, work: impl Future<Output = T> + Send) -> T {
     let mut result = None;
     block_on(rt, Box::pin(async { result = Some(work.await) }));
     #[expect(
@@ -459,7 +459,7 @@ fn cli_wait<T>(rt: &tokio::runtime::Runtime, work: impl Future<Output = T>) -> T
 }
 
 #[inline(never)]
-fn block_on(rt: &tokio::runtime::Runtime, work: vis_gateway_core::ports::LocalBoxFuture<'_, ()>) {
+fn block_on(rt: &tokio::runtime::Runtime, work: vis_gateway_core::ports::BoxFuture<'_, ()>) {
     rt.block_on(work);
 }
 

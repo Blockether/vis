@@ -40,7 +40,7 @@ use vis_llm_providers::{
     context::{self, ContextOverflow},
     error::{Category, Classification, Evidence, FailureKind, Repair, classify, request_repair},
     limits::{RateWindow, rate_windows},
-    ports::{ClockPort, Headers, HttpPort, HttpRequest, LocalFuture, TimerPort},
+    ports::{BoxFuture, ClockPort, Headers, HttpPort, HttpRequest, TimerPort},
     presets::{ApiStyle, CodexTier, prompt_cache_ttl},
     router::{self, Admission, Health, Pick, ProbeCache, RoutePolicy},
     sse::{Event, Reader},
@@ -744,7 +744,7 @@ impl Credentials for ScopedCredentials {
         &'a self,
         id: &'a str,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         if self.ids.contains(id) {
             self.project.resolve(id, rejected)
         } else {
@@ -765,7 +765,7 @@ impl Credentials for ScopedCredentials {
         provider: &'a str,
         account: Option<&'a str>,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         if self.ids.contains(provider) {
             self.project.resolve_account(provider, account, rejected)
         } else {
@@ -846,7 +846,7 @@ impl Slot {
 
 struct Frames {
     slot: Arc<Slot>,
-    work: Option<LocalFuture<'static, Result<FinalResponse, Failed>>>,
+    work: Option<BoxFuture<'static, Result<FinalResponse, Failed>>>,
 }
 impl ProviderStream for Frames {
     fn observe_input(self: Pin<&mut Self>, observer: InputObserver) {
@@ -879,7 +879,7 @@ impl Provider for ModelDriver {
     fn request(
         &self,
         call: CallRequest,
-    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+    ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
         let driver = self.clone();
         Box::pin(async move {
             let slot = Arc::new(Slot {
@@ -2652,7 +2652,7 @@ mod duplicate_tests {
         }
     }
     impl TimerPort for Time {
-        fn sleep_ms(&self, _: u64) -> LocalFuture<'_, ()> {
+        fn sleep_ms(&self, _: u64) -> BoxFuture<'_, ()> {
             Box::pin(async {})
         }
     }
@@ -2671,7 +2671,7 @@ mod duplicate_tests {
     }
     struct Http;
     impl HttpPort for Http {
-        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        fn send(&self, _: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
             let body = br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}"#.to_vec();
             Box::pin(async move {
                 Ok(HttpResponse {
@@ -2688,7 +2688,7 @@ mod duplicate_tests {
             &'a self,
             _: &'a str,
             _: Option<&'a str>,
-        ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+        ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
             Box::pin(async {
                 Ok(Resolved {
                     credential: Some("k".into()),
@@ -2913,7 +2913,7 @@ mod duplicate_tests {
     /// Streams one text delta, then a frame that is not valid SSE JSON.
     struct BadFrame(AtomicU32);
     impl HttpPort for BadFrame {
-        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        fn send(&self, _: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
             self.0.fetch_add(1, Ordering::SeqCst);
             // One chunk: the good event and the bad frame arrive together.
             let chunks = VecDeque::from([

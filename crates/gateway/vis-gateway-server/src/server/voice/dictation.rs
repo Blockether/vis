@@ -5,7 +5,7 @@ use super::{
     socket::{self, Frames, Message},
 };
 use serde_json::{Value, json};
-use std::{future::Future, io, pin::Pin, sync::Arc, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use vis_gateway_core::ports::{DictationSession, Inference};
 use vis_inference::NativeInference;
@@ -15,7 +15,7 @@ const LIMIT: usize = 30 * 16000;
 const STEP: usize = 1280;
 
 /// The sample offset a reading covers, and its text.
-type Reading<'a> = Pin<Box<dyn Future<Output = io::Result<(usize, String)>> + 'a>>;
+type Reading<'a> = vis_codec::future::BoxFuture<'a, io::Result<(usize, String)>>;
 
 #[derive(Default)]
 struct Phrase {

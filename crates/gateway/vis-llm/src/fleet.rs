@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 use vis_llm_providers::{
     catalog::{Catalog, Model},
     codec::ProviderFacts,
-    ports::{Headers, LocalFuture},
+    ports::{BoxFuture, Headers},
     presets::{ApiStyle, AuthKind, Preset, effective_base, preset},
     router::{Provider, Tags},
 };
@@ -118,7 +118,7 @@ pub trait Credentials: Send + Sync {
         &'a self,
         id: &'a str,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>>;
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>>;
 
     /// The accounts of `provider`, primary first. Empty means one primary
     /// account that has no id, as for project or test credentials.
@@ -132,7 +132,7 @@ pub trait Credentials: Send + Sync {
         provider: &'a str,
         _account: Option<&'a str>,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         self.resolve(provider, rejected)
     }
 }

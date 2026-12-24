@@ -6,7 +6,7 @@ pub(super) fn open<'a>(
     gw: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         if request.is_owned_stdio() {
             return Err(host_refusal());
@@ -105,7 +105,7 @@ pub(super) fn control<'a>(
     gw: &'a Gateway,
     request: &'a Request,
     params: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         if request.is_owned_stdio() {
             return Err(host_refusal());

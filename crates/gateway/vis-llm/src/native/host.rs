@@ -16,7 +16,7 @@ use vis_gateway_core::{
 };
 use vis_llm_providers::{
     catalog::Model,
-    ports::{ClockPort, EntropyPort, HttpPort, LocalFuture, PortError, TimerPort},
+    ports::{BoxFuture, ClockPort, EntropyPort, HttpPort, PortError, TimerPort},
     presets::{ApiStyle, AuthKind, effective_style, preset},
     router::Provider,
 };
@@ -187,10 +187,10 @@ pub trait HostHooks: Send + Sync {
 impl HostHooks for () {}
 
 /// Supplies an IPv4 loopback listener for a registered callback port.
-pub type BindCallback = Arc<dyn Fn(u16) -> LocalFuture<'static, Option<TcpListener>> + Send + Sync>;
+pub type BindCallback = Arc<dyn Fn(u16) -> BoxFuture<'static, Option<TcpListener>> + Send + Sync>;
 
 /// Read an existing Copilot CLI sign-in. This port never writes it.
-pub type CopilotKeychain = Arc<dyn Fn() -> LocalFuture<'static, Option<String>> + Send + Sync>;
+pub type CopilotKeychain = Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct NativeOptions {
@@ -332,7 +332,7 @@ impl ClockPort for NativeTime {
     }
 }
 impl TimerPort for NativeTime {
-    fn sleep_ms(&self, duration: u64) -> LocalFuture<'_, ()> {
+    fn sleep_ms(&self, duration: u64) -> BoxFuture<'_, ()> {
         Box::pin(tokio::time::sleep(Duration::from_millis(duration)))
     }
 }

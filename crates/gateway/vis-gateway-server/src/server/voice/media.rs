@@ -167,7 +167,8 @@ impl Media {
         integer(&self.lease.state.lock()["capture_generation"]).unwrap_or_default()
     }
 
-    async fn publish(&self, kind: Kind, fields: Value) {
+    /// It takes `&mut self`: the detector in `input` can move to another thread, but not be shared.
+    async fn publish(&mut self, kind: Kind, fields: Value) {
         let _ = self
             .gateway
             .services()
@@ -857,6 +858,13 @@ fn asr_id(lease: &Lease, id: u32) -> String {
     format!("{}/{id}", lease.id)
 }
 
+/// Wait until the lease closes. No guard of the channel lives on after the wait.
+async fn ended(
+    closed: &mut tokio::sync::watch::Receiver<Option<(&'static str, tokio::time::Instant)>>,
+) {
+    let _ = closed.wait_for(Option::is_some).await;
+}
+
 async fn asr(
     lease: Arc<Lease>,
     port: Arc<dyn Inference>,
@@ -867,7 +875,7 @@ async fn asr(
     let mut active = None;
     loop {
         let (id, command) = tokio::select! {
-            _ = close.wait_for(Option::is_some) => break,
+            () = ended(&mut close) => break,
             command = input.recv() => match command { Some(command) => command, None => break },
         };
         let opening = matches!(command, LiveWork::OpenAsr { .. });
@@ -876,7 +884,7 @@ async fn asr(
         let work = port.live(owner.clone(), command);
         tokio::pin!(work);
         let work = tokio::select! {
-            _ = close.wait_for(Option::is_some) => {
+            () = ended(&mut close) => {
                 let _ = tokio::join!(&mut work, port.live(owner.clone(), LiveWork::Abort));
                 // Opening can finish after the first abort checked the cache.
                 if opening { let _ = port.live(owner, LiveWork::Abort).await; }
@@ -930,7 +938,7 @@ pub(super) async fn run(
     }
     let (inputs, jobs) = mpsc::channel(MAX_INPUTS * (MAX_SAMPLES as usize / MAX_FRAME + 3));
     let (updates, mut outputs) = mpsc::channel(16);
-    let asr = tokio::task::spawn_local(asr(lease.clone(), port.clone(), jobs, updates));
+    let asr = tokio::spawn(asr(lease.clone(), port.clone(), jobs, updates));
     let mut closed = lease.closed.subscribe();
     let mut frames = Frames::default();
     let (mut read, mut write) = tokio::io::split(io);
@@ -962,7 +970,7 @@ pub(super) async fn run(
     tokio::pin!(prepare);
     let prepared = loop {
         let result = tokio::select! {
-            _ = closed.wait_for(Option::is_some) => break false,
+            () = ended(&mut closed) => break false,
             _ = tokio::time::sleep_until(lease.deadline.get()) => { lease.close("lease_expired"); break false; },
             result = &mut prepare => {
                 let result = result.and_then(|()| port.speech_detector()).map(|detector| media.input.detector = Some(detector));
@@ -1002,7 +1010,7 @@ pub(super) async fn run(
     if prepared && send(&mut write, &ready).await.is_ok() {
         loop {
             let io = tokio::select! {
-                _ = closed.wait_for(Option::is_some) => break,
+                () = ended(&mut closed) => break,
                 _ = tokio::time::sleep_until(lease.deadline.get()) => { lease.close("lease_expired"); break; },
                 incoming = frames.next(&mut read) => match incoming {
                     Ok(Message::Text(bytes)) => match control(&bytes) {

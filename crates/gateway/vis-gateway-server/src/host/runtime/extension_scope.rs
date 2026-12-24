@@ -4,6 +4,7 @@ use super::*;
 use crate::host::extensions::{Installed as Workers, InstalledContext};
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
+use vis_codec::future::BoxFuture;
 use vis_gateway_core::{
     services::ApiFuture,
     store::SettingOwner,
@@ -22,7 +23,7 @@ pub(super) struct Scopes {
 }
 
 /// Tells the scopes about the workers of a running automation.
-type Watch = Box<dyn Fn(&Arc<Workers>)>;
+type Watch = Box<dyn Fn(&Arc<Workers>) + Send + Sync>;
 type Held = Arc<Lock<Vec<(Key, Weak<Workers>)>>>;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -133,10 +134,10 @@ fn extension_digest(declarations: &[Value]) -> Value {
 impl Scopes {
     /// Run `load` from the start again each time that a reload covers `root`, then `keep`
     /// the result. A reload either starts the load again or ends the row that `keep` adds.
-    async fn load_current<T, R>(
+    async fn load_current<'a, T, R>(
         &self,
         root: Option<&Path>,
-        load: impl AsyncFn() -> T,
+        load: impl Fn() -> BoxFuture<'a, T>,
         keep: impl FnOnce(T) -> R,
     ) -> R {
         loop {
@@ -334,7 +335,7 @@ impl Installed {
             return;
         }
         let weak = Arc::downgrade(self);
-        crate::server::spawn_local(Box::pin(async move {
+        crate::server::spawn(Box::pin(async move {
             while Self::reap_after(&weak, period, ttl, max).await {}
         }));
     }
@@ -408,7 +409,7 @@ impl Installed {
         root: Option<PathBuf>,
         sources: ConfigSources,
         runtime: Arc<Package>,
-    ) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<Arc<Catalog>>> {
+    ) -> BoxFuture<'a, io::Result<Arc<Catalog>>> {
         Box::pin(async move {
             let resources = self
                 .resources
@@ -444,38 +445,40 @@ impl Installed {
                     && Arc::strong_count(&row.catalog) > 1;
                 row.key != key && (other || held)
             });
-            let load = async || {
-                let attachments = AttachmentOwner::default();
-                let context = InstalledContext {
-                    store: self.store.clone(),
-                    session: sid.into(),
-                    attachments: attachments.clone(),
-                    // A project-scoped host worker cannot open a machine-wide app.
-                    gateway: if sid.is_empty() && key.root.is_some() {
-                        Weak::new()
-                    } else {
-                        self.gateway.lock().clone()
-                    },
-                };
-                let report = Workers::load_report(
-                    self.home.clone(),
-                    key.root.clone(),
-                    resources,
-                    sources,
-                    runtime.clone(),
-                    context,
-                );
-                let (mut workers, declarations, failed) = report.await?;
-                if let Some(filters) = self.tool_filters(sid).await? {
-                    workers.filter_tools(&filters);
-                }
-                Ok(Catalog {
-                    workers: Arc::new(workers),
-                    context_digest: extension_digest(&declarations),
-                    declarations,
-                    failed,
-                    attachments,
-                    prompts: Lock::default(),
+            let load = || -> BoxFuture<'_, io::Result<Catalog>> {
+                Box::pin(async {
+                    let attachments = AttachmentOwner::default();
+                    let context = InstalledContext {
+                        store: self.store.clone(),
+                        session: sid.into(),
+                        attachments: attachments.clone(),
+                        // A project-scoped host worker cannot open a machine-wide app.
+                        gateway: if sid.is_empty() && key.root.is_some() {
+                            Weak::new()
+                        } else {
+                            self.gateway.lock().clone()
+                        },
+                    };
+                    let report = Workers::load_report(
+                        self.home.clone(),
+                        key.root.clone(),
+                        resources,
+                        sources,
+                        runtime.clone(),
+                        context,
+                    );
+                    let (mut workers, declarations, failed) = report.await?;
+                    if let Some(filters) = self.tool_filters(sid).await? {
+                        workers.filter_tools(&filters);
+                    }
+                    Ok(Catalog {
+                        workers: Arc::new(workers),
+                        context_digest: extension_digest(&declarations),
+                        declarations,
+                        failed,
+                        attachments,
+                        prompts: Lock::default(),
+                    })
                 })
             };
             let keep = |loaded: io::Result<Catalog>| {
@@ -843,11 +846,13 @@ mod tests {
 
         let scopes = Scopes::default();
         let (starts, gate) = (AtomicUsize::new(0), Notify::new());
-        let load = async || {
-            starts.fetch_add(1, Ordering::SeqCst);
-            let start = starts.load(Ordering::SeqCst);
-            gate.notified().await;
-            start
+        let load = || -> BoxFuture<'_, usize> {
+            Box::pin(async {
+                starts.fetch_add(1, Ordering::SeqCst);
+                let start = starts.load(Ordering::SeqCst);
+                gate.notified().await;
+                start
+            })
         };
         let root = Path::new("/vis-test/one");
         let mut cx = Context::from_waker(Waker::noop());
@@ -868,13 +873,15 @@ mod tests {
         let scopes = Scopes::default();
         let root = Some(Path::new("/vis-test/one"));
         let starts = Lock::new(0);
-        let load = async || {
-            let start = *starts.lock() + 1;
-            starts.set(start);
-            if start == 1 {
-                scopes.reload(root);
-            }
-            start
+        let load = || -> BoxFuture<'_, i32> {
+            Box::pin(async {
+                let start = *starts.lock() + 1;
+                starts.set(start);
+                if start == 1 {
+                    scopes.reload(root);
+                }
+                start
+            })
         };
         assert_eq!(scopes.load_current(root, load, |start| start).await, 2);
     }

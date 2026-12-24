@@ -21,7 +21,7 @@ use vis_llm_providers::{
     },
     auth::{self, AuthError, ClientCredentials, CopilotLease, CopilotOAuth, OAuth, OAuthToken},
     codec::cloud_code,
-    ports::{ClockPort, HttpPort, LocalFuture},
+    ports::{BoxFuture, ClockPort, HttpPort},
     presets::{ApiStyle, AuthKind, PRESETS, preset},
 };
 
@@ -1199,7 +1199,7 @@ impl Credentials for NativeCredentials {
         &'a self,
         id: &'a str,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved>> {
+    ) -> BoxFuture<'a, Result<Resolved>> {
         Box::pin(self.resolve_account_of(id, None, rejected))
     }
     fn accounts(&self, provider: &str) -> Vec<Account> {
@@ -1210,7 +1210,7 @@ impl Credentials for NativeCredentials {
         provider: &'a str,
         account: Option<&'a str>,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved>> {
+    ) -> BoxFuture<'a, Result<Resolved>> {
         Box::pin(self.resolve_account_of(provider, account, rejected))
     }
 }

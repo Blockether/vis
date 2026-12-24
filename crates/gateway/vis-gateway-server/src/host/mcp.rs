@@ -115,7 +115,7 @@ pub(super) fn registry(
 
 pub(super) fn supervise(registry: &Arc<Registry>) {
     let registry = Arc::downgrade(registry);
-    crate::server::spawn_local(Box::pin(async move {
+    crate::server::spawn(Box::pin(async move {
         // Connect at start, then check the pool every 30 seconds.
         loop {
             let Some(live) = registry.upgrade() else {

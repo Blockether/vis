@@ -151,7 +151,7 @@ impl Installed {
             };
             let home = self.home.clone();
             let turn = turn.clone();
-            crate::server::spawn_local(Box::pin(async move {
+            crate::server::spawn(Box::pin(async move {
                 let start = Instant::now();
                 let reply = match runtime {
                     Ok(runtime) => run_automation(home, &resources, runtime, &host, call).await,

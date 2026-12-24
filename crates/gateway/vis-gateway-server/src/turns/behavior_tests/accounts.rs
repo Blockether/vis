@@ -52,7 +52,7 @@ impl Abort for NoAbort {
 }
 
 impl HttpPort for Fake {
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         let token = header(&request.headers, "authorization")
             .unwrap_or_default()
             .trim_start_matches("Bearer ")
@@ -93,7 +93,7 @@ impl ClockPort for Fake {
     }
 }
 impl TimerPort for Fake {
-    fn sleep_ms(&self, _: u64) -> LocalFuture<'_, ()> {
+    fn sleep_ms(&self, _: u64) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
 }
@@ -103,7 +103,7 @@ impl Credentials for Fake {
         &'a self,
         id: &'a str,
         rejected: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         self.resolve_account(id, None, rejected)
     }
     fn accounts(&self, provider: &str) -> Vec<Account> {
@@ -128,7 +128,7 @@ impl Credentials for Fake {
         _: &'a str,
         account: Option<&'a str>,
         _: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         let credential = if account == Some(B) { "B" } else { "A" };
         Box::pin(async move {
             Ok(Resolved {

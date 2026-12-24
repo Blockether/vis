@@ -1,5 +1,5 @@
 /- Lean 4.24.0, no dependencies. Run `lean Resources.lean`.
-   Model of resources.rs. The local executor serializes select. A worker
+   Model of resources.rs. A lock serializes select. A worker
    terminates by publishing or closing its channel. A reader cannot do either.
    Time is monotonic, in nanoseconds. This is a safety proof, not a bound on OS
    scheduling or a proof that the Rust compiler implements these transitions. -/

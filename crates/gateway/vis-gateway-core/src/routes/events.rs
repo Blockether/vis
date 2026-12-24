@@ -2,7 +2,7 @@
 
 use crate::{
     ApiError, Body, Gateway, Handler, Method, Params, Request, Response,
-    ports::{Clock, LocalBoxFuture},
+    ports::{BoxFuture, Clock},
 };
 use futures_core::Stream;
 use miniz_oxide::{
@@ -52,8 +52,8 @@ pub(crate) fn producer_handler(route: &vis_contract::Route) -> Option<Handler> {
         .map(|(_, _, handler)| *handler)
 }
 
-pub type ByteStream = Pin<Box<dyn Stream<Item = Vec<u8>>>>;
-pub type ValueStream = Pin<Box<dyn Stream<Item = Value>>>;
+pub type ByteStream = Pin<Box<dyn Stream<Item = Vec<u8>> + Send>>;
+pub type ValueStream = Pin<Box<dyn Stream<Item = Value> + Send>>;
 
 /// The producer must check ownership, including the named SDK lease for View
 /// and topic streams. Authorization cannot be replaced with a path check.
@@ -61,22 +61,19 @@ pub trait Sources: std::fmt::Debug + Send + Sync {
     /// Cancel private streams, subscriptions and input receipts of this lease.
     fn release_client(&self, _id: &str) {}
 
-    fn topic<'a>(
-        &'a self,
-        request: &'a Request,
-    ) -> LocalBoxFuture<'a, Result<ByteStream, ApiError>>;
+    fn topic<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<ByteStream, ApiError>>;
     fn sdk<'a>(
         &'a self,
         request: &'a Request,
         params: Params<'a>,
-    ) -> LocalBoxFuture<'a, Result<Response, ApiError>>;
+    ) -> BoxFuture<'a, Result<Response, ApiError>>;
     /// Override View ownership and reading only when this source owns Views.
     fn view<'a>(
         &'a self,
         _request: &'a Request,
         _sid: Option<&'a str>,
         _id: &'a str,
-    ) -> LocalBoxFuture<'a, Result<Arc<dyn ViewReader>, ApiError>> {
+    ) -> BoxFuture<'a, Result<Arc<dyn ViewReader>, ApiError>> {
         Box::pin(async {
             Err(ApiError::new(
                 501,
@@ -91,7 +88,7 @@ pub trait Sources: std::fmt::Debug + Send + Sync {
         &'a self,
         kind: JobKind,
         id: &'a str,
-    ) -> LocalBoxFuture<'a, Result<Option<JobWatch>, ApiError>>;
+    ) -> BoxFuture<'a, Result<Option<JobWatch>, ApiError>>;
     fn is_app(&self, _sid: Option<&str>, _id: &str) -> bool {
         false
     }
@@ -105,7 +102,7 @@ pub trait ViewReader: Send + Sync {
         after: u64,
         timeout_ms: u64,
         public_only: bool,
-    ) -> LocalBoxFuture<'_, Result<Value, ApiError>>;
+    ) -> BoxFuture<'_, Result<Value, ApiError>>;
 }
 
 pub struct JobWatch {
@@ -373,7 +370,7 @@ pub fn events<'a>(
     gw: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let gzip = accepts_gzip(request);
         if let Some(pattern) = raw_query(request, "topic") {
@@ -441,7 +438,7 @@ pub fn events_since<'a>(
     gw: &'a Gateway,
     request: &'a Request,
     params: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let sid = parse_path_sid(params.get("sid"))?;
         let tasks = request.query_str("tasks").as_deref() == Some("true");
@@ -495,7 +492,7 @@ pub fn sdk<'a>(
     gw: &'a Gateway,
     request: &'a Request,
     params: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         if let Some(source) = gw.services().events.sources() {
             return source.sdk(request, params).await;
@@ -508,7 +505,7 @@ pub fn view<'a>(
     gw: &'a Gateway,
     request: &'a Request,
     params: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let source = gw.services().events.sources();
         let external = if let Some(source) = source {
@@ -571,7 +568,7 @@ pub fn voice_job<'a>(
     gw: &'a Gateway,
     request: &'a Request,
     params: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     job(gw, request, params, JobKind::Voice)
 }
 
@@ -579,7 +576,7 @@ pub fn speech_job<'a>(
     gw: &'a Gateway,
     request: &'a Request,
     params: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     job(gw, request, params, JobKind::Speech)
 }
 
@@ -588,7 +585,7 @@ fn job<'a>(
     _: &'a Request,
     params: Params<'a>,
     kind: JobKind,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
+) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let id = params.get("job-id").unwrap_or_default();
         let watch = match gw.services().events.sources() {
@@ -764,7 +761,7 @@ struct ViewStream {
     reader: Arc<dyn ViewReader>,
     public_only: bool,
     after: u64,
-    read: Option<LocalBoxFuture<'static, Result<Value, ApiError>>>,
+    read: Option<BoxFuture<'static, Result<Value, ApiError>>>,
     pending: VecDeque<Value>,
     closed: bool,
 }

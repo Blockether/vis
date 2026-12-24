@@ -20,7 +20,7 @@ impl ClockPort for Time {
     }
 }
 impl TimerPort for Time {
-    fn sleep_ms(&self, _: u64) -> LocalFuture<'_, ()> {
+    fn sleep_ms(&self, _: u64) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
 }
@@ -52,7 +52,7 @@ struct Host {
     finished: Arc<AtomicBool>,
 }
 impl HttpPort for Host {
-    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         self.sent
             .lock()
             .push(serde_json::from_slice(&request.body).unwrap());
@@ -98,7 +98,7 @@ impl Credentials for Host {
         &'a self,
         _: &'a str,
         _: Option<&'a str>,
-    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async {
             Ok(Resolved {
                 credential: Some("k".into()),

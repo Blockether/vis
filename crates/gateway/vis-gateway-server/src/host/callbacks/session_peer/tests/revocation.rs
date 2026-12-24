@@ -97,18 +97,17 @@ async fn replay(trace: Trace, cancel: bool) {
 
 #[tokio::test]
 async fn replay_callback_revocation() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            for trace in REVOCATION {
-                for cancel in [false, true] {
-                    if cancel && !trace.contains(&(Step::Revoke, Outcome::Cancel)) {
-                        continue;
-                    }
-                    tokio::time::timeout(Duration::from_secs(5), replay(trace, cancel))
-                        .await
-                        .expect("callback barrier timed out");
+    async {
+        for trace in REVOCATION {
+            for cancel in [false, true] {
+                if cancel && !trace.contains(&(Step::Revoke, Outcome::Cancel)) {
+                    continue;
                 }
+                tokio::time::timeout(Duration::from_secs(5), replay(trace, cancel))
+                    .await
+                    .expect("callback barrier timed out");
             }
-        })
-        .await;
+        }
+    }
+    .await;
 }

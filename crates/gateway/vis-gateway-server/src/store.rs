@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::{Automation as Auto, Delivery, Run, RunFilter};
 use vis_gateway_core::{
-    agents::TeamMember, ports::LocalBoxFuture, secrets::SecretRow, store::*, views::ViewRecord,
+    agents::TeamMember, ports::BoxFuture, secrets::SecretRow, store::*, views::ViewRecord,
 };
 use vis_store as db;
 
@@ -1583,7 +1583,7 @@ impl Store for NativeStore {
             ))
         }))
     }
-    fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+    fn release_leases(&self, ids: Vec<String>) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             // No lease-local database rows yet. Acknowledge in worker order.
             let _ = self

@@ -550,7 +550,7 @@ struct Dispatch {
 
 struct Control<'a> {
     cancel: &'a CallbackCancel,
-    waiting: &'a dyn Fn(bool),
+    waiting: &'a (dyn Fn(bool) + Sync),
     fold_span: Option<std::ops::Range<usize>>,
 }
 
@@ -820,112 +820,111 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_fold_waiter_still_publishes_before_the_next_revision() {
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                use crate::store::folds::publication;
-                let ledger = Arc::new(vis_engine::fold::Ledger::default());
-                let block = Arc::new(crate::store::folds::BlockFolds::default());
-                let intent = |gist: &str| vis_engine::fold::Intent {
-                    compaction: None,
-                    issued_turn: 2,
-                    issued_iteration: Some(1),
-                    turns: [1].into(),
-                    scopes: Default::default(),
-                    gist: Some(gist.into()),
-                };
-                let snapshot = move |revision, gist: &str| {
-                    vis_engine::fold::FoldSnapshot::new(revision, vec![intent(gist)])
-                };
-                let (queued, started) = tokio::sync::oneshot::channel();
-                let (commit, saved) = tokio::sync::oneshot::channel();
-                let waiter = publication(&ledger).await.publish(
-                    Some(block.issued(Some(1..4))),
-                    async move {
-                        queued.send(()).unwrap();
-                        saved.await.unwrap()
-                    },
-                );
-                // Cancel before the detached save even runs. Settlement must wait.
-                drop(waiter);
-                started.await.unwrap();
-                let mut settle = Box::pin(publication(&ledger));
-                tokio::select! {
-                    biased;
-                    _ = &mut settle => panic!("settled before the callback committed"),
-                    () = std::future::ready(()) => {}
-                }
-                commit
-                    .send(Ok::<_, ApiError>(("first".into(), snapshot(1, "one"))))
-                    .unwrap();
-                let guard = settle.await;
-                assert_eq!(ledger.revision(), 1);
-                assert_eq!(ledger.snapshot().intents(), [intent("one")]);
-                assert_eq!(block.take(), (1, Some(1..4)));
-
-                // A cancelled rescue must publish before the next callback too.
-                let (commit, saved) = tokio::sync::oneshot::channel();
-                let (queued, started) = tokio::sync::oneshot::channel();
-                let rescue = guard.publish(None, async move {
-                    queued.send(()).unwrap();
-                    saved.await.unwrap()
-                });
-                started.await.unwrap();
-                commit
-                    .send(Ok::<_, ApiError>(("rescue".into(), snapshot(2, "two"))))
-                    .unwrap();
-                drop(rescue);
-                let guard = publication(&ledger).await;
-                assert_eq!(ledger.revision(), 2);
-                assert_eq!(ledger.snapshot().intents(), [intent("two")]);
-                assert_eq!(block.0.lock().0, 0);
-
-                guard
-                    .publish(Some(block.issued(Some(1..4))), async move {
-                        Ok::<_, ApiError>(("second".into(), snapshot(3, "three")))
-                    })
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(ledger.revision(), 3);
-                assert_eq!(ledger.snapshot().intents(), [intent("three")]);
-                assert_eq!(block.0.lock().0, 1);
-
-                let reply = publication(&ledger)
-                    .await
-                    .publish(Some(block.issued(Some(7..10))), async {
-                        Ok::<_, ApiError>(("nothing to fold".into(), Default::default()))
-                    })
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(reply, "nothing to fold");
-                assert_eq!(ledger.revision(), 3);
-                assert_eq!(ledger.snapshot().intents(), [intent("three")]);
-                assert_eq!(block.0.lock().0, 1);
-
-                let guard = publication(&ledger).await;
-                let failed = guard.publish(Some(block.issued(Some(7..10))), async {
-                    Err(fold_failed())
-                });
-                assert!(failed.await.unwrap().is_err());
-                assert_eq!(ledger.revision(), 3);
-                assert_eq!(block.0.lock().0, 1);
-
-                assert_eq!(block.take(), (1, Some(1..4)));
-                block.0.set((u64::MAX, None));
+        async {
+            use crate::store::folds::publication;
+            let ledger = Arc::new(vis_engine::fold::Ledger::default());
+            let block = Arc::new(crate::store::folds::BlockFolds::default());
+            let intent = |gist: &str| vis_engine::fold::Intent {
+                compaction: None,
+                issued_turn: 2,
+                issued_iteration: Some(1),
+                turns: [1].into(),
+                scopes: Default::default(),
+                gist: Some(gist.into()),
+            };
+            let snapshot = move |revision, gist: &str| {
+                vis_engine::fold::FoldSnapshot::new(revision, vec![intent(gist)])
+            };
+            let (queued, started) = tokio::sync::oneshot::channel();
+            let (commit, saved) = tokio::sync::oneshot::channel();
+            let waiter =
                 publication(&ledger)
                     .await
-                    .publish(Some(block.issued(Some(7..10))), async move {
-                        Ok::<_, ApiError>(("last".into(), snapshot(4, "four")))
-                    })
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(ledger.revision(), 4);
-                assert_eq!(ledger.snapshot().intents(), [intent("four")]);
-                assert_eq!(block.take(), (u64::MAX, None));
-            })
-            .await;
+                    .publish(Some(block.issued(Some(1..4))), async move {
+                        queued.send(()).unwrap();
+                        saved.await.unwrap()
+                    });
+            // Cancel before the detached save even runs. Settlement must wait.
+            drop(waiter);
+            started.await.unwrap();
+            let mut settle = Box::pin(publication(&ledger));
+            tokio::select! {
+                biased;
+                _ = &mut settle => panic!("settled before the callback committed"),
+                () = std::future::ready(()) => {}
+            }
+            commit
+                .send(Ok::<_, ApiError>(("first".into(), snapshot(1, "one"))))
+                .unwrap();
+            let guard = settle.await;
+            assert_eq!(ledger.revision(), 1);
+            assert_eq!(ledger.snapshot().intents(), [intent("one")]);
+            assert_eq!(block.take(), (1, Some(1..4)));
+
+            // A cancelled rescue must publish before the next callback too.
+            let (commit, saved) = tokio::sync::oneshot::channel();
+            let (queued, started) = tokio::sync::oneshot::channel();
+            let rescue = guard.publish(None, async move {
+                queued.send(()).unwrap();
+                saved.await.unwrap()
+            });
+            started.await.unwrap();
+            commit
+                .send(Ok::<_, ApiError>(("rescue".into(), snapshot(2, "two"))))
+                .unwrap();
+            drop(rescue);
+            let guard = publication(&ledger).await;
+            assert_eq!(ledger.revision(), 2);
+            assert_eq!(ledger.snapshot().intents(), [intent("two")]);
+            assert_eq!(block.0.lock().0, 0);
+
+            guard
+                .publish(Some(block.issued(Some(1..4))), async move {
+                    Ok::<_, ApiError>(("second".into(), snapshot(3, "three")))
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(ledger.revision(), 3);
+            assert_eq!(ledger.snapshot().intents(), [intent("three")]);
+            assert_eq!(block.0.lock().0, 1);
+
+            let reply = publication(&ledger)
+                .await
+                .publish(Some(block.issued(Some(7..10))), async {
+                    Ok::<_, ApiError>(("nothing to fold".into(), Default::default()))
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(reply, "nothing to fold");
+            assert_eq!(ledger.revision(), 3);
+            assert_eq!(ledger.snapshot().intents(), [intent("three")]);
+            assert_eq!(block.0.lock().0, 1);
+
+            let guard = publication(&ledger).await;
+            let failed = guard.publish(Some(block.issued(Some(7..10))), async {
+                Err(fold_failed())
+            });
+            assert!(failed.await.unwrap().is_err());
+            assert_eq!(ledger.revision(), 3);
+            assert_eq!(block.0.lock().0, 1);
+
+            assert_eq!(block.take(), (1, Some(1..4)));
+            block.0.set((u64::MAX, None));
+            publication(&ledger)
+                .await
+                .publish(Some(block.issued(Some(7..10))), async move {
+                    Ok::<_, ApiError>(("last".into(), snapshot(4, "four")))
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(ledger.revision(), 4);
+            assert_eq!(ledger.snapshot().intents(), [intent("four")]);
+            assert_eq!(block.take(), (u64::MAX, None));
+        }
+        .await;
     }
 
     #[test]

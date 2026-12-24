@@ -93,7 +93,7 @@ impl<R: Approved> Authority<R> {
                     })?;
                     remaining = remaining.get(written..).ok_or(Invalid)?;
                 }
-                // A hot replay must not starve revocation on a local executor.
+                // A hot replay must not starve revocation, which this same task checks.
                 tokio::task::yield_now().await;
             }
             Ok(())

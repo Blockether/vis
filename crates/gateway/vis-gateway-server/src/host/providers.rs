@@ -73,7 +73,7 @@ pub(super) async fn start(
     options.observer = Arc::new(Journal);
     let providers = native_providers_with_http(providers, options, http);
     if !owned_stdio {
-        crate::server::spawn_local(Box::pin(refresh_limits(Arc::downgrade(&providers.routing))));
+        crate::server::spawn(Box::pin(refresh_limits(Arc::downgrade(&providers.routing))));
     }
     Ok(providers)
 }

@@ -22,7 +22,7 @@ use vis_llm_providers::{
         CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind, Part, Role,
         Route, StreamEvent, StreamFailure, ToolCall, ToolDefinition, Usage,
     },
-    ports::LocalFuture,
+    ports::BoxFuture,
 };
 use vis_testkit::assert_schema;
 
@@ -135,7 +135,7 @@ impl Provider for Scripted {
     fn request(
         &self,
         request: CallRequest,
-    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+    ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
         self.order.lock().push("provider");
         self.requests.lock().push(request);
         let reply = self.replies.lock().pop_front().expect("scripted reply");
@@ -160,11 +160,11 @@ impl Tools for Scripted {
         self.cancelled_projection.clone()
     }
 
-    fn display_source(&self, _: &Invocation) -> LocalFuture<'_, Option<String>> {
+    fn display_source(&self, _: &Invocation) -> BoxFuture<'_, Option<String>> {
         Box::pin(async { self.display.clone() })
     }
 
-    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+    fn run(&self, call: Invocation) -> BoxFuture<'_, ToolResult> {
         self.order.lock().push("tool");
         self.invocations.lock().push(call);
         Box::pin(async {
@@ -178,7 +178,7 @@ impl Tools for Scripted {
 }
 
 impl Events for Scripted {
-    fn emit<'a>(&'a self, _: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>> {
+    fn emit<'a>(&'a self, _: &'a Run, event: Event) -> BoxFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
             self.order.lock().push(event.kind);
             let mut events = self.events.lock();
@@ -190,7 +190,7 @@ impl Events for Scripted {
 }
 
 impl Journal for Scripted {
-    fn write<'a>(&'a self, _: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
+    fn write<'a>(&'a self, _: &'a Run, record: Record) -> BoxFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
             let at = match &record {
                 Record::Start(turn) => {
@@ -2187,7 +2187,7 @@ fn github_token() -> String {
 }
 
 impl Policy for Masking {
-    fn mask<'a>(&'a self, session: &'a str, text: &'a str) -> LocalFuture<'a, String> {
+    fn mask<'a>(&'a self, session: &'a str, text: &'a str) -> BoxFuture<'a, String> {
         assert_eq!(session, "s");
         let token = github_token();
         Box::pin(async move { text.replace(&token, "[secret:GITHUB_TOKEN]") })

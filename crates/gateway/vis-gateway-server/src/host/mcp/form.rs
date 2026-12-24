@@ -39,7 +39,7 @@ impl Form<'_> {
         let (send, answer) = oneshot::channel();
         // A dropped request closes this View even if the caller is no
         // longer polling the MCP future.
-        crate::server::spawn_local(Box::pin(show(gateway, sid, activation, cancel, body, send)));
+        crate::server::spawn(Box::pin(show(gateway, sid, activation, cancel, body, send)));
         answer.await.ok()?.ok()
     }
 }

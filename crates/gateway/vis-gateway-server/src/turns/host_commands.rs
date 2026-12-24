@@ -55,7 +55,7 @@ impl driver::Provider for LocalOnly {
     fn request(
         &self,
         _: driver::CallRequest,
-    ) -> LocalFuture<
+    ) -> BoxFuture<
         '_,
         Result<std::pin::Pin<Box<dyn driver::ProviderStream>>, canonical::StreamFailure>,
     > {
@@ -70,7 +70,7 @@ impl driver::Provider for LocalOnly {
     }
 }
 impl driver::Tools for LocalOnly {
-    fn run(&self, _: driver::Invocation) -> LocalFuture<'_, vis_engine::transcript::ToolResult> {
+    fn run(&self, _: driver::Invocation) -> BoxFuture<'_, vis_engine::transcript::ToolResult> {
         Box::pin(async { vis_engine::transcript::ToolResult::default() })
     }
 }

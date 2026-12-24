@@ -87,7 +87,7 @@ pub(super) async fn prepare(
     attachments: &[Value],
 ) -> Media {
     let mut media = Media::default();
-    let mut audio = attachments
+    let audio: Vec<_> = attachments
         .iter()
         .enumerate()
         .filter(|(_, row)| {
@@ -96,8 +96,8 @@ pub(super) async fn prepare(
                     .as_str()
                     .is_some_and(|s| s.starts_with("audio/"))
         })
-        .peekable();
-    if audio.peek().is_none() {
+        .collect();
+    if audio.is_empty() {
         return media;
     }
     let saved = host

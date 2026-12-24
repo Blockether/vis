@@ -326,7 +326,7 @@ pub(in crate::host) fn bind_local(package: Package, home: &Path) -> io::Result<P
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let raw = tokio::task::LocalSet::new().block_on(&rt, machine_config(home))?;
+    let raw = rt.block_on(machine_config(home))?;
     bind(package, &raw)
 }
 

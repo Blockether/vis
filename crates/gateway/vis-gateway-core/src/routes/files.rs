@@ -251,7 +251,7 @@ fn sdk<'a>(
     req: &'a Request,
     p: Params<'a>,
     keys: &'static [&'static str],
-    build: impl FnOnce(&Value) -> Option<FileAction> + 'a,
+    build: impl FnOnce(&Value) -> Option<FileAction> + Send + 'a,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         if !g.has_named_lease(req) {

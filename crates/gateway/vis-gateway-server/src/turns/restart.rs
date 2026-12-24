@@ -47,7 +47,7 @@ impl NativeTurns {
         self.load_pending().await?;
         if self.0.waiting_for_owner.load(Ordering::SeqCst) {
             let host = Arc::downgrade(&self.0);
-            self.0.tasks.lock().spawn_local(async move {
+            self.0.tasks.lock().spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     let Some(inner) = host.upgrade() else { return };
@@ -175,7 +175,7 @@ impl NativeTurns {
         replay: Replay,
         tool: Option<&str>,
         source_key: &str,
-        accepts_audio: &dyn Fn(&str) -> bool,
+        accepts_audio: &(dyn Fn(&str) -> bool + Sync),
     ) -> Vec<Step> {
         let mut steps = replay.steps;
         for mut step in replay.unfinished {
