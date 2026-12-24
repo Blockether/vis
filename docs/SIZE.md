@@ -5,6 +5,7 @@
 - `tools/release/release` prints archive and executable sizes separately. [Release builds](RELEASE.md).
 - Compare stripped builds with `wc -c` on the same target, toolchain and release settings. Record before and after sizes. Add each dependency's use and cost in `docs/deps/<crate>.md`.
 - Keep `opt-level = "z"`. With `opt-level = 3` and stable Rust on macOS arm64, `vis` grew from 21,972,016 to 36,866,480 bytes and `vis-bench` was not faster.
+- `ruzstd`, `serde_json` and `vis-codec` use `opt-level = 3`. On macOS arm64 `vis` grew from 22,188,232 to 22,336,984 bytes. In `vis-bench load`, `mixed.40`, the gateway used 1.6 cores, not 1.8, and a long session opened in 6.7 ms, not 9.5 ms (p50 of 6 runs).
 - Measure full `regex`, YAML libraries and embedded catalogs before adding them to Vis. Use direct matchers for fixed internal patterns.
 
 For a small-standard-library measurement on macOS arm64:
