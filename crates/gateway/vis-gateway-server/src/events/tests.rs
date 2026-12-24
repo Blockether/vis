@@ -78,10 +78,10 @@ async fn event_session_checks_use_scope_without_loading_transcript_stats() {
     native.store = Arc::new(ScopeOnly(facts));
     assert!(native.session_exists(&sid).await.unwrap());
     assert!(!native.session_exists("unknown").await.unwrap());
-    assert!(native.load_session(&sid).await.unwrap());
-    assert!(!native.load_session("unknown").await.unwrap());
-    assert!(native.load_attach(&sid).await.unwrap());
-    assert!(!native.load_attach("unknown").await.unwrap());
+    assert!(native.load_session(&sid).await.unwrap().is_some());
+    assert!(native.load_session("unknown").await.unwrap().is_none());
+    assert!(native.load_attach(&sid).await.unwrap().is_some());
+    assert!(native.load_attach("unknown").await.unwrap().is_none());
 }
 
 fn fields(value: Value) -> Fields {
@@ -401,6 +401,26 @@ async fn session_release_drops_usage_but_keeps_live_recovery_state() {
     assert!(!native.resumed.lock().contains_key(sid));
 }
 
+/// A release between the load and the subscription would tell the reader that the
+/// session is deleted.
+#[tokio::test]
+async fn a_loaded_session_stays_until_its_reader_subscribes() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    for attach in [false, true] {
+        let loaded = if attach {
+            native.load_attach(sid).await
+        } else {
+            native.load_session(sid).await
+        };
+        assert!(!native.release_session(sid), "attach: {attach}");
+        assert!(native.hub.head(sid).is_some());
+        drop(loaded.unwrap().unwrap());
+        assert!(native.release_session(sid), "attach: {attach}");
+        assert!(native.hub.head(sid).is_none());
+    }
+}
+
 /// Retention runs on another thread. It must not take the state of a session in use.
 #[tokio::test]
 async fn a_release_keeps_the_session_of_a_publisher() {
@@ -508,7 +528,7 @@ async fn startup_reaps_a_dead_producer_without_replaying_the_torn_turn() {
         .unwrap();
     native.recover().await;
     native.recover().await;
-    assert!(native.load_session(sid).await.unwrap());
+    assert!(native.load_session(sid).await.unwrap().is_some());
     assert_eq!(native.current_turn(sid), None);
     let snapshot = native.journal.read(sid).await.unwrap();
     let disk = snapshot.after(&mut JournalCursor::default(), sid, "reader");
@@ -597,8 +617,8 @@ async fn a_live_sibling_hydrates_once_and_tails_without_mirroring_back() {
             .unwrap()
     );
     native.recover().await;
-    assert!(native.load_session(sid).await.unwrap());
-    assert!(native.load_session(sid).await.unwrap());
+    assert!(native.load_session(sid).await.unwrap().is_some());
+    assert!(native.load_session(sid).await.unwrap().is_some());
     assert_eq!(native.current_turn(sid).as_deref(), Some("running"));
     let start_cursor = native.hub.turn_start_seq(sid, "running").unwrap() - 1;
     let mut stream = native
@@ -866,7 +886,7 @@ async fn extension_reload_reaches_fleet_and_replays_for_each_session() {
 async fn inline_view_events_replay_but_app_events_do_not_enter_the_journal() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
-    assert!(native.load_session(sid).await.unwrap());
+    assert!(native.load_session(sid).await.unwrap().is_some());
     let mut subscription = native
         .hub
         .subscribe_raw((sid.clone(), native.cursor(sid)), 900, None);

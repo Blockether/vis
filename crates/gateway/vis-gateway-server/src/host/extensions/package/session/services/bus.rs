@@ -1,4 +1,4 @@
-//! Keep package bus operations on the gateway loop.
+//! Run package bus operations in gateway tasks.
 
 use super::{gateway_stream, speech};
 use crate::host::extensions::package::sdk_response;
@@ -156,7 +156,7 @@ impl Bus {
                             };
                             return Some(
                                 streams
-                                    .call(scope, request.call?, door, request.payload)
+                                    .call(scope, request.call?, door, request.payload, &*current)
                                     .await,
                             );
                         }

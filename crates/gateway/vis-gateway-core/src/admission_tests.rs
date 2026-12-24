@@ -268,9 +268,12 @@ impl Events for Bus {
         })
     }
 
-    fn load_session<'a>(&'a self, sid: &'a str) -> services::ApiFuture<'a, bool> {
+    fn load_session<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> services::ApiFuture<'a, Option<services::LoadedSession>> {
         self.source.reads.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async move { Ok(self.hub.head(sid).is_some()) })
+        Box::pin(async move { Ok(self.hub.head(sid).map(|_| Default::default())) })
     }
     fn hub(&self) -> &vis_events::Hub {
         &self.hub

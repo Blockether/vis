@@ -611,7 +611,7 @@ fn delete_or_close_wins_while_capture_is_loading() {
         future::poll_fn,
         sync::atomic::{AtomicBool, Ordering},
     };
-    use vis_gateway_core::services::{ApiFuture, Events, Services};
+    use vis_gateway_core::services::{ApiFuture, Events, LoadedSession, Services};
     #[derive(Default)]
     struct Load {
         hub: vis_events::Hub,
@@ -621,10 +621,10 @@ fn delete_or_close_wins_while_capture_is_loading() {
         fn hub(&self) -> &vis_events::Hub {
             &self.hub
         }
-        fn load_attach<'a>(&'a self, _: &'a str) -> ApiFuture<'a, bool> {
+        fn load_attach<'a>(&'a self, _: &'a str) -> ApiFuture<'a, Option<LoadedSession>> {
             Box::pin(poll_fn(|_| {
                 if self.resolve.load(Ordering::SeqCst) {
-                    Poll::Ready(Ok(true))
+                    Poll::Ready(Ok(Some(LoadedSession::default())))
                 } else {
                     Poll::Pending
                 }

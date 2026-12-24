@@ -301,17 +301,18 @@ impl ExtensionSession<'_> {
     pub async fn stream(&self, cursor: i64) -> Result<ByteStream, ApiError> {
         self.check()?;
         let gw = self.gateway;
-        let known = self
+        let loaded = self
             .while_current(gw.services().events.load_session(self.sid))
             .await??;
         self.check()?;
-        if !known {
+        if loaded.is_none() {
             return Err(unknown_session(Some(self.sid)));
         }
         let clock = Arc::new(EventClock(gw.ports().clock.clone()));
         let subscription =
             gw.events()
                 .subscribe_raw((self.sid.to_owned(), cursor), clock.wall_ms(), None);
+        drop(loaded);
         self.while_current(gw.flush_session_notices(self.sid, clock.wall_ms()))
             .await??;
         self.check()?;
@@ -413,7 +414,8 @@ pub fn events<'a>(
         })?;
         request.require_session(&sid)?;
         let service = &gw.services().events;
-        if !service.load_session(&sid).await? {
+        let loaded = service.load_session(&sid).await?;
+        if loaded.is_none() {
             gw.events().forget(&sid);
         }
         let clock = Arc::new(EventClock(gw.ports().clock.clone()));
@@ -422,6 +424,7 @@ pub fn events<'a>(
         let subscription = gw
             .events()
             .subscribe_raw((sid.clone(), cursor), stamp, client);
+        drop(loaded);
         gw.flush_session_notices(&sid, stamp).await?;
         let mut stream = Sse::raw(subscription, clock);
         if ["cf-ray", "cf-connecting-ip", "x-forwarded-for", "via"]
@@ -461,8 +464,11 @@ pub fn events_since<'a>(
         }
         request.require_session(&sid)?;
         let service = &gw.services().events;
+        // It keeps the session loaded until the page is read.
+        let mut loaded = None;
         let known = if tasks {
-            service.load_session(&sid).await?
+            loaded = service.load_session(&sid).await?;
+            loaded.is_some()
         } else {
             service.session_exists(&sid).await?
         };
@@ -483,6 +489,7 @@ pub fn events_since<'a>(
             empty.raw_since(&sid, cursor, ts)
         }
         .ok_or_else(|| unknown_session(params.get("sid")))?;
+        drop(loaded);
         let bytes = vis_codec::wire::canonical_json_str(&page.into_wire()).into_bytes();
         Ok(Response::bytes(200, "application/json", bytes))
     })

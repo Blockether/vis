@@ -131,17 +131,19 @@ pub(super) fn control<'a>(
         for entry in attach {
             let (sid, id) = (entry.session_id.clone(), entry.attach_id);
             let retry = permit.prepare(&entry).map_err(attach_error)?;
+            // It keeps the session loaded until the stream watches it.
+            let mut loaded = None;
             let exists = if hub.attach_fenced(&sid) {
                 false
             } else if retry {
                 events.session_exists(&sid).await?
             } else {
-                events.load_attach(&sid).await?
+                loaded = events.load_attach(&sid).await?;
+                loaded.is_some()
             };
-            if !permit
-                .register(hub, entry, exists, retry)
-                .map_err(attach_error)?
-            {
+            let registered = permit.register(hub, entry, exists, retry);
+            drop(loaded);
+            if !registered.map_err(attach_error)? {
                 missing.push(sid);
                 continue;
             }

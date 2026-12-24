@@ -926,16 +926,11 @@ pub(super) async fn run(
     store: Arc<NativeStore>,
     record: Option<std::path::PathBuf>,
 ) {
-    if !gateway
-        .services()
-        .events
-        .load_session(&lease.sid)
-        .await
-        .unwrap_or(false)
-    {
+    let loaded = gateway.services().events.load_session(&lease.sid).await;
+    let Ok(Some(loaded)) = loaded else {
         lease.close("session_deleted");
         return;
-    }
+    };
     let (inputs, jobs) = mpsc::channel(MAX_INPUTS * (MAX_SAMPLES as usize / MAX_FRAME + 3));
     let (updates, mut outputs) = mpsc::channel(16);
     let asr = tokio::spawn(asr(lease.clone(), port.clone(), jobs, updates));
@@ -950,6 +945,7 @@ pub(super) async fn run(
             None,
         )
     };
+    drop(loaded);
     let mut media = Media {
         lease: lease.clone(),
         gateway,

@@ -274,7 +274,7 @@ fn a_resumed_turn_opens_a_new_step() {
         }
         // The new gateway cannot replay the events of the old one.
         let events = &h.gateway.services().events;
-        assert!(events.load_attach(&sid).await.unwrap());
+        assert!(events.load_attach(&sid).await.unwrap().is_some());
         let hub = events.hub();
         let mut sub = hub.subscribe_raw((sid.clone(), 0), 1_000, None);
         h.turns.restore().await.unwrap();

@@ -183,8 +183,10 @@ impl Routes {
             .wall_ms()
             .saturating_add(lifetime.try_into().unwrap_or(i64::MAX));
         result["expires_at"] = json!(end);
+        // The task looks up its flow, so the flow must be there before the task runs.
+        let mut flows = self.flows.lock();
         let job = self.flow_job(&flow_id, &kind, wait, listener);
-        self.flows.lock().insert(
+        flows.insert(
             flow_id,
             Flow {
                 owner: id.into(),
@@ -378,6 +380,8 @@ impl Routes {
             ],
             "expires_at": end,
         });
+        // The task looks up its flow, so the flow must be there before the task runs.
+        let mut flows = self.flows.lock();
         let job = listener.map(|listener| {
             Job(tokio::spawn(callback_loop(
                 self.weak.clone(),
@@ -386,7 +390,7 @@ impl Routes {
                 listener,
             )))
         });
-        self.flows.lock().insert(
+        flows.insert(
             flow_id,
             Flow {
                 owner: id.into(),

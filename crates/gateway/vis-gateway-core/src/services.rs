@@ -12,6 +12,19 @@ pub use vis_contract::shell::ShellStart;
 
 pub type ApiFuture<'a, T> = BoxFuture<'a, Result<T, ApiError>>;
 
+/// A loaded session. The host does not release its events while this value lives, so a
+/// reader keeps it until its subscription exists.
+#[derive(Debug, Default)]
+#[expect(dead_code, reason = "the host waits for the drop of this value")]
+pub struct LoadedSession(Option<Box<dyn std::any::Any + Send + Sync>>);
+
+impl LoadedSession {
+    /// `hold` is the value that stops the host from releasing the session.
+    pub fn new(hold: impl std::any::Any + Send + Sync) -> Self {
+        Self(Some(Box::new(hold)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Probe {
     #[default]
@@ -185,11 +198,12 @@ pub trait Events: Send + Sync {
     ) -> ApiFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn load_session<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
-        Box::pin(async move { Ok(self.hub().head(session).is_some()) })
+    /// Load a session for a new reader. `None` means that it does not exist.
+    fn load_session<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Option<LoadedSession>> {
+        Box::pin(async move { Ok(self.hub().head(session).map(|_| LoadedSession::default())) })
     }
     /// Prepare a session and hydrate any active producer before the attach capture.
-    fn load_attach<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
+    fn load_attach<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Option<LoadedSession>> {
         self.load_session(session)
     }
     /// Optional reads of journal-backed attach frames. The writer owns the deadline.
@@ -202,7 +216,7 @@ pub trait Events: Send + Sync {
         Box::pin(async { Ok(()) })
     }
     fn session_exists<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
-        self.load_session(session)
+        Box::pin(async move { Ok(self.load_session(session).await?.is_some()) })
     }
     fn created(&self, _session: &SessionFacts) {}
     fn renamed<'a>(&'a self, _session: &'a str, _title: &'a str) -> BoxFuture<'a, ()> {

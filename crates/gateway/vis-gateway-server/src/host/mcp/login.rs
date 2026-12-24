@@ -815,6 +815,8 @@ impl Login {
         let row = json!({"flow_id":id,"server":def.name,"kind":"pkce","url":url,"redirect_uri":redirect,
                          "callback_mode":if listener.is_some() { "loopback" } else { "app" },
                          "expires_at":expires_at,"status":"pending"});
+        // The task looks up its flow, so the flow must be there before the task runs.
+        let mut flows = self.flows.lock();
         let socket = listener.map(|socket| {
             tokio::spawn(callback(
                 Arc::downgrade(self),
@@ -823,7 +825,6 @@ impl Login {
                 socket,
             ))
         });
-        let mut flows = self.flows.lock();
         flows.retain(|_, f| {
             (f.server != def.name || f.owner != owner)
                 && f.row["expires_at"].as_u64().is_some_and(|at| at > now())

@@ -24,7 +24,7 @@ use vis_events::{
 use vis_gateway_core::{
     ApiError,
     ports::{BoxFuture, Clock},
-    services::{ApiFuture, Events, WorkCall},
+    services::{ApiFuture, Events, LoadedSession, WorkCall},
     store::{SessionFacts, Store, StoreFuture},
 };
 
@@ -923,13 +923,13 @@ impl Events for NativeEvents {
         })
     }
 
-    fn load_attach<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
+    fn load_attach<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, Option<LoadedSession>> {
         Box::pin(async move {
             if self.hub.attach_fenced(sid) || !self.session_exists(sid).await? {
-                return Ok(false);
+                return Ok(None);
             }
             self.touch_session(sid);
-            let _lease = self.lock(sid);
+            let lease = self.lock(sid);
             self.hydrate(sid, false)
                 .await
                 .map_err(journal_unavailable)?;
@@ -945,9 +945,9 @@ impl Events for NativeEvents {
             }
             if !self.session_exists(sid).await? {
                 self.hub.forget(sid);
-                return Ok(false);
+                return Ok(None);
             }
-            Ok(!self.hub.attach_fenced(sid))
+            Ok((!self.hub.attach_fenced(sid)).then(|| LoadedSession::new(lease)))
         })
     }
 
@@ -975,13 +975,13 @@ impl Events for NativeEvents {
         })
     }
 
-    fn load_session<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
+    fn load_session<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, Option<LoadedSession>> {
         Box::pin(async move {
             let Some(facts) = self.store.session_scope(sid.to_owned()).await? else {
-                return Ok(false);
+                return Ok(None);
             };
             self.touch_session(sid);
-            let _lease = self.lock(sid);
+            let lease = self.lock(sid);
             self.hydrate(sid, false)
                 .await
                 .map_err(|_| ApiError::new(500, "internal-error", "Event journal unavailable"))?;
@@ -1016,7 +1016,7 @@ impl Events for NativeEvents {
                     team_clocks,
                 },
             );
-            Ok(true)
+            Ok(Some(LoadedSession::new(lease)))
         })
     }
 

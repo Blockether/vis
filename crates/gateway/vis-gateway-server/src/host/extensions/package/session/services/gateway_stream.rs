@@ -1,4 +1,4 @@
-//! Pull bytes from one session feed on the local gateway loop.
+//! Pull bytes from one session feed in gateway tasks.
 
 use serde_json::{Value, json};
 use std::{
@@ -199,8 +199,9 @@ impl Streams {
         call: CallId,
         door: Door,
         payload: Value,
+        current: &(dyn Fn() -> bool + Send + Sync),
     ) -> HostResult {
-        self.command(call, door, payload, |cursor| async move {
+        self.command(call, door, payload, current, |cursor| async move {
             match scope.stream(cursor).await {
                 Ok(stream) => (200, "text/event-stream", Source::Events(stream)),
                 Err(error) => (
@@ -218,6 +219,7 @@ impl Streams {
         call: CallId,
         door: Door,
         payload: Value,
+        current: &(dyn Fn() -> bool + Send + Sync),
         source: impl FnOnce(i64) -> F,
     ) -> HostResult {
         let Some(fields) = payload.as_object() else {
@@ -236,7 +238,7 @@ impl Streams {
                         _ => return door.invalid(),
                     }
                 }
-                self.open(call, source(cursor)).await
+                self.open(call, current, source(cursor)).await
             }
             door => {
                 let Some(id) = fields
@@ -262,10 +264,15 @@ impl Streams {
     async fn open(
         &self,
         owner: CallId,
+        current: &(dyn Fn() -> bool + Send + Sync),
         source: impl Future<Output = (u16, &'static str, Source)>,
     ) -> HostResult {
         let id = {
             let mut table = self.0.lock();
+            // A call ends before its rows are closed. A row added after that would stay.
+            if !current() {
+                return unavailable();
+            }
             if table.rows.len() >= MAX_STREAMS || table.next == MAX_ID {
                 return fault(
                     "stream-limit",
@@ -411,6 +418,7 @@ mod tests {
                 call,
                 Door::named(&service).unwrap(),
                 payload,
+                &|| true,
                 |cursor| async move {
                     assert_eq!(cursor, expected_cursor);
                     (200, "text/event-stream", Source::Script(VecDeque::new()))
@@ -506,13 +514,22 @@ mod tests {
         .await;
     }
 
+    #[tokio::test]
+    async fn an_ended_call_leaves_no_stream() {
+        let streams = Streams::default();
+        let call = CallId("ended".into());
+        let reply = streams.open(call, &|| false, std::future::pending()).await;
+        assert!(matches!(reply, HostResult::Error { .. }));
+        assert!(streams.0.lock().rows.is_empty());
+    }
+
     async fn chunk_bound(byte: u8, len: usize) {
         let owner = CallId("owner".into());
         let streams = Streams::default();
         let bytes = vec![byte; len];
         assert_eq!(
             streams
-                .open(owner.clone(), async {
+                .open(owner.clone(), &|| true, async {
                     (
                         200,
                         "text/event-stream",
@@ -544,7 +561,8 @@ mod tests {
         chunk_bound(b'a', MAX_CHUNK + 1).await;
         let streams = Streams::default();
         let call = CallId("first".into());
-        let mut pending = std::pin::pin!(streams.open(call.clone(), std::future::pending()));
+        let mut pending =
+            std::pin::pin!(streams.open(call.clone(), &|| true, std::future::pending()));
         poll_fn(|cx| {
             assert!(pending.as_mut().poll(cx).is_pending());
             Poll::Ready(())
@@ -553,7 +571,7 @@ mod tests {
         for _ in 1..MAX_STREAMS {
             assert!(matches!(
                 streams
-                    .open(call.clone(), async {
+                    .open(call.clone(), &|| true, async {
                         (200, "text/event-stream", Source::Script(VecDeque::new()))
                     })
                     .await,
@@ -561,13 +579,15 @@ mod tests {
             ));
         }
         assert!(matches!(
-            streams.open(call.clone(), std::future::pending()).await,
+            streams
+                .open(call.clone(), &|| true, std::future::pending())
+                .await,
             HostResult::Error { .. }
         ));
         streams.close_call(Some(&call));
         assert!(streams.0.lock().rows.is_empty());
         let HostResult::Value { value } = streams
-            .open(call, async {
+            .open(call, &|| true, async {
                 (200, "text/event-stream", Source::Script(VecDeque::new()))
             })
             .await
