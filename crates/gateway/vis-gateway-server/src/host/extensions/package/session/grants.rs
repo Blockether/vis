@@ -187,6 +187,16 @@ fn add_root(policy: &mut Policy, resolved: std::path::PathBuf, read_only: bool) 
     }
 }
 
+/// What a grant that covers the root, the user home or gateway state does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Covering {
+    /// The package does not load. Its author must ask for less.
+    Refuse,
+    /// The package loads without the grant. A built-in package cannot know where
+    /// the gateway home is, such as below `~/.local`.
+    Skip,
+}
+
 /// Resolve the grant rows of a jail. `state` is the package state directory of
 /// a host program; a worker has none and cannot use `${state}`.
 pub(super) fn policy(
@@ -195,6 +205,18 @@ pub(super) fn policy(
     state: Option<&Path>,
     user: &Path,
     home: &Path,
+) -> io::Result<Policy> {
+    policy_with(rows, root_dir, state, user, home, Covering::Refuse)
+}
+
+/// [`policy`] with a choice for a grant that covers too much.
+pub(super) fn policy_with(
+    rows: &[Value],
+    root_dir: Option<&Path>,
+    state: Option<&Path>,
+    user: &Path,
+    home: &Path,
+    covering: Covering,
 ) -> io::Result<Policy> {
     let mut policy = Policy {
         enabled: true,
@@ -255,8 +277,8 @@ pub(super) fn policy(
             // A session can start in the user home. The package still loads: its
             // jailed worker does not get the session root, and without the jail it
             // runs as the user.
-            if workspace_grant {
-                skipped_workspace(&resolved);
+            if workspace_grant || covering == Covering::Skip {
+                skipped(&resolved);
                 continue;
             }
             return Err(bad(
@@ -311,9 +333,9 @@ fn state_dir(state: &Path, tail: &Path) -> io::Result<std::path::PathBuf> {
 }
 
 /// Tell the gateway log that a session root grant was skipped.
-fn skipped_workspace(path: &Path) {
+fn skipped(path: &Path) {
     glog!(
-        "Skipped the session root grant {}: it covers the root, the user home or gateway state.",
+        "Skipped the file grant {}: it covers the root, the user home or gateway state.",
         path.display()
     );
 }

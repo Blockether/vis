@@ -468,6 +468,10 @@ impl Installed {
                         context,
                     );
                     let (mut workers, declarations, failed) = report.await?;
+                    // A session without a tool looks the same as one that never had it.
+                    for failure in &failed {
+                        glog!(session = sid; "Cannot load the extension {}: {}", failure.label(), failure.error);
+                    }
                     if let Some(filters) = self.tool_filters(sid).await? {
                         workers.filter_tools(&filters);
                     }

@@ -244,7 +244,14 @@ fn snapshot(
         &installed,
         serde_json::to_vec(&declaration).map_err(io::Error::other)?,
     )?;
-    let policy = grants::policy(grants::rows(&declaration)?, session_root, None, user, home)?;
+    let policy = grants::policy_with(
+        grants::rows(&declaration)?,
+        session_root,
+        None,
+        user,
+        home,
+        grants::Covering::Skip,
+    )?;
     Ok(Snapshot {
         id,
         scratch,
@@ -315,6 +322,34 @@ mod tests {
         let root = place("path");
         let door = session(&root, true);
         assert_eq!(door.env.get("PATH").cloned(), env::var_os("PATH"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The dev instance keeps its gateway home below `~/.local`, a folder that the
+    /// Python package asks for. No session had Python tools, and nothing said why.
+    #[test]
+    fn each_built_in_loads_with_the_gateway_home_in_a_folder_it_asks_for() {
+        let root = place("nested-home");
+        let user = root.join("user");
+        let home = user.join(".local/share/dev/.vis");
+        let directory = home.join("extensions");
+        fs::create_dir_all(&directory).unwrap();
+        let project = root.join("project");
+        let scope = PackageScope {
+            home: &home,
+            user: &user,
+            session_root: Some(&project),
+            layer: "global",
+            directory: &directory,
+        };
+        for (name, declaration, make) in PACKAGES {
+            let row = snapshot(&scope, name, declaration(), make);
+            let policy = row.map(|row| row.policy).map_err(|error| error.to_string());
+            let policy = policy.unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(policy.read_write.contains(&project), "{name}");
+            let state = policy.read_write.iter().find(|path| home.starts_with(path));
+            assert_eq!(state, None, "{name} reaches the gateway home");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
