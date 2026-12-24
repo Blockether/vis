@@ -5,6 +5,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     task::{Context, Poll, Waker},
 };
+use vis_contract::activity::{Projection, Row, Signal};
 use vis_events::{Sleep, Sse, StreamClock, Subscription};
 use vis_gateway_core::{
     events::ByteStream, ports::Random, store::NewSession, testing::ManualClock,
@@ -456,20 +457,30 @@ async fn a_block_changes_only_when_its_event_can_go_out() {
         vis_engine::step_view::StepViews::new("t".into(), &[]),
     ));
     steps.lock().open(1, 0, Vec::new());
-    steps.lock().block(0, json!({}), false);
+    let block = vis_contract::gateway::StepBlock::new(
+        "t:1:0".into(),
+        0,
+        vis_contract::gateway::StepStatus::Running,
+    );
+    steps.lock().block(block, false);
     native.set_steps(sid, steps.clone());
-    let before = steps.lock().current();
+    let before = steps.lock().current().cloned();
     let lock = native.lock(sid);
     let order = lock.lock().await;
-    let activity = fields(json!({"iteration": 1, "form_index": 0, "activity": [{"id": "a"}]}));
+    let call = Row::quiet("a".into(), Signal::Generic, String::new());
+    let activity = BlockActivity {
+        position: 1,
+        index: 0,
+        activity: Projection::of(vec![call]).unwrap(),
+    };
     let mut send = native.block_activity(sid, activity);
     let mut cx = Context::from_waker(Waker::noop());
     assert!(send.as_mut().poll(&mut cx).is_pending());
     // An event that goes out first must not follow a change that it does not know.
-    assert_eq!(steps.lock().current(), before);
+    assert_eq!(steps.lock().current(), before.as_ref());
     drop(order);
     send.await.unwrap();
-    assert_ne!(steps.lock().current(), before);
+    assert_ne!(steps.lock().current(), before.as_ref());
 }
 
 #[tokio::test]

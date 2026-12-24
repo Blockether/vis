@@ -1,6 +1,7 @@
 use crate::{Access, Caller, Error, Files, Policy, Replay, Window, page_count};
 use serde_json::{Value, json};
 use std::fmt::Write;
+use vis_contract::activity::{DiffLine, DiffLineKind, Evidence};
 
 pub const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -183,7 +184,7 @@ pub(crate) fn edit(
     policy: &dyn Policy,
     caller: &Caller,
     args: &Replay,
-) -> Result<(Value, Option<Value>), Error> {
+) -> Result<(Value, Option<Evidence>), Error> {
     let old = args.arg(1);
     let new = args.arg(2);
     let single;
@@ -245,7 +246,7 @@ fn line_preview(
     before: &str,
     after: &str,
     first_change: usize,
-) -> Option<(String, Value)> {
+) -> Option<(String, Evidence)> {
     use similar::{DiffOp, udiff::UnifiedHunkHeader};
 
     let prefix = before.get(..first_change)?;
@@ -280,11 +281,11 @@ fn line_preview(
     let text = format!("{}\n{header}", diffstat(path, 1, 1));
     let mut truncated = false;
     let lines = vec![
-        json!({"kind":"hunk","text":header}),
-        activity_line("deletion", removed, &mut truncated),
-        activity_line("addition", added, &mut truncated),
+        DiffLine::new(DiffLineKind::Hunk, header),
+        activity_line(DiffLineKind::Deletion, removed, &mut truncated),
+        activity_line(DiffLineKind::Addition, added, &mut truncated),
     ];
-    Some((text, activity_diff(path, &lines, 1, 1, truncated)))
+    Some((text, activity_diff(path, lines, 1, 1, truncated)))
 }
 
 fn edit_preview(
@@ -293,7 +294,7 @@ fn edit_preview(
     after: &str,
     first_change: usize,
     verbose: bool,
-) -> (String, Option<Value>) {
+) -> (String, Option<Evidence>) {
     use std::time::{Duration, Instant};
     if before == after {
         return ("No changes.".into(), None);
@@ -345,7 +346,7 @@ fn render_preview(
     new: &[&str],
     ops: Vec<similar::DiffOp>,
     full: Option<String>,
-) -> (String, Option<Value>) {
+) -> (String, Option<Evidence>) {
     use similar::{ChangeTag, DiffTag, udiff::UnifiedHunkHeader};
     let mut added = 0usize;
     let mut removed = 0usize;
@@ -375,12 +376,12 @@ fn render_preview(
         if shown == ACTIVITY_CHANGES {
             continue;
         }
-        lines.push(json!({"kind":"hunk","text":header}));
+        lines.push(DiffLine::new(DiffLineKind::Hunk, header));
         for change in hunk.iter().flat_map(|op| op.iter_changes(old, new)) {
             let kind = match change.tag() {
                 ChangeTag::Equal => continue,
-                ChangeTag::Insert => "addition",
-                ChangeTag::Delete => "deletion",
+                ChangeTag::Insert => DiffLineKind::Addition,
+                ChangeTag::Delete => DiffLineKind::Deletion,
             };
             lines.push(activity_line(kind, change.value(), &mut truncated));
             shown = shown.saturating_add(1);
@@ -394,7 +395,7 @@ fn render_preview(
     }
     let activity = activity_diff(
         path,
-        &lines,
+        lines,
         added,
         removed,
         truncated || shown < added.saturating_add(removed),
@@ -402,26 +403,33 @@ fn render_preview(
     (text, Some(activity))
 }
 
-fn activity_line(kind: &str, text: &str, truncated: &mut bool) -> Value {
+fn activity_line(kind: DiffLineKind, text: &str, truncated: &mut bool) -> DiffLine {
     let text = text.trim_end_matches(['\r', '\n']);
     let mut line: String = text.chars().take(ACTIVITY_COLUMNS).collect();
     if line.len() < text.len() {
         line.push('…');
         *truncated = true;
     }
-    json!({"kind":kind, "text":line})
+    DiffLine::new(kind, line)
 }
 
 fn activity_diff(
     path: &str,
-    lines: &[Value],
+    lines: Vec<DiffLine>,
     added: usize,
     removed: usize,
-    truncated: bool,
-) -> Value {
-    json!({"kind":"diff", "text":path, "lines":lines,
-        "additions":added,"deletions":removed,"modifications":0,
-        "is_truncated":truncated,"is_redacted":false})
+    is_truncated: bool,
+) -> Evidence {
+    let count = |lines: usize| u64::try_from(lines).unwrap_or(u64::MAX);
+    Evidence::Diff {
+        text: path.into(),
+        lines,
+        additions: count(added),
+        deletions: count(removed),
+        modifications: 0,
+        is_truncated,
+        is_redacted: false,
+    }
 }
 
 #[test]

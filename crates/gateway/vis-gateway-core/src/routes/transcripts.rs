@@ -2,11 +2,15 @@ use super::{common::*, sessions};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
-    store::{ForkOutcome, TranscriptAttachments, TranscriptFind, TranscriptQuery, TranscriptTurn},
+    store::{
+        ForkOutcome, ModelRoute, TranscriptAttachments, TranscriptFind, TranscriptQuery,
+        TranscriptTurn,
+    },
 };
 use serde_json::{Value, json};
 use std::{collections::VecDeque, fmt::Write as _};
 use vis_codec::wire::{canonical_json_len, canonical_json_str};
+use vis_contract::gateway::{Step, StepRevision};
 
 mod activity;
 mod attachments;
@@ -94,21 +98,20 @@ fn size(row: &Value) -> usize {
     canonical_json_len(row)
 }
 
-fn keep_steps(mut steps: Vec<Value>, limit: Option<usize>) -> Vec<Value> {
+fn keep_steps(steps: &[Step], limit: Option<usize>) -> Vec<Value> {
     let Some(limit) = limit else {
-        return steps;
+        return steps.iter().map(|step| json!(step)).collect();
     };
     let mut bytes = 0;
-    let keep = steps
-        .iter()
-        .rev()
-        .take(limit)
+    let newest = steps.iter().rev().take(limit).map(|step| json!(step));
+    let mut kept: Vec<_> = newest
         .take_while(|row| {
             bytes += size(row);
             bytes <= STEP_BYTES
         })
-        .count();
-    steps.split_off(steps.len().saturating_sub(keep))
+        .collect();
+    kept.reverse();
+    kept
 }
 
 fn transcript<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -247,7 +250,10 @@ async fn window<T>(
     let mut turns = VecDeque::new();
     let count = page.rows.len();
     for mut row in page.rows.into_iter().rev() {
-        overlay_live(g, &id.to_ascii_lowercase(), &row.id, &mut row.steps);
+        if let Some(live) = live_step(g, &id.to_ascii_lowercase(), &row.id) {
+            merge_live(&mut row.revisions, StepRevision::from(&live));
+            merge_live(&mut row.steps, live);
+        }
         let (length, fields) = turn(hydrate(row, iteration_limit));
         bytes += length + 1;
         if limit.is_some() && bytes > cap && !turns.is_empty() {
@@ -392,14 +398,12 @@ fn steps<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             .turn_steps(sid.clone(), turn.clone())
             .await?
             .ok_or_else(|| ApiError::turn_not_found(&tid))?;
-        overlay_live(g, &sid, &turn, &mut steps);
-        let revisions = steps.iter().map(step_revision).collect::<Vec<_>>();
+        if let Some(live) = live_step(g, &sid, &turn) {
+            merge_live(&mut steps, live);
+        }
+        let revisions: Vec<_> = steps.iter().map(StepRevision::from).collect();
         if let Some(positions) = positions {
-            steps.retain(|step| {
-                step["position"]
-                    .as_u64()
-                    .is_some_and(|position| positions.contains(&position))
-            });
+            steps.retain(|step| positions.contains(&step.position));
         }
         answer(
             200,
@@ -420,34 +424,35 @@ fn positions(req: &Request) -> Result<Option<Vec<u64>>, ApiError> {
 }
 
 /// Events hold the running step. It can be newer than its last stored form.
-fn overlay_live(g: &Gateway, sid: &str, turn: &str, steps: &mut Vec<Value>) {
-    if let Some(live) = g.services().events.hub().live_step(sid, turn) {
-        merge_live(steps, live);
+fn live_step(g: &Gateway, sid: &str, turn: &str) -> Option<Step> {
+    g.services().events.hub().live_step(sid, turn)
+}
+
+/// A row that has a place in the turn and a revision.
+trait Revised {
+    fn revised(&self) -> (u64, u64);
+}
+
+impl Revised for Step {
+    fn revised(&self) -> (u64, u64) {
+        (self.position, self.revision)
     }
 }
 
-fn merge_live(steps: &mut Vec<Value>, live: Value) {
-    let (position, revision) = (live["position"].as_u64(), live["revision"].as_u64());
-    let is_next = steps
-        .last()
-        .is_none_or(|last| last["position"].as_u64() < position);
-    match steps
-        .iter_mut()
-        .find(|step| step["position"].as_u64() == position)
-    {
-        Some(step) if step["revision"].as_u64() < revision => *step = live,
+impl Revised for StepRevision {
+    fn revised(&self) -> (u64, u64) {
+        (self.position, self.revision)
+    }
+}
+
+fn merge_live<T: Revised>(steps: &mut Vec<T>, live: T) {
+    let (position, revision) = live.revised();
+    let is_next = steps.last().is_none_or(|last| last.revised().0 < position);
+    match steps.iter_mut().find(|step| step.revised().0 == position) {
+        Some(step) if step.revised().1 < revision => *step = live,
         None if is_next => steps.push(live),
         Some(_) | None => {}
     }
-}
-
-fn step_revision(step: &Value) -> Value {
-    json!({
-        "id": step["id"],
-        "position": step["position"],
-        "revision": step["revision"],
-        "status": step["status"],
-    })
 }
 
 pub(super) fn fork_points<'a>(
@@ -635,7 +640,7 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
         let end = row
             .calls
             .iter()
-            .filter_map(|it| it["finished_at"].as_i64())
+            .filter_map(|call| call.finished_at)
             .max()
             .unwrap_or(start);
         if end > start {
@@ -645,9 +650,9 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
     let (elapsed, tokens) = row
         .calls
         .iter()
-        .filter_map(|it| {
-            let ms = it["llm_full_duration_ms"].as_i64()?;
-            (ms > 0).then(|| (ms, it["output_tokens"].as_i64().unwrap_or_default()))
+        .filter_map(|call| {
+            let ms = call.llm_full_duration_ms.filter(|ms| *ms > 0)?;
+            Some((ms, call.output_tokens.unwrap_or_default()))
         })
         .fold((0_i64, 0_i64), |(ms, n), (a, b)| {
             (ms.saturating_add(a), n.saturating_add(b))
@@ -656,37 +661,28 @@ fn hydrate(row: TranscriptTurn, limit: Option<usize>) -> Value {
     if let Some(rate) = rate {
         fields["tokens_per_second"] = json!(rate);
     }
+    // A step has only its model name: the turn takes the route of its last call.
+    let route = row.calls.last().map(|call| call.route.clone());
+    let route = route.unwrap_or_default();
     if !in_flight {
-        let last = row.calls.last().unwrap_or(&Value::Null);
-        let footer = meta_summary(&fields, last, rate);
+        let footer = meta_summary(&fields, route.llm_actual.as_ref(), rate);
         if !footer.is_empty() {
             fields["meta_summary"] = json!(footer);
         }
-        if last["is_llm_fallback"].as_bool() == Some(true) {
+        if route.is_llm_fallback {
+            let selected = route.llm_selected.as_ref().and_then(ModelRoute::label);
             fields["meta_fallback_note"] = json!(format!(
                 "↳ from {}",
-                model_label(&last["llm_selected"])
-                    .as_deref()
-                    .unwrap_or("previous model")
+                selected.as_deref().unwrap_or("previous model")
             ));
         }
     }
-    // A step has only its model name: the turn takes the route of its last call.
-    if let Some(call) = row.calls.last() {
-        for key in [
-            "llm_selected",
-            "llm_actual",
-            "is_llm_fallback",
-            "llm_routing_trace",
-        ] {
-            if fields[key].is_null() && !call[key].is_null() {
-                fields[key] = call[key].clone();
-            }
-        }
+    if let (Some(fields), Value::Object(route)) = (fields.as_object_mut(), json!(route)) {
+        fields.extend(route);
     }
     // A window omits earlier steps, never their revisions.
-    fields["revisions"] = row.steps.iter().map(step_revision).collect();
-    fields["steps"] = Value::Array(keep_steps(row.steps, limit));
+    fields["revisions"] = json!(row.revisions);
+    fields["steps"] = Value::Array(keep_steps(&row.steps, limit));
     fields
 }
 
@@ -707,17 +703,14 @@ fn compact_count(n: i64) -> String {
     }
 }
 
-fn model_label(row: &Value) -> Option<String> {
-    let model = row["model"].as_str().filter(|s| !s.is_empty())?;
-    let provider = row["provider"].as_str().filter(|s| !s.is_empty());
-    Some(provider.map_or_else(|| model.to_owned(), |p| format!("{p}/{model}")))
-}
-
-fn meta_summary(row: &Value, last: &Value, rate: Option<f64>) -> String {
+fn meta_summary(row: &Value, actual: Option<&ModelRoute>, rate: Option<f64>) -> String {
     let mut parts = Vec::new();
-    if let Some(model) = model_label(&last["llm_actual"]).or_else(|| model_label(row)) {
-        parts.push(model);
-    }
+    let own = || ModelRoute {
+        provider: row["provider"].as_str().map(str::to_owned),
+        model: row["model"].as_str().map(str::to_owned),
+    };
+    let model = actual.and_then(ModelRoute::label);
+    parts.extend(model.or_else(|| own().label()));
     let (input, output, cached) = ("input_tokens", "output_tokens", "input_cache_read_tokens");
     let [input, output, cached] =
         [input, output, cached].map(|key| row[key].as_i64().unwrap_or_default());

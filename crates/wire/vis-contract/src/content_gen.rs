@@ -68,77 +68,16 @@ pub enum Block {
     },
     /// Other keys are allowed. This type drops them.
     #[serde(rename = "code")]
-    Code {
-        /// Bounds: `minLength` 1, `pattern` `\S`.
-        id: String,
-        text: String,
-        /// Bounds: `minLength` 1, `pattern` `\S`.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        language: Option<String>,
-    },
+    Code(BlockCode),
     /// Other keys are allowed. This type drops them.
     #[serde(rename = "tool")]
-    Tool {
-        /// Bounds: `minLength` 1, `pattern` `\S`.
-        id: String,
-        /// Bounds: `minLength` 1, `pattern` `\S`.
-        tool: String,
-        status: BlockToolStatus,
-        #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-        input: crate::nullable::Nullable<crate::open::Any>,
-        #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-        output: crate::nullable::Nullable<crate::open::Any>,
-        #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-        error: crate::nullable::Nullable<crate::open::Any>,
-    },
+    Tool(BlockTool),
     /// Other keys are allowed. This type drops them.
     #[serde(rename = "reasoning")]
-    Reasoning {
-        /// Bounds: `minLength` 1, `pattern` `\S`.
-        id: String,
-        text: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        visibility: Option<BlockReasoningVisibility>,
-    },
+    Reasoning(BlockReasoning),
     /// Other keys are allowed. This type drops them.
     #[serde(rename = "error")]
-    Error {
-        /// Bounds: `minLength` 1, `pattern` `\S`.
-        id: String,
-        /// A canonical snake_case identifier.
-        /// Bounds: `pattern` `^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$`.
-        code: String,
-        /// Bounds: `minLength` 1, `pattern` `\S`.
-        message: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        retryable: Option<bool>,
-        /// The kind of a provider failure, such as auth.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        kind: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        title: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        explanation: Option<String>,
-        /// What the user can do now.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        next_step: Option<String>,
-        /// The HTTP status of the provider.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        status: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        provider: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        request_id: Option<String>,
-        /// Only in a turn of an earlier Vis.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        log_id: Option<String>,
-        /// Only in a turn of an earlier Vis.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        body: Option<String>,
-        /// Only in a turn of an earlier Vis.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        attempts: Option<Vec<BlockErrorAttempts>>,
-    },
+    Error(BlockError),
     /// Other keys are allowed. This type drops them.
     #[serde(rename = "attachment")]
     Attachment {
@@ -162,6 +101,169 @@ pub enum Block {
         /// Bounds: `minLength` 1, `pattern` `\S`.
         message: String,
     },
+}
+
+/// The fields of `Block::Code`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct BlockCode {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub id: String,
+    pub text: String,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+
+impl BlockCode {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String, text: String) -> Self {
+        Self {
+            id,
+            text,
+            language: None,
+        }
+    }
+}
+
+impl From<BlockCode> for Block {
+    fn from(fields: BlockCode) -> Self {
+        Self::Code(fields)
+    }
+}
+
+/// The fields of `Block::Tool`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct BlockTool {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub id: String,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub tool: String,
+    pub status: BlockToolStatus,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub input: crate::nullable::Nullable<crate::open::Any>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub output: crate::nullable::Nullable<crate::open::Any>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub error: crate::nullable::Nullable<crate::open::Any>,
+}
+
+impl BlockTool {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String, tool: String, status: BlockToolStatus) -> Self {
+        Self {
+            id,
+            tool,
+            status,
+            input: crate::nullable::Nullable::Absent,
+            output: crate::nullable::Nullable::Absent,
+            error: crate::nullable::Nullable::Absent,
+        }
+    }
+}
+
+impl From<BlockTool> for Block {
+    fn from(fields: BlockTool) -> Self {
+        Self::Tool(fields)
+    }
+}
+
+/// The fields of `Block::Reasoning`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct BlockReasoning {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub id: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<BlockReasoningVisibility>,
+}
+
+impl BlockReasoning {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String, text: String) -> Self {
+        Self {
+            id,
+            text,
+            visibility: None,
+        }
+    }
+}
+
+impl From<BlockReasoning> for Block {
+    fn from(fields: BlockReasoning) -> Self {
+        Self::Reasoning(fields)
+    }
+}
+
+/// The fields of `Block::Error`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct BlockError {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub id: String,
+    /// A canonical snake_case identifier.
+    /// Bounds: `pattern` `^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$`.
+    pub code: String,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
+    /// The kind of a provider failure, such as auth.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explanation: Option<String>,
+    /// What the user can do now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_step: Option<String>,
+    /// The HTTP status of the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// Only in a turn of an earlier Vis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_id: Option<String>,
+    /// Only in a turn of an earlier Vis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Only in a turn of an earlier Vis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<Vec<BlockErrorAttempts>>,
+}
+
+impl BlockError {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String, code: String, message: String) -> Self {
+        Self {
+            id,
+            code,
+            message,
+            retryable: None,
+            kind: None,
+            title: None,
+            explanation: None,
+            next_step: None,
+            status: None,
+            provider: None,
+            request_id: None,
+            log_id: None,
+            body: None,
+            attempts: None,
+        }
+    }
+}
+
+impl From<BlockError> for Block {
+    fn from(fields: BlockError) -> Self {
+        Self::Error(fields)
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -264,34 +366,34 @@ impl BlockFields {
     }
 
     fn code(self) -> Result<Block, String> {
-        Ok(Block::Code {
+        Ok(Block::Code(BlockCode {
             id: crate::open::needed(self.id, "id")?,
             text: crate::open::needed(self.text, "text")?,
             language: self.language,
-        })
+        }))
     }
 
     fn tool(self) -> Result<Block, String> {
-        Ok(Block::Tool {
+        Ok(Block::Tool(BlockTool {
             id: crate::open::needed(self.id, "id")?,
             tool: crate::open::needed(self.tool, "tool")?,
             status: crate::open::needed(crate::open::field(self.status, "status")?, "status")?,
             input: self.input,
             output: self.output,
             error: self.error,
-        })
+        }))
     }
 
     fn reasoning(self) -> Result<Block, String> {
-        Ok(Block::Reasoning {
+        Ok(Block::Reasoning(BlockReasoning {
             id: crate::open::needed(self.id, "id")?,
             text: crate::open::needed(self.text, "text")?,
             visibility: self.visibility,
-        })
+        }))
     }
 
     fn error(self) -> Result<Block, String> {
-        Ok(Block::Error {
+        Ok(Block::Error(BlockError {
             id: crate::open::needed(self.id, "id")?,
             code: crate::open::needed(self.code, "code")?,
             message: crate::open::needed(self.message, "message")?,
@@ -306,7 +408,7 @@ impl BlockFields {
             log_id: self.log_id,
             body: self.body,
             attempts: self.attempts,
-        })
+        }))
     }
 
     fn attachment(self) -> Result<Block, String> {

@@ -1,4 +1,5 @@
 use serde_json::json;
+use vis_contract::gateway::{StepRecord, StepRevision, StepStatus};
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -259,10 +260,13 @@ fn the_end_of_a_turn_leaves_the_open_steps_of_other_turns() {
         );
     }
     assert!(db.turn_finish(&ends, &FinishTurn::default()).unwrap());
-    let status =
-        |id: &str| db.turns_steps(&[id.to_owned()], None).unwrap()[id][0].step["status"].clone();
-    assert_eq!(status(&ends), "done");
-    assert_eq!(status(&runs), "running");
+    let status = |id: &str| {
+        db.turns_steps(&[id.to_owned()], None).unwrap()[id][0]
+            .revision
+            .status
+    };
+    assert_eq!(status(&ends), StepStatus::Done);
+    assert_eq!(status(&runs), StepStatus::Running);
 }
 
 #[test]
@@ -717,13 +721,13 @@ fn never_ran(step: &serde_json::Value, status: &str) {
 }
 
 fn packed(step: &serde_json::Value) -> PackedStep {
-    PackedStep::new(step).unwrap()
+    PackedStep::new(&StepRecord::read(step.clone()).unwrap()).unwrap()
 }
 
 fn stored_steps(db: &SqliteStore, turn: &str) -> Vec<serde_json::Value> {
     db.turns_steps(&[turn.to_owned()], None).unwrap()[turn]
         .iter()
-        .map(|row| row.step.clone())
+        .map(|row| json!(row.step))
         .collect()
 }
 
@@ -748,12 +752,12 @@ fn a_limited_read_keeps_the_revisions_of_earlier_steps() {
     let limited = read(2);
     assert_eq!(limited[2..], whole[2..]);
     for (short, full) in limited[..2].iter().zip(&whole) {
-        assert_eq!(short.position, full.position);
+        assert_eq!(short.revision, full.revision);
         assert_eq!(
-            short.step,
-            serde_json::json!({"id":full.step["id"],"position":full.step["position"],
-                "revision":full.step["revision"],"status":full.step["status"]})
+            full.step.as_ref().map(StepRevision::from),
+            Some(full.revision.clone())
         );
+        assert_eq!(short.step, None);
     }
     assert_eq!(read(4), whole);
     assert_eq!(read(9), whole);

@@ -1,4 +1,8 @@
 use super::{restart, *};
+use vis_contract::{
+    content::Block,
+    gateway::{IterationAttachment, StepStatus, StepUserInput},
+};
 use vis_engine::{
     driver::{Record, Run},
     queue::{Hold, Status, Turn},
@@ -282,7 +286,7 @@ impl StepWrite {
         mut step: Step,
         cost_usd: Option<f64>,
         request_health: Option<crate::turns::usage::RequestHealth>,
-        user_input: Option<Value>,
+        user_input: Option<Vec<StepUserInput>>,
     ) -> db::Result<Self> {
         tool_output::save(home, &run.session_id, &run.turn_id, &mut step);
         let replay = restart::replay_step(run, &step)?;
@@ -308,7 +312,7 @@ impl StepWrite {
                     ..Default::default()
                 })
                 .collect(),
-            answer: step.answer.clone().map(Value::Array),
+            answer: step.answer.as_ref().map(|answer| json!(answer)),
             error: step.error.as_ref().map(|m| json!({"message":m})),
             cost_usd,
             prompt_cache_reusable_tokens: request_health
@@ -322,7 +326,7 @@ impl StepWrite {
             llm_full_duration_ms: step.model_duration_ms.map(integer),
             returned_empty_code: step.forms.is_empty() && step.error.is_none(),
             llm_account: step.account.clone(),
-            user_input,
+            user_input: user_input.map(|rows| json!(rows)),
             step_position: Some(integer(step.position)),
             assistant_prose: step.assistant_prose.take(),
             ..Default::default()
@@ -687,7 +691,7 @@ impl NativeStore {
     }
 
     /// Which model the last call of the turn chose and which one ran it.
-    pub(crate) fn turn_route(&self, sid: String, turn: String) -> StoreFuture<'_, Value> {
+    pub(crate) fn turn_route(&self, sid: String, turn: String) -> StoreFuture<'_, CallRoute> {
         self.read(move |r| {
             let calls =
                 r.db.turns_iteration_usage(std::slice::from_ref(&turn))?
@@ -696,7 +700,11 @@ impl NativeStore {
             let last = calls
                 .last()
                 .map(|call| (call.id.as_str(), call.llm_routing.as_ref()));
-            Ok(steps::route(&crate::runtime_dir::logs(r.home), &sid, last))
+            Ok(steps::last_route(
+                &crate::runtime_dir::logs(r.home),
+                &sid,
+                last,
+            ))
         })
     }
 
@@ -965,9 +973,9 @@ impl NativeStore {
     #[cfg(test)]
     pub(crate) fn dead_step(&self, tid: String, is_ended: bool) -> StoreFuture<'_, ()> {
         self.call(move |w| {
-            let step = json!({"id":format!("{tid}:1"),"position":1,"revision":1,
-                "status":"running","blocks":[]});
-            w.db.step_put(&tid, None, &db::PackedStep::new(&step)?)?;
+            let id = vis_contract::ids::StepId::at(&tid, 1);
+            let step = vis_contract::gateway::Step::new(id, 1, 1, StepStatus::Running, Vec::new());
+            w.db.step_put(&tid, None, &db::PackedStep::new(&step.into())?)?;
             if is_ended {
                 w.db.turn_finish(&tid, &db::FinishTurn::default())?;
             }
@@ -1031,14 +1039,14 @@ impl NativeStore {
         run: Run,
         request: String,
         position: u64,
-        content: Vec<Value>,
+        content: Vec<Block>,
     ) -> StoreFuture<'_, ()> {
         self.call(move |w| {
             let saved = w.db.iteration_append_run(&db::NewIteration {
                 turn_id: run.turn_id,
                 code: request.clone(),
                 forms: vec![json!({"scope":format!("t{position}/i1/f1"),"tag":"user-slash","src":request})],
-                answer: Some(Value::Array(content)),
+                answer: Some(json!(content)),
                 duration_ms: Some(0),
                 llm_full_duration_ms: Some(0),
                 ..Default::default()
@@ -1057,8 +1065,8 @@ impl NativeStore {
         cost_usd: Option<f64>,
         request_health: Option<crate::turns::usage::RequestHealth>,
         selected: Option<vis_llm_providers::canonical::Route>,
-        user_input: Option<Value>,
-    ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<Value>)> {
+        user_input: Option<Vec<StepUserInput>>,
+    ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<IterationAttachment>)> {
         match record {
             Record::View(step) => {
                 let put = move |w: &mut Worker, step: &db::PackedStep| {
@@ -1066,7 +1074,7 @@ impl NativeStore {
                     Ok((saved, None, vec![]))
                 };
                 // The first text of a reply waits for this write. An open step is not packed.
-                if step["status"] == "running" {
+                if step.step.status == StepStatus::Running {
                     return self.call(move |w| put(w, &db::PackedStep::new(&step)?));
                 }
                 let store = self.clone();
@@ -1102,7 +1110,7 @@ impl NativeStore {
         &self,
         run: Run,
         step: StepWrite,
-    ) -> StoreResult<(bool, Option<db::FinishTurn>, Vec<Value>)> {
+    ) -> StoreResult<(bool, Option<db::FinishTurn>, Vec<IterationAttachment>)> {
         let StepWrite {
             position,
             mut input,
@@ -1152,7 +1160,7 @@ impl NativeStore {
         record: Record,
         cost_usd: Option<f64>,
         selected: Option<vis_llm_providers::canonical::Route>,
-    ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<Value>)> {
+    ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<IterationAttachment>)> {
         self.call(move |w| match record {
             Record::View(_) | Record::Step(_) => {
                 Err(db::Error::Invalid("A step is not the end of a run."))
@@ -1222,7 +1230,7 @@ impl NativeStore {
                     cost,
                     prior_outcome: prior,
                     iteration_count: Some(iteration_count),
-                    content: Some(Value::Array(outcome.content)),
+                    content: Some(json!(outcome.content)),
                     error: outcome.error.map(|m| json!({"message":m})),
                 };
                 let (written, forgot) = w.db.turn_finish_run_and_forget(
@@ -1483,11 +1491,12 @@ mod tests {
             })
             .await
             .unwrap();
-        let view = json!({"id":format!("{}:1", run.turn_id),"position":1,"revision":1,
-            "status":"done","blocks":[{"text":"word ".repeat(4096)}]});
+        let id = vis_contract::ids::StepId::at(&run.turn_id, 1);
+        let mut view = vis_contract::gateway::Step::new(id, 1, 1, StepStatus::Done, Vec::new());
+        view.thinking = Some("word ".repeat(4096));
         let mut write = store.turn_record(
             run.clone(),
-            Record::View(Box::new(view)),
+            Record::View(Box::new(view.into())),
             None,
             None,
             None,

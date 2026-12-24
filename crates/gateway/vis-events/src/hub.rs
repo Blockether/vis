@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::lock::Lock;
+use vis_contract::gateway::{Step, StepRevision};
 
 pub(crate) mod attach;
 pub use attach::{
@@ -244,7 +245,7 @@ impl Hub {
     }
 
     /// The open step of the running turn `turn_id`, or its last closed one.
-    pub fn live_step(&self, sid: &str, turn_id: &str) -> Option<Value> {
+    pub fn live_step(&self, sid: &str, turn_id: &str) -> Option<Step> {
         let state = self.state.lock();
         let turn = state.sessions.get(sid)?.live_turn.as_deref()?;
         (turn.turn_id() == turn_id)
@@ -253,7 +254,7 @@ impl Hub {
     }
 
     /// Give attach the revisions of the steps that an earlier run of `turn_id` stored.
-    pub fn seed_steps(&self, sid: &str, turn_id: &str, revisions: &[Value]) {
+    pub fn seed_steps(&self, sid: &str, turn_id: &str, revisions: Vec<StepRevision>) {
         let mut state = self.state.lock();
         if let Some(turn) = state
             .sessions

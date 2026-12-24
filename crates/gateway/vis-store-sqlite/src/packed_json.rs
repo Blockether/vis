@@ -6,6 +6,7 @@ use rusqlite::{
     types::{ToSqlOutput, Value as Sql, ValueRef},
 };
 use serde_json::Value;
+use std::borrow::Cow;
 use vis_codec::compression;
 use vis_store::PackedJson;
 
@@ -32,23 +33,27 @@ pub(crate) fn unpack(frame: &[u8]) -> std::result::Result<Vec<u8>, compression::
     compression::decompress(frame, compression::MAX_EXPANDED_BYTES)
 }
 
-pub(crate) fn json(row: &Row<'_>, col: &str) -> rusqlite::Result<Option<Value>> {
-    let value = match row.get_ref(col)? {
-        ValueRef::Null => return Ok(None),
-        ValueRef::Text(text) => serde_json::from_slice(text),
+/// The JSON text of a packed column.
+pub(crate) fn text<'a>(row: &'a Row<'_>, col: &str) -> rusqlite::Result<Option<Cow<'a, [u8]>>> {
+    match row.get_ref(col)? {
+        ValueRef::Null => Ok(None),
+        ValueRef::Text(text) => Ok(Some(text.into())),
         ValueRef::Blob(frame) => {
             let text = unpack(frame).map_err(|error| column_error(row, col, error))?;
-            serde_json::from_slice(&text)
+            Ok(Some(text.into()))
         }
         other @ (ValueRef::Integer(_) | ValueRef::Real(_)) => {
-            return Err(rusqlite::Error::InvalidColumnType(
+            Err(rusqlite::Error::InvalidColumnType(
                 row.as_ref().column_index(col)?,
                 col.into(),
                 other.data_type(),
-            ));
+            ))
         }
-    };
-    value
-        .map(Some)
-        .map_err(|error| column_error(row, col, error))
+    }
+}
+
+pub(crate) fn json(row: &Row<'_>, col: &str) -> rusqlite::Result<Option<Value>> {
+    text(row, col)?
+        .map(|text| serde_json::from_slice(&text).map_err(|error| column_error(row, col, error)))
+        .transpose()
 }

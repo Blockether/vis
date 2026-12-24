@@ -1,5 +1,7 @@
 use super::*;
 
+use serde::Deserialize;
+use vis_contract::gateway::Step;
 use vis_gateway_core::store::{Session, SessionFacts, Store, StoreFuture};
 
 struct Sessions;
@@ -1356,9 +1358,9 @@ fn attach_accepts_integer_values_spelled_with_a_decimal() {
 #[test]
 fn a_steps_read_joins_the_stored_steps_with_the_newer_live_step() {
     #[derive(Debug)]
-    struct Steps(Vec<Value>);
+    struct Steps(Vec<Step>);
     impl Store for Steps {
-        fn turn_steps(&self, _: String, turn: String) -> StoreFuture<'_, Option<Vec<Value>>> {
+        fn turn_steps(&self, _: String, turn: String) -> StoreFuture<'_, Option<Vec<Step>>> {
             Box::pin(async move { Ok((turn == TURN).then(|| self.0.clone())) })
         }
     }
@@ -1367,7 +1369,11 @@ fn a_steps_read_joins_the_stored_steps_with_the_newer_live_step() {
             "status":status,"blocks":[]})
     };
     let (gw, _) = setup_with(vis_gateway_core::services::Services {
-        store: Arc::new(Steps(vec![step(1, 4, "done"), step(2, 1, "running")])),
+        store: Arc::new(Steps(
+            [step(1, 4, "done"), step(2, 1, "running")]
+                .map(|step| Step::deserialize(step).unwrap())
+                .into(),
+        )),
         ..Default::default()
     });
     let read = |turn: &str, query: &str| {

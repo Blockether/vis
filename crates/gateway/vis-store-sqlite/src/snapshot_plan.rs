@@ -1,6 +1,7 @@
 //! Validate snapshot rows and assign fresh local identifiers before restore.
 use serde_json::{Value as S, json};
 use std::collections::BTreeMap;
+use vis_contract::gateway::{StepRecord, StepStatus};
 
 pub(crate) struct Invalid(pub(crate) &'static str);
 pub(crate) const INVALID: Invalid = Invalid("The session snapshot tree is damaged");
@@ -109,26 +110,19 @@ fn restore_turn<E: From<Invalid>>(
         let steps = value(&turn, "steps");
         for source in if steps.is_null() { &[] } else { vector(steps)? } {
             let source = fields(source)?;
-            let mut step = value(&source, "step").clone();
-            let position = step.get("position").and_then(S::as_i64).ok_or(INVALID)?;
-            if !step.is_object() {
-                return Err(INVALID.into());
-            }
-            if crate::steps::is_running(&step) {
-                crate::steps::closed(&mut step, "interrupted");
-            }
-            crate::steps::rename(&mut step, &turn_id);
+            let mut record = StepRecord::read(value(&source, "step").clone()).ok_or(INVALID)?;
+            crate::steps::closed(&mut record, StepStatus::Interrupted);
+            record.step.move_to(&turn_id);
             let call = text(&source, "iteration_id")
                 .map(|old| iteration_ids.get(old).map(|new| s(new)).ok_or(INVALID))
                 .transpose()?
                 .unwrap_or(S::Null);
-            let field = |key: &str| step.get(key).cloned().unwrap_or_default();
             let row = Fields::from([
                 ("session_turn_state_id".to_owned(), s(&state_id)),
-                ("position".to_owned(), json!(position)),
-                ("revision".to_owned(), field("revision")),
-                ("status".to_owned(), field("status")),
-                ("view".to_owned(), s(&step.to_string())),
+                ("position".to_owned(), json!(record.step.position)),
+                ("revision".to_owned(), json!(record.step.revision)),
+                ("status".to_owned(), json!(record.step.status)),
+                ("view".to_owned(), s(&json!(record).to_string())),
                 ("iteration_id".to_owned(), call),
                 ("updated_at".to_owned(), json!(0)),
             ]);

@@ -38,6 +38,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 #[cfg(unix)]
+use vis_contract::activity::Projection;
 use vis_guest::native::LaunchPurpose;
 use vis_guest::native::PackageRuntime;
 use vis_guest::{
@@ -1811,8 +1812,8 @@ impl Extensions {
         &self,
         run: &vis_engine::driver::Run,
         iteration: u64,
-        index: usize,
-    ) -> Option<Value> {
+        index: u64,
+    ) -> Option<Projection> {
         self.activity.as_ref()?.cancel(run, iteration, index)
     }
 
@@ -1833,13 +1834,13 @@ impl Extensions {
         }
     }
 
-    pub(in crate::host) async fn native_activity(&self, view: Value) {
+    pub(in crate::host) async fn native_activity(&self, view: Projection) {
         if let Some(activity) = &self.activity {
             activity.native(view).await;
         }
     }
 
-    pub(in crate::host) fn finish_activity(&self, receipt: &mut Option<Value>) {
+    pub(in crate::host) fn finish_activity(&self, receipt: &mut Option<Projection>) {
         if let Some(activity) = &self.activity {
             activity.finish(receipt);
         }

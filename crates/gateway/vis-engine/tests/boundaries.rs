@@ -259,7 +259,7 @@ fn classified_provider_cards_have_stable_wire_kinds() {
         );
         failure.classification.category = category;
         failure.classification.request_id = Some("request-a".into());
-        let card = failure.card("turn:error", None, "Fixture failure");
+        let card = json!(failure.card("turn:error", None, "Fixture failure"));
         assert_eq!(card["kind"], kind);
         assert_eq!(card["request_id"], "request-a");
         assert_schema("content", "content", &json!([card]));
@@ -278,7 +278,7 @@ fn a_quiet_stream_has_its_own_error_card() {
         },
         42,
     );
-    let card = failure.card("turn:error", None, &failure.stream.message);
+    let card = json!(failure.card("turn:error", None, &failure.stream.message));
     assert_eq!(card["kind"], "stream-timeout");
     assert!(
         card["next_step"]

@@ -11,7 +11,7 @@ use vis_tools::{AttachmentData, AttachmentDraft, Attachments, Caller, Error, Med
 struct InvocationOwner {
     run: Run,
     iteration: u64,
-    index: usize,
+    index: u64,
     tool_call: String,
     provider: Option<String>,
 }
@@ -59,7 +59,7 @@ impl Active {
         Some((owner.run.clone(), owner.iteration))
     }
 
-    pub(crate) fn form(&self, session: &str) -> Option<(Run, u64, usize)> {
+    pub(crate) fn form(&self, session: &str) -> Option<(Run, u64, u64)> {
         let owner = self.0.lock().ok()?;
         let owner = owner.as_ref().filter(|o| o.run.session_id == session)?;
         Some((owner.run.clone(), owner.iteration, owner.index))
@@ -69,7 +69,7 @@ impl Active {
         &self,
         session: &str,
         activation: &str,
-    ) -> Option<(usize, String)> {
+    ) -> Option<(u64, String)> {
         let owner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let owner = owner
             .as_ref()

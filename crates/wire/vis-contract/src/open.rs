@@ -1,6 +1,6 @@
 //! JSON that the contract leaves open, and the readers of the generated unions.
 
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
 /// Any JSON. Only a place that the contract leaves open has this type.
@@ -24,4 +24,16 @@ pub(crate) fn field<T: DeserializeOwned>(
 
 pub(crate) fn exact<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|error| error.to_string())
+}
+
+/// Reads a field of a stored row. A value of another shape reads as the default, so that a row of
+/// an older gateway stays readable.
+///
+/// # Errors
+/// The value is not JSON.
+pub fn or_default<'de, T: Default + DeserializeOwned, D: Deserializer<'de>>(
+    row: D,
+) -> Result<T, D::Error> {
+    let value = Value::deserialize(row)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }

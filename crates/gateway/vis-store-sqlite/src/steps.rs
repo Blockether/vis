@@ -3,9 +3,11 @@
 
 use crate::types::*;
 use crate::{Result, SqliteStore, now_ms, packed_json, rows, turns::latest_run};
-use rusqlite::{Connection, params};
-use serde_json::{Map, Value};
+use rusqlite::{Connection, Row, params};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use vis_contract::gateway::{Step, StepBlock, StepRecord, StepRevision, StepStatus};
+use vis_contract::ids::StepId;
 
 /// Write one step of the turn state `state`.
 fn upsert(db: &Connection, state: &str, step: &PackedStep) -> Result<()> {
@@ -20,7 +22,7 @@ fn upsert(db: &Connection, state: &str, step: &PackedStep) -> Result<()> {
             state,
             step.position,
             step.revision,
-            step.status,
+            step.status.wire(),
             packed_json::column(&step.view),
             now_ms()
         ],
@@ -28,106 +30,101 @@ fn upsert(db: &Connection, state: &str, step: &PackedStep) -> Result<()> {
     Ok(())
 }
 
-/// The calls that wait to run. Only the stored open step has them (`vis_engine::step_view`).
-const WAITING: &str = "waiting";
-
-pub(crate) fn is_running(step: &Value) -> bool {
-    step["status"] == "running"
+/// The short columns of the row of a step of `turn`.
+fn revision(r: &Row<'_>, turn: &str) -> rusqlite::Result<StepRevision> {
+    let position = r.get("position")?;
+    let status: String = r.get("status")?;
+    Ok(StepRevision {
+        id: StepId::at(turn, position),
+        position,
+        revision: r.get("revision")?,
+        status: StepStatus::from_wire(&status).unwrap_or(StepStatus::Interrupted),
+    })
 }
 
-/// Take the field `key` out of `value`, or null.
-fn take(value: &mut Value, key: &str) -> Value {
-    value.get_mut(key).map(Value::take).unwrap_or_default()
+/// A step that only its short columns still tell about, so that one bad row never hides a turn.
+fn bare(row: StepRevision) -> Step {
+    Step::new(row.id, row.position, row.revision, row.status, Vec::new())
 }
 
-/// Close a running step and its running blocks with `status`. A call that never started
-/// becomes a block. The start of a call whose reply did not complete goes away.
-pub(crate) fn closed(step: &mut Value, status: &str) {
-    step["status"] = status.into();
-    step["revision"] = step["revision"]
-        .as_i64()
-        .unwrap_or_default()
-        .saturating_add(1)
-        .into();
-    let waiting = step.as_object_mut().and_then(|row| row.remove(WAITING));
-    let Some(blocks) = step["blocks"].as_array_mut() else {
-        return;
+fn record(r: &Row<'_>, turn: &str) -> rusqlite::Result<StepRecord> {
+    let view = packed_json::json(r, "view")?;
+    Ok(match view.and_then(StepRecord::read) {
+        Some(record) => record,
+        None => bare(revision(r, turn)?).into(),
+    })
+}
+
+/// The step that a client gets. The calls that wait show only when the step is closed.
+fn step(r: &Row<'_>, row: &StepRevision) -> rusqlite::Result<Option<Step>> {
+    let Some(text) = packed_json::text(r, "view")? else {
+        return Ok(None);
     };
-    blocks.retain(|block| block["status"] != "running" || block.get("started_at").is_some());
-    for block in blocks.iter_mut() {
-        if block["status"] == "running" {
-            block["status"] = status.into();
-        }
+    if let Ok(step) = serde_json::from_slice(&text) {
+        return Ok(Some(step));
     }
-    let never_ran = if status == "interrupted" {
-        status
-    } else {
-        "cancelled"
-    };
-    if let Some(Value::Array(waiting)) = waiting {
-        blocks.extend(waiting.into_iter().map(|mut call| {
-            if let Some(call) = call.as_object_mut() {
-                call.insert("status".into(), never_ran.into());
-            }
-            call
-        }));
+    let step = packed_json::json(r, "view")?.and_then(Step::read);
+    Ok(Some(step.unwrap_or_else(|| bare(row.clone()))))
+}
+
+/// Close a step that no gateway runs any more.
+pub(crate) fn closed(record: &mut StepRecord, status: StepStatus) {
+    if record.step.status == StepStatus::Running {
+        record.step.revision = record.step.revision.saturating_add(1);
+        record.close(status, None);
     }
 }
 
 /// Close each running step of the turn state `state` with `status`.
-pub(crate) fn close(db: &Connection, status: &str, state: &str) -> Result<usize> {
-    let open = rows(
-        db,
-        "SELECT view FROM session_turn_step WHERE session_turn_state_id=?1 AND status='running'",
-        [state],
-        |r| Ok(packed_json::json(r, "view")?.unwrap_or_default()),
-    )?;
+pub(crate) fn close(db: &Connection, status: StepStatus, state: &str) -> Result<usize> {
+    let open = steps_where(db, state, "AND p.status='running'")?;
     let count = open.len();
-    for mut step in open {
-        closed(&mut step, status);
-        upsert(db, state, &PackedStep::new(&step)?)?;
+    for (_, mut record) in open {
+        closed(&mut record, status);
+        upsert(db, state, &PackedStep::new(&record)?)?;
     }
     Ok(count)
 }
 
-/// Give a copied step and its blocks the ids of the turn `turn`.
-pub(crate) fn rename(step: &mut Value, turn: &str) {
-    let id = format!("{turn}:{}", step["position"].as_i64().unwrap_or_default());
-    for block in step["blocks"].as_array_mut().into_iter().flatten() {
-        block["id"] = format!("{id}:{}", block["index"].as_i64().unwrap_or_default()).into();
-    }
-    step["id"] = id.into();
+/// A step after the id of its model call.
+type Linked = (Option<String>, StepRecord);
+
+/// The stored steps of one turn state.
+pub(crate) fn state_steps(db: &Connection, state: &str) -> Result<Vec<Linked>> {
+    steps_where(db, state, "")
 }
 
-/// The stored steps of one turn state, with the model call of each.
-pub(crate) fn state_steps(db: &Connection, state: &str) -> Result<Vec<StoredStep>> {
+fn steps_where(db: &Connection, state: &str, only: &str) -> Result<Vec<Linked>> {
     rows(
         db,
-        "SELECT position,iteration_id,view FROM session_turn_step WHERE session_turn_state_id=?1 ORDER BY position",
+        &format!(
+            "SELECT s.session_turn_soul_id turn,p.position,p.revision,p.status,p.iteration_id,p.view
+             FROM session_turn_step p JOIN session_turn_state s ON s.id=p.session_turn_state_id
+             WHERE p.session_turn_state_id=?1 {only} ORDER BY p.position"
+        ),
         [state],
         |r| {
-            Ok(StoredStep {
-                position: r.get(0)?,
-                iteration_id: r.get(1)?,
-                step: packed_json::json(r, "view")?.unwrap_or_default(),
-            })
+            Ok((
+                r.get("iteration_id")?,
+                record(r, &r.get::<_, String>("turn")?)?,
+            ))
         },
     )
 }
 
-/// Write a copy of `source` into `state`. An open step of the copy is cancelled.
+/// Write a copy of `record` into `state`. An open step of the copy is cancelled.
 pub(crate) fn put_copy(
     db: &Connection,
     state: &str,
     turn: &str,
-    mut source: StoredStep,
+    mut record: StepRecord,
+    call: Option<&str>,
 ) -> Result<()> {
-    if is_running(&source.step) {
-        closed(&mut source.step, "cancelled");
-    }
-    rename(&mut source.step, turn);
-    upsert(db, state, &PackedStep::new(&source.step)?)?;
-    link(db, state, source.position, source.iteration_id.as_deref())
+    closed(&mut record, StepStatus::Cancelled);
+    record.step.move_to(turn);
+    let step = PackedStep::new(&record)?;
+    upsert(db, state, &step)?;
+    link(db, state, step.position, call)
 }
 
 /// Name the model call of the step at `position`.
@@ -150,7 +147,7 @@ pub(crate) fn turns_steps_on(
     let mut found: BTreeMap<String, Vec<StoredStep>> =
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
     for batch in ids.chunks(500) {
-        for (turn, mut step) in rows(
+        for (turn, step) in rows(
             db,
             "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
                  WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
@@ -164,25 +161,15 @@ pub(crate) fn turns_steps_on(
             params![serde_json::to_string(batch)?, newest],
             |r| {
                 let turn: String = r.get(0)?;
-                let position: i64 = r.get(1)?;
-                let step = match packed_json::json(r, "view")? {
-                    Some(step) => step,
-                    None => serde_json::json!({"id":format!("{turn}:{position}"),"position":position,
-                        "revision":r.get::<_, i64>(3)?,"status":r.get::<_, String>(4)?}),
+                let revision = revision(r, &turn)?;
+                let stored = StoredStep {
+                    iteration_id: r.get("iteration_id")?,
+                    step: step(r, &revision)?,
+                    revision,
                 };
-                Ok((
-                    turn,
-                    StoredStep {
-                        position,
-                        iteration_id: r.get(2)?,
-                        step,
-                    },
-                ))
+                Ok((turn, stored))
             },
         )? {
-            if let Some(view) = step.step.as_object_mut() {
-                view.remove(WAITING);
-            }
             found.entry(turn).or_default().push(step);
         }
     }
@@ -207,16 +194,15 @@ pub(crate) fn unfinished_on(
                  EXCEPT SELECT i.session_turn_state_id,i.position FROM latest
                  JOIN session_turn_iteration i ON i.session_turn_state_id=latest.state
                  WHERE i.status!='interrupted')
-             SELECT latest.turn,p.position,p.view FROM open
+             SELECT latest.turn,p.position,p.revision,p.status,p.view FROM open
              JOIN latest ON latest.state=open.state
              JOIN session_turn_step p ON p.session_turn_state_id=open.state AND p.position=open.position
              WHERE p.iteration_id IS NULL ORDER BY p.position",
             [serde_json::to_string(batch)?],
             |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    unfinished(r.get(1)?, packed_json::json(r, "view")?.unwrap_or_default()),
-                ))
+                let turn: String = r.get(0)?;
+                let step = unfinished(r.get(1)?, record(r, &turn)?);
+                Ok((turn, step))
             },
         )? {
             found.entry(turn).or_default().push(step);
@@ -225,52 +211,44 @@ pub(crate) fn unfinished_on(
     Ok(found)
 }
 
-/// The replay data of a step view whose model call was not saved.
-fn unfinished(position: i64, mut view: Value) -> ReplayIteration {
-    if is_running(&view) {
-        closed(&mut view, "interrupted");
-    }
-    let list = |value: Value| {
-        let Value::Array(items) = value else {
-            return Vec::new();
-        };
-        items
-    };
-    let mut blocks = list(take(&mut view, "blocks"));
+/// The replay data of a step whose model call was not saved.
+fn unfinished(position: i64, mut record: StepRecord) -> ReplayIteration {
+    closed(&mut record, StepStatus::Interrupted);
+    let mut step = record.step;
     // The calls that never started are after the ones that ran.
-    blocks.sort_by_key(|block| block["index"].as_u64());
+    step.blocks.sort_by_key(|block| block.index);
+    let input = step.user_input.unwrap_or_default();
     ReplayIteration {
         position,
-        forms: blocks.into_iter().map(form).collect(),
-        assistant_prose: view
-            .get("assistant_prose")
-            .and_then(Value::as_str)
-            .filter(|text| !text.trim().is_empty())
-            .map(str::to_owned),
-        user_input: list(take(&mut view, "user_input")),
+        forms: step.blocks.into_iter().map(form).collect(),
+        assistant_prose: step.assistant_prose.filter(|text| !text.trim().is_empty()),
+        user_input: input.into_iter().map(|input| json!(input)).collect(),
         is_unfinished: true,
     }
 }
 
-fn form(mut block: Value) -> Value {
-    let mut form = Map::new();
-    form.insert("src".into(), take(&mut block, "code"));
-    for key in ["tool_call_id", "stdout", "error"] {
-        if let Some(value) = block.get_mut(key) {
-            form.insert(key.into(), value.take());
-        }
-    }
-    if matches!(
-        block.get("status").and_then(Value::as_str),
-        Some("cancelled" | "interrupted")
-    ) {
-        let unfinished = if block.get("started_at").is_some() {
+/// The stored form of a call.
+fn form(block: StepBlock) -> Value {
+    let unfinished = match block.status {
+        StepStatus::Cancelled | StepStatus::Interrupted => Some(if block.started_at.is_some() {
             "interrupted"
         } else {
             "not_run"
-        };
-        form.insert("unfinished".into(), unfinished.into());
-    }
+        }),
+        StepStatus::Running | StepStatus::Done | StepStatus::Failed => None,
+    };
+    let fields = [
+        ("tool_call_id", block.tool_call_id),
+        ("stdout", block.stdout),
+        ("error", block.error),
+        ("unfinished", unfinished.map(str::to_owned)),
+    ];
+    let mut form = Map::from_iter([("src".to_owned(), json!(block.code.value()))]);
+    form.extend(
+        fields
+            .into_iter()
+            .filter_map(|(key, value)| Some((key.to_owned(), value?.into()))),
+    );
     Value::Object(form)
 }
 
@@ -322,7 +300,7 @@ impl StepStore for SqliteStore {
             )?;
             let mut count = 0_usize;
             for state in open.iter().filter(|state| !keep.contains(state)) {
-                count = count.saturating_add(close(db, "interrupted", state)?);
+                count = count.saturating_add(close(db, StepStatus::Interrupted, state)?);
             }
             Ok(count)
         })

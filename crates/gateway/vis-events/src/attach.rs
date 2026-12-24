@@ -4,9 +4,17 @@ use crate::{Event, Kind};
 
 #[cfg(test)]
 mod fixtures;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use vis_codec::wire::canonical_json_len;
+use vis_contract::{
+    gateway::{
+        BlockUpdated, Step, StepBlock, StepRevision, StepStatus, StepText, StepTextField,
+        StepUpdated, TraceRun,
+    },
+    ids::StepId,
+};
 
 pub use crate::attach_limits::{
     ATTACH_CONTROL_BODY_BYTES, ATTACH_MATERIALIZE_MS, ATTACH_MATERIALIZE_READS,
@@ -256,14 +264,9 @@ fn payload(frame: &Value) -> Value {
     payload
 }
 
-fn revision_of(step: &Value) -> Value {
-    json!({"id":step["id"],"position":step["position"],"revision":step["revision"],"status":step["status"]})
-}
-
 /// Put the revision of one step at its position.
-fn place(steps: &mut Vec<Value>, row: Value) {
-    let position = row.get("position").and_then(Value::as_u64);
-    match steps.binary_search_by_key(&position, |held| held["position"].as_u64()) {
+fn place(steps: &mut Vec<StepRevision>, row: StepRevision) {
+    match steps.binary_search_by_key(&row.position, |held| held.position) {
         Ok(at) => {
             if let Some(held) = steps.get_mut(at) {
                 *held = row;
@@ -280,9 +283,9 @@ pub struct LiveTurn {
     turn_id: String,
     start: Value,
     is_start_truncated: bool,
-    steps: Vec<Value>,
+    steps: Vec<StepRevision>,
     /// The open step, or the last closed one. `None` after a change that did not fit it.
-    step: Option<Value>,
+    step: Option<Step>,
     progress: Option<Value>,
     max_step_bytes: usize,
 }
@@ -293,20 +296,15 @@ impl LiveTurn {
     }
 
     /// The open step of the turn, or its last closed one.
-    pub fn step(&self) -> Option<&Value> {
+    pub fn step(&self) -> Option<&Step> {
         self.step.as_ref()
     }
 
     /// Add the revisions of steps that an earlier run of this turn stored.
-    pub fn seed_steps(&mut self, revisions: &[Value]) {
+    pub fn seed_steps(&mut self, revisions: Vec<StepRevision>) {
         for row in revisions {
-            let position = row["position"].as_u64();
-            if !self
-                .steps
-                .iter()
-                .any(|held| held["position"].as_u64() == position)
-            {
-                place(&mut self.steps, row.clone());
+            if !self.steps.iter().any(|held| held.position == row.position) {
+                place(&mut self.steps, row);
             }
         }
     }
@@ -343,8 +341,21 @@ impl LiveTurn {
         };
         match event.kind() {
             Some(kind) if kind.is_terminal() => *state = None,
-            Some(Kind::StepUpdated) => Arc::make_mut(held).updated(value),
-            Some(Kind::BlockUpdated | Kind::StepText) => Arc::make_mut(held).changed(value),
+            Some(Kind::StepUpdated) => {
+                if let Ok(event) = StepUpdated::deserialize(value) {
+                    Arc::make_mut(held).updated(event);
+                }
+            }
+            Some(Kind::BlockUpdated) => {
+                if let Ok(event) = BlockUpdated::deserialize(value) {
+                    Arc::make_mut(held).changed(Change::from(event));
+                }
+            }
+            Some(Kind::StepText) => {
+                if let Ok(event) = StepText::deserialize(value) {
+                    Arc::make_mut(held).changed(Change::from(event));
+                }
+            }
             Some(Kind::TurnProgress)
                 if !["silent_ms", "busy_ms", "deadline_in_ms"]
                     .into_iter()
@@ -356,34 +367,25 @@ impl LiveTurn {
         }
     }
 
-    fn updated(&mut self, value: &Value) {
-        if let Some(previous) = value.get("previous") {
-            place(&mut self.steps, previous.clone());
+    fn updated(&mut self, event: StepUpdated) {
+        if let Some(previous) = event.previous {
+            place(&mut self.steps, previous);
         }
-        let step = &value["step"];
-        place(&mut self.steps, revision_of(step));
-        self.step = Some(step.clone());
+        place(&mut self.steps, StepRevision::from(&event.step));
+        self.step = Some(event.step);
     }
 
-    /// Apply `block.updated` or `step.text` to the step that has its base revision.
-    fn changed(&mut self, value: &Value) {
-        let id = &value["step_id"];
-        let fits = self
-            .step
-            .as_ref()
-            .is_some_and(|step| step["id"] == *id && step["revision"] == value["base_revision"]);
-        let applied = fits && self.step.as_mut().is_some_and(|step| change(step, value));
-        if applied {
-            if let Some(row) = self.step.as_ref().map(revision_of) {
-                place(&mut self.steps, row);
-            }
-            return;
-        }
-        if let Some(row) = self.steps.iter_mut().find(|row| row["id"] == *id) {
-            row["revision"] = value["revision"].clone();
-        }
-        if self.step.as_ref().is_some_and(|step| step["id"] == *id) {
-            self.step = None;
+    /// Apply a change to the step that has its base revision.
+    fn changed(&mut self, change: Change) {
+        let (id, revision) = (change.step_id.clone(), change.revision);
+        let held = self.step.take_if(|step| step.id == id);
+        let base = change.base_revision;
+        let step = held.filter(|step| step.revision == base);
+        if let Some(step) = step.and_then(|step| change.apply(step)) {
+            place(&mut self.steps, StepRevision::from(&step));
+            self.step = Some(step);
+        } else if let Some(row) = self.steps.iter_mut().find(|row| row.id == id) {
+            row.revision = revision;
         }
     }
 
@@ -393,13 +395,15 @@ impl LiveTurn {
         let open_step = self
             .step
             .as_ref()
-            .filter(|step| step["status"] == "running" && bytes(step) <= self.max_step_bytes);
+            .filter(|step| step.status == StepStatus::Running)
+            .map(|step| json!(step))
+            .filter(|step| bytes(step) <= self.max_step_bytes);
         let optional = [
             (
                 "is_start_truncated",
                 self.is_start_truncated.then_some(Value::Bool(true)),
             ),
-            ("open_step", open_step.cloned()),
+            ("open_step", open_step),
             ("progress", self.progress.clone()),
         ];
         if let Some(fields) = wire.as_object_mut() {
@@ -413,34 +417,71 @@ impl LiveTurn {
     }
 }
 
-fn change(step: &mut Value, value: &Value) -> bool {
-    if let Some(block) = value.get("block") {
-        let Some(blocks) = step["blocks"].as_array_mut() else {
-            return false;
-        };
-        match blocks.iter_mut().find(|held| held["id"] == block["id"]) {
-            Some(held) => *held = block.clone(),
-            None => blocks.push(block.clone()),
+/// One change of the open step, from `block.updated` or `step.text`.
+struct Change {
+    step_id: StepId,
+    base_revision: u64,
+    revision: u64,
+    run: Option<TraceRun>,
+    data: ChangeData,
+}
+
+enum ChangeData {
+    Block(Box<StepBlock>),
+    Text {
+        field: StepTextField,
+        offset: u64,
+        tail: String,
+    },
+}
+
+impl From<BlockUpdated> for Change {
+    fn from(event: BlockUpdated) -> Self {
+        Self {
+            step_id: event.step_id,
+            base_revision: event.base_revision,
+            revision: event.revision,
+            run: event.run,
+            data: ChangeData::Block(Box::new(event.block)),
         }
-    } else {
-        let (Some(field), Some(offset), Some(tail)) = (
-            value["field"].as_str(),
-            value["offset"].as_u64(),
-            value["text"].as_str(),
-        ) else {
-            return false;
-        };
-        let held = step[field].as_str().unwrap_or_default();
-        let Some(prefix) = utf16_position(held, offset).and_then(|end| held.get(..end)) else {
-            return false;
-        };
-        step[field] = Value::String(format!("{prefix}{tail}"));
     }
-    step["revision"] = value["revision"].clone();
-    if let Some(run) = value.get("run") {
-        step["run"] = run.clone();
+}
+
+impl From<StepText> for Change {
+    fn from(event: StepText) -> Self {
+        Self {
+            step_id: event.step_id,
+            base_revision: event.base_revision,
+            revision: event.revision,
+            run: event.run,
+            data: ChangeData::Text {
+                field: event.field,
+                offset: event.offset,
+                tail: event.text,
+            },
+        }
     }
-    true
+}
+
+impl Change {
+    /// The step with this change, or `None` when the text does not start in the held one.
+    fn apply(self, mut step: Step) -> Option<Step> {
+        match self.data {
+            ChangeData::Block(block) => step.put_block(*block),
+            ChangeData::Text {
+                field,
+                offset,
+                tail,
+            } => {
+                let held = step.text(field);
+                let prefix = held.get(..utf16_position(held, offset)?)?;
+                step.set_text(field, format!("{prefix}{tail}"));
+            }
+        }
+        step.revision = self.revision;
+        step.run = self.run.or(step.run);
+        Some(step)
+    }
 }
 
 fn utf16_position(text: &str, offset: u64) -> Option<usize> {

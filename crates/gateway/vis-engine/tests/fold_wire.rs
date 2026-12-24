@@ -97,10 +97,8 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
             json!({(source_key):code.replace("Łódź checked", "[gist omitted]")})
         );
         assert_eq!(steps[1].stored_forms(), before);
-        assert_eq!(
-            vis_engine::step_view::from_step("turn", &steps[1])["blocks"][0]["code"],
-            code
-        );
+        let block = vis_engine::step_view::form_block("b".into(), 0, &steps[1].forms[0]);
+        assert_eq!(block.code.value().unwrap(), &code);
         assert_eq!(
             messages,
             project_history(&[], &steps, 1, None, std::slice::from_ref(&intent))

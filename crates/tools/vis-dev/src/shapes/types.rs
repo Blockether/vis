@@ -55,6 +55,14 @@ pub(super) struct Variant {
     pub is_open: bool,
 }
 
+impl Variant {
+    /// A variant that can leave fields out has its own struct, so that code can make one from
+    /// the required fields.
+    pub fn is_struct(&self) -> bool {
+        self.fields.iter().any(|field| !field.is_required)
+    }
+}
+
 pub(super) struct Branch {
     pub json: Json,
     pub kind: Kind,

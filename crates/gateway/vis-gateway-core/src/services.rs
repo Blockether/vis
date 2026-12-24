@@ -152,6 +152,15 @@ pub trait Routing: Send + Sync {
     }
 }
 
+/// What the calls of a running block did until now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockActivity {
+    /// The step and the block that run.
+    pub position: u64,
+    pub index: u64,
+    pub activity: vis_contract::activity::Projection,
+}
+
 /// Running work, journal cursors and event delivery use one event hub.
 pub trait Events: Send + Sync {
     fn hub(&self) -> &vis_events::Hub;
@@ -191,11 +200,7 @@ pub trait Events: Send + Sync {
         })
     }
     /// New Activity of a running block. It reaches the step that the turn runs.
-    fn block_activity<'a>(
-        &'a self,
-        _sid: &'a str,
-        _fields: vis_events::Fields,
-    ) -> ApiFuture<'a, ()> {
+    fn block_activity<'a>(&'a self, _sid: &'a str, _change: BlockActivity) -> ApiFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
     /// Load a session for a new reader. `None` means that it does not exist.

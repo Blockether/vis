@@ -2,6 +2,10 @@
 
 use std::collections::BTreeMap;
 use vis_codec::lock::Lock;
+use vis_contract::{
+    content::Block,
+    gateway::{IterationAttachment, StepRevision, StepUserInput},
+};
 use vis_llm::pricing as cost;
 mod audio;
 #[cfg(test)]
@@ -202,9 +206,9 @@ struct Session {
 
 #[derive(Default)]
 struct Observation {
-    user_input: Option<Value>,
+    user_input: Option<Vec<StepUserInput>>,
     /// Files that the model calls of each step saved, by position.
-    attachments: BTreeMap<u64, Value>,
+    attachments: BTreeMap<u64, Vec<IterationAttachment>>,
     seq: Option<u64>,
     terminal_content: Option<Value>,
     selected: Option<canonical::Route>,
@@ -215,20 +219,6 @@ struct Observation {
     side_calls: Vec<compaction::usage::SideCall>,
 }
 impl Observation {
-    /// The files of a step go into the step that is stored and the step that is sent.
-    /// Only a saved file has the call and the index that a client loads it by.
-    fn place_files(&self, step: &mut Value) {
-        let saved = step["position"]
-            .as_u64()
-            .and_then(|at| self.attachments.get(&at));
-        if let Some(fields) = step.as_object_mut() {
-            fields.shift_remove("attachments");
-            if let Some(files) = saved {
-                fields.insert("attachments".into(), files.clone());
-            }
-        }
-    }
-
     fn take_usage(
         &mut self,
         record: &Record,
@@ -1040,9 +1030,10 @@ impl NativeTurns {
             }
             let mut queue = slot.queue.clone();
             queue.set_draining(this.draining());
-            let answer = content.iter().rev().find(|part| part["type"] == "prose")
-                .and_then(|part| part["markdown"].as_str())
-                .map(|text| text.chars().take(3000).collect::<String>());
+            let answer = content.iter().rev().find_map(|part| match part {
+                Block::Prose { markdown, .. } => Some(markdown.chars().take(3000).collect::<String>()),
+                _ => None,
+            });
             let effects = queue.settle(&id, landing, this.wall_ms(), count, content);
             if let Err(error) = this
                 .transition(&mut slot, queue, effects, &facts, state.clone())
@@ -1938,7 +1929,7 @@ impl NativeTurns {
                     val["status"] = json!("suspended");
                 }
                 let route = self.0.store.turn_route(sid.clone(), tid.clone()).await?;
-                if let (Some(fields), Value::Object(route)) = (val.as_object_mut(), route) {
+                if let (Some(fields), Value::Object(route)) = (val.as_object_mut(), json!(route)) {
                     fields.extend(route);
                 }
                 let observed = slot.observations.get(&tid);
@@ -2200,7 +2191,7 @@ impl driver::Journal for NativeTurns {
 type Observed = (
     Option<usage::RequestHealth>,
     Vec<compaction::usage::SideCall>,
-    Option<Value>,
+    Option<Vec<StepUserInput>>,
 );
 
 /// Add the costs of the cache warms and of the side calls to the request health.
@@ -2216,17 +2207,7 @@ fn with_side_costs(
 }
 
 impl NativeTurns {
-    async fn save(&self, run: &Run, mut record: Record) -> Result<(), RunError> {
-        if let Record::View(step) = &mut record
-            && let Some(row) = self
-                .session(&run.session_id)
-                .lock()
-                .await
-                .observations
-                .get(&run.turn_id)
-        {
-            row.place_files(step);
-        }
+    async fn save(&self, run: &Run, record: Record) -> Result<(), RunError> {
         let (health, side, user_input) = self.take_observed(run, &record).await;
         let step = match &record {
             Record::Step(step) => Some(step),
@@ -2359,7 +2340,7 @@ impl NativeTurns {
         total
     }
 
-    async fn keep_files(&self, run: &Run, position: u64, files: Vec<Value>) {
+    async fn keep_files(&self, run: &Run, position: u64, files: Vec<IterationAttachment>) {
         self.session(&run.session_id)
             .lock()
             .await
@@ -2367,7 +2348,7 @@ impl NativeTurns {
             .entry(run.turn_id.clone())
             .or_default()
             .attachments
-            .insert(position, Value::Array(files));
+            .insert(position, files);
     }
 
     async fn add_cost(&self, run: &Run, cost: cost::Breakdown) {
@@ -2388,7 +2369,7 @@ impl driver::Events for NativeTurns {
     }
 }
 impl NativeTurns {
-    async fn publish_run(&self, run: &Run, mut event: Event) -> Result<(), RunError> {
+    async fn publish_run(&self, run: &Run, event: Event) -> Result<(), RunError> {
         let current = self
             .0
             .runs
@@ -2400,17 +2381,6 @@ impl NativeTurns {
             });
         if !current {
             return Err(RunError::StaleRun);
-        }
-        if event.kind == "step.updated"
-            && let Some(row) = self
-                .session(&run.session_id)
-                .lock()
-                .await
-                .observations
-                .get(&run.turn_id)
-            && let Some(step) = event.payload.get_mut("step")
-        {
-            row.place_files(step);
         }
         let has_started = event.kind == "turn.started";
         let has_ended = matches!(
@@ -2467,11 +2437,8 @@ impl NativeTurns {
         let steps = store.turn_steps(run.session_id.clone(), run.turn_id.clone());
         let steps = steps.await.ok().flatten().unwrap_or_default();
         if !steps.is_empty() {
-            let revisions: Vec<_> = steps
-                .iter()
-                .map(vis_engine::step_view::revision_of)
-                .collect();
-            hub.seed_steps(&run.session_id, &run.turn_id, &revisions);
+            let revisions: Vec<_> = steps.iter().map(StepRevision::from).collect();
+            hub.seed_steps(&run.session_id, &run.turn_id, revisions);
         }
     }
 }
@@ -2557,10 +2524,8 @@ impl NativeTurns {
             .await
         {
             Ok(Some(steps)) => {
-                payload["steps"] = steps
-                    .iter()
-                    .map(vis_engine::step_view::revision_of)
-                    .collect();
+                let steps: Vec<_> = steps.iter().map(StepRevision::from).collect();
+                payload["steps"] = json!(steps);
             }
             Ok(None) => {}
             Err(store) => {
@@ -2628,7 +2593,7 @@ struct TurnPolicy {
     view_revision: Lock<Option<crate::view_store::NotesRevision>>,
     due: Lock<Vec<i64>>,
     /// The queued input of the next step, and that step's position.
-    delivered: Lock<(u64, Vec<Value>)>,
+    delivered: Lock<(u64, Vec<StepUserInput>)>,
     /// Open requests the answer gate refused once; the same set passes.
     refused_requests: Lock<Option<Vec<i64>>>,
     resumed: bool,
@@ -2906,7 +2871,7 @@ impl driver::Policy for TurnPolicy {
         !self.voice
     }
 
-    async fn presentation(&self, reply: &canonical::FinalResponse) -> Option<Vec<Value>> {
+    async fn presentation(&self, reply: &canonical::FinalResponse) -> Option<Vec<Block>> {
         self.voice.then(|| voice::records(reply))
     }
 
@@ -3064,9 +3029,18 @@ impl driver::Policy for TurnPolicy {
         self.host.0.events.set_steps(&self.sid, steps);
     }
 
-    fn delivered_input(&self, _: &Run, iteration: u64) -> Vec<Value> {
+    fn delivered_input(&self, _: &Run, iteration: u64) -> Vec<StepUserInput> {
         let (at, rows) = self.delivered.take();
         if at == iteration { rows } else { Vec::new() }
+    }
+
+    async fn saved_files(&self, run: &Run, position: u64) -> Vec<IterationAttachment> {
+        let session = self.host.session(&run.session_id);
+        let mut slot = session.lock().await;
+        slot.observations
+            .get_mut(&run.turn_id)
+            .and_then(|row| row.attachments.remove(&position))
+            .unwrap_or_default()
     }
 
     fn started(&self) {
@@ -3193,7 +3167,7 @@ impl driver::Policy for TurnPolicy {
         Ok(Claim::Granted)
     }
 
-    async fn answer_gate(&self, _candidate: &[Value]) -> AnswerGate {
+    async fn answer_gate(&self, _candidate: &[Block]) -> AnswerGate {
         if self.interactive
             && !self.child
             && self.host.gateway().is_some_and(|gw| {
@@ -3328,12 +3302,12 @@ impl driver::Policy for TurnPolicy {
         state.queue = queue;
         state.keep_committed_receipts();
         // Save the same ordered, byte-free rows that the live step shows.
-        let rows: Vec<Value> = delivery.iter().map(queue::Delivery::user_input).collect();
+        let rows: Vec<_> = delivery.iter().map(queue::Delivery::user_input).collect();
         state
             .observations
             .entry(run.turn_id.clone())
             .or_default()
-            .user_input = Some(Value::Array(rows.clone()));
+            .user_input = Some(rows.clone());
         self.delivered.replace((index, rows));
         let _ = self.host.effects(&run.session_id, events).await;
         drop(state);

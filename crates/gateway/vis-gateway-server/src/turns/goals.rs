@@ -198,7 +198,10 @@ pub(super) async fn halt(policy: &TurnPolicy) -> Result<Option<driver::Halt>, Ru
     policy.goal.lock().current = current;
     Ok(halt.map(|halt| driver::Halt {
         status: halt.status,
-        content: vec![json!({"type":"prose","markdown":halt.answer})],
+        content: vec![Block::Prose {
+            id: format!("{}:goal", policy.turn_id),
+            markdown: halt.answer.into(),
+        }],
         error: None,
     }))
 }

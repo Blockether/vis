@@ -16,6 +16,7 @@ use tokio::{
     time,
 };
 use vis_codec::lock::Lock;
+use vis_contract::gateway::StepRevision;
 use vis_events::{
     Event, Fields, FleetSnapshot, Hub, Kind, Limits, ReadyMetadata,
     journal::{JournalCursor, JournalError, JournalReceipt, JournalRecord},
@@ -24,7 +25,7 @@ use vis_events::{
 use vis_gateway_core::{
     ApiError,
     ports::{BoxFuture, Clock},
-    services::{ApiFuture, Events, LoadedSession, WorkCall},
+    services::{ApiFuture, BlockActivity, Events, LoadedSession, WorkCall},
     store::{SessionFacts, Store, StoreFuture},
 };
 
@@ -539,8 +540,8 @@ impl NativeEvents {
         // The end names each step, so a client reads the ones that it missed.
         match self.store.turn_steps(sid.into(), tid.into()).await {
             Ok(Some(steps)) => {
-                let steps = steps.iter().map(vis_engine::step_view::revision_of);
-                fields.insert("steps".into(), steps.collect());
+                let steps: Vec<_> = steps.iter().map(StepRevision::from).collect();
+                fields.insert("steps".into(), json!(steps));
             }
             Ok(None) => {}
             Err(error) => glog!(session = sid; "Cannot read the steps of turn {tid}: {error:?}"),
@@ -814,24 +815,14 @@ impl Events for NativeEvents {
         .collect()
     }
 
-    fn block_activity<'a>(&'a self, sid: &'a str, mut fields: Fields) -> ApiFuture<'a, ()> {
+    fn block_activity<'a>(&'a self, sid: &'a str, new: BlockActivity) -> ApiFuture<'a, ()> {
         Box::pin(async move {
             let Some(steps) = self.steps.lock().get(sid).cloned() else {
                 return Ok(());
             };
             let lock = self.lock(sid);
             let order = lock.lock().await;
-            let change = fields["iteration"]
-                .as_u64()
-                .zip(
-                    fields["form_index"]
-                        .as_u64()
-                        .and_then(|i| usize::try_from(i).ok()),
-                )
-                .and_then(|(position, index)| {
-                    let activity = fields.remove("activity")?;
-                    steps.lock().activity(position, index, activity)
-                });
+            let change = steps.lock().activity(new.position, new.index, new.activity);
             let Some(event) = change.map(|change| change.event) else {
                 return Ok(());
             };

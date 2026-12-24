@@ -6,6 +6,10 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
 };
+use vis_contract::{
+    content::Block,
+    gateway::{AttachmentPreview, StepUserInput},
+};
 use vis_gateway_core::ApiError;
 
 mod preview;
@@ -158,8 +162,12 @@ pub struct Turn {
     pub iteration: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content: Option<Vec<Value>>,
+    #[serde(
+        default,
+        deserialize_with = "vis_contract::open::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub content: Option<Vec<Block>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deliver: Option<Deliver>,
     #[serde(flatten)]
@@ -192,8 +200,12 @@ pub struct Presentation {
     pub display_request: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_preview: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachment_previews: Vec<Value>,
+    #[serde(
+        default,
+        deserialize_with = "vis_contract::open::or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub attachment_previews: Vec<AttachmentPreview>,
     /// The editor that holds this queued turn, while the hold is live.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<EditHold>,
@@ -254,7 +266,7 @@ impl Turn {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Previews {
     pub request: Option<String>,
-    pub attachments: Vec<Value>,
+    pub attachments: Vec<AttachmentPreview>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -631,15 +643,15 @@ pub struct Delivery {
 
 impl Delivery {
     /// The `user_input` row of the step that gets this input.
-    pub fn user_input(&self) -> Value {
-        let mut row = json!({"queued_turn_id": self.turn_id, "request": self.presentation.request});
-        if let Some(display) = &self.presentation.display_request {
-            row["display_request"] = json!(display);
+    pub fn user_input(&self) -> StepUserInput {
+        let shown = &self.presentation;
+        let previews = shown.attachment_previews.clone();
+        StepUserInput {
+            queued_turn_id: self.turn_id.as_str().into(),
+            request: shown.request.clone(),
+            display_request: shown.display_request.clone(),
+            attachment_previews: Some(previews).filter(|rows| !rows.is_empty()),
         }
-        if !self.presentation.attachment_previews.is_empty() {
-            row["attachment_previews"] = json!(self.presentation.attachment_previews);
-        }
-        row
     }
 }
 
@@ -1277,7 +1289,7 @@ impl SessionQueue {
         landing: Landing,
         now: u64,
         count: u64,
-        content: Vec<Value>,
+        content: Vec<Block>,
     ) -> QueueEffects {
         let mut effects = QueueEffects::default();
         if self.running() != Some(id) {
@@ -1504,7 +1516,10 @@ mod staged_tests {
         let mut turn = queue.get("turn-1").unwrap().clone();
         turn.turn_id = "large".into();
         turn.presentation.idempotency_key = Some("large".into());
-        turn.content = Some(vec![json!("x".repeat(SETTLED_BYTES))]);
+        turn.content = Some(vec![Block::Prose {
+            id: "answer".into(),
+            markdown: "x".repeat(SETTLED_BYTES),
+        }]);
         queue.turns.insert("large".into(), turn);
         queue.keep_committed_receipts();
         assert!(queue.get("large").is_none());

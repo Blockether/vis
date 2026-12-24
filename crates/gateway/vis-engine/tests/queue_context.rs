@@ -1,4 +1,5 @@
 use serde_json::json;
+use vis_contract::gateway::AttachmentPreview;
 use vis_engine::{
     context::{self, Limits},
     fold::{self, Scope, Universe},
@@ -187,7 +188,7 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
         "display_request":"Alpha","attachments":[{"filename":"a.txt"}]
     }))
     .unwrap();
-    let chip = json!({"filename":"a.txt","media_type":"text/plain","size":5,"size_label":"5B"});
+    let chip = AttachmentPreview::new("a.txt".into(), "text/plain".into(), 5, "5B".into());
     save.previews = Previews {
         request: Some("alpha edited".into()),
         attachments: vec![chip.clone()],

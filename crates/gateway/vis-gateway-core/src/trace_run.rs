@@ -13,126 +13,123 @@
 //!   Adjacent isolated errors with the same type, message and raw data are one run.
 //! - The step after an isolated error opens a run. Other steps join the open run.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+use vis_contract::{
+    content::Block,
+    gateway::{Step, StepError, StepStatus, TraceRun, TraceRunKind},
+};
 
-fn text(value: &Value, key: &str) -> bool {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .is_some_and(|text| !text.trim().is_empty())
+fn has_text(text: Option<&String>) -> bool {
+    text.is_some_and(|text| !text.trim().is_empty())
 }
 
-fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
+fn items<T>(rows: Option<&Vec<T>>) -> &[T] {
+    rows.map_or(&[], Vec::as_slice)
 }
 
 /// Whether a step opens a run.
-pub fn opens(step: &Value) -> bool {
-    let shown = |block: &Value| block.get("type").and_then(Value::as_str) != Some("silence");
-    text(step, "assistant_prose")
-        || items(step, "presentation_content").iter().any(shown)
-        || !items(step, "user_input").is_empty()
-}
-
-/// An error as an object. A block keeps its error as text.
-fn error_object(value: Option<&Value>) -> Option<Value> {
-    let value = value.filter(|value| value.is_object() || value.is_string())?;
-    let message = value.as_str().filter(|text| !text.trim().is_empty());
-    value
-        .is_object()
-        .then(|| value.clone())
-        .or_else(|| Some(json!({ "message": message? })))
+pub fn opens(step: &Step) -> bool {
+    let shown = |block: &Block| !matches!(block, Block::Silence { .. });
+    has_text(step.assistant_prose.as_ref())
+        || items(step.presentation_content.as_ref()).iter().any(shown)
+        || !items(step.user_input.as_ref()).is_empty()
 }
 
 /// The error of a step that has only an error, else `None`.
-pub fn isolated_error(step: &Value) -> Option<Value> {
-    if opens(step) || text(step, "thinking") || !items(step, "attachments").is_empty() {
+pub fn isolated_error(step: &Step) -> Option<StepError> {
+    if opens(step)
+        || has_text(step.thinking.as_ref())
+        || !items(step.attachments.as_ref()).is_empty()
+    {
         return None;
     }
-    let failed = step.get("status").and_then(Value::as_str) == Some("failed");
-    let error = error_object(step.get("error"))
-        .or_else(|| failed.then(|| json!({"message": "The step failed."})));
-    let [block] = items(step, "blocks") else {
-        return error.filter(|_| items(step, "blocks").is_empty());
+    let is_failed = step.status == StepStatus::Failed;
+    let error = step.error.clone();
+    let error = error.or_else(|| is_failed.then(|| StepError::new("The step failed.")));
+    let [block] = step.blocks.as_slice() else {
+        return error.filter(|_| step.blocks.is_empty());
     };
-    let quiet = !["code", "stdout"].iter().any(|key| text(block, key))
-        && block.get("activity").is_none_or(Value::is_null);
-    let block_error = error_object(block.get("error")).filter(|_| quiet)?;
-    error.or(Some(block_error))
+    let is_quiet = !has_text(block.code.value())
+        && !has_text(block.stdout.as_ref())
+        && block.activity.is_none();
+    let message = block.error.as_ref().filter(|_| is_quiet);
+    let message = message.filter(|text| !text.trim().is_empty())?;
+    error.or_else(|| Some(StepError::new(message)))
 }
 
-fn signature(error: &Value) -> Value {
-    let raw = error.get("data").and_then(|data| data.get("raw_data"));
-    json!([error.get("type"), error.get("message"), raw])
+/// What two errors of one run have in common.
+#[derive(Clone, Debug, PartialEq)]
+struct Signature {
+    kind: Option<String>,
+    message: Option<String>,
+    raw: Option<Value>,
+}
+
+impl Signature {
+    fn of(error: &StepError) -> Self {
+        let raw = error.data.as_ref().and_then(|data| data.get("raw_data"));
+        Self {
+            kind: error.r#type.clone(),
+            message: error.message.clone(),
+            raw: raw.cloned(),
+        }
+    }
 }
 
 /// Places steps into runs, one step after the other.
 #[derive(Clone, Debug, Default)]
 pub struct Runs {
-    /// The last run and the signature of its error.
-    last: Option<(u64, Option<Value>)>,
+    /// The head of the last run and the signature of its error.
+    last: Option<(u64, Option<Signature>)>,
 }
 
 impl Runs {
-    /// The run of `step` at `position`, given the steps placed before.
-    pub fn peek(&self, position: u64, step: &Value) -> Value {
-        self.next(position, step).0
+    /// The run of `step`, given the steps placed before.
+    pub fn peek(&self, step: &Step) -> TraceRun {
+        self.next(step).0
     }
 
-    /// Place `step` at `position` and return its run.
-    pub fn place(&mut self, position: u64, step: &Value) -> Value {
-        let (run, head, key) = self.next(position, step);
-        self.last = Some((head, key));
+    /// Place `step` and return its run.
+    pub fn place(&mut self, step: &Step) -> TraceRun {
+        let (run, signature) = self.next(step);
+        self.last = Some((run.head, signature));
         run
     }
 
-    fn next(&self, position: u64, step: &Value) -> (Value, u64, Option<Value>) {
+    fn next(&self, step: &Step) -> (TraceRun, Option<Signature>) {
         if let Some(error) = isolated_error(step) {
-            let key = signature(&error);
+            let signature = Signature::of(&error);
             let head = match &self.last {
-                Some((head, Some(last))) if *last == key => *head,
-                _ => position,
+                Some((head, Some(last))) if *last == signature => *head,
+                _ => step.position,
             };
-            let run = json!({"head": head, "kind": "error", "error": error});
-            return (run, head, Some(key));
+            let mut run = TraceRun::new(head, TraceRunKind::Error);
+            run.error = Some(error);
+            return (run, Some(signature));
         }
         let head = match &self.last {
             Some((head, None)) if !opens(step) => *head,
-            _ => position,
+            _ => step.position,
         };
-        (json!({"head": head, "kind": "steps"}), head, None)
+        (TraceRun::new(head, TraceRunKind::Steps), None)
     }
 }
 
 /// Give the last failed step of a failed turn the error of the turn. The store keeps
 /// only the status of a failed step, so without it the step says only that it failed.
-pub fn stamp_turn_error(steps: &mut [Value], turn_error: Option<&Value>) {
-    let Some(error) = error_object(turn_error) else {
-        return;
-    };
-    let Some(fields) = steps.last_mut().and_then(Value::as_object_mut) else {
-        return;
-    };
-    let failed = fields.get("status").and_then(Value::as_str) == Some("failed");
-    if failed && error_object(fields.get("error")).is_none() {
-        fields.insert("error".into(), error);
+pub fn stamp_turn_error(steps: &mut [Step], turn_error: Option<StepError>) {
+    if let Some(step) = steps.last_mut()
+        && step.status == StepStatus::Failed
+        && step.error.is_none()
+    {
+        step.error = turn_error;
     }
 }
 
 /// Write `run` into each step of one turn, in order.
-pub fn assign(steps: &mut [Value]) {
+pub fn assign(steps: &mut [Step]) {
     let mut runs = Runs::default();
-    for (index, step) in (1..).zip(steps.iter_mut()) {
-        let position = step
-            .get("position")
-            .and_then(Value::as_u64)
-            .unwrap_or(index);
-        let run = runs.place(position, step);
-        if let Some(fields) = step.as_object_mut() {
-            fields.insert("run".into(), run);
-        }
+    for step in steps {
+        step.run = Some(runs.place(step));
     }
 }

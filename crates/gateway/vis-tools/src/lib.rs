@@ -46,6 +46,7 @@ pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};
 
 use page::{Page, Pages, Replay, Window, page_count};
 use serde_json::{Value, json};
+use vis_contract::activity::Row;
 
 /// The peer verifies the namespace and call before dispatch. Never use payload
 /// `session` as the caller. The application session can own several namespaces.
@@ -201,7 +202,7 @@ pub trait Activity {
     fn listing(&self, _caller: &Caller, _listings: &[Listing], _patterns: &[Option<String>]) {}
     fn shell(&self, _caller: &Caller, _snapshot: &Value) {}
     /// One finished call of a file or search verb, as its Activity row.
-    fn call(&self, _caller: &Caller, _row: Value) {}
+    fn call(&self, _caller: &Caller, _row: Row) {}
 }
 
 /// Reserve a new shell Task number for this session across all native actors.
@@ -489,10 +490,8 @@ impl<'a> Tools<'a> {
         if let Some(activity) = self.activity
             && let Some(mut row) = activity_rows::call(replay, result.as_ref().err())
         {
-            if let Some(diff) = diff
-                && let Some(evidence) = row.get_mut("evidence")
-            {
-                *evidence = json!([diff]);
+            if let Some(diff) = diff {
+                row.evidence = vec![diff];
             }
             activity.call(caller, row);
         }

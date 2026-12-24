@@ -112,20 +112,20 @@ impl Printer {
             self.field(&item.module, field, "    ", "pub ");
         }
         self.line("}");
-        self.constructor(item, fields);
+        self.constructor(&item.name, &item.module, fields);
     }
 
     /// `new` takes the required fields.
-    fn constructor(&mut self, item: &Item, fields: &[Field]) {
+    fn constructor(&mut self, name: &str, module: &str, fields: &[Field]) {
         let required: Vec<&Field> = fields.iter().filter(|field| field.is_required).collect();
         if required.len() == fields.len() || !(1..=ARGUMENTS).contains(&required.len()) {
             return;
         }
         let arguments: Vec<String> = required
             .iter()
-            .map(|field| format!("{}: {}", ident(field), self.held(&item.module, field)))
+            .map(|field| format!("{}: {}", ident(field), self.held(module, field)))
             .collect();
-        self.line(&format!("\nimpl {} {{", item.name));
+        self.line(&format!("\nimpl {name} {{"));
         self.line("    /// The required fields. Each other field is absent.");
         self.line("    #[must_use]");
         // Text and lists have a destructor, which a `const fn` may move into a value.
@@ -177,6 +177,10 @@ impl Printer {
                 self.line(&format!("    {variant_name},"));
                 continue;
             }
+            if variant.is_struct() {
+                self.line(&format!("    {variant_name}({name}{variant_name}),"));
+                continue;
+            }
             if let Some(body) = self.short(module, &variant.fields) {
                 self.line(&format!("    {variant_name} {{ {body} }},"));
                 continue;
@@ -188,10 +192,31 @@ impl Printer {
             self.line("    },");
         }
         self.line("}");
+        for variant in variants.iter().filter(|variant| variant.is_struct()) {
+            self.variant_struct(item, variant);
+        }
         self.tag_words(name, variants);
         let fields = joined(variants);
         self.fields_of_all(item, tag, &fields);
         self.read_variants(name, tag, variants, &fields);
+    }
+
+    /// The fields of a variant that can leave some out, with a constructor.
+    fn variant_struct(&mut self, item: &Item, variant: &Variant) {
+        let Item { name, module, .. } = item;
+        let variant_name = title(&plain(&variant.wire));
+        let own = format!("{name}{variant_name}");
+        self.line(&format!("\n/// The fields of `{name}::{variant_name}`."));
+        self.derive(item, item.derives, &["serde::Serialize"]);
+        self.line(&format!("pub struct {own} {{"));
+        for field in &variant.fields {
+            self.field(module, field, "    ", "pub ");
+        }
+        self.line("}");
+        self.constructor(&own, module, &variant.fields);
+        self.line(&format!("\nimpl From<{own}> for {name} {{"));
+        self.line(&format!("    fn from(fields: {own}) -> Self {{"));
+        self.line(&format!("        Self::{variant_name}(fields)\n    }}\n}}"));
     }
 
     /// The fields of a variant on one line, where `rustfmt` puts them there.
@@ -257,10 +282,13 @@ impl Printer {
                 "    fn {}(self) -> Result<{name}, String> {{",
                 raw(&plain(&variant.wire))
             ));
-            self.line(&format!(
-                "        Ok({name}::{} {{",
-                title(&plain(&variant.wire))
-            ));
+            let variant_name = title(&plain(&variant.wire));
+            let (open, close) = if variant.is_struct() {
+                (format!("{variant_name}({name}{variant_name}"), ")")
+            } else {
+                (variant_name, "")
+            };
+            self.line(&format!("        Ok({name}::{open} {{"));
             for field in &variant.fields {
                 let is_mixed = all
                     .iter()
@@ -268,7 +296,7 @@ impl Printer {
                 let line = format!("            {}: {},", ident(field), taken(field, is_mixed));
                 self.line(&line);
             }
-            self.line("        })\n    }");
+            self.line(&format!("        }}{close})\n    }}"));
         }
         self.line("}");
         self.line(&format!("\nimpl TryFrom<{name}Fields> for {name} {{"));

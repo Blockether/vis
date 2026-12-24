@@ -12,6 +12,10 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, hash_map::Entry};
+use vis_contract::{
+    activity::Projection, content::Block, gateway::StepBlock, nullable::Nullable,
+    runtime::BlockKind,
+};
 use vis_gateway_core::tool_output::inline;
 use vis_llm_providers::canonical::{
     Content, FinishReason, GeneratedImage, Message, MessageKind, ModelFallback, Part, Role, Route,
@@ -64,8 +68,12 @@ pub struct ToolResult {
     pub display_code: Option<String>,
     pub attachments: Vec<Value>,
     /// The final form snapshot for replay. Live row changes belong to the Activity port.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activity: Option<Value>,
+    #[serde(
+        default,
+        deserialize_with = "vis_contract::open::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub activity: Option<Projection>,
     /// An owner-supplied model projection when raw stdout is not the replay text.
     pub model_text: Option<String>,
     /// Folds that the block completed. Session usage counts them.
@@ -85,19 +93,6 @@ fn is_zero(value: &u64) -> bool {
 }
 
 impl ToolResult {
-    pub(crate) fn display_fields(&self, row: &mut Value) {
-        self.write_result_detail(row);
-        if let Some(code) = &self.display_code {
-            row["display_code"] = json!(code);
-        }
-    }
-
-    fn write_result_detail(&self, row: &mut Value) {
-        if let Some((detail, row)) = self.result_detail.as_ref().zip(row.as_object_mut()) {
-            row.insert("result_detail".into(), detail.clone());
-        }
-    }
-
     /// True when the provider gets the result as an error.
     fn is_error(&self) -> bool {
         self.error.is_some() || self.unfinished.is_some()
@@ -157,17 +152,19 @@ pub struct Form {
     pub result: ToolResult,
 }
 
-pub(crate) fn block_display(payload: &mut Value, source: &str, language: Option<&str>) {
-    payload["block_kind"] = json!("code");
-    let source = source.trim_end();
-    payload["render_segments"] = if crate::queue::blank(source) {
+/// Give `block` what a call shows before it runs: its code and its id.
+pub(crate) fn call_block(block: &mut StepBlock, id: &str, source: &str, language: Option<&str>) {
+    let shown = source.trim_end();
+    block.code = Nullable::Value(source.to_owned());
+    block.block_kind = Some(BlockKind::Code);
+    block.render_segments = Nullable::Value(if blank(shown) {
         json!([])
     } else {
-        json!([{"kind":"code","source":source}])
-    };
-    if let Some(language) = language.filter(|value| !crate::queue::blank(value)) {
-        payload["display_language"] = json!(language);
-    }
+        json!([{"kind":"code","source":shown}])
+    });
+    block.tool_call_id = Some(id).filter(|id| !id.is_empty()).map(str::to_owned);
+    let language = language.filter(|value| !blank(value));
+    block.display_language = language.map(str::to_owned);
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -198,10 +195,15 @@ pub struct Step {
     pub account: Option<String>,
     pub input: Vec<Message>,
     pub follow_up: Vec<Message>,
-    pub answer: Option<Vec<Value>>,
+    #[serde(default, deserialize_with = "vis_contract::open::or_default")]
+    pub answer: Option<Vec<Block>>,
     /// A typed presentation selected by the policy, not the final answer itself.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub presentation: Option<Vec<Value>>,
+    #[serde(
+        default,
+        deserialize_with = "vis_contract::open::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub presentation: Option<Vec<Block>>,
     pub error: Option<String>,
 }
 
@@ -274,7 +276,9 @@ impl Step {
                         row.insert(field.into(), json!(value));
                     }
                 }
-                result.write_result_detail(&mut row);
+                if let Some(detail) = &result.result_detail {
+                    row["result_detail"] = detail.clone();
+                }
                 if let Some(unfinished) = result.unfinished {
                     row["unfinished"] = json!(unfinished);
                 }
@@ -288,7 +292,7 @@ impl Step {
                     }
                 }
                 if let Some(activity) = &result.activity {
-                    row["activity"] = activity.clone();
+                    row["activity"] = json!(activity);
                 }
                 row
             })
@@ -694,15 +698,8 @@ fn turn_ending(turn: &Turn) -> Vec<Message> {
         .content
         .as_ref()
         .map(|blocks| {
-            blocks
-                .iter()
-                .filter_map(|b| match b["type"].as_str() {
-                    Some("prose" | "visual") => b["markdown"].as_str(),
-                    Some("speech" | "conversation") => b["text"].as_str(),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n\n")
+            let words: Vec<_> = blocks.iter().filter_map(Block::words).collect();
+            words.join("\n\n")
         })
         .filter(|s| !blank(s))
     {
@@ -893,10 +890,8 @@ mod tests {
                 usize::from(receipt.is_some())
             );
             assert_eq!(step.stored_forms()[0]["src"], code);
-            assert_eq!(
-                crate::step_view::from_step("turn", &step)["blocks"][0]["code"],
-                code
-            );
+            let block = crate::step_view::form_block("b".into(), 0, &step.forms[0]);
+            assert_eq!(block.code.value().unwrap(), code);
         }
     }
 

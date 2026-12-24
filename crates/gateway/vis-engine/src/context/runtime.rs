@@ -140,7 +140,7 @@ impl SessionContext {
         self.roots.get("project")?.path.to_str()
     }
 
-    pub fn set_scope(&mut self, turn: u64, iter: u64, form: usize) {
+    pub fn set_scope(&mut self, turn: u64, iter: u64, form: u64) {
         self.scope = Some(Position { turn, iter, form });
     }
 

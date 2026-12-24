@@ -2790,7 +2790,7 @@ mod duplicate_tests {
             assert_eq!(failure.classification.category, category);
             if raw == "schema_enforcement_failed" {
                 assert!(
-                    failure.card("id", None, "schema")["next_step"]
+                    serde_json::json!(failure.card("id", None, "schema"))["next_step"]
                         .as_str()
                         .unwrap()
                         .starts_with("Retry")

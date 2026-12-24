@@ -279,14 +279,9 @@ fn copy_turn(
         }
         copy(db, "session_turn_iteration", &fields, &from, &changes)?;
     }
-    for mut step in crate::steps::state_steps(db, &old_state)? {
-        step.iteration_id = step
-            .iteration_id
-            .and_then(|from| iterations.get(&from).cloned());
-        if let Some(input) = step.step.get_mut("user_input") {
-            remap_attachment_ids(input, |id| attachments.get(id).map(|(new, _)| new.as_str()));
-        }
-        crate::steps::put_copy(db, &state, &id, step)?;
+    for (call, record) in crate::steps::state_steps(db, &old_state)? {
+        let call = call.and_then(|from| iterations.get(&from));
+        crate::steps::put_copy(db, &state, &id, record, call.map(String::as_str))?;
     }
     for (from, (to, owner)) in attachments {
         copy(

@@ -3,7 +3,11 @@
 //! shows its terminal, as the shell gallery of the contract does.
 
 use crate::{Error, listing::Listing, page::Replay};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
+use vis_contract::activity::{
+    ContentTerminal, ContentTerminalLines, ContentTerminalLinesStream, Evidence, Fallback,
+    Presentation, Presenter, Projection, Resource, Row, Signal, State, Verdict,
+};
 
 /// Most terminal lines that a command row keeps, by the Activity schema.
 const TERMINAL_LINES: usize = 400;
@@ -11,149 +15,121 @@ const TERMINAL_LINES: usize = 400;
 const LINE_CHARS: usize = 4096;
 
 /// The row of one `show`, `edit` or `grep` call, or `None` for another verb.
-pub(crate) fn call(replay: &Replay, error: Option<&Error>) -> Option<Value> {
+pub(crate) fn call(replay: &Replay, error: Option<&Error>) -> Option<Row> {
     let path = || replay.arg(0).as_str().unwrap_or_default().to_owned();
     let (operation, signal, verb, object, file) = match replay.tool.as_str() {
-        "show" => ("cat", "observation", "Read", path(), true),
-        "edit" => ("patch", "mutation", "Edited", path(), true),
-        "grep" => ("grep", "observation", "Searched", query(replay), false),
+        "show" => ("cat", Signal::Observation, "Read", path(), true),
+        "edit" => ("patch", Signal::Mutation, "Edited", path(), true),
+        "grep" => (
+            "grep",
+            Signal::Observation,
+            "Searched",
+            query(replay),
+            false,
+        ),
         _ => return None,
     };
     let mut row = quiet(operation, signal, verb, &object);
     if file && !object.is_empty() {
-        put(
-            &mut row,
-            "resources",
-            json!([{"type": "file", "id": object}]),
-        );
+        row.resources = vec![Resource {
+            r#type: "file".into(),
+            id: object,
+        }];
     }
     if let Some(error) = error {
-        put(&mut row, "state", json!("failed"));
-        put(&mut row, "error_summary", json!(error.message));
-        put(
-            &mut row,
-            "evidence",
-            json!([{"kind": "error", "text": error.message}]),
-        );
+        row.state = State::Failed;
+        row.error_summary = Some(error.message.clone());
+        row.evidence = vec![Evidence::Error {
+            text: error.message.clone(),
+        }];
     }
     Some(row)
 }
 
 /// The row of one `ls` call.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
-pub(crate) fn listing(listings: &[Listing]) -> Value {
+pub(crate) fn listing(listings: &[Listing]) -> Row {
     let paths: Vec<&str> = listings.iter().map(|l| l.path.as_str()).collect();
-    quiet("ls", "observation", "Listed", &paths.join(", "))
+    quiet("ls", Signal::Observation, "Listed", &paths.join(", "))
 }
 
 /// The current row of one shell command.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
-pub(crate) fn shell(snapshot: &Value) -> Value {
+pub(crate) fn shell(snapshot: &Value) -> Row {
     let command = snapshot["command"].as_str().unwrap_or_default().trim();
     let verb = crate::shell::powershell::VERB;
     let head = command.lines().next().unwrap_or(verb);
     let exit = snapshot["exit"].as_i64();
-    let out = snapshot["out"].as_str().unwrap_or_default();
-    let mut lines: Vec<Value> = out
+    let out: Vec<&str> = snapshot["out"]
+        .as_str()
+        .unwrap_or_default()
         .lines()
-        .map(|line| json!({"text": clean(line), "stream": "stdout"}))
         .collect();
-    let omitted = lines.len().saturating_sub(TERMINAL_LINES);
-    lines.drain(..omitted);
-    let mut terminal = json!({
-        "type": "terminal",
-        "command": command.lines().filter(|l| !l.trim().is_empty()).map(clean).collect::<Vec<_>>(),
-        "lines": lines,
-    });
-    if terminal
-        .get("command")
-        .and_then(Value::as_array)
-        .is_none_or(Vec::is_empty)
-    {
-        put(&mut terminal, "command", json!([verb]));
+    let omitted = out.len().saturating_sub(TERMINAL_LINES);
+    let mut typed: Vec<String> = command
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(clean)
+        .collect();
+    if typed.is_empty() {
+        typed.push(verb.into());
     }
-    if omitted > 0 {
-        put(&mut terminal, "omitted_lines", json!(omitted));
+    let terminal = ContentTerminal {
+        command: typed,
+        lines: out
+            .iter()
+            .skip(omitted)
+            .map(|line| ContentTerminalLines {
+                text: clean(line),
+                stream: ContentTerminalLinesStream::Stdout,
+            })
+            .collect(),
+        omitted_lines: u64::try_from(omitted).ok().filter(|count| *count > 0),
+        exit,
+    };
+    let state = match snapshot["status"].as_str() {
+        Some("running") => State::Running,
+        Some("failed") => State::Failed,
+        Some("stopped") => State::Cancelled,
+        _ => State::Succeeded,
+    };
+    Row {
+        presenter: Presenter::Shell,
+        state,
+        duration_ms: snapshot["duration_ms"].as_u64(),
+        handle_id: snapshot["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+        fallback: None,
+        presentation: Some(Presentation {
+            // A nonzero exit is not a failed call: `rg` with no match or `test -f` exit 1 on
+            // purpose. The terminal shows the code; the row gets no failure mark.
+            verdict: (exit == Some(0)).then_some(Verdict::Passed),
+            ..Presentation::new(clean(head), String::new(), vec![terminal.into()])
+        }),
+        ..quiet(verb, Signal::External, "Ran", command)
     }
-    let mut presentation = json!({"headline": clean(head), "summary": "", "content": [terminal]});
-    let mut row = quiet(verb, "external", "Ran", command);
-    put(&mut row, "presenter", json!("shell"));
-    match snapshot["status"].as_str() {
-        Some("running") => put(&mut row, "state", json!("running")),
-        Some("failed") => put(&mut row, "state", json!("failed")),
-        Some("stopped") => put(&mut row, "state", json!("cancelled")),
-        _ => {}
-    }
-    if let Some(exit) = exit {
-        if let Some(terminal) = presentation
-            .get_mut("content")
-            .and_then(Value::as_array_mut)
-            .and_then(|rows| rows.first_mut())
-        {
-            put(terminal, "exit", json!(exit));
-        }
-        // A nonzero exit is not a failed call: `rg` with no match or `test -f` exit 1 on
-        // purpose. The terminal shows the code; the row gets no failure mark.
-        if exit == 0 {
-            put(&mut presentation, "verdict", json!("passed"));
-        }
-    }
-    if let Some(ms) = snapshot["duration_ms"].as_u64() {
-        put(&mut row, "duration_ms", json!(ms));
-    }
-    if let Some(id) = snapshot["id"].as_str().filter(|id| !id.is_empty()) {
-        put(&mut row, "handle_id", json!(id));
-    }
-    put(&mut row, "presentation", presentation);
-    row.as_object_mut().map(|r| r.remove("fallback"));
-    row
 }
 
 /// The Activity projection of the rows of one block, in call order.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
-pub(crate) fn projection(rows: Vec<Value>) -> Option<Value> {
-    if rows.is_empty() {
-        return None;
+pub(crate) fn projection(mut rows: Vec<Row>) -> Option<Projection> {
+    for (row, sequence) in rows.iter_mut().zip(1..) {
+        row.id = format!("call-{sequence}");
+        row.sequence = sequence;
     }
-    let mut counts = Map::from_iter(
-        ["running", "succeeded", "failed", "cancelled"].map(|key| (key.to_owned(), json!(0))),
-    );
-    let rows: Vec<Value> = (1..)
-        .zip(rows)
-        .map(|(sequence, mut row)| {
-            put(&mut row, "id", json!(format!("call-{sequence}")));
-            put(&mut row, "sequence", json!(sequence));
-            let state = row
-                .get("state")
-                .and_then(Value::as_str)
-                .unwrap_or("succeeded")
-                .to_owned();
-            if let Some(n) = counts.get_mut(&state) {
-                *n = json!(n.as_u64().unwrap_or_default().saturating_add(1));
-            }
-            row
-        })
-        .collect();
-    let count = |key: &str| counts.get(key).and_then(Value::as_u64).unwrap_or_default();
-    let state = ["running", "failed", "cancelled"]
-        .into_iter()
-        .find(|key| count(key) > 0)
-        .unwrap_or("succeeded");
-    Some(json!({"state": state, "counts": counts, "rows": rows}))
+    Projection::of(rows)
 }
 
-fn quiet(operation: &str, signal: &str, verb: &str, object: &str) -> Value {
-    let mut row = json!({
-        "id": "", "sequence": 0, "operation": operation, "presenter": "generic",
-        "signal": signal, "state": "succeeded", "summary": object,
-        "resources": [], "evidence": [], "fallback": {"headline": verb},
-    });
-    if !object.trim().is_empty()
-        && let Some(fallback) = row.get_mut("fallback")
-    {
-        put(fallback, "object", json!(object));
+fn quiet(operation: &str, signal: Signal, verb: &str, object: &str) -> Row {
+    Row {
+        fallback: Some(Fallback {
+            headline: verb.into(),
+            object: Some(object.to_owned()).filter(|object| !object.trim().is_empty()),
+        }),
+        ..Row::quiet(operation.into(), signal, object.into())
     }
-    row
 }
 
 /// The words a `grep` call looked for.
@@ -178,15 +154,11 @@ fn clean(line: &str) -> String {
         .collect()
 }
 
-fn put(value: &mut Value, key: &str, field: Value) {
-    if let Some(row) = value.as_object_mut() {
-        row.insert(key.into(), field);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Map, json};
+    use vis_contract::activity::Content;
 
     #[test]
     fn a_refused_edit_is_a_failed_mutation() {
@@ -197,37 +169,33 @@ mod tests {
             Map::new(),
         );
         let row = call(&replay, Some(&error)).unwrap();
-        assert_eq!(
-            (row["signal"].as_str(), row["state"].as_str()),
-            (Some("mutation"), Some("failed"))
-        );
-        assert_eq!(row["error_summary"], "old text not found");
+        assert_eq!((row.signal, row.state), (Signal::Mutation, State::Failed));
+        assert_eq!(row.error_summary.as_deref(), Some("old text not found"));
     }
 
     #[test]
     fn a_search_names_its_query() {
         let spec = json!({"query": ["Raw execution", "raw_execution"], "paths": ["."]});
         let row = call(&Replay::new("grep", vec![spec], Map::new()), None).unwrap();
-        assert_eq!(row["fallback"]["object"], "Raw execution | raw_execution");
+        let object = row.fallback.unwrap().object;
+        assert_eq!(object.as_deref(), Some("Raw execution | raw_execution"));
     }
 
     // User report: `rg` with no match (exit 1) showed a failed mark and "1 failed".
     #[test]
     fn a_command_that_exits_nonzero_is_no_failed_row() {
         let row = shell(&json!({"command": "rg -n nope src", "exit": 1, "out": "", "id": "job-1"}));
-        assert_eq!(row["state"], "succeeded");
-        assert!(row["presentation"].get("verdict").is_none());
-        assert!(row["presentation"].get("outcome").is_none());
-        assert_eq!(row["presentation"]["content"][0]["exit"], 1);
-        assert_eq!(projection(vec![row]).unwrap()["counts"]["failed"], 0);
+        assert_eq!(row.state, State::Succeeded);
+        let shown = row.presentation.clone().unwrap();
+        assert_eq!((shown.verdict, shown.outcome), (None, None));
+        let [Content::Terminal(terminal)] = shown.content.as_slice() else {
+            panic!("a command shows one terminal");
+        };
+        assert_eq!(terminal.exit, Some(1));
+        assert_eq!(projection(vec![row]).unwrap().counts.failed, 0);
         let passed = shell(&json!({"command": "git status", "exit": 0, "out": ""}));
-        assert_eq!(
-            (
-                passed["state"].as_str(),
-                passed["presentation"]["verdict"].as_str()
-            ),
-            (Some("succeeded"), Some("passed"))
-        );
+        assert_eq!(passed.state, State::Succeeded);
+        assert_eq!(passed.presentation.unwrap().verdict, Some(Verdict::Passed));
     }
 
     #[test]
@@ -239,12 +207,12 @@ mod tests {
         .unwrap();
         let read = call(&Replay::new("show", vec![json!("a.rs")], Map::new()), None).unwrap();
         let p = projection(vec![read, failed]).unwrap();
-        assert_eq!(p["state"], "failed");
+        assert_eq!(p.state, State::Failed);
         assert_eq!(
-            p["counts"],
+            json!(p.counts),
             json!({"running": 0, "succeeded": 1, "failed": 1, "cancelled": 0})
         );
-        assert_eq!(p["rows"][1]["id"], "call-2");
+        assert_eq!(p.rows[1].id, "call-2");
         assert!(projection(vec![]).is_none());
     }
 }

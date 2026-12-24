@@ -6,7 +6,7 @@ use crate::{
     prompt::mark_cache,
     provider_failure::Failure,
     queue::{Event, Status, Turn},
-    reducer::{AnswerGate, Outcome, Reducer, Settled, Streamed, bounded, form_payload},
+    reducer::{AnswerGate, Outcome, Reducer, Settled, Streamed, bounded, error_block},
     step_view::{Change, StepViews, Steps, form_block},
     transcript::{
         Form, Step, ToolResult, Unfinished, answer_text, finish_replay, normalize_calls,
@@ -26,6 +26,15 @@ use std::{
 };
 use vis_codec::etag::sha256_hex;
 use vis_codec::lock::Lock;
+use vis_contract::{
+    activity::Projection,
+    content::Block,
+    gateway::{
+        self, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus, StepTextField,
+        StepUserInput,
+    },
+    ids::{BlockId, StepId},
+};
 use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind,
@@ -128,7 +137,7 @@ pub trait Tools: Send + Sync {
         None
     }
     /// Read and release the final Activity projection after a cancelled form stops.
-    fn cancelled_activity(&self, _run: &Run, _iteration: u64, _index: usize) -> Option<Value> {
+    fn cancelled_activity(&self, _run: &Run, _iteration: u64, _index: u64) -> Option<Projection> {
         None
     }
     /// Format the display copy before the block runs. Do not execute the form.
@@ -154,7 +163,7 @@ pub trait Tools: Send + Sync {
 pub struct Invocation {
     pub run: Run,
     pub iteration: u64,
-    pub index: usize,
+    pub index: u64,
     pub call: ToolCall,
     pub source: String,
     /// The provider that returned this call, or none for a local block.
@@ -174,7 +183,7 @@ pub enum Record {
     Start(Box<Turn>),
     Step(Box<Step>),
     /// The whole step as clients see it. The host replaces the row at its position.
-    View(Box<Value>),
+    View(Box<StepRecord>),
     End {
         outcome: Outcome,
         completed_at: u64,
@@ -324,11 +333,11 @@ pub trait Policy {
         true
     }
     /// Typed final answer selection and presentation repair have no normal iteration charge.
-    async fn presentation(&self, _reply: &FinalResponse) -> Option<Vec<Value>> {
+    async fn presentation(&self, _reply: &FinalResponse) -> Option<Vec<Block>> {
         None
     }
     /// Validate the candidate or convert it to progress; this is not a tool invocation.
-    async fn answer_gate(&self, _candidate: &[Value]) -> AnswerGate {
+    async fn answer_gate(&self, _candidate: &[Block]) -> AnswerGate {
         AnswerGate::Accept
     }
     /// Tell the host that the start event was published and the run claim checked.
@@ -337,7 +346,11 @@ pub trait Policy {
     /// tool runs.
     fn steps(&self, _steps: Steps) {}
     /// The queued input that `input` delivered to this iteration, for its step.
-    fn delivered_input(&self, _run: &Run, _iteration: u64) -> Vec<Value> {
+    fn delivered_input(&self, _run: &Run, _iteration: u64) -> Vec<StepUserInput> {
+        Vec::new()
+    }
+    /// The files that the calls of the saved step at `position` left in the store.
+    async fn saved_files(&self, _run: &Run, _position: u64) -> Vec<IterationAttachment> {
         Vec::new()
     }
     /// Native hosts supply a unique stable ID for the saved answer block.
@@ -353,7 +366,7 @@ pub trait Policy {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Halt {
     pub status: Status,
-    pub content: Vec<Value>,
+    pub content: Vec<Block>,
     pub error: Option<String>,
 }
 
@@ -396,7 +409,7 @@ pub struct TurnPlan {
     pub was_queued: bool,
     pub steps: Vec<Step>,
     /// The stored step views of this turn from earlier runs, by position.
-    pub prior_steps: Vec<Value>,
+    pub prior_steps: Vec<gateway::Step>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -491,10 +504,7 @@ pub async fn run_turn<P: Policy>(
     };
     let saved_steps = plan.steps.len() as u64;
     let repeat = crate::limits::RepeatGuard::new(plan.limits.repeated_failures, &plan.steps);
-    let prior = plan
-        .prior_steps
-        .last()
-        .and_then(|step| step["position"].as_u64());
+    let prior = plan.prior_steps.last().map_or(0, |step| step.position);
     let steps: Steps = Arc::new(Lock::new(StepViews::new(
         plan.turn.turn_id.clone(),
         &plan.prior_steps,
@@ -507,10 +517,7 @@ pub async fn run_turn<P: Policy>(
         cancel,
         state: Reducer::new(
             plan.turn.turn_id.clone(),
-            plan.steps
-                .last()
-                .map_or(0, |step| step.position)
-                .max(prior.unwrap_or(0)),
+            plan.steps.last().map_or(0, |step| step.position).max(prior),
         ),
         plan,
         repeat,
@@ -590,7 +597,7 @@ impl<P: Policy> Driver<'_, P> {
         self.store_view(change.store).await?;
         self.ports.events.emit(&self.run, change.event).await
     }
-    async fn store_view(&self, view: Option<Value>) -> Result<(), RunError> {
+    async fn store_view(&self, view: Option<StepRecord>) -> Result<(), RunError> {
         match view {
             Some(view) => {
                 self.ports
@@ -619,50 +626,29 @@ impl<P: Policy> Driver<'_, P> {
         )
         .await
     }
-    /// Close the open step as done, or as failed when it has an error.
-    async fn close_step(&self, status: &str) -> Result<(), RunError> {
-        let status = if status == "done" && self.has_step_error() {
-            "failed"
-        } else {
-            status
-        };
+    async fn close_step(&self, status: StepStatus) -> Result<(), RunError> {
         let change = self.steps.lock().close(status, self.ports.clock.wall_ms());
         self.step(change).await
     }
-    fn has_step_error(&self) -> bool {
-        self.steps
-            .lock()
-            .current()
-            .is_some_and(|step| step.get("error").is_some())
+    /// The state of the open step after its calls: failed when it has an error.
+    fn settled_status(&self) -> StepStatus {
+        let steps = self.steps.lock();
+        let has_error = steps.current().is_some_and(|step| step.error.is_some());
+        if has_error {
+            StepStatus::Failed
+        } else {
+            StepStatus::Done
+        }
     }
     /// Give the open step the facts of the settled reply.
     fn describe(&self, step: &Step) {
-        let mut steps = self.steps.lock();
-        steps.set("thinking", step.thinking().map(Value::String));
-        steps.set(
-            "assistant_prose",
-            step.assistant_prose.clone().map(Value::String),
-        );
-        steps.set(
-            "presentation_content",
-            step.presentation.clone().map(Value::Array),
-        );
-        let attachments: Vec<_> = step
-            .forms
-            .iter()
-            .flat_map(|form| form.result.attachments.iter())
-            .collect();
-        steps.set(
-            "attachments",
-            (!attachments.is_empty()).then(|| json!(attachments)),
-        );
-        steps.set(
-            "llm_model",
-            step.assistant
-                .origin
-                .as_ref()
-                .map(|route| json!(route.model)),
-        );
+        self.steps.lock().edit(|open| {
+            open.thinking = step.thinking();
+            open.assistant_prose.clone_from(&step.assistant_prose);
+            open.presentation_content.clone_from(&step.presentation);
+            let origin = step.assistant.origin.as_ref();
+            open.llm_model = origin.map(|route| route.model.clone());
+        });
     }
     async fn state_event(&self, kind: &'static str, payload: Value) -> Result<(), RunError> {
         self.emit(self.state.event(kind, payload)).await
@@ -1022,7 +1008,8 @@ impl<P: Policy> Driver<'_, P> {
                                         self.steps.lock().append(field, &text)
                                     }
                                     Some(Streamed::Preview) => {
-                                        self.steps.lock().block(0, json!({}), false)
+                                        let block = self.block(0);
+                                        self.steps.lock().block(block, false)
                                     }
                                     None => None,
                                 };
@@ -1104,11 +1091,12 @@ impl<P: Policy> Driver<'_, P> {
         } else {
             "provider/failure"
         };
-        self.steps.lock().set(
-            "error",
-            Some(json!({"type":kind,"message":bounded(&error),
-                "data":failure.details()})),
-        );
+        let shown = StepError {
+            r#type: Some(kind.into()),
+            data: Some(failure.details()),
+            ..StepError::new(bounded(&error))
+        };
+        self.steps.lock().edit(|open| open.error = Some(shown));
         self.persist_step(&step).await?;
         let id = format!("{}:error", self.run.turn_id);
         let block = failure.card(&id, step.selected_route.as_ref(), &error);
@@ -1243,7 +1231,8 @@ impl<P: Policy> Driver<'_, P> {
             );
         }
         if let Some(text) = &step.assistant_prose {
-            let change = self.steps.lock().replace("assistant_prose", text);
+            let field = StepTextField::AssistantProse;
+            let change = self.steps.lock().replace(field, text);
             self.step(change).await?;
         }
         let start = self.ports.clock.wall_ms();
@@ -1276,7 +1265,7 @@ impl<P: Policy> Driver<'_, P> {
         self.persist_step(&step).await?;
         // A step that ends the turn stays open: `finish` closes it with the outcome.
         if matches!(result, Settled::Continue) {
-            self.close_step("done").await?;
+            self.close_step(self.settled_status()).await?;
         }
         step.generated_images.clear();
         self.plan.steps.push(step);
@@ -1303,10 +1292,11 @@ impl<P: Policy> Driver<'_, P> {
         }
         step.error = Some(error.into());
         self.describe(&step);
-        self.steps.lock().set(
-            "error",
-            Some(json!({"type":"provider/failure","message":error})),
-        );
+        let shown = StepError {
+            r#type: Some("provider/failure".into()),
+            ..StepError::new(error)
+        };
+        self.steps.lock().edit(|open| open.error = Some(shown));
         if calls.is_empty() {
             // Cut thinking has no signature: a replay would send all of it as text.
             step.assistant
@@ -1336,8 +1326,11 @@ impl<P: Policy> Driver<'_, P> {
                  Ask for a smaller task, or use a model with a larger output limit.",
                 self.cut_replies
             );
-            let block = json!({"id":format!("{}:error", self.run.turn_id),"type":"error",
-                "code":"output_budget_exhausted","retryable":false,"message":message});
+            let block = error_block(
+                &self.run.turn_id,
+                "output_budget_exhausted",
+                message.clone(),
+            );
             return Ok(Settled::Stop(self.state.stop(
                 Status::Failed,
                 vec![block],
@@ -1345,7 +1338,7 @@ impl<P: Policy> Driver<'_, P> {
             )));
         }
         self.state.recover_iteration();
-        self.close_step("failed").await?;
+        self.close_step(self.settled_status()).await?;
         Ok(Settled::Continue)
     }
 
@@ -1355,20 +1348,29 @@ impl<P: Policy> Driver<'_, P> {
             Content::ToolCall(call) => Some(call),
             _ => None,
         });
+        let waiting = (0..).zip(calls).map(|(index, call)| {
+            let mut input = call.input.clone();
+            if input.is_object() {
+                crate::transcript::normalize_value(&mut input);
+            }
+            let source = input.get(&self.plan.source_key).and_then(Value::as_str);
+            let mut block = self.block(index);
+            block.status = StepStatus::Cancelled;
+            self.show_call(&mut block, &call.id, source.unwrap_or_default());
+            block
+        });
+        self.steps.lock().wait(waiting.collect());
+    }
+
+    /// The block of the call at `index` of the open step.
+    fn block(&self, index: u64) -> StepBlock {
+        let step = StepId::at(&self.run.turn_id, self.state.iteration());
+        StepBlock::new(BlockId::at(&step, index), index, StepStatus::Running)
+    }
+
+    fn show_call(&self, block: &mut StepBlock, id: &str, source: &str) {
         let language = self.plan.display_language.as_deref();
-        self.steps
-            .lock()
-            .wait(calls.enumerate().map(|(index, call)| {
-                let mut input = call.input.clone();
-                if input.is_object() {
-                    crate::transcript::normalize_value(&mut input);
-                }
-                let source = input.get(&self.plan.source_key).and_then(Value::as_str);
-                (
-                    index,
-                    form_payload(&call.id, source.unwrap_or_default(), language),
-                )
-            }));
+        crate::transcript::call_block(block, id, source, language);
     }
 
     fn invocations(&self, assistant: &Message) -> Vec<Invocation> {
@@ -1379,8 +1381,8 @@ impl<P: Policy> Driver<'_, P> {
                 Content::ToolCall(call) => Some(call),
                 _ => None,
             })
-            .enumerate()
-            .map(|(index, call)| Invocation {
+            .zip(0..)
+            .map(|(call, index)| Invocation {
                 run: self.run.clone(),
                 iteration: self.state.iteration(),
                 index,
@@ -1515,27 +1517,11 @@ impl<P: Policy> Driver<'_, P> {
         }
     }
 
-    /// The block of a call that starts now. After a gateway crash only this block tells that
-    /// the call ran.
-    fn starting_block(
-        &self,
-        call: &Invocation,
-        started: u64,
-        display_code: Option<&str>,
-        model: Option<&str>,
-    ) -> Value {
-        let language = self.plan.display_language.as_deref();
-        let mut block = form_payload(&call.call.id, &call.source, language);
-        crate::step_view::put(
-            &mut block,
-            [
-                ("started_at", Some(json!(started))),
-                ("display_code", display_code.map(Value::from)),
-                ("scope", Some(json!(self.scope(call.index)))),
-                ("llm_model", model.map(Value::from)),
-            ],
-        );
-        block
+    /// Name the scope of a call and the model that made it.
+    fn place_block(&self, block: &mut StepBlock, step: &Step) {
+        let origin = step.assistant.origin.as_ref();
+        block.scope = Some(self.scope(block.index));
+        block.llm_model = origin.map(|route| route.model.clone());
     }
 
     /// Show the block of a call before the call runs.
@@ -1546,10 +1532,13 @@ impl<P: Policy> Driver<'_, P> {
         formatted: Option<&str>,
         step: &Step,
     ) -> Result<(), RunError> {
-        let origin = step.assistant.origin.as_ref();
-        let model = origin.map(|route| route.model.as_str());
-        let block = self.starting_block(call, started, formatted, model);
-        let change = self.steps.lock().block(call.index, block, true);
+        // After a gateway crash only this block tells that the call ran.
+        let mut block = self.block(call.index);
+        self.show_call(&mut block, &call.call.id, &call.source);
+        block.started_at = Some(started);
+        block.display_code = formatted.map(str::to_owned);
+        self.place_block(&mut block, step);
+        let change = self.steps.lock().block(block, true);
         self.step(change).await?;
         let mut progress = json!({"progress":"running-block"});
         let language = self.plan.display_language.as_deref();
@@ -1593,16 +1582,15 @@ impl<P: Policy> Driver<'_, P> {
     /// Show and keep a finished call. True when the calls after it must not run.
     async fn settle_call(
         &mut self,
-        index: usize,
+        index: u64,
         mut form: Form,
         step: &mut Step,
     ) -> Result<bool, RunError> {
         let is_fatal = form.result.fatal;
         let is_repeat = self.is_repeat_stop(&mut form);
-        let origin = step.assistant.origin.as_ref();
-        let model = origin.map(|route| route.model.as_str());
-        let block = form_block(&form, Some(self.scope(index)), model);
-        let change = self.steps.lock().block(index, block, true);
+        let mut block = form_block(self.block(index).id, index, &form);
+        self.place_block(&mut block, step);
+        let change = self.steps.lock().block(block, true);
         self.step(change).await?;
         step.forms.push(form);
         Ok(is_fatal || is_repeat)
@@ -1679,14 +1667,14 @@ impl<P: Policy> Driver<'_, P> {
         Ok(!self.cancel.stopped())
     }
 
-    fn scope(&self, index: usize) -> String {
+    fn scope(&self, index: u64) -> String {
         let turn = self.plan.turn.position.unwrap_or(1);
         format!("t{turn}/i{}/f{}", self.state.iteration(), index + 1)
     }
 
     async fn park(&self, clean: bool) -> Result<RunResult, RunError> {
         let iterations = self.plan.steps.last().map_or(0, |step| step.position);
-        self.close_step("interrupted").await?;
+        self.close_step(StepStatus::Interrupted).await?;
         self.ports
             .journal
             .write(&self.run, Record::Park { iterations, clean })
@@ -1708,6 +1696,9 @@ impl<P: Policy> Driver<'_, P> {
             .write(&self.run, Record::Step(Box::new(step.clone())))
             .await?;
         self.saved_steps += 1;
+        let files = self.ports.policy.saved_files(&self.run, step.position);
+        let files = Some(files.await).filter(|files| !files.is_empty());
+        self.steps.lock().edit(|open| open.attachments = files);
         self.ports.policy.iteration_settled(&self.run).await;
         Ok(())
     }
@@ -1716,20 +1707,14 @@ impl<P: Policy> Driver<'_, P> {
         outcome.iteration_count = self.saved_steps;
         // The closed step is stored before the end of the turn, and sent after it.
         let status = match outcome.status {
-            Status::Cancelled => "cancelled",
-            Status::Interrupted => "interrupted",
+            Status::Cancelled => StepStatus::Cancelled,
+            Status::Interrupted => StepStatus::Interrupted,
             Status::Streaming
             | Status::Queued
             | Status::Completed
             | Status::Failed
             | Status::Suspended
-            | Status::Sent => {
-                if self.has_step_error() {
-                    "failed"
-                } else {
-                    "done"
-                }
-            }
+            | Status::Sent => self.settled_status(),
         };
         let change = self.steps.lock().close(status, self.ports.clock.wall_ms());
         self.store_view(change.as_ref().and_then(|change| change.store.clone()))
@@ -1748,9 +1733,9 @@ impl<P: Policy> Driver<'_, P> {
         // The live answer and the saved transcript render plain Markdown independently.
         if self.state.is_generated_prose(&outcome.content)
             && let Some(id) = self.ports.policy.answer_block_id()
-            && let Some(block) = outcome.content.first_mut().and_then(Value::as_object_mut)
+            && let Some(Block::Prose { id: held, .. }) = outcome.content.first_mut()
         {
-            block.insert("id".into(), json!(id));
+            *held = id;
         }
         self.ports
             .policy

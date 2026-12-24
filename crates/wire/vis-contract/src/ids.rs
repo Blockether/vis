@@ -45,6 +45,22 @@ ids! {
     TurnId,
 }
 
+impl StepId {
+    /// The step at `position` of the turn `turn`.
+    #[must_use]
+    pub fn at(turn: &str, position: u64) -> Self {
+        Self(format!("{turn}:{position}"))
+    }
+}
+
+impl BlockId {
+    /// The tool call at `index` of the step `step`.
+    #[must_use]
+    pub fn at(step: &StepId, index: u64) -> Self {
+        Self(format!("{step}:{index}"))
+    }
+}
+
 /// The number of a child under its parent. The wire form is `a1`, as in `refs`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct AgentRef(u64);

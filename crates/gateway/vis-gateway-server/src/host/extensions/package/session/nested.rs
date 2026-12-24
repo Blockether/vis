@@ -92,7 +92,7 @@ pub(super) async fn invoke(
     };
     let elapsed = timer.map(|start| u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
     if let Some(activity) = activity {
-        use services::activity::State;
+        use vis_contract::activity::State;
         let state = match &reply {
             Ok(_) => State::Succeeded,
             Err(fault) if fault.code == "cancelled" => State::Cancelled,

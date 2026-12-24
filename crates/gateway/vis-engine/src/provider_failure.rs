@@ -1,7 +1,11 @@
 //! Project provider classifications onto the turn and trace wire.
 
 use crate::reducer::bounded;
-use serde_json::{Value, json};
+use serde_json::json;
+use vis_contract::{
+    content::{Block, BlockError},
+    open::Object,
+};
 use vis_llm_providers::{
     canonical::{ModelFallback, Route, StreamFailure, Usage},
     error::{self, Category, Classification, Evidence, FilterEvidence},
@@ -34,26 +38,27 @@ impl Failure {
         }
     }
 
-    pub fn details(&self) -> Value {
+    pub fn details(&self) -> Object {
         let c = &self.classification;
-        let mut v = json!({"message":bounded(&self.stream.message),"category":c.category,"retryable":c.retryable});
+        let mut details = Object::new();
         for (key, value) in [
+            ("message", json!(bounded(&self.stream.message))),
+            ("category", json!(c.category)),
+            ("retryable", json!(c.retryable)),
             ("status", json!(c.status)),
             ("request_id", json!(c.request_id)),
             ("reached_model", json!(c.reached_model)),
             ("retry_after_ms", json!(c.retry_after_ms)),
             ("resets_at", json!(c.resets_at)),
         ] {
-            if !value.is_null()
-                && let Some(map) = v.as_object_mut()
-            {
-                map.insert(key.into(), value);
+            if !value.is_null() {
+                details.insert(key.into(), value);
             }
         }
-        v
+        details
     }
 
-    pub fn card(&self, id: &str, route: Option<&Route>, message: &str) -> Value {
+    pub fn card(&self, id: &str, route: Option<&Route>, message: &str) -> Block {
         use Category::*;
         let c = &self.classification;
         let filter = c.filter.as_ref();
@@ -173,19 +178,18 @@ impl Failure {
             ),
         };
         let explanation = explain(message, filter);
-        let content = json!({"id":id,"type":"error","code":format!("provider_{}",kind.replace('-',"_")),"kind":kind,"title":title,"explanation":explanation,"next_step":next_step,
-            "retryable":c.retryable && kind!="refusal","message":bounded(&format!("{title}\n\nWHAT HAPPENED: {explanation}\n\nNEXT STEP: {next_step}"))});
-        let mut content = content;
-        if let Some(n) = c.status {
-            content["status"] = json!(n);
-        }
-        if let Some(request) = &c.request_id {
-            content["request_id"] = json!(request);
-        }
-        if let Some(route) = route {
-            content["provider"] = json!(route.provider);
-        }
-        content
+        let message = format!("{title}\n\nWHAT HAPPENED: {explanation}\n\nNEXT STEP: {next_step}");
+        let code = format!("provider_{}", kind.replace('-', "_"));
+        let mut block = BlockError::new(id.to_owned(), code, bounded(&message));
+        block.retryable = Some(c.retryable && kind != "refusal");
+        block.kind = Some(kind.to_owned());
+        block.title = Some(title.to_owned());
+        block.explanation = Some(explanation);
+        block.next_step = Some(next_step.to_owned());
+        block.status = c.status.map(i64::from);
+        block.request_id.clone_from(&c.request_id);
+        block.provider = route.map(|route| route.provider.clone());
+        block.into()
     }
 }
 

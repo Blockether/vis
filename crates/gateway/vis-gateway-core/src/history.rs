@@ -7,10 +7,11 @@
 use crate::{
     ApiError, Gateway,
     services::HistoryLog,
-    store::{SessionFacts, TranscriptTurn},
+    store::{ModelRoute, SessionFacts, StepCall, TranscriptTurn},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ops::Range};
+use vis_contract::gateway::{Step, StepStatus};
 
 /// Characters of a text that come with its handle.
 pub const PREVIEW: usize = 160;
@@ -210,6 +211,19 @@ fn status(value: &Value) -> &'static str {
     }
 }
 
+/// A history has the words of the stored turns, where a failure is an error.
+const fn step_status(status: StepStatus) -> &'static str {
+    match status {
+        StepStatus::Failed => "error",
+        other => other.wire(),
+    }
+}
+
+/// A history address counts in `i64`, as the store does.
+fn signed(position: u64) -> i64 {
+    i64::try_from(position).unwrap_or(i64::MAX)
+}
+
 fn answer(turn: &Value) -> String {
     turn["content"]
         .as_array()
@@ -235,10 +249,6 @@ fn request(turn: &Value) -> String {
         .to_owned()
 }
 
-fn code(form: &Value) -> Option<&str> {
-    form["src"].as_str().or_else(|| form["code"].as_str())
-}
-
 /// The message of an error value: a string, or its `message`.
 fn error(value: &Value) -> Option<&str> {
     value["error"]
@@ -257,13 +267,10 @@ fn usage(turn: &Value) -> Value {
 }
 
 /// The model that answered a step, from its saved call when there is one.
-fn model(step: &Value, call: &Value) -> Option<String> {
-    let actual = &call["llm_actual"];
-    match (actual["provider"].as_str(), actual["model"].as_str()) {
-        (Some(provider), Some(model)) => Some(format!("{provider}/{model}")),
-        (None, Some(model)) => Some(model.to_owned()),
-        _ => step["llm_model"].as_str().map(str::to_owned),
-    }
+fn model(step: &Step, call: Option<&StepCall>) -> Option<String> {
+    let actual = call.and_then(|call| call.route.llm_actual.as_ref());
+    let label = actual.and_then(ModelRoute::label);
+    label.or_else(|| step.llm_model.clone())
 }
 
 /// The routing failures, runtime output and shell logs of the turns in `rows`, by turn id.
@@ -296,13 +303,10 @@ fn shell_row(log: &HistoryLog) -> Value {
         "output": handle(&address, &log.preview, Some(log.chars))})
 }
 
-fn iteration_row(turn: i64, it: &Value, calls: &[Value], logs: &[HistoryLog]) -> Value {
-    let step = it["position"].as_i64().unwrap_or_default();
-    let call = calls
-        .iter()
-        .rfind(|call| call["position"].as_i64() == Some(step))
-        .unwrap_or(&Value::Null);
-    let iteration_id = call["iteration_id"].as_str();
+fn iteration_row(turn: i64, it: &Step, calls: &[StepCall], logs: &[HistoryLog]) -> Value {
+    let step = signed(it.position);
+    let call = calls.iter().rfind(|call| call.position == it.position);
+    let iteration_id = call.map(|call| call.iteration_id.as_str());
     let mine: Vec<&HistoryLog> = logs
         .iter()
         .filter(|log| match log.kind.as_str() {
@@ -310,13 +314,9 @@ fn iteration_row(turn: i64, it: &Value, calls: &[Value], logs: &[HistoryLog]) ->
             _ => log.step == Some(step),
         })
         .collect();
-    let blocks: Vec<Value> = it["blocks"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .map(|(index, form)| {
-            let block = index as i64 + 1;
+    let blocks: Vec<Value> = (1..)
+        .zip(&it.blocks)
+        .map(|(block, form)| {
             let at = |part: &str| Address::Block {
                 turn,
                 iteration: step,
@@ -327,7 +327,7 @@ fn iteration_row(turn: i64, it: &Value, calls: &[Value], logs: &[HistoryLog]) ->
             let full = mine
                 .iter()
                 .find(|log| log.kind == "runtime" && log.block == Some(block));
-            let stdout = form["stdout"].as_str().map(|text| {
+            let stdout = form.stdout.as_deref().map(|text| {
                 full.map_or_else(
                     || handle(&at("stdout"), text, None),
                     |log| {
@@ -346,15 +346,17 @@ fn iteration_row(turn: i64, it: &Value, calls: &[Value], logs: &[HistoryLog]) ->
                 .filter(|log| log.kind == "shell" && log.block == Some(block))
                 .map(|log| shell_row(log))
                 .collect();
-            json!({"position": block, "duration_ms": form["duration_ms"],
-                "code": handle(&at("code"), code(form).unwrap_or_default(), None),
+            let code = form.code.value().map_or("", String::as_str);
+            let error = form.error.as_deref();
+            json!({"position": block, "duration_ms": form.duration_ms,
+                "code": handle(&at("code"), code, None),
                 "stdout": stdout,
-                "error": error(form).map(|text| handle(&at("error"), text, None)),
+                "error": error.map(|text| handle(&at("error"), text, None)),
                 "shells": shells})
         })
         .collect();
-    json!({"position": step, "status": status(it), "model": model(it, call),
-        "duration_ms": it["duration_ms"], "blocks": blocks,
+    json!({"position": step, "status": step_status(it.status), "model": model(it, call),
+        "duration_ms": it.duration_ms, "blocks": blocks,
         "routing": mine.iter().filter(|log| log.kind == "routing")
             .map(|log| log.facts.clone()).collect::<Vec<_>>()})
 }
@@ -511,13 +513,12 @@ async fn search(
                 hits.text(json!({"turn": turn, "part": part}), &address, &text);
             }
             for it in &row.steps {
-                let iteration = it["position"].as_i64().unwrap_or_default();
-                for (index, form) in it["blocks"].as_array().into_iter().flatten().enumerate() {
-                    let block = index as i64 + 1;
+                let iteration = signed(it.position);
+                for (block, form) in (1..).zip(&it.blocks) {
                     for (part, text) in [
-                        ("code", code(form)),
-                        ("stdout", form["stdout"].as_str()),
-                        ("error", error(form)),
+                        ("code", form.code.value()),
+                        ("stdout", form.stdout.as_ref()),
+                        ("error", form.error.as_ref()),
                     ] {
                         let Some(text) = text else { continue };
                         let address = Address::Block {
@@ -593,16 +594,16 @@ pub async fn read_text(
             let form = row
                 .steps
                 .iter()
-                .find(|it| it["position"].as_i64() == Some(*iteration))
-                .and_then(|it| it["blocks"].get(usize::try_from(block.checked_sub(1)?).ok()?))
+                .find(|it| signed(it.position) == *iteration)
+                .and_then(|it| it.blocks.get(usize::try_from(block.checked_sub(1)?).ok()?))
                 .ok_or_else(gone)?;
             match part.as_str() {
-                "code" => code(form),
-                "stdout" => form["stdout"].as_str(),
-                _ => error(form),
+                "code" => form.code.value(),
+                "stdout" => form.stdout.as_ref(),
+                _ => form.error.as_ref(),
             }
+            .cloned()
             .unwrap_or_default()
-            .to_owned()
         }
         Address::Log { name } => g
             .services()

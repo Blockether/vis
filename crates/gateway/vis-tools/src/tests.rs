@@ -115,8 +115,8 @@ pub(crate) fn call(
 fn edit_reports_only_this_write_and_sends_the_patch_even_when_quiet() {
     struct Log(Lock<Value>);
     impl Activity for Log {
-        fn call(&self, _: &Caller, row: Value) {
-            self.0.replace(row);
+        fn call(&self, _: &Caller, row: vis_contract::activity::Row) {
+            self.0.replace(json!(row));
         }
     }
     let log = Log(Lock::default());

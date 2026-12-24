@@ -3737,6 +3737,7 @@ dependencies = [
  "serde_json",
  "vis-codec",
  "vis-config",
+ "vis-contract",
  "vis-gateway-core",
  "vis-injection-guard",
  "vis-llm-providers",
@@ -3753,6 +3754,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "vis-codec",
+ "vis-contract",
  "vis-testkit",
 ]
 

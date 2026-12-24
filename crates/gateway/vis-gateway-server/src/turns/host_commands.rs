@@ -239,7 +239,10 @@ pub(super) async fn audit(
     let id = NativeRandom
         .uuid()
         .ok_or_else(|| RunError::Store("Cannot make a block ID.".into()))?;
-    let content = vec![json!({"id":format!("block_{id}"),"type":"prose","markdown":markdown})];
+    let content = vec![Block::Prose {
+        id: format!("block_{id}"),
+        markdown,
+    }];
     host.0
         .store
         .record_host_command(

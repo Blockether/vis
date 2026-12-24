@@ -19,6 +19,7 @@ use std::{
     thread,
 };
 use vis_codec::{future::BoxFuture, lock::Lock};
+use vis_contract::activity::{Projection, Row, State};
 use vis_engine::{
     driver::{self, Invocation, Tools as _},
     transcript::ToolResult,
@@ -72,16 +73,16 @@ pub enum ActivityRecord {
     },
     Shell(Value),
     /// One finished call of a file or search verb, as its Activity row.
-    Row(Value),
+    Row(Box<Row>),
 }
 
 impl ActivityRecord {
     /// The Activity row that a client shows for this record.
-    fn row(&self) -> Value {
+    fn row(&self) -> Row {
         match self {
             Self::Listing { listings, .. } => crate::activity_rows::listing(listings),
             Self::Shell(snapshot) => crate::activity_rows::shell(snapshot),
-            Self::Row(row) => row.clone(),
+            Self::Row(row) => (**row).clone(),
         }
     }
 }
@@ -95,18 +96,18 @@ struct PendingActivity {
 }
 
 #[derive(Default)]
-struct BlockActivity(Vec<Value>);
+struct BlockActivity(Vec<Row>);
 
 impl BlockActivity {
     fn record(&mut self, event: &ActivityRecord) -> bool {
         let shell = matches!(event, ActivityRecord::Shell(_));
         let row = event.row();
         if shell
-            && let Some(handle) = row["handle_id"].as_str()
+            && row.handle_id.is_some()
             && let Some(slot) = self
                 .0
                 .iter_mut()
-                .find(|old| old["state"] == "running" && old["handle_id"] == handle)
+                .find(|old| old.state == State::Running && old.handle_id == row.handle_id)
         {
             *slot = row;
         } else {
@@ -115,12 +116,12 @@ impl BlockActivity {
         shell
     }
 
-    fn finish(mut self) -> Option<Value> {
+    fn finish(mut self) -> Option<Projection> {
         // A background launch can outlive the block. The launch succeeded,
         // but the process has no exit code yet. Its handle owns later waits.
         for row in &mut self.0 {
-            if row["state"] == "running" {
-                row["state"] = Value::from("succeeded");
+            if row.state == State::Running {
+                row.state = State::Succeeded;
             }
         }
         crate::activity_rows::projection(self.0)
@@ -156,8 +157,8 @@ impl PendingActivity {
     async fn follow<'a, T>(
         queue: &Mutex<Self>,
         evaluation: impl Future<Output = T>,
-        publish: impl Fn(Value) -> BoxFuture<'a, ()>,
-    ) -> (T, Option<Value>) {
+        publish: impl Fn(Projection) -> BoxFuture<'a, ()>,
+    ) -> (T, Option<Projection>) {
         let mut evaluation = std::pin::pin!(evaluation);
         let mut activity = BlockActivity::default();
         let mut result = None;
@@ -333,8 +334,8 @@ impl Activity for Reports {
     fn shell(&self, _caller: &Caller, snapshot: &Value) {
         self.append(ActivityRecord::Shell(snapshot.clone()));
     }
-    fn call(&self, _caller: &Caller, row: Value) {
-        self.append(ActivityRecord::Row(row));
+    fn call(&self, _caller: &Caller, row: Row) {
+        self.append(ActivityRecord::Row(Box::new(row)));
     }
 }
 
@@ -951,7 +952,7 @@ impl Session {
     pub fn run_with_activity<'a>(
         &'a self,
         invocation: Invocation,
-        publish: impl Fn(Value) -> BoxFuture<'a, ()> + Send + 'a,
+        publish: impl Fn(Projection) -> BoxFuture<'a, ()> + Send + 'a,
     ) -> BoxFuture<'a, ToolResult> {
         Box::pin(async move {
             if let Some(error) = self.preflight(&invocation) {
@@ -1153,7 +1154,7 @@ mod evaluation_tests {
             &lease.activity,
             evaluation,
             |view| {
-                views.lock().push(view);
+                views.lock().push(json!(view));
                 Box::pin(async {})
             }
         ));
@@ -1178,6 +1179,7 @@ mod evaluation_tests {
         let Poll::Ready((output, Some(receipt))) = run.as_mut().poll(&mut cx) else {
             panic!("missing block result");
         };
+        let receipt = json!(receipt);
         assert_eq!(output, "block output");
         let views = views.lock();
         assert_eq!(views.len(), 4);

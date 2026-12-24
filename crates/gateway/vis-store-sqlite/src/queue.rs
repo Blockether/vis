@@ -2,6 +2,7 @@ use crate::types::*;
 use crate::{NewAggregate, Result, SqliteStore, aggregates, now_ms, one, payload, rows};
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
+use vis_contract::gateway::StepStatus;
 
 struct Stored {
     turn_id: String,
@@ -179,7 +180,7 @@ fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &str) -> Result<b
     if changed == 0 {
         return Ok(false);
     }
-    crate::steps::close(db, "interrupted", state)?;
+    crate::steps::close(db, StepStatus::Interrupted, state)?;
     // Settle even an obsolete run so it no longer blocks require_idle.
     if !is_current_turn(db, sid, tid)? {
         return Ok(true);

@@ -1,5 +1,11 @@
 use super::steps;
 use super::*;
+use vis_contract::{
+    gateway::{
+        AttachmentAudience, IterationAttachment, IterationAttachmentStorage, TranscriptionStatus,
+    },
+    view::LiveOwner,
+};
 
 impl NativeStore {
     pub(crate) fn recording_rows(
@@ -80,17 +86,12 @@ pub(super) fn load(
     let fallbacks = steps
         .values()
         .flat_map(|found| &found.calls)
-        .filter(|call| call["is_llm_fallback"] == true)
-        .filter_map(|call| call["iteration_id"].as_str().map(str::to_owned))
+        .filter(|call| call.route.is_llm_fallback)
+        .map(|call| call.iteration_id.clone())
         .collect();
     let mut routing = db::logs::read_routing(logs, sid, &fallbacks);
     for call in steps.values_mut().flat_map(|found| &mut found.calls) {
-        if let Some(trace) = call["iteration_id"]
-            .as_str()
-            .and_then(|id| routing.remove(id))
-        {
-            call["llm_routing_trace"] = json!(trace);
-        }
+        call.route.llm_routing_trace = routing.remove(&call.iteration_id);
     }
     let inline_limit = match query.attachments {
         TranscriptAttachments::InlineSmall => Some(256 * 1024),
@@ -138,16 +139,6 @@ pub(super) fn load(
             let found = steps.remove(&id).unwrap_or_default();
             let mut fields = turn_fields(&turn);
             fields["request"] = json!(turn_request(&turn));
-            // The turn has the route of its last call. A step names only its model.
-            let last = found.calls.last();
-            if let Some(fields) = fields.as_object_mut() {
-                for key in ["llm_selected", "llm_actual", "llm_routing_trace"] {
-                    let value = last.map_or(Value::Null, |call| call[key].clone());
-                    fields.insert(key.into(), value);
-                }
-            }
-            fields["is_llm_fallback"] =
-                json!(last.is_some_and(|call| call["is_llm_fallback"] == true));
             // `display_request` stays when it is set: the request with each paste folded.
             if let Some(a) = attachments.remove(&id) {
                 let visible: Vec<_> = a
@@ -170,6 +161,7 @@ pub(super) fn load(
             Some(TranscriptTurn {
                 id,
                 fields,
+                revisions: found.revisions,
                 steps: found.steps,
                 calls: found.calls,
             })
@@ -227,6 +219,7 @@ pub(super) fn history(
             Some(TranscriptTurn {
                 id,
                 fields,
+                revisions: found.revisions,
                 steps: found.steps,
                 calls: found.calls,
             })
@@ -239,57 +232,65 @@ pub(super) fn history(
     })
 }
 
-fn descriptor(iteration: &str, index: usize, info: db::AttachmentInfo) -> Value {
-    let mut row = json!({"index":index,"iteration_id":iteration,"tool_call_id":info.tool_call_id,
-        "kind":info.kind,"media_type":info.media_type,"filename":info.filename,"version":info.version,
-        "audience":info.audience,"size":info.size,"attachment_id":info.id});
-    if let Some(view) = info.view_id {
-        row["view_id"] = json!(view);
-    }
-    if let Some(owner) = info.owner {
-        row["owner"] = json!(owner);
-    }
-    if let Some(origin) = info.origin {
-        row["origin"] = json!(origin);
-    }
-    if let Some(path) = info
+fn descriptor(iteration: &str, index: u64, info: db::AttachmentInfo) -> IterationAttachment {
+    let reference = info
         .storage_uri
         .as_deref()
-        .and_then(|u| u.strip_prefix("vis-ref://"))
-        .filter(|p| !p.is_empty())
-    {
-        row["storage"] = json!("reference");
-        row["path"] = json!(path);
+        .and_then(|uri| uri.strip_prefix("vis-ref://"))
+        .filter(|path| !path.is_empty());
+    IterationAttachment {
+        index,
+        attachment_id: info.id,
+        iteration_id: iteration.to_owned(),
+        tool_call_id: info.tool_call_id,
+        kind: info.kind,
+        media_type: info.media_type,
+        filename: info.filename,
+        version: natural(info.version),
+        audience: AttachmentAudience::from_wire(&info.audience).unwrap_or(AttachmentAudience::Both),
+        size: natural(info.size),
+        storage: reference.map(|_| IterationAttachmentStorage::Reference),
+        path: reference.map(str::to_owned),
+        transcription: info.transcription.filter(|text| !text.is_empty()),
+        transcription_status: info
+            .transcription_status
+            .and_then(|status| TranscriptionStatus::from_wire(&status)),
+        transcription_segments: rows(info.transcription_segments),
+        duration_ms: info.duration_ms.map(natural),
+        peaks: rows(info.peaks),
+        view_id: info.view_id,
+        owner: info.owner.map(|owner| LiveOwner {
+            invocation_id: owner.invocation_id,
+            activity_id: owner.activity_id,
+        }),
     }
-    if let Some(t) = info.transcription.filter(|s| !s.is_empty()) {
-        row["transcription"] = json!(t);
-    }
-    if let Some(t) = info.transcription_status.filter(|s| !s.is_empty()) {
-        row["transcription_status"] = json!(t);
-    }
-    if let Some(t) = info.transcription_segments.filter(nonempty_array) {
-        row["transcription_segments"] = t;
-    }
-    if let Some(duration) = info.duration_ms {
-        row["duration_ms"] = json!(duration);
-    }
-    if let Some(peaks) = info.peaks.filter(nonempty_array) {
-        row["peaks"] = peaks;
-    }
-    row
 }
 
-fn nonempty_array(value: &Value) -> bool {
-    value.as_array().is_some_and(|rows| !rows.is_empty())
+/// The rows of a stored list. An empty one shows as none.
+fn rows<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Option<Vec<T>> {
+    let rows: Vec<T> = serde_json::from_value(value?).ok()?;
+    Some(rows).filter(|rows| !rows.is_empty())
 }
 
-pub(super) fn descriptors(iteration: &str, rows: Vec<db::AttachmentMeta>) -> Vec<Value> {
-    rows.into_iter()
-        .filter(|row| row.info.audience != "model")
-        .enumerate()
-        // Filter after numbering: visible siblings keep the same download URLs.
-        .filter(|(_, row)| !tool_output::is_output(row.info.storage_uri.as_deref()))
-        .map(|(index, row)| descriptor(iteration, index, row.info))
+fn natural(value: i64) -> u64 {
+    value.try_into().unwrap_or_default()
+}
+
+/// The files of a model call that a reader gets, each at its place among all of them.
+fn visible(rows: Vec<db::AttachmentMeta>) -> impl Iterator<Item = (u64, db::AttachmentInfo)> {
+    let rows = rows.into_iter().map(|row| row.info);
+    // Filter after numbering: visible siblings keep the same download URLs.
+    (0..)
+        .zip(rows.filter(|info| info.audience != "model"))
+        .filter(|(_, info)| !tool_output::is_output(info.storage_uri.as_deref()))
+}
+
+pub(super) fn descriptors(
+    iteration: &str,
+    rows: Vec<db::AttachmentMeta>,
+) -> Vec<IterationAttachment> {
+    visible(rows)
+        .map(|(index, info)| descriptor(iteration, index, info))
         .collect()
 }
 
@@ -319,13 +320,16 @@ pub(super) fn artifacts(db: &dyn db::Store, sid: &str) -> db::Result<Vec<Value>>
                     .cmp(&b.info.tool_call_id)
                     .then(a.info.position.cmp(&b.info.position))
             });
-            descriptors(&iteration, group)
-                .into_iter()
-                .map(move |mut d| {
-                    d["turn"] = json!(turn);
-                    d["turn_id"] = json!(id);
-                    d
-                })
+            visible(group).map(move |(index, mut info)| {
+                let origin = info.origin.take();
+                let mut row = json!(descriptor(&iteration, index, info));
+                if let Some(origin) = origin {
+                    row["origin"] = json!(origin);
+                }
+                row["turn"] = json!(turn);
+                row["turn_id"] = json!(id);
+                row
+            })
         })
         .collect())
 }

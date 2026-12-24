@@ -73,7 +73,7 @@ struct Position {
     turn: u64,
     iter: u64,
     #[serde(alias = "next_form")]
-    form: usize,
+    form: u64,
 }
 
 #[derive(Clone, Debug, Deserialize)]

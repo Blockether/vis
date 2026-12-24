@@ -22,8 +22,8 @@
         {"position": 1, "blocks": [{"code": "ls()"}]},
         {"position": 2, "user_input": [{"queued_turn_id": "q1", "request": "Also check b.txt"}], "blocks": [{"code": "read('b.txt')"}]},
         {"position": 3, "blocks": [{"code": "read('c.txt')"}]},
-        {"position": 4, "presentation_content": [{"id": "p1", "type": "conversation", "text": "Both files are read."}]},
-        {"position": 5, "presentation_content": [{"id": "p2", "type": "silence"}], "blocks": [{"code": "done()"}]}
+        {"position": 4, "presentation_content": [{"id": "p1", "type": "conversation", "phase": "answer", "text": "Both files are read."}]},
+        {"position": 5, "presentation_content": [{"id": "p2", "type": "silence", "reason": "user_requested"}], "blocks": [{"code": "done()"}]}
       ],
       "runs": [
         {"head": 1, "kind": "steps"},

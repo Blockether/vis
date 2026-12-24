@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use vis_contract::gateway::{Step, StepRevision};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ModelRoute {
@@ -146,12 +147,11 @@ pub struct IterationMeta {
 /// One stored transcript step of the latest attempt of a turn.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct StoredStep {
-    pub position: i64,
     /// The model call of this step, once it is saved.
     pub iteration_id: Option<String>,
-    /// `gateway.json` `$defs/step`, as the gateway sends it. An earlier step of a limited
-    /// read is only its `$defs/step_revision`.
-    pub step: Value,
+    pub revision: StepRevision,
+    /// The step as the gateway sends it. An earlier step of a limited read has none.
+    pub step: Option<Step>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

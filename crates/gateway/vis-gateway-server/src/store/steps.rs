@@ -3,13 +3,26 @@
 //! steps come from those rows, with revision 1.
 
 use super::{activity, transcript::descriptors, turn_status};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+use vis_contract::{
+    activity::Projection,
+    gateway::{
+        IterationAttachment, Step, StepBlock, StepError, StepRevision, StepStatus, StepUserInput,
+    },
+    ids::{BlockId, StepId},
+    nullable::Nullable,
+};
 use vis_engine::queue::Status;
-use vis_gateway_core::{activity::history_id, store::ActivityQuery, trace_run};
+use vis_gateway_core::{
+    activity::history_id,
+    store::{ActivityQuery, CallRoute, ModelRoute, StepCall},
+    trace_run,
+};
 use vis_store as db;
 
 /// The block fields that a stored form carries under the same key.
@@ -32,27 +45,44 @@ const BLOCK_FIELDS: [&str; 16] = [
     "code",
 ];
 
-const USER_INPUT_FIELDS: [&str; 4] = [
-    "queued_turn_id",
-    "request",
-    "display_request",
-    "attachment_previews",
-];
-
 #[derive(Default)]
 pub(super) struct TurnSteps {
-    pub(super) steps: Vec<Value>,
+    /// Every step of the turn.
+    pub(super) revisions: Vec<StepRevision>,
+    /// The steps that were read whole. They follow the ones that a limit left out.
+    pub(super) steps: Vec<Step>,
     /// What each saved model call of these steps cost and which model ran it.
-    pub(super) calls: Vec<Value>,
+    pub(super) calls: Vec<StepCall>,
+}
+
+impl TurnSteps {
+    fn push(&mut self, step: Step) {
+        self.revisions.push((&step).into());
+        self.steps.push(step);
+    }
 }
 
 /// The state of the steps and blocks that a stopped turn left open: that of the turn.
-fn left_open(turn: &db::Turn) -> Option<Status> {
-    Some(turn_status(turn)).filter(|state| matches!(state, Status::Cancelled | Status::Interrupted))
+fn left_open(turn: &db::Turn) -> Option<StepStatus> {
+    match turn_status(turn) {
+        Status::Cancelled => Some(StepStatus::Cancelled),
+        Status::Interrupted => Some(StepStatus::Interrupted),
+        Status::Queued
+        | Status::Streaming
+        | Status::Suspended
+        | Status::Completed
+        | Status::Sent
+        | Status::Failed => None,
+    }
+}
+
+/// A store counts in `i64`, the wire has no negative counts.
+fn count(value: i64) -> u64 {
+    value.try_into().unwrap_or_default()
 }
 
 /// The steps of the latest attempt of each turn. With `newest`, a step before that many of
-/// the last ones can have only its id, position, revision and status.
+/// the last ones can have only its revision.
 pub(super) fn load(
     db: &dyn db::Store,
     sid: &str,
@@ -64,7 +94,7 @@ pub(super) fn load(
     let calls = db.turns_iteration_usage(&ids)?;
     let mut old = calls_without_steps(db, &ids, turns, &stored, &calls, newest)?;
     let call_ids: Vec<_> = calls.values().flatten().map(|it| it.id.clone()).collect();
-    let mut attachments: BTreeMap<String, Vec<Value>> = db
+    let mut attachments: BTreeMap<String, Vec<IterationAttachment>> = db
         .iterations_attachments_meta(&call_ids)?
         .into_iter()
         .map(|(id, rows)| (id.clone(), descriptors(&id, rows)))
@@ -80,25 +110,30 @@ pub(super) fn load(
             .filter(|call| is_unstored(&stored, &call.id, call.position))
             .collect();
         let first = earlier.first().map(|call| call.position);
-        let steps = calls
-            .iter()
-            .filter(|call| {
-                first.is_some_and(|first| call.position < first)
-                    && is_unstored(&stored, &call.id, call.position)
-            })
-            .map(|call| {
-                json!({"id":format!("{id}:{}", call.position),"position":call.position,
-                    "revision":1,"status":call_status(call.status, left_open(turn))})
-            })
-            .collect();
+        let skipped = calls.iter().filter(|call| {
+            first.is_some_and(|first| call.position < first)
+                && is_unstored(&stored, &call.id, call.position)
+        });
         let mut result = TurnSteps {
-            steps,
+            revisions: skipped
+                .map(|call| StepRevision {
+                    id: StepId::at(id, count(call.position)),
+                    position: count(call.position),
+                    revision: 1,
+                    status: call_status(call.status, left_open(turn)),
+                })
+                .collect(),
+            steps: Vec::new(),
             calls: usages(calls, &stored),
         };
-        let read = from_calls(db, sid, turn, earlier, &mut attachments)?;
-        result.steps.extend(read);
+        for step in from_calls(db, sid, turn, earlier, &mut attachments)? {
+            result.push(step);
+        }
         for row in stored {
-            let mut step = row.step;
+            let Some(mut step) = row.step else {
+                result.revisions.push(row.revision);
+                continue;
+            };
             // A copy of a session names its files anew, so read their rows again.
             if let Some(rows) = row
                 .iteration_id
@@ -106,11 +141,11 @@ pub(super) fn load(
                 .and_then(|id| attachments.remove(id))
                 .filter(|rows| !rows.is_empty())
                 // A crash can save the files of a step and lose its last form.
-                && (step.get("attachments").is_some() || step["status"] == "interrupted")
+                && (step.attachments.is_some() || step.status == StepStatus::Interrupted)
             {
-                step["attachments"] = rows.into();
+                step.attachments = Some(rows);
             }
-            result.steps.push(step);
+            result.push(step);
         }
         found.insert(id.clone(), result);
     }
@@ -165,65 +200,76 @@ fn calls_without_steps(
 }
 
 /// The usage of each call, at the position of its stored step.
-fn usages(calls: &[db::IterationUsage], stored: &[db::StoredStep]) -> Vec<Value> {
+fn usages(calls: &[db::IterationUsage], stored: &[db::StoredStep]) -> Vec<StepCall> {
     let linked: BTreeMap<_, _> = stored
         .iter()
-        .filter_map(|row| Some((row.iteration_id.as_deref()?, row.position)))
+        .filter_map(|row| Some((row.iteration_id.as_deref()?, row.revision.position)))
         .collect();
-    let position = |call: &db::IterationUsage| linked.get(call.id.as_str()).copied();
+    let position = |call: &db::IterationUsage| {
+        let linked = linked.get(call.id.as_str()).copied();
+        linked.unwrap_or_else(|| count(call.position))
+    };
     calls
         .iter()
-        .map(|call| usage(call, position(call).unwrap_or(call.position)))
+        .map(|call| StepCall {
+            iteration_id: call.id.clone(),
+            position: position(call),
+            finished_at: call.finished_at,
+            llm_full_duration_ms: call.llm_full_duration_ms,
+            output_tokens: Some(call.output_tokens),
+            route: route(call.llm_routing.as_ref()),
+        })
         .collect()
 }
 
 /// The route of the last model call of a turn: every key, also when it has no call yet.
-pub(super) fn route(logs: &Path, sid: &str, last: Option<(&str, Option<&db::Routing>)>) -> Value {
-    let routing = last.and_then(|(_, routing)| routing);
-    let is_fallback = routing.is_some_and(|routing| routing.fallback);
+pub(super) fn last_route(
+    logs: &Path,
+    sid: &str,
+    last: Option<(&str, Option<&db::Routing>)>,
+) -> CallRoute {
+    let Some((id, routing)) = last else {
+        return CallRoute::default();
+    };
+    let mut route = route(routing);
     // The trace of a fallback call is only in the logs, which log maintenance deletes.
-    let trace = last.filter(|_| is_fallback).and_then(|(id, _)| {
-        db::logs::read_routing(logs, sid, &BTreeSet::from([id.to_owned()])).remove(id)
-    });
-    json!({
-        "llm_selected":side(routing.and_then(|routing| routing.selected.as_ref())),
-        "llm_actual":side(routing.and_then(|routing| routing.actual.as_ref())),
-        "is_llm_fallback":is_fallback,
-        "llm_routing_trace":trace,
+    if route.is_llm_fallback {
+        route.llm_routing_trace =
+            db::logs::read_routing(logs, sid, &BTreeSet::from([id.to_owned()])).remove(id);
+    }
+    route
+}
+
+fn route(routing: Option<&db::Routing>) -> CallRoute {
+    let side = |route: &db::ModelRoute| ModelRoute {
+        provider: route.provider.clone(),
+        model: route.model.clone(),
+    };
+    routing.map_or_else(CallRoute::default, |routing| CallRoute {
+        llm_selected: routing.selected.as_ref().map(side),
+        llm_actual: routing.actual.as_ref().map(side),
+        is_llm_fallback: routing.fallback,
+        llm_routing_trace: None,
     })
 }
 
 /// True for a call from before the first stored step of its turn.
 fn is_unstored(stored: &[db::StoredStep], call: &str, position: i64) -> bool {
-    stored.first().is_none_or(|first| position < first.position)
+    stored
+        .first()
+        .is_none_or(|first| count(position) < first.revision.position)
         && !stored
             .iter()
             .any(|row| row.iteration_id.as_deref() == Some(call))
 }
 
-fn side(route: Option<&db::ModelRoute>) -> Value {
-    route.map_or(
-        Value::Null,
-        |route| json!({"provider":route.provider,"model":route.model}),
-    )
-}
-
-fn usage(call: &db::IterationUsage, position: i64) -> Value {
-    let routing = call.llm_routing.as_ref();
-    json!({"iteration_id":call.id,"position":position,"finished_at":call.finished_at,
-        "llm_full_duration_ms":call.llm_full_duration_ms,"output_tokens":call.output_tokens,
-        "is_llm_fallback":routing.is_some_and(|routing| routing.fallback),
-        "llm_selected":side(routing.and_then(|routing| routing.selected.as_ref())),
-        "llm_actual":side(routing.and_then(|routing| routing.actual.as_ref()))})
-}
-
 /// The state of the step of a model call that has no stored step.
-fn call_status(status: db::TurnStatus, open: Option<Status>) -> Value {
+fn call_status(status: db::TurnStatus, open: Option<StepStatus>) -> StepStatus {
     match status {
-        db::TurnStatus::Done => json!("done"),
-        db::TurnStatus::Error => json!("failed"),
+        db::TurnStatus::Done => StepStatus::Done,
+        db::TurnStatus::Error => StepStatus::Failed,
         db::TurnStatus::Running | db::TurnStatus::Interrupted => {
-            json!(open.unwrap_or(Status::Interrupted))
+            open.unwrap_or(StepStatus::Interrupted)
         }
     }
 }
@@ -234,8 +280,8 @@ fn from_calls(
     sid: &str,
     turn: &db::Turn,
     calls: Vec<db::Iteration>,
-    attachments: &mut BTreeMap<String, Vec<Value>>,
-) -> db::Result<Vec<Value>> {
+    attachments: &mut BTreeMap<String, Vec<IterationAttachment>>,
+) -> db::Result<Vec<Step>> {
     let history: BTreeSet<_> = calls
         .iter()
         .filter_map(|call| call.forms.as_ref())
@@ -250,7 +296,7 @@ fn from_calls(
             search: None,
         };
         if let Some(page) = activity::page(db, sid, id, query)? {
-            pages.insert(id.to_owned(), page.projection);
+            pages.insert(id.to_owned(), Projection::deserialize(page.projection)?);
         }
     }
     let mut steps: Vec<_> = calls
@@ -260,79 +306,57 @@ fn from_calls(
             from_call(turn, &call, files, &pages)
         })
         .collect();
-    trace_run::stamp_turn_error(&mut steps, turn.error.as_ref());
+    let error = turn.error.as_ref().map(StepError::deserialize);
+    trace_run::stamp_turn_error(&mut steps, error.and_then(Result::ok));
     trace_run::assign(&mut steps);
     Ok(steps)
 }
 
-fn text(value: Option<&str>) -> Option<&str> {
-    value.filter(|text| !text.trim().is_empty())
+fn text(value: Option<&String>) -> Option<String> {
+    value.filter(|text| !text.trim().is_empty()).cloned()
 }
 
 fn from_call(
     turn: &db::Turn,
     call: &db::Iteration,
-    attachments: Vec<Value>,
-    pages: &BTreeMap<String, Value>,
-) -> Value {
-    let id = format!("{}:{}", turn.meta.id, call.position);
+    attachments: Vec<IterationAttachment>,
+    pages: &BTreeMap<String, Projection>,
+) -> Step {
+    let position = count(call.position);
+    let id = StepId::at(&turn.meta.id, position);
     let open = left_open(turn);
-    let status = call_status(call.status, open);
-    let blocks: Vec<_> = call
-        .forms
-        .iter()
-        .flatten()
-        .enumerate()
-        .map(|(index, form)| block(&id, index, form, open, pages))
+    let forms = call.forms.iter().flatten().zip(0..);
+    let blocks = forms
+        .map(|(form, index)| block(&id, index, form, open, pages))
         .collect();
-    let mut step =
-        json!({"id":id,"position":call.position,"revision":1,"status":status,"blocks":blocks});
-    if let Some(ms) = call.duration_ms.filter(|ms| *ms >= 0) {
-        step["duration_ms"] = ms.into();
-    }
-    for (key, value) in [
-        ("thinking", call.thinking.as_deref()),
-        ("assistant_prose", call.assistant_prose.as_deref()),
-        ("llm_model", call.llm_actual_model.as_deref()),
-    ] {
-        if let (Some(value), Some(step)) = (text(value), step.as_object_mut()) {
-            step.insert(key.into(), value.into());
-        }
-    }
+    let status = call_status(call.status, open);
     let input: Vec<_> = call
         .user_input
         .as_ref()
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(Value::as_object)
-        .map(|row| {
-            Value::Object(
-                row.iter()
-                    .filter(|(key, value)| {
-                        USER_INPUT_FIELDS.contains(&key.as_str()) && !value.is_null()
-                    })
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect::<Map<_, _>>(),
-            )
-        })
+        .filter_map(|row| StepUserInput::read(row.clone()))
         .collect();
-    if !input.is_empty() {
-        step["user_input"] = input.into();
+    Step {
+        duration_ms: call.duration_ms.and_then(|ms| ms.try_into().ok()),
+        thinking: text(call.thinking.as_ref()),
+        assistant_prose: text(call.assistant_prose.as_ref()),
+        llm_model: text(call.llm_actual_model.as_ref()),
+        user_input: Some(input).filter(|rows| !rows.is_empty()),
+        attachments: Some(attachments).filter(|rows| !rows.is_empty()),
+        ..Step::new(id, position, 1, status, blocks)
     }
-    if !attachments.is_empty() {
-        step["attachments"] = attachments.into();
-    }
-    step
 }
 
+/// The block of a stored form. A form names its call `src`, a block `code`.
 fn block(
-    step: &str,
-    index: usize,
+    step: &StepId,
+    index: u64,
     form: &Value,
-    open: Option<Status>,
-    pages: &BTreeMap<String, Value>,
-) -> Value {
+    open: Option<StepStatus>,
+    pages: &BTreeMap<String, Projection>,
+) -> StepBlock {
     let error = match form.get("error") {
         Some(Value::String(message)) => Some(message.clone()),
         Some(Value::Object(error)) => Some(
@@ -344,47 +368,39 @@ fn block(
         _ => None,
     };
     let status = match form["unfinished"].as_str() {
-        _ if error.is_some() => json!("failed"),
-        None => json!("done"),
-        Some(own) => json!(open.unwrap_or(if own == "interrupted" {
-            Status::Interrupted
-        } else {
-            Status::Cancelled
-        })),
+        _ if error.is_some() => StepStatus::Failed,
+        None => StepStatus::Done,
+        Some("interrupted") => open.unwrap_or(StepStatus::Interrupted),
+        Some(_) => open.unwrap_or(StepStatus::Cancelled),
     };
-    let mut block = json!({"id":format!("{step}:{index}"),"index":index,"status":status});
+    let empty = StepBlock::new(BlockId::at(step, index), index, status);
+    let mut fields = Map::from_iter([
+        ("id".to_owned(), json!(empty.id)),
+        ("index".to_owned(), json!(index)),
+        ("status".to_owned(), json!(status)),
+    ]);
     for key in BLOCK_FIELDS {
-        if let Some(value) = form.get(key).filter(|value| !value.is_null())
-            && let Some(block) = block.as_object_mut()
-        {
-            block.insert(key.into(), value.clone());
+        if let Some(value) = form.get(key).filter(|value| !value.is_null()) {
+            fields.insert(key.into(), value.clone());
         }
     }
-    if block.get("code").is_none()
+    let mut block = StepBlock::read(Value::Object(fields)).unwrap_or(empty);
+    if block.code.is_absent()
         && let Some(source) = form.get("src")
     {
-        block["code"] = source.clone();
+        block.code = source
+            .as_str()
+            .map_or(Nullable::Null, |code| Nullable::Value(code.to_owned()));
     }
     if let Some(id) = history_id(form) {
-        match pages.get(id) {
-            Some(page) => block["activity"] = page.clone(),
-            None => {
-                block
-                    .as_object_mut()
-                    .map(|fields| fields.remove("activity"));
-            }
-        }
+        block.activity = pages.get(id).cloned();
     }
-    if let Some(output) = form
+    block.stdout = form
         .get("stdout_preview")
         .or_else(|| form.get("stdout"))
         .and_then(Value::as_str)
-    {
-        block["stdout"] = vis_gateway_core::tool_output::inline(output).0.into();
-    }
-    if let Some(error) = error {
-        block["error"] = error.into();
-    }
+        .map(|output| vis_gateway_core::tool_output::inline(output).0.into());
+    block.error = error;
     block
 }
 
@@ -445,28 +461,21 @@ mod tests {
                     }
                     let turn = w.db.session_turn(&sid, &id)?.unwrap();
                     let turns = BTreeMap::from([(id.clone(), turn)]);
-                    let read = |newest| -> db::Result<Vec<Value>> {
-                        Ok(load(&*w.db, &sid, &turns, newest)?
-                            .remove(&id)
-                            .unwrap()
-                            .steps)
+                    let read = |newest| -> db::Result<TurnSteps> {
+                        Ok(load(&*w.db, &sid, &turns, newest)?.remove(&id).unwrap())
                     };
                     let whole = read(None)?;
-                    assert_eq!(whole.len(), 8);
+                    assert_eq!(whole.steps.len(), 8);
                     for newest in [1, 3, 8, 20] {
                         let short = read(Some(newest))?;
-                        let cut = 8_usize.saturating_sub(newest);
-                        assert_eq!(short[cut..], whole[cut..], "{texts:?} {newest}");
-                        for (short, whole) in short.iter().zip(&whole) {
-                            for key in ["id", "position", "revision", "status"] {
-                                assert_eq!(short[key], whole[key]);
-                            }
-                        }
+                        assert_eq!(short.revisions, whole.revisions, "{texts:?} {newest}");
+                        // A run starts at a step that opens it, so there can be more.
+                        assert!(short.steps.len() >= newest.min(8), "{texts:?} {newest}");
+                        assert!(whole.steps.ends_with(&short.steps), "{texts:?} {newest}");
                     }
                     if texts[2] == Some("Next.") {
-                        let short = read(Some(3))?;
-                        assert!(short[1].get("blocks").is_none());
-                        assert!(short[2].get("blocks").is_some());
+                        let read = read(Some(3))?.steps;
+                        assert_eq!(read[0].position, 3);
                     }
                 }
                 Ok(())
@@ -494,9 +503,9 @@ mod tests {
                 })?;
                 let swept = json!([{"type":"error","code":"turn_interrupted"}]);
                 for (outcome, content, expected) in [
-                    (Some("cancelled"), json!([]), "cancelled"),
-                    (None, json!([]), "interrupted"),
-                    (Some("cancelled"), swept, "interrupted"),
+                    (Some("cancelled"), json!([]), StepStatus::Cancelled),
+                    (None, json!([]), StepStatus::Interrupted),
+                    (Some("cancelled"), swept, StepStatus::Interrupted),
                 ] {
                     let id = w.db.turn_create(&db::NewTurn {
                         session_id: sid.clone(),
@@ -538,15 +547,10 @@ mod tests {
             .await
             .unwrap();
         for (expected, turn, steps) in found {
-            assert_eq!(turn, expected);
-            assert_eq!(steps[0]["status"], expected);
-            let states: Vec<_> = steps[0]["blocks"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|block| &block["status"])
-                .collect();
-            assert_eq!(states, ["done", expected, expected]);
+            assert_eq!(turn, expected.wire());
+            assert_eq!(steps[0].status, expected);
+            let states: Vec<_> = steps[0].blocks.iter().map(|block| block.status).collect();
+            assert_eq!(states, [StepStatus::Done, expected, expected]);
         }
         drop(store);
         worker.join().unwrap();

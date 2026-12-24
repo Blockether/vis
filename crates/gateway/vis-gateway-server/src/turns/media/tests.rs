@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 use vis_gateway_core::ports::Random as _;
 
 struct Dir(PathBuf);
@@ -40,13 +41,13 @@ fn request_paths_become_sniffed_chips() {
     let previews = path_previews(&request, Some(root));
     let absolute = |p: &Path| std::path::absolute(p).unwrap().display().to_string();
     assert_eq!(
-        previews,
-        vec![
-            json!({"filename":"shot one.png","media_type":"image/png","size":PNG_HEAD.len(),
-                "size_label":format!("{}B", PNG_HEAD.len()),"path":absolute(&shot)}),
-            json!({"filename":"clip.mov","media_type":"video/quicktime","size":20,
-                "size_label":"20B","path":absolute(&dir.0.join("clip.mov"))}),
-        ]
+        json!(previews),
+        json!([
+            {"filename":"shot one.png","media_type":"image/png","size":PNG_HEAD.len(),
+                "size_label":format!("{}B", PNG_HEAD.len()),"path":absolute(&shot)},
+            {"filename":"clip.mov","media_type":"video/quicktime","size":20,
+                "size_label":"20B","path":absolute(&dir.0.join("clip.mov"))},
+        ])
     );
     assert!(path_previews("no media here", Some(root)).is_empty());
 }
@@ -58,7 +59,7 @@ fn file_urls_and_edge_punctuation_resolve() {
     let url = format!("file://{}", shot.display().to_string().replace(' ', "%20"));
     let previews = path_previews(&format!("look: {url}."), None);
     assert_eq!(previews.len(), 1, "{previews:?}");
-    assert_eq!(previews[0]["filename"], "a.png");
+    assert_eq!(previews[0].filename, "a.png");
 }
 
 #[test]

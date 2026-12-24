@@ -178,7 +178,7 @@ impl SqliteStore {
                 let steps = match latest_turn(db,&id)? {
                     Some(state_id) => crate::steps::state_steps(db,&state_id)?
                         .into_iter()
-                        .map(|row| map([("iteration_id", row.iteration_id.map_or(S::Null, S::String)), ("step", row.step)]))
+                        .map(|(call, record)| map([("iteration_id", json!(call)), ("step", json!(record))]))
                         .collect(),
                     None => Vec::new(),
                 };

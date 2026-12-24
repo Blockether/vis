@@ -65,32 +65,9 @@ pub enum Content {
     #[serde(rename = "markdown")]
     Markdown { text: String },
     #[serde(rename = "code")]
-    Code {
-        text: String,
-        /// Bounds: `maxLength` 256.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        language: Option<String>,
-        /// The line number of the first line of the code. With it, each line shows its number.
-        /// Bounds: `minimum` 1.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        start_line: Option<u64>,
-        /// The line numbers that the code marks, such as the line where a check failed. Each one is
-        /// a line of the code.
-        /// Bounds: `uniqueItems` true, `maxItems` 200.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        marks: Option<Vec<u64>>,
-    },
+    Code(ContentCode),
     #[serde(rename = "tally")]
-    Tally {
-        /// The counts of a tally, in the order that the bar shows them.
-        /// Bounds: `minItems` 1, `maxItems` 8.
-        segments: Vec<crate::view::TallySegment>,
-        /// All items that the tally expects. The share above the sum of the counts shows as still
-        /// to come.
-        /// Bounds: `minimum` 1.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        total: Option<u64>,
-    },
+    Tally(ContentTally),
     #[serde(rename = "compare")]
     Compare {
         /// The rows of a comparison, in the order that they show.
@@ -108,20 +85,9 @@ pub enum Content {
         badges: Vec<crate::view::BadgeItem>,
     },
     #[serde(rename = "diff")]
-    Diff {
-        text: String,
-        /// Bounds: `maxLength` 256.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        language: Option<String>,
-    },
+    Diff(ContentDiff),
     #[serde(rename = "table")]
-    Table {
-        /// Bounds: `minItems` 1.
-        columns: Vec<String>,
-        rows: Vec<Vec<String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        paths: Option<Vec<String>>,
-    },
+    Table(ContentTable),
     #[serde(rename = "image")]
     Image {
         /// Bounds: `pattern` `\S`, `maxLength` 256.
@@ -151,27 +117,193 @@ pub enum Content {
         label: String,
     },
     #[serde(rename = "progress")]
-    Progress {
-        /// Bounds: `maxLength` 256.
-        label: String,
-        /// Bounds: `minimum` 0.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        value: Option<f64>,
-        /// Bounds: `exclusiveMinimum` 0.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        total: Option<f64>,
-    },
+    Progress(ContentProgress),
     #[serde(rename = "terminal")]
-    Terminal {
-        /// Bounds: `minItems` 1, `maxItems` 32.
-        command: Vec<String>,
-        /// Bounds: `maxItems` 400.
-        lines: Vec<ContentTerminalLines>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        omitted_lines: Option<u64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        exit: Option<i64>,
-    },
+    Terminal(ContentTerminal),
+}
+
+/// The fields of `Content::Code`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ContentCode {
+    pub text: String,
+    /// Bounds: `maxLength` 256.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// The line number of the first line of the code. With it, each line shows its number.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<u64>,
+    /// The line numbers that the code marks, such as the line where a check failed. Each one is a
+    /// line of the code.
+    /// Bounds: `uniqueItems` true, `maxItems` 200.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marks: Option<Vec<u64>>,
+}
+
+impl ContentCode {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(text: String) -> Self {
+        Self {
+            text,
+            language: None,
+            start_line: None,
+            marks: None,
+        }
+    }
+}
+
+impl From<ContentCode> for Content {
+    fn from(fields: ContentCode) -> Self {
+        Self::Code(fields)
+    }
+}
+
+/// The fields of `Content::Tally`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ContentTally {
+    /// The counts of a tally, in the order that the bar shows them.
+    /// Bounds: `minItems` 1, `maxItems` 8.
+    pub segments: Vec<crate::view::TallySegment>,
+    /// All items that the tally expects. The share above the sum of the counts shows as still to
+    /// come.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+}
+
+impl ContentTally {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(segments: Vec<crate::view::TallySegment>) -> Self {
+        Self {
+            segments,
+            total: None,
+        }
+    }
+}
+
+impl From<ContentTally> for Content {
+    fn from(fields: ContentTally) -> Self {
+        Self::Tally(fields)
+    }
+}
+
+/// The fields of `Content::Diff`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ContentDiff {
+    pub text: String,
+    /// Bounds: `maxLength` 256.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+
+impl ContentDiff {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(text: String) -> Self {
+        Self {
+            text,
+            language: None,
+        }
+    }
+}
+
+impl From<ContentDiff> for Content {
+    fn from(fields: ContentDiff) -> Self {
+        Self::Diff(fields)
+    }
+}
+
+/// The fields of `Content::Table`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ContentTable {
+    /// Bounds: `minItems` 1.
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
+}
+
+impl ContentTable {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(columns: Vec<String>, rows: Vec<Vec<String>>) -> Self {
+        Self {
+            columns,
+            rows,
+            paths: None,
+        }
+    }
+}
+
+impl From<ContentTable> for Content {
+    fn from(fields: ContentTable) -> Self {
+        Self::Table(fields)
+    }
+}
+
+/// The fields of `Content::Progress`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ContentProgress {
+    /// Bounds: `maxLength` 256.
+    pub label: String,
+    /// Bounds: `minimum` 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    /// Bounds: `exclusiveMinimum` 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<f64>,
+}
+
+impl ContentProgress {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(label: String) -> Self {
+        Self {
+            label,
+            value: None,
+            total: None,
+        }
+    }
+}
+
+impl From<ContentProgress> for Content {
+    fn from(fields: ContentProgress) -> Self {
+        Self::Progress(fields)
+    }
+}
+
+/// The fields of `Content::Terminal`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ContentTerminal {
+    /// Bounds: `minItems` 1, `maxItems` 32.
+    pub command: Vec<String>,
+    /// Bounds: `maxItems` 400.
+    pub lines: Vec<ContentTerminalLines>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omitted_lines: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i64>,
+}
+
+impl ContentTerminal {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(command: Vec<String>, lines: Vec<ContentTerminalLines>) -> Self {
+        Self {
+            command,
+            lines,
+            omitted_lines: None,
+            exit: None,
+        }
+    }
+}
+
+impl From<ContentTerminal> for Content {
+    fn from(fields: ContentTerminal) -> Self {
+        Self::Terminal(fields)
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -254,19 +386,19 @@ impl ContentFields {
     }
 
     fn code(self) -> Result<Content, String> {
-        Ok(Content::Code {
+        Ok(Content::Code(ContentCode {
             text: crate::open::needed(self.text, "text")?,
             language: self.language,
             start_line: self.start_line,
             marks: self.marks,
-        })
+        }))
     }
 
     fn tally(self) -> Result<Content, String> {
-        Ok(Content::Tally {
+        Ok(Content::Tally(ContentTally {
             segments: crate::open::needed(self.segments, "segments")?,
             total: crate::open::field(self.total, "total")?,
-        })
+        }))
     }
 
     fn compare(self) -> Result<Content, String> {
@@ -288,18 +420,18 @@ impl ContentFields {
     }
 
     fn diff(self) -> Result<Content, String> {
-        Ok(Content::Diff {
+        Ok(Content::Diff(ContentDiff {
             text: crate::open::needed(self.text, "text")?,
             language: self.language,
-        })
+        }))
     }
 
     fn table(self) -> Result<Content, String> {
-        Ok(Content::Table {
+        Ok(Content::Table(ContentTable {
             columns: crate::open::needed(self.columns, "columns")?,
             rows: crate::open::needed(crate::open::field(self.rows, "rows")?, "rows")?,
             paths: self.paths,
-        })
+        }))
     }
 
     fn image(self) -> Result<Content, String> {
@@ -331,20 +463,20 @@ impl ContentFields {
     }
 
     fn progress(self) -> Result<Content, String> {
-        Ok(Content::Progress {
+        Ok(Content::Progress(ContentProgress {
             label: crate::open::needed(self.label, "label")?,
             value: self.value,
             total: crate::open::field(self.total, "total")?,
-        })
+        }))
     }
 
     fn terminal(self) -> Result<Content, String> {
-        Ok(Content::Terminal {
+        Ok(Content::Terminal(ContentTerminal {
             command: crate::open::needed(self.command, "command")?,
             lines: crate::open::needed(self.lines, "lines")?,
             omitted_lines: self.omitted_lines,
             exit: self.exit,
-        })
+        }))
     }
 }
 

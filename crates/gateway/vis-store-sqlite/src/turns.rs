@@ -8,6 +8,7 @@ use crate::{
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use vis_contract::gateway::StepStatus;
 
 mod events;
 mod facts;
@@ -293,10 +294,10 @@ impl SqliteStore {
                     AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*'", [id])?;
                 // A run can end without the step that it closes: nothing stays open.
                 let status = match finish.status.unwrap_or_default() {
-                    TurnStatus::Error => "failed",
-                    TurnStatus::Interrupted if finish.prior_outcome.as_deref() == Some("cancelled") => "cancelled",
-                    TurnStatus::Done => "done",
-                    TurnStatus::Running | TurnStatus::Interrupted => "interrupted",
+                    TurnStatus::Error => StepStatus::Failed,
+                    TurnStatus::Interrupted if finish.prior_outcome.as_deref() == Some("cancelled") => StepStatus::Cancelled,
+                    TurnStatus::Done => StepStatus::Done,
+                    TurnStatus::Running | TurnStatus::Interrupted => StepStatus::Interrupted,
                 };
                 crate::steps::close(db, status, &state)?;
                 after(db)?;

@@ -1,11 +1,11 @@
 //! Image, video and audio paths in a request, found for the queued-row chips.
 //! Only a small head of each file is read.
 
-use serde_json::{Value, json};
 use std::{
     io::Read as _,
     path::{Path, PathBuf},
 };
+use vis_contract::gateway::AttachmentPreview;
 
 /// The extensions that Vis stats. The byte sniff decides the type.
 const EXTENSIONS: [&str; 28] = [
@@ -19,7 +19,7 @@ const SNIFF_BYTES: u64 = 4100;
 /// The chips of the media files that `request` names: file name, sniffed
 /// media type, size, size label and absolute path. Relative paths resolve
 /// against `root`, or else the current folder.
-pub(super) fn path_previews(request: &str, root: Option<&str>) -> Vec<Value> {
+pub(super) fn path_previews(request: &str, root: Option<&str>) -> Vec<AttachmentPreview> {
     let lower = request.to_ascii_lowercase();
     if !EXTENSIONS
         .iter()
@@ -47,7 +47,7 @@ pub(super) fn path_previews(request: &str, root: Option<&str>) -> Vec<Value> {
     previews
 }
 
-fn describe(file: &Path) -> Option<Value> {
+fn describe(file: &Path) -> Option<AttachmentPreview> {
     let size = file.metadata().ok()?.len();
     let mut head = Vec::new();
     std::fs::File::open(file)
@@ -57,13 +57,16 @@ fn describe(file: &Path) -> Option<Value> {
         .ok()?;
     let media = sniff(&head)?;
     let absolute = std::path::absolute(file).ok()?;
-    Some(json!({
-        "filename": file.file_name()?.to_string_lossy(),
-        "media_type": media,
-        "size": size,
-        "size_label": vis_engine::queue::format_bytes(size),
-        "path": absolute.to_string_lossy(),
-    }))
+    let name = file.file_name()?.to_string_lossy().into_owned();
+    Some(AttachmentPreview {
+        path: Some(absolute.to_string_lossy().into_owned()),
+        ..AttachmentPreview::new(
+            name,
+            media.into(),
+            size,
+            vis_engine::queue::format_bytes(size),
+        )
+    })
 }
 
 /// Path candidates: quoted spans first, then the tokens between white

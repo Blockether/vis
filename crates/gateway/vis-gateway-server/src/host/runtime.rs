@@ -48,6 +48,7 @@ use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigSources};
+use vis_contract::activity::Projection;
 use vis_engine::{
     context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
     driver::{Cancel, Invocation, Run, Tools},
@@ -1147,7 +1148,7 @@ impl Tools for LazyWorker {
         (call.run.session_id != self.facts.session.id || call.call.name != self.tool_name)
             .then(|| "This tool cannot run in this session.".into())
     }
-    fn cancelled_activity(&self, run: &Run, iteration: u64, index: usize) -> Option<Value> {
+    fn cancelled_activity(&self, run: &Run, iteration: u64, index: u64) -> Option<Projection> {
         self.extensions().cancelled_activity(run, iteration, index)
     }
     fn run(&self, call: Invocation) -> BoxFuture<'_, ToolResult> {

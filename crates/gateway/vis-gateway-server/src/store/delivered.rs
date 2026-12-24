@@ -353,7 +353,7 @@ mod tests {
                 // The step view that a stop left has "a" again, and "queued" and "own".
                 let view = json!({"id":"old:4","position":4,"revision":1,"status":"interrupted","blocks":[],
                     "user_input":[row("a"),row("b"),row("queued"),row("own")]});
-                db.step_put(&old, None, &db::PackedStep::new(&view)?)?;
+                db.step_put(&old, None, &db::PackedStep::new(&vis_contract::gateway::StepRecord::read(view).unwrap())?)?;
                 // "b" has a view and a receipt, "c" has only the receipt.
                 for (id, step) in [("b", 4), ("c", 5)] {
                     db.extension_aggregate_put(&sent(&sid, &old, id, step))?;

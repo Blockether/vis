@@ -3410,7 +3410,10 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
         (live.iteration_count, live.input_tokens, live.total_cost),
         (1, 2, 0.1875)
     );
-    let content = vec![json!({"type":"text","text":"Done."})];
+    let content = vec![vis_contract::content::Block::Prose {
+        id: "answer".into(),
+        markdown: "Done.".into(),
+    }];
     turns
         .write(
             &run,
@@ -3686,13 +3689,12 @@ async fn old_rows_read_as_steps_with_revision_1_and_their_stored_state() {
         })
         .await
         .unwrap();
-    let steps = json!(store.turn_steps(sid, turn.clone()).await.unwrap().unwrap());
+    let steps = store.turn_steps(sid, turn.clone()).await.unwrap().unwrap();
     let revisions: Vec<_> = steps
-        .as_array()
-        .unwrap()
         .iter()
-        .map(vis_engine::step_view::revision_of)
+        .map(vis_contract::gateway::StepRevision::from)
         .collect();
+    let steps = json!(steps);
     assert_schema(
         "gateway",
         "turn_steps",

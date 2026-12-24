@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -7,6 +8,11 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::lock::Lock;
+use vis_contract::{
+    activity::Projection,
+    content::{Block, BlockConversationPhase},
+    gateway::StepRevision,
+};
 use vis_engine::{
     driver::{
         CallRequest, Cancel, Claim, ClaimRefusal, Clock, Events, Invocation, Journal, Ordinary,
@@ -108,7 +114,7 @@ struct Scripted {
     order: Lock<Vec<&'static str>>,
     now: AtomicU64,
     wait_tool: bool,
-    cancelled_projection: Option<Value>,
+    cancelled_projection: Option<Projection>,
     display: Option<String>,
 }
 
@@ -150,7 +156,7 @@ impl Provider for Scripted {
 }
 
 impl Tools for Scripted {
-    fn cancelled_activity(&self, run: &Run, iteration: u64, index: usize) -> Option<Value> {
+    fn cancelled_activity(&self, run: &Run, iteration: u64, index: u64) -> Option<Projection> {
         let calls = self.invocations.lock();
         let call = calls.last().unwrap();
         assert_eq!(
@@ -197,23 +203,13 @@ impl Journal for Scripted {
                     assert_schema("gateway", "turn", &json!(turn));
                     "store.start"
                 }
-                Record::Step(step) => {
-                    assert_schema(
-                        "gateway",
-                        "step",
-                        &vis_engine::step_view::from_step("t", step),
-                    );
-                    "store.step"
-                }
+                Record::Step(_) => "store.step",
                 Record::End { outcome, .. } => {
                     assert_schema("content", "content", &json!(outcome.content));
                     "store.end"
                 }
                 Record::View(step) => {
-                    // Only the store keeps the calls that wait.
-                    let mut step = (**step).clone();
-                    step.as_object_mut().unwrap().shift_remove("waiting");
-                    assert_schema("gateway", "step", &step);
+                    assert_schema("gateway", "step", &json!(step.step));
                     "store.view"
                 }
                 Record::Park { .. } => "store.park",
@@ -365,7 +361,7 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
     ])]);
     let result =
         terminal(run_ready(run_turn(host.ports(&Snapshot), plan(), &Cancel::default())).unwrap());
-    assert_eq!(result.content[0]["markdown"], "a😀b");
+    assert_eq!(json!(result.content)[0]["markdown"], "a😀b");
     let events = host.events.lock();
     assert_eq!(
         events.iter().map(|e| e.kind).collect::<Vec<_>>(),
@@ -418,10 +414,17 @@ impl Policy for TypedPresentation {
         false
     }
 
-    async fn presentation(&self, _: &FinalResponse) -> Option<Vec<Value>> {
+    async fn presentation(&self, _: &FinalResponse) -> Option<Vec<Block>> {
         Some(vec![
-            json!({"id":"speech","type":"conversation","phase":"answer","text":"Ready."}),
-            json!({"id":"screen","type":"visual","markdown":"**Details**"}),
+            Block::Conversation {
+                id: "speech".into(),
+                phase: BlockConversationPhase::Answer,
+                text: "Ready.".into(),
+            },
+            Block::Visual {
+                id: "screen".into(),
+                markdown: "**Details**".into(),
+            },
         ])
     }
 }
@@ -456,8 +459,8 @@ fn typed_reply_publishes_only_the_complete_presentation() {
         ))
         .unwrap(),
     );
-    assert_eq!(outcome.content[0]["text"], "Ready.");
-    assert_eq!(outcome.content[1]["markdown"], "**Details**");
+    assert_eq!(json!(outcome.content)[0]["text"], "Ready.");
+    assert_eq!(json!(outcome.content)[1]["markdown"], "**Details**");
     let events = host.events.lock();
     assert!(!events.iter().any(|e| e.kind == "step.text"));
     let steps = closed_steps(&events);
@@ -488,7 +491,7 @@ fn retries_partial_output_only_and_never_admits_partial_tool_input() {
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(host.requests.lock().len(), 1);
     assert!(host.invocations.lock().is_empty());
-    assert_eq!(result.content[0]["markdown"], "done");
+    assert_eq!(json!(result.content)[0]["markdown"], "done");
     assert_eq!(result.iteration_count, 1);
     assert_retry_clears_the_step(&host.events.lock(), 3);
 }
@@ -542,7 +545,7 @@ fn a_provider_retry_clears_the_step_before_it_says_why() {
     ])]);
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
-    assert_eq!(result.content[0]["markdown"], "done");
+    assert_eq!(json!(result.content)[0]["markdown"], "done");
     let events = host.events.lock();
     assert_retry_clears_the_step(&events, 1);
     let cleared = events
@@ -588,7 +591,7 @@ fn reasoning_only_and_content_filter_do_not_retry() {
         assert_eq!(result.status, Status::Failed);
         assert_eq!(host.requests.lock().len(), 1);
         assert!(
-            result.content[0]["code"]
+            json!(result.content)[0]["code"]
                 .as_str()
                 .unwrap()
                 .starts_with("provider_")
@@ -640,7 +643,7 @@ fn stop_during_retry_drops_visible_text_and_late_tool_result_is_not_published() 
     assert_eq!(end.kind, "turn.cancelled");
     assert_eq!(
         end.payload["steps"],
-        json!([vis_engine::step_view::revision_of(step)])
+        json!([StepRevision::deserialize(step).unwrap()])
     );
     // The journal has the closed step before the end of the turn.
     let records = host.records.lock();
@@ -648,7 +651,7 @@ fn stop_during_retry_drops_visible_text_and_late_tool_result_is_not_published() 
         Record::View(view) => Some(view),
         _ => None,
     });
-    assert_eq!(kept.map(|view| &**view), Some(step));
+    assert_eq!(kept.map(|view| json!(view.step)).as_ref(), Some(step));
 }
 
 fn two_calls() -> Script {
@@ -821,7 +824,7 @@ fn plain_prose_has_separate_live_and_saved_ids() {
         ))
         .unwrap(),
     );
-    assert_eq!(result.content[0]["id"], "answer-2");
+    assert_eq!(json!(result.content)[0]["id"], "answer-2");
     let events = host.events.lock();
     let end = events.iter().find(|e| e.kind == "turn.completed").unwrap();
     assert_eq!(end.payload["content"], json!(result.content));
@@ -829,12 +832,12 @@ fn plain_prose_has_separate_live_and_saved_ids() {
     let saved = records
         .iter()
         .find_map(|record| match record {
-            Record::End { outcome, .. } => Some(&outcome.content[0]),
+            Record::End { outcome, .. } => Some(json!(outcome.content[0])),
             _ => None,
         })
         .unwrap();
     assert_eq!(saved["id"], "answer-1");
-    assert_eq!(saved["markdown"], result.content[0]["markdown"]);
+    assert_eq!(saved["markdown"], json!(result.content)[0]["markdown"]);
 }
 
 #[test]
@@ -905,7 +908,7 @@ fn cancelled_form_reports_activity_before_the_turn_terminal() {
     let activity = receipt[1]["projection"].clone();
     let host = Scripted {
         wait_tool: true,
-        cancelled_projection: Some(activity.clone()),
+        cancelled_projection: Some(Projection::deserialize(&activity).unwrap()),
         ..Scripted::new(vec![Script::Frames(vec![finish(
             vec![call("a", "do", json!({"src":"waiting"}))],
             FinishReason::ToolCalls,
@@ -1116,7 +1119,7 @@ fn wrong_tool_never_runs_and_the_error_is_available_on_the_next_request() {
 #[derive(Debug, Default)]
 struct Gate(AtomicU64);
 impl Policy for Gate {
-    async fn answer_gate(&self, _: &[Value]) -> AnswerGate {
+    async fn answer_gate(&self, _: &[Block]) -> AnswerGate {
         let count = self.0.load(Ordering::SeqCst);
         self.0.store(count + 1, Ordering::SeqCst);
         if count == 0 {
@@ -1160,7 +1163,7 @@ fn empty_replies_stop_the_turn() {
     assert_eq!(result.status, Status::Failed);
     assert_eq!(result.iteration_count, 3);
     assert_eq!(
-        result.content[0]["markdown"],
+        json!(result.content)[0]["markdown"],
         "The model returned empty replies repeatedly, so the turn was stopped."
     );
 }
@@ -1264,7 +1267,7 @@ fn a_cut_answer_is_asked_again_once_and_is_never_the_answer() {
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.status, Status::Completed);
-    assert_eq!(result.content[0]["markdown"], "Whole.");
+    assert_eq!(json!(result.content)[0]["markdown"], "Whole.");
     let step = closed_steps(&host.events.lock()).remove(0);
     assert_eq!(step["status"], "failed");
     assert_eq!(step["assistant_prose"], "Half an");
@@ -1287,7 +1290,7 @@ fn a_cut_answer_is_asked_again_once_and_is_never_the_answer() {
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!((result.status, result.iteration_count), (Status::Failed, 2));
-    assert_eq!(result.content[0]["code"], "output_budget_exhausted");
+    assert_eq!(json!(result.content)[0]["code"], "output_budget_exhausted");
 }
 
 #[test]
@@ -1296,7 +1299,7 @@ fn cut_replies_in_a_row_end_the_turn() {
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!((result.status, result.iteration_count), (Status::Failed, 3));
-    assert_eq!(result.content[0]["code"], "output_budget_exhausted");
+    assert_eq!(json!(result.content)[0]["code"], "output_budget_exhausted");
     assert!(host.invocations.lock().is_empty());
 }
 
@@ -1452,7 +1455,10 @@ fn a_refused_request_is_compacted_once_without_charging_an_iteration() {
                 [text_message(Role::User, "Folded 1")]
             );
         } else {
-            assert_eq!(result.content[0]["code"], "provider_context_overflow");
+            assert_eq!(
+                json!(result.content)[0]["code"],
+                "provider_context_overflow"
+            );
         }
     }
 }
@@ -1511,7 +1517,7 @@ fn blank_source_is_rejected_and_valid_sibling_keeps_its_activity() {
     let host = Scripted::new(vec![first, reply("done")]);
     let activity = json!({"state":"succeeded","counts":{"running":0,"succeeded":0,"failed":0,"cancelled":0},"rows":[]});
     host.results.lock().push_back(ToolResult {
-        activity: Some(activity.clone()),
+        activity: Some(Projection::deserialize(&activity).unwrap()),
         ..ToolResult::default()
     });
     run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
@@ -1531,7 +1537,7 @@ fn blank_source_is_rejected_and_valid_sibling_keeps_its_activity() {
             .any(|block| block["error"] == "do requires non-blank code.")
     );
     assert!(blocks.iter().any(|block| block["activity"] == activity));
-    assert!(host.records.lock().iter().any(|record|matches!(record,Record::Step(step) if step.forms.get(1).is_some_and(|form|form.result.activity==Some(activity.clone())))));
+    assert!(host.records.lock().iter().any(|record|matches!(record,Record::Step(step) if step.forms.get(1).is_some_and(|form|json!(form.result.activity)==activity))));
 }
 
 #[test]
@@ -1561,9 +1567,10 @@ fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
         step.stored_forms()[0]["stdout"].as_str(),
         Some(raw.as_str())
     );
+    let block = vis_engine::step_view::form_block("b".into(), 0, &step.forms[0]);
     assert_eq!(
-        vis_engine::step_view::from_step("turn", step)["blocks"][0]["stdout"].as_str(),
-        step.forms[0].result.display_stdout().as_deref()
+        block.stdout,
+        step.forms[0].result.display_stdout().map(Into::into)
     );
 
     let requests = host.requests.lock();
@@ -1878,7 +1885,7 @@ impl Policy for Child {
             Ok(Claim::Granted)
         }
     }
-    async fn answer_gate(&self, _: &[Value]) -> AnswerGate {
+    async fn answer_gate(&self, _: &[Block]) -> AnswerGate {
         AnswerGate::Continue {
             input: vec![],
             is_progress: true,
@@ -1907,7 +1914,8 @@ fn child_claim_refusal_ends_the_turn_with_its_reason() {
         let result =
             terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
         assert_eq!(result.status, status);
-        let text = result.content[0]["markdown"].as_str().unwrap();
+        let content = json!(result.content);
+        let text = content[0]["markdown"].as_str().unwrap();
         assert!(text.starts_with(reason), "{text}");
         assert_eq!(text.ends_with(report), granted == 1, "{text}");
         assert_eq!(
@@ -1956,7 +1964,10 @@ impl Policy for GoalFixture {
         vis_engine::goal::halt(&self.started, Some(&self.current.lock())).map(|halt| {
             vis_engine::driver::Halt {
                 status: halt.status,
-                content: vec![json!({"id":"t:goal","type":"prose","markdown":halt.answer})],
+                content: vec![Block::Prose {
+                    id: "t:goal".into(),
+                    markdown: halt.answer.into(),
+                }],
                 error: None,
             }
         })
@@ -2003,7 +2014,7 @@ fn goal_progress_adds_continuation_and_completion_and_blocking_get_a_final_reply
         let host = Scripted::new(vec![reply("One progress report"), reply("Final evidence")]);
         let result =
             terminal(run_ready(run_turn(host.ports(&goals), plan(), &Cancel::default())).unwrap());
-        assert_eq!(result.content[0]["markdown"], "Final evidence");
+        assert_eq!(json!(result.content)[0]["markdown"], "Final evidence");
         assert_eq!(goals.current.lock().status, status);
         assert_eq!(goals.current.lock().iterations_used, 1);
         assert_eq!(
@@ -2063,7 +2074,7 @@ fn an_overflow_after_output_folds_and_asks_again() {
     };
     let result =
         terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
-    assert_eq!(result.content[0]["markdown"], "done");
+    assert_eq!(json!(result.content)[0]["markdown"], "done");
     let requests = host.requests.lock();
     assert_eq!(
         requests[1].request.messages,
@@ -2129,9 +2140,10 @@ fn a_call_that_fails_again_with_the_same_error_gets_a_guard_and_then_ends_the_tu
     assert!(!second.contains("Traceback"));
     // The third identical failure ends the turn with a reason that clients show.
     assert_eq!(result.status, Status::Failed);
-    assert_eq!(result.content[0]["type"], "error");
-    assert_eq!(result.content[0]["code"], "turn_failed");
-    let message = result.content[0]["message"].as_str().unwrap();
+    assert_eq!(json!(result.content)[0]["type"], "error");
+    assert_eq!(json!(result.content)[0]["code"], "turn_failed");
+    let content = json!(result.content);
+    let message = content[0]["message"].as_str().unwrap();
     assert!(message.contains("same do call 3 times"));
     assert!(message.contains(UID_MAP));
     let events = host.events.lock();
@@ -2171,7 +2183,7 @@ fn changed_arguments_or_a_success_keep_the_turn_going() {
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.status, Status::Completed);
-    assert_eq!(result.content[0]["markdown"], "done");
+    assert_eq!(json!(result.content)[0]["markdown"], "done");
     let requests = host.requests.lock();
     assert_eq!(requests.len(), 7);
     for request in &requests[1..] {

@@ -299,8 +299,11 @@ fn event(raw: &Value) -> Arc<Event> {
     Arc::new(Event::from_wire(raw.clone()).unwrap())
 }
 
-fn revisions(steps: &Value) -> Vec<Value> {
-    steps.as_array().unwrap().iter().map(revision_of).collect()
+fn revisions(steps: &Value) -> Vec<StepRevision> {
+    let steps = steps.as_array().unwrap().iter();
+    steps
+        .map(|step| StepRevision::deserialize(step).unwrap())
+        .collect()
 }
 
 fn open_step(steps: &Value) -> Option<&Value> {
@@ -316,7 +319,7 @@ fn open_step(steps: &Value) -> Option<&Value> {
 fn restarted(log: &[Value], stored: &Value) -> Option<Arc<LiveTurn>> {
     let mut state = None;
     LiveTurn::apply(&mut state, &event(&log[0]), AttachLimits::default());
-    Arc::make_mut(state.as_mut().unwrap()).seed_steps(&revisions(stored));
+    Arc::make_mut(state.as_mut().unwrap()).seed_steps(revisions(stored));
     state
 }
 

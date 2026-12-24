@@ -4,6 +4,7 @@ use crate::{ApiError, ports::BoxFuture};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use vis_contract::gateway::{Step, StepRevision};
 
 pub mod attachment;
 pub mod context;
@@ -237,10 +238,52 @@ pub struct TranscriptPage {
 pub struct TranscriptTurn {
     pub id: String,
     pub fields: Value,
-    /// `gateway.json` `$defs/step`, by position.
-    pub steps: Vec<Value>,
-    /// The saved model calls of these steps: cost, time and route.
-    pub calls: Vec<Value>,
+    /// Every step of the turn, by position.
+    pub revisions: Vec<StepRevision>,
+    /// The steps, whole. A limited read can leave out earlier ones.
+    pub steps: Vec<Step>,
+    /// The saved model calls of these steps.
+    pub calls: Vec<StepCall>,
+}
+
+/// One saved model call of a turn: its time, its tokens and its route.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepCall {
+    pub iteration_id: String,
+    /// The position of its step.
+    pub position: u64,
+    pub finished_at: Option<i64>,
+    pub llm_full_duration_ms: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub route: CallRoute,
+}
+
+/// The route that the user selected and the one that answered.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct CallRoute {
+    pub llm_selected: Option<ModelRoute>,
+    pub llm_actual: Option<ModelRoute>,
+    pub is_llm_fallback: bool,
+    /// What the router tried. Only the logs have it, which log maintenance deletes.
+    pub llm_routing_trace: Option<Vec<Value>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct ModelRoute {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+}
+
+impl ModelRoute {
+    /// `provider/model`, or the model alone.
+    pub fn label(&self) -> Option<String> {
+        let given = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+        let model = given(&self.model)?;
+        Some(match given(&self.provider) {
+            Some(provider) => format!("{provider}/{model}"),
+            None => model,
+        })
+    }
 }
 
 /// A complete projection at one Activity revision.
@@ -346,7 +389,7 @@ pub trait Store: Send + Sync {
         session_usage(id: String) -> Option<Value>;
         session_turns(id: String) -> Vec<Value>;
         session_turn(id: String, turn: String) -> Option<Value>;
-        turn_steps(id: String, turn: String) -> Option<Vec<Value>>;
+        turn_steps(id: String, turn: String) -> Option<Vec<Step>>;
         session_fork(id: String, through: Option<String>) -> ForkOutcome;
         session_create(input: NewSession) -> SessionCreation;
         session_pin_model(id: String, pin: ModelPin, account: Option<String>) -> ();

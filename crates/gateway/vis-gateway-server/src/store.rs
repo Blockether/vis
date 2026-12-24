@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
+use vis_contract::gateway::Step;
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::{Automation as Auto, Delivery, Run, RunFilter};
 use vis_gateway_core::{
@@ -1329,7 +1330,7 @@ impl Store for NativeStore {
     fn session_turn(&self, id: String, turn: String) -> StoreFuture<'_, Option<Value>> {
         self.read(move |r| Ok(r.db.session_turn(&id, &turn)?.map(|t| turn_wire(&id, t))))
     }
-    fn turn_steps(&self, id: String, turn: String) -> StoreFuture<'_, Option<Vec<Value>>> {
+    fn turn_steps(&self, id: String, turn: String) -> StoreFuture<'_, Option<Vec<Step>>> {
         self.read(move |r| {
             let Some(row) = r.db.session_turn(&id, &turn)? else {
                 return Ok(None);

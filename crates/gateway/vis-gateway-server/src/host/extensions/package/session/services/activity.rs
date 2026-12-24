@@ -1,28 +1,31 @@
 //! Publish one Activity projection for the calls in an active session form.
 
 use crate::store::guest_files::Active;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
+use vis_contract::activity::{self, Presentation, Presenter, Projection, Signal, State};
 use vis_engine::driver::Run;
-use vis_gateway_core::{ApiError, Gateway};
+use vis_gateway_core::{ApiError, Gateway, services::BlockActivity};
 use vis_guest::CallId;
 
 pub(in super::super) struct Activity {
     gateway: Weak<Gateway>,
     active: Active,
     sid: String,
-    projection: Lock<Option<Projection>>,
+    block: Lock<Option<Block>>,
     /// Held during a send, so that a client never gets an older view after a newer one.
     sending: tokio::sync::Mutex<()>,
 }
 
-type Form = (Run, u64, usize);
+type Form = (Run, u64, u64);
 const MAX_ROWS: usize = 64;
 const MAX_PRESENTATION: usize = 256 * 1024;
 
-struct Projection {
-    native: Option<Value>,
+/// The calls of the block that runs.
+struct Block {
+    native: Option<Projection>,
     form: Form,
     rows: Vec<Row>,
     bytes: usize,
@@ -30,23 +33,13 @@ struct Projection {
     unsent: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(in super::super) enum State {
-    Running,
-    Succeeded,
-    Failed,
-    Cancelled,
-}
-
-const STATES: [&str; 4] = ["running", "succeeded", "failed", "cancelled"];
-
 struct Row {
     call: CallId,
     operation: String,
-    presenter: String,
+    presenter: Presenter,
     state: State,
-    preview: Option<Value>,
-    presentation: Option<Value>,
+    preview: Option<Presentation>,
+    presentation: Option<Presentation>,
     bytes: usize,
 }
 
@@ -56,7 +49,7 @@ impl Scope<'_> {
     /// Show the selection before the worker starts. A worker's own card always wins.
     pub(in super::super) async fn show_tests(&self, args: &vis_guest::runtime::Object) {
         {
-            let mut slot = self.0.projection.lock();
+            let mut slot = self.0.block.lock();
             let Some(row) = slot
                 .as_mut()
                 .and_then(|p| p.rows.iter_mut().find(|r| r.call == *self.1))
@@ -66,14 +59,14 @@ impl Scope<'_> {
             let Some(label) = row.test_label(args) else {
                 return;
             };
-            row.preview = Some(json!({"headline": label, "summary": "", "content": []}));
+            row.preview = Some(Presentation::new(label, String::new(), Vec::new()));
         }
         let _ = self.0.emit(self.1, State::Running, None).await;
     }
 
     pub(in super::super) async fn finish(&self, state: State, result: Option<&Value>) {
         let card = result.and_then(|value| {
-            let slot = self.0.projection.lock();
+            let slot = self.0.block.lock();
             slot.as_ref()?
                 .rows
                 .iter()
@@ -85,12 +78,23 @@ impl Scope<'_> {
 }
 
 impl Row {
-    fn shown(&self) -> Option<&Value> {
+    /// The row that a client gets, when there is something to show.
+    fn card(&self, sequence: u64) -> Option<activity::Row> {
+        let mut row = activity::Row::quiet(self.operation.clone(), Signal::Generic, String::new());
+        row.presentation = Some(self.shown()?.clone());
+        row.id.clone_from(&self.call.0);
+        row.sequence = sequence;
+        row.presenter = self.presenter;
+        row.state = self.state;
+        Some(row)
+    }
+
+    fn shown(&self) -> Option<&Presentation> {
         self.presentation.as_ref().or(self.preview.as_ref())
     }
 
     fn test_label(&self, args: &vis_guest::runtime::Object) -> Option<String> {
-        if self.presenter != "tests" {
+        if self.presenter != Presenter::Tests {
             return None;
         }
         let language = match self.operation.as_str() {
@@ -120,11 +124,13 @@ impl Row {
     }
 
     // Decode by reference. Grouped findings expand back into one message per site.
-    fn result_card(&self, value: &Value) -> Option<(Value, usize)> {
-        use serde::Deserialize;
+    fn result_card(&self, value: &Value) -> Option<(Presentation, usize)> {
         use vis_tools::language::presentation as view;
         if self.presentation.is_some()
-            || !matches!(self.presenter.as_str(), "tests" | "format" | "lint")
+            || !matches!(
+                self.presenter,
+                Presenter::Tests | Presenter::Format | Presenter::Lint
+            )
         {
             return None;
         }
@@ -149,21 +155,38 @@ impl Row {
         let label = self
             .preview
             .as_ref()
-            .and_then(|p| p["headline"].as_str())
-            .unwrap_or(&self.operation);
-        let card = match self.presenter.as_str() {
-            "tests" => view::test_presentation(label, &Deserialize::deserialize(value).ok()?),
-            "format" => view::format_presentation(label, &Deserialize::deserialize(value).ok()?),
-            "lint" if value.get("errors").is_some() => {
+            .map_or(self.operation.as_str(), |card| card.headline.as_str());
+        let card = match self.presenter {
+            Presenter::Tests => {
+                view::test_presentation(label, &Deserialize::deserialize(value).ok()?)
+            }
+            Presenter::Format => {
+                view::format_presentation(label, &Deserialize::deserialize(value).ok()?)
+            }
+            Presenter::Lint if value.get("errors").is_some() => {
                 view::lint_presentation(label, &Deserialize::deserialize(value).ok()?)
             }
-            "lint" => view::syntax_presentation(label, &Deserialize::deserialize(value).ok()?),
-            _ => return None,
+            Presenter::Lint => {
+                view::syntax_presentation(label, &Deserialize::deserialize(value).ok()?)
+            }
+            Presenter::Generic
+            | Presenter::Shell
+            | Presenter::Patch
+            | Presenter::Observation
+            | Presenter::Repl
+            | Presenter::List => return None,
         };
-        let bytes = vis_codec::wire::canonical_json_str(&card).len();
-        (bytes <= MAX_PRESENTATION && vis_guest::runtime::services::activity_presentation(&card))
-            .then_some((card, bytes))
+        read_card(card).filter(|(_, bytes)| *bytes <= MAX_PRESENTATION)
     }
+}
+
+/// A card that keeps the limits of the contract, and its size.
+fn read_card(card: Value) -> Option<(Presentation, usize)> {
+    if !vis_guest::runtime::services::activity_presentation(&card) {
+        return None;
+    }
+    let bytes = vis_codec::wire::canonical_json_str(&card).len();
+    Some((Presentation::deserialize(card).ok()?, bytes))
 }
 
 impl Activity {
@@ -172,7 +195,7 @@ impl Activity {
             gateway,
             active,
             sid,
-            projection: Lock::default(),
+            block: Lock::default(),
             sending: tokio::sync::Mutex::default(),
         })
     }
@@ -186,26 +209,13 @@ impl Activity {
         let form = self.active.form(&self.sid)?;
         let presenter = declaration["activity"]["presenter"]
             .as_str()
-            .filter(|name| {
-                [
-                    "generic",
-                    "shell",
-                    "tests",
-                    "patch",
-                    "observation",
-                    "lint",
-                    "repl",
-                    "format",
-                    "list",
-                ]
-                .contains(name)
-            })
-            .unwrap_or("generic");
-        let mut projection = self.projection.lock();
-        if projection.as_ref().is_some_and(|old| old.form != form) {
-            *projection = None;
+            .and_then(Presenter::from_wire)
+            .unwrap_or(Presenter::Generic);
+        let mut block = self.block.lock();
+        if block.as_ref().is_some_and(|old| old.form != form) {
+            *block = None;
         }
-        let p = projection.get_or_insert_with(|| Projection {
+        let p = block.get_or_insert_with(|| Block {
             native: None,
             form,
             rows: Vec::new(),
@@ -218,7 +228,7 @@ impl Activity {
         p.rows.push(Row {
             call: call.clone(),
             operation: operation.into(),
-            presenter: presenter.into(),
+            presenter,
             state: State::Running,
             preview: None,
             presentation: None,
@@ -228,14 +238,13 @@ impl Activity {
     }
 
     pub(super) async fn publish(&self, call: &CallId, payload: Value) -> Result<Value, ApiError> {
-        if vis_guest::runtime::services::activity_presentation(&payload) {
-            let bytes = vis_codec::wire::canonical_json_str(&payload).len();
+        if let Some(card) = read_card(payload) {
             return self
-                .emit(call, State::Running, Some((payload, bytes)))
+                .emit(call, State::Running, Some(card))
                 .await
                 .map(Value::Bool);
         }
-        Ok(json!(self.projection.lock().as_ref().is_some_and(|p| {
+        Ok(json!(self.block.lock().as_ref().is_some_and(|p| {
             p.rows
                 .iter()
                 .any(|row| row.call == *call && row.state == State::Running)
@@ -246,10 +255,10 @@ impl Activity {
         &self,
         call: &CallId,
         state: State,
-        new: Option<(Value, usize)>,
+        new: Option<(Presentation, usize)>,
     ) -> Result<bool, ApiError> {
         {
-            let mut slot = self.projection.lock();
+            let mut slot = self.block.lock();
             let Some(p) = slot
                 .as_mut()
                 .filter(|p| self.active.form(&self.sid).as_ref() == Some(&p.form))
@@ -283,16 +292,16 @@ impl Activity {
         Ok(true)
     }
 
-    pub(in super::super) async fn native(&self, view: Value) {
+    pub(in super::super) async fn native(&self, view: Projection) {
         let Some(form) = self.active.form(&self.sid) else {
             return;
         };
         {
-            let mut slot = self.projection.lock();
+            let mut slot = self.block.lock();
             if slot.as_ref().is_some_and(|p| p.form != form) {
                 *slot = None;
             }
-            let p = slot.get_or_insert_with(|| Projection {
+            let p = slot.get_or_insert_with(|| Block {
                 native: None,
                 form,
                 rows: Vec::new(),
@@ -308,34 +317,34 @@ impl Activity {
     /// Send the newest view. Calls that waited for the same view send nothing.
     async fn send(&self) -> Result<(), ApiError> {
         let _sending = self.sending.lock().await;
-        let Some(fields) = self.unsent() else {
+        let Some(change) = self.unsent() else {
             return Ok(());
         };
         if let Some(gw) = self.gateway.upgrade() {
             gw.services()
                 .events
-                .block_activity(&self.sid, fields)
+                .block_activity(&self.sid, change)
                 .await?;
         }
         Ok(())
     }
 
-    fn unsent(&self) -> Option<vis_events::Fields> {
-        let mut slot = self.projection.lock();
+    fn unsent(&self) -> Option<BlockActivity> {
+        let mut slot = self.block.lock();
         let p = slot.as_mut()?;
-        std::mem::take(&mut p.unsent).then(|| p.fields())?
+        std::mem::take(&mut p.unsent).then(|| p.change())?
     }
 
-    pub(in super::super) fn finish(&self, receipt: &mut Option<Value>) {
-        let Some(mut projection) = self.projection.lock().take() else {
+    pub(in super::super) fn finish(&self, receipt: &mut Option<Projection>) {
+        let Some(mut block) = self.block.lock().take() else {
             return;
         };
-        if self.active.form(&self.sid).as_ref() != Some(&projection.form) {
+        if self.active.form(&self.sid).as_ref() != Some(&block.form) {
             return;
         }
-        projection.cancel_running();
-        let native = receipt.take().or_else(|| projection.native.take());
-        *receipt = projection.wire(native);
+        block.cancel_running();
+        let native = receipt.take().or_else(|| block.native.take());
+        *receipt = block.view(native);
     }
 
     /// The driver reads the last projection after it revokes the form, before turn end.
@@ -343,9 +352,9 @@ impl Activity {
         &self,
         run: &Run,
         iteration: u64,
-        index: usize,
-    ) -> Option<Value> {
-        let mut slot = self.projection.lock();
+        index: u64,
+    ) -> Option<Projection> {
+        let mut slot = self.block.lock();
         let (old, step, form) = &slot.as_ref()?.form;
         if old != run || *step != iteration || *form != index {
             return None;
@@ -353,105 +362,61 @@ impl Activity {
         let mut p = slot.take()?;
         p.cancel_running();
         let native = p.native.take();
-        p.wire(native)
+        p.view(native)
     }
 }
 
-impl Projection {
-    fn fields(&self) -> Option<vis_events::Fields> {
-        let activity = self.wire(self.native.clone())?;
-        let (run, iteration, index) = &self.form;
-        Some(vis_events::Fields::from_iter([
-            ("turn_id".into(), json!(run.turn_id)),
-            ("iteration".into(), json!(iteration)),
-            ("form_index".into(), json!(index)),
-            ("activity".into(), activity),
-        ]))
+impl Block {
+    fn change(&self) -> Option<BlockActivity> {
+        let (_, position, index) = &self.form;
+        Some(BlockActivity {
+            position: *position,
+            index: *index,
+            activity: self.view(self.native.clone())?,
+        })
     }
 
     fn cancel_running(&mut self) {
-        if let Some(native) = self.native.as_mut()
-            && let Some(rows) = native["rows"].as_array_mut()
-        {
-            for row in rows {
-                if row["state"] == "running" {
-                    row["state"] = json!("cancelled");
-                }
+        let cancel = |state: &mut State| {
+            if *state == State::Running {
+                *state = State::Cancelled;
             }
-            let running = native["counts"]["running"].as_u64().unwrap_or_default();
-            if running > 0 {
-                let cancelled = native["counts"]["cancelled"].as_u64().unwrap_or_default();
-                native["counts"]["cancelled"] = json!(cancelled.saturating_add(running));
-                native["counts"]["running"] = json!(0);
-                if native["counts"]["failed"] == 0 {
-                    native["state"] = json!("cancelled");
-                } else {
-                    native["state"] = json!("failed");
-                }
+        };
+        if let Some(mut native) = self.native.take() {
+            for row in &mut native.rows {
+                cancel(&mut row.state);
             }
+            self.native = Projection::of(native.rows);
         }
         for row in &mut self.rows {
-            if row.state == State::Running {
-                row.state = State::Cancelled;
-            }
+            cancel(&mut row.state);
         }
     }
 
-    fn wire(&self, native: Option<Value>) -> Option<Value> {
+    /// The calls of the built-in tools, then the cards of the extensions.
+    fn view(&self, native: Option<Projection>) -> Option<Projection> {
         if !self.rows.iter().any(|row| row.shown().is_some()) {
             return native;
         }
-        let mut rows = Vec::new();
-        let mut counts = [0; 4];
-        if let Some(mut native) = native {
-            for (count, key) in counts.iter_mut().zip(STATES) {
-                *count = native
-                    .get("counts")
-                    .and_then(|counts| counts.get(key))
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default();
-            }
-            rows = std::mem::take(native.get_mut("rows")?.as_array_mut()?);
-        }
-        let offset = rows.len();
-        rows.extend(self.rows.iter().enumerate().filter_map(|(idx, row)| {
-            let presentation = row.shown()?;
-            let state = row.state as usize;
-            if let Some(count) = counts.get_mut(state) {
-                *count += 1;
-            }
-            let sequence = offset.saturating_add(idx).saturating_add(1);
-            Some(json!({"id":row.call.0,"sequence":sequence,"operation":row.operation,"presenter":row.presenter,
-                "signal":"generic","state":STATES.get(state),"summary":"","resources":[],"evidence":[],
-                "presentation":presentation}))
-        }));
-        let state = [
-            State::Running,
-            State::Failed,
-            State::Cancelled,
-            State::Succeeded,
-        ]
-        .into_iter()
-        .find(|s| counts.get(*s as usize).is_some_and(|n| *n != 0))?;
-        let counts: serde_json::Map<String, Value> = STATES
-            .iter()
-            .zip(counts)
-            .map(|(key, n)| ((*key).into(), json!(n)))
-            .collect();
-        Some(json!({"state": STATES.get(state as usize), "counts":counts, "rows":rows}))
+        let mut rows = native.map(|native| native.rows).unwrap_or_default();
+        let first = u64::try_from(rows.len()).ok()?.saturating_add(1);
+        let cards = self.rows.iter().zip(first..);
+        rows.extend(cards.filter_map(|(row, sequence)| row.card(sequence)));
+        Projection::of(rows)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::activity::Verdict;
 
     #[test]
     fn language_activity_uses_the_result_unless_the_worker_published_its_own() {
         let mut row = Row {
             call: CallId("tests".into()),
             operation: "run_tests".into(),
-            presenter: "tests".into(),
+            presenter: Presenter::Tests,
             state: State::Running,
             preview: None,
             presentation: None,
@@ -459,24 +424,41 @@ mod tests {
         };
         let result = json!({"language":"go","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true});
         let (card, _) = row.result_card(&result).unwrap();
-        assert_eq!(card["summary"], "3 passed");
+        assert_eq!(card.summary, "3 passed");
         let record = json!({"__vis_object__":"TestResult", "__vis_attrs__":result, "__vis_text__":"3 passed"});
         assert_eq!(row.result_card(&record).unwrap().0, card);
-        assert_eq!(card["verdict"], "passed");
+        assert_eq!(card.verdict, Some(Verdict::Passed));
         assert!(row.result_card(&json!({"language":"go"})).is_none());
         row.presentation = Some(card);
         assert!(row.result_card(&result).is_none());
         row.presentation = None;
-        row.presenter = "lint".into();
+        row.presenter = Presenter::Lint;
         let lint = json!({"language":"go","files":2,"errors":2,"warnings":0,"is_clean":false,"diagnostics":[{"level":"error","message":"unused","path":"a.go","line":1,"column":1,"count":2,"also":[{"path":"b.go","line":2,"column":1,"position":1}]}]});
         let (card, _) = row.result_card(&lint).unwrap();
-        assert_eq!(card["verdict"], "failed");
-        assert!(card.to_string().contains("b.go"));
-        row.presenter = "format".into();
+        assert_eq!(card.verdict, Some(Verdict::Failed));
+        assert!(json!(card).to_string().contains("b.go"));
+        row.presenter = Presenter::Format;
         assert!(
             row.result_card(&json!({"language":"go","changed":["a.go"],"unchanged":[]}))
                 .is_some()
         );
+    }
+
+    fn native_call(
+        operation: &str,
+        presenter: Presenter,
+        signal: Signal,
+        state: State,
+        summary: &str,
+    ) -> Projection {
+        let row = activity::Row {
+            id: "call-1".into(),
+            sequence: 1,
+            presenter,
+            state,
+            ..activity::Row::quiet(operation.into(), signal, summary.into())
+        };
+        Projection::of(vec![row]).unwrap()
     }
 
     fn is_waiting(work: std::pin::Pin<&mut impl Future>) -> bool {
@@ -506,9 +488,13 @@ mod tests {
         };
         let owner = active.begin(&invocation);
         let view = |summary| {
-            json!({"state":"running","counts":{"running":1,"failed":0,"succeeded":0,"cancelled":0},
-            "rows":[{"id":"call-1","sequence":1,"operation":"bash","presenter":"shell","signal":"external",
-            "state":"running","summary":summary,"resources":[],"evidence":[]}]})
+            native_call(
+                "bash",
+                Presenter::Shell,
+                Signal::External,
+                State::Running,
+                summary,
+            )
         };
         let native = view("cargo test");
         {
@@ -518,24 +504,18 @@ mod tests {
             let newer = activity.native(native.clone());
             let mut both = std::pin::pin!(async { tokio::join!(older, newer) });
             assert!(is_waiting(both.as_mut()));
-            assert_eq!(activity.unsent().unwrap()["activity"], native);
+            assert_eq!(activity.unsent().unwrap().activity, native);
             drop(sending);
             both.await;
             assert!(activity.unsent().is_none());
         }
-        let fields = || {
-            activity
-                .projection
-                .lock()
-                .as_ref()
-                .unwrap()
-                .fields()
-                .unwrap()
+        let change = || activity.block.lock().as_ref().unwrap().change().unwrap();
+        let first = BlockActivity {
+            position: 1,
+            index: 0,
+            activity: native,
         };
-        assert_eq!(fields()["activity"], native);
-        assert_eq!(fields()["turn_id"], "turn");
-        assert_eq!(fields()["iteration"], 1);
-        assert_eq!(fields()["form_index"], 0);
+        assert_eq!(change(), first);
         let call = CallId("test-tool".into());
         let tool = activity
             .begin(
@@ -546,18 +526,19 @@ mod tests {
             .unwrap();
         let result = json!({"language":"js","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true,"freshness":"stable"});
         tool.finish(State::Succeeded, Some(&result)).await;
-        let mixed = fields();
-        assert_eq!(mixed["activity"]["rows"][0]["id"], "call-1");
-        assert_eq!(mixed["activity"]["rows"][1]["id"], "test-tool");
-        assert_eq!(mixed["activity"]["counts"]["running"], 1);
-        assert_eq!(mixed["activity"]["counts"]["succeeded"], 1);
+        let mixed = change().activity;
+        assert_eq!(mixed.rows[0].id, "call-1");
+        assert_eq!(mixed.rows[1].id, "test-tool");
+        assert_eq!((mixed.counts.running, mixed.counts.succeeded), (1, 1));
         drop(owner);
         let cancelled = activity.cancel(&invocation.run, 1, 0).unwrap();
-        assert_eq!(cancelled["rows"][0]["id"], "call-1");
-        assert_eq!(cancelled["rows"][0]["state"], "cancelled");
-        assert_eq!(cancelled["rows"][1]["state"], "succeeded");
-        assert_eq!(cancelled["counts"]["running"], 0);
-        assert_eq!(cancelled["counts"]["cancelled"], 1);
+        assert_eq!(cancelled.rows[0].id, "call-1");
+        assert_eq!(cancelled.rows[0].state, State::Cancelled);
+        assert_eq!(cancelled.rows[1].state, State::Succeeded);
+        assert_eq!(
+            (cancelled.counts.running, cancelled.counts.cancelled),
+            (0, 1)
+        );
     }
 
     #[tokio::test]
@@ -590,17 +571,17 @@ mod tests {
         clj.show_tests(json!({"cwd":"/private/work/project"}).as_object().unwrap())
             .await;
         {
-            let slot = activity.projection.lock();
+            let slot = activity.block.lock();
             let rows = &slot.as_ref().unwrap().rows;
-            assert_eq!(rows[0].shown().unwrap()["headline"], "Rust · vis-lang");
-            assert_eq!(rows[1].shown().unwrap()["headline"], "Clojure · project");
-            assert!(vis_guest::runtime::services::activity_presentation(
-                rows[0].shown().unwrap()
-            ));
+            assert_eq!(rows[0].shown().unwrap().headline, "Rust · vis-lang");
+            assert_eq!(rows[1].shown().unwrap().headline, "Clojure · project");
+            assert!(vis_guest::runtime::services::activity_presentation(&json!(
+                rows[0].shown()
+            )));
         }
-        let live = activity.projection.lock().as_ref().unwrap().wire(None);
+        let live = activity.block.lock().as_ref().unwrap().view(None);
         activity.finish(&mut None);
-        assert_eq!(live.unwrap()["counts"]["running"], 2);
+        assert_eq!(live.unwrap().counts.running, 2);
         let run_tests = || {
             activity
                 .begin(
@@ -616,16 +597,19 @@ mod tests {
         started.finish(State::Succeeded, Some(&result)).await;
         let mut only = None;
         activity.finish(&mut only);
-        assert_eq!(only.unwrap()["rows"][0]["id"], "tests");
+        assert_eq!(only.unwrap().rows[0].id, "tests");
         let started = run_tests();
         started.show_tests(&vis_guest::runtime::Object::new()).await;
         started.finish(State::Succeeded, Some(&result)).await;
-        let mut receipt = Some(
-            json!({"state":"failed","counts":{"running":0,"failed":1,"succeeded":0,"cancelled":0},
-            "rows":[{"id":"call-1","sequence":1,"operation":"patch","presenter":"patch","signal":"mutation","state":"failed","summary":"","resources":[],"evidence":[]}]}),
-        );
+        let mut receipt = Some(native_call(
+            "patch",
+            Presenter::Patch,
+            Signal::Mutation,
+            State::Failed,
+            "",
+        ));
         activity.finish(&mut receipt);
-        let receipt = receipt.unwrap();
+        let receipt = json!(receipt);
         assert_eq!(receipt["rows"][1]["presentation"]["summary"], "3 passed");
         assert_eq!(receipt["rows"][1]["presentation"]["headline"], "JavaScript");
         assert_eq!(receipt["rows"][1]["sequence"], 2);
@@ -651,13 +635,13 @@ mod tests {
         let row = |id: &str, state| Row {
             call: CallId(id.into()),
             operation: "tool".into(),
-            presenter: "observation".into(),
+            presenter: Presenter::Observation,
             state,
             preview: None,
-            presentation: Some(presentation.clone()),
+            presentation: Some(Presentation::deserialize(&presentation).unwrap()),
             bytes: 0,
         };
-        *activity.projection.lock() = Some(Projection {
+        *activity.block.lock() = Some(Block {
             native: None,
             form: (run.clone(), 1, 0),
             bytes: 0,
@@ -667,13 +651,8 @@ mod tests {
                 row("nested", State::Succeeded),
             ],
         });
-        let before = activity
-            .projection
-            .lock()
-            .as_ref()
-            .unwrap()
-            .wire(None)
-            .unwrap();
+        let before = activity.block.lock().as_ref().unwrap().view(None).unwrap();
+        let before = json!(before);
         vis_testkit::assert_schema("activity", "projection", &before);
         assert_eq!(before["state"], "running");
         assert_eq!(
@@ -681,7 +660,7 @@ mod tests {
             json!({"running":1,"succeeded":1,"failed":0,"cancelled":0})
         );
         assert!(activity.cancel(&run, 1, 1).is_none());
-        let after = activity.cancel(&run, 1, 0).unwrap();
+        let after = json!(activity.cancel(&run, 1, 0).unwrap());
         vis_testkit::assert_schema("activity", "projection", &after);
         assert_eq!(after["state"], "cancelled");
         assert_eq!(after["rows"][0]["state"], "cancelled");

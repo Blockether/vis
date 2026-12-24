@@ -199,9 +199,13 @@ fn a_tagged_union_has_a_variant_for_each_word() {
     let source = probe(tagged()).unwrap();
     for part in [
         "#[serde(tag = \"kind\", try_from = \"ProbeValueFields\")]\npub enum ProbeValue {",
-        "    A {\n        count: String,",
-        "    B {\n        count: String,",
-        "    C {\n        count: f64,",
+        "    A(ProbeValueA),\n",
+        "    B(ProbeValueB),\n",
+        "    C(ProbeValueC),\n",
+        "pub struct ProbeValueA {\n    pub count: String,\n",
+        "pub struct ProbeValueC {\n    pub count: f64,\n",
+        "impl ProbeValueC {",
+        "impl From<ProbeValueC> for ProbeValue {",
         "    count: Option<serde_json::Value>,\n    note: Option<String>,\n}",
     ] {
         assert!(source.contains(part), "{part}\n{source}");

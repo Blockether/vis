@@ -6,6 +6,7 @@
 use crate::{Error, NewIteration, Result};
 use serde_json::Value;
 use vis_codec::attachment;
+use vis_contract::gateway::{StepRecord, StepRevision, StepStatus};
 
 /// JSON for a store column: the text, or one content-sized Zstandard frame when that is
 /// smaller.
@@ -36,24 +37,32 @@ impl PackedJson {
 pub struct PackedStep {
     pub position: i64,
     pub revision: i64,
-    pub status: String,
+    pub status: StepStatus,
     pub view: PackedJson,
 }
 
 impl PackedStep {
     /// The next change replaces an open step, so it stays plain text. A closed step is packed.
-    pub fn new(step: &Value) -> Result<Self> {
-        const INVALID: Error = Error::Invalid("The step is not valid.");
-        let number = |key: &str| step[key].as_i64().filter(|n| *n >= 1).ok_or(INVALID);
-        let status = step["status"].as_str().ok_or(INVALID)?;
+    pub fn new(record: &StepRecord) -> Result<Self> {
+        let StepRevision {
+            position,
+            revision,
+            status,
+            ..
+        } = StepRevision::from(&record.step);
+        let number = |count: u64| {
+            let count = i64::try_from(count).ok().filter(|count| *count >= 1);
+            count.ok_or(Error::Invalid("The step is not valid."))
+        };
+        let text = serde_json::to_string(record)?;
         Ok(Self {
-            position: number("position")?,
-            revision: number("revision")?,
-            status: status.to_owned(),
-            view: if status == "running" {
-                PackedJson::Text(serde_json::to_string(step)?)
+            position: number(position)?,
+            revision: number(revision)?,
+            status,
+            view: if status == StepStatus::Running {
+                PackedJson::Text(text)
             } else {
-                PackedJson::new(step)?
+                PackedJson::from_text(text)
             },
         })
     }
@@ -144,26 +153,31 @@ pub struct ReplayStep {
 mod tests {
     use super::*;
     use serde_json::json;
+    use vis_contract::gateway::Step;
 
-    fn step(status: &str) -> Value {
-        json!({"position":1,"revision":2,"status":status,"assistant_prose":"A reply. ".repeat(512)})
+    fn step(status: StepStatus) -> StepRecord {
+        let mut step = Step::new("t:1".into(), 1, 2, status, Vec::new());
+        step.assistant_prose = Some("A reply. ".repeat(512));
+        step.into()
     }
 
     #[test]
     fn only_a_closed_step_is_packed() {
-        let open = PackedStep::new(&step("running")).unwrap();
-        assert_eq!(open.view, PackedJson::Text(step("running").to_string()));
-        let closed = PackedStep::new(&step("done")).unwrap();
+        let running = step(StepStatus::Running);
+        let open = PackedStep::new(&running).unwrap();
+        assert_eq!(open.view, PackedJson::Text(json!(running).to_string()));
+        let closed = PackedStep::new(&step(StepStatus::Done)).unwrap();
         assert!(matches!(closed.view, PackedJson::Zstd(_)), "{closed:?}");
         assert_eq!((closed.position, closed.revision), (1, 2));
     }
 
     #[test]
-    fn a_step_without_a_position_revision_or_status_is_refused() {
-        for key in ["position", "revision", "status"] {
-            let mut step = step("done");
-            step[key] = Value::Null;
-            assert!(PackedStep::new(&step).is_err(), "{key}");
+    fn a_step_without_a_position_or_revision_is_refused() {
+        let clear: [fn(&mut Step); 2] = [|step| step.position = 0, |step| step.revision = 0];
+        for clear in clear {
+            let mut record = step(StepStatus::Done);
+            clear(&mut record.step);
+            assert!(PackedStep::new(&record).is_err(), "{record:?}");
         }
     }
 }

@@ -1,6 +1,8 @@
 //! A voice reply is a sequence of typed screen and speech records.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use vis_contract::content::{Block, BlockConversationPhase, BlockError};
 use vis_llm_providers::canonical::{Content, FinalResponse};
 
 pub(super) const PROMPT: &str = "This is a hands-free conversation with a screen. Output JSON lines, not ordinary prose. \
@@ -14,7 +16,7 @@ For the screen only use {\"type\":\"visual\",\"markdown\":\"Screen content\"}. \
 If the user requests silence, use {\"type\":\"silence\",\"reason\":\"user_requested\"} instead of conversation. Never combine silence and conversation. \
 Use at most 65536 characters and 256 records. Do not repeat earlier speech. Keep all tool permissions and approvals unchanged.";
 
-pub(super) fn records(reply: &FinalResponse) -> Vec<Value> {
+pub(super) fn records(reply: &FinalResponse) -> Vec<Block> {
     let mut raw = String::new();
     let mut length = 0;
     for part in &reply.parts {
@@ -29,13 +31,13 @@ pub(super) fn records(reply: &FinalResponse) -> Vec<Value> {
     parse(&raw).unwrap_or_else(unavailable)
 }
 
-fn unavailable() -> Vec<Value> {
-    vec![
-        json!({"type": "error", "id": "presentation_unavailable", "code": "presentation_unavailable", "message": "The spoken reply is unavailable."}),
-    ]
+fn unavailable() -> Vec<Block> {
+    let code = "presentation_unavailable";
+    let message = "The spoken reply is unavailable.";
+    vec![BlockError::new(code.into(), code.into(), message.into()).into()]
 }
 
-fn parse(raw: &str) -> Option<Vec<Value>> {
+fn parse(raw: &str) -> Option<Vec<Block>> {
     let mut blocks = Vec::new();
     let (mut answer, mut conversation, mut silence) = (false, false, false);
     for (index, line) in raw
@@ -46,45 +48,41 @@ fn parse(raw: &str) -> Option<Vec<Value>> {
         if index >= 256 {
             return None;
         }
-        let mut block: Value = serde_json::from_str(line).ok()?;
-        let object = block.as_object()?;
-        match (block["type"].as_str()?, object.len()) {
-            ("conversation", 3) => {
-                let text = block["text"].as_str()?;
-                if !crate::server::voice::speech_text(text) {
-                    return None;
-                }
-                match block["phase"].as_str()? {
-                    "answer" => answer = true,
-                    "progress" => (),
-                    _ => return None,
-                }
+        let mut record: BTreeMap<String, Value> = serde_json::from_str(line).ok()?;
+        let length = record.len();
+        record.insert("id".into(), block_id(index, &record)?.into());
+        let block = serde_json::from_value(record.into_iter().collect()).ok()?;
+        match (&block, length) {
+            (Block::Conversation { phase, text, .. }, 3)
+                if crate::server::voice::speech_text(text) =>
+            {
+                answer |= *phase == BlockConversationPhase::Answer;
                 conversation = true;
             }
-            ("visual", 2)
-                if block["markdown"]
-                    .as_str()
-                    .is_some_and(|s| !s.trim().is_empty()) => {}
-            ("silence", 2) if block["reason"] == "user_requested" => silence = true,
+            (Block::Visual { markdown, .. }, 2) if !markdown.trim().is_empty() => {}
+            (Block::Silence { .. }, 2) => silence = true,
             _ => return None,
         }
-        let sorted: std::collections::BTreeMap<_, _> = object.iter().collect();
-        let canonical = format!("{index}:{}", serde_json::to_string(&sorted).ok()?);
-        let mut bytes = md5::compute(canonical).0;
-        bytes[6] = (bytes[6] & 15) | 48;
-        bytes[8] = (bytes[8] & 63) | 128;
-        let uuid = u128::from_be_bytes(bytes);
-        block["id"] = json!(format!(
-            "presentation_{index}_{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-            uuid >> 96,
-            (uuid >> 80) as u16,
-            (uuid >> 64) as u16,
-            (uuid >> 48) as u16,
-            uuid & 0x0000_ffff_ffff_ffff
-        ));
         blocks.push(block);
     }
     (answer && !silence || silence && !conversation).then_some(blocks)
+}
+
+/// The same record at the same place always has the same ID.
+fn block_id(index: usize, record: &BTreeMap<String, Value>) -> Option<String> {
+    let canonical = format!("{index}:{}", serde_json::to_string(record).ok()?);
+    let mut bytes = md5::compute(canonical).0;
+    bytes[6] = (bytes[6] & 15) | 48;
+    bytes[8] = (bytes[8] & 63) | 128;
+    let uuid = u128::from_be_bytes(bytes);
+    Some(format!(
+        "presentation_{index}_{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        uuid >> 96,
+        (uuid >> 80) as u16,
+        (uuid >> 64) as u16,
+        (uuid >> 48) as u16,
+        uuid & 0x0000_ffff_ffff_ffff
+    ))
 }
 
 #[cfg(test)]
@@ -95,12 +93,13 @@ mod tests {
     fn final_reply_must_have_safe_speech_or_explicit_silence() {
         let answer = r#"{"type":"conversation","phase":"answer","text":"The check passed."}"#;
         let first = parse(answer).unwrap();
+        let shown = serde_json::json!(first[0]);
         assert_eq!(
-            first[0]["id"],
+            shown["id"],
             "presentation_0_fcf4c07c-f296-35ff-8aba-ca0eb9c88a3d"
         );
         assert_eq!(parse(answer).unwrap(), first);
-        vis_testkit::validate_schema("content.json", "block", &first[0]).unwrap();
+        vis_testkit::validate_schema("content.json", "block", &shown).unwrap();
         assert!(parse(&answer.replace("answer", "progress")).is_none());
         assert!(parse(&answer.replace("The check passed.", "The result is `true`. ")).is_none());
         let silence = r#"{"type":"silence","reason":"user_requested"}"#;

@@ -6,6 +6,10 @@ use crate::{
     transcript::{Step, answer_text, trim_nonblank},
 };
 use serde_json::{Value, json};
+use vis_contract::{
+    content::{Block, BlockError},
+    gateway::StepTextField,
+};
 use vis_llm_providers::canonical::{FinishReason, Message, StreamEvent};
 
 pub const EMPTY_LIMIT: u8 = 3;
@@ -15,7 +19,7 @@ const REPEAT_ANSWER: &str = "The turn stopped: the model got the same request 3 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome {
     pub status: Status,
-    pub content: Vec<Value>,
+    pub content: Vec<Block>,
     pub error: Option<String>,
     pub iteration_count: u64,
 }
@@ -54,7 +58,7 @@ pub struct Reducer {
     empty: u8,
     repeat: u8,
     preview_sent: bool,
-    sticky: Vec<Value>,
+    sticky: Vec<Block>,
     answer_id: Option<String>,
     /// Answer text of the running request: a cancel keeps it.
     answer: String,
@@ -63,8 +67,7 @@ pub struct Reducer {
 /// What one provider event adds to the open step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Streamed {
-    /// Text of `thinking` or `assistant_prose`.
-    Text(&'static str, String),
+    Text(StepTextField, String),
     /// The model started to write its first tool call.
     Preview,
 }
@@ -129,9 +132,11 @@ impl Reducer {
         match event {
             StreamEvent::TextDelta { text, .. } => expose_reply_prose.then(|| {
                 self.answer.push_str(&text);
-                Streamed::Text("assistant_prose", text)
+                Streamed::Text(StepTextField::AssistantProse, text)
             }),
-            StreamEvent::ThinkingDelta { text, .. } => Some(Streamed::Text("thinking", text)),
+            StreamEvent::ThinkingDelta { text, .. } => {
+                Some(Streamed::Text(StepTextField::Thinking, text))
+            }
             // Provider indices include prose and thinking. Preview only the first
             // form, without exposing partial arguments or claiming execution.
             StreamEvent::ToolCallStart { .. } if !self.preview_sent && expose_reply_prose => {
@@ -166,8 +171,8 @@ impl Reducer {
     pub fn plan_answer(
         &mut self,
         reply: &Message,
-        presentation: Option<Vec<Value>>,
-    ) -> Option<Vec<Value>> {
+        presentation: Option<Vec<Block>>,
+    ) -> Option<Vec<Block>> {
         let candidate = if let Some(content) = presentation.filter(|c| !c.is_empty()) {
             if reply.finish != Some(FinishReason::Stop)
                 || reply.parts.iter().any(|p| {
@@ -194,7 +199,7 @@ impl Reducer {
     pub fn settle(
         &mut self,
         step: &mut Step,
-        answer: Option<Vec<Value>>,
+        answer: Option<Vec<Block>>,
         gate: AnswerGate,
         active_goal: bool,
     ) -> Settled {
@@ -241,10 +246,12 @@ impl Reducer {
     }
 
     pub fn fail(&mut self, message: String) -> Outcome {
-        let content = vec![
-            json!({"id":format!("{}:error",self.turn_id),"type":"error","code":"turn_failed",
-            "message":if blank(&message) { "Turn failed".into() } else { bounded(&message) },"retryable":false}),
-        ];
+        let shown = if blank(&message) {
+            "Turn failed".into()
+        } else {
+            bounded(&message)
+        };
+        let content = vec![error_block(&self.turn_id, "turn_failed", shown)];
         self.stop(Status::Failed, content, Some(message))
     }
 
@@ -259,12 +266,9 @@ impl Reducer {
         let report = self
             .sticky
             .iter()
-            .filter_map(|block| {
-                if block["type"] == "prose" {
-                    block["markdown"].as_str()
-                } else {
-                    None
-                }
+            .filter_map(|block| match block {
+                Block::Prose { markdown, .. } => Some(markdown.as_str()),
+                _ => None,
             })
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -289,7 +293,7 @@ impl Reducer {
         self.stop(Status::Cancelled, content, None)
     }
 
-    pub fn stop(&mut self, status: Status, content: Vec<Value>, error: Option<String>) -> Outcome {
+    pub fn stop(&mut self, status: Status, content: Vec<Block>, error: Option<String>) -> Outcome {
         self.phase = Phase::Terminal;
         Outcome {
             status,
@@ -299,16 +303,16 @@ impl Reducer {
         }
     }
 
-    pub(crate) fn is_generated_prose(&self, blocks: &[Value]) -> bool {
-        matches!(blocks, [block] if block["type"] == "prose" && self.answer_id.as_deref().is_some_and(|id| block["id"] == id))
+    pub(crate) fn is_generated_prose(&self, blocks: &[Block]) -> bool {
+        matches!(blocks, [Block::Prose { id, .. }] if self.answer_id.as_ref() == Some(id))
     }
 
-    pub fn prose_content(&self, markdown: String) -> Vec<Value> {
+    pub fn prose_content(&self, markdown: String) -> Vec<Block> {
         let id = self
             .answer_id
             .clone()
             .unwrap_or_else(|| format!("{}:content:{}", self.turn_id, self.iteration));
-        vec![json!({"id":id,"type":"prose","markdown":markdown})]
+        vec![Block::Prose { id, markdown }]
     }
 
     pub fn event(&self, kind: &'static str, mut payload: Value) -> Event {
@@ -318,13 +322,11 @@ impl Reducer {
     }
 }
 
-pub(crate) fn form_payload(id: &str, source: &str, language: Option<&str>) -> Value {
-    let mut payload = json!({"code":source});
-    if !id.is_empty() {
-        payload["tool_call_id"] = json!(id);
-    }
-    crate::transcript::block_display(&mut payload, source, language);
-    payload
+/// The block that says why the turn `turn_id` ended.
+pub(crate) fn error_block(turn_id: &str, code: &str, message: String) -> Block {
+    let mut block = BlockError::new(format!("{turn_id}:error"), code.to_owned(), message);
+    block.retryable = Some(false);
+    block.into()
 }
 
 pub(crate) fn bounded(s: &str) -> String {

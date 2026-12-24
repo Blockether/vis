@@ -1,5 +1,6 @@
 use super::Previews;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
+use vis_contract::gateway::AttachmentPreview;
 
 const MEDIA: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "heif", "hif", "avif", "svg", "mp4", "m4v",
@@ -66,13 +67,15 @@ pub fn request_previews(request: &str) -> Previews {
 ///
 /// `from_text` holds the chips of the media paths in the request text, which
 /// a host with files finds. They follow the uploads.
-pub fn attachment_previews(rows: &[Map<String, Value>], from_text: Vec<Value>) -> Vec<Value> {
-    let mut previews: Vec<Value> = Vec::new();
+pub fn attachment_previews(
+    rows: &[Map<String, Value>],
+    from_text: Vec<AttachmentPreview>,
+) -> Vec<AttachmentPreview> {
+    let mut previews: Vec<AttachmentPreview> = Vec::new();
     for preview in rows.iter().filter_map(inline_preview).chain(from_text) {
-        let reference = preview.get("reference");
         let repeated = previews.iter().any(|kept| {
-            kept.get("filename") == preview.get("filename")
-                && (reference.is_none() || kept.get("reference") == reference)
+            kept.filename == preview.filename
+                && (preview.reference.is_none() || kept.reference == preview.reference)
         });
         if !repeated {
             previews.push(preview);
@@ -81,35 +84,22 @@ pub fn attachment_previews(rows: &[Map<String, Value>], from_text: Vec<Value>) -
     previews
 }
 
-fn inline_preview(row: &Map<String, Value>) -> Option<Value> {
-    let filename = row
-        .get("filename")
-        .and_then(Value::as_str)
-        .filter(|name| !super::blank(name))?;
-    let media = row
-        .get("media_type")
-        .and_then(Value::as_str)
-        .filter(|media| !super::blank(media))
-        .unwrap_or("image");
+fn inline_preview(row: &Map<String, Value>) -> Option<AttachmentPreview> {
+    let text = |key: &str| row.get(key).and_then(Value::as_str);
+    let filename = text("filename").filter(|name| !super::blank(name))?;
+    let media = text("media_type").filter(|media| !super::blank(media));
     // Each base64 digit contributes six bits. Padding contributes none.
-    let digits = row
-        .get("base64")
-        .and_then(Value::as_str)
-        .map_or(0, |data| data.trim_end_matches('=').len());
+    let digits = text("base64").map_or(0, |data| data.trim_end_matches('=').len());
     let size = u64::try_from(digits).unwrap_or(u64::MAX).saturating_mul(3) >> 2;
-    let mut preview = Map::new();
-    preview.insert("filename".into(), json!(filename));
-    preview.insert("media_type".into(), json!(media));
-    preview.insert("size".into(), json!(size));
-    preview.insert("size_label".into(), json!(format_bytes(size)));
-    if let Some(reference) = row
-        .get("reference")
-        .and_then(Value::as_str)
-        .filter(|r| image_reference(r))
-    {
-        preview.insert("reference".into(), json!(reference));
-    }
-    Some(Value::Object(preview))
+    let mut preview = AttachmentPreview::new(
+        filename.to_owned(),
+        media.unwrap_or("image").to_owned(),
+        size,
+        format_bytes(size),
+    );
+    let reference = text("reference").filter(|text| image_reference(text));
+    preview.reference = reference.map(str::to_owned);
+    Some(preview)
 }
 
 /// A composer image token: `[IMAGE #n]`, with `n` from 1.
@@ -179,6 +169,7 @@ fn media(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn keeps_prose_and_shortens_media_paths() {
@@ -224,8 +215,8 @@ mod tests {
         ] {
             let row = json!({"filename":"shot.png","base64":data});
             let preview = inline_preview(row.as_object().unwrap()).unwrap();
-            assert_eq!(preview["size"], size, "{data}");
-            assert_eq!(preview["size_label"], format!("{size}B"));
+            assert_eq!(preview.size, size, "{data}");
+            assert_eq!(preview.size_label, format!("{size}B"));
         }
     }
 
@@ -245,20 +236,29 @@ mod tests {
             ),
             row(json!({"filename":" ","media_type":"image/png","base64":"AAAA"})),
         ];
+        let path = |name: &str| AttachmentPreview {
+            path: Some(format!("/tmp/{name}")),
+            ..AttachmentPreview::new(name.into(), "text/plain".into(), 1, "1B".into())
+        };
+        let shot = |size: u64, reference: &str| AttachmentPreview {
+            reference: Some(reference.into()),
+            ..AttachmentPreview::new(
+                "shot.png".into(),
+                "image/png".into(),
+                size,
+                format!("{size}B"),
+            )
+        };
         assert_eq!(
             attachment_previews(
                 &rows,
-                vec![
-                    json!({"filename":"notes.txt","path":"/tmp/notes.txt"}),
-                    json!({"filename":"shot.png","path":"/tmp/shot.png"}),
-                    json!({"filename":"cat.png","path":"/tmp/cat.png"}),
-                ]
+                vec![path("notes.txt"), path("shot.png"), path("cat.png")],
             ),
-            vec![
-                json!({"filename":"shot.png","media_type":"image/png","size":8,"size_label":"8B","reference":"[IMAGE #1]"}),
-                json!({"filename":"shot.png","media_type":"image/png","size":3,"size_label":"3B","reference":"[IMAGE #2]"}),
-                json!({"filename":"notes.txt","media_type":"image","size":5,"size_label":"5B"}),
-                json!({"filename":"cat.png","path":"/tmp/cat.png"}),
+            [
+                shot(8, "[IMAGE #1]"),
+                shot(3, "[IMAGE #2]"),
+                AttachmentPreview::new("notes.txt".into(), "image".into(), 5, "5B".into()),
+                path("cat.png"),
             ]
         );
     }
