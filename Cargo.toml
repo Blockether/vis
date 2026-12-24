@@ -261,6 +261,22 @@ opt-level = 1
 [profile.dev.package.vis-guest]
 opt-level = 2
 
+# The signature tests took 207 s of a CI job without optimization.
+[profile.dev.package.vis-crypto]
+opt-level = 2
+
+[profile.dev.package.ml-dsa]
+opt-level = 2
+
+[profile.dev.package.keccak]
+opt-level = 2
+
+[profile.dev.package.curve25519-dalek]
+opt-level = 2
+
+[profile.dev.package.ring]
+opt-level = 2
+
 # The secret scanner runs on every tool result: speed over size, still under 1 MB.
 [profile.release.package.vis-secrets-masking]
 opt-level = 3
