@@ -5,7 +5,7 @@ const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
 
 it('ships both mobile builds after tag promotion, never on a dry run', () => {
   const workflow = read('../../../.github/workflows/release.yml');
-  const job = workflow.split(/^  [\w-]+:\s*$/m).find((part) =>
+  const job = workflow.split(/^ {2}[\w-]+:\s*$/m).find((part) =>
     part.includes('uses: ./.github/workflows/mobile-release.yml'),
   );
   expect(job).toBeDefined();

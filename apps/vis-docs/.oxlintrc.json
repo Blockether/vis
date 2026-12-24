@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "categories": { "correctness": "error" },
+  "extends": ["../../tools/oxlint.json"],
   "ignorePatterns": ["dist/**", "node_modules/**", "center-data/**", ".generated/**", ".wrangler/**", ".venv/**"],
   "env": { "builtin": true },
   // Only the globals that the code uses: a typo such as `name` or `event` stays an error.
@@ -23,19 +23,7 @@
     "Buffer": "readonly",
     "setTimeout": "readonly"
   },
-  // Rules outside the category.
-  "rules": {
-    "no-case-declarations": "error",
-    "no-empty": "error",
-    "no-fallthrough": "error",
-    "no-prototype-builtins": "error",
-    "no-redeclare": "error",
-    "no-regex-spaces": "error",
-    "no-undef": "error",
-    "no-unexpected-multiline": "error",
-    "no-useless-assignment": "error",
-    "preserve-caught-error": "error"
-  },
+  "rules": { "no-undef": "error" },
   "overrides": [
     {
       // The test loads Prism as a page does: as a global script.

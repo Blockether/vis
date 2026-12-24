@@ -11,6 +11,7 @@ on:
       - "Cargo.toml"
       - "rust-toolchain.toml"
       - "scripts/cloudflare-https*.mjs"
+      - "tools/oxlint.json"
       - ".github/workflows/relay.yml"
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - "Cargo.toml"
       - "rust-toolchain.toml"
       - "scripts/cloudflare-https*.mjs"
+      - "tools/oxlint.json"
       - ".github/workflows/relay.yml"
   workflow_dispatch:
 

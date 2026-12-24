@@ -44,7 +44,7 @@ type ReferenceRead =
  * file preview, which opens the editor on the gateway machine.
  */
 /** The fields of a file that this card or player reads. */
-type ReferenceFile = Pick<
+type ReferenceFields = Pick<
   IterationAttachment,
   | 'index' | 'iteration_id' | 'filename' | 'media_type' | 'size' | 'storage' | 'path'
   | 'transcription' | 'transcription_status' | 'transcription_segments'
@@ -58,7 +58,7 @@ export function ReferenceAttachment({
 }: {
   client: GatewayClient;
   sid: string;
-  attachment: ReferenceFile;
+  attachment: ReferenceFields;
   /** What a press on the path does. The default is the file preview of the screen. */
   onOpenPath?: ((path: string) => void) | null;
 }) {
@@ -70,7 +70,7 @@ export function ReferenceAttachment({
 }
 
 /** The display name of a reference: its file name, else the last part of its path. */
-function referenceName(attachment: ReferenceFile): string {
+function referenceName(attachment: ReferenceFields): string {
   const path = attachment.path ?? '';
   return attachment.filename || path.slice(path.lastIndexOf('/') + 1) || 'attachment';
 }
@@ -87,7 +87,7 @@ function ReferenceFile({
 }: {
   client: GatewayClient;
   sid: string;
-  attachment: ReferenceFile;
+  attachment: ReferenceFields;
   onOpenPath?: ((path: string) => void) | null;
 }) {
   const name = referenceName(attachment);
@@ -205,7 +205,7 @@ function ReferenceStream({
 }: {
   client: GatewayClient;
   sid: string;
-  attachment: ReferenceFile;
+  attachment: ReferenceFields;
   onOpenPath?: ((path: string) => void) | null;
 }) {
   const path = attachment.path ?? '';
@@ -292,7 +292,7 @@ export function ReferenceCard({
   onOpenPath,
   note,
 }: {
-  attachment: ReferenceFile;
+  attachment: ReferenceFields;
   /** What a press on the name does. */
   onOpen?: () => void;
   onOpenPath?: ((path: string) => void) | null;

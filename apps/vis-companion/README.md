@@ -43,7 +43,7 @@ cd apps/vis-companion
 npm install
 npm run dev        # web at http://localhost:5273
 npm run build      # type-check + production bundle into dist/ (React Compiler on)
-npm run lint       # Oxlint (oxlint.json), React Compiler, React Doctor and the design checks
+npm run lint       # Oxlint (.oxlintrc.json), React Compiler, React Doctor and the design checks
 npm run perf       # released bundle with the memory overlay at http://127.0.0.1:5274
 ```
 
@@ -63,8 +63,10 @@ Add a new control the shadcn/ui way (`components.json`):
 - Put a hook, a context or a `cva` result in a `.ts` file next to the component,
   so that Fast Refresh can update the view without losing local state.
 
-`npm run lint` starts Oxlint first. Its rules are in `oxlint.json`; put the reason next
-to each rule that is off. `.oxlintrc.json` changes only React Doctor.
+`npm run lint` starts Oxlint first. All projects share the rules in `tools/oxlint.json`.
+`.oxlintrc.json` adds the rules of this app; put the reason next to each rule that is off.
+
+React Doctor 0.9.23 can crash on `useState<T>()`. Write `useState<T | undefined>(undefined)`.
 
 The lint command also checks TSX exports with the TypeScript parser. Export components,
 types and stable literal constants from these modules. Import values from their

@@ -322,7 +322,7 @@ export class McpAppBridge {
       }
       case 'ui/open-link': {
         const url = typeof given.url === 'string' ? given.url : '';
-        let parsed: URL | null = null;
+        let parsed: URL | null;
         try {
           parsed = new URL(url);
         } catch {

@@ -202,7 +202,7 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
     if (started.current || id !== space.id) return;
     started.current = true;
     setBusy(true);
-    let allowed = false;
+    let allowed: boolean;
     try {
       allowed = await access.visit(id, session.value);
     } catch {

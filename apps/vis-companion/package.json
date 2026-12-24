@@ -32,7 +32,7 @@
     "test:live-motion": "node scripts/check-live-motion.mjs",
     "test:spacing": "node scripts/check-transcript-spacing.mjs",
     "look": "node scripts/look.mjs",
-    "lint": "oxlint -c oxlint.json && node scripts/lint.mjs",
+    "lint": "oxlint && node scripts/lint.mjs",
     "postinstall": "npm rebuild typescript-7",
     "cap:config": "node scripts/gen-capacitor-config.mjs",
     "sync": "cap sync",

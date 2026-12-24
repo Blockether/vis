@@ -8,8 +8,8 @@ const methods = controller.slice(
   controller.indexOf('    private func stageableType('),
   controller.indexOf('    private func load('),
 );
-const stagedFile = controller.match(/    private struct StagedFile \{[\s\S]*?\n    \}/)?.[0];
-const sizeLimit = controller.match(/    private static let maxFileBytes[^\n]*/)?.[0];
+const stagedFile = controller.match(/ {4}private struct StagedFile \{[\s\S]*?\n {4}\}/)?.[0];
+const sizeLimit = controller.match(/ {4}private static let maxFileBytes[^\n]*/)?.[0];
 const plist = prepare.match(/const sharePlistSource = `([\s\S]*?)`;/)?.[1] ?? '';
 const rule = (plist.match(/<key>NSExtensionActivationRule<\/key>\s*(?:\\t)*<string>([\s\S]*?)<\/string>/)?.[1] ?? '')
   .replaceAll('&quot;', '"')

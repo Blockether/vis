@@ -11,6 +11,7 @@ on:
       - 'logo.png'
       - 'README.md'
       - 'scripts/cloudflare-https*.mjs'
+      - 'tools/oxlint.json'
       - 'resources/vis-docs/**'
       - 'crates/tools/vis-dev/**'
       - 'crates/gateway/**'

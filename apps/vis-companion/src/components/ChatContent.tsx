@@ -1335,7 +1335,7 @@ function FooterStats({ meta, note, actions }: { meta: string; note: string | nul
   const lines = useMemo(() => footerLines(meta, note), [meta, note]);
   const full = lines[0];
   const row = useRef<HTMLDivElement>(null);
-  const [budget, setBudget] = useState<FooterBudget>();
+  const [budget, setBudget] = useState<FooterBudget | undefined>(undefined);
   useLayoutEffect(() => subscribeFooter(row.current!, actions, setBudget), [actions]);
   const index = budget
     ? lines.findIndex((text, i) => text.length <= (i ? budget.compact : budget.full))
@@ -3096,7 +3096,7 @@ function DigestPanels({ chunks, hasRun, thinking, live, children }: {
   thinking: string;
   children: (panel: DigestPanel) => ReactNode;
 }) {
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(undefined);
   const hasThinking = Boolean(thinking);
   const { tabs, tabbed, results, failures, preferOutput } = useMemo(
     () => digestContent(chunks, hasRun, hasThinking, live),
@@ -5849,7 +5849,7 @@ function useStoredBytes(
   const [snapshot, setSnapshot] = useState<{
     source: typeof source;
     rows: Map<string, StoredAttachment | StoredBytesState>;
-  }>();
+  } | undefined>(undefined);
   const ids = useMemo(() => new Set(attachments.filter(isStoredAttachment).map((att) => att.id)), [attachments]);
   if (snapshot && snapshot.source !== source) setSnapshot(undefined);
   else if (snapshot && [...snapshot.rows.keys()].some((id) => !ids.has(id))) {
@@ -6180,7 +6180,7 @@ const councilStates = {
 
 function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) {
   const hub = useContext(SessionEventsContext);
-  const [status, setStatus] = useState<keyof typeof councilStates>();
+  const [status, setStatus] = useState<keyof typeof councilStates | undefined>(undefined);
   useEffect(() => {
     if (!hub) return;
     let read: AbortController | undefined;

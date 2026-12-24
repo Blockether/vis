@@ -1,9 +1,59 @@
 {
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../tools/oxlint.json"],
+  "plugins": ["react", "import", "vitest"],
+  // The category of the shared file does not cover the plugins that this file adds.
+  "categories": { "correctness": "error" },
+  "ignorePatterns": ["dist*/**", "build/**", "native/**", "android/**", "ios/**", "graphify-out/**"],
+  "rules": {
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_", "ignoreRestSiblings": true }],
+    // `a() || b()` runs `b` when `a` did nothing.
+    "no-unused-expressions": ["error", { "allowShortCircuit": true }],
+    "typescript/no-this-alias": ["error", { "allowedNames": ["box", "target"] }],
+    // Text from a program is cleaned of control characters.
+    "no-control-regex": "off",
+    // Memo keys can name a new visit or a new layout. React Compiler checks the hooks.
+    "react/exhaustive-deps": "off",
+    // Layout effects measure first and set state after. React Compiler checks the hooks.
+    "react/set-state-in-effect": "off",
+    // Vite makes the default export of `?worker&url`. TypeScript checks the others.
+    "import/default": "off",
+    // A listener can change the list that calls it, so the loop reads a copy.
+    "unicorn/no-useless-spread": "off",
+    // `new Array<T>(n)` gives the length and the type.
+    "unicorn/no-new-array": "off",
+    // The second argument of `expect` names the case.
+    "vitest/valid-expect": ["error", { "maxArgs": 2 }],
+    "vitest/expect-expect": ["error", { "assertFunctionNames": ["expect", "expect*", "assert", "assert.*"] }],
+    "vitest/no-conditional-expect": "off",
+    "vitest/require-mock-type-parameters": "off",
+    "vitest/require-to-throw-message": "off"
+  },
   "overrides": [
     {
-      // React Doctor 0.9.23 crashes on useState() with no initial value next to a module store.
-      "files": ["**/src/components/ChatContent.tsx"],
-      "rules": { "react-doctor/prefer-use-sync-external-store": "off" }
+      // The table of a test holds elements, and no list shows them.
+      "files": ["**/*.test.tsx"],
+      "rules": { "react/jsx-key": "off" }
+    },
+    {
+      // The page runs a function of this script.
+      "files": ["scripts/browser-join.mjs"],
+      "rules": { "no-eval": "off" }
+    },
+    {
+      // A changed lock file matters more than the error of the build.
+      "files": ["scripts/desktop-package.mjs"],
+      "rules": { "no-unsafe-finally": "off" }
+    },
+    {
+      // `then` is the next plan, not a function.
+      "files": ["src/lib/web-launch.ts", "src/lib/web-launch.test.ts"],
+      "rules": { "unicorn/no-thenable": "off" }
+    },
+    {
+      // The mock calls back during the test.
+      "files": ["src/lib/identity-client.test.ts"],
+      "rules": { "vitest/no-standalone-expect": "off" }
     }
   ]
 }

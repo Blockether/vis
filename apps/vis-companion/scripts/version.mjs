@@ -67,8 +67,8 @@ export function syncPackageVersion({ quiet = false } = {}) {
   const lockText = readFileSync(packageLockFile, 'utf8');
   const lock = JSON.parse(lockText);
   if (lock.version !== version || lock.packages?.['']?.version !== version) {
-    let nextLock = lockText.replace(/^(  "version":\s*)"[^"]*"/m, `$1"${version}"`);
-    nextLock = nextLock.replace(/^(      "version":\s*)"[^"]*"/m, `$1"${version}"`);
+    let nextLock = lockText.replace(/^( {2}"version":\s*)"[^"]*"/m, `$1"${version}"`);
+    nextLock = nextLock.replace(/^( {6}"version":\s*)"[^"]*"/m, `$1"${version}"`);
     const parsed = JSON.parse(nextLock);
     if (parsed.version !== version || parsed.packages?.['']?.version !== version) {
       throw new Error(`could not rewrite root versions in ${packageLockFile}`);
