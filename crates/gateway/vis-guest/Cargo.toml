@@ -11,7 +11,6 @@ native = [
     "dep:libc",
     "dep:rustix",
     "dep:semver",
-    "dep:vis-codec",
     "dep:vis-policy",
     "dep:windows-sys",
 ]
@@ -21,7 +20,7 @@ semver = { version = "=1.0.28", optional = true }
 memchr = "=2.8.3"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
-vis-codec = { path = "../../wire/vis-codec", optional = true }
+vis-codec = { path = "../../wire/vis-codec" }
 vis-policy = { path = "../vis-policy", optional = true }
 
 [target.'cfg(unix)'.dependencies]
