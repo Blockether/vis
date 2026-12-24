@@ -110,7 +110,12 @@ pub const TURN_END_PUSH: &str = "turn.end";
 /// Canonical session event. Construct events with `Kind`; the journal reader also
 /// accepts legacy names, including the `chunk.*` names of unknown turn phases.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Event(Value);
+pub struct Event {
+    wire: Value,
+    // Read once from `wire`: the hub asks for them many times under its lock.
+    kind: Option<Kind>,
+    seq: u64,
+}
 
 impl Event {
     pub fn new(kind: Kind, sid: &str, seq: u64, ts: u64, fields: Fields) -> Self {
@@ -129,73 +134,84 @@ impl Event {
         fields.insert("session_id".into(), json!(sid));
         fields.insert("type".into(), json!(name));
         hash_map_order(&mut fields);
-        Self(Value::Object(fields))
+        Self {
+            wire: Value::Object(fields),
+            kind: Kind::from_name(name),
+            seq,
+        }
     }
 
     pub fn from_wire(value: Value) -> Option<Self> {
-        if value["schema"].as_u64() == Some(1)
-            && value["seq"].as_u64().is_some()
+        let seq = value["seq"].as_u64()?;
+        let name = value["type"].as_str().filter(|name| !name.is_empty())?;
+        let kind = Kind::from_name(name);
+        (value["schema"].as_u64() == Some(1)
             && value["ts"].as_u64().is_some()
-            && value["session_id"].as_str().is_some_and(|s| !s.is_empty())
-            && value["type"].as_str().is_some_and(|s| !s.is_empty())
-        {
-            return Some(Self(value));
-        }
-        None
+            && value["session_id"].as_str().is_some_and(|s| !s.is_empty()))
+        .then_some(Self {
+            wire: value,
+            kind,
+            seq,
+        })
     }
 
     pub fn as_wire(&self) -> &Value {
-        &self.0
+        &self.wire
     }
 
     pub fn into_wire(self) -> Value {
-        self.0
+        self.wire
     }
 
-    // `stamp` and `from_wire` make sure that these three fields exist.
     pub fn seq(&self) -> u64 {
-        self.0["seq"].as_u64().unwrap_or_default()
+        self.seq
     }
 
+    // `stamp` and `from_wire` make sure that these two fields exist.
     pub fn sid(&self) -> &str {
-        self.0["session_id"].as_str().unwrap_or_default()
+        self.wire["session_id"].as_str().unwrap_or_default()
     }
 
     pub fn name(&self) -> &str {
-        self.0["type"].as_str().unwrap_or_default()
+        self.wire["type"].as_str().unwrap_or_default()
     }
 
     pub fn kind(&self) -> Option<Kind> {
-        Kind::from_name(self.name())
+        self.kind
     }
 
     pub(crate) fn resequence(&mut self, seq: u64) {
-        self.0["seq"] = json!(seq);
+        self.wire["seq"] = json!(seq);
+        self.seq = seq;
     }
 
     /// The step that a `step.updated`, `block.updated` or `step.text` frame changes.
     pub(crate) fn step_id(&self) -> Option<&Value> {
-        self.0
+        self.wire
             .get("step_id")
-            .or_else(|| self.0.get("step").and_then(|step| step.get("id")))
+            .or_else(|| self.wire.get("step").and_then(|step| step.get("id")))
     }
 
     pub(crate) fn replay_elision(&self) -> Self {
         let mut marker: Fields = ["session_id", "turn_id", "view_id", "scope", "cursor"]
             .into_iter()
-            .filter_map(|k| self.0.get(k).map(|v| (k.into(), v.clone())))
+            .filter_map(|k| self.wire.get(k).map(|v| (k.into(), v.clone())))
             .collect();
         if let Some(step) = self.step_id() {
             marker.insert("step_id".into(), step.clone());
         }
         marker.insert("schema".into(), json!(1));
         marker.insert("seq".into(), json!(self.seq()));
-        marker.insert("ts".into(), self.0["ts"].clone());
+        marker.insert("ts".into(), self.wire["ts"].clone());
         marker.insert("type".into(), json!(Kind::EventElided.name()));
         marker.insert("event_type".into(), json!(self.name()));
         marker.insert("reason".into(), json!("replay_unavailable"));
         hash_map_order(&mut marker);
-        Self(Value::Object(marker))
+        Self {
+            wire: Value::Object(marker),
+            kind: Some(Kind::EventElided),
+            seq: self.seq,
+        }
     }
 
     pub fn gap(sid: &str, seq: u64, ts: u64) -> Self {

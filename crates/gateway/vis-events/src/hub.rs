@@ -1,6 +1,6 @@
 use crate::{
     Event, Fields, Kind, Limits, Page, ReadyMetadata,
-    replay::{Plan, Session},
+    replay::{Entry, Plan, Session},
 };
 use serde_json::{Value, json};
 use std::{
@@ -352,34 +352,35 @@ impl Hub {
     }
 
     fn deliver(&self, event: Event, store: bool) -> Result<Arc<Event>, SequenceError> {
-        let event = Arc::new(event);
-        let wakes = {
+        // All sessions share the lock, so do the work on the content of the event before it.
+        let entry = Entry::new(event, store);
+        let event = entry.event.clone();
+        let reference =
+            (entry.bytes > attach::LIVE_REFERENCE_BYTES).then(|| event.replay_elision());
+        let message = Message::Session(event.clone());
+        let (wakes, over) = {
             let mut state = self.state.lock();
             let session = state.sessions.entry(event.sid().into()).or_default();
             if event.seq() <= session.head {
                 return Err(SequenceError::NotIncreasing);
             }
             let previous = session.ring_bytes();
-            session.accept(event.clone(), store, self.limits);
-            let retained_size = session.last_size(event.seq());
+            session.accept(&entry, self.limits);
             let bytes = session.ring_bytes();
             state.replay_bytes = state
                 .replay_bytes
                 .saturating_sub(previous)
                 .saturating_add(bytes);
-            let reference = (!state.attach.is_empty()
-                && retained_size.unwrap_or_else(|| crate::attach::bytes(event.as_wire()))
-                    > attach::LIVE_REFERENCE_BYTES)
-                .then(|| event.replay_elision());
-            let message = Message::Session(event.clone());
             let mut wakes = self.offer(&mut state, &event);
             wakes.extend(Self::offer_attach(&mut state, &message, reference.as_ref()));
             if event.kind() == Some(Kind::SessionDeleted) {
                 state.held_notices.remove(event.sid());
             }
-            wakes
+            (wakes, state.replay_bytes > self.limits.total_ring_bytes)
         };
-        self.trim_replay(None);
+        if over {
+            self.trim_replay(None);
+        }
         wake(wakes);
         Ok(event)
     }
@@ -444,12 +445,13 @@ impl Hub {
 
     fn offer(&self, state: &mut State, event: &Arc<Event>) -> Vec<Waker> {
         let mut wakes = Vec::new();
+        let sid = event.sid();
         state.subscribers.retain(|weak| {
             let Some(queue) = weak.upgrade() else {
                 return false;
             };
             let mut queue = queue.lock();
-            if queue.sid == event.sid() {
+            if queue.sid == sid {
                 if queue.pending.len() >= self.limits.queue_count {
                     queue.closed = true;
                     queue.pending.clear();

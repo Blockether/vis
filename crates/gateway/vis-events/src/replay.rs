@@ -1,7 +1,7 @@
 use crate::{Event, Kind, ReadyMetadata, event::raw_ready};
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Weak},
     time::Instant,
 };
@@ -56,9 +56,11 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    fn new(event: Arc<Event>) -> Self {
+    /// The frame that the ring keeps of `event`, if it keeps one.
+    fn retained(event: &Arc<Event>, store: bool) -> Option<Arc<Self>> {
+        let event = retained(event.clone(), store)?;
         let bytes = vis_codec::wire::canonical_json_len(event.as_wire());
-        Self { event, bytes }
+        Some(Arc::new(Self { event, bytes }))
     }
 
     fn cost(&self, limits: Limits) -> usize {
@@ -103,6 +105,50 @@ pub(crate) struct Plan {
     pub pages: VecDeque<ReplayPage>,
 }
 
+/// An event with its size. Make it before the lock of the hub: all sessions share that lock.
+#[derive(Debug)]
+pub(crate) struct Entry {
+    pub event: Arc<Event>,
+    pub bytes: usize,
+    frame: Option<Arc<Frame>>,
+}
+
+impl Entry {
+    pub fn new(event: Event, store: bool) -> Self {
+        let event = Arc::new(event);
+        let frame = Frame::retained(&event, store);
+        let bytes = frame.as_ref().map_or_else(
+            || vis_codec::wire::canonical_json_len(event.as_wire()),
+            |frame| frame.bytes,
+        );
+        Self {
+            event,
+            bytes,
+            frame,
+        }
+    }
+}
+
+/// The ring keeps only the newest frame of a slot.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum Slot {
+    Progress,
+    /// A running block. A client that misses a change of the block reads the step.
+    Block(Option<String>),
+}
+
+impl Slot {
+    fn of(event: &Event) -> Option<Self> {
+        match event.kind()? {
+            Kind::TurnProgress => Some(Self::Progress),
+            Kind::BlockUpdated if block_field(event, "status") == "running" => Some(Self::Block(
+                block_field(event, "id").as_str().map(str::to_owned),
+            )),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Session {
     pub head: u64,
@@ -113,6 +159,8 @@ pub(crate) struct Session {
     pub attach_deleted: bool,
     pub last_publish: Option<Instant>,
     ring: VecDeque<Arc<Frame>>,
+    /// The sequence number of the frame that the ring keeps for each slot.
+    slots: HashMap<Slot, u64>,
     bytes: usize,
     running: Option<(String, u64)>,
 }
@@ -131,20 +179,6 @@ fn block_field<'a>(event: &'a Event, key: &str) -> &'a Value {
 
 fn is_terminal(event: &Event) -> bool {
     event.kind().is_some_and(Kind::is_terminal)
-}
-
-fn same_key(before: &Event, after: &Event) -> bool {
-    match (before.kind(), after.kind()) {
-        (Some(Kind::TurnProgress), Some(Kind::TurnProgress)) => true,
-        (Some(Kind::BlockUpdated), Some(Kind::BlockUpdated)) => {
-            // A client that misses a change of the same running block reads the step.
-            let running = |event: &Event| block_field(event, "status") == "running";
-            running(before)
-                && running(after)
-                && block_field(before, "id") == block_field(after, "id")
-        }
-        _ => false,
-    }
 }
 
 fn retained(event: Arc<Event>, store: bool) -> Option<Arc<Event>> {
@@ -193,9 +227,15 @@ impl Session {
             };
             self.bytes = self.bytes.saturating_sub(frame.bytes);
             self.floor = self.floor.max(frame.event.seq());
+            if let Some(slot) = Slot::of(&frame.event)
+                && self.slots.get(&slot) == Some(&frame.event.seq())
+            {
+                self.slots.remove(&slot);
+            }
         }
         if self.ring.is_empty() {
             self.ring = VecDeque::new();
+            self.slots = HashMap::new();
             self.floor = self.head;
         }
         before.saturating_sub(self.bytes)
@@ -217,38 +257,38 @@ impl Session {
         }
     }
 
-    pub fn accept(&mut self, event: Arc<Event>, store: bool, limits: Limits) {
+    pub fn accept(&mut self, entry: &Entry, limits: Limits) {
+        let event = &entry.event;
         self.head = event.seq();
         self.last_publish = Some(Instant::now());
-        crate::LiveTurn::apply(&mut self.live_turn, &event, crate::AttachLimits::default());
+        crate::LiveTurn::apply(&mut self.live_turn, event, crate::AttachLimits::default());
         self.attach_deleted |= event.kind() == Some(Kind::SessionDeleted);
         if event.kind() == Some(Kind::TurnStarted) {
-            self.running = turn(&event).map(|id| (id.into(), event.seq()));
-        } else if is_terminal(&event)
+            self.running = turn(event).map(|id| (id.into(), event.seq()));
+        } else if is_terminal(event)
             && self
                 .running
                 .as_ref()
-                .is_some_and(|(id, _)| turn(&event) == Some(id))
+                .is_some_and(|(id, _)| turn(event) == Some(id))
         {
             self.running = None;
         }
-        let Some(event) = retained(event, store) else {
-            return;
-        };
-        self.retain(event, limits);
+        if let Some(frame) = &entry.frame {
+            self.retain(frame.clone(), limits);
+        }
     }
 
-    fn retain(&mut self, event: Arc<Event>, limits: Limits) {
-        if matches!(event.kind(), Some(Kind::BlockUpdated | Kind::TurnProgress))
-            && let Some(index) = self
+    fn retain(&mut self, frame: Arc<Frame>, limits: Limits) {
+        // Sequence numbers only grow, so the ring is sorted by them.
+        if let Some(slot) = Slot::of(&frame.event)
+            && let Some(old) = self.slots.insert(slot, frame.event.seq())
+            && let Ok(index) = self
                 .ring
-                .iter()
-                .rposition(|old| same_key(&old.event, &event))
+                .binary_search_by_key(&old, |held| held.event.seq())
             && let Some(removed) = self.ring.remove(index)
         {
             self.bytes -= removed.bytes;
         }
-        let frame = Arc::new(Frame::new(event));
         self.bytes += frame.bytes;
         self.ring.push_back(frame);
         // The open step keeps its own frames. Evict the oldest raw log row so
@@ -283,13 +323,6 @@ impl Session {
             events.push(event.clone());
         }
         Some(events)
-    }
-
-    pub(crate) fn last_size(&self, seq: u64) -> Option<usize> {
-        self.ring
-            .back()
-            .filter(|frame| frame.event.seq() == seq)
-            .map(|frame| frame.bytes)
     }
 
     fn window(&self, after: u64) -> Vec<&Arc<Frame>> {
