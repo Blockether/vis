@@ -104,7 +104,7 @@ impl Identity {
 }
 
 /// Access only while holding the writer lock. Any unaccounted change, including
-/// maintenance or a writer snapshot, invalidates all outstanding tokens.
+/// maintenance, invalidates all outstanding tokens.
 #[derive(Debug, Default)]
 struct Revisions {
     accounted: u64,
@@ -383,6 +383,8 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Read on the writer, whose TEMP tables and triggers keep a cache of the read.
+    /// `f` changes no other table, so each session token stays valid.
     pub(crate) fn writer_snapshot<T>(
         &self,
         f: impl FnOnce(&Connection) -> Result<T>,
@@ -396,9 +398,11 @@ impl SqliteStore {
             .writer
             .lock()
             .map_err(|_| Error::Invalid("Cannot lock the store writer."))?;
+        let before = conn.total_changes();
         let tx = conn.unchecked_transaction()?;
         let value = f(&tx)?;
         tx.commit()?;
+        pool.account(None, before, conn.total_changes());
         Ok(value)
     }
 
@@ -506,14 +510,18 @@ impl Pool {
                 (None, Err(error))
             }
         };
-        let after = conn.total_changes();
+        self.account(owner.as_deref(), before, conn.total_changes());
+        result
+    }
+
+    /// Count the changes of a call that holds the writer and changed only the session `sid`.
+    fn account(&self, sid: Option<&str>, before: u64, after: u64) {
         if after != before {
             self.revisions
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .account(owner.as_deref(), before, after);
+                .account(sid, before, after);
         }
-        result
     }
 }
 

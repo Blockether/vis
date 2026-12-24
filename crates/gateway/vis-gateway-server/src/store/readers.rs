@@ -3,8 +3,9 @@
 //! The store thread runs each job in turn, so a long read made every write wait. It now
 //! hands a read to one of these threads. The hand-over happens in the queue: a read sees
 //! each write that was queued before it, and the writes after it do not wait for it.
-use super::{Reply, db, store_error};
+use super::{Reply, db, job_error};
 use std::{
+    panic::Location,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -93,7 +94,7 @@ fn serve(inbox: &Mutex<Receiver<ReadJob>>, reader: &dyn db::Reader, home: &PathB
         });
         let answer = match (result, answer) {
             (Ok(()), Some(answer)) => answer,
-            (Err(error), _) => Err(store_error(error)),
+            (Err(error), _) => Err(job_error(error, Location::caller())),
             (Ok(()), None) => Err(super::StoreError::Failed),
         };
         let _ = reply.send(answer);

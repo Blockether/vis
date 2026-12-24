@@ -1,5 +1,5 @@
 use super::*;
-use vis_store::{SessionStore as _, Store as _, TurnStore as _};
+use vis_store::{AttachmentStore as _, SessionStore as _, Store as _, TurnStore as _};
 
 #[path = "persistence_faults.rs"]
 mod persistence_faults;
@@ -46,6 +46,32 @@ fn only_changed_session_metadata_invalidates_its_token() {
         .unwrap();
     assert_ne!(store.session_revision("a").unwrap(), a);
     assert_eq!(store.session_revision("b").unwrap(), b);
+}
+
+/// These reads keep a cache in TEMP tables of the writer. They run beside the store thread, so a
+/// token that they changed made a read of the session context fail.
+#[test]
+fn a_read_with_a_cache_on_the_writer_keeps_the_session_tokens() {
+    let store = SqliteStore::memory().unwrap();
+    let session = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: session.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let before = store.session_revision(&session).unwrap();
+    let changes = || store.writer_snapshot(|db| Ok(db.total_changes())).unwrap();
+    let count = changes();
+    store.replay_image_meta(&session, &turn).unwrap();
+    store.model_history_slice(&session, &turn, None).unwrap();
+    assert_ne!(changes(), count);
+    assert_eq!(store.session_revision(&session).unwrap(), before);
 }
 
 #[test]

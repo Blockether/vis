@@ -6,6 +6,7 @@ use std::{
     any::Any,
     collections::{BTreeMap, BTreeSet},
     fs, io,
+    panic::Location,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -378,15 +379,17 @@ impl NativeStore {
         })
     }
 
+    #[track_caller]
     fn call<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
     ) -> StoreFuture<'_, T> {
+        let place = Location::caller();
         typed(self.dispatch(|reply| {
             let queued = metrics::queued();
             let work: Work = Box::new(move |worker| {
                 let _run = queued.start(false);
-                Ok(Box::new(work(worker).map_err(store_error)?))
+                Ok(Box::new(work(worker).map_err(|e| job_error(e, place))?))
             });
             Job::Work(work, reply)
         }))
@@ -394,15 +397,17 @@ impl NativeStore {
 
     /// Run a read that needs nothing of the worker, beside the store thread when it can.
     /// It sees each write that was queued before it, and one snapshot of the store.
+    #[track_caller]
     fn read<T: Send + 'static>(
         &self,
         read: impl FnOnce(&Reading<'_>) -> db::Result<T> + Send + 'static,
     ) -> StoreFuture<'_, T> {
+        let place = Location::caller();
         typed(self.dispatch(|reply| {
             let queued = metrics::queued();
             let read: Read = Box::new(move |store| {
                 let _run = queued.start(true);
-                Ok(Box::new(read(store).map_err(store_error)?))
+                Ok(Box::new(read(store).map_err(|e| job_error(e, place))?))
             });
             Job::Read((read, reply))
         }))
@@ -426,15 +431,17 @@ impl NativeStore {
         })
     }
 
+    #[track_caller]
     fn call_blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
     ) -> StoreResult<T> {
+        let place = Location::caller();
         let (send, receive) = oneshot::channel();
         let queued = metrics::queued();
         let work: Work = Box::new(move |worker| {
             let _run = queued.start(false);
-            Ok(Box::new(work(worker).map_err(store_error)?))
+            Ok(Box::new(work(worker).map_err(|e| job_error(e, place))?))
         });
         self.jobs
             .blocking_send(Job::Work(work, send))
@@ -482,6 +489,16 @@ fn typed<T: Send + 'static>(
                 .map_err(|_| StoreError::Failed)
         })
     }))
+}
+
+/// The error of the job from `place`. A client reads only its kind, so the log names the cause.
+#[cold]
+#[inline(never)]
+fn job_error(error: db::Error, place: &Location<'_>) -> StoreError {
+    let text = error.to_string();
+    let error = store_error(error);
+    glog!("A store job failed: {place} {error:?}: {text}");
+    error
 }
 
 #[cold]
