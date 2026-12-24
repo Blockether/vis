@@ -67,11 +67,11 @@ impl Extensions {
     /// True when a worker ended for good. A crashed worker is not revoked.
     /// While a [`Hold`] exists and this is false, a reload does not stop the workers.
     pub(in crate::host) fn is_revoked(&self) -> bool {
-        self.usage.get().is_over || self.workers.iter().any(|worker| worker.peer.is_revoked())
+        self.workers.iter().any(|worker| worker.peer.is_revoked())
     }
 
-    /// Keep the workers for one block or command. A scope that already ended stays
-    /// over: check [`Self::is_revoked`] after the hold.
+    /// Keep the workers for one block or command. A hold does not save a scope that
+    /// already ended: check [`Self::is_revoked`] after the hold.
     pub(in crate::host) fn hold(self: &Arc<Self>) -> Hold {
         self.change_usage(|usage| usage.holds = usage.holds.saturating_add(1));
         Hold(self.clone())
