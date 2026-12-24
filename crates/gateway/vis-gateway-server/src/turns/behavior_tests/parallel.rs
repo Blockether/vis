@@ -7,6 +7,8 @@ use std::future::poll_fn;
 use vis_llm_providers::canonical::StreamEvent;
 
 const SESSIONS: usize = 24;
+/// Clients that ask all read routes while the turns run.
+const CLIENTS: usize = 4;
 const LIMIT: Duration = Duration::from_secs(60);
 
 /// The answer to a request: its own words in small parts, so a mixed-up answer shows.
@@ -212,6 +214,56 @@ impl Reader {
         {
             std::panic::resume_unwind(panic);
         }
+    }
+}
+
+/// Send one GET request. The JSON of the answer, or null for another body.
+async fn get(h: &Harness, path: &str) -> Value {
+    let mut request = Request::new("GET", path);
+    request
+        .headers
+        .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+    let answer = h.gateway.handle(request).await;
+    // 501 and 503 name a service that the harness does not have.
+    let known = answer.status < 500 || matches!(answer.status, 501 | 503);
+    assert!(known, "GET {path}: {}", answer.status);
+    match answer.body {
+        Body::Bytes(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        _ => Value::Null,
+    }
+}
+
+/// Ask every read route of the contract again and again, each time for another session.
+/// `rounds` counts the finished passes over the routes.
+async fn browse(h: &Harness, client: usize, rounds: &AtomicU64) {
+    for turn in client.. {
+        let list = get(h, "/v1/sessions?limit=200").await;
+        let rows = list["sessions"].as_array().unwrap();
+        let ids: BTreeSet<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), rows.len(), "a session is twice in the list");
+        let Some(sid) = ids.iter().nth(turn % ids.len().max(1)) else {
+            tokio::task::yield_now().await;
+            continue;
+        };
+        let page = get(h, &format!("/v1/sessions/{sid}/transcript")).await;
+        let tid = page["turns"][0]["turn_id"].as_str().unwrap_or("none");
+        for route in vis_contract::routes::ROUTES {
+            if route.method != vis_contract::routes::Method::Get {
+                continue;
+            }
+            let path: Vec<_> = route
+                .path
+                .split('/')
+                .map(|part| match part {
+                    ":sid" => sid,
+                    ":tid" => tid,
+                    _ if part.starts_with([':', '*']) => "none",
+                    _ => part,
+                })
+                .collect();
+            get(h, &path.join("/")).await;
+        }
+        rounds.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -454,6 +506,15 @@ fn many_sessions_run_at_once_and_lose_nothing() {
                 }
             }
         });
+        let rounds = Arc::new(AtomicU64::new(0));
+        let clients: Vec<_> = (0..CLIENTS)
+            .map(|client| {
+                let (h, rounds) = (h.clone(), rounds.clone());
+                Reader(tokio::spawn(async move {
+                    browse(&h, client, &rounds).await;
+                }))
+            })
+            .collect();
         let mut lives = tokio::task::JoinSet::new();
         for n in 0..SESSIONS {
             let h = h.clone();
@@ -495,9 +556,13 @@ fn many_sessions_run_at_once_and_lose_nothing() {
             })
             .await;
         }
-        for reader in readers {
+        for reader in readers.into_iter().chain(clients) {
             reader.stop().await;
         }
+        assert!(
+            rounds.load(Ordering::SeqCst) > 0,
+            "no client asked all routes"
+        );
         for life in &done {
             let of = |part: &str| -> BTreeSet<String> {
                 let asked = life.asked.iter();
