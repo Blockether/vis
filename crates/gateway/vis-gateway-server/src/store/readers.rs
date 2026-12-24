@@ -3,10 +3,10 @@
 //! The store thread runs each job in turn, so a long read made every write wait. It now
 //! hands a read to one of these threads. The hand-over happens in the queue: a read sees
 //! each write that was queued before it, and the writes after it do not wait for it.
-use super::{Reply, db, job_error};
+use super::{Reply, StoreResult, db, job_error};
 use std::{
     panic::Location,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Mutex, PoisonError,
         mpsc::{Receiver, SyncSender, sync_channel},
@@ -78,7 +78,7 @@ impl Drop for Readers {
     }
 }
 
-fn serve(inbox: &Mutex<Receiver<ReadJob>>, reader: &dyn db::Reader, home: &PathBuf) {
+fn serve(inbox: &Mutex<Receiver<ReadJob>>, reader: &dyn db::Reader, home: &Path) {
     loop {
         // The lock ends with this statement, so another thread can take the next read.
         let job = inbox.lock().unwrap_or_else(PoisonError::into_inner).recv();
@@ -87,17 +87,25 @@ fn serve(inbox: &Mutex<Receiver<ReadJob>>, reader: &dyn db::Reader, home: &PathB
         if reply.is_closed() {
             continue;
         }
-        let mut read = Some(read);
-        let mut answer = None;
-        let result = reader.snapshot(&mut |db| {
-            answer = read.take().map(|read| read(&Reading { db, home }));
-        });
-        let answer = match (result, answer) {
-            (Ok(()), Some(answer)) => answer,
-            (Err(error), _) => Err(job_error(error, Location::caller())),
-            (Ok(()), None) => Err(super::StoreError::Failed),
-        };
-        let _ = reply.send(answer);
+        let _ = reply.send(snapshot(reader, home, read));
+    }
+}
+
+/// Run `read` on one snapshot of the store.
+pub(super) fn snapshot<T>(
+    reader: &dyn db::Reader,
+    home: &Path,
+    read: impl FnOnce(&Reading<'_>) -> StoreResult<T>,
+) -> StoreResult<T> {
+    let mut read = Some(read);
+    let mut answer = None;
+    let result = reader.snapshot(&mut |db| {
+        answer = read.take().map(|read| read(&Reading { db, home }));
+    });
+    match (result, answer) {
+        (Ok(()), Some(answer)) => answer,
+        (Err(error), _) => Err(job_error(error, Location::caller())),
+        (Ok(()), None) => Err(super::StoreError::Failed),
     }
 }
 

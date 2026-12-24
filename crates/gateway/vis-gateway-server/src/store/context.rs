@@ -3,6 +3,7 @@
 use super::*;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use vis_codec::lock::Lock;
 use vis_gateway_core::store::context::{Parent, Snapshot, snapshot};
 
 pub(super) mod cache;
@@ -23,6 +24,20 @@ impl From<&db::SessionPageFacts> for Identity {
             state: page.state_id.clone(),
             root: page.root_id.clone(),
         }
+    }
+}
+
+/// The identity of each session that has a cache. Only the store thread changes it.
+#[derive(Clone, Default)]
+pub(super) struct Identities(Arc<Lock<BTreeMap<String, Identity>>>);
+
+impl Identities {
+    /// True when `page` shows the identity that the store thread saw last.
+    pub(super) fn has(&self, sid: &str, page: &db::SessionPageFacts) -> bool {
+        self.0
+            .lock()
+            .get(sid)
+            .is_some_and(|known| known.state == page.state_id && known.root == page.root_id)
     }
 }
 
@@ -234,7 +249,7 @@ impl Worker {
     }
 
     pub(super) fn forget_context(&mut self, sid: &str) {
-        self.identities.remove(sid);
+        self.identities.0.lock().remove(sid);
         self.contexts.remove(sid);
         self.public.remove(sid);
         self.omitted.remove(sid);
@@ -246,7 +261,7 @@ impl Worker {
     fn prune_identities(&mut self) {
         let public = self.public.lock();
         let shells = self.shells.lock();
-        self.identities.retain(|sid, _| {
+        self.identities.0.lock().retain(|sid, _| {
             self.contexts.contains(sid)
                 || self.omitted.contains(sid)
                 || public.contains(sid)
@@ -266,22 +281,24 @@ impl Worker {
 
     // Replay and pressure can precede the first context or scope read.
     fn prime_identity(&mut self, sid: &str) {
-        if !self.identities.contains_key(sid) && self.session_page(sid).is_err() {
+        let known = self.identities.0.lock().contains_key(sid);
+        if !known && self.session_page(sid).is_err() {
             self.forget_context(sid);
         }
     }
 
     fn observe_identity(&mut self, sid: &str, identity: Identity) {
-        if self.identities.get(sid) == Some(&identity) {
+        if self.identities.0.lock().get(sid) == Some(&identity) {
             return;
         }
         // A sample published before any identity was known cannot be trusted.
         self.forget_context(sid);
         // Four caches plus one batch between sweeps.
-        if self.identities.len() >= 5 * db::CONTEXT_CACHE_SESSIONS {
+        let sessions = self.identities.0.lock().len();
+        if sessions >= 5 * db::CONTEXT_CACHE_SESSIONS {
             self.prune_identities();
         }
-        self.identities.insert(sid.to_owned(), identity);
+        self.identities.0.lock().insert(sid.to_owned(), identity);
     }
 
     fn core_context(&mut self, sid: &str) -> db::Result<Option<Value>> {

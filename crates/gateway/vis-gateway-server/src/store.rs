@@ -41,6 +41,7 @@ pub(crate) mod folds;
 pub(crate) mod guest_files;
 mod image_replay;
 pub(crate) use image_replay::ImageReplay;
+mod direct;
 mod maintenance;
 mod metrics;
 #[cfg(all(unix, feature = "identity-bootstrap"))]
@@ -53,6 +54,7 @@ mod metrics;
 )]
 pub(crate) mod project_admin;
 mod readers;
+use direct::{Direct, Ticket};
 use readers::{Read, ReadJob, Readers, Reading};
 pub(crate) mod restart;
 mod secrets;
@@ -134,7 +136,7 @@ struct Worker {
     hosted: Option<project_admin::Hosted>,
     contexts: context::Contexts,
     fold_views: context::cache::Cache<(u64, u64), vis_engine::fold::FoldSnapshot>,
-    identities: BTreeMap<String, context::Identity>,
+    identities: context::Identities,
     omitted: context::Images,
     public: context::Public,
     shells: context::ShellSamples,
@@ -157,8 +159,10 @@ struct Worker {
 impl Worker {
     fn run(&mut self, job: Job) {
         match job {
-            Job::Work(work, reply) => {
-                let _ = reply.send(work(self));
+            Job::Work(work, reply, ticket) => {
+                let answer = work(self);
+                drop(ticket);
+                let _ = reply.send(answer);
             }
             Job::Read(job) => {
                 let kept = match &self.readers {
@@ -208,7 +212,7 @@ type Opened = oneshot::Receiver<Result<(), String>>;
 type Reply = StoreResult<Box<dyn Any + Send>>;
 type Work = Box<dyn FnOnce(&mut Worker) -> Reply + Send>;
 enum Job {
-    Work(Work, oneshot::Sender<Reply>),
+    Work(Work, oneshot::Sender<Reply>, Ticket),
     Read(ReadJob),
 }
 
@@ -216,6 +220,9 @@ enum Job {
 pub(crate) struct NativeStore {
     public: context::Public,
     shells: context::ShellSamples,
+    identities: context::Identities,
+    /// Before `jobs`: the store thread closes the store after the last sender is gone.
+    direct: Direct,
     jobs: mpsc::Sender<Job>,
     #[cfg(test)]
     pub(crate) fail_history_read: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -256,6 +263,8 @@ impl NativeStore {
         let store = Self::handle(jobs, home.clone());
         let public = store.public.clone();
         let shells = store.shells.clone();
+        let identities = store.identities.clone();
+        let direct = store.direct.clone();
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
@@ -277,12 +286,16 @@ impl NativeStore {
                     glog!("Cannot read beside the store thread: {error}");
                     None
                 });
+                if let Err(error) = direct.open(db.as_ref()) {
+                    glog!("Cannot read outside the store threads: {error}");
+                }
+                drop(direct);
                 let mut worker = Worker {
                     #[cfg(all(unix, feature = "identity-bootstrap"))]
                     hosted: None,
                     contexts: Default::default(),
                     fold_views: Default::default(),
-                    identities: BTreeMap::new(),
+                    identities,
                     omitted: Default::default(),
                     public,
                     shells,
@@ -325,6 +338,8 @@ impl NativeStore {
             jobs,
             public: Default::default(),
             shells: Default::default(),
+            identities: Default::default(),
+            direct: Default::default(),
             home,
             replay_history: Default::default(),
             #[cfg(test)]
@@ -384,14 +399,21 @@ impl NativeStore {
         &self,
         work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
     ) -> StoreFuture<'_, T> {
-        let place = Location::caller();
+        self.call_at(Location::caller(), work)
+    }
+
+    fn call_at<T: Send + 'static>(
+        &self,
+        place: &'static Location<'static>,
+        work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
+    ) -> StoreFuture<'_, T> {
         typed(self.dispatch(|reply| {
             let queued = metrics::queued();
             let work: Work = Box::new(move |worker| {
-                let _run = queued.start(false);
+                let _run = queued.start(false, place);
                 Ok(Box::new(work(worker).map_err(|e| job_error(e, place))?))
             });
-            Job::Work(work, reply)
+            Job::Work(work, reply, self.direct.jobs.ticket())
         }))
     }
 
@@ -402,15 +424,70 @@ impl NativeStore {
         &self,
         read: impl FnOnce(&Reading<'_>) -> db::Result<T> + Send + 'static,
     ) -> StoreFuture<'_, T> {
-        let place = Location::caller();
+        self.read_at(Location::caller(), read)
+    }
+
+    fn read_at<T: Send + 'static>(
+        &self,
+        place: &'static Location<'static>,
+        read: impl FnOnce(&Reading<'_>) -> db::Result<T> + Send + 'static,
+    ) -> StoreFuture<'_, T> {
         typed(self.dispatch(|reply| {
             let queued = metrics::queued();
             let read: Read = Box::new(move |store| {
-                let _run = queued.start(true);
+                let _run = queued.start(true, place);
                 Ok(Box::new(read(store).map_err(|e| job_error(e, place))?))
             });
             Job::Read((read, reply))
         }))
+    }
+
+    /// `read` for a small read: a few rows by their key. It runs on this thread while the store
+    /// thread has no job. A long read here would hold up the other work of this thread.
+    #[track_caller]
+    fn read_now<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Reading<'_>) -> db::Result<T> + Send + 'static,
+    ) -> StoreFuture<'_, T> {
+        let place = Location::caller();
+        Box::pin(async move {
+            match self.direct.read(&self.home, place, read) {
+                Ok(answer) => answer,
+                Err(read) => self.read_at(place, read).await,
+            }
+        })
+    }
+
+    /// Make an answer from the page of a session. The store thread observes a new or changed
+    /// identity, because its caches depend on it. The page of a known session is a small read.
+    #[track_caller]
+    fn session<T: Send + 'static>(
+        &self,
+        id: String,
+        make: fn(&dyn db::Store, db::SessionPageFacts) -> db::Result<T>,
+    ) -> StoreFuture<'_, Option<T>> {
+        let place = Location::caller();
+        Box::pin(async move {
+            let known = self.direct.read(&self.home, place, |r| {
+                match r
+                    .db
+                    .session_page_facts(std::slice::from_ref(&id))?
+                    .remove(&id)
+                {
+                    Some(page) if self.identities.has(&id, &page) => make(r.db, page).map(Some),
+                    _ => Ok(None),
+                }
+            });
+            if let Ok(Ok(Some(answer))) = known {
+                return Ok(Some(answer));
+            }
+            self.call_at(place, move |w| {
+                w.session_page(&id)?
+                    .map(|page| make(&*w.db, page))
+                    .transpose()
+            })
+            .await
+        })
     }
 
     #[cfg(any(
@@ -440,11 +517,11 @@ impl NativeStore {
         let (send, receive) = oneshot::channel();
         let queued = metrics::queued();
         let work: Work = Box::new(move |worker| {
-            let _run = queued.start(false);
+            let _run = queued.start(false, place);
             Ok(Box::new(work(worker).map_err(|e| job_error(e, place))?))
         });
         self.jobs
-            .blocking_send(Job::Work(work, send))
+            .blocking_send(Job::Work(work, send, self.direct.jobs.ticket()))
             .map_err(|_| StoreError::Unavailable)?;
         receive
             .blocking_recv()
@@ -670,23 +747,22 @@ pub(crate) struct BlockInputs {
 
 impl NativeStore {
     pub(crate) fn block_inputs(&self, id: String) -> StoreFuture<'_, BlockInputs> {
-        self.call(move |w| {
-            let page = w
-                .session_page(&id)?
-                .ok_or(db::Error::Invalid("Missing session"))?;
+        let inputs = self.session(id, |db, page| {
+            let session = db.session_settings(&page.session.id)?;
             let project = if let Some(pid) = page.session.project_id {
-                w.db.project_get(&pid)?
+                db.project_get(&pid)?
             } else if let Some(root) = &page.root {
-                w.db.project_get_by_root(None, root)?
+                db.project_get_by_root(None, root)?
             } else {
                 None
             };
             Ok(BlockInputs {
                 agent: page.agent.map(serde_json::to_value).transpose()?,
                 root: project.and_then(|p| p.root).or(page.root),
-                session: w.db.session_settings(&id)?,
+                session,
             })
-        })
+        });
+        Box::pin(async move { inputs.await?.ok_or(StoreError::Failed) })
     }
 }
 
@@ -952,7 +1028,7 @@ impl Store for NativeStore {
     }
 
     fn project_get(&self, id: String) -> StoreFuture<'_, Option<Project>> {
-        self.read(move |r| Ok(r.db.project_get(&id)?.map(project)))
+        self.read_now(move |r| Ok(r.db.project_get(&id)?.map(project)))
     }
     fn project_by_root(
         &self,
@@ -1114,7 +1190,7 @@ impl Store for NativeStore {
         }))
     }
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.call(move |w| w.session_facts(&id))
+        self.session(id, |db, page| facts(db, page, true))
     }
     fn session_last_route(
         &self,
@@ -1134,11 +1210,7 @@ impl Store for NativeStore {
         self.read(move |r| r.db.session_pinned(&sid))
     }
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.call(move |w| {
-            w.session_page(&id)?
-                .map(|page| scope(page, true))
-                .transpose()
-        })
+        self.session(id, |_, page| scope(page, true))
     }
     fn session_list(&self, filter: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
         self.read(move |r| {
@@ -1565,7 +1637,7 @@ impl Store for NativeStore {
         })
     }
     fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {
-        self.read(move |r| {
+        self.read_now(move |r| {
             if let Some(id) = scoped(&owner) {
                 return r.db.session_settings(id).map(editable);
             }

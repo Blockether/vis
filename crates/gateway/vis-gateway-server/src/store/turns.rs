@@ -425,7 +425,7 @@ impl NativeStore {
         sid: String,
         logs: Vec<String>,
     ) -> StoreFuture<'_, Vec<db::CouncilPending>> {
-        self.read(move |r| {
+        self.read_now(move |r| {
             let mut rows = Vec::new();
             for log in &logs {
                 rows.extend(r.db.council_pending(&sid, log, 20)?);
@@ -453,7 +453,7 @@ impl NativeStore {
         turn: String,
         logs: Vec<String>,
     ) -> StoreFuture<'_, Vec<Value>> {
-        self.read(move |r| {
+        self.read_now(move |r| {
             let mut rows = Vec::new();
             for log in &logs {
                 rows.extend(r.db.council_guest_replies(&sid, &turn, log)?);
@@ -468,7 +468,7 @@ impl NativeStore {
         sid: String,
         ids: Vec<i64>,
     ) -> StoreFuture<'_, Vec<i64>> {
-        self.read(move |r| r.db.council_unanswered(&sid, &ids))
+        self.read_now(move |r| r.db.council_unanswered(&sid, &ids))
     }
 
     pub(crate) fn prompt_cache(
@@ -476,7 +476,7 @@ impl NativeStore {
         sid: String,
         turn: String,
     ) -> StoreFuture<'_, (Option<String>, Option<vis_engine::cache::Checkpoint>)> {
-        self.read(move |r| {
+        self.read_now(move |r| {
             let Some(turn) = r.db.session_turn(&sid, &turn)? else {
                 return Ok((None, None));
             };
@@ -982,7 +982,7 @@ impl NativeStore {
         })
     }
     pub(crate) fn load_goal(&self, sid: String) -> StoreFuture<'_, Option<vis_engine::goal::Goal>> {
-        self.read(move |r| {
+        self.read_now(move |r| {
             r.db.session_goal(&sid)?
                 .map(serde_json::from_value)
                 .transpose()

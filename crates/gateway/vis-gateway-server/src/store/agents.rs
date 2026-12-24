@@ -10,7 +10,7 @@ fn optional(agent: Option<db::AgentRow>) -> db::Result<Option<Value>> {
 }
 
 pub(super) fn get(store: &NativeStore, id: String) -> StoreFuture<'_, Option<Value>> {
-    store.call(move |w| optional(w.db.agent_info(&id)?))
+    store.read_now(move |r| optional(r.db.agent_info(&id)?))
 }
 
 pub(super) fn display_rows(
@@ -36,13 +36,13 @@ pub(super) fn display_rows(
 }
 
 pub(super) fn list(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Value>> {
-    store.call(move |w| display_rows(&*w.db, w.db.agent_list(Some(&leader))?))
+    store.read(move |r| display_rows(r.db, r.db.agent_list(Some(&leader))?))
 }
 
 /// The stored clock of each team of `leader`, in the `team_clock` wire shape.
 pub(super) fn clocks(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Value>> {
-    store.call(move |w| {
-        w.db.team_clocks(&leader)?
+    store.read_now(move |r| {
+        r.db.team_clocks(&leader)?
             .into_values()
             .map(|clock| Ok(serde_json::to_value(clock)?))
             .collect()

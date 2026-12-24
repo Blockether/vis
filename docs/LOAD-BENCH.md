@@ -55,7 +55,7 @@ Each session starts its next turn when the last one ends.
 | `turn_step.<kind>_ms` | From a model reply with a tool call to the next model request |
 | `turn_end.<kind>_ms` | From the last model reply to the end of the turn |
 | `model.requests`, `model.connections` | Requests that the model got, and new connections. A gateway that keeps its connections opens few |
-| `store.work`, `store.reads` | Jobs of the store thread and of the readers: wait in the queue, then run |
+| `store.work`, `store.reads` | Jobs of the store thread, and reads outside it: wait in the queue, then run |
 | `cpu.*` | Cores used by the main thread, store threads, pool (worker threads and blocking jobs), whole gateway and its children |
 | `stalls` | Log lines that say no gateway thread was free |
 
@@ -63,7 +63,8 @@ Each session starts its next turn when the last one ends.
 counts from its planned time. So one stall of 500 ms gives 100 slow probes, not one.
 They ask for gzip, as Companion does.
 
-`VIS_STORE_METRICS=1` makes the gateway log the store times. The bench sets it.
+`VIS_STORE_METRICS=1` makes the gateway log the store times. The bench sets it. Each `Store jobs`
+line of the gateway log also has `places`: the same times by the line of code that asked.
 
 ## Trust
 

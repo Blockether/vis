@@ -2,6 +2,8 @@
 //! `vis-bench load` reads these lines. Off by default: a job then reads no clock.
 use serde_json::json;
 use std::{
+    collections::BTreeMap,
+    panic::Location,
     sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -15,6 +17,8 @@ static METER: Mutex<Option<Meter>> = Mutex::new(None);
 struct Meter {
     since: Instant,
     kinds: [Kind; 2],
+    /// The same jobs by the line of code that asked for them.
+    places: BTreeMap<String, Kind>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -46,15 +50,19 @@ impl Kind {
 #[derive(Clone, Copy)]
 pub(super) struct Queued(Option<Instant>);
 
-pub(super) struct Run(Option<(Instant, Instant)>, bool);
+pub(super) struct Run(Option<(Instant, Instant)>, bool, &'static Location<'static>);
 
 pub(super) fn queued() -> Queued {
     Queued(ON.then(Instant::now))
 }
 
 impl Queued {
-    pub(super) fn start(self, is_read: bool) -> Run {
-        Run(self.0.map(|queued| (queued, Instant::now())), is_read)
+    pub(super) fn start(self, is_read: bool, place: &'static Location<'static>) -> Run {
+        Run(
+            self.0.map(|queued| (queued, Instant::now())),
+            is_read,
+            place,
+        )
     }
 }
 
@@ -68,15 +76,27 @@ impl Drop for Run {
         let state = meter.get_or_insert_with(|| Meter {
             since: now,
             kinds: Default::default(),
+            places: BTreeMap::new(),
         });
+        let (wait, run) = (start.duration_since(queued), now.duration_since(start));
         let [work, reads] = &mut state.kinds;
         let kind = if self.1 { reads } else { work };
-        kind.add(start.duration_since(queued), now.duration_since(start));
+        kind.add(wait, run);
+        let file = self.2.file().rsplit("src/").next().unwrap_or_default();
+        let place = format!("{file}:{}", self.2.line());
+        state.places.entry(place).or_default().add(wait, run);
         if now.duration_since(state.since) >= EVERY {
             let [work, reads] = state.kinds.map(|kind| kind.line());
+            let places: BTreeMap<_, _> = std::mem::take(&mut state.places)
+                .into_iter()
+                .map(|(place, kind)| (place, kind.line()))
+                .collect();
             *meter = None;
             drop(meter);
-            glog!("Store jobs {}", json!({"work": work, "reads": reads}));
+            glog!(
+                "Store jobs {}",
+                json!({"work": work, "reads": reads, "places": places})
+            );
         }
     }
 }

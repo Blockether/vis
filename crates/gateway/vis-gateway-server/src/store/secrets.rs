@@ -38,9 +38,9 @@ fn stored(s: &SecretRow, expires_at: i64) -> db::SecretRow {
 impl NativeStore {
     /// The secrets of `session` and the global ones, with their values open.
     pub(crate) fn secret_rows(&self, session: String) -> StoreFuture<'_, Vec<SecretRow>> {
-        self.call(move |w| {
+        self.read_now(move |r| {
             let now = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
-            let rows = w.db.secret_rows(&session, now)?;
+            let rows = r.db.secret_rows(&session, now)?;
             Ok(rows.into_iter().map(row).collect())
         })
     }
