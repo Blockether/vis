@@ -13,7 +13,155 @@ const fn shape(file: &'static str, pointer: &'static str, name: &'static str) ->
     }
 }
 
+/// The payload of a session event, or a shape inside one.
+const fn event(file: &'static str, pointer: &'static str, name: &'static str) -> Shape {
+    Shape {
+        module: "event",
+        ..shape(file, pointer, name)
+    }
+}
+
 pub(super) const SHAPES: &[Shape] = &[
+    event("gateway", "/$defs/session_event_type", "Kind"),
+    event("gateway", "/$defs/step_updated_payload", "StepUpdated"),
+    event("gateway", "/$defs/step_text_payload", "StepText"),
+    event("gateway", "/$defs/block_updated_payload", "BlockUpdated"),
+    event(
+        "gateway",
+        "/$defs/context_updated_payload",
+        "ContextUpdated",
+    ),
+    event("gateway", "/$defs/event_elided_payload", "EventElided"),
+    event(
+        "gateway",
+        "/$defs/extensions_reloaded_payload",
+        "ExtensionsReloaded",
+    ),
+    event("gateway", "/$defs/notification_payload", "Notification"),
+    event(
+        "gateway",
+        "/$defs/provider_limits_changed_payload",
+        "ProviderLimitsChanged",
+    ),
+    event("gateway", "/$defs/queue_paused_payload", "QueuePaused"),
+    event("gateway", "/$defs/queue_resumed_payload", "QueueResumed"),
+    event("gateway", "/$defs/secrets_stored_payload", "SecretsStored"),
+    event(
+        "gateway",
+        "/$defs/session_agent_name_updated_payload",
+        "AgentNameUpdated",
+    ),
+    event(
+        "gateway",
+        "/$defs/session_created_payload",
+        "SessionCreated",
+    ),
+    event(
+        "gateway",
+        "/$defs/session_deleted_payload",
+        "SessionDeleted",
+    ),
+    event(
+        "gateway",
+        "/$defs/session_goal_updated_payload",
+        "GoalUpdated",
+    ),
+    event(
+        "gateway",
+        "/$defs/session_model_updated_payload",
+        "ModelUpdated",
+    ),
+    event("gateway", "/$defs/session_status_payload", "SessionStatus"),
+    event(
+        "gateway",
+        "/$defs/session_prompt_suggested_payload",
+        "PromptSuggested",
+    ),
+    event(
+        "gateway",
+        "/$defs/session_title_updated_payload",
+        "TitleUpdated",
+    ),
+    event("gateway", "/$defs/session_vc", "SessionVc"),
+    event(
+        "gateway",
+        "/$defs/settings_changed_payload",
+        "SettingsChanged",
+    ),
+    event(
+        "gateway",
+        "/$defs/speech_committed_payload",
+        "SpeechCommitted",
+    ),
+    event(
+        "gateway",
+        "/$defs/speech_invalidated_payload",
+        "SpeechInvalidated",
+    ),
+    event(
+        "gateway",
+        "/$defs/subscription_ready_payload",
+        "SubscriptionReady",
+    ),
+    event("gateway", "/$defs/task_event_payload", "TaskChanged"),
+    event(
+        "gateway",
+        "/$defs/turn_attachment_updated_payload",
+        "AttachmentUpdated",
+    ),
+    event("gateway", "/$defs/turn_terminal_payload", "TurnEnded"),
+    event("gateway", "/$defs/turn_progress_payload", "TurnProgress"),
+    event("gateway", "/$defs/turn_queued_payload", "TurnQueued"),
+    event(
+        "gateway",
+        "/$defs/turn_queued_deleted_payload",
+        "TurnDeleted",
+    ),
+    event(
+        "gateway",
+        "/$defs/turn_queued_drained_payload",
+        "TurnDrained",
+    ),
+    event("gateway", "/$defs/turn_queued_moved_payload", "TurnMoved"),
+    event("gateway", "/$defs/turn_queued_sent_payload", "TurnSent"),
+    event(
+        "gateway",
+        "/$defs/turn_queued_updated_payload",
+        "TurnEdited",
+    ),
+    event("gateway", "/$defs/turn_started_payload", "TurnStarted"),
+    event(
+        "gateway",
+        "/$defs/turn_started_payload/properties/attachments/items",
+        "TurnFile",
+    ),
+    event(
+        "gateway",
+        "/$defs/voice_admission_payload",
+        "VoiceAdmission",
+    ),
+    event(
+        "gateway",
+        "/$defs/voice_input_overflow_payload",
+        "VoiceOverflow",
+    ),
+    event("gateway", "/$defs/voice_playback_payload", "VoicePlayback"),
+    event("gateway", "/$defs/voice_speech_payload", "VoiceSpeech"),
+    event(
+        "gateway",
+        "/$defs/voice_utterance_payload",
+        "VoiceUtterance",
+    ),
+    event(
+        "gateway",
+        "/$defs/session_attached_payload",
+        "SessionAttached",
+    ),
+    event("gateway", "/$defs/session_detail_payload", "SessionDetail"),
+    event("gateway", "/$defs/stream_ready_payload", "StreamReady"),
+    event("view", "/$defs/open_event", "ViewOpened"),
+    event("view", "/$defs/close_event", "ViewClosed"),
+    event("view", "/$defs/patch_event", "ViewPatched"),
     Shape {
         ids: &[
             ("id", "AgentRef"),
@@ -134,9 +282,6 @@ pub(super) const SHAPES: &[Shape] = &[
         ids: &[("id", "StepId")],
         ..shape("gateway", "/$defs/step_revision", "StepRevision")
     },
-    shape("gateway", "/$defs/step_updated_payload", "StepUpdated"),
-    shape("gateway", "/$defs/step_text_payload", "StepText"),
-    shape("gateway", "/$defs/block_updated_payload", "BlockUpdated"),
     shape("gateway", "/$defs/session_goal", "SessionGoal"),
     shape("gateway", "/$defs/session_origin/anyOf/1", "SessionOrigin"),
     shape(
@@ -561,6 +706,15 @@ pub(super) const SHAPES: &[Shape] = &[
         ..shape("gateway", "/$defs/machine_order", "MachineOrder")
     },
     shape("voice", "/$defs/state", "VoiceState"),
+    shape("voice", "/$defs/server_event", "VoiceEvent"),
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/voice_live_receipt", "VoiceReceipt")
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/voice_live_snapshot", "VoiceSnapshot")
+    },
     Shape {
         module: "voice",
         ..shape("gateway", "/$defs/speech_request", "SpeechText")
@@ -786,8 +940,14 @@ pub(super) const SHAPES: &[Shape] = &[
     },
 ];
 
-/// The copies of a recursive shape, one for each depth: the file, the copy and the shape.
+/// The places that have the type of a shape: the file, the place and the shape. A place is a copy
+/// of a recursive shape, one for each depth, or a union of which Rust makes only this form.
 pub(super) const SAME: &[(&str, &str, &str)] = &[
+    (
+        "view",
+        "/$defs/open_event/oneOf/1/properties/view",
+        "/$defs/live_view",
+    ),
     ("activity", "/$defs/row1", "/$defs/row"),
     ("activity", "/$defs/row2", "/$defs/row"),
 ];
@@ -807,5 +967,11 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
         "gateway",
         "/$defs/sdk_view_event/properties/values",
         Kind::Object,
+    ),
+    // An event as it went out, with its payload beside the envelope.
+    (
+        "gateway",
+        "/$defs/session_attached_payload/properties/missed/items",
+        Kind::Any,
     ),
 ];

@@ -230,7 +230,7 @@ async fn run_in(
         return Ok(result);
     }
     let text = shell::read_text(&target)?;
-    let data: serde_json::Value = serde_json::from_str(&text)
+    let data: coverage::Measured = serde_json::from_str(&text)
         .map_err(|_| errors::failed("coverage.py wrote a report that is not JSON"))?;
     let report = coverage::save(cx, text).await?;
     result.coverage = Some(coverage::of(&data, options.root, &report));

@@ -31,6 +31,8 @@ use std::process::Command;
 
 use serde_json::Value;
 
+use vis_dev::openapi;
+
 use crate::manual_md::{RawHtml, rewrite_links as rewrite_md_links, to_html_with};
 
 const PAGE_LIMIT: u64 = 128 * 1024;
@@ -105,7 +107,6 @@ impl Mode {
 }
 
 mod manual_md;
-mod openapi;
 
 fn main() -> std::io::Result<()> {
     vis_dev::run(|root, args| run(root, args).map_err(std::io::Error::other))

@@ -1,8 +1,9 @@
-use crate::{Event, Fields};
+use crate::{Event, Kind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt;
 use vis_codec::{future::BoxFuture, wire::canonical_json_str};
+use vis_contract::open::Object;
 
 pub const RESERVATION_COUNT: u64 = 100_000;
 pub const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
@@ -34,7 +35,7 @@ pub struct JournalRecord {
 
 impl JournalRecord {
     pub fn from_line(line: &[u8]) -> Option<Self> {
-        let mut wire = serde_json::from_slice::<Fields>(line).ok()?;
+        let mut wire = serde_json::from_slice::<Object>(line).ok()?;
         let producer = wire
             .shift_remove("_producer")
             .and_then(|v| v.as_str().map(str::to_owned));
@@ -44,7 +45,7 @@ impl JournalRecord {
             None | Some(Value::Bool(false) | Value::Null)
         );
         // A crash-recovery terminal has no sequence or time until delivery.
-        if wire.get("type").and_then(Value::as_str) == Some("turn.interrupted") {
+        if wire.get("type").and_then(Value::as_str) == Some(Kind::TurnInterrupted.wire()) {
             wire.entry("seq").or_insert(json!(0));
             wire.entry("ts").or_insert(json!(0));
         }

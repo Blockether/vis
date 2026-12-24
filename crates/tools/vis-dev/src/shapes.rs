@@ -3,9 +3,10 @@
 //!
 //! `model` reads the schemas. `list` names the shapes that Rust code uses. `types` reads them and
 //! each shape that they lead to, and refuses a form that it cannot say without a loss. `rust`
-//! prints these types. `typescript` prints every definition of the wire schemas.
+//! prints these types, and `events` the enum of the session events. `typescript` prints every definition of the wire schemas.
 use std::{io, path::Path};
 
+mod events;
 mod list;
 mod model;
 mod rust;
@@ -50,7 +51,10 @@ pub(crate) fn typescript(root: &Path) -> io::Result<String> {
 }
 
 fn render(documents: &Documents, shapes: &[Shape]) -> Result<Vec<(String, String)>, String> {
-    types::Types::read(documents, shapes, list::SAME, list::PLAIN).map(|items| rust::print(&items))
+    let items = types::Types::read(documents, shapes, list::SAME, list::PLAIN)?;
+    let mut files = rust::print(&items);
+    events::add(documents, &items, &mut files)?;
+    Ok(files)
 }
 
 #[cfg(test)]

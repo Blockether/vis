@@ -1,4 +1,5 @@
 use serde_json::json;
+use vis_contract::gateway::TurnSettledStatus;
 use vis_engine::{
     cache::{self, Checkpoint, Loss, Miss, Namespace, Reuse, Sample, Target},
     dispatch::{self, Facts, Path, Slash, Template},
@@ -39,7 +40,7 @@ fn goal_limit_applies_before_next_request_but_completion_allows_final_reply() {
     );
     assert_eq!(
         goal::halt(&started, Some(&limited)).unwrap().status,
-        queue::Status::Completed
+        TurnSettledStatus::Completed
     );
     let completed = accounted.update_goal("complete", 150).unwrap();
     assert!(completed.check_budget(&started, 151).is_none());
@@ -212,7 +213,7 @@ fn cancel_handler_has_distinct_refusal_and_accepted_wire_forms() {
     assert_eq!(queue.get("r").unwrap().cancelling_at, Some(100));
     assert_eq!(accepted.turn_to_signal.as_deref(), Some("r"));
     assert_schema("gateway", "turn_cancel_success", &accepted.response);
-    assert_eq!(accepted.events[0].payload["reason"], "cancelled");
+    assert_eq!(json!(accepted.events[0])["reason"], "cancelled");
 }
 
 #[test]
@@ -370,7 +371,7 @@ fn goal_history_preserves_known_causes_and_bounds_the_snapshot() {
     let old: Goal = serde_json::from_value(legacy).unwrap();
     assert!(old.history.is_empty());
     let mut row = old
-        .pause_on_failure(&old, queue::Status::Failed, 200)
+        .pause_on_failure(&old, TurnSettledStatus::Failed, 200)
         .unwrap();
     assert_eq!(row.history.len(), 1);
     assert_eq!(row.history[0].reason, goal::Reason::TurnFailed);

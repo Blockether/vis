@@ -11,6 +11,7 @@ use posix::{
 };
 #[cfg(unix)]
 use rustix as posix;
+use serde::Serialize;
 use serde_json::{Value, json};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
@@ -515,13 +516,13 @@ impl FileGrant {
                     .picker_dir(&child)
                     .map_err(|e| if e.status == 404 { failure() } else { e })?;
                 self.authorize(&target, Access::Write, Some(&fs::fstat(&fd).map_err(sys)?))?;
-                self.picker_entry(&spelling, &target, &fd)
+                Ok(json!(self.picker_entry(&spelling, &target, &fd)?))
             }
             Err(_) => Err(failure()),
         }
     }
 
-    fn picker_entry(&self, path: &Path, real: &Path, dir: &OwnedFd) -> FileResult {
+    fn picker_entry(&self, path: &Path, real: &Path, dir: &OwnedFd) -> Result<Folder, ApiError> {
         let branch = self
             .picker_real(&real.join(".git/HEAD"), Access::Read)
             .ok()
@@ -539,11 +540,13 @@ impl FileGrant {
                     )
                 }
             });
-        let mut value = json!({"name":path.file_name().unwrap_or_default().to_string_lossy(), "path":path, "entry_count":entries(dir)?.len(), "is_repo":branch.is_some()});
-        if let Some(branch) = branch {
-            value["branch"] = json!(branch);
-        }
-        Ok(value)
+        Ok(Folder {
+            entry_count: Some(entries(dir)?.len()),
+            is_repo: branch.is_some(),
+            branch,
+            access: None,
+            ..Folder::pending(path)
+        })
     }
 
     fn browse(&self, path: &str) -> FileResult {
@@ -560,7 +563,7 @@ impl FileGrant {
         names.sort_by_key(|name| name.to_string_lossy().to_lowercase());
         let jobs: Vec<_> = names
             .into_iter()
-            .filter(|name| !name.to_string_lossy().starts_with('.'))
+            .filter(|name| is_pickable(name))
             .map(|name| (path.join(&name), real.join(name)))
             .filter(|(shown, _)| self.authorize(&lexical(shown), Access::Read, None).is_ok())
             .collect();
@@ -721,17 +724,51 @@ const BROWSE_READERS: usize = 8;
 /// Folders whose read still waits, so a new listing does not start a second read.
 static PROBING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-type Probe = fn(&FileGrant, &Path, &Path) -> Option<Value>;
+type Probe = fn(&FileGrant, &Path, &Path) -> Option<Folder>;
 
-/// One folder row, or `None` when the child is no folder the picker may show.
-fn probe_entry(grant: &FileGrant, shown: &Path, real: &Path) -> Option<Value> {
-    let (dir, target) = grant.picker_dir(real).ok()?;
-    grant.picker_entry(shown, &target, &dir).ok()
+/// One row of the folder picker: `fs_entry` in `gateway.json`.
+#[derive(Clone, Serialize)]
+struct Folder {
+    name: String,
+    path: PathBuf,
+    entry_count: Option<usize>,
+    is_repo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    access: Option<FolderAccess>,
 }
 
-/// A folder row whose read has not answered yet.
-fn pending_entry(shown: &Path) -> Value {
-    json!({"name":shown.file_name().unwrap_or_default().to_string_lossy(),"path":shown,"entry_count":null,"is_repo":false,"access":"pending"})
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum FolderAccess {
+    Pending,
+}
+
+impl Folder {
+    /// A folder whose read has not answered yet.
+    fn pending(shown: &Path) -> Self {
+        let name = shown.file_name().unwrap_or_default();
+        Self {
+            name: name.to_string_lossy().into_owned(),
+            path: shown.to_owned(),
+            entry_count: None,
+            is_repo: false,
+            branch: None,
+            access: Some(FolderAccess::Pending),
+        }
+    }
+}
+
+/// Whether the picker lists a child. A row holds its path as text.
+fn is_pickable(name: &OsStr) -> bool {
+    name.to_str().is_some_and(|name| !name.starts_with('.'))
+}
+
+/// One folder row, or `None` when the child is no folder the picker may show.
+fn probe_entry(grant: &FileGrant, shown: &Path, real: &Path) -> Option<Folder> {
+    let (dir, target) = grant.picker_dir(real).ok()?;
+    grant.picker_entry(shown, &target, &dir).ok()
 }
 
 /// A folder row as a reader answers it.
@@ -740,7 +777,7 @@ enum Row {
     /// No answer yet, or an earlier listing still waits on this folder.
     Pending,
     /// The row, or `None` when the child is no folder the picker may show.
-    Read(Option<Value>),
+    Read(Option<Folder>),
 }
 
 /// Read one folder, unless an earlier listing still waits on it.
@@ -786,7 +823,7 @@ fn probe_all(
     jobs: Vec<(PathBuf, PathBuf)>,
     wait: Duration,
     probe: Probe,
-) -> Vec<Option<Value>> {
+) -> Vec<Option<Folder>> {
     let now = Instant::now();
     let deadline = now.checked_add(wait).unwrap_or(now);
     let jobs = Arc::new(jobs);
@@ -821,7 +858,7 @@ fn probe_all(
         .zip(jobs.iter())
         .map(|(row, (shown, _))| match row {
             Row::Read(row) => row,
-            Row::Pending => Some(pending_entry(shown)),
+            Row::Pending => Some(Folder::pending(shown)),
         })
         .collect()
 }
@@ -1122,7 +1159,16 @@ mod preview_tests {
         std::fs::remove_dir_all(&temp).unwrap();
     }
 
-    fn held(grant: &FileGrant, shown: &Path, real: &Path) -> Option<Value> {
+    // A row holds the path as text. A name that is not text stopped the whole listing.
+    #[cfg(unix)]
+    #[test]
+    fn the_picker_skips_a_folder_name_that_is_not_text() {
+        for (name, shown) in [(&b"src"[..], true), (b".git", false), (b"\xff", false)] {
+            assert_eq!(is_pickable(OsStr::from_bytes(name)), shown, "{name:?}");
+        }
+    }
+
+    fn held(grant: &FileGrant, shown: &Path, real: &Path) -> Option<Folder> {
         if shown.ends_with("held") {
             thread::sleep(Duration::from_secs(3));
         }

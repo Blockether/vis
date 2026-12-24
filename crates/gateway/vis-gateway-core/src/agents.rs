@@ -9,7 +9,7 @@ use crate::{
     turns::{Call, Operation, Query},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -35,7 +35,8 @@ use vis_contract::{
         CouncilEntry, CouncilPing, CouncilReadiness, CouncilRequest, CouncilWatchTask,
         CouncilWatchTaskKind,
     },
-    gateway::{BlockUpdated, StepStatus, StepText, StepTextField, StepUpdated},
+    event::{BlockUpdated, Payload, StepTextField, StepUpdated, TaskChanged},
+    gateway::StepStatus,
     ids::{AgentRef, SessionId, TurnId},
     nullable::Nullable,
     refs::Ref,
@@ -763,7 +764,7 @@ pub(crate) async fn departed(gw: &Gateway, members: Vec<Agent>) -> Result<(), Ap
         let mut update = TeamUpdate::new(team, Vec::new());
         update.team_clocks = Some(clocks);
         update.removed = Some(gone);
-        publish_team(gw, leader, &update).await?;
+        publish_team(gw, leader, update).await?;
     }
     Ok(())
 }
@@ -775,17 +776,13 @@ fn team_counts(rows: &[Agent]) -> TeamCounts {
     }
 }
 
-async fn publish_team(gw: &Gateway, leader: &str, update: &TeamUpdate) -> Result<(), ApiError> {
-    let Value::Object(fields) = json!(update) else {
-        return Ok(());
-    };
+async fn publish_team(gw: &Gateway, leader: &str, update: TeamUpdate) -> Result<(), ApiError> {
     gw.services()
         .events
         .publish_view(
             Some(leader),
-            vis_events::Kind::SessionTeamUpdated,
             gw.ports().clock.wall_ms(),
-            fields,
+            Payload::SessionTeamUpdated(update),
             false,
         )
         .await
@@ -819,7 +816,7 @@ async fn changed_row(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
     }
     let mut update = TeamUpdate::new(team, vec![view]);
     update.team_clocks = Some(clocks);
-    publish_team(gw, leader, &update).await
+    publish_team(gw, leader, update).await
 }
 
 /// Claiming the first iteration changes the persisted status and starts the clock.
@@ -848,28 +845,21 @@ fn hint(text: &str) -> Option<String> {
 }
 
 /// The progress in an event of a child. Only prose and Activity events have some.
-pub fn progress(kind: vis_events::Kind, fields: &vis_events::Fields) -> Option<Progress> {
-    use vis_events::Kind;
+pub fn progress(event: &Payload) -> Option<Progress> {
     // The driver publishes accepted progress prose in one delta before running its code.
-    if kind == Kind::StepText {
-        let delta = StepText::deserialize(fields).ok()?;
+    if let Payload::StepText(delta) = event {
         let is_prose = delta.field == StepTextField::AssistantProse && delta.offset == 0;
-        return is_prose
-            .then(|| hint(&delta.text).map(Progress::Note))
-            .flatten();
+        return hint(&delta.text).filter(|_| is_prose).map(Progress::Note);
     }
-    if kind == Kind::StepUpdated {
-        let step = StepUpdated::deserialize(fields).ok()?.step;
-        let prose = step
-            .assistant_prose
-            .filter(|_| step.status != StepStatus::Running)?;
-        return hint(&prose).map(Progress::Note);
+    if let Payload::StepUpdated(StepUpdated { step, .. }) = event {
+        let prose = step.assistant_prose.as_deref();
+        let prose = prose.filter(|_| step.status != StepStatus::Running)?;
+        return hint(prose).map(Progress::Note);
     }
-    if kind != Kind::BlockUpdated {
+    let Payload::BlockUpdated(BlockUpdated { block, .. }) = event else {
         return None;
-    }
-    let activity = BlockUpdated::deserialize(fields).ok()?.block.activity?;
-    let rows = &activity.rows;
+    };
+    let rows = &block.activity.as_ref()?.rows;
     let row = rows
         .iter()
         .rfind(|row| row.state == State::Running)
@@ -917,7 +907,7 @@ pub async fn child_progress(gw: &Gateway, sid: &str, progress: Progress) -> Resu
     };
     let mut update = TeamUpdate::new(team, Vec::new());
     update.changes = Some(vec![change]);
-    publish_team(gw, &leader, &update).await
+    publish_team(gw, &leader, update).await
 }
 
 /// The team rows and stored clocks of `sid` for the `session.detail` frame of an attach.
@@ -1992,12 +1982,12 @@ async fn announce_attempt(gw: &Gateway, owner: &str, id: &str) -> Result<(), Api
     let entry = gw.team().attempts.lock().get(&key).cloned();
     if let Some(a) = entry {
         let task = attempt_task(id, &a);
-        task_event(gw, owner, vis_events::Kind::TaskStarted, &task).await?;
+        task_event(gw, owner, Payload::TaskStarted, task).await?;
         // A child that ended meanwhile can have sent its end first. The end must be last.
         let latest = gw.team().attempts.lock().get(&key).cloned();
         if let Some(ended) = latest.filter(|a| a.record.is_some()) {
             let task = attempt_task(id, &ended);
-            return task_event(gw, owner, vis_events::Kind::TaskEnded, &task).await;
+            return task_event(gw, owner, Payload::TaskEnded, task).await;
         }
         let current = gw.services().store.agent_get(a.child).await?;
         if let Some(current) = current.filter(|row| row.status.is_terminal()) {
@@ -2010,16 +2000,15 @@ async fn announce_attempt(gw: &Gateway, owner: &str, id: &str) -> Result<(), Api
 async fn task_event(
     gw: &Gateway,
     owner: &str,
-    kind: vis_events::Kind,
-    task: &Task,
+    event: fn(TaskChanged) -> Payload,
+    task: Task,
 ) -> Result<(), ApiError> {
     gw.services()
         .events
         .publish_view(
             Some(owner),
-            kind,
             gw.ports().clock.wall_ms(),
-            Map::from_iter([("task".into(), json!(task))]),
+            event(TaskChanged { task }),
             false,
         )
         .await
@@ -2045,7 +2034,7 @@ async fn settle_attempts(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
     };
     gw.team().wake();
     for (owner, task) in events {
-        task_event(gw, &owner, vis_events::Kind::TaskEnded, &task).await?;
+        task_event(gw, &owner, Payload::TaskEnded, task).await?;
     }
     Ok(())
 }
@@ -2790,7 +2779,7 @@ mod tests {
         ready(child_started(&gw, &row)).unwrap();
         let hub = gw.services().events.hub();
         let start = hub.head("leader").unwrap();
-        let event = |kind, payload: Value| progress(kind, payload.as_object().unwrap());
+        let event = |kind, body| progress(&Payload::read(kind, &body).unwrap());
         let delta = |field: &str, text: &str| {
             json!({"turn_id":"t","step_id":"t:1","base_revision":1,"revision":2,
                 "field":field,"offset":0,"text":text})

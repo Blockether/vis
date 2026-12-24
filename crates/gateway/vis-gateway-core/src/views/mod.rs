@@ -34,11 +34,7 @@ pub(crate) use ops::{Patch, PatchBody};
 pub(crate) use sent::{Exact, Sent, fields};
 
 use crate::{
-    ApiError, Gateway,
-    events::ViewReader,
-    ports::Clock,
-    services::{ApiFuture, Events},
-    signal::Signal,
+    ApiError, Gateway, events::ViewReader, ports::Clock, services::ApiFuture, signal::Signal,
 };
 use ops::Op;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
@@ -54,13 +50,14 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
+    event::{Payload, ViewClosed, ViewClosedLive, ViewOpened, ViewPatched, ViewPatchedKind},
+    nullable::Nullable,
     open::or_default,
     view::{
         LivePatch, LiveResult, LiveView, Placement, ViewEnding, ViewEvent, ViewEventKind,
         ViewEvents, ViewPicture, ViewReadiness, ViewState, ViewStatus, ViewWatch, ViewWatchReply,
     },
 };
-use vis_events::Kind;
 
 const EVENT_LIMIT: usize = 256;
 const WATCH_LEASE_MS: u64 = 120_000;
@@ -456,7 +453,7 @@ impl Entry {
         gw: &'a Gateway,
         ending: Ending,
         is_from_human: bool,
-    ) -> Option<(ViewEnding, ApiFuture<'a, ()>)> {
+    ) -> Option<(LiveResult, ApiFuture<'a, ()>)> {
         let is_owner_gone = self.is_owner_gone();
         let mut row = self.record.lock();
         if row.result.is_some() {
@@ -467,7 +464,7 @@ impl Entry {
         picture.description.clone_from(&view.description);
         let reason = ending.reason;
         let is_completed = reason == vis_contract::view::SettlementReason::Completed;
-        let result = ViewEnding::Object(Box::new(LiveResult {
+        let result = LiveResult {
             summary: ending.summary,
             error: ending.error,
             artifact_id: ending.artifact_id,
@@ -479,12 +476,12 @@ impl Entry {
                 is_from_human,
                 picture,
             )
-        }));
+        };
         if view.is_app() {
             view.is_closed = Some(true);
         }
         row.view = view;
-        row.result = Some(result.clone());
+        row.result = Some(ViewEnding::Object(Box::new(result.clone())));
         Some((result, save(gw, &row)))
     }
 
@@ -643,9 +640,8 @@ impl ViewRegistry {
     }
 
     /// One view as a reader gets it. See [`Self::shown`].
-    pub(crate) async fn shown_one(&self, gw: &Gateway, view: LiveView) -> Value {
-        let shown = self.shown(gw, vec![view]).await.pop();
-        shown.map(LiveView::into_json).unwrap_or_default()
+    pub(crate) async fn shown_one(&self, gw: &Gateway, view: LiveView) -> Option<LiveView> {
+        self.shown(gw, vec![view]).await.pop()
     }
 
     fn stash_secrets(&self, values: Vec<(String, String)>) {
@@ -835,12 +831,15 @@ async fn publish_opened(
 ) -> Result<(), ApiError> {
     let mut entry = entry.clone();
     loop {
-        let shown = gw.views().shown_one(gw, view).await;
-        publish(gw, &entry, Kind::ViewOpen, [("view", shown)]).await?;
+        if let Some(view) = gw.views().shown_one(gw, view).await {
+            let view_id = entry.id().to_owned();
+            let opened = ViewOpened::Live { view_id, view };
+            publish(gw, &entry, Payload::ViewOpen(opened)).await?;
+        }
         match entry.result() {
             None => return Ok(()),
-            Some(result @ ViewEnding::Object(_)) => {
-                return publish_closed(gw, &entry, &result).await;
+            Some(ViewEnding::Object(result)) => {
+                return publish_closed(gw, &entry, *result).await;
             }
             Some(ViewEnding::Text(_)) => {}
         }
@@ -854,51 +853,21 @@ async fn publish_opened(
     }
 }
 
-async fn publish_closed(gw: &Gateway, entry: &Entry, result: &ViewEnding) -> Result<(), ApiError> {
-    let body = [("result", json!(result)), ("record_turn_id", Value::Null)];
-    publish(gw, entry, Kind::ViewClose, body).await
-}
-
-async fn publish<const N: usize>(
-    gw: &Gateway,
-    entry: &Entry,
-    kind: Kind,
-    body: [(&str, Value); N],
-) -> Result<(), ApiError> {
-    let sid = entry.sid();
-    let scope = Scope {
-        kind: "live",
-        id: entry.id(),
-        sid: sid.as_deref(),
-        is_durable: !entry.is_app(),
+async fn publish_closed(gw: &Gateway, entry: &Entry, result: LiveResult) -> Result<(), ApiError> {
+    let closed = ViewClosedLive {
+        record_turn_id: Nullable::Null,
+        ..ViewClosedLive::new(entry.id().to_owned(), result.into())
     };
+    publish(gw, entry, Payload::ViewClose(ViewClosed::Live(closed))).await
+}
+
+async fn publish(gw: &Gateway, entry: &Entry, event: Payload) -> Result<(), ApiError> {
+    let sid = entry.sid();
     let now = gw.ports().clock.wall_ms();
-    scope.publish(&*gw.services().events, kind, body, now).await
-}
-
-/// The view that an event is about.
-struct Scope<'a> {
-    kind: &'static str,
-    id: &'a str,
-    sid: Option<&'a str>,
-    is_durable: bool,
-}
-
-impl Scope<'_> {
-    async fn publish<const N: usize>(
-        &self,
-        events: &dyn Events,
-        kind: Kind,
-        body: [(&str, Value); N],
-        now: u64,
-    ) -> Result<(), ApiError> {
-        let names = [("kind", json!(self.kind)), ("view_id", json!(self.id))];
-        let fields = body.into_iter().chain(names);
-        let fields = fields.map(|(key, value)| (key.to_owned(), value)).collect();
-        events
-            .publish_view(self.sid, kind, now, fields, self.is_durable)
-            .await
-    }
+    let events = &gw.services().events;
+    events
+        .publish_view(sid.as_deref(), now, event, !entry.is_app())
+        .await
 }
 
 /// Queue the row while the caller holds its lock. Then the store gets two
@@ -1100,8 +1069,11 @@ impl ViewRegistry {
             self.notify_watches(entry);
             entry.feed.clear_validations(seq);
             saved.await?;
-            let body = [("first_seq", json!(seq)), ("patch", json!(delta.patch))];
-            publish(gw, entry, Kind::ViewPatch, body).await?;
+            let patched = ViewPatched {
+                patch: Some(delta.patch.clone()),
+                ..ViewPatched::new(ViewPatchedKind::Live, entry.id().to_owned(), seq)
+            };
+            publish(gw, entry, Payload::ViewPatch(patched)).await?;
             Ok(Some(seq))
         })
     }
@@ -1120,7 +1092,7 @@ impl ViewRegistry {
             self.notify_watches(entry);
             entry.feed.clear_validations(u64::MAX);
             saved.await?;
-            publish_closed(gw, entry, &result).await?;
+            publish_closed(gw, entry, result).await?;
             Ok(status(entry))
         })
     }

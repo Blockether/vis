@@ -1,5 +1,10 @@
 //! Ask Cargo for the workspace. Do not compile a crate just because it is a member.
-use crate::{checks::directory, errors::failed, tools::row};
+use crate::{
+    cargo_json::{Dependency, Metadata, Package, TargetKind},
+    checks::directory,
+    errors::failed,
+    tools::row,
+};
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,58 +51,57 @@ const METADATA: [&str; 6] = [
 ];
 
 /// Check the workspace and the local paths its members declare. Cargo resolves the graph.
-pub(crate) fn test_paths_inside(meta: &Value, root: &Path) -> bool {
-    let inside = |v: &Value| v.as_str().is_some_and(|s| Path::new(s).starts_with(root));
-    inside(&meta["workspace_root"])
-        && meta["packages"].as_array().is_some_and(|pkgs| {
-            pkgs.iter().all(|pkg| {
-                inside(&pkg["manifest_path"])
-                    && items(&pkg["dependencies"])
-                        .all(|dep| dep["path"].is_null() || inside(&dep["path"]))
+pub(crate) fn test_paths_inside(meta: &Metadata, root: &Path) -> bool {
+    let inside = |path: &str| Path::new(path).starts_with(root);
+    inside(&meta.workspace_root)
+        && meta.packages.as_ref().is_some_and(|packages| {
+            packages.iter().all(|pkg| {
+                let mut paths = pkg
+                    .dependencies
+                    .iter()
+                    .filter_map(|dep| dep.path.as_deref());
+                inside(&pkg.manifest_path) && paths.all(inside)
             })
         })
 }
 
-pub(crate) async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Value, Error> {
+pub(crate) async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Metadata, Error> {
     let result = run(cx, METADATA).cwd(cwd).await?;
     if !result.is_ok() {
         return Err(failed(result.err));
     }
     serde_json::from_str(&result.out).map_err(|e| failed(format!("Invalid cargo metadata: {e}")))
 }
-fn items(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
-}
-fn libraries(pkg: &Value) -> impl Iterator<Item = &str> {
-    items(&pkg["targets"])
-        .filter(|target| {
-            items(&target["kind"])
-                .any(|k| matches!(k.as_str(), Some("lib" | "rlib" | "dylib" | "proc-macro")))
-        })
-        .filter_map(|t| t["name"].as_str())
+fn libraries(pkg: &Package) -> impl Iterator<Item = &str> {
+    use TargetKind::{Dylib, Lib, ProcMacro, Rlib};
+    let targets = pkg.targets.iter().filter(|target| {
+        let mut kinds = target.kind.iter();
+        kinds.any(|kind| matches!(kind, Lib | Rlib | Dylib | ProcMacro))
+    });
+    targets.map(|target| target.name.as_str())
 }
 /// Only target roots identify a test binary. Modules can be shared.
-pub(crate) fn test_targets(pkg: &Value) -> impl Iterator<Item = (&Path, String)> {
-    items(&pkg["targets"]).filter_map(|target| {
-        if target["test"] != true {
-            return None;
-        }
-        let name = target["name"].as_str()?;
-        let flag = match target["kind"][0].as_str()? {
-            "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro" => "--lib".into(),
-            "bin" => format!("--bin={name}"),
-            "test" => format!("--test={name}"),
-            _ => return None,
+pub(crate) fn test_targets(pkg: &Package) -> impl Iterator<Item = (&Path, String)> {
+    let targets = pkg.targets.iter().filter(|target| target.test);
+    targets.filter_map(|target| {
+        let name = &target.name;
+        let flag = match target.kind.first()? {
+            TargetKind::Lib
+            | TargetKind::Rlib
+            | TargetKind::Dylib
+            | TargetKind::Cdylib
+            | TargetKind::Staticlib
+            | TargetKind::ProcMacro => "--lib".into(),
+            TargetKind::Bin => format!("--bin={name}"),
+            TargetKind::Test => format!("--test={name}"),
+            TargetKind::CustomBuild | TargetKind::Other => return None,
         };
-        Some((Path::new(target["src_path"].as_str()?), flag))
+        Some((Path::new(&target.src_path), flag))
     })
 }
 
-fn alias(dep: &Value) -> Option<&str> {
-    dep["rename"].as_str().or_else(|| dep["name"].as_str())
-}
-fn text(v: &Value) -> String {
-    v.as_str().unwrap_or_default().into()
+fn alias(dep: &Dependency) -> &str {
+    dep.rename.as_ref().unwrap_or(&dep.name)
 }
 
 pub struct WorkspaceTool;
@@ -125,32 +129,32 @@ impl Tool for WorkspaceTool {
             if !rustc.is_ok() {
                 return Err(failed(rustc.err));
             }
-            let packages = items(&meta["packages"])
+            let relative = |path: &Path| {
+                let path = path.strip_prefix(&meta.workspace_root).ok()?;
+                Some(path.to_string_lossy().into_owned())
+            };
+            let packages = meta
+                .packages()
+                .iter()
                 .map(|pkg| Member {
-                    name: text(&pkg["name"]),
-                    manifest: text(&pkg["manifest_path"]),
-                    edition: text(&pkg["edition"]),
+                    name: pkg.name.clone(),
+                    manifest: pkg.manifest_path.clone(),
+                    edition: pkg.edition.clone(),
                     libraries: libraries(pkg).map(str::to_owned).collect(),
                     test_paths: test_targets(pkg)
-                        .filter_map(|(path, _)| {
-                            let root = meta["workspace_root"].as_str()?;
-                            Some(path.strip_prefix(root).ok()?.to_string_lossy().into_owned())
-                        })
+                        .filter_map(|(path, _)| relative(path))
                         .collect(),
-                    features: pkg["features"]
-                        .as_object()
-                        .into_iter()
-                        .flat_map(|m| m.keys().cloned())
-                        .collect(),
-                    dependencies: items(&pkg["dependencies"])
-                        .filter_map(alias)
-                        .map(str::to_owned)
+                    features: pkg.features.keys().cloned().collect(),
+                    dependencies: pkg
+                        .dependencies
+                        .iter()
+                        .map(|dep| alias(dep).to_owned())
                         .collect(),
                 })
                 .collect();
             crate::encoded(Workspace {
-                root: text(&meta["workspace_root"]),
-                target_directory: text(&meta["target_directory"]),
+                root: meta.workspace_root,
+                target_directory: meta.target_directory,
                 compiler: rustc.out.trim().into(),
                 packages,
             })
@@ -158,8 +162,10 @@ impl Tool for WorkspaceTool {
     }
 }
 
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
 // Keep Cargo's names out of the command syntax and quote values as TOML, including Windows paths.
-fn dependency(name: &str, package: &str, path: Option<&str>, dep: &Value) -> Option<String> {
+fn dependency(name: &str, package: &str, path: Option<&str>, dep: &Dependency) -> Option<String> {
     if !ra_ap_rustc_lexer::is_ident(name) {
         return None;
     }
@@ -167,41 +173,34 @@ fn dependency(name: &str, package: &str, path: Option<&str>, dep: &Value) -> Opt
     fields.insert("package".into(), package.into());
     if let Some(path) = path {
         fields.insert("path".into(), path.into());
-    } else if dep["source"] == "registry+https://github.com/rust-lang/crates.io-index" {
-        fields.insert("version".into(), dep["req"].as_str()?.into());
+    } else if dep.source.as_deref() == Some(CRATES_IO) {
+        fields.insert("version".into(), dep.req.as_str().into());
     } else {
         return None;
     }
-    if dep["uses_default_features"] == false {
+    if !dep.uses_default_features {
         fields.insert("default-features".into(), false.into());
     }
-    let features: Vec<_> = items(&dep["features"])
-        .filter_map(Value::as_str)
-        .map(toml::Value::from)
-        .collect();
-    if !features.is_empty() {
-        fields.insert("features".into(), toml::Value::Array(features));
+    if !dep.features.is_empty() {
+        fields.insert("features".into(), dep.features.clone().into());
     }
     let config = toml::Value::Table(fields).to_string();
     (!config.contains(['\n', '\r'])).then(|| format!(":dep {name} = {config}\n"))
 }
 
-fn index(meta: &Value, dir: &Path) -> BTreeMap<String, String> {
+fn index(meta: &Metadata, dir: &Path) -> BTreeMap<String, String> {
     let mut deps = BTreeMap::new();
     let mut local = None;
     let mut ambiguous = BTreeSet::new();
-    for pkg in items(&meta["packages"]) {
-        let Some(path) = pkg["manifest_path"]
-            .as_str()
-            .and_then(|p| Path::new(p).parent())
-        else {
+    for pkg in meta.packages() {
+        let Some(path) = Path::new(&pkg.manifest_path).parent() else {
             continue;
         };
         if path == dir || vis_lang::fs::canonicalize(path).is_ok_and(|p| p == dir) {
             local = Some(pkg);
         }
         for name in libraries(pkg) {
-            if let Some(line) = dependency(name, &text(&pkg["name"]), path.to_str(), &Value::Null)
+            if let Some(line) = dependency(name, &pkg.name, path.to_str(), &Dependency::default())
                 && deps.insert(name.to_owned(), line).is_some()
             {
                 ambiguous.insert(name);
@@ -212,14 +211,12 @@ fn index(meta: &Value, dir: &Path) -> BTreeMap<String, String> {
         deps.remove(name);
     }
     if let Some(pkg) = local {
-        for dep in items(&pkg["dependencies"]) {
-            if !dep["kind"].is_null() || !dep["target"].is_null() {
+        for dep in &pkg.dependencies {
+            if dep.kind.is_some() || dep.target.is_some() {
                 continue;
             }
-            let Some(name) = alias(dep).map(|s| s.replace('-', "_")) else {
-                continue;
-            };
-            if let Some(line) = dependency(&name, &text(&dep["name"]), dep["path"].as_str(), dep) {
+            let name = alias(dep).replace('-', "_");
+            if let Some(line) = dependency(&name, &dep.name, dep.path.as_deref(), dep) {
                 deps.insert(name, line);
             }
         }
@@ -327,12 +324,16 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let meta: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert!(meta["resolve"].is_null());
-        assert!(items(&meta["packages"]).all(|package| package["source"].is_null()));
-        assert!(items(&meta["packages"]).any(|package| {
-            package["name"] == "vis-lang-rust"
-                && test_targets(package).any(|(_, arg)| arg == "--lib")
+        let raw: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(raw["resolve"].is_null());
+        let meta: Metadata = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(
+            meta.packages()
+                .iter()
+                .all(|package| package.source.is_none())
+        );
+        assert!(meta.packages().iter().any(|package| {
+            package.name == "vis-lang-rust" && test_targets(package).any(|(_, arg)| arg == "--lib")
         }));
     }
 
@@ -341,6 +342,7 @@ mod tests {
         let meta = json!({"workspace_root":"/r/project", "packages":[
             {"manifest_path":"/r/project/Cargo.toml","dependencies":[{"path":"/r/local"},{}]}
         ]});
+        let meta = serde_json::from_value(meta).unwrap();
         assert!(test_paths_inside(&meta, Path::new("/r")));
         assert!(!test_paths_inside(&meta, Path::new("/r/project")));
         assert!(!test_paths_inside(&meta, Path::new("/r/local")));
@@ -358,6 +360,7 @@ mod tests {
     #[test]
     fn renamed_dependency_keeps_features() {
         let dep = json!({"uses_default_features":false,"features":["extra"]});
+        let dep = serde_json::from_value(dep).unwrap();
         let line = dependency("alias", "my-lib", Some("/tmp/with spaces"), &dep).unwrap();
         assert!(line.starts_with(":dep alias = {"), "{line}");
         assert!(line.contains("default-features = false") && line.contains("extra"));

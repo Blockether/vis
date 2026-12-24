@@ -1,6 +1,7 @@
 use super::*;
 use crate::attach::{ATTACH_MAX_SESSIONS, AttachRequest, LiveTurn};
 use std::future::poll_fn;
+use vis_contract::event::{SessionDetail, StreamReady};
 
 pub(crate) const LIVE_REFERENCE_BYTES: usize = 256 * 1024;
 
@@ -21,7 +22,8 @@ pub(crate) struct Capture {
 
 #[derive(Debug)]
 pub(crate) enum AttachItem {
-    Wire(Value),
+    Ready(StreamReady),
+    Detail(Box<SessionDetail>),
     Live(Arc<Event>),
     Reference(Weak<Event>, Event),
     Fleet(Arc<Value>),
@@ -35,8 +37,8 @@ impl AttachItem {
             Self::Snapshot(capture) => Some(&capture.request.session_id),
             Self::Live(event) => Some(event.sid()),
             Self::Reference(_, event) => Some(event.sid()),
-            Self::Wire(value) => value["session_id"].as_str(),
-            Self::Fleet(_) | Self::Forget(_) => None,
+            Self::Detail(detail) => Some(detail.session_id.as_str()),
+            Self::Ready(_) | Self::Fleet(_) | Self::Forget(_) => None,
         }
     }
 }
@@ -66,7 +68,7 @@ pub(super) struct AttachQueue {
     epoch: Arc<str>,
     owner: Option<AttachOwner>,
     fleet: bool,
-    first: Option<Value>,
+    first: Option<StreamReady>,
     queue: VecDeque<(u64, AttachItem)>,
     watches: HashMap<String, u64>,
     last_id: u64,
@@ -172,7 +174,7 @@ impl Attachment {
     pub(crate) fn poll_item(&mut self, cx: &mut Context<'_>) -> Poll<Option<(u64, AttachItem)>> {
         let mut queue = self.queue.lock();
         if let Some(first) = queue.first.take() {
-            return Poll::Ready(Some((0, AttachItem::Wire(first))));
+            return Poll::Ready(Some((0, AttachItem::Ready(first))));
         }
         while let Some((id, item)) = queue.queue.pop_front() {
             if id == 0
@@ -425,25 +427,19 @@ impl AttachGeneration {
             return;
         };
         let metadata = &session.metadata;
-        let mut frame =
-            json!({"type":"session.detail","session_id":sid,"attach_id":id,"goal":metadata.goal});
-        let Some(fields) = frame.as_object_mut() else {
-            return;
+        let tasks = metadata.tasks.clone();
+        let (tasks_seq, tasks) = tasks.unwrap_or((session.head, Vec::new()));
+        let detail = SessionDetail {
+            session_id: sid.into(),
+            attach_id: id,
+            goal: metadata.goal.clone(),
+            agent_name: metadata.agent_name.clone(),
+            tasks,
+            tasks_seq,
+            agents: metadata.agents.clone(),
+            team_clocks: metadata.team_clocks.clone(),
         };
-        if let Some(name) = &metadata.agent_name {
-            fields.insert("agent_name".into(), json!(name));
-        }
-        let (seq, tasks) = metadata
-            .tasks
-            .as_ref()
-            .map_or((session.head, &[][..]), |(seq, rows)| {
-                (*seq, rows.as_slice())
-            });
-        fields.insert("tasks".into(), json!(tasks));
-        fields.insert("tasks_seq".into(), json!(seq));
-        fields.insert("agents".into(), json!(metadata.agents));
-        fields.insert("team_clocks".into(), json!(metadata.team_clocks));
-        let wakes = queue.push(id, AttachItem::Wire(frame));
+        let wakes = queue.push(id, AttachItem::Detail(Box::new(detail)));
         drop(state);
         drop(queue);
         wake(wakes);
@@ -470,7 +466,12 @@ impl Hub {
             return None;
         }
         let epoch = state.attach_epoch.get_or_insert(fresh_epoch).clone();
-        let first = json!({"type":"stream.ready","stream_id":key,"epoch":&*epoch,"server_time_ms":ts,"max_sessions":ATTACH_MAX_SESSIONS});
+        let first = StreamReady {
+            stream_id: key.clone(),
+            epoch: epoch.to_string(),
+            server_time_ms: ts,
+            max_sessions: u64::try_from(ATTACH_MAX_SESSIONS).unwrap_or(u64::MAX),
+        };
         let queue = Arc::new(Lock::new(AttachQueue {
             epoch,
             owner,

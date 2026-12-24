@@ -2,13 +2,13 @@
 
 use crate::{
     driver::ClaimRefusal,
-    queue::{Event, Status, blank},
+    queue::blank,
     transcript::{Step, answer_text, trim_nonblank},
 };
-use serde_json::{Value, json};
 use vis_contract::{
     content::{Block, BlockError},
-    gateway::StepTextField,
+    event::{StepTextField, TurnProgress},
+    gateway::TurnSettledStatus as Status,
 };
 use vis_llm_providers::canonical::{FinishReason, Message, StreamEvent};
 
@@ -95,7 +95,11 @@ impl Reducer {
     }
 
     /// Check a cache-neutral request key before opening a provider attempt.
-    pub fn begin(&mut self, repeated_after_tools: bool, model: &str) -> Result<Event, Outcome> {
+    pub fn begin(
+        &mut self,
+        repeated_after_tools: bool,
+        model: &str,
+    ) -> Result<TurnProgress, Outcome> {
         debug_assert_eq!(self.phase, Phase::Boundary);
         if repeated_after_tools {
             self.repeat += 1;
@@ -114,14 +118,10 @@ impl Reducer {
         } else {
             "tool-result"
         };
-        let mut event = self.event(
-            "turn.progress",
-            json!({"progress":"provider-call","reason":reason}),
-        );
-        if !blank(model) {
-            event.payload["model"] = json!(model);
-        }
-        Ok(event)
+        let mut progress = self.progress("provider-call");
+        progress.reason = Some(reason.to_owned());
+        progress.model = Some(model.to_owned()).filter(|model| !blank(model));
+        Ok(progress)
     }
 
     /// Give the step the new text of a provider event.
@@ -162,10 +162,10 @@ impl Reducer {
         self.answer_id = id;
     }
 
-    pub fn received(&mut self) -> Event {
+    pub fn received(&mut self) -> TurnProgress {
         debug_assert_eq!(self.phase, Phase::Provider);
         self.phase = Phase::Tools;
-        self.event("turn.progress", json!({"progress":"response-parse"}))
+        self.progress("response-parse")
     }
 
     pub fn plan_answer(
@@ -312,10 +312,11 @@ impl Reducer {
         vec![Block::Prose { id, markdown }]
     }
 
-    pub fn event(&self, kind: &'static str, mut payload: Value) -> Event {
-        payload["turn_id"] = json!(self.turn_id);
-        payload["iteration"] = json!(self.iteration);
-        Event::new(kind, payload)
+    /// What the turn does now, in the open step.
+    pub fn progress(&self, what: &str) -> TurnProgress {
+        let mut progress = TurnProgress::new(self.turn_id.as_str().into(), what.to_owned());
+        progress.iteration = Some(self.iteration);
+        progress
     }
 }
 

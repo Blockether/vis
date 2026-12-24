@@ -23,7 +23,9 @@ use std::{
 use tokio::{sync::watch, task::JoinSet, time::Instant};
 use vis_codec::lock::Lock;
 use vis_codec::{base64::base64_encode, id::is_uuid};
-use vis_contract::voice::{VoiceState, VoiceStateCapture, VoiceStateUtterance};
+use vis_contract::voice::{
+    VoiceReceipt, VoiceSnapshot, VoiceState, VoiceStateCapture, VoiceStateUtterance,
+};
 use vis_gateway_core::{
     ApiError, Gateway,
     ports::{ASR_LANGUAGES, LiveReadiness, Random},
@@ -68,7 +70,7 @@ struct Lease {
     deadline: Lock<Instant>,
     closed: watch::Sender<Option<(&'static str, Instant)>>,
     state: Lock<VoiceState>,
-    receipts: Lock<BTreeMap<u32, Value>>,
+    receipts: Lock<BTreeMap<u32, VoiceReceipt>>,
     capabilities: Value,
     limits: Value,
     /// Recognizer language; `None` detects it.
@@ -103,9 +105,11 @@ impl Lease {
         }
     }
 
-    fn snapshot(&self) -> Value {
-        let receipts: Vec<_> = self.receipts.lock().values().cloned().collect();
-        json!({"state": self.state(), "receipts": receipts})
+    fn snapshot(&self) -> VoiceSnapshot {
+        VoiceSnapshot {
+            state: self.state(),
+            receipts: self.receipts.lock().values().cloned().collect(),
+        }
     }
 }
 
@@ -280,7 +284,7 @@ impl VoiceMedia for Registry {
         })
     }
 
-    fn snapshot(&self, session: String, voice: String) -> ApiFuture<'_, Option<Value>> {
+    fn snapshot(&self, session: String, voice: String) -> ApiFuture<'_, Option<VoiceSnapshot>> {
         Box::pin(async move {
             if let Some(row) = self.get(&session, &voice) {
                 return Ok(Some(row.snapshot()));
@@ -289,15 +293,13 @@ impl VoiceMedia for Registry {
                 return Ok(None);
             };
             let receipts = store.voice_admissions(session, voice.clone()).await?;
-            Ok((!receipts.is_empty()).then(|| {
-                json!({
-                    "state": VoiceState {
-                        capture: VoiceStateCapture::Off,
-                        utterance: VoiceStateUtterance::Admitted,
-                        ..initial_state(&voice, true)
-                    },
-                    "receipts": receipts
-                })
+            Ok((!receipts.is_empty()).then(|| VoiceSnapshot {
+                state: VoiceState {
+                    capture: VoiceStateCapture::Off,
+                    utterance: VoiceStateUtterance::Admitted,
+                    ..initial_state(&voice, true)
+                },
+                receipts,
             }))
         })
     }
@@ -479,9 +481,9 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(snapshot["state"]["capture"], "off");
-        assert_eq!(snapshot["state"]["capture_generation"], 1);
-        assert!(!snapshot.to_string().contains(raw));
+        assert_eq!(snapshot.state.capture, VoiceStateCapture::Off);
+        assert_eq!(snapshot.state.capture_generation, 1);
+        assert!(!json!(snapshot).to_string().contains(raw));
         assert!(registry.start(start()).await.is_ok());
     }
 }

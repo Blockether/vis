@@ -7,7 +7,7 @@ use crate::native::{
     },
 };
 use crate::{Credentials, Definition, ModelDriver, Resolved, json_request};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -103,6 +103,14 @@ fn signed_out_status() -> AuthStatus {
 }
 fn unknown_status() -> AuthStatus {
     AuthStatus::new(AuthState::Unverified, false)
+}
+
+/// The provider rows of the machine and of a project.
+#[derive(Serialize)]
+struct Fleet<'a> {
+    providers: Vec<FleetRow<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_removed: Option<bool>,
 }
 
 impl Routes {
@@ -516,7 +524,7 @@ impl Routes {
         usage.reports.get(key).map(|entry| entry.report.clone())
     }
     async fn fleet(&self, probe: Probe) -> Value {
-        self.scoped_fleet(probe, Vec::new()).await
+        self.scoped_fleet(probe, Vec::new(), None).await
     }
     /// Drop the project rows that the person removed, then make the checks of the machine
     /// providers that `probe` allows.
@@ -555,12 +563,18 @@ impl Routes {
         }
         poll_rows(work).await;
     }
-    async fn scoped_fleet(&self, probe: Probe, mut project: Vec<ProjectProviderRow>) -> Value {
+    /// `is_removed` is given only in the answer to a removal.
+    async fn scoped_fleet(
+        &self,
+        probe: Probe,
+        mut project: Vec<ProjectProviderRow>,
+        is_removed: Option<bool>,
+    ) -> Value {
         self.check_fleet(probe, &mut project).await;
         if project.is_empty() {
             return self
                 .driver
-                .with_rows(|rows| self.fleet_rows(rows, &project));
+                .with_rows(|rows| self.fleet_rows(rows, &project, is_removed));
         }
         let mut fleet = self.driver.fleet();
         for row in &project {
@@ -570,9 +584,14 @@ impl Routes {
                 fleet.push(row.provider.clone());
             }
         }
-        self.fleet_rows(&fleet, &project)
+        self.fleet_rows(&fleet, &project, is_removed)
     }
-    fn fleet_rows(&self, fleet: &[router::Provider], project: &[ProjectProviderRow]) -> Value {
+    fn fleet_rows(
+        &self,
+        fleet: &[router::Provider],
+        project: &[ProjectProviderRow],
+        is_removed: Option<bool>,
+    ) -> Value {
         let config = self.driver.config();
         let (primary, fallback) = router::selections(fleet, config.tags.view());
         let row_of = |row, status, limits| {
@@ -598,7 +617,10 @@ impl Routes {
                 ..row_of(row, Cow::Owned(status), Cow::Owned(limits))
             }
         });
-        json!({"providers":rows.collect::<Vec<_>>()})
+        json!(Fleet {
+            providers: rows.collect(),
+            is_removed,
+        })
     }
     fn catalog(&self) -> Value {
         // Built-in provider registrations have no :provider/doc.
@@ -667,9 +689,7 @@ impl Routes {
         }
         self.configure(self.hooks.configured_fleet().await?.unwrap_or(config));
         self.flush(id);
-        let mut fleet = self.fleet(Probe::None).await;
-        fleet["is_removed"] = json!(true);
-        Ok(fleet)
+        Ok(self.scoped_fleet(Probe::None, Vec::new(), Some(true)).await)
     }
     async fn select(&self, input: ThinkingEdit) -> Result<Value, ApiError> {
         let _guard = self.mutation.lock().await;
@@ -1090,7 +1110,7 @@ impl Routing for Routes {
     }
     fn snapshot_scoped<'a>(&'a self, probe: Probe, session: &'a str) -> ApiFuture<'a, Value> {
         let project = self.hooks.project_fleet(session, probe);
-        Box::pin(async move { Ok(self.scoped_fleet(probe, project.await?).await) })
+        Box::pin(async move { Ok(self.scoped_fleet(probe, project.await?, None).await) })
     }
     fn route_rows<'a>(
         &'a self,

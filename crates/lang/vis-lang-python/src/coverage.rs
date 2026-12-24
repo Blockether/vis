@@ -6,13 +6,15 @@
 
 use std::{
     cell::RefCell,
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     hash::{BuildHasher, RandomState},
     path::{Path, PathBuf},
 };
 use vis_extension::{CallContext, Error};
 use vis_lang::fs::PathExt as _;
 
+use crate::{or_default, rows};
+use serde::Deserialize;
 use serde_json::Value;
 use vis_lang::{CoverageGap, CoverageResult, FileCoverage};
 
@@ -30,11 +32,14 @@ thread_local! {
 }
 
 async fn owner(cx: &CallContext) -> Result<String, Error> {
-    let caller: Value = cx.host_call("caller", ()).await?;
-    caller["session_id"]
-        .as_str()
+    #[derive(Deserialize)]
+    struct Caller {
+        session_id: Option<String>,
+    }
+    let caller: Caller = cx.host_call("caller", ()).await?;
+    caller
+        .session_id
         .filter(|id| !id.is_empty())
-        .map(str::to_owned)
         .ok_or_else(|| crate::errors::failed("No coverage session"))
 }
 
@@ -79,6 +84,41 @@ pub const REPORT: &str = "coverage.json";
 /// How much of a line's text a gap keeps.
 pub const DETAIL_LIMIT: usize = 100;
 
+/// The JSON report of coverage.py. Only the keys that the tool reads.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Measured {
+    #[serde(deserialize_with = "or_default")]
+    files: BTreeMap<String, MeasuredFile>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct MeasuredFile {
+    #[serde(deserialize_with = "rows")]
+    executed_lines: Vec<i64>,
+    #[serde(deserialize_with = "rows")]
+    missing_lines: Vec<i64>,
+    /// From one line to another. A negative target leaves the function.
+    #[serde(deserialize_with = "rows")]
+    missing_branches: Vec<(i64, i64)>,
+    #[serde(deserialize_with = "or_default")]
+    summary: Summary,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Summary {
+    #[serde(deserialize_with = "or_default")]
+    covered_lines: u64,
+    #[serde(deserialize_with = "or_default")]
+    num_statements: u64,
+    #[serde(deserialize_with = "or_default")]
+    covered_branches: u64,
+    #[serde(deserialize_with = "or_default")]
+    num_branches: u64,
+}
+
 /// Whether `path` is a test module, which coverage results leave out.
 #[must_use]
 pub fn is_test_file(path: &str) -> bool {
@@ -113,19 +153,11 @@ pub fn text(lines: &[String], line: usize) -> String {
     crate::errors::clip(found, DETAIL_LIMIT)
 }
 
-fn numbers(info: &Value, key: &str) -> Vec<i64> {
-    info.get(key)
-        .and_then(Value::as_array)
-        .map(|rows| rows.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default()
-}
-
 /// Each run of statements that never ran, as one gap.
-#[must_use]
-pub fn line_gaps(info: &Value, lines: &[String]) -> Vec<CoverageGap> {
-    let missing = numbers(info, "missing_lines");
-    let mut statements = numbers(info, "executed_lines");
-    statements.extend(missing.iter().copied());
+fn line_gaps(info: &MeasuredFile, lines: &[String]) -> Vec<CoverageGap> {
+    let missing = &info.missing_lines;
+    let mut statements = info.executed_lines.clone();
+    statements.extend(missing);
     statements.sort_unstable();
     statements.dedup();
     let mut gaps = Vec::new();
@@ -150,35 +182,25 @@ pub fn line_gaps(info: &Value, lines: &[String]) -> Vec<CoverageGap> {
 }
 
 /// Each branch that never ran from a line that did, as `12 -> 14: source`.
-#[must_use]
-pub fn branch_gaps(info: &Value, lines: &[String]) -> Vec<CoverageGap> {
-    let missing = numbers(info, "missing_lines");
-    let rows = info
-        .get("missing_branches")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    rows.iter()
-        .filter_map(|row| {
-            let pair = row.as_array()?;
-            let start = pair.first()?.as_i64()?;
-            let end = pair.get(1)?.as_i64()?;
-            (!missing.contains(&start)).then(|| {
-                let target = if end < 0 {
-                    "exit".to_owned()
-                } else {
-                    end.to_string()
-                };
-                CoverageGap {
-                    line: u32::try_from(start).unwrap_or(0),
-                    end_line: u32::try_from(start).unwrap_or(0),
-                    kind: "branch".into(),
-                    detail: format!(
-                        "{start} -> {target}: {}",
-                        text(lines, usize::try_from(start).unwrap_or(0))
-                    ),
-                }
-            })
+fn branch_gaps(info: &MeasuredFile, lines: &[String]) -> Vec<CoverageGap> {
+    let branches = info.missing_branches.iter();
+    branches
+        .filter(|(start, _)| !info.missing_lines.contains(start))
+        .map(|&(start, end)| {
+            let target = if end < 0 {
+                "exit".to_owned()
+            } else {
+                end.to_string()
+            };
+            CoverageGap {
+                line: u32::try_from(start).unwrap_or(0),
+                end_line: u32::try_from(start).unwrap_or(0),
+                kind: "branch".into(),
+                detail: format!(
+                    "{start} -> {target}: {}",
+                    text(lines, usize::try_from(start).unwrap_or(0))
+                ),
+            }
         })
         .collect()
 }
@@ -201,29 +223,25 @@ fn name_of(path: &str, root: &Path) -> String {
 
 /// A coverage.py JSON report as a `CoverageResult`, without test modules.
 #[must_use]
-pub fn of(data: &Value, root: &Path, report: &str) -> CoverageResult {
+pub fn of(data: &Measured, root: &Path, report: &str) -> CoverageResult {
     let mut files = Vec::new();
-    if let Some(entries) = data.get("files").and_then(Value::as_object) {
-        for (path, info) in entries {
-            let name = name_of(path, root);
-            if is_test_file(&name) {
-                continue;
-            }
-            let summary = info.get("summary").cloned().unwrap_or(Value::Null);
-            let count = |key: &str| summary.get(key).and_then(Value::as_u64).unwrap_or(0);
-            let lines = source(root, path);
-            let mut gaps = line_gaps(info, &lines);
-            gaps.extend(branch_gaps(info, &lines));
-            gaps.sort_by_key(|gap| (gap.line, gap.kind != "line"));
-            files.push(FileCoverage {
-                path: name,
-                covered: count("covered_lines"),
-                total: count("num_statements"),
-                branches_covered: count("covered_branches"),
-                branches_total: count("num_branches"),
-                gaps,
-            });
+    for (path, info) in &data.files {
+        let name = name_of(path, root);
+        if is_test_file(&name) {
+            continue;
         }
+        let lines = source(root, path);
+        let mut gaps = line_gaps(info, &lines);
+        gaps.extend(branch_gaps(info, &lines));
+        gaps.sort_by_key(|gap| (gap.line, gap.kind != "line"));
+        files.push(FileCoverage {
+            path: name,
+            covered: info.summary.covered_lines,
+            total: info.summary.num_statements,
+            branches_covered: info.summary.covered_branches,
+            branches_total: info.summary.num_branches,
+            gaps,
+        });
     }
     files.sort_by(|left, right| {
         let share = |file: &FileCoverage| {
@@ -277,7 +295,7 @@ mod tests {
     #[test]
     fn modules_are_left_out_and_runs_of_missing_lines_become_one_gap() {
         let root = Path::new("/p");
-        let data: Value = serde_json::from_str(DATA).unwrap();
+        let data: Measured = serde_json::from_str(DATA).unwrap();
         let measured = of(&data, root, "");
         assert_eq!(measured.files.len(), 1);
         assert_eq!(measured.files[0].path, "src/app.py");
@@ -311,7 +329,7 @@ mod tests {
 
     #[test]
     fn files_come_back_least_covered_first() {
-        let data: Value = serde_json::from_str(
+        let data: Measured = serde_json::from_str(
             r#"{
           "files": {
             "a.py": {"summary": {"covered_lines": 9, "num_statements": 10}},

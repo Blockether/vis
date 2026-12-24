@@ -1,10 +1,12 @@
 //! One ordered playback window. Queued audio belongs to exactly one epoch.
 
 use super::{ENGINE_FAILED, Fault, Lease, MAX_FRAME, Result, pending, poll_fn};
-use serde_json::{Value, json};
 use std::collections::VecDeque;
 use tokio::sync::oneshot;
-use vis_contract::voice::VoiceStateOutput;
+use vis_contract::{
+    event::VoicePlayback,
+    voice::{EventOutputInterruptedAbort as Abort, VoiceEvent, VoiceStateOutput},
+};
 use vis_gateway_core::{
     ports::{LiveUpdate, LiveUpdates},
     voice_pcm,
@@ -25,9 +27,16 @@ struct Segment {
 }
 
 impl Segment {
-    fn receipt(&self, voice: &str, epoch: u32, reason: &str) -> Value {
-        json!({"voice_session_id": voice, "turn_id": self.turn, "output_epoch": epoch,
-            "segment_id": self.id, "generated": self.generated, "played": self.played, "reason": reason})
+    fn receipt(&self, voice: &str, epoch: u32, reason: &str) -> VoicePlayback {
+        VoicePlayback::new(
+            voice.into(),
+            self.id.into(),
+            self.turn.as_str().into(),
+            epoch.into(),
+            self.generated.into(),
+            self.played.into(),
+            reason.into(),
+        )
     }
 }
 
@@ -45,8 +54,12 @@ pub(super) struct Output {
 
 pub(super) enum Update {
     Pcm(Vec<u8>),
-    Finished(Value, Option<Value>),
-    Aborted(Value),
+    Finished {
+        segment: u32,
+        samples: u32,
+        receipt: Option<VoicePlayback>,
+    },
+    Aborted(VoiceEvent),
 }
 
 pub(crate) fn speech_text(text: &str) -> bool {
@@ -79,11 +92,14 @@ impl Output {
         self.aborting = true;
     }
 
-    pub(super) fn abort_event(&self, phase: &str) -> Value {
-        json!({"type": "output.interrupted", "output_epoch": self.epoch, "abort": phase})
+    pub(super) fn abort_event(&self, abort: Abort) -> VoiceEvent {
+        VoiceEvent::OutputInterrupted {
+            output_epoch: self.epoch,
+            abort,
+        }
     }
 
-    pub(super) fn playback(&self, voice: &str, reason: &str) -> Vec<Value> {
+    pub(super) fn playback(&self, voice: &str, reason: &str) -> Vec<VoicePlayback> {
         self.segments
             .iter()
             .filter(|segment| segment.generated != 0 || segment.played != 0)
@@ -91,7 +107,8 @@ impl Output {
             .collect()
     }
 
-    pub(super) fn commit(&mut self, turn: &str, text: &str, source: &str) -> Option<Value> {
+    /// Queue the text. The value is the ID of its segment.
+    pub(super) fn commit(&mut self, turn: &str, text: &str) -> Option<u32> {
         if self.segments.len() >= MAX_SEGMENTS {
             return None;
         }
@@ -106,9 +123,7 @@ impl Output {
             played: 0,
             finished: false,
         });
-        Some(
-            json!({"output_epoch": self.epoch, "segment_id": id, "turn_id": turn, "text": text, "source": source}),
-        )
+        Some(id)
     }
 
     pub(super) fn receipt(
@@ -117,7 +132,7 @@ impl Output {
         epoch: u32,
         id: u32,
         played: u32,
-    ) -> Result<Option<Value>> {
+    ) -> Result<Option<VoicePlayback>> {
         if epoch != self.epoch {
             return Ok(None);
         }
@@ -134,7 +149,7 @@ impl Output {
         Ok(self.take_drained(voice, id))
     }
 
-    fn take_drained(&mut self, voice: &str, id: u32) -> Option<Value> {
+    fn take_drained(&mut self, voice: &str, id: u32) -> Option<VoicePlayback> {
         if !self
             .segments
             .front()
@@ -149,13 +164,13 @@ impl Output {
         )
     }
 
-    async fn wait_abort(&mut self) -> Result<Value> {
+    async fn wait_abort(&mut self) -> Result<VoiceEvent> {
         if let Some(done) = &mut self.completion {
             done.await.map_err(|_| ENGINE_FAILED)?;
         }
         self.completion = None;
         self.aborting = false;
-        Ok(self.abort_event("acknowledged"))
+        Ok(self.abort_event(Abort::Acknowledged))
     }
 
     pub(super) async fn next(&mut self, port: &NativeInference, lease: &Lease) -> Result<Update> {
@@ -189,10 +204,12 @@ impl Output {
                     self.stream = None;
                     self.completion = None;
                     segment.finished = true;
-                    let event = json!({"type": "output.finished", "output_epoch": self.epoch,
-                        "segment_id": segment.id, "sample_count": segment.sent});
-                    let id = segment.id;
-                    return Ok(Update::Finished(event, self.take_drained(&lease.id, id)));
+                    let (segment, samples) = (segment.id, segment.sent);
+                    return Ok(Update::Finished {
+                        segment,
+                        samples,
+                        receipt: self.take_drained(&lease.id, segment),
+                    });
                 }
                 _ => return Err(ENGINE_FAILED),
             }
@@ -217,15 +234,11 @@ mod tests {
     #[test]
     fn output_rejects_bad_receipts_and_invalidates_epochs() {
         let mut output = Output::default();
-        let first = output.commit("turn", "Hello.", "test").unwrap();
-        assert_eq!(first["segment_id"], 0);
+        assert_eq!(output.commit("turn", "Hello."), Some(0));
         assert!(output.receipt("voice", 0, 0, 1).is_err());
         output.interrupt();
         assert_eq!(output.epoch(), 1);
-        assert_eq!(
-            output.commit("turn", "Goodbye.", "test2").unwrap()["segment_id"],
-            1
-        );
+        assert_eq!(output.commit("turn", "Goodbye."), Some(1));
         assert!(output.receipt("voice", 0, 1, 1).unwrap().is_none());
     }
 
@@ -241,7 +254,7 @@ mod tests {
             ..Output::default()
         };
         output.interrupt();
-        assert_eq!(output.abort_event("requested")["output_epoch"], 1);
+        assert_eq!(output.epoch(), 1);
         {
             let mut abort = std::pin::pin!(output.wait_abort());
             assert!(
@@ -259,8 +272,11 @@ mod tests {
         else {
             panic!("expected a completed abort");
         };
-        assert_eq!(event["output_epoch"], 2);
-        assert_eq!(event["abort"], "acknowledged");
+        let acknowledged = VoiceEvent::OutputInterrupted {
+            output_epoch: 2,
+            abort: Abort::Acknowledged,
+        };
+        assert_eq!(event, acknowledged);
     }
 
     #[test]

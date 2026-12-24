@@ -80,15 +80,14 @@ impl Events for Views {
     fn publish_view<'a>(
         &'a self,
         sid: Option<&'a str>,
-        kind: vis_events::Kind,
         _: u64,
-        fields: vis_events::Fields,
+        payload: vis_events::Payload,
         durable: bool,
     ) -> ApiFuture<'a, ()> {
         self.1.lock().push((
             sid.unwrap_or_default().into(),
-            kind,
-            Value::Object(fields),
+            payload.kind(),
+            json!(payload),
             durable,
         ));
         Box::pin(async { Ok(()) })

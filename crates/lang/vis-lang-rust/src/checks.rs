@@ -1,5 +1,9 @@
 //! Keep formatting and linting off the REPL startup path.
-use crate::{errors::failed, tools::row};
+use crate::{
+    cargo_json::{self, Event, Message, Reason, Severity, Span},
+    errors::failed,
+    tools::row,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -188,13 +192,16 @@ const SHOWN_DIFFERENCES: usize = 4_000;
 fn show_differences(mut value: Value, differences: &str) -> Value {
     let differences = differences.trim_end();
     if !differences.is_empty()
-        && let Some(text) = value["text"].as_str()
+        && let Some(Value::String(text)) = value.get_mut("text")
     {
-        let mut shown: String = differences.chars().take(SHOWN_DIFFERENCES).collect();
-        if shown.len() < differences.len() {
-            shown.push_str("\n… more differences. Give one file in paths to see its lines.");
+        text.push('\n');
+        let end = differences.char_indices().nth(SHOWN_DIFFERENCES);
+        text.push_str(end.map_or(differences, |(at, _)| {
+            differences.get(..at).unwrap_or_default()
+        }));
+        if end.is_some() {
+            text.push_str("\n… more differences. Give one file in paths to see its lines.");
         }
-        value["text"] = json!(format!("{text}\n{shown}"));
     }
     value
 }
@@ -314,37 +321,33 @@ impl Tool for FormatTool {
 
 /// The message with what the compiler prints around it: `mismatched types` alone does not
 /// name the types.
-fn explained(msg: &Value, primary: &Value) -> String {
-    fn said(row: &Value, key: &str) -> Option<String> {
-        let text = row[key].as_str()?.trim();
-        (!text.is_empty()).then(|| text.to_owned())
+fn explained(msg: &Message, primary: &Span) -> String {
+    fn said(text: Option<&String>) -> Option<&str> {
+        let text = text?.trim();
+        (!text.is_empty()).then_some(text)
     }
-    fn rows(row: &Value, key: &str) -> Vec<Value> {
-        row[key].as_array().cloned().unwrap_or_default()
-    }
-    let mut message = said(msg, "message").unwrap_or_default();
-    if let Some(label) = said(primary, "label").filter(|label| !message.contains(label)) {
+    let mut message = said(msg.message.as_ref()).unwrap_or_default().to_owned();
+    if let Some(label) = said(primary.label.as_ref()).filter(|label| !message.contains(label)) {
         message.push_str(&format!(": {label}"));
     }
-    let labels = rows(msg, "spans").into_iter().filter_map(|span| {
-        let label = said(&span, "label").filter(|_| span["is_primary"] != true)?;
-        let line = span["line_start"].as_u64()?;
-        let place = if span["file_name"] == primary["file_name"] {
+    let labels = msg.spans.iter().filter_map(|span| {
+        let label = said(span.label.as_ref()).filter(|_| !span.is_primary)?;
+        let line = span.line_start?;
+        let place = if span.file_name == primary.file_name {
             format!("line {line}")
         } else {
-            format!("{}:{line}", said(&span, "file_name")?)
+            format!("{}:{line}", said(span.file_name.as_ref())?)
         };
         Some(format!("\n  {place}: {label}"))
     });
-    let advice = rows(msg, "children").into_iter().filter_map(|child| {
-        let level = said(&child, "level")?;
+    let advice = msg.children.iter().filter_map(|child| {
+        let level = child.level.as_ref()?;
         // Where a lint is on, and a link to its page, do not help to fix it.
-        let text = said(&child, "message").filter(|text| {
+        let text = said(child.message.as_ref()).filter(|text| {
             !text.starts_with("`#[") && !text.starts_with("for further information visit")
         })?;
-        let spans = rows(&child, "spans");
-        let code = match spans.as_slice() {
-            [span] => said(span, "suggested_replacement"),
+        let code = match child.spans.as_slice() {
+            [span] => said(span.suggested_replacement.as_ref()),
             _ => None,
         };
         let code = code.map_or_else(String::new, |code| format!(": `{code}`"));
@@ -361,37 +364,35 @@ pub(crate) fn diagnostics(output: &str, own: Option<&[String]>) -> Result<LintRe
     let mut findings = Vec::new();
     let mut files = BTreeSet::new();
     for line in output.lines() {
-        let event: Value =
-            serde_json::from_str(line).map_err(|_| failed("Invalid Cargo diagnostic"))?;
-        if event["reason"] != "compiler-message" {
+        let event: Event =
+            cargo_json::line(line).map_err(|_| failed("Invalid Cargo diagnostic"))?;
+        if event.reason != Reason::CompilerMessage {
             continue;
         }
-        let msg = &event["message"];
-        let level = match msg["level"].as_str() {
-            Some("warning") => Level::Warning,
-            Some("error") => Level::Error,
-            _ => continue,
+        let msg = &event.message;
+        let level = match msg.level {
+            Some(Severity::Warning) => Level::Warning,
+            Some(Severity::Error) => Level::Error,
+            Some(Severity::Note | Severity::Help | Severity::Other(_)) | None => continue,
         };
-        if matches!(level, Level::Warning)
-            && own.is_some_and(|own| !own.iter().any(|id| event["package_id"] == **id))
-        {
+        let is_own = |own: &[String]| event.package_id.as_ref().is_some_and(|id| own.contains(id));
+        if matches!(level, Level::Warning) && own.is_some_and(|own| !is_own(own)) {
             continue;
         }
-        let span = msg["spans"]
-            .as_array()
-            .and_then(|spans| spans.iter().find(|s| s["is_primary"] == true))
-            .unwrap_or(&Value::Null);
-        let path = span["file_name"].as_str().unwrap_or_default().to_owned();
+        let nowhere = Span::default();
+        let span = msg.spans.iter().find(|span| span.is_primary);
+        let span = span.unwrap_or(&nowhere);
+        let path = span.file_name.clone().unwrap_or_default();
         if !path.is_empty() {
             files.insert(path.clone());
         }
         findings.push(Diagnostic {
             path,
-            line: span["line_start"].as_u64().unwrap_or_default() as u32,
-            column: span["column_start"].as_u64().unwrap_or_default() as u32,
+            line: span.line_start.unwrap_or_default(),
+            column: span.column_start.unwrap_or_default(),
             level,
             message: explained(msg, span),
-            rule: msg["code"]["code"].as_str().unwrap_or_default().into(),
+            rule: msg.code.code.clone().unwrap_or_default(),
         });
     }
     findings.sort_by(|a, b| {

@@ -1,26 +1,22 @@
 //! Send alerts for new operator events, not journal replay.
-use serde_json::Value;
 use std::sync::Arc;
-use vis_contract::content::{self, Block};
-use vis_events::{Event, Kind};
+use vis_contract::{
+    content,
+    event::{Payload, TurnEnded, ViewOpened},
+    gateway::{RequestKind, TurnSettledStatus},
+    view::InputView,
+};
+use vis_events::Event;
 use vis_gateway_core::{
     Gateway,
     devices::{Alert, AlertData, answer_banner, question_banner},
 };
 
 pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
-    let Some(kind) = event.kind() else { return };
-    let wire = event.as_wire();
-    let input = kind == Kind::ViewOpen && wire["kind"] == "input";
-    let terminal = matches!(
-        kind,
-        Kind::TurnCompleted | Kind::TurnFailed | Kind::TurnInterrupted
-    ) && wire["request_kind"] != "council"
-        && wire["subagent"] != true;
-    if !(input || terminal) {
+    let Some(subject) = event.payload().and_then(subject) else {
         return;
-    }
-    let event = event.clone();
+    };
+    let sid = event.sid().to_owned();
     let spawner = gateway.ports().spawner.clone();
     spawner.spawn(Box::pin(async move {
         let services = gateway.services();
@@ -34,23 +30,22 @@ pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
         if devices.is_empty() || host.status().await.is_ok_and(|s| !s.is_available) {
             return;
         }
-        let sid = event.sid();
-        let wire = event.as_wire();
-        let alert = if input {
-            let form = &wire["view"];
-            let (title, body) =
-                question_banner(form["title"].as_str(), form["description"].as_str());
-            let data = AlertData::ViewOpen {
-                session_id: sid.to_owned(),
-                view_id: wire["view"]["id"].as_str().map(str::to_owned),
-                gateway_id: gateway.instance_id().to_owned(),
-            };
-            Alert { title, body, data }
-        } else {
-            if quiet(&gateway, sid, wire).await {
-                return;
+        let alert = match subject {
+            Subject::Question(form) => {
+                let (title, body) = question_banner(Some(&form.title), form.description.as_deref());
+                let data = AlertData::ViewOpen {
+                    session_id: sid,
+                    view_id: Some(form.id),
+                    gateway_id: gateway.instance_id().to_owned(),
+                };
+                Alert { title, body, data }
             }
-            turn_alert(&gateway, sid, kind, wire).await
+            Subject::Turn(end) => {
+                if quiet(&gateway, &sid, &end).await {
+                    return;
+                }
+                turn_alert(&gateway, &sid, end).await
+            }
         };
         for mut device in devices {
             if let Ok(verdict) = sender.send(device.clone(), alert.clone()).await {
@@ -65,35 +60,55 @@ pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
     }));
 }
 
-async fn turn_alert(gateway: &Gateway, sid: &str, kind: Kind, wire: &Value) -> Alert {
+/// What the user hears about.
+enum Subject {
+    Question(Box<InputView>),
+    Turn(Box<TurnEnded>),
+}
+
+fn subject(payload: Payload) -> Option<Subject> {
+    if let Payload::ViewOpen(ViewOpened::Input { view, .. }) = payload {
+        return Some(Subject::Question(view.into()));
+    }
+    let (Payload::TurnCompleted(end) | Payload::TurnFailed(end) | Payload::TurnInterrupted(end)) =
+        payload
+    else {
+        return None;
+    };
+    let is_quiet = end.request_kind == Some(RequestKind::Council) || end.subagent == Some(true);
+    (!is_quiet).then(|| Subject::Turn(end.into()))
+}
+
+async fn turn_alert(gateway: &Gateway, sid: &str, end: Box<TurnEnded>) -> Alert {
     let facts = gateway.services().store.session_get(sid.into()).await;
     let title = facts.ok().flatten().and_then(|f| f.session.title);
-    let answer = if kind == Kind::TurnInterrupted {
-        wire["error"].as_str().unwrap_or_default().to_owned()
-    } else {
-        content::text(&Block::read_all(wire["content"].clone()).unwrap_or_default())
+    let status = match end.status {
+        TurnSettledStatus::Failed => "failed",
+        TurnSettledStatus::Interrupted => "interrupted",
+        TurnSettledStatus::Completed
+        | TurnSettledStatus::Cancelled
+        | TurnSettledStatus::Sent
+        | TurnSettledStatus::Suspended => "completed",
     };
-    let failed = kind != Kind::TurnCompleted;
-    let (title, body) = answer_banner(title.as_deref(), Some(&answer), failed);
-    let status = if kind == Kind::TurnFailed {
-        "failed"
-    } else if kind == Kind::TurnInterrupted {
-        "interrupted"
+    let answer = if end.status == TurnSettledStatus::Interrupted {
+        end.error.unwrap_or_default()
     } else {
-        "completed"
+        content::text(&end.content.unwrap_or_default())
     };
+    let (title, body) = answer_banner(title.as_deref(), Some(&answer), status != "completed");
     let data = AlertData::TurnEnd {
         session_id: sid.to_owned(),
-        turn_id: wire["turn_id"].as_str().map(str::to_owned),
+        turn_id: Some(end.turn_id.as_str().to_owned()),
         status,
         gateway_id: gateway.instance_id().to_owned(),
     };
     Alert { title, body, data }
 }
 
-async fn quiet(gateway: &Gateway, sid: &str, wire: &Value) -> bool {
-    let Some(id) = wire["idempotency_key"]
-        .as_str()
+async fn quiet(gateway: &Gateway, sid: &str, end: &TurnEnded) -> bool {
+    let Some(id) = end
+        .idempotency_key
+        .as_deref()
         .and_then(|key| key.strip_prefix("automation-"))
     else {
         return false;

@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 use vis_lang::fs::PathExt as _;
 
-use serde_json::Value;
+use serde::{Deserialize, Deserializer};
 use vis_extension::{CallContext, Error};
 use vis_lang::{Diagnostic, Level, LintResult};
 
-use crate::{errors, ruff, shell};
+use crate::{errors, or_default, ruff, shell};
 
 pub(crate) const SOURCE_SKIPPED: &str = "ruff; type check skipped: source has no project file";
 const MISSING: &str = "ruff; type check skipped: no usable project pyright, mypy, or ty";
@@ -19,6 +19,74 @@ const THREADS_FROM: usize = 40;
 
 /// The exit code of Pyright for a command line it does not know.
 const PYRIGHT_BAD_OPTION: i32 = 4;
+
+/// What `pyright --outputjson` prints.
+#[derive(Deserialize)]
+struct PyrightReport {
+    #[serde(rename = "generalDiagnostics")]
+    findings: Vec<PyrightFinding>,
+}
+
+#[derive(Deserialize)]
+struct PyrightFinding {
+    #[serde(default, deserialize_with = "or_default")]
+    file: String,
+    #[serde(default, deserialize_with = "or_default")]
+    range: PyrightRange,
+    #[serde(deserialize_with = "level")]
+    severity: Level,
+    message: String,
+    #[serde(default, deserialize_with = "or_default")]
+    rule: String,
+}
+
+#[derive(Default, Deserialize)]
+struct PyrightRange {
+    #[serde(default, deserialize_with = "or_default")]
+    start: PyrightPosition,
+}
+
+/// Both numbers count from zero.
+#[derive(Default, Deserialize)]
+struct PyrightPosition {
+    #[serde(default, deserialize_with = "or_default")]
+    line: Option<u32>,
+    #[serde(default, deserialize_with = "or_default")]
+    character: Option<u32>,
+}
+
+/// One line of `mypy --output=json`. The column counts from zero.
+#[derive(Deserialize)]
+struct MypyFinding {
+    #[serde(default, deserialize_with = "or_default")]
+    file: String,
+    #[serde(default, deserialize_with = "or_default")]
+    line: u32,
+    #[serde(default, deserialize_with = "or_default")]
+    column: Option<u32>,
+    #[serde(deserialize_with = "level")]
+    severity: Level,
+    message: String,
+    #[serde(default, deserialize_with = "or_default")]
+    code: String,
+}
+
+fn level<'de, D: Deserializer<'de>>(from: D) -> Result<Level, D::Error> {
+    Ok(level_of(&String::deserialize(from)?))
+}
+
+fn level_of(severity: &str) -> Level {
+    match severity {
+        "error" => Level::Error,
+        "warning" => Level::Warning,
+        _ => Level::Info,
+    }
+}
+
+/// A number that counts from one. An absent number is zero.
+fn from_one(at: Option<u32>) -> u32 {
+    at.map_or(0, |at| at.saturating_add(1))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Checker {
@@ -107,39 +175,30 @@ impl Checker {
     fn parse(self, report: &str, root: &Path) -> Option<Vec<Diagnostic>> {
         match self {
             Self::Pyright => {
-                let report: Value = serde_json::from_str(report).ok()?;
-                report
-                    .get("generalDiagnostics")?
-                    .as_array()?
-                    .iter()
-                    .map(|row| {
-                        let start = &row["range"]["start"];
-                        Some(diagnostic(
-                            root,
-                            row["file"].as_str().unwrap_or_default(),
-                            position(&start["line"], 1),
-                            position(&start["character"], 1),
-                            row["severity"].as_str()?,
-                            row["message"].as_str()?,
-                            row["rule"].as_str().unwrap_or_default(),
-                        ))
-                    })
-                    .collect()
+                let report: PyrightReport = serde_json::from_str(report).ok()?;
+                let findings = report.findings.into_iter().map(|row| Diagnostic {
+                    path: ruff::display_path(&row.file, root),
+                    line: from_one(row.range.start.line),
+                    column: from_one(row.range.start.character),
+                    level: row.severity,
+                    message: row.message,
+                    rule: row.rule,
+                });
+                Some(findings.collect())
             }
             Self::Mypy => report
                 .lines()
                 .filter(|line| !line.trim().is_empty())
                 .map(|line| {
-                    let row: Value = serde_json::from_str(line).ok()?;
-                    Some(diagnostic(
-                        root,
-                        row["file"].as_str().unwrap_or_default(),
-                        position(&row["line"], 0),
-                        position(&row["column"], 1),
-                        row["severity"].as_str()?,
-                        row["message"].as_str()?,
-                        row["code"].as_str().unwrap_or_default(),
-                    ))
+                    let row: MypyFinding = serde_json::from_str(line).ok()?;
+                    Some(Diagnostic {
+                        path: ruff::display_path(&row.file, root),
+                        line: row.line,
+                        column: from_one(row.column),
+                        level: row.severity,
+                        message: row.message,
+                        rule: row.code,
+                    })
                 })
                 .collect(),
             Self::Ty => report
@@ -152,43 +211,18 @@ impl Checker {
                     let column = fields.next()?.parse().ok()?;
                     let line = fields.next()?.parse().ok()?;
                     let path = fields.next()?;
-                    Some(diagnostic(
-                        root, path, line, column, severity, message, rule,
-                    ))
+                    Some(Diagnostic {
+                        path: ruff::display_path(path, root),
+                        line,
+                        column,
+                        level: level_of(severity),
+                        message: message.to_owned(),
+                        rule: rule.to_owned(),
+                    })
                 })
                 .collect::<Vec<_>>()
                 .into(),
         }
-    }
-}
-
-fn position(value: &Value, offset: u32) -> u32 {
-    value
-        .as_u64()
-        .and_then(|n| u32::try_from(n).ok())
-        .map_or(0, |n| n.saturating_add(offset))
-}
-
-fn diagnostic(
-    root: &Path,
-    path: &str,
-    line: u32,
-    column: u32,
-    severity: &str,
-    message: &str,
-    rule: &str,
-) -> Diagnostic {
-    Diagnostic {
-        path: ruff::display_path(path, root),
-        line,
-        column,
-        level: match severity {
-            "error" => Level::Error,
-            "warning" => Level::Warning,
-            _ => Level::Info,
-        },
-        message: message.to_owned(),
-        rule: rule.to_owned(),
     }
 }
 

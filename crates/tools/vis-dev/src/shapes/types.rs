@@ -264,6 +264,14 @@ impl<'a> Types<'a> {
             read.bounds.push("only `true`".to_owned());
             return Ok(read);
         }
+        if let Some(number) = schema.get("const").and_then(Value::as_u64)
+            && schema.get("type") == Some(&Value::from("integer"))
+        {
+            only(at, schema, &["const", "type"])?;
+            let mut read = Read::of(Kind::Unsigned);
+            read.bounds.push(format!("only {number}"));
+            return Ok(read);
+        }
         let types: Vec<&str> = match schema.get("type") {
             None => Vec::new(),
             Some(Value::String(kind)) => vec![kind],
@@ -636,11 +644,26 @@ impl<'a> Types<'a> {
         }
     }
 
+    fn check_form(&self, union: &At, schema: &Map<String, Value>, shape: &At) -> Result<()> {
+        let (forms, _) = rows(union, schema, "oneOf")?;
+        let forms = forms.iter().map(|form| self.documents.resolved(form));
+        if forms.collect::<Result<Vec<_>>>()?.contains(shape) {
+            return Ok(());
+        }
+        union.refuse(format_args!("{shape} is no form of this union"))
+    }
+
     /// A copy of a recursive shape may have fewer optional fields, and no other difference.
+    /// A union stands for one of its own forms.
     fn check_same(&mut self) -> Result<()> {
         for (file, copy, shape) in self.same {
             let (copy, shape) = (At::new(file, copy), At::new(file, shape));
             if !self.items.contains_key(&shape) {
+                continue;
+            }
+            let schema = self.documents.object(&copy)?;
+            if schema.contains_key("oneOf") {
+                self.check_form(&copy, schema, &shape)?;
                 continue;
             }
             let fields = self.fields(&shape, &[], None)?;

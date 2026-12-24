@@ -1,10 +1,13 @@
 //! Read one recording at a time from the committed turn, not from public descriptors.
 use super::{NativeTurns, Run, TurnPolicy, driver::CallRequest};
 use crate::store::Untold;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{collections::BTreeMap, future::poll_fn, sync::Arc, time::Duration};
 use vis_codec::lock::Lock;
-use vis_contract::voice::{SpeechJob, SpeechPhase};
+use vis_contract::{
+    event::TurnFile,
+    voice::{SpeechJob, SpeechPhase},
+};
 use vis_engine::media::{Media, Recording, Skipped};
 use vis_gateway_core::ports::{Direction, Inference, SpeechBatch};
 use vis_llm_providers::canonical::{Content, Message};
@@ -82,17 +85,15 @@ pub(super) async fn prepare(
     host: &NativeTurns,
     run: &Run,
     queued: Option<&str>,
-    attachments: &[Value],
+    attachments: &[TurnFile],
 ) -> Media {
     let mut media = Media::default();
     let audio: Vec<_> = attachments
         .iter()
         .enumerate()
         .filter(|(_, row)| {
-            row["native_input"] != true
-                && row["media_type"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("audio/"))
+            let media_type = row.media_type.as_deref();
+            row.native_input != Some(true) && media_type.is_some_and(|s| s.starts_with("audio/"))
         })
         .collect();
     if audio.is_empty() {
@@ -110,12 +111,13 @@ pub(super) async fn prepare(
         .unwrap_or_default();
     for (position, row) in audio {
         let recording = match saved.iter().map(|a| &a.info).find(|a| {
-            usize::try_from(a.position).ok() == Some(position) && a.media_type == row["media_type"]
+            usize::try_from(a.position).ok() == Some(position)
+                && row.media_type.as_deref() == Some(a.media_type.as_str())
         }) {
             Some(info) => recognize(host, run, info).await,
             None => Recording::Unavailable,
         };
-        let label = row["filename"].as_str().unwrap_or("recording");
+        let label = row.filename.as_deref().unwrap_or("recording");
         media.skipped.push(Skipped::sound(label.into(), recording));
     }
     media

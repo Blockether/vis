@@ -49,6 +49,11 @@ use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigSources, Sandboxes};
 use vis_contract::{activity::Projection, agents::Agent, calls::Unfinished, config::Sandbox};
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use vis_contract::{
+    event::{Notification, Payload},
+    gateway::{NoticeLevel, Reach},
+};
 use vis_engine::{
     context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
     driver::{Cancel, Invocation, Run, Tools},
@@ -2001,21 +2006,18 @@ impl LazyWorker {
             return;
         };
         let sid = &self.facts.session.id;
-        let fields = vis_events::Fields::from_iter([
-            ("text".into(), json!(warning)),
-            ("level".into(), json!("warn")),
-            ("scope".into(), json!("session")),
-            ("notice_id".into(), json!(id)),
-        ]);
-        if let Some(fields) = gw.events().hold_notice(sid, fields)
+        let notice = Notification {
+            notice_id: Some(id.to_owned()),
+            ..Notification::new(warning.to_owned(), NoticeLevel::Warn, Reach::Session)
+        };
+        if let Some(notice) = gw.events().hold_notice(sid, notice)
             && let Err(error) = gw
                 .services()
                 .events
                 .publish_view(
                     Some(sid),
-                    vis_events::Kind::Notification,
                     gw.ports().clock.wall_ms(),
-                    fields,
+                    Payload::Notification(notice),
                     false,
                 )
                 .await

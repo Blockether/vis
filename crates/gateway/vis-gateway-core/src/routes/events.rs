@@ -18,7 +18,10 @@ use std::{
     task::{Context, Poll},
 };
 use vis_codec::sse;
-use vis_contract::view::{ViewEvent, ViewEvents};
+use vis_contract::{
+    event::{Notification, Payload},
+    view::{ViewEvent, ViewEvents},
+};
 use vis_events::{JobKind, Sleep, Sse, StreamClock, StreamOptions, session_id, since_cursor};
 
 mod attach;
@@ -334,7 +337,7 @@ impl ExtensionSession<'_> {
 struct NoticeBatch<'a> {
     hub: &'a vis_events::Hub,
     sid: &'a str,
-    pending: VecDeque<vis_events::Fields>,
+    pending: VecDeque<Notification>,
 }
 
 impl Drop for NoticeBatch<'_> {
@@ -353,15 +356,10 @@ impl Gateway {
             pending: hub.take_notices(sid).into(),
         };
         while let Some(notice) = batch.pending.front().cloned() {
+            let notice = Payload::Notification(notice);
             self.services()
                 .events
-                .publish_view(
-                    Some(sid),
-                    vis_events::Kind::Notification,
-                    stamp,
-                    notice,
-                    false,
-                )
+                .publish_view(Some(sid), stamp, notice, false)
                 .await?;
             batch.pending.pop_front();
         }

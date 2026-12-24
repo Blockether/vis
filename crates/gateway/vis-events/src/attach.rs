@@ -1,18 +1,23 @@
 //! Bounded state of a running turn for attach.
 
-use crate::{Event, Kind};
+use crate::{
+    Event, Kind, Payload,
+    event::{frame, is_tick},
+};
 
 #[cfg(test)]
 mod fixtures;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 use vis_codec::wire::canonical_json_len;
 use vis_contract::{
-    gateway::{
-        BlockUpdated, Step, StepBlock, StepRevision, StepStatus, StepText, StepTextField,
-        StepUpdated, TraceRun,
+    event::{
+        BlockUpdated, SessionAttached, StepText, StepTextField, StepUpdated, TurnProgress,
+        TurnStarted,
     },
+    foreign,
+    gateway::{AttachTranscript, Step, StepBlock, StepRevision, StepStatus, TraceRun},
     ids::StepId,
 };
 
@@ -43,22 +48,24 @@ impl Default for AttachLimits {
     }
 }
 
-fn frame_kind(frame: &Value) -> &str {
-    let key = if frame["type"] == "event.elided" {
-        "event_type"
-    } else {
-        "type"
-    };
-    frame[key].as_str().unwrap_or_default()
-}
-
-fn stream_kind(kind: &str) -> bool {
-    Kind::from_name(kind).is_some_and(Kind::is_turn_stream)
+/// The kind of event that a frame has. An elided frame names the one that it stands for.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named<'a> {
+    #[serde(borrow, rename = "type", deserialize_with = "foreign::text")]
+    name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    event_type: Cow<'a, str>,
 }
 
 pub(crate) fn stream_frame(frame: &Value) -> bool {
-    let kind = frame_kind(frame);
-    stream_kind(kind) || kind.starts_with("chunk.")
+    let named: Named<'_> = foreign::view(frame);
+    let name = if named.name == Kind::EventElided.wire() {
+        named.event_type
+    } else {
+        named.name
+    };
+    Kind::from_wire(&name).is_some_and(Kind::is_turn_stream) || name.starts_with("chunk.")
 }
 
 pub(crate) fn bytes(frame: &Value) -> usize {
@@ -253,17 +260,6 @@ fn cut_other_fields(value: &mut Value, size: usize, cap: usize) -> Option<usize>
     Some(bytes(value))
 }
 
-/// The fields of an event without its envelope.
-fn payload(frame: &Value) -> Value {
-    let mut payload = frame.clone();
-    if let Some(fields) = payload.as_object_mut() {
-        for key in ["schema", "type", "seq", "session_id", "ts"] {
-            fields.shift_remove(key);
-        }
-    }
-    payload
-}
-
 /// Put the revision of one step at its position.
 fn place(steps: &mut Vec<StepRevision>, row: StepRevision) {
     match steps.binary_search_by_key(&row.position, |held| held.position) {
@@ -280,19 +276,18 @@ fn place(steps: &mut Vec<StepRevision>, row: StepRevision) {
 /// and the open step, whole.
 #[derive(Clone, Debug)]
 pub struct LiveTurn {
-    turn_id: String,
-    start: Value,
+    start: TurnStarted,
     is_start_truncated: bool,
     steps: Vec<StepRevision>,
     /// The open step, or the last closed one. `None` after a change that did not fit it.
     step: Option<Step>,
-    progress: Option<Value>,
+    progress: Option<TurnProgress>,
     max_step_bytes: usize,
 }
 
 impl LiveTurn {
     pub fn turn_id(&self) -> &str {
-        &self.turn_id
+        self.start.turn_id.as_str()
     }
 
     /// The open step of the turn, or its last closed one.
@@ -310,11 +305,12 @@ impl LiveTurn {
     }
 
     fn start(event: &Arc<Event>, limits: AttachLimits) -> Option<Self> {
-        let turn = event.as_wire()["turn_id"].as_str()?;
         let (seeded, _, is_start_truncated) = seed(event, limits.max_seed_bytes)?;
+        // The start of an older gateway can have a field that does not fit. Its turn runs too.
+        let start = TurnStarted::deserialize(seeded.as_wire());
+        let bare = || Some(TurnStarted::new(event.turn_id()?.as_ref().into()));
         Some(Self {
-            turn_id: turn.into(),
-            start: payload(seeded.as_wire()),
+            start: start.ok().or_else(bare)?,
             is_start_truncated,
             steps: Vec::new(),
             step: None,
@@ -334,36 +330,36 @@ impl LiveTurn {
             *state = None;
             return;
         }
-        let value = event.as_wire();
-        let turn = value["turn_id"].as_str();
-        let Some(held) = state.as_mut().filter(|s| Some(s.turn_id.as_str()) == turn) else {
+        let Some(kind) = event.kind() else {
             return;
         };
-        match event.kind() {
-            Some(kind) if kind.is_terminal() => *state = None,
-            Some(Kind::StepUpdated) => {
-                if let Ok(event) = StepUpdated::deserialize(value) {
-                    Arc::make_mut(held).updated(event);
-                }
-            }
-            Some(Kind::BlockUpdated) => {
-                if let Ok(event) = BlockUpdated::deserialize(value) {
-                    Arc::make_mut(held).changed(Change::from(event));
-                }
-            }
-            Some(Kind::StepText) => {
-                if let Ok(event) = StepText::deserialize(value) {
-                    Arc::make_mut(held).changed(Change::from(event));
-                }
-            }
-            Some(Kind::TurnProgress)
-                if !["silent_ms", "busy_ms", "deadline_in_ms"]
-                    .into_iter()
-                    .any(|k| value.get(k).is_some()) =>
-            {
-                Arc::make_mut(held).progress = Some(payload(value));
-            }
-            _ => {}
+        let turn = event.turn_id();
+        let Some(held) = state
+            .as_mut()
+            .filter(|s| Some(s.turn_id()) == turn.as_deref())
+        else {
+            return;
+        };
+        if kind.is_terminal() {
+            *state = None;
+        } else if kind.is_turn_stream()
+            && let Some(payload) = event.payload()
+        {
+            Arc::make_mut(held).follow(payload);
+        }
+    }
+
+    fn follow(&mut self, payload: Payload) {
+        if let Payload::StepUpdated(event) = payload {
+            self.updated(event);
+        } else if let Payload::BlockUpdated(event) = payload {
+            self.changed(Change::from(event));
+        } else if let Payload::StepText(event) = payload {
+            self.changed(Change::from(event));
+        } else if let Payload::TurnProgress(progress) = payload
+            && !is_tick(&progress)
+        {
+            self.progress = Some(progress);
         }
     }
 
@@ -389,31 +385,19 @@ impl LiveTurn {
         }
     }
 
-    /// The `attach_transcript` of this turn.
-    pub fn wire(&self) -> Value {
-        let mut wire = json!({"turn_id":self.turn_id,"start":self.start,"steps":self.steps});
-        let open_step = self
-            .step
-            .as_ref()
-            .filter(|step| step.status == StepStatus::Running)
-            .map(|step| json!(step))
-            .filter(|step| bytes(step) <= self.max_step_bytes);
-        let optional = [
-            (
-                "is_start_truncated",
-                self.is_start_truncated.then_some(Value::Bool(true)),
-            ),
-            ("open_step", open_step),
-            ("progress", self.progress.clone()),
-        ];
-        if let Some(fields) = wire.as_object_mut() {
-            fields.extend(
-                optional
-                    .into_iter()
-                    .filter_map(|(key, value)| Some((key.to_owned(), value?))),
-            );
+    pub fn transcript(&self) -> AttachTranscript {
+        let running = |step: &&Step| step.status == StepStatus::Running;
+        let fits = |step: &&Step| bytes(&json!(step)) <= self.max_step_bytes;
+        AttachTranscript {
+            is_start_truncated: self.is_start_truncated.then_some(true),
+            open_step: self.step.as_ref().filter(running).filter(fits).cloned(),
+            progress: self.progress.clone(),
+            ..AttachTranscript::new(
+                self.start.turn_id.clone(),
+                self.start.clone(),
+                self.steps.clone(),
+            )
         }
-        wire
     }
 }
 
@@ -513,58 +497,54 @@ impl AttachRequest {
     }
 }
 
+/// The first frame of an attached session. `missed` has the number of each row.
 pub fn attached_frame(
     limits: AttachLimits,
     request: &AttachRequest,
     epoch: &str,
     head: u64,
     ts: u64,
-    state: Value,
-    missed: Option<Vec<Value>>,
-) -> Value {
-    let is_live = !state.is_null();
+    turn: Option<AttachTranscript>,
+    missed: Option<Vec<(u64, Value)>>,
+) -> SessionAttached {
     let prefix = format!("id: {head}\nevent: session.attached\ndata: \n\n");
-    let fits =
-        |frame: &Value| bytes(frame).saturating_add(prefix.len()) <= limits.max_sse_frame_bytes;
-    let mut frame = Value::Object(serde_json::Map::from_iter([
-        ("type".into(), json!("session.attached")),
-        ("session_id".into(), json!(request.session_id)),
-        ("attach_id".into(), json!(request.attach_id)),
-        ("epoch".into(), json!(epoch)),
-        ("seq".into(), json!(head)),
-        ("is_live".into(), json!(is_live)),
-        ("reset".into(), json!(true)),
-        ("turn".into(), state),
-        ("server_time_ms".into(), json!(ts)),
-    ]));
+    let fits = |attached: &SessionAttached| {
+        let frame = frame(Kind::SessionAttached, attached);
+        bytes(&frame).saturating_add(prefix.len()) <= limits.max_sse_frame_bytes
+    };
+    let mut attached = SessionAttached {
+        session_id: request.session_id.as_str().into(),
+        attach_id: request.attach_id,
+        epoch: epoch.to_owned(),
+        seq: head,
+        reset: true,
+        is_live: turn.is_some(),
+        server_time_ms: ts,
+        missed: None,
+        turn,
+    };
     if let Some(mut rows) = missed {
-        rows.retain(|e| {
-            !stream_frame(e)
-                && request.resume.as_ref().is_some_and(|(after, _)| {
-                    e["seq"].as_u64().is_some_and(|s| s > *after && s <= head)
-                })
+        let after = request.resume.as_ref().map(|(after, _)| *after);
+        rows.retain(|(seq, row)| {
+            !stream_frame(row) && after.is_some_and(|after| *seq > after && *seq <= head)
         });
         if rows.len() <= limits.max_missed_events
-            && rows.iter().map(bytes).sum::<usize>() <= limits.max_missed_bytes
+            && rows.iter().map(|(_, row)| bytes(row)).sum::<usize>() <= limits.max_missed_bytes
         {
-            rows.sort_unstable_by_key(|e| e["seq"].as_u64());
-            if let Some(fields) = frame.as_object_mut() {
-                fields.insert("reset".into(), json!(false));
-                fields.insert("missed".into(), json!(rows));
-            }
-            if !fits(&frame)
-                && let Some(fields) = frame.as_object_mut()
-            {
-                fields.shift_remove("missed");
-                fields.insert("reset".into(), json!(true));
+            rows.sort_unstable_by_key(|(seq, _)| *seq);
+            attached.missed = Some(rows.into_iter().map(|(_, row)| row).collect());
+            attached.reset = false;
+            if !fits(&attached) {
+                attached.missed = None;
+                attached.reset = true;
             }
         }
     }
     // A long turn has many revisions. The client reads an open step that is absent.
-    if !fits(&frame)
-        && let Some(turn) = frame.get_mut("turn").and_then(Value::as_object_mut)
+    if !fits(&attached)
+        && let Some(turn) = &mut attached.turn
     {
-        turn.shift_remove("open_step");
+        turn.open_step = None;
     }
-    frame
+    attached
 }

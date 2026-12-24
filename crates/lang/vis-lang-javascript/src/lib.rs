@@ -13,12 +13,57 @@
 use vis_lang::fs::PathExt as _;
 mod check;
 mod format;
+mod json;
 mod repl;
 mod runner;
 mod runtime;
-use serde_json::Value;
+use json::{one_or_many, or_default};
+use serde::Deserialize;
+use serde_json::{Map, Value};
 use std::time::Duration;
 use vis_extension::{CallContext, Error, Extension, HandlerFuture, Result, Tool, encode_result};
+
+/// The arguments of every tool but `format`. A value of another type counts as absent,
+/// except for the two that a tool checks itself.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Args {
+    #[serde(deserialize_with = "or_default")]
+    cwd: String,
+    #[serde(deserialize_with = "one_or_many")]
+    paths: Vec<String>,
+    #[serde(deserialize_with = "or_default")]
+    keyword: String,
+    max_failures: Option<Value>,
+    timeout: Option<Value>,
+    #[serde(deserialize_with = "or_default")]
+    lint: Option<bool>,
+    #[serde(deserialize_with = "or_default")]
+    runtime: String,
+    #[serde(deserialize_with = "or_default")]
+    nest: String,
+    #[serde(deserialize_with = "or_default")]
+    init: bool,
+    #[serde(deserialize_with = "or_default")]
+    env_file: String,
+    #[serde(deserialize_with = "or_default")]
+    code: Option<String>,
+}
+
+impl Args {
+    /// `timeout` in seconds, or `default` when it is absent.
+    fn timeout(&self, default: f64) -> Result<Duration> {
+        let refused = || fault("timeout must be a positive number of seconds");
+        let seconds = match &self.timeout {
+            None => default,
+            Some(value) => value
+                .as_f64()
+                .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                .ok_or_else(refused)?,
+        };
+        Duration::try_from_secs_f64(seconds).map_err(|_| refused())
+    }
+}
 
 struct Method(&'static str);
 impl Tool for Method {
@@ -28,21 +73,19 @@ impl Tool for Method {
     fn namespace(&self) -> Option<&'static str> {
         Some("js")
     }
-    fn call<'a>(&'a self, cx: &'a CallContext, args: Value) -> HandlerFuture<'a> {
+    fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let base = cx
                 .session_root()
                 .await?
                 .ok_or_else(|| fault("Missing session root"))?;
             if self.0 == "format" {
-                return encode_result(format::run(cx, &base, &args).await?).map(vis_lang::present);
+                return encode_result(format::run(cx, &base, &given).await?).map(vis_lang::present);
             }
-            let cwd = text(&args, "cwd");
+            let args = Args::deserialize(&given).unwrap_or_default();
+            let cwd = args.cwd.as_str();
             if matches!(self.0, "check" | "run_tests") {
-                let first = args["paths"]
-                    .as_str()
-                    .or_else(|| args["paths"].get(0)?.as_str())
-                    .unwrap_or_default();
+                let first = args.paths.first().map_or("", String::as_str);
                 let start = base.join(if cwd.is_empty() { first } else { cwd });
                 let start = start.real().unwrap_or(start);
                 let here = if start.file_exists() {
@@ -62,12 +105,12 @@ impl Tool for Method {
                     return encode_result(check::run(cx, &root, &args).await?)
                         .map(vis_lang::present);
                 }
-                let selected = runtime::select(&root, text(&args, "runtime"))?;
-                return encode_result(runner::tests(cx, &root, &args, selected).await?)
+                let selected = runtime::select(&root, &args.runtime)?;
+                return encode_result(runner::tests(cx, &root, &given, selected).await?)
                     .map(vis_lang::present);
             }
             let root = base.join(cwd).real()?;
-            if self.0 == "repl_eval" && args["code"].is_string() {
+            if self.0 == "repl_eval" && args.code.is_some() {
                 repl::warm(cx, &root).await;
             }
             repl::call(cx, self.0, &root, &args)
@@ -77,34 +120,28 @@ impl Tool for Method {
     }
     /// The method row of this tool in `declaration.json`.
     fn declaration(&self) -> Result<Value> {
-        declaration()["groups"]
-            .as_array()
+        #[derive(Deserialize)]
+        struct Declaration {
+            groups: Vec<Group>,
+        }
+        #[derive(Deserialize)]
+        struct Group {
+            methods: Vec<Map<String, Value>>,
+        }
+        let declaration =
+            Declaration::deserialize(declaration()).map_err(|_| Error::InvalidResult)?;
+        let mut methods = declaration
+            .groups
             .into_iter()
-            .flatten()
-            .filter_map(|group| group["methods"].as_array())
-            .flatten()
-            .find(|method| method["id"] == self.0)
-            .cloned()
+            .flat_map(|group| group.methods);
+        methods
+            .find(|method| method.get("id").is_some_and(|id| id == self.0))
+            .map(Value::Object)
             .ok_or_else(|| fault(format!("declaration.json does not declare {}", self.0)))
     }
 }
-fn text<'a>(args: &'a Value, key: &str) -> &'a str {
-    args[key].as_str().unwrap_or_default()
-}
 fn fault(message: impl Into<String>) -> Error {
     Error::fault("javascript", message, None)
-}
-/// Read `timeout` in seconds, or `default` when it is absent.
-fn timeout(args: &Value, default: f64) -> Result<Duration> {
-    let seconds = match args.get("timeout") {
-        None | Some(Value::Null) => default,
-        Some(value) => value
-            .as_f64()
-            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-            .ok_or_else(|| fault("timeout must be a positive number of seconds"))?,
-    };
-    Duration::try_from_secs_f64(seconds)
-        .map_err(|_| fault("timeout must be a positive number of seconds"))
 }
 /// The package declaration: name, alias, prompt, permissions and tool groups.
 #[expect(
@@ -112,11 +149,12 @@ fn timeout(args: &Value, default: f64) -> Result<Duration> {
     reason = "The text ships in the binary, and a test reads it."
 )]
 pub fn declaration() -> Value {
-    let mut value: Value = serde_json::from_str(vis_lang::language_text!("declaration.json"))
-        .expect("declaration.json is valid JSON");
-    value["version"] = env!("CARGO_PKG_VERSION").into();
-    value["prompt"] = vis_lang::PROMPT.into();
-    value
+    let mut fields: Map<String, Value> =
+        serde_json::from_str(vis_lang::language_text!("declaration.json"))
+            .expect("declaration.json is valid JSON");
+    fields.insert("version".into(), env!("CARGO_PKG_VERSION").into());
+    fields.insert("prompt".into(), vis_lang::PROMPT.into());
+    fields.into()
 }
 
 /// The JavaScript tools with the shared language prompt.

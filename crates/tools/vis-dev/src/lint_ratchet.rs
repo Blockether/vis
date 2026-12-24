@@ -9,7 +9,8 @@
 //! share `[workspace.lints]`, so each crate root denies them for non-test code instead.
 //! The ratchet also catches a new crate without that attribute.
 
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -232,11 +233,10 @@ fn scan(
             .take()
             .ok_or_else(|| io::Error::other("No Clippy output."))?;
         for line in io::BufReader::new(stdout).lines() {
-            let message: Value = match serde_json::from_str(&line?) {
-                Ok(value) => value,
-                Err(_) => continue,
+            let Ok(event) = serde_json::from_str::<Event>(&line?) else {
+                continue;
             };
-            if let Some((lint, krate, key)) = finding(&message)
+            if let Some((lint, krate, key)) = finding(event)
                 && seen.insert(key)
             {
                 *counts.entry(lint).or_default().entry(krate).or_default() += 1;
@@ -249,65 +249,92 @@ fn scan(
     Ok(counts)
 }
 
-fn finding(message: &Value) -> Option<(String, String, String)> {
-    if message["reason"] != "compiler-message" {
+/// One line of `cargo clippy --message-format=json`. Only the keys that a count needs.
+#[derive(Deserialize)]
+#[serde(tag = "reason", rename_all = "kebab-case")]
+enum Event {
+    CompilerMessage {
+        package_id: String,
+        message: Message,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    code: Option<Code>,
+    spans: Vec<Span>,
+}
+
+#[derive(Deserialize)]
+struct Code {
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct Span {
+    file_name: String,
+    line_start: u32,
+    column_start: u32,
+    is_primary: bool,
+    text: Vec<Line>,
+}
+
+/// One line of a span. The columns count characters from one.
+#[derive(Deserialize)]
+struct Line {
+    text: String,
+    highlight_start: usize,
+    highlight_end: usize,
+}
+
+fn finding(event: Event) -> Option<(String, String, String)> {
+    let Event::CompilerMessage {
+        package_id,
+        message,
+    } = event
+    else {
+        return None;
+    };
+    let lint = message.code?.code;
+    if !LINTS.contains(&lint.as_str()) {
         return None;
     }
-    let lint = message["message"]["code"]["code"].as_str()?;
-    if !LINTS.contains(&lint) {
-        return None;
-    }
-    let spans = message["message"]["spans"].as_array()?;
-    let span = spans
-        .iter()
-        .find(|span| span["is_primary"] == true)
-        .or_else(|| spans.first())?;
-    let krate = package_name(message["package_id"].as_str()?)?;
+    let mut spans = message.spans.iter();
+    let primary = spans.find(|span| span.is_primary);
+    let span = primary.or_else(|| message.spans.first())?;
+    let krate = package_name(&package_id)?;
     let lint = if lint == "clippy::indexing_slicing" && keyed(span) {
-        KEYED
+        KEYED.to_owned()
     } else {
         lint
     };
     let key = format!(
         "{lint} {} {}:{}",
-        span["file_name"].as_str()?,
-        span["line_start"],
-        span["column_start"]
+        span.file_name, span.line_start, span.column_start
     );
-    Some((lint.into(), krate, key))
+    Some((lint, krate, key))
 }
 
 /// The text of a span, such as `value["id"]`.
-fn snippet(span: &Value) -> String {
-    let lines = span["text"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let last = lines.len().saturating_sub(1);
-    lines
-        .iter()
-        .enumerate()
-        .map(|(n, line)| {
-            let text = line["text"].as_str().unwrap_or_default();
-            let from = usize::try_from(line["highlight_start"].as_u64().unwrap_or(1))
-                .unwrap_or(1)
-                .saturating_sub(1);
-            let to = usize::try_from(line["highlight_end"].as_u64().unwrap_or(1))
-                .unwrap_or(1)
-                .saturating_sub(1);
-            let (from, to) = if n == last {
-                (from, to)
-            } else {
-                (from, text.len())
-            };
-            text.get(from..to).unwrap_or_default().to_owned()
-        })
-        .collect()
+fn snippet(span: &Span) -> String {
+    let last = span.text.len().saturating_sub(1);
+    let lines = span.text.iter().enumerate().map(|(n, line)| {
+        let from = line.highlight_start.saturating_sub(1);
+        let to = if n == last {
+            line.highlight_end.saturating_sub(1)
+        } else {
+            line.text.len()
+        };
+        line.text.get(from..to).unwrap_or_default()
+    });
+    lines.collect()
 }
 
 /// An index with a string literal: `value["id"]`. On a JSON value a read gives null
 /// and cannot panic, so it is counted apart from positional indexing.
-fn keyed(span: &Value) -> bool {
+fn keyed(span: &Span) -> bool {
     let text = snippet(span);
     let text = text.trim_end();
     text.ends_with("\"]") && text.contains("[\"")
@@ -342,7 +369,17 @@ mod tests {
 
     #[test]
     fn a_string_key_is_counted_apart() {
-        let span = |text: &str, from: u64, to: u64| json!({"text":[{"text":text,"highlight_start":from,"highlight_end":to}]});
+        let span = |text: &str, highlight_start, highlight_end| Span {
+            file_name: "a.rs".into(),
+            line_start: 1,
+            column_start: 1,
+            is_primary: true,
+            text: vec![Line {
+                text: text.into(),
+                highlight_start,
+                highlight_end,
+            }],
+        };
         for (text, from, to, expected) in [
             ("let a = row[\"id\"];", 9, 18, true),
             ("let a = rows[0];", 9, 16, false),

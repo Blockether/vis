@@ -1,17 +1,55 @@
-use super::{FLOOR_LOCK, record_lock};
-use crate::{Event, Kind};
-use serde_json::{Value, json};
-use std::{fs, io, path::Path};
+//! The files that say which sessions run a turn or wait for the user. Each gateway of a home reads
+//! them.
 
-fn read(path: &Path) -> Option<Value> {
+use super::{FLOOR_LOCK, record_lock};
+use crate::{Event, Kind, Payload};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::json;
+use std::{fs, io, path::Path};
+use vis_contract::{event::ViewOpened, foreign, view::InputView};
+
+/// `live/<session>.json`: the turn that runs.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct LiveMarker {
+    schema: u64,
+    pub session_id: String,
+    #[serde(default, deserialize_with = "foreign::filled")]
+    pub turn_id: Option<String>,
+    #[serde(default)]
+    seq: u64,
+    pub pid: i64,
+    #[serde(default)]
+    started_at: u64,
+}
+
+/// `waiting/<session>.json`: the open requests that this session shows.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct WaitingMarker {
+    schema: u64,
+    pub session_id: String,
+    pub pid: i64,
+    pub requests: Vec<Waiting>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Waiting {
+    id: String,
+    since: u64,
+    /// The session that asked. Another one can show its request.
+    #[serde(default)]
+    session_id: Option<String>,
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-fn write(path: &Path, value: &Value) -> io::Result<()> {
+fn write(path: &Path, marker: &impl Serialize) -> io::Result<()> {
     let mut name = path.as_os_str().to_os_string();
     name.push(format!(".{}.tmp", std::process::id()));
     let scratch = std::path::PathBuf::from(name);
-    let result = fs::write(&scratch, value.to_string()).and_then(|_| fs::rename(&scratch, path));
+    let result =
+        fs::write(&scratch, json!(marker).to_string()).and_then(|_| fs::rename(&scratch, path));
     if result.is_err() {
         let _ = fs::remove_file(scratch);
     }
@@ -40,16 +78,14 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-fn remove_waiting(gateway: &Path, path: &Path, keep: impl Fn(&Value) -> bool) {
+fn remove_waiting(gateway: &Path, path: &Path, keep: impl Fn(&Waiting) -> bool) {
     let _ = live(&gateway.join("live"), || {
-        if let Some(mut marker) = read(path)
-            && let Some(requests) = marker["requests"].as_array_mut()
-        {
-            let before = requests.len();
-            requests.retain(keep);
-            if requests.is_empty() {
+        if let Some(mut marker) = read::<WaitingMarker>(path) {
+            let before = marker.requests.len();
+            marker.requests.retain(keep);
+            if marker.requests.is_empty() {
                 remove(path)?;
-            } else if requests.len() != before {
+            } else if marker.requests.len() != before {
                 write(path, &marker)?;
             }
         }
@@ -69,7 +105,7 @@ fn clear_raised(gateway: &Path, sid: &str) {
                 .and_then(|v| v.to_str())
                 .unwrap_or_default();
             remove_waiting(gateway, &path, |request| {
-                request["session_id"].as_str().unwrap_or(shown) != sid
+                request.session_id.as_deref().unwrap_or(shown) != sid
             });
         }
     }
@@ -82,68 +118,94 @@ pub(super) fn update(
     written: bool,
     producer_alive: fn(i64) -> bool,
 ) {
-    let sid = event.sid();
-    let frame = event.as_wire();
-    let name = format!("{sid}.json");
-    let live_dir = gateway.join("live");
-    let file = live_dir.join(&name);
-    let waiting_dir = gateway.join("waiting");
-    let waiting_file = waiting_dir.join(name);
     match event.kind() {
-        Some(Kind::TurnStarted) if written && frame["turn_id"].is_string() => {
-            let marker = json!({"schema":1, "session_id":sid, "turn_id":frame["turn_id"],
-                "seq":event.seq(), "pid":pid, "started_at":frame["ts"]});
-            let _ = live(&live_dir, || write(&file, &marker));
-        }
-        Some(kind) if kind.is_terminal() => {
-            let mut cleared = false;
-            let _ = live(&live_dir, || {
-                let eligible = read(&file).is_none_or(|marker| {
-                    marker["turn_id"] == frame["turn_id"]
-                        && match marker["pid"].as_i64() {
-                            Some(owner) if owner == pid => {
-                                marker["seq"].as_u64().unwrap_or_default() <= event.seq()
-                            }
-                            Some(owner) => !producer_alive(owner),
-                            None => false,
-                        }
-                });
-                if eligible {
-                    remove(&file)?;
-                    cleared = true;
-                }
-                Ok(())
-            });
-            if cleared {
-                clear_raised(gateway, sid);
+        Some(Kind::TurnStarted) if written => started(gateway, event, pid),
+        Some(Kind::ViewOpen) if written => {
+            if let Some(Payload::ViewOpen(ViewOpened::Input { view, .. })) = event.payload() {
+                asked(gateway, event, pid, view);
             }
         }
-        Some(Kind::ViewOpen) if written && frame["kind"] == "input" => {
-            let view = &frame["view"];
-            let Some(id) = view["id"].as_str() else {
-                return;
-            };
-            let _ = live(&live_dir, || {
-                fs::create_dir_all(&waiting_dir)?;
-                let mut requests = read(&waiting_file)
-                    .filter(|m| m["pid"].as_i64() == Some(pid))
-                    .and_then(|m| m["requests"].as_array().cloned())
-                    .unwrap_or_default();
-                requests.retain(|request| request["id"] != id);
-                requests.push(json!({"id":id, "since":frame["ts"], "session_id":view["session_id"].as_str().unwrap_or(sid)}));
-                write(
-                    &waiting_file,
-                    &json!({"schema":1, "session_id":sid, "pid":pid, "requests":requests}),
-                )
-            });
+        Some(Kind::ViewClose) if written => {
+            let file = gateway
+                .join("waiting")
+                .join(format!("{}.json", event.sid()));
+            let subject = event.subject();
+            if let Some(id) = subject.view_id {
+                remove_waiting(gateway, &file, |request| request.id != id);
+            }
         }
-        Some(Kind::ViewClose) if written && frame["kind"] == "input" => {
-            remove_waiting(gateway, &waiting_file, |request| {
-                request["id"] != frame["view_id"]
-            });
-        }
+        Some(kind) if kind.is_terminal() => ended(gateway, event, pid, producer_alive),
         _ => (),
     }
+}
+
+fn started(gateway: &Path, event: &Event, pid: i64) {
+    let Some(turn_id) = event.turn_id() else {
+        return;
+    };
+    let marker = LiveMarker {
+        schema: 1,
+        session_id: event.sid().to_owned(),
+        turn_id: Some(turn_id.into_owned()),
+        seq: event.seq(),
+        pid,
+        started_at: event.ts(),
+    };
+    let dir = gateway.join("live");
+    let _ = live(&dir, || {
+        write(&dir.join(format!("{}.json", event.sid())), &marker)
+    });
+}
+
+fn ended(gateway: &Path, event: &Event, pid: i64, producer_alive: fn(i64) -> bool) {
+    let dir = gateway.join("live");
+    let file = dir.join(format!("{}.json", event.sid()));
+    let mut cleared = false;
+    let _ = live(&dir, || {
+        let is_over = read::<LiveMarker>(&file).is_none_or(|marker| {
+            let is_ours = marker.pid == pid;
+            marker.turn_id.as_deref() == event.turn_id().as_deref()
+                && if is_ours {
+                    marker.seq <= event.seq()
+                } else {
+                    !producer_alive(marker.pid)
+                }
+        });
+        if is_over {
+            remove(&file)?;
+            cleared = true;
+        }
+        Ok(())
+    });
+    if cleared {
+        clear_raised(gateway, event.sid());
+    }
+}
+
+fn asked(gateway: &Path, event: &Event, pid: i64, view: InputView) {
+    let dir = gateway.join("waiting");
+    let file = dir.join(format!("{}.json", event.sid()));
+    let asker = view.session_id.map(|id| id.as_str().to_owned());
+    let _ = live(&gateway.join("live"), || {
+        fs::create_dir_all(&dir)?;
+        let mut requests = read::<WaitingMarker>(&file)
+            .filter(|marker| marker.pid == pid)
+            .map(|marker| marker.requests)
+            .unwrap_or_default();
+        requests.retain(|request| request.id != view.id);
+        requests.push(Waiting {
+            id: view.id.clone(),
+            since: event.ts(),
+            session_id: Some(asker.unwrap_or_else(|| event.sid().to_owned())),
+        });
+        let marker = WaitingMarker {
+            schema: 1,
+            session_id: event.sid().to_owned(),
+            pid,
+            requests,
+        };
+        write(&file, &marker)
+    });
 }
 
 pub(super) fn forget(gateway: &Path, sid: &str) {

@@ -213,7 +213,7 @@ pub(super) async fn run_extension(
     let markdown = driver::Policy::mask(policy, &run.session_id, &markdown).await;
     let mut outcome = audit(host, run, turn, markdown.clone()).await?;
     if failed {
-        outcome.status = Status::Failed;
+        outcome.status = Settled::Failed;
         outcome.error = Some(markdown);
     }
     Ok(outcome)
@@ -225,8 +225,8 @@ pub(super) async fn progress(
     turn: &Turn,
     cmd: &str,
 ) -> Result<(), RunError> {
-    let payload = slashes::progress(&run.turn_id, turn.position, turn.created_at, cmd);
-    host.publish(&run.session_id, Event::new("turn.progress", payload))
+    let progress = slashes::progress(&run.turn_id, turn.position, turn.created_at, cmd);
+    host.publish(&run.session_id, Payload::TurnProgress(progress))
         .await
 }
 
@@ -254,7 +254,7 @@ pub(super) async fn audit(
         .await
         .map_err(|e| RunError::Store(format!("{e:?}")))?;
     Ok(Outcome {
-        status: Status::Completed,
+        status: Settled::Completed,
         content,
         error: None,
         iteration_count: 1,

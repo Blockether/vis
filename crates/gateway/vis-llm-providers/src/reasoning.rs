@@ -220,12 +220,13 @@ pub fn controls(
             }
             if exact.is_some() || level.is_some() {
                 let enabled = value.is_some() || !is_glm && level.is_some_and(|i| i >= 2);
-                let mut thinking = json!({"type":if enabled { "enabled" } else { "disabled" }});
+                let kind = if enabled { "enabled" } else { "disabled" };
+                let mut thinking = Map::from_iter([("type".to_owned(), json!(kind))]);
                 if is_glm && enabled {
                     // Vis asks the provider to keep earlier thinking across turns.
-                    thinking["clear_thinking"] = false.into();
+                    thinking.insert("clear_thinking".into(), false.into());
                 }
-                body.insert("thinking".into(), thinking);
+                body.insert("thinking".into(), Value::Object(thinking));
             }
         }
         Wire::Gemini => {

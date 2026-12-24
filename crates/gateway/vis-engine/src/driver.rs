@@ -5,7 +5,7 @@ use crate::{
     media::Media,
     prompt::mark_cache,
     provider_failure::Failure,
-    queue::{Event, Status, Turn},
+    queue::Turn,
     reducer::{AnswerGate, Outcome, Reducer, Settled, Streamed, bounded, error_block},
     step_view::{Change, StepViews, Steps, form_block},
     transcript::{
@@ -30,11 +30,17 @@ use vis_contract::{
     activity::Projection,
     calls::Unfinished,
     content::Block,
+    event::{
+        ContextUpdated, Payload, StepTextField, TurnEnded, TurnFile, TurnProgress,
+        TurnProgressError, TurnStarted,
+    },
     gateway::{
-        self, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus, StepTextField,
-        StepUserInput,
+        self, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus, StepUserInput,
+        TurnSettledStatus as Status,
     },
     ids::{BlockId, StepId},
+    nullable::Nullable,
+    open::Object,
 };
 use vis_llm_providers::{
     canonical::{
@@ -232,7 +238,7 @@ pub trait Journal: Send + Sync {
 pub trait Events: Send + Sync {
     /// The host adds the session envelope and suppresses writes after run replacement.
     /// Only turn.progress is transient in this slice.
-    fn emit<'a>(&'a self, run: &'a Run, event: Event) -> BoxFuture<'a, Result<(), RunError>>;
+    fn emit<'a>(&'a self, run: &'a Run, event: Payload) -> BoxFuture<'a, Result<(), RunError>>;
 }
 
 /// The host refreshes boundaries and supplies requests for the exact provider route.
@@ -256,7 +262,7 @@ pub trait Policy {
     }
     /// Load images and await recording words through the media host. Store full words with the attachment.
     /// A resume passes the stored descriptors and must reuse available transcription.
-    async fn media(&self, _run: &Run, _route: Option<&Route>, _attachments: &[Value]) -> Media {
+    async fn media(&self, _run: &Run, _route: Option<&Route>, _attachments: &[TurnFile]) -> Media {
         Media::default()
     }
     fn active_goal(&self) -> bool {
@@ -359,7 +365,7 @@ pub trait Policy {
         None
     }
     /// The live session snapshot, published after terminal and before queue drain.
-    fn utilization(&self) -> Option<Value> {
+    fn utilization(&self) -> Option<Object> {
         None
     }
 }
@@ -402,7 +408,7 @@ pub struct TurnPlan {
     pub leader_id: Option<String>,
     pub no_output_text: Option<String>,
     pub display_language: Option<String>,
-    pub attachment_descriptors: Vec<Value>,
+    pub attachment_descriptors: Vec<TurnFile>,
     /// Limits of model calls, tokens and repeated failing tool calls.
     pub limits: crate::limits::TurnLimits,
     /// Set on restart even when there are no settled steps.
@@ -580,34 +586,39 @@ struct Driver<'a, P> {
     repeat_stop: Option<String>,
 }
 
+async fn store_view(
+    journal: &dyn Journal,
+    run: &Run,
+    view: Option<StepRecord>,
+) -> Result<(), RunError> {
+    match view {
+        Some(view) => journal.write(run, Record::View(Box::new(view))).await,
+        None => Ok(()),
+    }
+}
+
 impl<P: Policy> Driver<'_, P> {
-    async fn emit(&self, mut event: Event) -> Result<(), RunError> {
-        if matches!(event.kind, "turn.progress" | "chunk.response-parse") {
-            event.payload["created_at"] = json!(self.plan.turn.created_at);
-            if let Some(position) = self.plan.turn.position {
-                event.payload["position"] = json!(position);
-            }
-        }
-        self.ports.events.emit(&self.run, event).await
+    // An event is large. In a box it does not make the future of the whole turn larger.
+    fn emit(&self, event: Payload) -> BoxFuture<'_, Result<(), RunError>> {
+        self.ports.events.emit(&self.run, event)
+    }
+    /// Say what the turn does now.
+    fn progress(&self, mut progress: TurnProgress) -> BoxFuture<'_, Result<(), RunError>> {
+        progress.created_at = Some(self.plan.turn.created_at);
+        progress.position = self.plan.turn.position;
+        self.emit(Payload::TurnProgress(progress))
     }
     /// Keep the step, then send its change.
-    async fn step(&self, change: Option<Change>) -> Result<(), RunError> {
+    fn step(&self, change: Option<Change>) -> BoxFuture<'_, Result<(), RunError>> {
         let Some(change) = change else {
-            return Ok(());
+            return Box::pin(std::future::ready(Ok(())));
         };
-        self.store_view(change.store).await?;
-        self.ports.events.emit(&self.run, change.event).await
-    }
-    async fn store_view(&self, view: Option<StepRecord>) -> Result<(), RunError> {
-        match view {
-            Some(view) => {
-                self.ports
-                    .journal
-                    .write(&self.run, Record::View(Box::new(view)))
-                    .await
-            }
-            None => Ok(()),
-        }
+        let (journal, events) = (self.ports.journal, self.ports.events);
+        let run = &self.run;
+        Box::pin(async move {
+            store_view(journal, run, change.store).await?;
+            events.emit(run, change.event).await
+        })
     }
     /// Drop the partial reply of the open step before the request goes out again.
     async fn clear_step(&self) -> Result<(), RunError> {
@@ -618,14 +629,18 @@ impl<P: Policy> Driver<'_, P> {
     async fn provider_retry(&mut self, retry: Retry) -> Result<(), RunError> {
         self.state.clear_partial();
         self.clear_step().await?;
-        self.state_event(
-            "turn.progress",
-            json!({"progress":"provider-retry","reason":retry.reason,"model":retry.model,
-                "attempt":retry.attempt,"max_retries":retry.max_retries,
-                "delay_ms":retry.delay_ms,"error":{"type":"llm.routing/provider-retry",
-                "message":bounded(&retry.message)}}),
-        )
-        .await
+        let mut error = TurnProgressError::new(bounded(&retry.message));
+        error.r#type = Some("llm.routing/provider-retry".to_owned());
+        let progress = TurnProgress {
+            reason: Some(retry.reason),
+            model: Some(retry.model),
+            attempt: u64::try_from(retry.attempt).ok(),
+            max_retries: u64::try_from(retry.max_retries).ok(),
+            delay_ms: Some(retry.delay_ms),
+            error: Some(error),
+            ..self.state.progress("provider-retry")
+        };
+        self.progress(progress).await
     }
     async fn close_step(&self, status: StepStatus) -> Result<(), RunError> {
         let change = self.steps.lock().close(status, self.ports.clock.wall_ms());
@@ -651,9 +666,6 @@ impl<P: Policy> Driver<'_, P> {
             open.llm_model = origin.map(|route| route.model.clone());
         });
     }
-    async fn state_event(&self, kind: &'static str, payload: Value) -> Result<(), RunError> {
-        self.emit(self.state.event(kind, payload)).await
-    }
     /// The text of a tool result as the transcript and the model see it.
     async fn masked(&self, session: &str, text: Option<String>) -> Option<String> {
         match text {
@@ -670,22 +682,22 @@ impl<P: Policy> Driver<'_, P> {
             .display_request
             .as_ref()
             .unwrap_or(&turn.presentation.request);
-        let mut payload = json!({"turn_id":turn.turn_id, "request":shown,
-            "request_kind":turn.request_kind, "council":null, "display_request":turn.presentation.display_request,
-            "started_at":turn.started_at.unwrap_or_else(||self.ports.clock.wall_ms())});
-        if let Some(key) = &turn.presentation.idempotency_key {
-            payload["idempotency_key"] = json!(key);
-        }
-        if self.plan.resumed {
-            payload["resumed"] = json!(true);
-        }
-        if self.plan.was_queued {
-            payload["is_queued"] = json!(true);
-        }
-        if !self.plan.attachment_descriptors.is_empty() {
-            payload["attachments"] = json!(self.plan.attachment_descriptors);
-        }
-        self.emit(Event::new("turn.started", payload)).await?;
+        let display = turn.presentation.display_request.clone();
+        let now = || self.ports.clock.wall_ms();
+        let files = &self.plan.attachment_descriptors;
+        let start = TurnStarted {
+            request: Nullable::Value(shown.clone()),
+            display_request: display.map_or(Nullable::Null, Nullable::Value),
+            request_kind: Some(turn.request_kind),
+            council: Nullable::Null,
+            started_at: Some(turn.started_at.unwrap_or_else(now)),
+            idempotency_key: turn.presentation.idempotency_key.clone(),
+            resumed: self.plan.resumed.then_some(true),
+            is_queued: self.plan.was_queued.then_some(true),
+            attachments: (!files.is_empty()).then(|| files.clone()),
+            ..TurnStarted::new(turn.turn_id.as_str().into())
+        };
+        self.emit(Payload::TurnStarted(start)).await?;
         self.ports
             .journal
             .write(&self.run, Record::Start(Box::new(turn.clone())))
@@ -757,13 +769,13 @@ impl<P: Policy> Driver<'_, P> {
                 .route
                 .as_ref()
                 .map_or(request.request.model.as_str(), |route| route.model.as_str());
-            let event = match self.state.begin(repeated, model) {
-                Ok(event) => event,
+            let progress = match self.state.begin(repeated, model) {
+                Ok(progress) => progress,
                 Err(outcome) => return Ok(RunResult::Terminal(outcome)),
             };
             self.state
                 .set_answer_id(self.ports.policy.answer_block_id());
-            self.emit(event).await?;
+            self.progress(progress).await?;
             let user_input = self
                 .ports
                 .policy
@@ -785,8 +797,8 @@ impl<P: Policy> Driver<'_, P> {
                 }
                 Asked::Reply(reply, elapsed_ms, sent) => (reply, elapsed_ms, sent),
             };
-            let event = self.state.received();
-            self.emit(event).await?;
+            let progress = self.state.received();
+            self.progress(progress).await?;
             self.wait_calls(&reply);
             // After a stop, `apply` still keeps the reply, its calls and its usage.
             let _: Option<()> = self
@@ -832,21 +844,6 @@ impl<P: Policy> Driver<'_, P> {
                 Settled::Stop(outcome) => return Ok(RunResult::Terminal(outcome)),
             }
         }
-    }
-
-    async fn parse_observation(&self, calls: &[Invocation], start: u64) -> Result<(), RunError> {
-        let count = calls.len();
-        let size: usize = calls
-            .iter()
-            .map(|call| call.source.encode_utf16().count())
-            .sum();
-        let iteration = self.state.iteration();
-        let duration = self.ports.clock.wall_ms().saturating_sub(start);
-        let detail = format!(
-            r#"{{"status":"done","iteration":{iteration},"duration_ms":{duration},"code_length":{size},"forms":{count},"code_observation":{{"form_count":0}}}}"#
-        );
-        self.state_event("chunk.response-parse", json!({"detail":detail}))
-            .await
     }
 
     fn request(&mut self, iteration: u64, input: &[Message]) -> CallRequest {
@@ -1111,7 +1108,6 @@ impl<P: Policy> Driver<'_, P> {
         mut reply: FinalResponse,
         elapsed_ms: u64,
     ) -> Result<Settled, RunError> {
-        let parse_start = self.ports.clock.wall_ms();
         normalize_calls(&mut reply.parts);
         let mut assistant = Message {
             role: Role::Assistant,
@@ -1125,7 +1121,6 @@ impl<P: Policy> Driver<'_, P> {
         } else {
             MessageKind::ToolCall
         });
-        self.parse_observation(&calls, parse_start).await?;
         let mut step = Step {
             position: request.iteration,
             turn_position: self.plan.turn.position,
@@ -1538,12 +1533,12 @@ impl<P: Policy> Driver<'_, P> {
         self.place_block(&mut block, step);
         let change = self.steps.lock().block(block, true);
         self.step(change).await?;
-        let mut progress = json!({"progress":"running-block"});
-        let language = self.plan.display_language.as_deref();
-        if let Some(language) = language.filter(|value| !crate::queue::blank(value)) {
-            progress["display_language"] = json!(language);
-        }
-        self.state_event("turn.progress", progress).await
+        let language = self.plan.display_language.clone();
+        let progress = TurnProgress {
+            display_language: language.filter(|value| !crate::queue::blank(value)),
+            ..self.state.progress("running-block")
+        };
+        self.progress(progress).await
     }
 
     /// The result of a call, or nothing when a stop interrupted it. Then `cut` has its start
@@ -1707,16 +1702,17 @@ impl<P: Policy> Driver<'_, P> {
         let status = match outcome.status {
             Status::Cancelled => StepStatus::Cancelled,
             Status::Interrupted => StepStatus::Interrupted,
-            Status::Streaming
-            | Status::Queued
-            | Status::Completed
-            | Status::Failed
-            | Status::Suspended
-            | Status::Sent => self.settled_status(),
+            Status::Completed | Status::Failed | Status::Suspended | Status::Sent => {
+                self.settled_status()
+            }
         };
         let change = self.steps.lock().close(status, self.ports.clock.wall_ms());
-        self.store_view(change.as_ref().and_then(|change| change.store.clone()))
-            .await?;
+        store_view(
+            self.ports.journal,
+            &self.run,
+            change.as_ref().and_then(|change| change.store.clone()),
+        )
+        .await?;
         self.ports
             .journal
             .write(
@@ -1742,34 +1738,23 @@ impl<P: Policy> Driver<'_, P> {
         if let Some(change) = change {
             self.ports.events.emit(&self.run, change.event).await?;
         }
-        let kind = match outcome.status {
-            Status::Failed => "turn.failed",
-            Status::Cancelled => "turn.cancelled",
-            Status::Interrupted => "turn.interrupted",
-            _ => "turn.completed",
-        };
         let turn = &self.plan.turn;
-        let mut payload = json!({"turn_id":self.run.turn_id,"status":outcome.status,"request_kind":turn.request_kind,"created_at":turn.created_at,"subagent":false});
-        if outcome.status != Status::Cancelled || !outcome.content.is_empty() {
-            payload["content"] = json!(outcome.content);
-        }
-        if let Some(position) = turn.position {
-            payload["position"] = json!(position);
-        }
-        payload["steps"] = json!(self.steps.lock().revisions());
-        if let Some(key) = &turn.presentation.idempotency_key {
-            payload["idempotency_key"] = json!(key);
-        }
-        if let Some(error) = &outcome.error {
-            payload["error"] = json!(bounded(error));
-        }
-        self.emit(Event::new(kind, payload)).await?;
+        let has_content = outcome.status != Status::Cancelled || !outcome.content.is_empty();
+        let end = TurnEnded {
+            request_kind: Some(turn.request_kind),
+            created_at: Some(turn.created_at),
+            position: turn.position,
+            subagent: Some(false),
+            content: has_content.then(|| outcome.content.clone()),
+            steps: Some(self.steps.lock().revisions()),
+            idempotency_key: turn.presentation.idempotency_key.clone(),
+            error: outcome.error.as_deref().map(bounded),
+            ..TurnEnded::new(self.run.turn_id.as_str().into(), outcome.status)
+        };
+        self.emit(end.into()).await?;
         if let Some(utilization) = self.ports.policy.utilization() {
-            self.emit(Event::new(
-                "context.updated",
-                json!({"utilization":utilization}),
-            ))
-            .await?;
+            let context = ContextUpdated { utilization };
+            self.emit(Payload::ContextUpdated(context)).await?;
         }
         Ok(())
     }

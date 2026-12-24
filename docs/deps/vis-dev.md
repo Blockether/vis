@@ -2,6 +2,7 @@
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |
+| `serde` | Read the known parts of the schemas and the Clippy output as types | Build tool only; already in the lock |
 | `serde_json` | Read the schemas | Build tool only |
 | `vis-codec` | Write the strong OpenAPI ETag | Build tool only |
 | `zstd` | Compress the native OpenAPI asset during generation | Build tool only |

@@ -141,7 +141,7 @@ impl ContextSync {
             let status = if goal.status == Status::Cleared {
                 CLEARED.into()
             } else {
-                format!("Goal: {}", goal.status.name())
+                format!("Goal: {}", goal.status.wire())
             };
             self.current.insert(Key::Goal, status);
             if let Some(objective) = goal.objective {

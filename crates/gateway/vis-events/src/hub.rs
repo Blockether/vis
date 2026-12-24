@@ -1,8 +1,8 @@
 use crate::{
-    Event, Fields, Kind, Limits, Page, ReadyMetadata,
+    Event, Kind, Limits, Page, Payload, ReadyMetadata,
     replay::{Entry, Plan, Session},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Weak},
@@ -10,7 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::lock::Lock;
-use vis_contract::gateway::{Step, StepRevision};
+use vis_contract::{
+    event::{Notification, SessionDeleted, TitleUpdated},
+    gateway::{Step, StepRevision},
+};
 
 pub(crate) mod attach;
 pub use attach::{
@@ -39,7 +42,7 @@ struct State {
     replay_bytes: usize,
     fleet_seq: u64,
     subscribers: Vec<Weak<Lock<Queue>>>,
-    held_notices: HashMap<String, Vec<Fields>>,
+    held_notices: HashMap<String, Vec<Notification>>,
     attach: HashMap<String, Weak<Lock<attach::AttachQueue>>>,
     attach_epoch: Option<Arc<str>>,
     fenced: HashMap<String, usize>,
@@ -182,13 +185,13 @@ impl Hub {
 
     /// Hold a session notice until a live client opens this session.
     /// A live subscriber gets the notice now instead.
-    pub fn hold_notice(&self, sid: &str, notice: Fields) -> Option<Fields> {
+    pub fn hold_notice(&self, sid: &str, notice: Notification) -> Option<Notification> {
         let mut state = self.state.lock();
         if Self::watched(&state, sid) {
             return Some(notice);
         }
         let held = state.held_notices.entry(sid.into()).or_default();
-        held.retain(|row| row.get("notice_id") != notice.get("notice_id"));
+        held.retain(|row| row.notice_id != notice.notice_id);
         held.push(notice);
         if held.len() > 20 {
             held.remove(0);
@@ -197,7 +200,7 @@ impl Hub {
     }
 
     /// The new live stream is registered before these notices are published.
-    pub fn take_notices(&self, sid: &str) -> Vec<Fields> {
+    pub fn take_notices(&self, sid: &str) -> Vec<Notification> {
         self.state
             .lock()
             .held_notices
@@ -206,17 +209,13 @@ impl Hub {
     }
 
     /// Return notices whose flush was interrupted. Newer notices win by ID.
-    pub fn restore_notices(&self, sid: &str, mut pending: Vec<Fields>) {
+    pub fn restore_notices(&self, sid: &str, mut pending: Vec<Notification>) {
         let mut state = self.state.lock();
         if pending.is_empty() || !state.sessions.contains_key(sid) {
             return;
         }
         let held = state.held_notices.entry(sid.into()).or_default();
-        pending.retain(|row| {
-            !held
-                .iter()
-                .any(|new| new.get("notice_id") == row.get("notice_id"))
-        });
+        pending.retain(|row| !held.iter().any(|new| new.notice_id == row.notice_id));
         pending.append(held);
         let excess = pending.len().saturating_sub(20);
         pending.drain(..excess);
@@ -319,10 +318,9 @@ impl Hub {
     /// number and the event take the lock one after the other.
     pub fn publish(
         &self,
-        kind: Kind,
         sid: &str,
         ts: u64,
-        fields: Fields,
+        payload: &Payload,
         store: bool,
     ) -> Result<Arc<Event>, SequenceError> {
         let seq = self
@@ -330,26 +328,18 @@ impl Hub {
             .unwrap_or(0)
             .checked_add(1)
             .ok_or(SequenceError::Exhausted)?;
-        self.publish_reserved(Event::new(kind, sid, seq, ts, fields), store)
+        self.publish_reserved(Event::new(sid, seq, ts, payload), store)
     }
 
     /// Apply an externally reserved number. The publisher must serialize
     /// reserve and publish for one session. Forwarded records must not be re-journaled.
     pub fn publish_reserved(&self, event: Event, store: bool) -> Result<Arc<Event>, SequenceError> {
-        let local_title = event.kind() == Some(Kind::SessionTitleUpdated)
-            && event.as_wire()["titled_session_id"].is_null();
+        let own_title = own_title(&event);
         let event = self.deliver(event, store)?;
-        if local_title && self.has_fleet_subscriber() {
-            let fields = [("title".into(), event.as_wire()["title"].clone())]
-                .into_iter()
-                .collect();
+        if let Some(title) = own_title.filter(|_| self.has_fleet_subscriber()) {
+            let payload = Payload::SessionTitleUpdated(title);
             // A fleet error cannot undo a session publication.
-            let _ = self.publish_fleet(
-                Kind::SessionTitleUpdated,
-                Some(event.sid()),
-                event.as_wire()["ts"].as_u64().unwrap_or(0),
-                fields,
-            );
+            let _ = self.publish_fleet(Some(event.sid()), event.ts(), &payload);
         }
         Ok(event)
     }
@@ -410,10 +400,9 @@ impl Hub {
     /// numbers are independent and are never SSE IDs.
     pub fn publish_fleet(
         &self,
-        kind: Kind,
         sid: Option<&str>,
         ts: u64,
-        mut fields: Fields,
+        payload: &Payload,
     ) -> Result<(), SequenceError> {
         let wakes = {
             let mut state = self.state.lock();
@@ -422,16 +411,8 @@ impl Hub {
                 .checked_add(1)
                 .ok_or(SequenceError::Exhausted)?;
             state.fleet_seq = seq;
-            fields.insert("schema".into(), json!(1));
-            fields.insert("type".into(), json!(kind.name()));
-            if let Some(sid) = sid {
-                fields.insert("session_id".into(), json!(sid));
-            }
-            fields.insert("seq".into(), json!(seq));
-            fields.insert("ts".into(), json!(ts));
-            fields.insert("scope".into(), json!("fleet"));
-            crate::event::hash_map_order(&mut fields);
-            let message = Message::Fleet(Arc::new(Value::Object(fields)));
+            let frame = crate::event::fleet_frame(sid, seq, ts, payload);
+            let message = Message::Fleet(Arc::new(frame));
             Self::offer_attach(&mut state, &message, None)
         };
         wake(wakes);
@@ -478,11 +459,10 @@ impl Hub {
         let open = match state.sessions.get(&sid) {
             Some(session) => Open::Replay(session.plan(&sid, cursor, ts, self.limits)),
             None => Open::Deleted(Event::new(
-                Kind::SessionDeleted,
                 &sid,
                 u64::try_from(cursor).unwrap_or_default().saturating_add(1),
                 ts,
-                Fields::new(),
+                &Payload::SessionDeleted(SessionDeleted {}),
             )),
         };
         let known = matches!(open, Open::Replay(_));
@@ -566,6 +546,17 @@ impl Hub {
             .get(sid)?
             .attach_range(after, head, limit)
     }
+}
+
+/// The new title of the session that sent `event`, not of another one that it named.
+fn own_title(event: &Event) -> Option<TitleUpdated> {
+    if event.kind() != Some(Kind::SessionTitleUpdated) {
+        return None;
+    }
+    let Payload::SessionTitleUpdated(title) = event.payload()? else {
+        return None;
+    };
+    title.titled_session_id.is_none().then_some(title)
 }
 
 fn wake(wakers: Vec<Waker>) {

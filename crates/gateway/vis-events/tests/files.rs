@@ -5,7 +5,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use vis_events::{
-    Event, Kind,
+    Event, Kind, Payload,
     journal::{JournalCursor, JournalRecord, MAX_JOURNAL_BYTES},
     native::FileJournal,
 };
@@ -39,16 +39,16 @@ impl Drop for Home {
     }
 }
 
+fn event(kind: Kind, seq: u64, ts: u64, payload: &serde_json::Value) -> Event {
+    Event::new(SID, seq, ts, &Payload::read(kind, payload).unwrap())
+}
+
 fn start() -> Event {
-    Event::new(
+    event(
         Kind::TurnStarted,
-        SID,
         41,
         9,
-        json!({"turn_id":"t", "request":"żółć", "started_at":9})
-            .as_object()
-            .unwrap()
-            .clone(),
+        &json!({"turn_id":"t", "request":"żółć", "started_at":9}),
     )
 }
 
@@ -82,15 +82,11 @@ async fn writes_canonical_rows_and_ignores_partial_tails() {
     );
     assert_eq!(snapshot.after(&mut cursor, SID, "other"), vec![record]);
     assert!(snapshot.after(&mut cursor, SID, "other").is_empty());
-    let end = Event::new(
+    let end = event(
         Kind::TurnCompleted,
-        SID,
         42,
         10,
-        json!({"turn_id":"t", "status":"completed"})
-            .as_object()
-            .unwrap()
-            .clone(),
+        &json!({"turn_id":"t", "status":"completed"}),
     );
     assert!(adapter.append(end.clone(), true).await.unwrap());
     let next = adapter
@@ -113,7 +109,12 @@ async fn a_ready_burst_is_written_in_order_before_receipts() {
     let adapter = FileJournal::new(&home.0, "worker".into(), 42);
     let mut receipts = vec![adapter.submit(start(), true)];
     for seq in 42..=82 {
-        let progress = Event::new(Kind::TurnProgress, SID, seq, 9, serde_json::Map::new());
+        let progress = event(
+            Kind::TurnProgress,
+            seq,
+            9,
+            &json!({"turn_id":"t", "progress":"p"}),
+        );
         receipts.push(adapter.submit(progress, true));
     }
     for receipt in receipts {
@@ -134,15 +135,11 @@ async fn a_ready_burst_is_written_in_order_before_receipts() {
             .join(format!("{SID}.json"))
             .exists()
     );
-    let end = Event::new(
+    let end = event(
         Kind::TurnCompleted,
-        SID,
         83,
         10,
-        json!({"turn_id":"t", "status":"completed"})
-            .as_object()
-            .unwrap()
-            .clone(),
+        &json!({"turn_id":"t", "status":"completed"}),
     );
     assert!(adapter.append(end, true).await.unwrap());
     assert!(
@@ -233,15 +230,11 @@ async fn size_rotation_keeps_the_first_row_without_redelivering_it() {
         .unwrap()
         .set_len(MAX_JOURNAL_BYTES + 1)
         .unwrap();
-    let next = Event::new(
+    let next = event(
         Kind::TurnProgress,
-        SID,
         42,
         10,
-        json!({"turn_id":"t", "progress":"text"})
-            .as_object()
-            .unwrap()
-            .clone(),
+        &json!({"turn_id":"t", "progress":"text"}),
     );
     assert!(adapter.append(next.clone(), true).await.unwrap());
     assert!(
@@ -264,7 +257,14 @@ async fn the_first_of_several_failed_rows_is_reported() {
     let home = Home::new();
     let report = |event: &Event, _: &std::io::Error| FAILED.lock().unwrap().push(event.seq());
     let adapter = FileJournal::with_host(&home.0, "worker".into(), 42, |_| true, report);
-    let progress = |seq| Event::new(Kind::TurnProgress, SID, seq, 9, serde_json::Map::new());
+    let progress = |seq| {
+        event(
+            Kind::TurnProgress,
+            seq,
+            9,
+            &json!({"turn_id":"t", "progress":"p"}),
+        )
+    };
     // A folder in the place of the journal: no row can be written.
     fs::create_dir_all(home.file("ndjson")).unwrap();
     for seq in 41..44 {
@@ -282,7 +282,14 @@ async fn the_first_of_several_failed_rows_is_reported() {
 async fn a_kept_journal_sees_outside_changes_and_removal() {
     let home = Home::new();
     let adapter = FileJournal::new(&home.0, "worker".into(), 42);
-    let progress = |seq| Event::new(Kind::TurnProgress, SID, seq, 9, serde_json::Map::new());
+    let progress = |seq| {
+        event(
+            Kind::TurnProgress,
+            seq,
+            9,
+            &json!({"turn_id":"t", "progress":"p"}),
+        )
+    };
     assert!(adapter.append(start(), true).await.unwrap());
     assert!(adapter.append(progress(42), true).await.unwrap());
     // Another writer leaves a partial row after the kept length.

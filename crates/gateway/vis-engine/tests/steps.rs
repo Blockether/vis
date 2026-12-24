@@ -1,10 +1,14 @@
 //! The step builder against `contract/fixtures/transcript-steps.json`.
 
+mod sent;
+
+use sent::Sent;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vis_contract::{
     activity::Projection,
-    gateway::{Step, StepBlock, StepError, StepRevision, StepStatus, StepTextField, StepUserInput},
+    event::StepTextField,
+    gateway::{Step, StepBlock, StepError, StepRevision, StepStatus, StepUserInput},
 };
 use vis_engine::step_view::{Change, StepViews, form_block};
 use vis_engine::transcript::Form;
@@ -111,14 +115,11 @@ fn the_builder_gives_every_event_and_state_of_the_fixture() {
             } else {
                 let change =
                     drive(&mut views, event).unwrap_or_else(|| panic!("{name} {at}: no change"));
-                assert_eq!(change.event.kind, event["type"], "{name} {at}");
-                let def = format!("{}_payload", change.event.kind.replace('.', "_"));
-                assert_schema("gateway", &def, &change.event.payload);
-                assert_eq!(
-                    payload(&change.event.payload),
-                    payload(event),
-                    "{name} {at}"
-                );
+                let sent = Sent::from(&change.event);
+                assert_eq!(sent.kind, event["type"], "{name} {at}");
+                let def = format!("{}_payload", sent.kind.replace('.', "_"));
+                assert_schema("gateway", &def, &sent.payload);
+                assert_eq!(payload(&sent.payload), payload(event), "{name} {at}");
                 assert_eq!(change.store.is_none(), event["type"] == "step.text");
                 if let Some(record) = change.store {
                     stored.retain(|held| held.id != record.step.id);
@@ -160,7 +161,7 @@ fn a_restart_at_every_stored_step_goes_on_after_it() {
             let mut expected = revisions(&prior);
             assert_eq!(views.revisions(), expected);
             let next = views.position() + 1;
-            let opened = views.open(next, 1, Vec::new()).event.payload;
+            let opened = Sent::from(&views.open(next, 1, Vec::new()).event).payload;
             assert_eq!(
                 opened.get("previous"),
                 expected.last().map(|step| json!(step)).as_ref()
@@ -181,7 +182,7 @@ fn a_restart_at_every_stored_step_goes_on_after_it() {
 fn live_changes_carry_the_run_of_their_step() {
     let mut views = StepViews::new("t1".into(), &[]);
     let head = |change: Option<Change>| {
-        let payload = change.unwrap().event.payload;
+        let payload = Sent::from(&change.unwrap().event).payload;
         let run = payload.get("run").unwrap_or(&payload["step"]["run"]);
         (
             run["head"].as_u64().unwrap(),
@@ -232,7 +233,8 @@ fn activity_reaches_only_the_block_that_runs() {
     assert!(views.activity(2, 0, activity.clone()).is_none());
     assert!(views.activity(1, 1, activity.clone()).is_none());
     let change = views.activity(1, 0, activity.clone()).unwrap();
-    assert_eq!(change.event.payload["block"]["activity"], json!(activity));
+    let sent = Sent::from(&change.event);
+    assert_eq!(sent.payload["block"]["activity"], json!(activity));
     assert!(change.store.is_none());
     block.status = StepStatus::Done;
     views.block(block, true);

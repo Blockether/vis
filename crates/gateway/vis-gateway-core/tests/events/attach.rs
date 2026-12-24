@@ -102,14 +102,9 @@ fn selector(session: &str, id: u64) -> Value {
 }
 
 fn publish(gw: &Gateway, sid: &str, kind: Kind, payload: Value, store: bool) -> u64 {
+    let payload = Payload::read(kind, &payload).unwrap();
     gw.events()
-        .publish(
-            kind,
-            sid,
-            10_000,
-            payload.as_object().unwrap().clone(),
-            store,
-        )
+        .publish(sid, 10_000, &payload, store)
         .unwrap()
         .seq()
 }
@@ -158,7 +153,13 @@ fn sends_open_step_before_detail_and_changes_watches() {
     let reply = json_body(reply);
     vis_testkit::assert_schema("gateway", "attach_response", &reply);
     assert_eq!(reply["attached"], json!([chosen]));
-    let next = publish(&gw, A, Kind::TaskStarted, json!({"task_id":"test"}), true);
+    let next = publish(
+        &gw,
+        A,
+        Kind::TaskStarted,
+        json!({"task":vis_testkit::load_fixture("task")}),
+        true,
+    );
     let snap = wire(&mut stream);
     vis_testkit::assert_schema("gateway", "session_attached", &snap);
     assert_eq!(snap["seq"], seq);
@@ -172,7 +173,11 @@ fn sends_open_step_before_detail_and_changes_watches() {
     assert_eq!(detail["attach_id"], 1);
     assert_eq!(wire(&mut stream)["seq"], next);
     gw.events()
-        .publish_fleet(Kind::SessionCreated, Some(B), 10_000, Fields::new())
+        .publish_fleet(
+            Some(B),
+            10_000,
+            &Payload::SessionCreated(SessionCreated::default()),
+        )
         .unwrap();
     assert_eq!(wire(&mut stream)["scope"], "fleet");
     let reply = json_body(control(
@@ -185,7 +190,7 @@ fn sends_open_step_before_detail_and_changes_watches() {
         &gw,
         A,
         Kind::Notification,
-        json!({"message":"No buyer"}),
+        json!({"text":"No buyer","level":"info","scope":"session"}),
         false,
     );
     assert_eq!(wire(&mut stream)["session_id"], B);
@@ -286,10 +291,9 @@ fn fleet_and_session_share_the_owner_connection() {
     wire(&mut stream);
     wire(&mut stream);
     for (live, turn) in [(true, json!(TURN)), (false, Value::Null)] {
-        gw.events().publish_fleet(
-            Kind::SessionStatus, Some(B), 10_000,
-            json!({"is_live":live,"is_awaiting_input":false,"awaiting_input_count":0,"current_turn_id":turn}).as_object().unwrap().clone(),
-        ).unwrap();
+        let status = json!({"is_live":live,"is_awaiting_input":false,"awaiting_input_count":0,"current_turn_id":turn});
+        let status = Payload::read(Kind::SessionStatus, &status).unwrap();
+        gw.events().publish_fleet(Some(B), 10_000, &status).unwrap();
         let status = wire(&mut stream);
         assert_eq!(status["type"], "session.status");
         assert_eq!(status["scope"], "fleet");
@@ -311,7 +315,13 @@ fn a_late_terminal_event_does_not_replace_the_current_turn() {
     let (gw, _) = setup();
     publish(&gw, A, Kind::TurnStarted, json!({"turn_id":"old"}), true);
     publish(&gw, A, Kind::TurnStarted, json!({"turn_id":TURN}), true);
-    publish(&gw, A, Kind::TurnCompleted, json!({"turn_id":"old"}), true);
+    publish(
+        &gw,
+        A,
+        Kind::TurnCompleted,
+        json!({"turn_id":"old","status":"completed"}),
+        true,
+    );
     publish(
         &gw,
         A,
@@ -373,10 +383,16 @@ fn resumes_stored_queue_and_terminal_before_open_next_turn() {
         &gw,
         A,
         Kind::TurnQueued,
-        json!({"queued_turn_id":B,"request":"Next."}),
+        json!({"turn_id":B,"request":"Next.","deliver":"turn_end"}),
         true,
     );
-    publish(&gw, A, Kind::TurnCompleted, json!({"turn_id":TURN}), true);
+    publish(
+        &gw,
+        A,
+        Kind::TurnCompleted,
+        json!({"turn_id":TURN,"status":"completed"}),
+        true,
+    );
     publish(&gw, A, Kind::TurnStarted, json!({"turn_id":B}), true);
     let request = json!({"session_id":A,"attach_id":1,"after":before,"epoch":hello["epoch"]});
     assert_eq!(
@@ -408,7 +424,7 @@ fn mirrored_delete_removes_sink() {
     wire(&mut stream);
     gw.events()
         .ingest(
-            vis_events::Event::new(Kind::SessionDeleted, A, 999, 1, Fields::new()),
+            vis_events::Event::new(A, 999, 1, &Payload::SessionDeleted(SessionDeleted {})),
             true,
             None,
         )
@@ -435,11 +451,17 @@ fn projects_live_and_missed_app_frames_before_measuring() {
     );
     wire(&mut stream);
     wire(&mut stream);
+    let mut view = load_fixture("view")["live"].clone();
+    view["placement"] = json!("attachment");
+    view["nodes"] = json!(["x".repeat(1_100_000)]);
+    let mut patch = load_fixture("view")["patch"].clone();
+    patch["seq"] = json!(1);
+    patch["ops"] = json!([{"op":"append","id":"log","text":"x".repeat(1_120_000)}]);
     publish(
         &gw,
         A,
         Kind::ViewOpen,
-        json!({"view_id":"app","view":{"placement":"attachment","nodes":["x".repeat(1_100_000)]}}),
+        json!({"kind":"live","view_id":"app","view":view}),
         true,
     );
     let frame = wire(&mut stream);
@@ -450,7 +472,7 @@ fn projects_live_and_missed_app_frames_before_measuring() {
         &gw,
         A,
         Kind::ViewPatch,
-        json!({"view_id":"app","patch":{"seq":1,"ops":["x".repeat(1_120_000)]}}),
+        json!({"kind":"live","view_id":"app","first_seq":1,"patch":patch}),
         true,
     );
     assert_eq!(wire(&mut stream)["is_elided"], true);
@@ -491,7 +513,7 @@ fn slow_reader_is_closed_without_affecting_other_streams() {
             &gw,
             A,
             Kind::Notification,
-            json!({"message":"Check."}),
+            json!({"text":"Check.","level":"info","scope":"session"}),
             false,
         );
         assert_eq!(wire(&mut fast)["seq"], seq);
@@ -743,8 +765,9 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
                 self.calls.fetch_add(1, Ordering::SeqCst);
                 let mut start = call.body.as_object().unwrap().clone();
                 start.insert("turn_id".into(), json!(TURN));
+                let start = Payload::read(Kind::TurnStarted, &Value::Object(start)).unwrap();
                 self.hub
-                    .publish(Kind::TurnStarted, &call.session.session.id, 0, start, true)
+                    .publish(&call.session.session.id, 0, &start, true)
                     .unwrap();
                 Ok(Response::json(202, &json!({"turn_id":TURN})))
             })
@@ -884,9 +907,7 @@ fn a_queued_capture_does_not_keep_evicted_frames_alive() {
         events: hub.clone(),
         ..Default::default()
     });
-    let evicted = hub
-        .publish(Kind::SessionTitleUpdated, A, 0, Fields::new(), true)
-        .unwrap();
+    let evicted = hub.publish(A, 0, &title("1"), true).unwrap();
     let weak = Arc::downgrade(&evicted);
     drop(evicted);
     let (mut stream, hello) = start(&gw, false, None);
@@ -1126,19 +1147,17 @@ fn a_full_ring_resumes_after_a_diagnostic_and_terminal() {
             &gw,
             A,
             Kind::StepText,
-            json!({"turn_id":TURN,"step_id":format!("{TURN}:1"),"text":"x"}),
+            json!({"turn_id":TURN,"step_id":format!("{TURN}:1"),"base_revision":1,"revision":2,"field":"thinking","offset":0,"text":"x"}),
             true,
         );
     }
     let after = gw.events().head(A).unwrap();
     assert_eq!(after, 2000);
-    gw.events()
-        .ingest(
-            vis_events::Event::response_parse(A, 0, 10_000, Fields::new()),
-            true,
-            None,
-        )
-        .unwrap();
+    // An older gateway wrote this row.
+    let diagnostic =
+        json!({"schema":1,"seq":0,"ts":10_000,"session_id":A,"type":"chunk.response-parse"});
+    let diagnostic = vis_events::Event::from_wire(diagnostic).unwrap();
+    gw.events().ingest(diagnostic, true, None).unwrap();
     publish(
         &gw,
         A,
@@ -1196,7 +1215,7 @@ fn live_close_loses_only_the_picture_on_attach_and_raw_sockets() {
         &gw,
         A,
         Kind::ViewClose,
-        json!({"kind":"input","view_id":"v1","result":result}),
+        json!({"kind":"input","view_id":"v1","result":{"reason":"submitted"}}),
         true,
     );
     let check = |frame: &Value| {
@@ -1209,7 +1228,7 @@ fn live_close_loses_only_the_picture_on_attach_and_raw_sockets() {
         check(&wire(stream));
         let event = wire(stream);
         assert_eq!(event["seq"], untouched);
-        assert_eq!(event["result"], result);
+        assert_eq!(event["result"], json!({"reason":"submitted"}));
     }
     let mut raw_replay = open(ready(gw.handle(get(&raw, &[]))));
     assert_eq!(wire(&mut raw_replay)["type"], "subscription.ready");

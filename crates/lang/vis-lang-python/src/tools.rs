@@ -73,13 +73,6 @@ fn row<A: ArgsSchema, T: schemars::JsonSchema>(
     tag: &str,
 ) -> vis_extension::Result<Value> {
     let mut row = manifest::tool_declaration::<A, T>(id, doc)?;
-    if let Some(fields) = row["parameters"].as_array_mut()
-        && let Some(field) = fields
-            .iter_mut()
-            .find(|field| field["name"] == "timeout" && field["default"].is_null())
-    {
-        field["default"] = json!(DEFAULT_EVAL_TIMEOUT.as_secs());
-    }
     let fields = row.as_object_mut().ok_or(Error::InvalidResult)?;
     fields.insert("activity".into(), activity);
     fields.insert("tag".into(), json!(tag));
@@ -347,11 +340,11 @@ impl Tool for RunTestsTool {
                 }
             });
             let mut shown = vis_lang::present(vis_extension::encode_result(result)?);
-            if let Some(hint) = hint {
-                shown["text"] = json!(format!(
-                    "{}\n{hint}",
-                    shown["text"].as_str().unwrap_or_default(),
-                ));
+            if let Some(hint) = hint
+                && let Some(Value::String(text)) = shown.get_mut("text")
+            {
+                text.push('\n');
+                text.push_str(&hint);
             }
             Ok(shown)
         })
@@ -487,6 +480,7 @@ struct RefreshArgs {
     modules: OneOrMany,
     /// Seconds to wait for the answer.
     #[serde(default)]
+    #[schemars(extend("default" = DEFAULT_EVAL_TIMEOUT.as_secs()))]
     timeout: Option<f64>,
 }
 
@@ -533,6 +527,7 @@ struct EvalArgs {
     cwd: String,
     /// Seconds to wait for the answer.
     #[serde(default)]
+    #[schemars(extend("default" = DEFAULT_EVAL_TIMEOUT.as_secs()))]
     timeout: Option<f64>,
 }
 

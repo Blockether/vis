@@ -1,6 +1,11 @@
 use crate::Kind;
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
+use vis_contract::{foreign, gateway::AttachTranscript, view::Placement};
 
 const APP_ELIDE_CHARS: usize = 16_384;
 const STEP_LIMIT: usize = 64;
@@ -37,11 +42,96 @@ fn chars_above<'a>(values: impl IntoIterator<Item = &'a Value>) -> bool {
             }
             Value::Object(m) => m.values().any(|v| used(v, left)),
             Value::Array(a) => a.iter().any(|v| used(v, left)),
-            _ => false,
+            Value::Null | Value::Bool(_) | Value::Number(_) => false,
         }
     }
     let mut left = APP_ELIDE_CHARS;
     values.into_iter().any(|v| used(v, &mut left))
+}
+
+/// What the stream reads of a frame. A frame of an older gateway can have another shape.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Frame<'a> {
+    #[serde(borrow, rename = "type", deserialize_with = "foreign::text")]
+    name: Cow<'a, str>,
+    #[serde(deserialize_with = "foreign::filled")]
+    session_id: Option<String>,
+    #[serde(deserialize_with = "foreign::filled")]
+    turn_id: Option<String>,
+    #[serde(deserialize_with = "foreign::filled")]
+    step_id: Option<String>,
+    #[serde(deserialize_with = "foreign::filled")]
+    view_id: Option<String>,
+    #[serde(deserialize_with = "foreign::count")]
+    base_revision: Option<u64>,
+    #[serde(deserialize_with = "foreign::count")]
+    revision: Option<u64>,
+    #[serde(deserialize_with = "foreign::object")]
+    step: FrameStep,
+    #[serde(deserialize_with = "foreign::object")]
+    block: FrameBlock,
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    view: FrameView<'a>,
+    #[serde(deserialize_with = "foreign::object")]
+    patch: FramePatch,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FrameStep {
+    #[serde(deserialize_with = "foreign::filled")]
+    id: Option<String>,
+    #[serde(deserialize_with = "foreign::count")]
+    revision: Option<u64>,
+    #[serde(deserialize_with = "foreign::rows")]
+    blocks: Vec<FrameBlock>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FrameBlock {
+    #[serde(deserialize_with = "foreign::filled")]
+    id: Option<String>,
+    #[serde(deserialize_with = "foreign::object")]
+    activity: FrameActivity,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FrameActivity {
+    #[serde(deserialize_with = "foreign::list")]
+    rows: Option<Vec<Value>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FrameView<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    placement: Cow<'a, str>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FramePatch {
+    #[serde(deserialize_with = "foreign::count")]
+    seq: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Row<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    id: Cow<'a, str>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Closed<'a> {
+    #[serde(borrow, rename = "type", deserialize_with = "foreign::text")]
+    name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    kind: Cow<'a, str>,
 }
 
 impl Outbound {
@@ -52,9 +142,10 @@ impl Outbound {
             .retain(|(session, _)| session.as_deref() != Some(sid));
     }
 
-    pub(crate) fn prime_session(&mut self, sid: &str, turn: &Value) {
-        if turn["open_step"].is_object() {
-            self.whole_step(Some(sid.into()), turn, "open_step");
+    pub(crate) fn prime_session(&mut self, sid: &str, turn: &AttachTranscript) {
+        if let Some(step) = &turn.open_step {
+            let turn = turn.turn_id.as_str().to_owned();
+            self.whole_step(Some(sid.into()), Some(turn), foreign::view(json!(step)));
         }
     }
 
@@ -62,26 +153,16 @@ impl Outbound {
         self.steps.clear();
     }
 
-    /// A whole step replaces what the client held of it. `key` names the step in `turn`.
-    fn whole_step(&mut self, sid: Option<String>, turn: &Value, key: &str) {
-        let step = &turn[key];
-        let rows = step["blocks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|block| {
-                Some((
-                    block["id"].as_str()?.to_owned(),
-                    stream_rows(&block["activity"])?,
-                ))
-            })
-            .collect();
+    /// A whole step replaces what the client held of it.
+    fn whole_step(&mut self, sid: Option<String>, turn: Option<String>, step: FrameStep) {
+        let blocks = step.blocks.into_iter();
         let sent = Sent {
-            revision: step["revision"].as_u64().unwrap_or(0),
-            rows,
+            revision: step.revision.unwrap_or(0),
+            rows: blocks
+                .filter_map(|block| Some((block.id?, stream_rows(block.activity)?)))
+                .collect(),
         };
-        let key = (sid, owned(&turn["turn_id"]), owned(&step["id"]));
-        self.hold(key, sent);
+        self.hold((sid, turn, step.id), sent);
     }
 
     fn hold(&mut self, key: Held, sent: Sent) {
@@ -91,16 +172,15 @@ impl Outbound {
         self.steps.insert(key, sent);
     }
 
-    /// The state of the step that `event` changes, moved to its revision. The held rows
+    /// The state of the step `key`, moved from revision `base` to `revision`. The held rows
     /// stay only when the event continues from what was sent.
-    fn advance(&mut self, sid: Option<String>, event: &Value) -> (Held, Sent) {
-        let key = (sid, owned(&event["turn_id"]), owned(&event["step_id"]));
-        let mut sent = self.steps.remove(&key).unwrap_or_default();
-        if Some(sent.revision) != event["base_revision"].as_u64() {
+    fn advance(&mut self, key: &Held, base: Option<u64>, revision: Option<u64>) -> Sent {
+        let mut sent = self.steps.remove(key).unwrap_or_default();
+        if Some(sent.revision) != base {
             sent.rows.clear();
         }
-        sent.revision = event["revision"].as_u64().unwrap_or(0);
-        (key, sent)
+        sent.revision = revision.unwrap_or(0);
+        sent
     }
 
     pub fn transform(
@@ -110,109 +190,114 @@ impl Outbound {
         elide_patches: bool,
         is_app: impl Fn(Option<&str>, &str) -> bool,
     ) -> Value {
-        let kind = event["type"].as_str().and_then(Kind::from_name);
-        let sid = event["session_id"].as_str().map(str::to_owned);
-        let view_id = event["view_id"].as_str().map(str::to_owned);
+        let frame: Frame<'_> = foreign::view(&event);
+        let Some(kind) = Kind::from_wire(&frame.name) else {
+            return event;
+        };
+        let (sid, view_id) = (frame.session_id, frame.view_id);
         match kind {
-            Some(Kind::ViewOpen) if event["view"]["placement"] == "attachment" => {
+            Kind::ViewOpen if frame.view.placement == Placement::Attachment.wire() => {
                 if let Some(id) = view_id {
                     self.seen_apps.insert((sid, id));
                 }
-                if summary
-                    && chars_above(SUMMARY_OMITS.iter().filter_map(|k| event["view"].get(*k)))
-                    && let Some(view) = event["view"].as_object_mut()
-                {
-                    for key in SUMMARY_OMITS {
-                        view.shift_remove(key);
-                    }
-                    view.insert("is_summary".into(), json!(true));
+                if summary {
+                    summarize(&mut event);
                 }
             }
-            Some(Kind::ViewClose) if event["kind"] == "live" => {
+            Kind::ViewClose => {
                 strip_live_close_picture(&mut event);
                 if let Some(id) = view_id {
                     self.seen_apps.remove(&(sid, id));
                 }
             }
-            Some(Kind::ViewPatch) if elide_patches && chars_above([&event["patch"]["ops"]]) => {
+            Kind::ViewPatch if elide_patches && chars_above(event.pointer("/patch/ops")) => {
+                let seq = frame.patch.seq;
                 if let Some(id) = view_id
                     && (is_app(sid.as_deref(), &id) || self.seen_apps.contains(&(sid, id)))
                     && let Some(fields) = event.as_object_mut()
-                    && let Some(patch) = fields.shift_remove("patch")
                 {
+                    fields.shift_remove("patch");
                     fields.insert("is_elided".into(), json!(true));
-                    fields.insert("last_seq".into(), patch["seq"].clone());
+                    fields.insert("last_seq".into(), json!(seq));
                     crate::event::hash_map_order(fields);
                 }
             }
-            Some(Kind::BlockUpdated) => self.block(sid, &mut event),
-            Some(Kind::StepText) => {
-                let (key, sent) = self.advance(sid, &event);
+            Kind::BlockUpdated => {
+                let key = (sid, frame.turn_id, frame.step_id);
+                let mut sent = self.advance(&key, frame.base_revision, frame.revision);
+                sent.block(frame.block, &mut event);
                 self.hold(key, sent);
             }
-            Some(Kind::StepUpdated) => {
-                self.whole_step(sid, &event, "step");
+            Kind::StepText => {
+                let key = (sid, frame.turn_id, frame.step_id);
+                let sent = self.advance(&key, frame.base_revision, frame.revision);
+                self.hold(key, sent);
             }
-            Some(kind) if kind.is_terminal() => {
-                let tid = event["turn_id"].as_str();
+            Kind::StepUpdated => self.whole_step(sid, frame.turn_id, frame.step),
+            kind if kind.is_terminal() => {
                 self.steps
-                    .retain(|(session, turn, _), _| *session != sid || turn.as_deref() != tid);
+                    .retain(|(session, turn, _), _| *session != sid || *turn != frame.turn_id);
             }
             _ => (),
         }
         event
     }
+}
 
+impl Sent {
     /// Send only the changed Activity rows when the client has the others.
-    fn block(&mut self, sid: Option<String>, event: &mut Value) {
-        let (key, mut sent) = self.advance(sid, event);
-        let block = event.get("block").unwrap_or(&Value::Null);
-        if let Some(id) = owned(&block["id"]) {
-            let rows = stream_rows(&block["activity"]);
-            let previous = sent.rows.remove(&id);
-            if let (Some(_), Some(previous)) = (&rows, &previous) {
-                keep_changed(event, previous);
+    fn block(&mut self, block: FrameBlock, event: &mut Value) {
+        let Some(id) = block.id else {
+            return;
+        };
+        let previous = self.rows.remove(&id);
+        if let Some(rows) = stream_rows(block.activity) {
+            if let Some(previous) = previous {
+                keep_changed(event, &previous);
             }
-            if let Some(rows) = rows {
-                sent.rows.insert(id, rows);
-            }
+            self.rows.insert(id, rows);
         }
-        self.hold(key, sent);
     }
+}
+
+/// Leave out the long parts of an app. The client reads them when it shows the app.
+fn summarize(event: &mut Value) {
+    let Some(view) = event.get_mut("view").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if chars_above(SUMMARY_OMITS.iter().filter_map(|key| view.get(*key))) {
+        for key in SUMMARY_OMITS {
+            view.shift_remove(key);
+        }
+        view.insert("is_summary".into(), json!(true));
+    }
+}
+
+fn row_id(row: &Value) -> Cow<'_, str> {
+    foreign::view::<Row<'_>>(row).id
 }
 
 /// Keep the Activity rows that differ from `previous`, and give the ids of all rows in order.
 fn keep_changed(event: &mut Value, previous: &Rows) {
-    let Some(rows) = event
-        .get_mut("block")
-        .and_then(|block| block.get_mut("activity"))
-        .and_then(|activity| activity.get_mut("rows"))
-        .and_then(Value::as_array_mut)
-    else {
+    let rows = event.pointer_mut("/block/activity/rows");
+    let Some(rows) = rows.and_then(Value::as_array_mut) else {
         return;
     };
-    let ids = rows.iter().map(|row| row["id"].clone()).collect();
-    rows.retain(|row| {
-        row["id"]
-            .as_str()
-            .is_none_or(|id| previous.get(id) != Some(row))
-    });
+    let ids: Vec<_> = rows.iter().map(|row| row_id(row).into_owned()).collect();
+    rows.retain(|row| previous.get(&*row_id(row)) != Some(row));
     if let Some(fields) = event.as_object_mut() {
-        fields.insert("row_ids".into(), Value::Array(ids));
+        fields.insert("row_ids".into(), json!(ids));
         crate::event::hash_map_order(fields);
     }
 }
 
-fn owned(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_owned)
-}
-
-fn stream_rows(activity: &Value) -> Option<Rows> {
-    let rows = activity["rows"].as_array()?;
+/// The rows by id. `None` when a row has no id of its own.
+fn stream_rows(activity: FrameActivity) -> Option<Rows> {
+    let rows = activity.rows?;
     let mut map = HashMap::with_capacity(rows.len());
     for row in rows {
-        let id = row["id"].as_str().filter(|id| !id.is_empty())?;
-        if map.insert(id.to_owned(), row.clone()).is_some() {
+        let id = row_id(&row).into_owned();
+        if id.is_empty() || map.insert(id, row).is_some() {
             return None;
         }
     }
@@ -221,8 +306,9 @@ fn stream_rows(activity: &Value) -> Option<Rows> {
 
 // SSE clients rebuild the live view from its preceding frames.
 pub(crate) fn strip_live_close_picture(event: &mut Value) {
-    if event["type"] == "view.close"
-        && event["kind"] == "live"
+    let closed: Closed<'_> = foreign::view(&*event);
+    if closed.name == Kind::ViewClose.wire()
+        && closed.kind == "live"
         && let Some(result) = event.get_mut("result").and_then(Value::as_object_mut)
     {
         result.shift_remove("view");

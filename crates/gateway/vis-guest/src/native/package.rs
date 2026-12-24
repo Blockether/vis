@@ -1,6 +1,9 @@
 //! Find installed runtime packages. Manifests request resources, not authority.
 
-use crate::native::{PackageEnvironment, PackageSha256, Target, review::portable_sha256};
+use crate::native::{
+    PackageEnvironment, PackageSha256, Target,
+    review::{ManagedRelease, portable_sha256},
+};
 use crate::runtime::{
     Descriptor,
     package::{
@@ -203,19 +206,15 @@ impl Package {
         id: &str,
         target: Target,
         accepts: &impl Fn(&Descriptor) -> bool,
-        state: &serde_json::Value,
+        state: &ManagedRelease,
     ) -> io::Result<Option<Self>> {
-        let Some(selected) = state.get("selected").filter(|v| !v.is_null()) else {
+        let Some(version) = &state.selected else {
             return Ok(None);
         };
-        let invalid = || bad("Invalid selected runtime release");
-        let version = selected
-            .as_str()
-            .filter(|v| segment(v))
-            .ok_or_else(invalid)?;
-        state["releases"][version]["tree_sha256"]
-            .as_str()
-            .ok_or_else(invalid)?;
+        let releases = state.releases.as_ref();
+        if !segment(version) || !releases.is_some_and(|rows| rows.contains_key(version)) {
+            return Err(bad("Invalid selected runtime release"));
+        }
         let package = Self::installed(id_dir, id, version, target)?;
         Ok(accepts(package.descriptor()).then_some(package))
     }

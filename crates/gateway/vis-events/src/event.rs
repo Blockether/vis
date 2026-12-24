@@ -1,91 +1,19 @@
+//! The events of the session log: an envelope and the payload that the contract gives each kind.
+
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use vis_contract::agents::{Agent, TeamClock};
+use std::borrow::Cow;
+use vis_contract::{
+    agents::{Agent, TeamClock},
+    event::{EventElided, EventElidedReason, SubscriptionReady, TurnProgress},
+    foreign,
+    gateway::{SessionGoal, StepStatus},
+    task::Task,
+};
 
-pub type Fields = Map<String, Value>;
+pub use vis_contract::event::{Kind, Payload};
 
-macro_rules! event_kinds {
-    ($($kind:ident => ($wire:literal, $payload:literal, $stream:literal, $terminal:literal),)*) => {
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub enum Kind { $($kind,)* }
-
-        impl Kind {
-            pub const ALL: &[Self] = &[$(Self::$kind,)*];
-
-            pub const fn name(self) -> &'static str {
-                match self { $(Self::$kind => $wire,)* }
-            }
-
-            pub fn from_name(name: &str) -> Option<Self> {
-                match name { $($wire => Some(Self::$kind),)* _ => None }
-            }
-
-            pub const fn payload_schema(self) -> &'static str {
-                match self { $(Self::$kind => $payload,)* }
-            }
-
-            pub const fn is_turn_stream(self) -> bool {
-                match self { $(Self::$kind => $stream,)* }
-            }
-
-            pub const fn is_terminal(self) -> bool {
-                match self { $(Self::$kind => $terminal,)* }
-            }
-        }
-    };
-}
-
-// Contract: session_event_type in gateway.json.
-event_kinds! {
-    BlockUpdated => ("block.updated", "block_updated_payload", true, false),
-    ContextUpdated => ("context.updated", "context_updated_payload", false, false),
-    EventElided => ("event.elided", "event_elided_payload", false, false),
-    ExtensionsReloaded => ("extensions.reloaded", "extensions_reloaded_payload", false, false),
-    Notification => ("notification", "notification_payload", false, false),
-    ProviderLimitsChanged => ("provider.limits_changed", "provider_limits_changed_payload", false, false),
-    QueuePaused => ("queue.paused", "queue_paused_payload", false, false),
-    QueueResumed => ("queue.resumed", "queue_resumed_payload", false, false),
-    SecretsStored => ("secrets.stored", "secrets_stored_payload", false, false),
-    SessionAgentNameUpdated => ("session.agent_name_updated", "session_agent_name_updated_payload", false, false),
-    SessionCreated => ("session.created", "session_created_payload", false, false),
-    SessionDeleted => ("session.deleted", "session_deleted_payload", false, false),
-    SessionGoalUpdated => ("session.goal_updated", "session_goal_updated_payload", false, false),
-    SessionModelUpdated => ("session.model_updated", "session_model_updated_payload", false, false),
-    SessionStatus => ("session.status", "session_status_payload", false, false),
-    SessionPromptSuggested => ("session.prompt_suggested", "session_prompt_suggested_payload", false, false),
-    SessionTeamUpdated => ("session.team_updated", "team_update", false, false),
-    SessionTitleUpdated => ("session.title_updated", "session_title_updated_payload", false, false),
-    SessionVc => ("session.vc", "session_vc", false, false),
-    SettingsChanged => ("settings.changed", "settings_changed_payload", false, false),
-    SpeechCommitted => ("speech.committed", "speech_committed_payload", false, false),
-    SpeechInvalidated => ("speech.invalidated", "speech_invalidated_payload", false, false),
-    StepText => ("step.text", "step_text_payload", true, false),
-    StepUpdated => ("step.updated", "step_updated_payload", true, false),
-    SubscriptionReady => ("subscription.ready", "subscription_ready_payload", false, false),
-    TaskEnded => ("task.ended", "task_event_payload", false, false),
-    TaskStarted => ("task.started", "task_event_payload", false, false),
-    TaskUpdated => ("task.updated", "task_event_payload", false, false),
-    TurnAttachmentUpdated => ("turn.attachment_updated", "turn_attachment_updated_payload", false, false),
-    TurnCancelled => ("turn.cancelled", "turn_terminal_payload", false, true),
-    TurnCompleted => ("turn.completed", "turn_terminal_payload", false, true),
-    TurnFailed => ("turn.failed", "turn_terminal_payload", false, true),
-    TurnInterrupted => ("turn.interrupted", "turn_terminal_payload", false, true),
-    TurnProgress => ("turn.progress", "turn_progress_payload", true, false),
-    TurnQueued => ("turn.queued", "turn_queued_payload", false, false),
-    TurnQueuedDeleted => ("turn.queued.deleted", "turn_queued_deleted_payload", false, false),
-    TurnQueuedDrained => ("turn.queued.drained", "turn_queued_drained_payload", false, false),
-    TurnQueuedMoved => ("turn.queued.moved", "turn_queued_moved_payload", false, false),
-    TurnQueuedSent => ("turn.queued.sent", "turn_queued_sent_payload", false, false),
-    TurnQueuedUpdated => ("turn.queued.updated", "turn_queued_updated_payload", false, false),
-    TurnStarted => ("turn.started", "turn_started_payload", false, false),
-    ViewClose => ("view.close", "view_close_payload", false, false),
-    ViewOpen => ("view.open", "view_open_payload", false, false),
-    ViewPatch => ("view.patch", "view_patch_payload", false, false),
-    VoiceAdmission => ("voice.admission", "voice_admission_payload", false, false),
-    VoiceInputOverflow => ("voice.input_overflow", "voice_input_overflow_payload", false, false),
-    VoicePlayback => ("voice.playback", "voice_playback_payload", false, false),
-    VoiceSpeech => ("voice.speech", "voice_speech_payload", false, false),
-    VoiceUtterance => ("voice.utterance", "voice_utterance_payload", false, false),
-}
+type Fields = Map<String, Value>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JobKind {
@@ -108,51 +36,126 @@ impl JobKind {
 
 pub const TURN_END_PUSH: &str = "turn.end";
 
-/// Canonical session event. Construct events with `Kind`; the journal reader also
-/// accepts legacy names, including the `chunk.*` names of unknown turn phases.
+/// Canonical session event. The journal reader also accepts legacy names, which have no `Kind`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     wire: Value,
     // Read once from `wire`: the hub asks for them many times under its lock.
+    envelope: Envelope,
     kind: Option<Kind>,
+}
+
+/// The keys that every event has beside its payload.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Envelope {
+    schema: u64,
     seq: u64,
+    ts: u64,
+    session_id: String,
+    #[serde(rename = "type")]
+    name: String,
+}
+
+/// What a frame is about. A frame of another shape is about nothing.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Subject<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    pub turn_id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    step_id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    pub view_id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    step: Part<'a>,
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    pub block: Part<'a>,
+}
+
+/// A step or a block by its id.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Part<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    pub id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    status: Option<Cow<'a, str>>,
+}
+
+impl Part<'_> {
+    pub(crate) fn is_running(&self) -> bool {
+        self.status.as_deref() == Some(StepStatus::Running.wire())
+    }
+}
+
+/// A clock tick says only that time went by.
+pub(crate) const fn is_tick(progress: &TurnProgress) -> bool {
+    progress.silent_ms.is_some() || progress.busy_ms.is_some() || progress.deadline_in_ms.is_some()
+}
+
+/// The payload as the fields of a frame.
+fn fields(payload: &impl Serialize) -> Fields {
+    match serde_json::to_value(payload) {
+        Ok(Value::Object(fields)) => fields,
+        // Each payload of the contract is an object.
+        _ => Fields::new(),
+    }
+}
+
+/// A frame of a stream that is no event of the session log.
+pub(crate) fn frame(kind: Kind, payload: &impl Serialize) -> Value {
+    let mut frame = fields(payload);
+    frame.insert("type".into(), json!(kind));
+    hash_map_order(&mut frame);
+    Value::Object(frame)
+}
+
+/// A frame of the fleet stream. Its numbers are not those of a session.
+pub(crate) fn fleet_frame(sid: Option<&str>, seq: u64, ts: u64, payload: &Payload) -> Value {
+    let mut frame = fields(payload);
+    frame.insert("schema".into(), json!(1));
+    frame.insert("type".into(), json!(payload.kind()));
+    if let Some(sid) = sid {
+        frame.insert("session_id".into(), json!(sid));
+    }
+    frame.insert("seq".into(), json!(seq));
+    frame.insert("ts".into(), json!(ts));
+    frame.insert("scope".into(), json!("fleet"));
+    hash_map_order(&mut frame);
+    Value::Object(frame)
 }
 
 impl Event {
-    pub fn new(kind: Kind, sid: &str, seq: u64, ts: u64, fields: Fields) -> Self {
-        Self::stamp(kind.name(), sid, seq, ts, fields)
-    }
-
-    /// Diagnostic event from the pinned turn stream, outside the typed payload set.
-    pub fn response_parse(sid: &str, seq: u64, ts: u64, fields: Fields) -> Self {
-        Self::stamp("chunk.response-parse", sid, seq, ts, fields)
-    }
-
-    fn stamp(name: &str, sid: &str, seq: u64, ts: u64, mut fields: Fields) -> Self {
-        fields.insert("schema".into(), json!(1));
-        fields.insert("seq".into(), json!(seq));
-        fields.insert("ts".into(), json!(ts));
-        fields.insert("session_id".into(), json!(sid));
-        fields.insert("type".into(), json!(name));
-        hash_map_order(&mut fields);
+    pub fn new(sid: &str, seq: u64, ts: u64, payload: &Payload) -> Self {
+        let kind = payload.kind();
+        let mut wire = fields(payload);
+        wire.insert("schema".into(), json!(1));
+        wire.insert("seq".into(), json!(seq));
+        wire.insert("ts".into(), json!(ts));
+        wire.insert("session_id".into(), json!(sid));
+        wire.insert("type".into(), json!(kind));
+        hash_map_order(&mut wire);
         Self {
-            wire: Value::Object(fields),
-            kind: Kind::from_name(name),
-            seq,
+            wire: Value::Object(wire),
+            envelope: Envelope {
+                schema: 1,
+                seq,
+                ts,
+                session_id: sid.to_owned(),
+                name: kind.wire().to_owned(),
+            },
+            kind: Some(kind),
         }
     }
 
-    pub fn from_wire(value: Value) -> Option<Self> {
-        let seq = value["seq"].as_u64()?;
-        let name = value["type"].as_str().filter(|name| !name.is_empty())?;
-        let kind = Kind::from_name(name);
-        (value["schema"].as_u64() == Some(1)
-            && value["ts"].as_u64().is_some()
-            && value["session_id"].as_str().is_some_and(|s| !s.is_empty()))
-        .then_some(Self {
-            wire: value,
-            kind,
-            seq,
+    pub fn from_wire(wire: Value) -> Option<Self> {
+        let envelope = Envelope::deserialize(&wire).ok()?;
+        let is_whole =
+            envelope.schema == 1 && !envelope.name.is_empty() && !envelope.session_id.is_empty();
+        is_whole.then(|| Self {
+            kind: Kind::from_wire(&envelope.name),
+            wire,
+            envelope,
         })
     }
 
@@ -165,58 +168,62 @@ impl Event {
     }
 
     pub fn seq(&self) -> u64 {
-        self.seq
+        self.envelope.seq
     }
 
-    // `stamp` and `from_wire` make sure that these two fields exist.
+    pub fn ts(&self) -> u64 {
+        self.envelope.ts
+    }
+
     pub fn sid(&self) -> &str {
-        self.wire["session_id"].as_str().unwrap_or_default()
+        &self.envelope.session_id
     }
 
     pub fn name(&self) -> &str {
-        self.wire["type"].as_str().unwrap_or_default()
+        &self.envelope.name
     }
 
     pub fn kind(&self) -> Option<Kind> {
         self.kind
     }
 
-    pub(crate) fn resequence(&mut self, seq: u64) {
-        self.wire["seq"] = json!(seq);
-        self.seq = seq;
+    /// `None` for a row of an older gateway that does not fit the contract.
+    pub fn payload(&self) -> Option<Payload> {
+        Payload::read(self.kind?, &self.wire).ok()
     }
 
-    /// The step that a `step.updated`, `block.updated` or `step.text` frame changes.
-    pub(crate) fn step_id(&self) -> Option<&Value> {
-        self.wire
-            .get("step_id")
-            .or_else(|| self.wire.get("step").and_then(|step| step.get("id")))
+    /// The id of the turn that the event names.
+    pub fn turn_id(&self) -> Option<Cow<'_, str>> {
+        self.subject().turn_id
+    }
+
+    pub(crate) fn subject(&self) -> Subject<'_> {
+        foreign::view(&self.wire)
+    }
+
+    pub(crate) fn resequence(&mut self, seq: u64) {
+        if let Some(fields) = self.wire.as_object_mut() {
+            fields.insert("seq".into(), json!(seq));
+        }
+        self.envelope.seq = seq;
     }
 
     pub(crate) fn replay_elision(&self) -> Self {
-        let mut marker: Fields = ["session_id", "turn_id", "view_id", "scope", "cursor"]
-            .into_iter()
-            .filter_map(|k| self.wire.get(k).map(|v| (k.into(), v.clone())))
-            .collect();
-        if let Some(step) = self.step_id() {
-            marker.insert("step_id".into(), step.clone());
-        }
-        marker.insert("schema".into(), json!(1));
-        marker.insert("seq".into(), json!(self.seq()));
-        marker.insert("ts".into(), self.wire["ts"].clone());
-        marker.insert("type".into(), json!(Kind::EventElided.name()));
-        marker.insert("event_type".into(), json!(self.name()));
-        marker.insert("reason".into(), json!("replay_unavailable"));
-        hash_map_order(&mut marker);
-        Self {
-            wire: Value::Object(marker),
-            kind: Some(Kind::EventElided),
-            seq: self.seq,
-        }
+        let subject = self.subject();
+        let step = subject.step_id.or(subject.step.id);
+        let marker = EventElided {
+            turn_id: subject.turn_id.map(|id| id.as_ref().into()),
+            step_id: step.map(|id| id.as_ref().into()),
+            view_id: subject.view_id.map(Cow::into_owned),
+            ..EventElided::new(self.name().to_owned(), EventElidedReason::ReplayUnavailable)
+        };
+        let marker = Payload::EventElided(marker);
+        Self::new(self.sid(), self.seq(), self.ts(), &marker)
     }
 
     pub fn gap(sid: &str, seq: u64, ts: u64) -> Self {
-        Self::stamp("replay", sid, seq, ts, Fields::new()).replay_elision()
+        let gap = EventElided::new("replay".to_owned(), EventElidedReason::ReplayUnavailable);
+        Self::new(sid, seq, ts, &Payload::EventElided(gap))
     }
 }
 
@@ -226,26 +233,21 @@ pub const AUDIT_AFTER_MS: u64 = 300_000;
 /// snapshot with its publication cursor. `None` omits both fields.
 #[derive(Clone, Debug, Default)]
 pub struct ReadyMetadata {
-    pub goal: Value,
+    pub goal: Option<SessionGoal>,
     pub agent_name: Option<String>,
     pub agents: Vec<Agent>,
     pub team_clocks: Vec<TeamClock>,
-    pub tasks: Option<(u64, Vec<Value>)>,
+    pub tasks: Option<(u64, Vec<Task>)>,
 }
 
-pub(crate) fn raw_ready(
-    sid: &str,
-    cursor: u64,
-    ts: u64,
-    turn: Option<&str>,
-    goal: &Value,
-) -> Value {
-    json!({
-        "type": Kind::SubscriptionReady.name(), "session_id": sid,
-        "cursor": cursor, "audit_after_ms": AUDIT_AFTER_MS,
-        "current_turn_id": turn, "is_live": turn.is_some(),
-        "server_time_ms": ts, "goal": goal,
-    })
+/// The first frame of a raw stream, and the page that repairs the Task rows.
+pub(crate) fn ready_frame(sid: &str, ready: &SubscriptionReady) -> Value {
+    let mut ready = frame(Kind::SubscriptionReady, ready);
+    if let Some(fields) = ready.as_object_mut() {
+        fields.insert("session_id".into(), json!(sid));
+        hash_map_order(fields);
+    }
+    ready
 }
 
 // A stored string map becomes a hash trie after eight entries. Its sequence

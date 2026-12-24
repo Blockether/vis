@@ -12,6 +12,7 @@
     )
 )]
 
+mod cargo_json;
 mod cargo_tools;
 mod checks;
 mod errors;

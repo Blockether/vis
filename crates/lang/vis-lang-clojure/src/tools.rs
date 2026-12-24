@@ -18,8 +18,9 @@ use vis_extension::{CallContext, Error, Result};
 use vis_lang::project_root;
 
 use crate::{
+    answer::{Checked, Evaluated, Formatted, Linted, Repl, ReplStatus, Tested, read},
     bridge, map,
-    request::{self, Ask, Plan},
+    request::{self, Args, Ask, Plan},
 };
 
 /// Files that name a Clojure project. A Git root is a fallback for explicit tools.
@@ -36,6 +37,7 @@ const CHECK_TIMEOUT_S: u64 = 60;
 
 /// Run one declared tool. Its arguments are already normalized.
 pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
+    let args: Args = read(args);
     match id {
         "format" => format(cx, &args).await,
         "check" => check(cx, &args).await,
@@ -53,50 +55,39 @@ pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
 }
 
 /// Format a source string, or the files a caller named.
-async fn format(cx: &CallContext, args: &Value) -> Result<Value> {
+async fn format(cx: &CallContext, args: &Args) -> Result<Value> {
     let (root, ask) = format_ask(&workspace(cx).await?, args)?;
-    let answer = send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?;
-    match ask.arg.get("code").and_then(Value::as_str) {
-        Some(source) => encode(map::format_source(source, &answer)),
-        None => {
-            let files = answer
-                .get("files")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            encode(map::format_files(&files))
-        }
+    let answer = send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?;
+    let answer: Formatted = read(answer);
+    match &args.source {
+        Some(source) => encode(map::format_source(source, answer.text)),
+        None => encode(map::format_files(answer.files)),
     }
 }
 
 /// Check source with clj-kondo and the compiler.
-async fn check(cx: &CallContext, args: &Value) -> Result<Value> {
+async fn check(cx: &CallContext, args: &Args) -> Result<Value> {
     let (root, ask) = rooted_ask(cx, "check", args).await?;
-    let answer = send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?;
-    encode(map::lint(&answer))
+    let answer = send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?;
+    encode(map::lint(read::<Linted>(answer)))
 }
 
 /// Run the project's own tests, with coverage when asked for.
-async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
+async fn run_tests(cx: &CallContext, args: &Args) -> Result<Value> {
     let (root, ask) = rooted_ask(cx, "run_tests", args).await?;
     let started = Instant::now();
-    let answer = send(
-        cx,
-        &root,
-        &ask,
-        Duration::from_secs_f64(request::timeout_s(args)),
-    )
-    .await?;
+    let timeout = Duration::from_secs_f64(args.test_seconds());
+    let answer: Tested = read(send(cx, &root, ask, timeout).await?);
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let mapped = map::test_result(&answer, elapsed_ms, &root.to_string_lossy())
+    let mapped = map::test_result(answer, elapsed_ms, &root.to_string_lossy())
         .map_err(|said| Error::fault("clojure-error", said, None))?;
     encode(mapped)
 }
 
 /// Refresh the existing nREPL, never booting or replacing its server.
-async fn repl_refresh(cx: &CallContext, args: &Value) -> Result<Value> {
+async fn repl_refresh(cx: &CallContext, args: &Args) -> Result<Value> {
     let ask = request::ask("repl_refresh", args, &Plan::default())?;
-    let root = eval_root(cx, request::text(args, "cwd").unwrap_or_default()).await?;
+    let root = eval_root(cx, &args.cwd).await?;
     if !has_repl(cx, &root).await {
         return Err(Error::fault(
             "clojure-repl",
@@ -104,80 +95,70 @@ async fn repl_refresh(cx: &CallContext, args: &Value) -> Result<Value> {
             None,
         ));
     }
-    send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await
+    send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await
 }
 
 /// Start a project nREPL, or keep the live one.
-async fn repl_start(cx: &CallContext, args: &Value) -> Result<Value> {
+async fn repl_start(cx: &CallContext, args: &Args) -> Result<Value> {
     let (root, ask) = rooted_ask(cx, "repl_start", args).await?;
-    let answer = send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?;
-    if matches!(
-        answer.get("result").and_then(Value::as_str),
-        Some("failed" | "no-launcher")
-    ) {
+    let answer: Repl = read(send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?);
+    if matches!(answer.result.as_str(), "failed" | "no-launcher") {
         return Err(Error::fault(
             "clojure-repl",
-            map::start_failure(&answer),
+            map::start_failure(answer),
             None,
         ));
     }
-    encode(map::session(&answer, &root.to_string_lossy()))
+    encode(map::session(answer, &root.to_string_lossy()))
 }
 
 /// Ask the project's kept JVM about its REPL, or attach it to another.
-async fn repl_op(cx: &CallContext, id: &str, args: &Value) -> Result<Value> {
+async fn repl_op(cx: &CallContext, id: &str, args: &Args) -> Result<Value> {
     let (root, ask) = rooted_ask(cx, id, args).await?;
     let answer = if id == "repl_status" {
         bridge::repl_status(cx, &root).await?
     } else {
-        send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?
+        read(send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?)
     };
-    encode(map::session(&answer, &root.to_string_lossy()))
+    encode(map::session(answer, &root.to_string_lossy()))
 }
 
 /// The request of a project-wide tool, and the project it belongs to.
-async fn rooted_ask(cx: &CallContext, id: &str, args: &Value) -> Result<(PathBuf, Ask)> {
-    let paths = request::list(args, "paths");
-    let cwd = request::text(args, "cwd").unwrap_or_default();
-    let root = root_of(cx, cwd, &paths).await?;
-    let mut ask = request::ask(id, args, &Plan::default())?;
-    if id == "run_tests" && cwd.is_empty() && !paths.is_empty() {
-        rebase_paths(&mut ask, &workspace(cx).await?, &root);
+async fn rooted_ask(cx: &CallContext, id: &str, args: &Args) -> Result<(PathBuf, Ask)> {
+    let mut paths = request::list(&args.paths);
+    let root = root_of(cx, &args.cwd, &paths).await?;
+    if id == "run_tests" && args.cwd.is_empty() && !paths.is_empty() {
+        rebase_paths(&mut paths, &workspace(cx).await?, &root);
     }
+    let plan = Plan {
+        targets: &paths,
+        code: "",
+    };
+    let ask = request::ask(id, args, &plan)?;
     Ok((root, ask))
 }
 
 /// The runner resolves paths under the inferred project, not the original workspace.
-fn rebase_paths(ask: &mut Ask, workspace: &Path, root: &Path) {
+fn rebase_paths(paths: &mut [String], workspace: &Path, root: &Path) {
     if workspace == root {
         return;
     }
-    let Some(paths) = ask.arg["paths"].as_array_mut() else {
-        return;
-    };
     for path in paths {
-        if let Some(text) = path.as_str()
-            && !Path::new(text).is_absolute()
-            && let Ok(relative) = workspace.join(text).strip_prefix(root)
-        {
-            *path = json!(if relative.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                relative
-            });
+        if !Path::new(path).is_absolute() && workspace.join(&*path).starts_with(root) {
+            *path = relative(root, &workspace.join(&*path));
         }
     }
 }
 
 /// One request to the kept JVM of `root`.
-async fn send(cx: &CallContext, root: &Path, ask: &Ask, timeout: Duration) -> Result<Value> {
-    bridge::call(cx, root, ask.verb, ask.arg.clone(), ask.op, timeout).await
+async fn send(cx: &CallContext, root: &Path, ask: Ask, timeout: Duration) -> Result<Value> {
+    bridge::call(cx, root, ask.verb, ask.arg, ask.op, timeout).await
 }
 
 /// The project a tool works in, and the request it sends there.
-fn format_ask(workspace: &Path, args: &Value) -> Result<(PathBuf, Ask)> {
+fn format_ask(workspace: &Path, args: &Args) -> Result<(PathBuf, Ask)> {
     let paths = request::format_paths(args)?;
-    let cwd = request::text(args, "cwd").unwrap_or_default();
+    let cwd = args.cwd.as_str();
     let base = at(workspace, if cwd.is_empty() { "." } else { cwd });
     let named: Vec<PathBuf> = paths.iter().map(|path| at(&base, path)).collect();
     for path in &named {
@@ -207,9 +188,9 @@ fn format_ask(workspace: &Path, args: &Value) -> Result<(PathBuf, Ask)> {
 }
 
 /// Evaluate code in the project's live REPL, keeping its state between calls.
-async fn repl_eval(cx: &CallContext, args: &Value) -> Result<Value> {
-    let given = request::text(args, "code").unwrap_or_default().to_owned();
-    let root = eval_root(cx, request::text(args, "cwd").unwrap_or_default()).await?;
+async fn repl_eval(cx: &CallContext, args: &Args) -> Result<Value> {
+    let given = args.code.as_str();
+    let root = eval_root(cx, &args.cwd).await?;
     let checked = bridge::call(
         cx,
         &root,
@@ -219,62 +200,31 @@ async fn repl_eval(cx: &CallContext, args: &Value) -> Result<Value> {
         Duration::from_secs(CHECK_TIMEOUT_S),
     )
     .await?;
-    if let Some(problem) = checked.get("problem").filter(|problem| !problem.is_null()) {
-        let why = problem
-            .get("why")
-            .and_then(Value::as_str)
-            .unwrap_or("no delimiter repair was found");
+    let checked: Checked = read(checked);
+    if let Some(problem) = checked.problem {
         let session = status_session(cx, &root).await?;
-        return encode(map::refused(&given, problem, why, &session));
+        return encode(map::refused(given, problem, session));
     }
-    let code = checked
-        .get("code")
-        .and_then(Value::as_str)
-        .unwrap_or(&given)
-        .to_owned();
-    let repairs: Vec<String> = checked
-        .get("repairs")
-        .and_then(Value::as_array)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let code = checked.code.unwrap_or_else(|| given.to_owned());
     let plan = Plan {
         targets: &[],
         code: &code,
     };
     let ask = request::ask("repl_eval", args, &plan)?;
-    let result = bridge::call(
-        cx,
-        &root,
-        ask.verb,
-        ask.arg,
-        ask.op,
-        bridge::DEFAULT_TIMEOUT.max(Duration::from_secs_f64(eval_seconds(args) + 30.0)),
-    )
-    .await?;
+    let limit = Duration::from_secs_f64(eval_seconds(args) + 30.0);
+    let result = send(cx, &root, ask, bridge::DEFAULT_TIMEOUT.max(limit)).await?;
     encode(map::repl_result(
-        &result,
+        read::<Evaluated>(result),
         &root.to_string_lossy(),
         &code,
-        eval_ms(args),
-        repairs,
+        args.eval_ms(),
+        checked.repairs,
     ))
 }
 
-/// Milliseconds an evaluation waits for its own answer.
-fn eval_ms(args: &Value) -> u64 {
-    args.get("timeout_ms")
-        .and_then(Value::as_u64)
-        .unwrap_or(30_000)
-}
-
 /// Seconds an evaluation may take, including the reader and the JVM.
-fn eval_seconds(args: &Value) -> f64 {
-    (eval_ms(args) as f64 / 1000.0 + 30.0).max(60.0)
+fn eval_seconds(args: &Args) -> f64 {
+    (args.eval_ms() as f64 / 1000.0 + 30.0).max(60.0)
 }
 
 /// The project an evaluation runs in.
@@ -315,21 +265,13 @@ async fn eval_root(cx: &CallContext, cwd: &str) -> Result<PathBuf> {
 /// The REPL status of a project, or a session that says it is down.
 async fn status_session(cx: &CallContext, root: &Path) -> Result<vis_lang::results::ReplSession> {
     let result = bridge::repl_status(cx, root).await?;
-    Ok(map::session(&result, &root.to_string_lossy()))
+    Ok(map::session(result, &root.to_string_lossy()))
 }
 
 /// True when the kept JVM of `root` runs a REPL. It never starts one.
 async fn has_repl(cx: &CallContext, root: &Path) -> bool {
-    bridge::repl_status(cx, root)
-        .await
-        .ok()
-        .and_then(|result| {
-            result
-                .get("status")
-                .and_then(Value::as_str)
-                .map(|status| matches!(status, "up" | "starting" | "busy"))
-        })
-        .unwrap_or(false)
+    let repl = bridge::repl_status(cx, root).await;
+    repl.is_ok_and(|repl| repl.status != ReplStatus::Down)
 }
 
 /// The nearest Clojure project of the session working copy.
@@ -417,7 +359,7 @@ mod tests {
         let workspace = std::env::current_dir().unwrap();
         let error = format_ask(
             &workspace,
-            &json!({"paths": ["Cargo.toml", "missing-format-target.clj"]}),
+            &read(json!({"paths": ["Cargo.toml", "missing-format-target.clj"]})),
         )
         .expect_err("the batch is rejected before the JVM sees it");
         let Error::Handler(fault) = error else {
@@ -428,20 +370,15 @@ mod tests {
 
     #[test]
     fn an_evaluation_keeps_its_own_limit_and_a_margin() {
-        assert_eq!(eval_ms(&json!({})), 30_000);
-        assert_eq!(eval_ms(&json!({"timeout_ms": 1100})), 1100);
-        assert_eq!(eval_seconds(&json!({"timeout_ms": 1100})), 60.0);
+        assert_eq!(Args::default().eval_ms(), 30_000);
+        let short: Args = read(json!({"timeout_ms": 1100}));
+        assert_eq!((short.eval_ms(), eval_seconds(&short)), (1100, 60.0));
     }
 
     #[test]
     fn inferred_test_root_does_not_duplicate_subproject() {
-        let mut ask = request::ask(
-            "run_tests",
-            &json!({"paths":["sub/test/a_test.clj::one", "a.b"]}),
-            &Plan::default(),
-        )
-        .unwrap();
-        rebase_paths(&mut ask, Path::new("/repo"), Path::new("/repo/sub"));
-        assert_eq!(ask.arg["paths"], json!(["test/a_test.clj::one", "a.b"]));
+        let mut paths = ["sub/test/a_test.clj::one", "a.b", "sub"].map(str::to_owned);
+        rebase_paths(&mut paths, Path::new("/repo"), Path::new("/repo/sub"));
+        assert_eq!(paths, ["test/a_test.clj::one", "a.b", "."]);
     }
 }

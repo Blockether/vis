@@ -1,5 +1,8 @@
+mod sent;
+
+use sent::Sent;
 use serde_json::json;
-use vis_contract::gateway::AttachmentPreview;
+use vis_contract::{event::Payload, gateway::AttachmentPreview};
 use vis_engine::{
     context::{self, Limits},
     fold::{self, Scope, Universe},
@@ -7,8 +10,8 @@ use vis_engine::{
         self, Audience, Extension, Guidance, GuidanceIndex, GuidanceScope, PromptInput, Runtime,
     },
     queue::{
-        Admission, Deliver, EDIT_HOLD_MS, Event, Landing, Previews, QueueEdit, QueueError,
-        RoutePick, SessionQueue, Status, validate_submission,
+        Admission, Deliver, EDIT_HOLD_MS, Landing, Previews, QueueEdit, QueueError, RoutePick,
+        SessionQueue, Status, validate_submission,
     },
 };
 use vis_llm_providers::canonical::{CacheTtl, Role};
@@ -27,7 +30,8 @@ fn admission(id: &str, text: &str, key: &str) -> Admission {
     }
 }
 
-fn wire_event(event: &Event) {
+fn wire_event(event: &Payload) {
+    let event = Sent::from(event);
     let mut ev = event.payload.clone();
     ev["type"] = json!(event.kind);
     ev["seq"] = json!(1);
@@ -60,8 +64,9 @@ fn live_voice_marks_only_spoken_messages_at_admission() {
         );
         let accepted = q.submit(spoken).unwrap();
         let event = &accepted.effects.events[0];
-        assert_eq!(event.kind, "turn.queued");
-        assert_eq!(event.payload["deliver"], expected);
+        let sent = Sent::from(event);
+        assert_eq!(sent.kind, "turn.queued");
+        assert_eq!(sent.payload["deliver"], expected);
         wire_event(event);
     }
     let (sent, _) = q.take_marked("r", 1, 43);
@@ -115,7 +120,7 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
         ["b", "a"]
     );
     assert_eq!(
-        events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        events.iter().map(|e| e.kind().wire()).collect::<Vec<_>>(),
         ["turn.queued.sent", "turn.queued.sent"]
     );
     events.iter().for_each(wire_event);
@@ -147,17 +152,17 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
 
     let held = q.edit("a", hold("t-a"), 100).unwrap();
     held.iter().for_each(wire_event);
-    assert_eq!(held[0].kind, "turn.queued.updated");
-    assert_eq!(held[0].payload["request"], "alpha");
+    assert_eq!(Sent::from(&held[0]).kind, "turn.queued.updated");
+    assert_eq!(Sent::from(&held[0]).payload["request"], "alpha");
     // The row names the end of the hold, never the token that owns it.
     assert_eq!(
-        held[0].payload["edit"],
+        Sent::from(&held[0]).payload["edit"],
         json!({"expires_at": 100 + EDIT_HOLD_MS})
     );
     assert_eq!(q.edit("a", hold("other"), 101), Err(QueueError::EditHeld));
     let later = q.edit("a", hold("t-a"), 200).unwrap();
     assert_eq!(
-        later[0].payload["edit"],
+        Sent::from(&later[0]).payload["edit"],
         json!({"expires_at": 200 + EDIT_HOLD_MS})
     );
 
@@ -195,10 +200,13 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
     };
     let saved = q.edit("a", save, 240).unwrap();
     saved.iter().for_each(wire_event);
-    assert_eq!(saved[0].payload["request"], "alpha edited");
-    assert_eq!(saved[0].payload["display_request"], "Alpha");
-    assert_eq!(saved[0].payload["attachment_previews"], json!([chip]));
-    assert!(saved[0].payload.get("edit").is_none());
+    assert_eq!(Sent::from(&saved[0]).payload["request"], "alpha edited");
+    assert_eq!(Sent::from(&saved[0]).payload["display_request"], "Alpha");
+    assert_eq!(
+        Sent::from(&saved[0]).payload["attachment_previews"],
+        json!([chip])
+    );
+    assert!(Sent::from(&saved[0]).payload.get("edit").is_none());
     let row = q.get("a").unwrap();
     assert_eq!(row.turn_id, "a");
     assert_eq!(row.deliver, Some(Deliver::TurnEnd));
@@ -230,8 +238,8 @@ fn an_expired_hold_releases_the_row() {
     let released = q.expire_edits(100 + EDIT_HOLD_MS);
     released.iter().for_each(wire_event);
     assert_eq!(released.len(), 1);
-    assert_eq!(released[0].payload["turn_id"], "a");
-    assert!(released[0].payload.get("edit").is_none());
+    assert_eq!(Sent::from(&released[0]).payload["turn_id"], "a");
+    assert!(Sent::from(&released[0]).payload.get("edit").is_none());
     // The release alone starts nothing while the first turn runs.
     assert!(q.drain_idle(200).launch.is_none());
     let drained = q.settle("r", Landing::Completed, 210, 1, Vec::new());
@@ -250,7 +258,7 @@ fn an_expired_hold_releases_the_row() {
         )
         .unwrap();
     cancelled.iter().for_each(wire_event);
-    assert!(cancelled[0].payload.get("edit").is_none());
+    assert!(Sent::from(&cancelled[0]).payload.get("edit").is_none());
     assert_eq!(q.get("c").unwrap().presentation.request, "gamma");
     let after = q.settle("b", Landing::Completed, 330, 1, Vec::new());
     assert_eq!(after.launch.as_deref(), Some("c"));
@@ -293,7 +301,7 @@ fn cancel_fence_orders_submissions_at_the_same_clock_tick() {
         Err(QueueError::NotOwner)
     );
     let deleted = q.interrupt("r", Some("key")).unwrap();
-    assert_eq!(deleted[0].payload["reason"], "cancelled");
+    assert_eq!(Sent::from(&deleted[0]).payload["reason"], "cancelled");
     deleted.iter().for_each(wire_event);
     assert!(q.get("a").is_none());
     q.submit(admission("b", "after", "a")).unwrap();
@@ -322,7 +330,7 @@ fn route_is_frozen_and_new_real_input_reopens_failed_queue() {
     let next = q.submit(admission("n", "fresh", "n")).unwrap();
     assert_eq!(next.turn.input.provider.as_deref(), Some("p"));
     assert_eq!(next.effects.launch.as_deref(), Some("n"));
-    assert_eq!(next.effects.events[0].payload["is_auto"], true);
+    assert_eq!(Sent::from(&next.effects.events[0]).payload["is_auto"], true);
     next.effects.events.iter().for_each(wire_event);
     let effects = q.settle("n", Landing::Completed, 72, 1, Vec::new());
     effects.events.iter().for_each(wire_event);

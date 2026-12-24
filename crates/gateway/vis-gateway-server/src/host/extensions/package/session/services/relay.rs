@@ -333,7 +333,10 @@ mod tests {
         task::{Context, Waker},
         time::{Duration, Instant},
     };
-    use vis_events::Kind;
+    use vis_contract::{
+        event::{Payload, TurnEnded, TurnStarted},
+        gateway::TurnSettledStatus,
+    };
     use vis_gateway_core::views::Owner;
     use vis_gateway_core::{
         Config, Ports,
@@ -406,13 +409,12 @@ mod tests {
         fn publish_view<'a>(
             &'a self,
             sid: Option<&'a str>,
-            kind: Kind,
             ts: u64,
-            fields: vis_events::Fields,
+            payload: Payload,
             durable: bool,
         ) -> vis_gateway_core::services::ApiFuture<'a, ()> {
             let _turn = self.1.lock();
-            let sent = self.0.publish(kind, sid.unwrap(), ts, fields, durable);
+            let sent = self.0.publish(sid.unwrap(), ts, &payload, durable);
             sent.unwrap();
             Box::pin(std::future::ready(Ok(())))
         }
@@ -531,8 +533,8 @@ mod tests {
         let (gw, sid) = (gateway(), SID);
         let events = &gw.services().events;
         let hub = events.hub();
-        let turn = [("turn_id".into(), json!("turn"))].into_iter().collect();
-        hub.publish(Kind::TurnStarted, sid, 1, turn, true).unwrap();
+        let turn = Payload::TurnStarted(TurnStarted::new("turn".into()));
+        hub.publish(sid, 1, &turn, true).unwrap();
 
         let weak = Arc::downgrade(&gw);
         let relay = Relay::default();
@@ -564,9 +566,8 @@ mod tests {
         let mut cx = Context::from_waker(Waker::noop());
         assert!(close.as_mut().poll(&mut cx).is_pending());
         assert_eq!(events.cursor(sid), cursor);
-        let terminal = [("turn_id".into(), json!("turn"))].into_iter().collect();
-        hub.publish(Kind::TurnCancelled, sid, 1, terminal, true)
-            .unwrap();
+        let end = TurnEnded::new("turn".into(), TurnSettledStatus::Cancelled);
+        hub.publish(sid, 1, &end.into(), true).unwrap();
         ready(close);
         let page = hub.raw_since(sid, cursor, 1).unwrap();
         assert_eq!(page.events.len(), 3);

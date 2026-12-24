@@ -12,6 +12,7 @@
     )
 )]
 
+pub mod answer;
 pub mod bridge;
 pub mod declaration;
 pub mod jvm;
@@ -19,7 +20,8 @@ pub mod map;
 pub mod request;
 pub mod tools;
 pub mod wire;
-use serde_json::Value;
+use declaration::Row;
+use serde_json::{Map, Value};
 use vis_extension::{CallContext, Extension, HandlerFuture, Result, Tool, manifest};
 
 /// The namespace every Clojure tool answers under.
@@ -27,7 +29,7 @@ const NAMESPACE: &str = "clj";
 
 /// One declared tool: its row of `tools.json`, and the call behind it.
 struct CljTool {
-    row: &'static Value,
+    row: &'static Row,
 }
 
 impl Tool for CljTool {
@@ -36,7 +38,7 @@ impl Tool for CljTool {
     }
 
     fn id(&self) -> &'static str {
-        self.row["id"].as_str().unwrap_or_default()
+        &self.row.id
     }
 
     fn call<'a>(&'a self, context: &'a CallContext, arguments: Value) -> HandlerFuture<'a> {
@@ -49,7 +51,7 @@ impl Tool for CljTool {
     }
 
     fn declaration(&self) -> Result<Value> {
-        Ok(self.row.clone())
+        Ok(self.row.declaration.clone())
     }
 }
 
@@ -68,8 +70,8 @@ pub fn extension() -> Extension {
     reason = "The text ships in the binary, and a test reads it."
 )]
 pub fn declaration() -> Value {
-    let mut metadata: Value =
+    let mut metadata: Map<String, Value> =
         serde_json::from_str(vis_lang::language_text!("src/package.json")).expect("valid metadata");
-    metadata["version"] = env!("CARGO_PKG_VERSION").into();
-    manifest::declaration(&extension(), metadata).expect("valid Clojure tools")
+    metadata.insert("version".into(), env!("CARGO_PKG_VERSION").into());
+    manifest::declaration(&extension(), metadata.into()).expect("valid Clojure tools")
 }

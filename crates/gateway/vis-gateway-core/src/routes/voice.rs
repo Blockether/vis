@@ -242,15 +242,14 @@ fn session<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             .ok_or_else(missing)?;
         let id = path_id(p, "vid");
         let sid = sid.to_ascii_lowercase();
-        let data = if req.method == "DELETE" {
+        if req.method == "DELETE" {
             if !host.close(sid, id).await? {
                 return Err(missing());
             }
-            json!({"closed": true})
-        } else {
-            host.snapshot(sid, id).await?.ok_or_else(missing)?
-        };
-        Ok(Response::json(200, &data))
+            return Ok(Response::json(200, &json!({"closed": true})));
+        }
+        let snapshot = host.snapshot(sid, id).await?.ok_or_else(missing)?;
+        Ok(Response::json(200, &json!(snapshot)))
     })
 }
 

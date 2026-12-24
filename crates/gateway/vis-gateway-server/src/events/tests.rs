@@ -92,8 +92,19 @@ async fn event_session_checks_use_scope_without_loading_transcript_stats() {
     assert!(native.load_attach("unknown").await.unwrap().is_none());
 }
 
-fn fields(value: Value) -> Fields {
-    value.as_object().unwrap().clone()
+fn payload(kind: Kind, body: Value) -> Payload {
+    Payload::read(kind, &body).unwrap()
+}
+
+/// An event that opens a question.
+fn question(sid: &str, id: &str) -> Payload {
+    let mut view = vis_testkit::load_fixture("view")["input"].clone();
+    view["id"] = json!(id);
+    view["session_id"] = json!(sid);
+    payload(
+        Kind::ViewOpen,
+        json!({"kind":"input","view_id":id,"view":view}),
+    )
 }
 
 fn next(sub: &mut Subscription) -> Value {
@@ -258,8 +269,7 @@ async fn extension_stream_replays_only_the_bound_session_after_the_cursor() {
         native
             .publish(
                 session,
-                Kind::TurnStarted,
-                fields(json!({"turn_id":turn})),
+                payload(Kind::TurnStarted, json!({"turn_id":turn})),
                 true,
                 false,
             )
@@ -313,22 +323,14 @@ async fn metrics_count_finished_turns_and_their_persisted_usage() {
     assert_eq!(native.metrics()["turns_total"], 0);
     assert_eq!(native.metrics()["sessions_tracked"], 0);
     assert_eq!(native.metrics()["replay_events_retained"], 0);
-    for (kind, stored) in [(Kind::TurnStarted, true), (Kind::Notification, false)] {
-        native
-            .publish(sid, kind, fields(json!({"turn_id":"t"})), stored, false)
-            .await
-            .unwrap();
+    let started = payload(Kind::TurnStarted, json!({"turn_id":"t"}));
+    let notice = json!({"text":"Saved.","level":"info","scope":"session"});
+    let notice = payload(Kind::Notification, notice);
+    for (event, stored) in [(started, true), (notice, false)] {
+        native.publish(sid, event, stored, false).await.unwrap();
     }
     assert_eq!(native.metrics()["sessions_tracked"], 1);
     assert_eq!(native.metrics()["replay_events_retained"], 1);
-    native
-        .publish_parse(
-            sid,
-            fields(json!({"turn_id":"t","iteration":1,"detail":"{}"})),
-        )
-        .await
-        .unwrap();
-    assert_eq!(native.metrics()["replay_events_retained"], 2);
     native.set_queue(sid, vec![turn(sid, "queued")], None);
     assert_eq!(native.metrics()["turns_queued"], 1);
     native.set_queue(sid, vec![], None);
@@ -525,11 +527,10 @@ async fn startup_reaps_a_dead_producer_without_replaying_the_torn_turn() {
         foreign
             .append(
                 Event::new(
-                    Kind::TurnStarted,
                     sid,
                     seq,
                     1,
-                    fields(json!({"turn_id":"dead"}))
+                    &payload(Kind::TurnStarted, json!({"turn_id":"dead"}))
                 ),
                 true
             )
@@ -574,14 +575,19 @@ async fn a_turn_waits_for_the_journal_only_at_its_start_and_end() {
         let kind = |row: &str| serde_json::from_str::<Value>(row).unwrap()["type"].take();
         text.lines().map(kind).collect::<Vec<_>>()
     };
-    let turn = || fields(json!({"turn_id":"t"}));
-    let publish = |kind| native.publish_turn(sid, kind, turn(), true);
-    publish(Kind::TurnStarted).await.unwrap();
+    let publish = |kind, body: Value| native.publish_turn(sid, payload(kind, body), true);
+    let text = json!({"turn_id":"t","step_id":"t:1","base_revision":1,"revision":2,
+        "field":"assistant_prose","offset":0,"text":"Hi"});
+    let step = json!({"turn_id":"t","step":{"id":"t:1","position":1,"revision":2,
+        "status":"running","blocks":[]}});
+    let start = json!({"turn_id":"t"});
+    publish(Kind::TurnStarted, start).await.unwrap();
     assert_eq!(rows(), ["turn.started"]);
-    publish(Kind::StepText).await.unwrap();
-    publish(Kind::StepUpdated).await.unwrap();
+    publish(Kind::StepText, text).await.unwrap();
+    publish(Kind::StepUpdated, step).await.unwrap();
     assert_eq!(rows(), ["turn.started"]);
-    publish(Kind::TurnCompleted).await.unwrap();
+    let end = json!({"turn_id":"t","status":"completed"});
+    publish(Kind::TurnCompleted, end).await.unwrap();
     let turn = [
         "turn.started",
         "step.text",
@@ -589,7 +595,8 @@ async fn a_turn_waits_for_the_journal_only_at_its_start_and_end() {
         "turn.completed",
     ];
     assert_eq!(rows(), turn);
-    publish(Kind::ContextUpdated).await.unwrap();
+    let context = json!({"utilization":{}});
+    publish(Kind::ContextUpdated, context).await.unwrap();
     assert_eq!(rows(), turn);
     native.flush().await;
     assert_eq!(rows().last().unwrap(), "context.updated");
@@ -609,11 +616,10 @@ async fn a_dead_turn_ends_with_its_closed_steps_and_its_stored_end() {
         store.dead_step(tid.clone(), is_saved).await.unwrap();
         let foreign = FileJournal::new(&home.0, "gone".into(), dead);
         let started = Event::new(
-            Kind::TurnStarted,
             &sid,
             foreign.reserve(&sid, 0).await.unwrap(),
             1,
-            fields(json!({"turn_id":tid})),
+            &payload(Kind::TurnStarted, json!({"turn_id":tid})),
         );
         assert!(foreign.append(started, true).await.unwrap());
         ends.push((sid, tid));
@@ -656,11 +662,10 @@ async fn a_live_sibling_hydrates_once_and_tails_without_mirroring_back() {
         foreign
             .append(
                 Event::new(
-                    Kind::TurnStarted,
                     sid,
                     start,
                     1,
-                    fields(json!({"turn_id":"running"}))
+                    &payload(Kind::TurnStarted, json!({"turn_id":"running"}))
                 ),
                 true
             )
@@ -684,11 +689,13 @@ async fn a_live_sibling_hydrates_once_and_tails_without_mirroring_back() {
         foreign
             .append(
                 Event::new(
-                    Kind::TurnCompleted,
                     sid,
                     end,
                     2,
-                    fields(json!({"turn_id":"running", "status":"completed"}))
+                    &payload(
+                        Kind::TurnCompleted,
+                        json!({"turn_id":"running", "status":"completed"})
+                    )
                 ),
                 true
             )
@@ -729,9 +736,8 @@ async fn a_fleet_event_never_comes_before_the_state_it_reports() {
     let (native, sid) = (Arc::new(native), facts.session.id);
     let mut stream = open_fleet(&native);
     assert_eq!(fleet_next(&mut stream)["type"], "stream.ready");
-    let question = fields(json!({"kind":"input", "view":{"id":"a"}}));
     native
-        .publish(&sid, Kind::ViewOpen, question, true, true)
+        .publish(&sid, question(&sid, "a"), true, true)
         .await
         .unwrap();
     let reader = Arc::new(ReadOnWake {
@@ -760,8 +766,7 @@ async fn fleet_reports_store_lifecycle_and_durable_busy_markers() {
         native
             .publish(
                 sid,
-                Kind::TurnStarted,
-                fields(json!({"turn_id":"t"})),
+                payload(Kind::TurnStarted, json!({"turn_id":"t"})),
                 true,
                 true
             )
@@ -770,13 +775,7 @@ async fn fleet_reports_store_lifecycle_and_durable_busy_markers() {
     );
     assert!(
         native
-            .publish(
-                sid,
-                Kind::ViewOpen,
-                fields(json!({"kind":"input", "view":{"id":"a"}})),
-                true,
-                true
-            )
+            .publish(sid, question(sid, "a"), true, true)
             .await
             .unwrap()
     );
@@ -790,8 +789,10 @@ async fn fleet_reports_store_lifecycle_and_durable_busy_markers() {
         native
             .publish(
                 sid,
-                Kind::TurnCompleted,
-                fields(json!({"turn_id":"t", "status":"completed"})),
+                payload(
+                    Kind::TurnCompleted,
+                    json!({"turn_id":"t", "status":"completed"})
+                ),
                 true,
                 true
             )
@@ -818,22 +819,19 @@ async fn concurrent_publishers_share_one_session_sequence_and_journal_order() {
     let (a, b, c) = tokio::join!(
         native.publish(
             sid,
-            Kind::SessionTitleUpdated,
-            fields(json!({"title":"A"})),
+            payload(Kind::SessionTitleUpdated, json!({"title":"A"})),
             true,
             true
         ),
         native.publish(
             sid,
-            Kind::SessionTitleUpdated,
-            fields(json!({"title":"B"})),
+            payload(Kind::SessionTitleUpdated, json!({"title":"B"})),
             true,
             true
         ),
         native.publish(
             sid,
-            Kind::SessionTitleUpdated,
-            fields(json!({"title":"C"})),
+            payload(Kind::SessionTitleUpdated, json!({"title":"C"})),
             true,
             true
         ),
@@ -863,15 +861,14 @@ async fn input_receipts_publish_waiting_status_without_a_poll() {
     let mut fleet = open_fleet(&native);
     assert_eq!(fleet_next(&mut fleet)["type"], "stream.ready");
     let input = |kind, id: &str| {
-        let mut view = vis_testkit::load_fixture("view")["input"].clone();
-        view["id"] = json!(id);
-        view["session_id"] = json!(sid);
         let payload = if kind == Kind::ViewOpen {
-            json!({"kind":"input","view_id":id,"view":view})
+            question(sid, id)
         } else {
-            json!({"kind":"input","view_id":id,"result":{"reason":"submitted"}})
+            let result = json!({"reason":"submitted"});
+            let body = json!({"kind":"input","view_id":id,"result":result});
+            payload(kind, body)
         };
-        native.publish_view(Some(sid), kind, 900, fields(payload), true)
+        native.publish_view(Some(sid), 900, payload, true)
     };
     for (kind, id, count) in [
         (Kind::ViewOpen, "a", 1),
@@ -903,9 +900,8 @@ async fn extension_reload_reaches_fleet_and_replays_for_each_session() {
     native
         .publish_view(
             None,
-            Kind::ExtensionsReloaded,
             900,
-            fields(json!({"reload_id":id})),
+            payload(Kind::ExtensionsReloaded, json!({"reload_id":id})),
             false,
         )
         .await
@@ -947,11 +943,11 @@ async fn inline_view_events_replay_but_app_events_do_not_enter_the_journal() {
         native
             .publish_view(
                 Some(sid),
-                Kind::ViewOpen,
                 900,
-                fields(json!({
-                    "kind":"live", "view_id":live["id"], "view":live,
-                })),
+                payload(
+                    Kind::ViewOpen,
+                    json!({"kind":"live", "view_id":live["id"], "view":live}),
+                ),
                 durable,
             )
             .await
@@ -989,8 +985,10 @@ async fn live_council_start_carries_the_sending_session_title() {
     native
         .publish(
             sid,
-            Kind::TurnStarted,
-            fields(json!({"turn_id":"task", "request_kind":"council", "council":null})),
+            payload(
+                Kind::TurnStarted,
+                json!({"turn_id":"task", "request_kind":"council", "council":null}),
+            ),
             true,
             false,
         )
@@ -1009,11 +1007,10 @@ async fn a_terminal_event_takes_precedence_over_a_stale_fleet_turn() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
     native.hub.ensure_session(sid, 0);
-    let body = fields(json!({"turn_id":"old"}));
-    native
-        .hub
-        .publish(Kind::TurnStarted, sid, 10, body.clone(), true)
-        .unwrap();
+    let start = payload(Kind::TurnStarted, json!({"turn_id":"old"}));
+    let end = json!({"turn_id":"old","status":"completed"});
+    let end = payload(Kind::TurnCompleted, end);
+    native.hub.publish(sid, 10, &start, true).unwrap();
     assert_eq!(native.current_turn(sid).as_deref(), Some("old"));
     native.fleet.lock().insert(
         sid.clone(),
@@ -1022,10 +1019,7 @@ async fn a_terminal_event_takes_precedence_over_a_stale_fleet_turn() {
             ..Default::default()
         },
     );
-    native
-        .hub
-        .publish(Kind::TurnCompleted, sid, 20, body, true)
-        .unwrap();
+    native.hub.publish(sid, 20, &end, true).unwrap();
     assert_eq!(native.current_turn(sid), None);
 }
 
@@ -1068,20 +1062,22 @@ async fn a_task_that_starts_during_the_load_is_newer_than_the_snapshot() {
         testing::{CountedIds, InlineSpawner},
     };
     /// Reads the rows, then a task starts before the caller goes on.
-    struct Starts(Arc<NativeEvents>, Value);
+    struct Starts(Arc<NativeEvents>, Vec<Value>);
     impl ShellHost for Starts {
         fn work<'a>(&'a self, sid: String, _: WorkCall) -> ApiFuture<'a, Value> {
             Box::pin(async move {
-                let start = fields(json!({"task":{"id":"new"}}));
-                self.0
-                    .publish(&sid, Kind::TaskStarted, start, false, false)
-                    .await
-                    .unwrap();
+                let start = json!({"task":task("new")});
+                let start = payload(Kind::TaskStarted, start);
+                self.0.publish(&sid, start, false, false).await.unwrap();
                 Ok(json!({"tasks":self.1}))
             })
         }
     }
-    for rows in [json!([]), json!([{"id":"old"}])] {
+    fn task(id: &str) -> Value {
+        json!({"id":id,"session_id":"s","kind":"shell","name":"Build","state":"running",
+            "origin":{},"started_at":1,"view_ids":[],"detached":false})
+    }
+    for rows in [vec![], vec![task("old")]] {
         let (native, facts, _home) = setup().await;
         let sid = facts.session.id;
         let native = Arc::new(native);
@@ -1103,7 +1099,7 @@ async fn a_task_that_starts_during_the_load_is_newer_than_the_snapshot() {
         native.attach_push(&g);
         assert!(native.load_session(&sid).await.unwrap().is_some());
         let page = native.hub.tasks_since(&sid, -1, 900).unwrap();
-        assert_eq!(page.events[0]["tasks"], rows);
+        assert_eq!(page.events[0]["tasks"], json!(rows));
         assert!(page.events[0]["tasks_seq"].as_u64() < native.hub.head(&sid));
     }
 }

@@ -28,13 +28,12 @@ impl vis_gateway_core::services::Events for TeamEvents {
     fn publish_view<'a>(
         &'a self,
         sid: Option<&'a str>,
-        kind: vis_events::Kind,
         _: u64,
-        fields: vis_events::Fields,
+        payload: vis_events::Payload,
         _: bool,
     ) -> vis_gateway_core::services::ApiFuture<'a, ()> {
-        if kind == vis_events::Kind::SessionTeamUpdated {
-            let row = (sid.unwrap_or_default().to_owned(), Value::Object(fields));
+        if payload.kind() == vis_events::Kind::SessionTeamUpdated {
+            let row = (sid.unwrap_or_default().to_owned(), json!(payload));
             self.seen.lock().push(row);
         }
         Box::pin(async { Ok(()) })

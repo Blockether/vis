@@ -1,19 +1,9 @@
 //! Voice admission receipts and gateway-wide dictation counts.
 
-use super::{BTreeMap, NativeStore, StoreFuture, Value, db, json};
+use super::{BTreeMap, NativeStore, StoreFuture, db, json};
+use vis_contract::voice::VoiceReceipt;
 
 const EXTENSION: &str = "com.blockether.vis.internal.gateway.voice";
-const FIELDS: &[&str] = &[
-    "voice_session_id",
-    "utterance_id",
-    "idempotency_key",
-    "text",
-    "revision",
-    "turn_id",
-    "status",
-    "error",
-];
-
 const LANGUAGES: &str = "dictation_languages";
 
 fn language_counts(store: &dyn db::Store) -> db::Result<BTreeMap<String, u64>> {
@@ -67,41 +57,20 @@ fn scope(sid: String) -> db::AggregateScope {
     }
 }
 
-fn receipt(content: Value) -> Option<Value> {
-    let Value::Object(entries) = content else {
-        return None;
-    };
-    let data: serde_json::Map<String, Value> = entries
-        .into_iter()
-        .filter(|(key, value)| {
-            FIELDS.contains(&key.as_str()) && (value.is_string() || value.is_i64())
-        })
-        .collect();
-    Some(Value::Object(data))
-}
-
 impl NativeStore {
-    pub(crate) fn put_voice_admission(&self, sid: String, data: Value) -> StoreFuture<'_, ()> {
+    pub(crate) fn put_voice_admission(
+        &self,
+        sid: String,
+        receipt: VoiceReceipt,
+    ) -> StoreFuture<'_, ()> {
         self.call(move |worker| {
-            let voice = data["voice_session_id"]
-                .as_str()
-                .ok_or(db::Error::Invalid("Missing voice session ID"))?;
-            let id = data["utterance_id"]
-                .as_i64()
-                .ok_or(db::Error::Invalid("Missing utterance ID"))?;
-            let entries = FIELDS
-                .iter()
-                .filter_map(|&key| {
-                    let value = data.get(key).filter(|v| v.is_string() || v.is_i64())?;
-                    Some((key.to_owned(), value.clone()))
-                })
-                .collect();
+            let voice = receipt.voice_session_id.as_str();
             worker.db.extension_aggregate_put(&db::NewAggregate {
                 extension_id: EXTENSION.into(),
-                aggregate_key: json!([voice, id]),
+                aggregate_key: json!([voice, receipt.utterance_id]),
                 kind: json!("admission"),
                 index_data: Some(json!({"voice_session_id": voice})),
-                content: Some(Value::Object(entries)),
+                content: Some(json!(receipt)),
                 scope: scope(sid),
             })?;
             Ok(())
@@ -112,7 +81,7 @@ impl NativeStore {
         &self,
         sid: String,
         voice: String,
-    ) -> StoreFuture<'_, Vec<Value>> {
+    ) -> StoreFuture<'_, Vec<VoiceReceipt>> {
         self.call(move |worker| {
             let mut rows: Vec<_> = worker
                 .db
@@ -125,10 +94,10 @@ impl NativeStore {
                     ..Default::default()
                 })?
                 .into_iter()
-                .filter_map(|row| row.content.and_then(receipt))
-                .filter(|row| row["voice_session_id"] == voice && row["utterance_id"].is_u64())
+                .filter_map(|row| serde_json::from_value::<VoiceReceipt>(row.content?).ok())
+                .filter(|row| row.voice_session_id.as_str() == voice)
                 .collect();
-            rows.sort_unstable_by_key(|row| row["utterance_id"].as_u64());
+            rows.sort_unstable_by_key(|row| row.utterance_id);
             Ok(rows)
         })
     }
@@ -157,18 +126,26 @@ mod tests {
             .await
             .unwrap();
         let voice = "88888888-0000-4000-8000-000000000001".to_owned();
-        let accepted = json!({"voice_session_id": voice, "utterance_id": 2, "idempotency_key":
-            format!("voice/{voice}/2"), "turn_id": "active", "text": "Continue.", "revision": 9,
-            "status": "accepted"});
-        let rejected = json!({"voice_session_id": voice, "utterance_id": 1,
-            "status": "rejected", "error": "turn_not_steerable"});
-        let mut extra = accepted.clone();
-        extra["private"] = json!("ignored");
-        store
-            .put_voice_admission(sid.clone(), extra.clone())
-            .await
-            .unwrap();
-        store.put_voice_admission(sid.clone(), extra).await.unwrap();
+        let receipt = |id: u64| {
+            let key = format!("voice/{voice}/{id}");
+            VoiceReceipt::new(voice.as_str().into(), id, key, "Continue.".into(), 9)
+        };
+        let accepted = VoiceReceipt {
+            turn_id: Some("active".into()),
+            status: Some("running".into()),
+            ..receipt(2)
+        };
+        let rejected = VoiceReceipt {
+            error: Some("admission-failed".into()),
+            ..receipt(1)
+        };
+        // The same receipt twice is one row.
+        for _ in 0..2 {
+            store
+                .put_voice_admission(sid.clone(), accepted.clone())
+                .await
+                .unwrap();
+        }
         store
             .put_voice_admission(sid.clone(), rejected.clone())
             .await

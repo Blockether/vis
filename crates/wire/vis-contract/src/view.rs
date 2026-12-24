@@ -50,6 +50,23 @@ impl LiveView {
     }
 }
 
+impl From<LiveResult> for LiveClose {
+    fn from(result: LiveResult) -> Self {
+        Self {
+            view_id: result.view_id,
+            is_completed: result.is_completed,
+            reason: result.reason,
+            is_from_human: result.is_from_human,
+            note: result.note,
+            view: Some(result.view),
+            elided: result.elided,
+            summary: result.summary,
+            artifact_id: result.artifact_id,
+            error: result.error,
+        }
+    }
+}
+
 impl ViewEvent {
     /// An event before its feed numbers it.
     #[must_use]

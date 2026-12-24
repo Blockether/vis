@@ -34,7 +34,7 @@ fn contract_attach_stream_fixture() {
             );
         }
         assert_eq!(
-            step.as_deref().map_or(Value::Null, LiveTurn::wire),
+            json!(step.as_deref().map(LiveTurn::transcript)),
             case["state"],
             "{}",
             case["name"]
@@ -55,18 +55,24 @@ fn contract_attach_stream_fixture() {
             given["floor"].as_u64().unwrap(),
             given["head"].as_u64().unwrap(),
         );
-        let missed = request
-            .after(epoch, floor, head)
-            .and_then(|_| given["stored"].as_array().cloned());
-        let mut frame = attached_frame(
+        let missed = request.after(epoch, floor, head).and_then(|_| {
+            let stored = given["stored"].as_array()?.iter();
+            Some(
+                stored
+                    .map(|row| (row["seq"].as_u64().unwrap(), row.clone()))
+                    .collect(),
+            )
+        });
+        let attached = attached_frame(
             limits,
             &request,
             epoch,
             head,
             0,
-            given["state"].clone(),
+            Deserialize::deserialize(&given["state"]).unwrap(),
             missed,
         );
+        let mut frame = frame(Kind::SessionAttached, &attached);
         vis_testkit::assert_schema("gateway", "session_attached", &frame);
         frame
             .as_object_mut()
@@ -127,7 +133,7 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
         let mut cx = Context::from_waker(Waker::noop());
         assert!(matches!(
             sse.poll_item(&mut cx),
-            Poll::Ready(Some((0, AttachItem::Wire(_))))
+            Poll::Ready(Some((0, AttachItem::Ready(_))))
         ));
         let cut = u64::from(next() % 80) + 1;
         let mut pending = 0;
@@ -140,7 +146,7 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
             } else if choice < 3 {
                 (
                     Kind::TurnCompleted,
-                    json!({"turn_id":format!("turn-{turn}")}),
+                    json!({"turn_id":format!("turn-{turn}"),"status":"completed"}),
                 )
             } else {
                 iteration += u64::from(choice == 4);
@@ -150,7 +156,7 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
                 )
             };
             let event = hub
-                .publish(kind, sid, seq, body.as_object().unwrap().clone(), true)
+                .publish(sid, seq, &Payload::read(kind, &body).unwrap(), true)
                 .unwrap();
             LiveTurn::apply(&mut full, &event, AttachLimits::default());
             if seq == cut {
@@ -186,8 +192,8 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
         assert_eq!(through, 100);
         assert!(sse.poll_item(&mut cx).is_pending());
         assert_eq!(
-            full.as_deref().map(LiveTurn::wire),
-            tail.as_deref().map(LiveTurn::wire),
+            full.as_deref().map(LiveTurn::transcript),
+            tail.as_deref().map(LiveTurn::transcript),
             "seed {seed}"
         );
     }
@@ -196,18 +202,12 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
 #[test]
 fn seed_preserves_maximum_length_identity_and_correlation() {
     let limits = AttachLimits::default();
-    let frame = Arc::new(Event::new(
-        Kind::TurnStarted,
-        "00000000-0000-0000-0000-000000000001",
-        42,
-        1,
-        json!({"turn_id":"漢".repeat(1024),"idempotency_key":"字".repeat(1024),
+    let body = json!({"turn_id":"漢".repeat(1024),"idempotency_key":"字".repeat(1024),
             "created_at":0,"started_at":1,"request_kind":"council",
-            "display_request":"請".repeat(80_000),"request":"a".repeat(80_000)})
-        .as_object()
-        .unwrap()
-        .clone(),
-    ));
+            "display_request":"請".repeat(80_000),"request":"a".repeat(80_000)});
+    let payload = Payload::read(Kind::TurnStarted, &body).unwrap();
+    let sid = "00000000-0000-0000-0000-000000000001";
+    let frame = Arc::new(Event::new(sid, 42, 1, &payload));
     let (seed, len, truncated) = super::seed(&frame, limits.max_seed_bytes).unwrap();
     assert!(truncated);
     assert_eq!(len, bytes(seed.as_wire()));
@@ -218,20 +218,18 @@ fn seed_preserves_maximum_length_identity_and_correlation() {
     {
         assert_eq!(seed.as_wire()[key], frame.as_wire()[key], "{key}");
     }
-    let mut payload = seed.as_wire().as_object().unwrap().clone();
-    for key in ["schema", "type", "seq", "session_id", "ts"] {
-        payload.shift_remove(key);
-    }
-    vis_testkit::assert_schema("gateway", "turn_started_payload", &Value::Object(payload));
+    let payload = seed.payload().unwrap();
+    vis_testkit::assert_schema("gateway", "turn_started_payload", &json!(payload));
 }
 
 #[test]
 fn a_queued_large_live_event_does_not_keep_its_body_alive() {
-    use crate::{Fields, Hub, Limits, hub::attach::AttachItem};
+    use crate::{Hub, Limits, hub::attach::AttachItem};
     use std::{
         future::Future,
         task::{Context, Poll, Waker},
     };
+    use vis_contract::event::TitleUpdated;
 
     let hub = Hub::new(Limits {
         ring_count: 1,
@@ -245,7 +243,7 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
     let mut cx = Context::from_waker(Waker::noop());
     assert!(matches!(
         stream.poll_item(&mut cx),
-        Poll::Ready(Some((0, AttachItem::Wire(_))))
+        Poll::Ready(Some((0, AttachItem::Ready(_))))
     ));
     let mut permit = std::pin::pin!(handle.control());
     let Poll::Ready(Ok(permit)) = permit.as_mut().poll(&mut cx) else {
@@ -264,21 +262,21 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
     ));
     let large = hub
         .publish(
-            Kind::TurnQueued,
             "A",
             1,
-            json!({"turn_id":"large","request":"r".repeat(1_100_000)})
-                .as_object()
-                .unwrap()
-                .clone(),
+            &Payload::read(
+                Kind::TurnQueued,
+                &json!({"turn_id":"large","request":"r".repeat(1_100_000),"deliver":"turn_end"}),
+            )
+            .unwrap(),
             true,
         )
         .unwrap();
     let seq = large.seq();
     let reference = Arc::downgrade(&large);
     drop(large);
-    hub.publish(Kind::SessionTitleUpdated, "A", 2, Fields::new(), true)
-        .unwrap();
+    let title = Payload::SessionTitleUpdated(TitleUpdated::new("Next".into()));
+    hub.publish("A", 2, &title, true).unwrap();
     assert!(reference.upgrade().is_none());
     let Poll::Ready(Some((1, AttachItem::Reference(body, marker)))) = stream.poll_item(&mut cx)
     else {
@@ -342,10 +340,10 @@ fn every_attach_point_gives_the_steps_of_the_transcript_fixture() {
                 assert!(state.is_none(), "{name}");
                 break;
             }
-            let wire = state.as_deref().unwrap().wire();
+            let wire = json!(state.as_deref().unwrap().transcript());
             vis_testkit::assert_schema("gateway", "attach_transcript", &wire);
             assert_eq!(wire["turn_id"], log[0]["turn_id"], "{name}");
-            assert_eq!(wire["start"], payload(&log[0]), "{name}");
+            assert_eq!(wire["start"], json!(event(&log[0]).payload()), "{name}");
             assert_eq!(wire["steps"], json!(revisions(expected)), "{name}");
             assert_eq!(wire.get("open_step"), open_step(expected), "{name}");
         }
@@ -373,7 +371,7 @@ fn a_lost_event_never_gives_a_wrong_open_step() {
                     LiveTurn::apply(&mut state, &event(&log[at]), AttachLimits::default());
                 }
                 let name = format!("{} lost {lost}, at {at}", case["name"]);
-                let wire = state.as_deref().unwrap().wire();
+                let wire = json!(state.as_deref().unwrap().transcript());
                 if let Some(held) = wire.get("open_step") {
                     assert_eq!(Some(held), open_step(expected), "{name}");
                 }
@@ -392,8 +390,8 @@ fn a_lost_event_never_gives_a_wrong_open_step() {
 fn long_turn(positions: u64, code: usize) -> Arc<LiveTurn> {
     let mut state = None;
     let mut feed = |kind, body: Value| {
-        let fields = body.as_object().unwrap().clone();
-        let event = Arc::new(Event::new(kind, "A", 1, 1, fields));
+        let payload = Payload::read(kind, &body).unwrap();
+        let event = Arc::new(Event::new("A", 1, 1, &payload));
         LiveTurn::apply(&mut state, &event, AttachLimits::default());
     };
     feed(
@@ -419,7 +417,7 @@ fn long_turn(positions: u64, code: usize) -> Arc<LiveTurn> {
 #[test]
 fn an_open_step_that_does_not_fit_is_absent_and_its_revision_stays() {
     let limits = AttachLimits::default();
-    let wire = long_turn(2, limits.max_step_bytes).wire();
+    let wire = json!(long_turn(2, limits.max_step_bytes).transcript());
     vis_testkit::assert_schema("gateway", "attach_transcript", &wire);
     assert!(wire.get("open_step").is_none());
     assert_eq!(wire["steps"][1]["id"], "t:2");
@@ -431,9 +429,10 @@ fn an_open_step_that_does_not_fit_is_absent_and_its_revision_stays() {
         resume: None,
     };
     for (positions, is_sent) in [(2, true), (5000, false)] {
-        let turn = long_turn(positions, limits.max_step_bytes - 1000).wire();
-        assert!(turn.get("open_step").is_some());
-        let frame = attached_frame(limits, &request, "epoch", 1, 1, turn, None);
+        let turn = long_turn(positions, limits.max_step_bytes - 1000).transcript();
+        assert!(turn.open_step.is_some());
+        let attached = attached_frame(limits, &request, "epoch", 1, 1, Some(turn), None);
+        let frame = frame(Kind::SessionAttached, &attached);
         vis_testkit::assert_schema("gateway", "session_attached", &frame);
         assert_eq!(frame["turn"].get("open_step").is_some(), is_sent);
         assert_eq!(
@@ -461,7 +460,7 @@ fn an_elided_step_frame_names_its_turn_and_step() {
                 "block":{"id":"t:3:0","index":0,"status":"running","code":large}}),
         ),
     ] {
-        let event = Event::new(kind, "A", 7, 1, body.as_object().unwrap().clone());
+        let event = Event::new("A", 7, 1, &Payload::read(kind, &body).unwrap());
         let frame = vis_codec::sse::encode_frame(event.as_wire()).unwrap();
         assert!(frame.elided);
         let mut items = vis_codec::sse::Decoder::default()
@@ -473,7 +472,7 @@ fn an_elided_step_frame_names_its_turn_and_step() {
         let sent: Value = serde_json::from_str(&sent.data).unwrap();
         for marker in [&sent, event.replay_elision().as_wire()] {
             assert_eq!(marker["type"], "event.elided");
-            assert_eq!(marker["event_type"], kind.name());
+            assert_eq!(marker["event_type"], kind.wire());
             assert_eq!(marker["turn_id"], "t");
             assert_eq!(marker["step_id"], "t:3");
             vis_testkit::assert_schema("gateway", "event_elided_payload", marker);

@@ -6,63 +6,18 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 
-use serde_json::{Value, json};
+use serde_json::Value;
+use vis_contract::{
+    event::{Payload, SecretsStored},
+    gateway::{Reach, SecretInfo},
+};
 use vis_secrets_masking::{InsertError, Vault, marker_names};
 
 use crate::Gateway;
 use crate::store::StoreError;
 
-/// Where a secret came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    /// The person stored it, or pasted it into a request.
-    User,
-    /// Masking found it in a request or in tool output.
-    Detected,
-    /// `vis.yml` `environment:` names it. Only configuration can change it.
-    Config,
-    /// An extension stored it.
-    Extension,
-}
-
-impl Source {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Detected => "detected",
-            Self::Config => "config",
-            Self::Extension => "extension",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "user" => Self::User,
-            "detected" => Self::Detected,
-            "config" => Self::Config,
-            "extension" => Self::Extension,
-            _ => return None,
-        })
-    }
-}
-
-/// Where masked text came from, as in the `secrets.stored` event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Origin {
-    /// A request of the person.
-    Request,
-    /// The output of a tool, an MCP server or a runtime block.
-    Tool,
-}
-
-impl Origin {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Request => "request",
-            Self::Tool => "tool",
-        }
-    }
-}
+/// Where masked text came from, and where a secret came from.
+pub use vis_contract::{event::SecretsStoredOrigin as Origin, gateway::SecretSource as Source};
 
 /// One secret with its value. Its `Debug` leaves the value out.
 #[derive(Clone, PartialEq, Eq)]
@@ -92,16 +47,20 @@ impl std::fmt::Debug for SecretRow {
 }
 
 impl SecretRow {
-    /// The `secret_info` wire object: everything but the value.
-    pub fn info(&self) -> Value {
-        json!({
-            "name": self.name,
-            "kind": self.kind,
-            "source": self.source.as_str(),
-            "scope": if self.session.is_some() { "session" } else { "global" },
-            "hosts": self.hosts,
-            "created_at": self.created_at.max(0),
-        })
+    /// Everything but the value.
+    pub fn info(&self) -> SecretInfo {
+        SecretInfo {
+            name: self.name.clone(),
+            kind: self.kind.clone(),
+            source: self.source,
+            scope: if self.session.is_some() {
+                Reach::Session
+            } else {
+                Reach::Global
+            },
+            hosts: self.hosts.clone(),
+            created_at: u64::try_from(self.created_at).unwrap_or_default(),
+        }
     }
 }
 
@@ -371,7 +330,7 @@ impl Secrets {
     }
 
     /// The secrets of `session` without their values, sorted by name.
-    pub fn list(&self, session: &str) -> Vec<Value> {
+    pub fn list(&self, session: &str) -> Vec<SecretInfo> {
         self.sessions
             .get(session)
             .map(|e| e.rows.values().map(SecretRow::info).collect())
@@ -601,22 +560,18 @@ impl Gateway {
         if found.is_empty() {
             return Ok(());
         }
-        let infos: Vec<Value> = found.iter().map(SecretRow::info).collect();
+        let secrets = found.iter().map(SecretRow::info).collect();
         for row in found {
             self.services().store.secret_put(row.clone()).await?;
             // A reset during the write emptied the memory and can have read the old rows.
             drop(self.secrets.lock().put(row));
         }
-        let mut fields = vis_events::Fields::new();
-        fields.insert("secrets".into(), Value::Array(infos));
-        fields.insert("origin".into(), Value::from(origin.as_str()));
         // The sequencer of the turn events gives the number. A number taken beside it makes a
         // turn event fail.
         let notice = self.services().events.publish_view(
             Some(session),
-            vis_events::Kind::SecretsStored,
             self.ports().clock.wall_ms(),
-            fields,
+            Payload::SecretsStored(SecretsStored { secrets, origin }),
             true,
         );
         // The secret is stored; a lost notice only hides it from the client list.

@@ -2,8 +2,19 @@
 
 include!("gateway_gen.rs");
 
-use crate::open::fitting;
+use crate::{event::StepTextField, open::fitting};
 use serde_json::Value;
+
+impl GoalStatus {
+    /// Work can go on, now or after the user resumes the goal.
+    #[must_use]
+    pub const fn is_open(self) -> bool {
+        matches!(
+            self,
+            Self::Active | Self::Paused | Self::Blocked | Self::BudgetLimited
+        )
+    }
+}
 
 impl From<&Step> for StepRevision {
     fn from(step: &Step) -> Self {

@@ -10,7 +10,6 @@
 //! session, so a stopped refresher leaves an open footer on old counts.
 
 use crate::events::NativeEvents;
-use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
     io::Read,
@@ -21,7 +20,7 @@ use std::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use vis_codec::lock::Lock;
-use vis_events::{Fields, Kind};
+use vis_contract::event::{Payload, SessionVc};
 
 /// Quiet time after a file change before a new status read.
 const QUIET: Duration = Duration::from_millis(300);
@@ -44,7 +43,8 @@ enum Kick {
 
 #[derive(Default)]
 struct Snapshot {
-    state: Option<Value>,
+    /// The facts of the last read, without its age. `kind` is `none` when it failed.
+    state: Option<SessionVc>,
     computed_at: Option<u64>,
     at: Option<Instant>,
     /// The read that is still to come. After a change the kept state is stale.
@@ -93,9 +93,9 @@ impl VcWatch {
     }
 
     /// Answer at once. Start a refresher on a cold root.
-    pub(crate) fn read(self: &Arc<Self>, sid: &str, root: &str) -> Value {
+    pub(crate) fn read(self: &Arc<Self>, sid: &str, root: &str) -> SessionVc {
         let Some(top) = work_tree(root) else {
-            return json!({"kind":"none","computed_at":null,"stale":false,"computing":false});
+            return unread("none");
         };
         let (entry, kicks) = self.enter(sid, top);
         if let Some(kicks) = kicks {
@@ -111,7 +111,7 @@ impl VcWatch {
         if (snapshot.state.is_none() || old) && snapshot.next.is_none() {
             entry.send(&mut snapshot, Kick::Read);
         }
-        wire(&snapshot)
+        answer(&snapshot)
     }
 
     /// A turn of the session ended: its tools can have changed the work tree.
@@ -170,41 +170,31 @@ impl VcWatch {
     async fn publish(&self, entry: &Root) {
         let (facts, sessions) = {
             let snapshot = entry.snapshot.lock();
-            (wire(&snapshot), snapshot.sessions.clone())
-        };
-        let Value::Object(fields) = facts else {
-            return;
+            (answer(&snapshot), snapshot.sessions.clone())
         };
         let hub = self.events.hub();
         for sid in sessions.iter().filter(|sid| hub.head(sid).is_some()) {
-            let fields: Fields = fields.clone();
-            let _ = self
-                .events
-                .publish(sid, Kind::SessionVc, fields, false, false)
-                .await;
+            let payload = Payload::SessionVc(facts.clone());
+            let _ = self.events.publish(sid, payload, false, false).await;
         }
     }
 }
 
 use vis_gateway_core::services::Events as _;
 
-/// The `session_vc` answer: the facts of the last read, flat, with its age.
-/// `kind` is `none` when the last read failed.
-fn wire(snapshot: &Snapshot) -> Value {
-    let mut value = match &snapshot.state {
-        Some(Value::Object(facts)) if facts.get("is_repo") == Some(&Value::Bool(true)) => {
-            let mut facts = facts.clone();
-            facts.remove("is_repo");
-            facts.insert("kind".into(), json!("git"));
-            facts
-        }
-        Some(_) => serde_json::Map::from_iter([("kind".to_owned(), json!("none"))]),
-        None => serde_json::Map::from_iter([("kind".to_owned(), json!("git"))]),
-    };
-    value.insert("computed_at".into(), json!(snapshot.computed_at));
-    value.insert("stale".into(), json!(snapshot.next == Some(Kick::Changed)));
-    value.insert("computing".into(), json!(snapshot.next.is_some()));
-    Value::Object(value)
+/// The answer for a root that nobody read yet.
+pub(crate) fn unread(kind: &str) -> SessionVc {
+    SessionVc::new(kind.into(), None, false, false)
+}
+
+/// The `session_vc` answer: the facts of the last read with its age.
+fn answer(snapshot: &Snapshot) -> SessionVc {
+    SessionVc {
+        computed_at: snapshot.computed_at,
+        stale: snapshot.next == Some(Kick::Changed),
+        computing: snapshot.next.is_some(),
+        ..snapshot.state.clone().unwrap_or_else(|| unread("git"))
+    }
 }
 
 async fn refresh(
@@ -240,7 +230,7 @@ async fn refresh(
         let dir = top.clone();
         let state = crate::host::spawn_blocking(move || status(&dir))
             .await
-            .unwrap_or_else(|_| json!({"is_repo":false}));
+            .unwrap_or_else(|_| unread("none"));
         let (Some(watch), Some(entry)) = (watch.upgrade(), entry.upgrade()) else {
             return;
         };
@@ -328,8 +318,8 @@ pub(crate) fn vcs_kind(root: &str) -> &'static str {
 /// Run one git status on this blocking thread. The repository configuration
 /// decides about core.fsmonitor: a repository with a file system monitor gets
 /// a fast status, others a plain status.
-fn status(top: &Path) -> Value {
-    let failed = || json!({"is_repo":false});
+fn status(top: &Path) -> SessionVc {
+    let failed = || unread("none");
     let Some(repo) = top.file_name().and_then(|name| name.to_str()) else {
         return failed();
     };
@@ -380,7 +370,20 @@ fn status(top: &Path) -> Value {
     }
 }
 
-fn facts(repo: &str, status: &str) -> Value {
+/// The number behind the sign, as in `+3`.
+fn signed(field: Option<&str>, sign: char) -> Option<u64> {
+    field?.strip_prefix(sign)?.parse().ok()
+}
+
+fn branch_label(branch: &str, oid: &str) -> String {
+    if branch == "(detached)" {
+        format!("detached:{}", oid.get(..8).unwrap_or(oid))
+    } else {
+        branch.to_owned()
+    }
+}
+
+fn facts(repo: &str, status: &str) -> SessionVc {
     let (mut branch, mut oid) = ("unknown", "unknown");
     let (mut upstream, mut ahead, mut behind) = (false, 0, 0);
     let (mut modified, mut created, mut deleted) = (0, 0, 0);
@@ -394,20 +397,8 @@ fn facts(repo: &str, status: &str) -> Value {
             upstream = true;
         } else if let Some(counts) = record.strip_prefix("# branch.ab ") {
             let mut fields = counts.split_ascii_whitespace();
-            if let Some(value) = fields
-                .next()
-                .and_then(|s| s.strip_prefix('+'))
-                .and_then(|s| s.parse().ok())
-            {
-                ahead = value;
-            }
-            if let Some(value) = fields
-                .next()
-                .and_then(|s| s.strip_prefix('-'))
-                .and_then(|s| s.parse().ok())
-            {
-                behind = value;
-            }
+            ahead = signed(fields.next(), '+').unwrap_or(ahead);
+            behind = signed(fields.next(), '-').unwrap_or(behind);
         } else {
             match record.as_bytes() {
                 [b'?', b' ', ..] => created += 1,
@@ -431,14 +422,17 @@ fn facts(repo: &str, status: &str) -> Value {
             }
         }
     }
-    let label = if branch == "(detached)" {
-        format!("detached:{}", oid.get(..8).unwrap_or(oid))
-    } else {
-        branch.to_owned()
-    };
-    json!({"is_repo":true,"repo":repo,"branch":label,
-        "modified":modified,"created":created,"deleted":deleted,
-        "is_upstream":upstream,"ahead":ahead,"behind":behind})
+    SessionVc {
+        repo: Some(repo.into()),
+        branch: Some(branch_label(branch, oid)),
+        modified: Some(modified),
+        created: Some(created),
+        deleted: Some(deleted),
+        is_upstream: Some(upstream),
+        ahead: Some(ahead),
+        behind: Some(behind),
+        ..unread("git")
+    }
 }
 
 #[cfg(test)]
@@ -541,9 +535,17 @@ mod tests {
         );
         assert_eq!(
             facts("project", text),
-            json!({"is_repo":true,"repo":"project",
-            "branch":"detached:fedcba98","modified":2,"created":2,"deleted":1,
-            "is_upstream":true,"ahead":4,"behind":3})
+            SessionVc {
+                repo: Some("project".into()),
+                branch: Some("detached:fedcba98".into()),
+                modified: Some(2),
+                created: Some(2),
+                deleted: Some(1),
+                is_upstream: Some(true),
+                ahead: Some(4),
+                behind: Some(3),
+                ..unread("git")
+            }
         );
     }
 }

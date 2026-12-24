@@ -76,7 +76,6 @@
 //   gateway.json/$defs/turn_metadata/properties/llm_selected
 //   gateway.json/$defs/turn_metadata/properties/tokens
 //   gateway.json/$defs/turn_metadata/properties/utilization
-//   gateway.json/$defs/turn_queued_deleted_payload/properties/attachments/items
 //   gateway.json/$defs/turn_request/properties/extra_body
 //   gateway.json/$defs/turn_request/properties/reasoning_default
 //   gateway.json/$defs/turn_request/properties/turn_features
@@ -541,7 +540,7 @@ export interface SdkStatePop {
 
 export interface SdkNotificationRequest {
   text: string;
-  level: 'info' | 'success' | 'warn' | 'error';
+  level: NoticeLevel;
   /** The toast identity. */
   notice_id?: string;
   /** One short bold line above the text. */
@@ -549,7 +548,7 @@ export interface SdkNotificationRequest {
   /** How long the toast shows on screen. */
   duration_ms?: number;
   /** global: every open session shows the toast. */
-  scope?: 'session' | 'global';
+  scope?: Reach;
   session?: string;
 }
 
@@ -3849,7 +3848,7 @@ export interface TurnQueuedDeletedPayload {
   created_at?: number;
   request?: string;
   reason?: string;
-  attachments?: { [key: string]: JsonValue }[];
+  attachments?: AttachmentPreview[];
 }
 
 /** The payload of turn.queued.drained: the queued turn left the queue to start. */
@@ -3936,7 +3935,7 @@ export type ViewPatchPayload = ViewPatchEvent;
 /** The payload of a notification event: the fields after the envelope. */
 export interface NotificationPayload {
   text: string;
-  level: 'info' | 'success' | 'warn' | 'error';
+  level: NoticeLevel;
   extension?: string;
   /** The toast identity. */
   notice_id?: string;
@@ -3945,7 +3944,7 @@ export interface NotificationPayload {
   /** How long the toast shows on screen. */
   duration_ms?: number;
   /** global: every open session shows the toast. */
-  scope: 'session' | 'global';
+  scope: Reach;
 }
 
 /** The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. */
@@ -3956,6 +3955,12 @@ export type BusPattern = string;
 
 /** The subscribers that get a signal. */
 export type BusScope = 'global' | 'session';
+
+/** Who gets it. */
+export type Reach = 'session' | 'global';
+
+/** How a toast looks. */
+export type NoticeLevel = 'info' | 'success' | 'warn' | 'error';
 
 /** The largest data of one signal, as JSON text in UTF-8 bytes. */
 export type BusDataBytes = number;
@@ -4026,6 +4031,10 @@ export interface SubscriptionReadyPayload {
   is_live: boolean;
   server_time_ms: number;
   goal: SessionGoal | null;
+  /** All Task rows of the session. */
+  tasks?: Task[];
+  /** Sequence of the Task rows. */
+  tasks_seq?: number;
 }
 
 export type SessionOrigin =
@@ -4367,7 +4376,7 @@ export interface SecretInfo {
   kind: string;
   source: SecretSource;
   /** `session`: only this session; `global`: every session. */
-  scope: 'session' | 'global';
+  scope: Reach;
   /** The hosts that a tool call carrying the value may reach. */
   hosts: string[] | null;
   /** Unix milliseconds. */
@@ -4383,7 +4392,7 @@ export interface SecretSetRequest {
   /** The class to show. */
   kind?: string;
   /** The default is `session`. */
-  scope?: 'session' | 'global';
+  scope?: Reach;
   /** The hosts that a tool call carrying the value may reach. */
   hosts?: string[] | null;
 }

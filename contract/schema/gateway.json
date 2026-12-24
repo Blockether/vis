@@ -10952,12 +10952,7 @@
           "minLength": 1
         },
         "level": {
-          "enum": [
-            "info",
-            "success",
-            "warn",
-            "error"
-          ]
+          "$ref": "#/$defs/notice_level"
         },
         "notice_id": {
           "type": "string",
@@ -10978,11 +10973,8 @@
           "maximum": 60000
         },
         "scope": {
-          "description": "global: every open session shows the toast. session: only session_id shows it.",
-          "enum": [
-            "session",
-            "global"
-          ]
+          "$ref": "#/$defs/reach",
+          "description": "global: every open session shows the toast. session: only session_id shows it."
         },
         "session": {
           "type": "string",
@@ -22923,7 +22915,7 @@
         "attachments": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/attachment_preview"
           }
         }
       },
@@ -23222,12 +23214,7 @@
           "minLength": 1
         },
         "level": {
-          "enum": [
-            "info",
-            "success",
-            "warn",
-            "error"
-          ]
+          "$ref": "#/$defs/notice_level"
         },
         "extension": {
           "type": "string",
@@ -23252,11 +23239,8 @@
           "maximum": 60000
         },
         "scope": {
-          "description": "global: every open session shows the toast. session: only session_id shows it.",
-          "enum": [
-            "session",
-            "global"
-          ]
+          "$ref": "#/$defs/reach",
+          "description": "global: every open session shows the toast. session: only session_id shows it."
         }
       },
       "required": [
@@ -23285,6 +23269,22 @@
       "enum": [
         "global",
         "session"
+      ]
+    },
+    "reach": {
+      "description": "Who gets it. `session`: only this session. `global`: every session.",
+      "enum": [
+        "session",
+        "global"
+      ]
+    },
+    "notice_level": {
+      "description": "How a toast looks.",
+      "enum": [
+        "info",
+        "success",
+        "warn",
+        "error"
       ]
     },
     "bus_data_bytes": {
@@ -23495,6 +23495,18 @@
               "$ref": "#/$defs/session_goal"
             }
           ]
+        },
+        "tasks": {
+          "type": "array",
+          "description": "All Task rows of the session. Only a page of Task events has them.",
+          "items": {
+            "$ref": "task.json"
+          }
+        },
+        "tasks_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sequence of the Task rows. Ignore older Task events."
         }
       },
       "required": [
@@ -24723,10 +24735,7 @@
           "$ref": "#/$defs/secret_source"
         },
         "scope": {
-          "enum": [
-            "session",
-            "global"
-          ],
+          "$ref": "#/$defs/reach",
           "description": "`session`: only this session; `global`: every session."
         },
         "hosts": {
@@ -24788,10 +24797,7 @@
           "description": "The class to show. The default is `secret`."
         },
         "scope": {
-          "enum": [
-            "session",
-            "global"
-          ],
+          "$ref": "#/$defs/reach",
           "description": "The default is `session`."
         },
         "hosts": {

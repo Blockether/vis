@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use vis_events::{Event, Fields, JobKind, Kind, TURN_END_PUSH};
+use vis_events::{Event, JobKind, Kind, Payload, TURN_END_PUSH};
 use vis_testkit::{assert_schema, load_fixture};
 
 const SID: &str = "00000000-0000-0000-0000-000000000001";
@@ -40,6 +40,15 @@ fn sample(kind: Kind) -> Value {
         SessionPromptSuggested => json!({"turn_id":"t", "text":"Run the tests"}),
         SessionTeamUpdated => load_fixture("team-updated")["events"][0].clone(),
         SessionTitleUpdated => json!({"title":"Name"}),
+        SessionAttached => {
+            json!({"session_id":SID, "attach_id":1, "epoch":"e", "seq":3, "reset":true, "is_live":false, "server_time_ms":2, "turn":null})
+        }
+        SessionDetail => {
+            json!({"session_id":SID, "attach_id":1, "goal":null, "tasks":[], "tasks_seq":0, "agents":[], "team_clocks":[]})
+        }
+        StreamReady => {
+            json!({"stream_id":"s", "epoch":"e", "server_time_ms":2, "max_sessions":32})
+        }
         SettingsChanged => json!({"target":{"scope":"global"}}),
         SpeechCommitted => {
             json!({"turn_id":"t", "iteration":1, "segment_index":0, "source":"prose", "block_id":"b", "text":"Hi", "source_start":0, "source_end":2})
@@ -88,51 +97,36 @@ fn sample(kind: Kind) -> Value {
 }
 
 #[test]
-fn each_declared_kind_has_a_valid_wire_constructor() {
+fn each_payload_keeps_its_json_and_matches_the_schema() {
     let schema: Value =
         serde_json::from_str(include_str!("../../../../contract/schema/gateway.json")).unwrap();
     let types = schema["$defs"]["session_event_type"]["oneOf"]
         .as_array()
         .unwrap();
-    // These frames are sent by the attach writer, not stamped into the session log.
-    let attach = [
-        ("stream.ready", "stream_ready_payload"),
-        ("session.attached", "session_attached_payload"),
-        ("session.detail", "session_detail_payload"),
-    ];
-    assert_eq!(types.len(), Kind::ALL.len() + attach.len());
+    assert_eq!(types.len(), Kind::ALL.len());
     for documented in types {
         let name = documented["const"].as_str().unwrap();
-        if let Some((_, payload)) = attach.iter().find(|(frame, _)| *frame == name) {
-            assert_eq!(documented["x-vis-payload"], *payload);
+        let kind = Kind::from_wire(name).unwrap();
+        let body = sample(kind);
+        let shape = documented["x-vis-payload"].as_str().unwrap();
+        assert_schema("gateway.json", shape, &body);
+        let payload = Payload::read(kind, &body).unwrap();
+        assert_eq!((payload.kind(), json!(payload)), (kind, body));
+        // These frames are sent by the attach writer, not stamped into the session log.
+        if matches!(
+            kind,
+            Kind::StreamReady | Kind::SessionAttached | Kind::SessionDetail
+        ) {
             continue;
         }
-        let kind = Kind::from_name(name).unwrap();
-        assert_eq!(documented["x-vis-payload"], kind.payload_schema());
+        let event = Event::new(SID, 7, 11, &payload);
         assert_eq!(
-            documented["x-vis-turn-stream"] == true,
-            kind.is_turn_stream()
+            (event.kind(), event.sid(), event.seq(), event.ts()),
+            (Some(kind), SID, 7, 11)
         );
-        assert_eq!(
-            documented["x-vis-turn-terminal"] == true,
-            kind.is_terminal()
-        );
-        let mut fields = sample(kind).as_object().unwrap().clone();
-        assert_schema(
-            "gateway.json",
-            kind.payload_schema(),
-            &Value::Object(fields.clone()),
-        );
-        for field in ["schema", "seq", "ts", "session_id", "type"] {
-            fields.insert(field.into(), json!("spoof"));
-        }
-        let event = Event::new(kind, SID, 7, 11, fields);
-        assert_eq!(
-            (event.kind(), event.sid(), event.seq()),
-            (Some(kind), SID, 7)
-        );
-        assert_eq!(event.as_wire()["ts"], 11);
+        assert_eq!(event.payload(), Some(payload));
         assert_schema("gateway.json", "session_event", event.as_wire());
+        assert_eq!(Event::from_wire(event.as_wire().clone()), Some(event));
     }
     let elision = json!({"id":"job-1", "is_elided":true});
     assert_schema("gateway.json", "job_event_payload", &elision);
@@ -152,13 +146,6 @@ fn a_gap_has_no_rewind_cursor_and_matches_the_event_schema() {
     let gap = Event::gap(SID, 1, 2);
     assert!(gap.as_wire().get("cursor").is_none());
     assert_schema("gateway.json", "session_event", gap.as_wire());
-    let mut fields: Fields = gap.as_wire().as_object().unwrap().clone();
-    for key in ["schema", "seq", "ts", "session_id", "type"] {
-        fields.shift_remove(key);
-    }
-    assert_schema(
-        "gateway.json",
-        "event_elided_payload",
-        &Value::Object(fields),
-    );
+    let gap = gap.payload().unwrap();
+    assert_schema("gateway.json", "event_elided_payload", &json!(gap));
 }

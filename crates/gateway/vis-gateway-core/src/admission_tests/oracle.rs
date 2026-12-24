@@ -32,10 +32,11 @@ const VERIFIERS: [Verifier; 6] = [
 fn publish_title(gw: &Gateway, sid: &str, title: &str) -> u64 {
     gw.events()
         .publish(
-            vis_events::Kind::SessionTitleUpdated,
             sid,
             1,
-            json!({"title":title}).as_object().unwrap().clone(),
+            &vis_events::Payload::SessionTitleUpdated(vis_contract::event::TitleUpdated::new(
+                title.into(),
+            )),
             true,
         )
         .unwrap()

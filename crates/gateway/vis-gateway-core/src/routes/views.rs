@@ -18,7 +18,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use vis_contract::view::{
-    AppScope, Placement, SubmissionStep, ViewClose, ViewReply, ViewValidation, ViewWatch,
+    AppScope, LiveView, Placement, SubmissionStep, ViewClose, ViewReply, ViewValidation, ViewWatch,
 };
 
 pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
@@ -256,7 +256,10 @@ pub(super) fn read<'a>(
         };
         let (key, value) = match entry.answer(since) {
             Answer::Patches(patches) => ("patches", patches_json(&patches)),
-            Answer::View(view) => ("view", gw.views().shown_one(gw, *view).await),
+            Answer::View(view) => {
+                let view = gw.views().shown_one(gw, *view).await;
+                ("view", json!(view.map(LiveView::into_json)))
+            }
         };
         let body = [(key.to_owned(), value)].into_iter().collect();
         Ok(Response::json(200, &Value::Object(body)))

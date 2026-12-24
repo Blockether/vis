@@ -15,6 +15,8 @@ use vis_extension::{CallContext, Result};
 use vis_lang::{Diagnostic, Level, LintResult, ToolRun};
 
 use crate::{
+    Args,
+    json::{Manifest, or_default, present, rows},
     runner::{self, Scratch},
     runtime,
 };
@@ -77,6 +79,24 @@ fn ts_config(root: &Path) -> Option<PathBuf> {
         .find(|config| config.file_exists())
 }
 
+/// `tsconfig.json`. Only the keys that name other files.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TsConfig {
+    #[serde(deserialize_with = "rows")]
+    references: Vec<TsReference>,
+    #[serde(deserialize_with = "or_default")]
+    files: Option<Vec<Value>>,
+    #[serde(rename = "include", deserialize_with = "present")]
+    has_include: bool,
+}
+
+#[derive(Deserialize)]
+struct TsReference {
+    #[serde(default, deserialize_with = "or_default")]
+    path: Option<String>,
+}
+
 /// The configs `tsc --project` must check: the config itself unless it is an
 /// empty solution (`"files": []` and no `include`), then each project it references.
 fn ts_projects(config: &Path) -> Vec<PathBuf> {
@@ -88,21 +108,22 @@ fn ts_projects(config: &Path) -> Vec<PathBuf> {
             continue;
         }
         seen.push(config.clone());
-        let parsed = vis_lang::fs::read_to_string(&config)
+        let parsed: TsConfig = vis_lang::fs::read_to_string(&config)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&jsonc(&text)).ok())
+            .and_then(|value| TsConfig::deserialize(value).ok())
             .unwrap_or_default();
-        let references = parsed["references"].as_array().cloned().unwrap_or_default();
-        let solution = parsed["files"].as_array().is_some_and(Vec::is_empty)
-            && parsed.get("include").is_none();
-        if !(solution && !references.is_empty()) {
+        let solution = parsed.files.is_some_and(|files| files.is_empty()) && !parsed.has_include;
+        if !(solution && !parsed.references.is_empty()) {
             projects.push(config.clone());
         }
         let dir = config.parent().unwrap_or(Path::new("."));
-        for reference in references.iter().rev() {
-            let Some(path) = reference["path"].as_str() else {
-                continue;
-            };
+        for path in parsed
+            .references
+            .iter()
+            .rev()
+            .filter_map(|row| row.path.as_ref())
+        {
             let path = dir.join(path);
             queue.push(if path.dir_exists() {
                 path.join("tsconfig.json")
@@ -176,13 +197,6 @@ fn jsonc(text: &str) -> String {
         plain.push(c);
     }
     plain
-}
-
-fn declares(manifest: &Value, tool: &str) -> bool {
-    ["dependencies", "devDependencies", "peerDependencies"]
-        .iter()
-        .filter_map(|kind| manifest.get(kind)?.get(tool))
-        .any(Value::is_string)
 }
 
 /// A check that the project asks for and that did not happen. `chosen_by` names what ran.
@@ -285,8 +299,8 @@ impl Part {
 type Checking<'a> = Pin<Box<dyn Future<Output = Result<Part>> + 'a>>;
 
 /// Run each checker of the project. They only read it, so they run at the same time.
-pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResult> {
-    let timeout = crate::timeout(args, 120.0)?;
+pub(crate) async fn run(cx: &CallContext, root: &Path, args: &Args) -> Result<LintResult> {
+    let timeout = args.timeout(120.0)?;
     let mut parts: Vec<Checking<'_>> = vec![
         Box::pin(async {
             crate::repl::warm(cx, root).await;
@@ -295,7 +309,7 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
         Box::pin(types(cx, root, timeout)),
         Box::pin(types_script(cx, root, timeout)),
     ];
-    if args["lint"].as_bool().unwrap_or(true) {
+    if args.lint.unwrap_or(true) {
         parts.push(Box::pin(biome(cx, root, timeout)));
         parts.push(Box::pin(oxlint(cx, root, timeout)));
         parts.push(Box::pin(eslint(cx, root, timeout)));
@@ -380,11 +394,8 @@ fn script_args(line: &str, tool: &str) -> Option<Vec<String>> {
 }
 
 fn lint_line(root: &Path) -> String {
-    let manifest = runtime::json(root.join("package.json"));
-    manifest["scripts"]["lint"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned()
+    let mut manifest = Manifest::of(root);
+    manifest.scripts.remove("lint").unwrap_or_default()
 }
 
 const OXLINT_CONFIGS: [&str; 3] = [".oxlintrc.json", ".oxlintrc.jsonc", "oxlint.config.ts"];
@@ -399,7 +410,7 @@ fn script_names(root: &Path, tool: &str) -> Option<bool> {
 fn oxlint_expected(root: &Path) -> bool {
     script_names(root, "oxlint").unwrap_or_else(|| {
         scope(root).any(|dir| {
-            declares(&runtime::json(dir.join("package.json")), "oxlint")
+            Manifest::of(dir).declares("oxlint")
                 || OXLINT_CONFIGS
                     .iter()
                     .any(|name| dir.join(name).file_exists())
@@ -412,9 +423,9 @@ fn eslint_expected(root: &Path) -> bool {
     script_names(root, "eslint").unwrap_or_else(|| {
         !oxlint_expected(root)
             && scope(root).any(|dir| {
-                let manifest = runtime::json(dir.join("package.json"));
-                declares(&manifest, "eslint")
-                    || manifest.get("eslintConfig").is_some()
+                let manifest = Manifest::of(dir);
+                manifest.declares("eslint")
+                    || manifest.has_eslint_config
                     || MARKERS
                         .iter()
                         .filter(|name| name.contains("eslint"))
@@ -581,7 +592,7 @@ async fn biome(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part>
             BIOME_CONFIGS
                 .iter()
                 .any(|name| dir.join(name).file_exists())
-                || declares(&runtime::json(dir.join("package.json")), "@biomejs/biome")
+                || Manifest::of(dir).declares("@biomejs/biome")
         });
         return Ok(Part::skipped(
             expected,
@@ -696,10 +707,10 @@ async fn script(
     names: &[&str],
     plan: impl Fn(&str) -> Script,
 ) -> Result<Part> {
-    let manifest = runtime::json(root.join("package.json"));
+    let manifest = Manifest::of(root);
     let Some((name, line)) = names
         .iter()
-        .find_map(|name| Some((*name, manifest["scripts"][*name].as_str()?)))
+        .find_map(|name| Some((*name, manifest.scripts.get(*name)?)))
     else {
         return Ok(Part::default());
     };
@@ -769,8 +780,7 @@ fn script_findings(root: &Path, shown: &str, run: &ToolRun) -> Vec<Diagnostic> {
 
 async fn types(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
     let Some(config) = ts_config(root) else {
-        let expected =
-            scope(root).any(|dir| declares(&runtime::json(dir.join("package.json")), "typescript"));
+        let expected = scope(root).any(|dir| Manifest::of(dir).declares("typescript"));
         return Ok(Part::skipped(
             expected,
             "TypeScript: skipped; no tsconfig.json or jsconfig.json",
@@ -861,87 +871,155 @@ fn failed(root: &Path, tool: &str, run: &ToolRun) -> Diagnostic {
     }
 }
 
+/// One file of `eslint --format json`.
+#[derive(Deserialize)]
+struct EslintFile {
+    #[serde(rename = "filePath", default, deserialize_with = "or_default")]
+    path: String,
+    #[serde(default, deserialize_with = "rows")]
+    messages: Vec<EslintMessage>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EslintMessage {
+    #[serde(deserialize_with = "or_default")]
+    line: u32,
+    #[serde(deserialize_with = "or_default")]
+    column: u32,
+    /// Two is an error.
+    #[serde(deserialize_with = "or_default")]
+    severity: u8,
+    #[serde(deserialize_with = "or_default")]
+    message: String,
+    /// A parse error has none.
+    #[serde(rename = "ruleId", deserialize_with = "or_default")]
+    rule: Option<String>,
+}
+
 fn eslint_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
-    let Ok(report) = serde_json::from_str::<Vec<Value>>(&run.out) else {
+    let Ok(report) = serde_json::from_str::<Vec<EslintFile>>(&run.out) else {
         return (0, vec![failed(root, "eslint", run)]);
     };
-    let number = |value: &Value| {
-        value
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or_default()
-    };
+    let files = u32::try_from(report.len()).unwrap_or(u32::MAX);
     let mut diagnostics: Vec<_> = report
-        .iter()
+        .into_iter()
         .flat_map(|file| {
-            file["messages"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(move |row| Diagnostic {
-                    path: relative(
-                        root,
-                        Path::new(file["filePath"].as_str().unwrap_or_default()),
-                    ),
-                    line: number(&row["line"]),
-                    column: number(&row["column"]),
-                    level: if row["severity"] == 2 {
-                        Level::Error
-                    } else {
-                        Level::Warning
-                    },
-                    message: row["message"].as_str().unwrap_or_default().into(),
-                    rule: row["ruleId"].as_str().unwrap_or("eslint").into(),
-                })
+            let path = relative(root, Path::new(&file.path));
+            file.messages.into_iter().map(move |row| Diagnostic {
+                path: path.clone(),
+                line: row.line,
+                column: row.column,
+                level: if row.severity == 2 {
+                    Level::Error
+                } else {
+                    Level::Warning
+                },
+                message: row.message,
+                rule: row.rule.unwrap_or_else(|| "eslint".into()),
+            })
         })
         .collect();
     if !run.is_ok() && !diagnostics.iter().any(|row| row.level == Level::Error) {
         diagnostics.push(failed(root, "eslint", run));
     }
-    (u32::try_from(report.len()).unwrap_or(u32::MAX), diagnostics)
+    (files, diagnostics)
+}
+
+/// What `biome lint --reporter=json` prints.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct BiomeReport {
+    #[serde(deserialize_with = "or_default")]
+    diagnostics: Option<Vec<BiomeFinding>>,
+    #[serde(deserialize_with = "or_default")]
+    summary: Option<BiomeSummary>,
+}
+
+#[derive(Deserialize)]
+struct BiomeSummary {
+    /// With no `--write`, each file that it read.
+    #[serde(default, deserialize_with = "or_default")]
+    unchanged: u64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct BiomeFinding {
+    #[serde(deserialize_with = "or_default")]
+    location: BiomeLocation,
+    #[serde(deserialize_with = "or_default")]
+    severity: BiomeSeverity,
+    #[serde(deserialize_with = "or_default")]
+    description: String,
+    /// The name of the rule.
+    #[serde(deserialize_with = "or_default")]
+    category: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BiomeSeverity {
+    Hint,
+    Information,
+    Warning,
+    #[default]
+    #[serde(other)]
+    Error,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct BiomeLocation {
+    #[serde(deserialize_with = "or_default")]
+    path: BiomePath,
+    /// The first byte and the end.
+    #[serde(deserialize_with = "or_default")]
+    span: Option<(usize, usize)>,
+    #[serde(deserialize_with = "or_default")]
+    source_code: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct BiomePath {
+    #[serde(deserialize_with = "or_default")]
+    file: String,
 }
 
 fn biome_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
-    let report = serde_json::from_str::<Value>(&run.out).unwrap_or_default();
-    let (Some(rows), Some(summary)) = (
-        report["diagnostics"].as_array(),
-        report["summary"].as_object(),
-    ) else {
+    let report: BiomeReport = serde_json::from_str(&run.out).unwrap_or_default();
+    let (Some(rows), Some(summary)) = (report.diagnostics, report.summary) else {
         return (0, vec![failed(root, "biome", run)]);
     };
-    let files = summary
-        .get("unchanged")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
     let mut diagnostics: Vec<_> = rows
-        .iter()
+        .into_iter()
         .map(|row| {
-            let location = &row["location"];
-            let path = location["path"]["file"].as_str().unwrap_or_default();
-            let (line, column) = biome_position(location).unwrap_or_default();
+            let (line, column) = biome_position(&row.location).unwrap_or_default();
             Diagnostic {
-                path: relative(root, Path::new(path)),
+                path: relative(root, Path::new(&row.location.path.file)),
                 line,
                 column,
-                level: match row["severity"].as_str() {
-                    Some("information" | "hint") => Level::Info,
-                    Some("warning") => Level::Warning,
-                    _ => Level::Error,
+                level: match row.severity {
+                    BiomeSeverity::Hint | BiomeSeverity::Information => Level::Info,
+                    BiomeSeverity::Warning => Level::Warning,
+                    BiomeSeverity::Error => Level::Error,
                 },
-                message: row["description"].as_str().unwrap_or_default().into(),
-                rule: row["category"].as_str().unwrap_or("biome").into(),
+                message: row.description,
+                rule: row.category.unwrap_or_else(|| "biome".into()),
             }
         })
         .collect();
     if !run.is_ok() && !diagnostics.iter().any(|row| row.level == Level::Error) {
         diagnostics.push(failed(root, "biome", run));
     }
-    (u32::try_from(files).unwrap_or(u32::MAX), diagnostics)
+    let files = u32::try_from(summary.unchanged).unwrap_or(u32::MAX);
+    (files, diagnostics)
 }
 
-fn biome_position(location: &Value) -> Option<(u32, u32)> {
-    let offset = usize::try_from(location["span"][0].as_u64()?).ok()?;
-    let before = location["sourceCode"].as_str()?.get(..offset)?;
+fn biome_position(location: &BiomeLocation) -> Option<(u32, u32)> {
+    let (offset, _) = location.span?;
+    let before = location.source_code.as_ref()?.get(..offset)?;
     let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
     let column = before.rsplit('\n').next()?.chars().count() + 1;
     Some((u32::try_from(line).ok()?, u32::try_from(column).ok()?))

@@ -21,6 +21,7 @@ pub mod calls;
 pub mod config;
 pub mod content;
 pub mod council;
+pub mod event;
 pub mod foreign;
 pub mod gateway;
 pub mod ids;

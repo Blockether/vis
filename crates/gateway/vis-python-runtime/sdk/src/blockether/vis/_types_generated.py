@@ -1796,13 +1796,16 @@ SecretName: TypeAlias = str
 SecretSource: TypeAlias = Literal["user", "detected", "config", "extension"]
 
 
+Reach: TypeAlias = Literal["session", "global"]
+
+
 class SecretInfo(TypedDict):
     """A secret without its value."""
 
     name: SecretName
     kind: str
     source: SecretSource
-    scope: Literal["session", "global"]
+    scope: Reach
     hosts: list[str] | None
     created_at: int
 
@@ -4623,10 +4626,10 @@ class TaskBaseline(TypedDict):
     is_live: bool
     server_time_ms: int
     goal: None | SessionGoal
-    type: Literal["subscription.ready"]
-    session_id: str
     tasks: list[Task]
     tasks_seq: int
+    type: Literal["subscription.ready"]
+    session_id: str
 
 
 class SessionEvents(TypedDict):
@@ -6010,6 +6013,8 @@ class SubscriptionReady(TypedDict):
     is_live: bool
     server_time_ms: int
     goal: None | SessionGoal
+    tasks: NotRequired[list[Task]]
+    tasks_seq: NotRequired[int]
     type: Literal["subscription.ready"]
     session_id: str
 
@@ -6078,16 +6083,19 @@ class ExtensionsReloadedData(TypedDict):
     ts: int
 
 
+NoticeLevel: TypeAlias = Literal["info", "success", "warn", "error"]
+
+
 class NotificationData(TypedDict):
     """The `data` of an event of type `notification`."""
 
     text: str
-    level: Literal["info", "success", "warn", "error"]
+    level: NoticeLevel
     extension: NotRequired[str]
     notice_id: NotRequired[str]
     title: NotRequired[str]
     duration_ms: NotRequired[int]
-    scope: Literal["session", "global"]
+    scope: Reach
     schema: int
     ts: int
 
@@ -6456,6 +6464,8 @@ class SubscriptionReadyData(TypedDict):
     is_live: bool
     server_time_ms: int
     goal: None | SessionGoal
+    tasks: NotRequired[list[Task]]
+    tasks_seq: NotRequired[int]
 
 
 class TaskEndedData(TypedDict):
@@ -6633,7 +6643,7 @@ class TurnQueuedDeletedData(TypedDict):
     created_at: NotRequired[int]
     request: NotRequired[str]
     reason: NotRequired[str]
-    attachments: NotRequired[list[dict[str, JSONValue]]]
+    attachments: NotRequired[list[AttachmentPreview]]
     schema: int
     ts: int
 

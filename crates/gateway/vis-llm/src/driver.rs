@@ -14,6 +14,7 @@ use crate::{
 };
 pub use input::NetworkTimeouts;
 use input::{Features, RateLimit, Refusal};
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,6 +29,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::{
     foreign,
+    nullable::Nullable,
     provider::{AuthState, AuthStatus, Pricing},
 };
 use vis_engine::{
@@ -890,11 +892,9 @@ impl Provider for ModelDriver {
                 if let Some(stats) = &output.traffic {
                     let mut stats = stats.lock();
                     let mut report = stats.report(result.is_ok());
-                    if call.request.evicted_image.is_some() {
-                        report["caption_candidate"] = serde_json::json!(true);
-                    }
+                    report.caption_candidate = call.request.evicted_image.is_some().then_some(true);
                     if let Ok(reply) = &result
-                        && report.get("images").is_some()
+                        && !report.images.is_absent()
                     {
                         driver.0.prefixes.lock().observe(
                             &call.run.session_id,
@@ -903,6 +903,7 @@ impl Provider for ModelDriver {
                             reply,
                         );
                     }
+                    let report = serde_json::json!(report);
                     driver.0.observer.traffic(&call.run, call.iteration, report);
                 }
                 result
@@ -984,6 +985,26 @@ impl Failed {
     }
 }
 
+/// One switch of the route in the routing trace of a turn.
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct Fallback<'a> {
+    #[serde(rename = "event/type")]
+    kind: &'static str,
+    reason: &'static str,
+    /// Null when the provider gave no status, absent when no request was sent.
+    #[serde(skip_serializing_if = "Nullable::is_absent")]
+    status: Nullable<u16>,
+    from_provider: &'a str,
+    from_model: &'a str,
+    to_provider: &'a str,
+    to_model: &'a str,
+    at_ms: i64,
+    error: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    elapsed_ms: Option<u64>,
+}
+
 fn fallback_event(
     from: &Pick,
     to: &Pick,
@@ -1007,14 +1028,18 @@ fn fallback_event(
         | Category::StreamInterrupted => ("llm.routing/provider-fallback", "transient-error", true),
         _ => return None,
     };
-    let mut event = serde_json::json!({"event/type":kind,"reason":reason,"status":failed.failure.status,
-        "from-provider":from.provider,"from-model":from.model,
-        "to-provider":to.provider,"to-model":to.model,
-        "at-ms":now,"error":failed.failure.message});
-    if timed {
-        event["elapsed-ms"] = elapsed.into();
-    }
-    Some(event)
+    Some(serde_json::json!(Fallback {
+        kind,
+        reason,
+        status: failed.failure.status.into(),
+        from_provider: &from.provider,
+        from_model: &from.model,
+        to_provider: &to.provider,
+        to_model: &to.model,
+        at_ms: now,
+        error: &failed.failure.message,
+        elapsed_ms: timed.then_some(elapsed),
+    }))
 }
 
 /// Trials held on health keys; each is released unless a result was learned.
@@ -1391,11 +1416,18 @@ impl ModelDriver {
                         // A route the router refused sent nothing, but the switch is still a fallback.
                         let event = event.or_else(|| {
                             skipped.take().map(|from: &Pick| {
-                                serde_json::json!({"event/type":"llm.routing/provider-fallback",
-                                    "reason":"provider-unavailable",
-                                    "from-provider":from.provider,"from-model":from.model,
-                                    "to-provider":pick.provider,"to-model":pick.model,
-                                    "at-ms":self.0.clock.wall_ms(),"error":"Provider unavailable"})
+                                serde_json::json!(Fallback {
+                                    kind: "llm.routing/provider-fallback",
+                                    reason: "provider-unavailable",
+                                    status: Nullable::Absent,
+                                    from_provider: &from.provider,
+                                    from_model: &from.model,
+                                    to_provider: &pick.provider,
+                                    to_model: &pick.model,
+                                    at_ms: self.0.clock.wall_ms(),
+                                    error: "Provider unavailable",
+                                    elapsed_ms: None,
+                                })
                             })
                         });
                         trace.extend(event);

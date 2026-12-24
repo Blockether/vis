@@ -11,6 +11,7 @@
 )]
 
 pub mod lint_ratchet;
+pub mod openapi;
 
 use std::io;
 use std::path::{Path, PathBuf};

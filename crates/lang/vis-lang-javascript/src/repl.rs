@@ -1,6 +1,11 @@
 //! One live shell per project in the session worker. Never hold a call across tools.
-use crate::{check, fault, runtime, text};
-use serde_json::{Value, json};
+use crate::{
+    Args, check, fault,
+    json::{self, or_default},
+    runtime::{self, Profile},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
@@ -16,12 +21,63 @@ use vis_extension::{
 use vis_lang::fs::PathExt as _;
 use vis_lang::{ReplResult, ReplSession};
 
+/// The driver writes it when it can evaluate.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Ready {
+    #[serde(deserialize_with = "or_default")]
+    runtime: String,
+    #[serde(deserialize_with = "or_default")]
+    version: String,
+    #[serde(deserialize_with = "or_default")]
+    setup: Setup,
+}
+
+/// The Nest app that the driver loaded.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Setup {
+    #[serde(deserialize_with = "or_default")]
+    module: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    init: bool,
+}
+
+/// The driver writes it when it cannot start.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Failed {
+    #[serde(deserialize_with = "or_default")]
+    exc: String,
+}
+
+#[derive(Serialize)]
+struct Request<'a> {
+    id: &'a str,
+    code: &'a str,
+}
+
+/// The answer to one request.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Answer {
+    /// Why the code is not JavaScript. Then nothing ran.
+    #[serde(deserialize_with = "or_default")]
+    syntax: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    exc: String,
+    #[serde(deserialize_with = "or_default")]
+    value: String,
+    #[serde(deserialize_with = "or_default")]
+    out: String,
+}
+
 struct Live {
     dir: PathBuf,
     command: Vec<String>,
-    profile: Value,
+    profile: Option<Profile>,
     variables: BTreeMap<String, String>,
-    ready: Value,
+    ready: Option<Ready>,
     started: Instant,
     selected: &'static str,
     shell: Option<ShellHandle>,
@@ -98,14 +154,14 @@ pub async fn warm(cx: &CallContext, root: &Path) {
             && let Ok(selected) = runtime::select(root, "")
         {
             vars.retain(|name, _| matches!(name.as_str(), "TMPDIR" | "VIS_SESSION_TMPDIR"));
-            if let Ok(live) = launch(cx, root, selected, vars, Value::Null).await {
+            if let Ok(live) = launch(cx, root, selected, vars, None).await {
                 *active = Some(live);
             }
         }
     }
 }
 
-pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Result<Value> {
+pub(crate) async fn call(cx: &CallContext, op: &str, root: &Path, args: &Args) -> Result<Value> {
     let project = slot(root);
     let id = root.to_string_lossy().into_owned();
     let mut active = match project.live.try_lock() {
@@ -121,7 +177,7 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
         Err(_) => return Err(Error::Busy),
     };
     if let Some(live) = active.as_mut()
-        && !live.ready.is_null()
+        && live.ready.is_some()
         && (op != "repl_eval" || !live.dir.join("live").entry_exists())
     {
         let stopped = Bound::new(&mut live.shell, cx)
@@ -134,10 +190,10 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
     }
     match op {
         "repl_start" => {
-            let requested = text(args, "runtime");
+            let requested = args.runtime.as_str();
             let selected = runtime::select(root, requested)?;
-            let profile = runtime::profile(root, args)?;
-            let mut vars = match text(args, "env_file") {
+            let profile = runtime::profile(root, &args.nest, args.init)?;
+            let mut vars = match args.env_file.as_str() {
                 "" => BTreeMap::new(),
                 name => runtime::variables(&vis_lang::fs::read_to_string(root.join(name))?),
             };
@@ -182,7 +238,7 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
         }
         "repl_status" => {
             if let Some(live) = active.as_ref()
-                && live.ready.is_null()
+                && live.ready.is_none()
             {
                 if !live.dir.join("live").entry_exists()
                     && !live.dir.join("failed").entry_exists()
@@ -204,20 +260,7 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
     let (command, detail) = active
         .as_ref()
         .map(|l| {
-            let mut detail = format!(
-                "{} {}",
-                text(&l.ready, "runtime"),
-                text(&l.ready, "version")
-            );
-            let setup = &l.ready["setup"];
-            if let Some(module) = setup["module"].as_str() {
-                let state = if setup["init"] == true {
-                    "initialized"
-                } else {
-                    "hooks deferred"
-                };
-                detail.push_str(&format!(", Nest {module}, {state}"));
-            }
+            let detail = l.ready.as_ref().map(running).unwrap_or_default();
             (l.command.clone(), detail)
         })
         .unwrap_or_else(|| (vec![], "stopped".into()));
@@ -236,6 +279,19 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
     session(id, state, command, detail)
 }
 
+fn running(ready: &Ready) -> String {
+    let mut detail = format!("{} {}", ready.runtime, ready.version);
+    if let Some(module) = &ready.setup.module {
+        let state = if ready.setup.init {
+            "initialized"
+        } else {
+            "hooks deferred"
+        };
+        detail.push_str(&format!(", Nest {module}, {state}"));
+    }
+    detail
+}
+
 fn session(id: String, state: &str, command: Vec<String>, detail: String) -> Result<Value> {
     encode_result(ReplSession {
         language: "javascript".into(),
@@ -248,7 +304,7 @@ fn session(id: String, state: &str, command: Vec<String>, detail: String) -> Res
     })
 }
 
-async fn answer(cx: &CallContext, path: &Path, limit: Duration) -> Result<Option<Value>> {
+async fn answer(cx: &CallContext, path: &Path, limit: Duration) -> Result<Option<Answer>> {
     let start = Instant::now();
     loop {
         cx.check_cancelled()?;
@@ -279,7 +335,7 @@ async fn launch(
     root: &Path,
     selected: &'static str,
     variables: BTreeMap<String, String>,
-    profile: Value,
+    profile: Option<Profile>,
 ) -> Result<Live> {
     let scratch = variables
         .get("VIS_SESSION_TMPDIR")
@@ -304,7 +360,7 @@ async fn launch(
         command,
         variables,
         profile,
-        ready: Value::Null,
+        ready: None,
         started: Instant::now(),
         selected,
         shell: None,
@@ -326,7 +382,7 @@ async fn launch(
     ] {
         vis_lang::fs::write(live.dir.join(name), text)?;
     }
-    vis_lang::fs::write(live.dir.join("profile.json"), live.profile.to_string())?;
+    vis_lang::fs::write(live.dir.join("profile.json"), written(&live.profile)?)?;
     #[cfg(not(windows))]
     let shell = cx.bash("exec");
     #[cfg(windows)]
@@ -348,8 +404,13 @@ async fn launch(
     Ok(live)
 }
 
+/// The JSON of a file that the driver reads.
+fn written(value: &impl Serialize) -> Result<String> {
+    serde_json::to_string(value).map_err(|_| Error::BadArguments)
+}
+
 fn start_limit(live: &Live) -> Duration {
-    Duration::from_secs(if live.profile.is_null() { 20 } else { 120 })
+    Duration::from_secs(if live.profile.is_none() { 20 } else { 120 })
 }
 
 async fn finish_start(
@@ -357,7 +418,7 @@ async fn finish_start(
     project: &Project,
     active: &mut Option<Live>,
 ) -> Result<()> {
-    let Some(live) = active.as_mut().filter(|live| live.ready.is_null()) else {
+    let Some(live) = active.as_mut().filter(|live| live.ready.is_none()) else {
         return Ok(());
     };
     let _warming = Warming::new(&project.warming);
@@ -369,11 +430,12 @@ async fn finish_start(
         loop {
             cx.check_cancelled()?;
             if live.dir.join("failed").entry_exists() {
-                return Err(fault(text(&runtime::json(live.dir.join("failed")), "exc")));
+                let failed: Failed = json::file(live.dir.join("failed"));
+                return Err(fault(failed.exc));
             }
             if live.dir.join("live").entry_exists() {
-                let ready = runtime::json(live.dir.join("live"));
-                if ready["runtime"] != selected {
+                let ready: Ready = json::file(live.dir.join("live"));
+                if ready.runtime != selected {
                     return Err(Error::InvalidResult);
                 }
                 let min = if selected == "bun" {
@@ -381,7 +443,7 @@ async fn finish_start(
                 } else {
                     runtime::MIN_NODE
                 };
-                let version = text(&ready, "version");
+                let version = ready.version.as_str();
                 let mut numbers = version
                     .trim_start_matches('v')
                     .split('.')
@@ -414,7 +476,7 @@ async fn finish_start(
     .await;
     match result {
         Ok(ready) => {
-            live.ready = ready;
+            live.ready = Some(ready);
             Ok(())
         }
         Err(e) => {
@@ -444,9 +506,9 @@ impl Drop for Pending<'_> {
     }
 }
 
-async fn eval(cx: &CallContext, live: &mut Live, args: &Value, id: String) -> Result<Value> {
-    let timeout = crate::timeout(args, 30.0)?;
-    let code = args["code"].as_str().ok_or(Error::BadArguments)?;
+async fn eval(cx: &CallContext, live: &mut Live, args: &Args, id: String) -> Result<Value> {
+    let timeout = args.timeout(30.0)?;
+    let code = args.code.as_deref().ok_or(Error::BadArguments)?;
     let start = Instant::now();
     live.seq += 1;
     let key = format!("answer-{}", live.seq);
@@ -464,7 +526,7 @@ async fn eval(cx: &CallContext, live: &mut Live, args: &Value, id: String) -> Re
         live.outstanding = None;
     }
     let pending = live.dir.join("pending");
-    vis_lang::fs::write(&pending, json!({"id":key,"code":code}).to_string())?;
+    vis_lang::fs::write(&pending, written(&Request { id: &key, code })?)?;
     vis_lang::fs::rename(pending, live.dir.join("request"))?;
     live.outstanding = Some(response.clone());
     let guard = Pending {
@@ -490,16 +552,16 @@ async fn eval(cx: &CallContext, live: &mut Live, args: &Value, id: String) -> Re
     *guard.response = None;
     let error = if timed_out {
         format!("Evaluation timed out after {} s", timeout.as_secs_f64())
-    } else if let Some(s) = res["syntax"].as_str() {
+    } else if let Some(s) = res.syntax {
         format!("{s}\nThe code was not evaluated.")
     } else {
-        text(&res, "exc").into()
+        res.exc
     };
     encode_result(ReplResult {
         language: "javascript".into(),
         id,
-        value: text(&res, "value").into(),
-        output: text(&res, "out").into(),
+        value: res.value,
+        output: res.out,
         error,
         duration_ms: start.elapsed().as_millis() as u64,
         is_running: true,

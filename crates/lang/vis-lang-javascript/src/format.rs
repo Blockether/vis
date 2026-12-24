@@ -5,11 +5,12 @@ use std::{
 };
 use vis_lang::fs::PathExt as _;
 
+use serde::Deserialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Error, Result};
 use vis_lang::{FormatResult, OneOrMany, ToolRun, line_changes};
 
-use crate::{check, fault, runtime};
+use crate::{check, fault, json::Manifest, runtime};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Formatter {
@@ -56,10 +57,7 @@ impl Formatter {
             Self::Prettier => PRETTIER,
         };
         files.iter().any(|name| dir.join(name).file_exists())
-            || self == Self::Prettier
-                && runtime::json(dir.join("package.json"))
-                    .get("prettier")
-                    .is_some()
+            || self == Self::Prettier && Manifest::of(dir).has_prettier_config
     }
 
     fn argv(self, bin: &str, filename: &Path) -> Vec<String> {
@@ -125,38 +123,63 @@ enum Input<'a> {
     Files(Vec<PathBuf>),
 }
 
-impl<'a> Plan<'a> {
-    fn new(base: &Path, args: &'a Value) -> Result<Self> {
+/// The arguments as the caller gave them.
+#[derive(Default)]
+struct FormatArgs<'a> {
+    source: Option<&'a str>,
+    paths: Option<OneOrMany>,
+    cwd: &'a str,
+    filename: Option<&'a str>,
+    dry: bool,
+}
+
+impl<'a> FormatArgs<'a> {
+    fn read(args: &'a Value) -> Result<Self> {
         let object = args
             .as_object()
             .ok_or_else(|| fault("Format arguments must be an object"))?;
-        for name in object.keys() {
-            if !matches!(
-                name.as_str(),
-                "source" | "paths" | "cwd" | "filename" | "dry"
-            ) {
-                return Err(fault(format!(
-                    "Unknown format argument {name}; use dry=true to preview"
-                )));
+        let mut given = Self::default();
+        for (name, value) in object {
+            let text = || {
+                let refused = || fault(format!("{name} must be a string"));
+                value.as_str().ok_or_else(refused)
+            };
+            match name.as_str() {
+                "source" => given.source = Some(text()?),
+                "cwd" => given.cwd = text()?,
+                "filename" => given.filename = Some(text()?),
+                "paths" => {
+                    let refused = |_| fault("paths must be a file path or a list of file paths");
+                    given.paths = Some(OneOrMany::deserialize(value).map_err(refused)?);
+                }
+                "dry" => {
+                    let refused = || fault("dry must be a boolean");
+                    given.dry = value.as_bool().ok_or_else(refused)?;
+                }
+                _ => {
+                    return Err(fault(format!(
+                        "Unknown format argument {name}; use dry=true to preview"
+                    )));
+                }
             }
         }
-        let dry = args.get("dry").map_or(Ok(false), |value| {
-            value
-                .as_bool()
-                .ok_or_else(|| fault("dry must be a boolean"))
-        })?;
+        Ok(given)
+    }
+}
+
+impl<'a> Plan<'a> {
+    fn new(base: &Path, args: &'a Value) -> Result<Self> {
+        let given = FormatArgs::read(args)?;
         let base = base.real()?;
-        let cwd = base
-            .join(optional_text(args, "cwd")?.unwrap_or_default())
-            .real()?;
+        let cwd = base.join(given.cwd).real()?;
         if !cwd.starts_with(&base) || !cwd.dir_exists() {
             return Err(fault("cwd must be a directory inside the session root"));
         }
-        let input = if let Some(contents) = optional_text(args, "source")? {
-            if args.get("paths").is_some() {
+        let input = if let Some(contents) = given.source {
+            if given.paths.is_some() {
                 return Err(fault("Give source or paths, not both"));
             }
-            let name = optional_text(args, "filename")?.unwrap_or("stdin.js");
+            let name = given.filename.unwrap_or("stdin.js");
             let filename = cwd.join(name);
             if name.trim().is_empty()
                 || filename.file_name().is_none()
@@ -172,11 +195,10 @@ impl<'a> Plan<'a> {
             }
             Input::Source { contents, filename }
         } else {
-            if args.get("filename").is_some() {
+            if given.filename.is_some() {
                 return Err(fault("filename is only used with source"));
             }
-            let OneOrMany(names) = serde_json::from_value(args["paths"].clone())
-                .map_err(|_| fault("paths must be a file path or a list of file paths"))?;
+            let OneOrMany(names) = given.paths.unwrap_or_default();
             if names.is_empty() {
                 return Err(fault("Give source or one or more explicit file paths"));
             }
@@ -201,18 +223,9 @@ impl<'a> Plan<'a> {
             }
             Input::Files(paths)
         };
+        let dry = given.dry;
         Ok(Self { cwd, dry, input })
     }
-}
-
-fn optional_text<'a>(args: &'a Value, name: &str) -> Result<Option<&'a str>> {
-    args.get(name)
-        .map(|value| {
-            value
-                .as_str()
-                .ok_or_else(|| fault(format!("{name} must be a string")))
-        })
-        .transpose()
 }
 
 fn existing_parent(file: &Path) -> &Path {

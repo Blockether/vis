@@ -4,6 +4,7 @@ use crate::runtime::{
     Object,
     services::{FILES, SESSION_GREP},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub use crate::runtime::services::{SESSION_ASK_FORM, file_bindings};
@@ -110,6 +111,13 @@ pub fn arguments(
     Some((Some(*name), args, kwargs))
 }
 
+/// The answer of an attachment read that the host refused.
+#[derive(Deserialize)]
+struct Refused {
+    version_error: Option<String>,
+    message: Option<String>,
+}
+
 pub fn result(name: Option<&str>, value: Value) -> Option<Value> {
     match name {
         Some("__vis_attach_page__") => {
@@ -121,9 +129,12 @@ pub fn result(name: Option<&str>, value: Value) -> Option<Value> {
         }
         Some(
             "__vis_get_attachment__" | "__vis_read_attachment__" | "__vis_reinspect_attachment__",
-        ) if value.is_object() => Some(
-            json!({"__vis_file_error__":{"kind": value["version_error"], "message": value["message"]}}),
-        ),
+        ) if value.is_object() => {
+            let refused = Refused::deserialize(value).ok()?;
+            Some(json!({"__vis_file_error__":{
+                "kind": refused.version_error, "message": refused.message
+            }}))
+        }
         Some("__vis_get_attachment__") => serde_json::from_str(value.as_str()?).ok(),
         _ => Some(value),
     }

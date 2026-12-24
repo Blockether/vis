@@ -102,7 +102,7 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
         g.services().store.secret_put(row.clone()).await?;
         // A reset during the write emptied the memory and can have read the old rows.
         drop(g.secrets().lock().put(row.clone()));
-        answer(200, row.info())
+        answer(200, json!(row.info()))
     })
 }
 

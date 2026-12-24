@@ -1,7 +1,9 @@
 use crate::{
-    AttachLimits, AttachRead, AttachReader, Attachment, Event, LiveTurn, Subscription,
+    AttachLimits, AttachRead, AttachReader, Attachment, Event, Kind, LiveTurn, Payload,
+    Subscription,
     attach::{attached_frame, bytes},
     attach_read::{ReadSlots, ReadStart, ReadWait},
+    event::frame,
     hub::attach::{AttachItem, Capture},
     outbound::{Outbound, strip_live_close_picture},
 };
@@ -155,7 +157,8 @@ impl Source for AttachSource {
                     stream.source.outbound.forget_session(&sid);
                     None
                 }
-                AttachItem::Wire(frame) => Some(frame),
+                AttachItem::Ready(ready) => Some(frame(Kind::StreamReady, &ready)),
+                AttachItem::Detail(detail) => Some(frame(Kind::SessionDetail, &*detail)),
                 AttachItem::Snapshot(capture) => stream.capture(generation, capture, now),
                 AttachItem::Fleet(frame) => Some(stream.project((*frame).clone())),
                 AttachItem::Live(event) => Some(stream.project(event.as_wire().clone())),
@@ -323,11 +326,15 @@ impl Sse<AttachSource> {
         rows: Option<Vec<Event>>,
         deadline: u64,
     ) -> Value {
+        let elided = match fallback.payload() {
+            Some(Payload::EventElided(marker)) => Some(marker.event_type),
+            _ => None,
+        };
         let same = |row: &Event| {
             row.sid() == fallback.sid()
                 && row.seq() == fallback.seq()
-                && fallback.as_wire()["event_type"] == row.name()
-                && fallback.as_wire()["ts"] == row.as_wire()["ts"]
+                && elided.as_deref() == Some(row.name())
+                && fallback.ts() == row.ts()
         };
         let Some(event) = rows.and_then(|rows| rows.into_iter().find(same)) else {
             return self.project(fallback.into_wire());
@@ -347,7 +354,7 @@ impl Sse<AttachSource> {
         rows: Vec<Arc<Event>>,
         limits: AttachLimits,
         deadline: u64,
-    ) -> Option<Vec<Value>> {
+    ) -> Option<Vec<(u64, Value)>> {
         let mut size = 0_usize;
         let mut projected = Vec::new();
         for row in rows {
@@ -359,7 +366,7 @@ impl Sse<AttachSource> {
             if size > limits.max_missed_bytes || self.clock.monotonic_ms() >= deadline {
                 return None;
             }
-            projected.push(event);
+            projected.push((row.seq(), event));
         }
         Some(projected)
     }
@@ -373,31 +380,29 @@ impl Sse<AttachSource> {
     ) -> Value {
         let sid = &capture.request.session_id;
         let limits = AttachLimits::default();
-        let step = capture.step.as_deref().map_or(Value::Null, LiveTurn::wire);
+        let turn = capture.step.as_deref().map(LiveTurn::transcript);
         self.source.outbound.forget_session(sid);
         let missed = rows.and_then(|rows| self.project_missed(rows, limits, deadline));
-        let mut frame = attached_frame(
+        let mut attached = attached_frame(
             limits,
             &capture.request,
             &self.source.attachment.epoch(),
             capture.head,
             now,
-            step,
+            turn,
             missed,
         );
-        if self.clock.monotonic_ms() >= deadline
-            && let Some(fields) = frame.as_object_mut()
-        {
-            fields.shift_remove("missed");
-            fields.insert("reset".into(), Value::Bool(true));
+        if self.clock.monotonic_ms() >= deadline {
+            attached.missed = None;
+            attached.reset = true;
         }
-        if frame.get("reset").and_then(Value::as_bool) == Some(true) {
+        if attached.reset {
             self.source.outbound.forget_session(sid);
         }
-        if let Some(turn) = frame.get("turn") {
+        if let Some(turn) = &attached.turn {
             self.source.outbound.prime_session(sid, turn);
         }
-        frame
+        frame(Kind::SessionAttached, &attached)
     }
 }
 

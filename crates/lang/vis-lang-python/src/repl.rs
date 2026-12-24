@@ -17,14 +17,14 @@ use std::{
 };
 use vis_lang::fs::PathExt as _;
 
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use vis_extension::{
     CallContext, Error,
     services::{ShellHandle, ShellTask},
 };
 use vis_lang::{ReplResult, ReplSession};
 
-use crate::{errors, interpreter};
+use crate::{errors, interpreter, or_default};
 
 /// The eval server the child runs.
 fn driver_source() -> &'static str {
@@ -203,15 +203,65 @@ async fn rendezvous(cx: &CallContext, dir: &Path) -> Result<PathBuf, Error> {
     Ok(place)
 }
 
-/// The `ping` request body.
-fn ping(id: &str) -> Value {
-    json!({"op": "ping", "id": id})
+/// One line that the driver reads.
+#[derive(Clone, Default, Serialize)]
+struct Request<'a> {
+    id: String,
+    op: Op,
+    /// The source of an eval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'a str>,
+    /// The project of a refresh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root: Option<&'a Path>,
+    /// The modules of a refresh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    modules: Option<&'a [String]>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Op {
+    #[default]
+    Ping,
+    Eval,
+    Refresh,
+}
+
+/// The answer file of the driver.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Reply {
+    #[serde(deserialize_with = "or_default")]
+    id: String,
+    #[serde(deserialize_with = "or_default")]
+    out: String,
+    #[serde(deserialize_with = "or_default")]
+    err: String,
+    #[serde(deserialize_with = "or_default")]
+    value: String,
+    #[serde(deserialize_with = "or_default")]
+    exc: String,
+    /// Only the compile step sets it.
+    #[serde(deserialize_with = "or_default")]
+    syntax: Option<SyntaxProblem>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SyntaxProblem {
+    #[serde(deserialize_with = "or_default")]
+    line: u64,
+    #[serde(deserialize_with = "or_default")]
+    column: u64,
+    #[serde(deserialize_with = "or_default")]
+    message: String,
 }
 
 /// Only accept the atomic reply for this request, not the last eval's.
-fn answer(path: &Path, wanted: &str) -> Option<Value> {
-    let value: Value = serde_json::from_slice(&vis_lang::fs::read(path).ok()?).ok()?;
-    (value["id"] == wanted).then_some(value)
+fn answer(path: &Path, wanted: &str) -> Option<Reply> {
+    let reply: Reply = serde_json::from_slice(&vis_lang::fs::read(path).ok()?).ok()?;
+    (reply.id == wanted).then_some(reply)
 }
 
 /// The last `count` non-empty lines of `text`.
@@ -243,23 +293,26 @@ impl Session {
         is_running
     }
 
-    /// Send one request and wait for the answer that carries its id.
+    /// Whether the driver answers within `limit`.
+    async fn ping(&mut self, cx: &CallContext, limit: Duration) -> Result<bool, Error> {
+        let reply = self.talk(cx, Request::default(), limit).await?;
+        Ok(reply.is_some())
+    }
+
+    /// Send one request with a new id and wait for the answer that carries it.
     ///
     /// Returns `None` when `limit` passes, and an error when the child is gone.
     async fn talk(
         &mut self,
         cx: &CallContext,
-        request: &Value,
+        mut request: Request<'_>,
         limit: Duration,
-    ) -> Result<Option<Value>, Error> {
-        let wanted = request
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+    ) -> Result<Option<Reply>, Error> {
+        request.id = self.next_id();
+        let line = serde_json::to_string(&request)
+            .map_err(|error| errors::failed(format!("the request is not JSON: {error}")))?;
         let mut attached = attach(&mut self.handle, cx)?;
         let task = attached.task()?;
-        let line = serde_json::to_string(request).unwrap_or_default();
         if let Err(error) = task.send(format!("{line}\n"), false).await {
             // Refresh the cached state when stdin has closed since the last call.
             let _ = task.wait(Some(Duration::from_millis(5))).await;
@@ -267,7 +320,7 @@ impl Session {
         }
         let started = Instant::now();
         loop {
-            if let Some(reply) = answer(&self.answer, &wanted) {
+            if let Some(reply) = answer(&self.answer, &request.id) {
                 return Ok(Some(reply));
             }
             let elapsed = started.elapsed();
@@ -458,11 +511,8 @@ async fn await_startup(cx: &CallContext, session: &mut Session) -> Result<(), Er
     let quiet = session.quiet;
     let deadline = Instant::now() + STARTUP_LIMIT;
     loop {
-        let wanted = session.next_id();
-        match session.talk(cx, &ping(&wanted), quiet).await {
-            Ok(Some(_)) => return Ok(()),
-            Ok(None) => {}
-            Err(error) => return Err(error),
+        if session.ping(cx, quiet).await? {
+            return Ok(());
         }
         if Instant::now() >= deadline {
             return Err(errors::failed(format!(
@@ -512,13 +562,12 @@ async fn probe(cx: &CallContext, session: &mut Session) -> Result<ReplSession, E
             ("warming", "warming")
         }
     } else {
-        let wanted = session.next_id();
-        match session.talk(cx, &ping(&wanted), STATUS_LIMIT).await {
-            Ok(Some(_)) => {
+        match session.ping(cx, STATUS_LIMIT).await {
+            Ok(true) => {
                 session.stuck = false;
                 ("ready", "running")
             }
-            Ok(None) => {
+            Ok(false) => {
                 session.stuck = true;
                 ("busy", BUSY)
             }
@@ -572,7 +621,12 @@ pub async fn eval(
         lease.session = Some(launch(cx, &dir, false, None).await?);
         STARTED.with(|seen| seen.borrow_mut().insert(lease.id.clone()));
     }
-    run_request(cx, lease, code, json!({"code": code}), timeout).await
+    let request = Request {
+        op: Op::Eval,
+        code: Some(code),
+        ..Request::default()
+    };
+    run_request(cx, lease, code, request, timeout).await
 }
 
 /// Reload loaded Python source modules without replacing the interpreter.
@@ -590,7 +644,12 @@ pub async fn refresh(
         .session_root()
         .await?
         .ok_or_else(|| errors::failed("the session has no working directory"))?;
-    let request = json!({"op": "refresh", "root": root, "modules": modules});
+    let request = Request {
+        op: Op::Refresh,
+        root: Some(&root),
+        modules: Some(modules),
+        ..Request::default()
+    };
     let lease = Lease::take(&dir, "busy").map_err(|_| errors::failed(BUSY))?;
     run_request(cx, lease, "", request, timeout).await
 }
@@ -599,7 +658,7 @@ async fn run_request(
     cx: &CallContext,
     mut lease: Lease,
     code: &str,
-    mut request: Value,
+    request: Request<'_>,
     timeout: Duration,
 ) -> Result<ReplResult, Error> {
     let session = lease.session.as_mut().ok_or_else(gone)?;
@@ -620,28 +679,28 @@ async fn run_request(
     }
     // If the caller is cancelled, the interpreter can still be evaluating.
     session.stuck = true;
-    let label = if request["op"] == "refresh" {
+    let label = if request.op == Op::Refresh {
         "refresh"
     } else {
         "eval"
     };
-    request["id"] = json!(session.next_id());
     let began = Instant::now();
     let limit = timeout.max(Duration::from_millis(1));
-    let mut answer = session.talk(cx, &request, limit).await;
+    let mut answer = session.talk(cx, request.clone(), limit).await;
     // Only the compile step sets syntax. A runtime SyntaxError must never replay code.
     let mut accepted = None;
     if let Ok(Some(original)) = &answer
-        && original.get("syntax").is_some_and(Value::is_object)
+        && original.syntax.is_some()
     {
         let proposal = crate::repair::repair(code);
         if proposal.changed && proposal.clean && !proposal.fixes.is_empty() {
-            let mut retry = request;
-            retry["code"] = json!(proposal.source);
-            retry["id"] = json!(session.next_id());
+            let retry = Request {
+                code: Some(&proposal.source),
+                ..request
+            };
             if let Some(left) = limit.checked_sub(began.elapsed()) {
-                match session.talk(cx, &retry, left).await {
-                    Ok(Some(reply)) if reply.get("syntax").is_some_and(Value::is_object) => (),
+                match session.talk(cx, retry, left).await {
+                    Ok(Some(reply)) if reply.syntax.is_some() => (),
                     result => {
                         accepted = Some(proposal);
                         answer = result;
@@ -654,22 +713,18 @@ async fn run_request(
         Ok(Some(answer)) => answer,
         Ok(None) => {
             let said = format!("Python {label} timed out after {}s", limit.as_secs_f64());
-            let stopped = session.interrupt(cx).await;
-            let pong = if stopped {
-                let id = session.next_id();
-                session
-                    .talk(cx, &ping(&id), INTERRUPT_GRACE)
-                    .await
-                    .ok()
-                    .flatten()
-            } else {
-                None
-            };
-            if pong.is_some() {
+            let is_idle = session.interrupt(cx).await
+                && session.ping(cx, INTERRUPT_GRACE).await.unwrap_or_default();
+            if is_idle {
                 session.stuck = false;
                 let answer = result_of(
                     session,
-                    &json!({"exc": format!("{said}. The code was interrupted with KeyboardInterrupt. The REPL answers again, and the changes the code made before it stopped stay.")}),
+                    Reply {
+                        exc: format!(
+                            "{said}. The code was interrupted with KeyboardInterrupt. The REPL answers again, and the changes the code made before it stopped stay."
+                        ),
+                        ..Reply::default()
+                    },
                     code,
                     began,
                 );
@@ -678,7 +733,12 @@ async fn run_request(
             session.stuck = true;
             let answer = result_of(
                 session,
-                &json!({"exc": format!("{said}, and the code did not stop on KeyboardInterrupt. It can wait in a C call or catch the interrupt. The REPL is busy until the code ends. Call py.repl_stop() to end it, and lose its globals.")}),
+                Reply {
+                    exc: format!(
+                        "{said}, and the code did not stop on KeyboardInterrupt. It can wait in a C call or catch the interrupt. The REPL is busy until the code ends. Call py.repl_stop() to end it, and lose its globals."
+                    ),
+                    ..Reply::default()
+                },
                 code,
                 began,
             );
@@ -686,7 +746,7 @@ async fn run_request(
         }
         Err(error) => return Err(error),
     };
-    let mut answer = result_of(session, &answer, code, began);
+    let mut answer = result_of(session, answer, code, began);
     if let Some(proposal) = accepted {
         answer.repairs = proposal.notes();
         answer.code = proposal.source;
@@ -696,38 +756,20 @@ async fn run_request(
 }
 
 /// One driver answer as a `ReplResult`. Keep the code that actually ran.
-fn result_of(session: &Session, answer: &Value, code: &str, began: Instant) -> ReplResult {
-    let text = |key: &str| {
-        answer
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let out = text("out");
-    let err = text("err");
-    let exc = text("exc");
-    let syntax = answer.get("syntax").cloned().unwrap_or(Value::Null);
-    let message = if syntax.is_null() {
-        exc.clone()
-    } else {
-        format!(
+fn result_of(session: &Session, answer: Reply, code: &str, began: Instant) -> ReplResult {
+    let error = match answer.syntax {
+        None => answer.exc,
+        Some(syntax) => format!(
             "Line {}, column {}: {}. The code was not evaluated.\nNo safe repair exists. Fix the syntax, then evaluate again.\n{}",
-            syntax.get("line").and_then(Value::as_u64).unwrap_or(0),
-            syntax.get("column").and_then(Value::as_u64).unwrap_or(0),
-            syntax
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            exc
-        )
+            syntax.line, syntax.column, syntax.message, answer.exc
+        ),
     };
     ReplResult {
         language: "python".into(),
         id: id_of(&session.cwd),
-        value: text("value"),
-        output: format!("{out}{err}"),
-        error: message,
+        value: answer.value,
+        output: answer.out + &answer.err,
+        error,
         duration_ms: u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
         is_running: true,
         code: code.to_owned(),
@@ -738,6 +780,7 @@ fn result_of(session: &Session, answer: &Value, code: &str, began: Instant) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
     use std::io::Write;
     use std::process::{Command, Stdio};
 
@@ -815,35 +858,31 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
         };
-        assert_eq!(
-            ask(json!({"op": "ping", "id": "a"})),
-            json!({"ok": true, "pong": true, "id": "a"})
-        );
+        let ping = Request {
+            id: "a".into(),
+            ..Request::default()
+        };
+        assert_eq!(ask(json!(ping)).exc, "");
         let set = ask(json!({"code": "x = 41\nprint('hi')", "id": "b"}));
-        assert_eq!(set["ok"], true);
-        assert_eq!(set["out"], "hi\n");
+        assert_eq!(set.exc, "");
+        assert_eq!(set.out, "hi\n");
         let kept = ask(json!({"code": "x + 1", "id": "c"}));
-        assert_eq!(kept["value"], "42");
+        assert_eq!(kept.value, "42");
         let multi = ask(json!({"code":"a = 40\na + 2", "id":"multi"}));
-        assert_eq!(multi["value"], "42");
+        assert_eq!(multi.value, "42");
         let raised = ask(json!({"code":"a += 1\nraise SyntaxError('runtime')", "id":"runtime"}));
-        assert!(raised["syntax"].is_null());
+        assert!(raised.syntax.is_none() && raised.exc.contains("SyntaxError"));
         let invalid = ask(json!({"code":"a += 1\nreturn 1", "id":"bad"}));
-        assert_eq!(invalid["syntax"]["line"], 2);
-        assert_eq!(ask(json!({"code":"a", "id":"once"}))["value"], "41");
+        assert_eq!(invalid.syntax.unwrap().line, 2);
+        assert_eq!(ask(json!({"code":"a", "id":"once"})).value, "41");
         let large = ask(json!({"code": "print('a' * 200000)", "id": "big"}));
-        assert_eq!(large["out"].as_str().unwrap().len(), 200001);
+        assert_eq!(large.out.len(), 200001);
         assert!(answer(&path, "c").is_none());
         let broken = ask(json!({"code": "def f(:\n  pass", "id": "d"}));
-        assert_eq!(broken["ok"], false);
-        assert_eq!(broken["syntax"]["line"], 1);
+        let syntax = broken.syntax.unwrap();
+        assert!(syntax.line == 1 && syntax.column > 0 && !syntax.message.is_empty());
         let raised = ask(json!({"code": "1/0", "id": "e"}));
-        assert!(
-            raised["exc"]
-                .as_str()
-                .unwrap()
-                .contains("ZeroDivisionError")
-        );
+        assert!(raised.exc.contains("ZeroDivisionError"));
         let retry = ask(json!({"id": "retry", "code": concat!(
             "import os\n",
             "real_replace = os.replace\n",
@@ -853,25 +892,25 @@ mod tests {
             "os.replace = blocked_once\n",
             "42",
         )}));
-        assert_eq!(retry["value"], "42");
+        assert_eq!(retry.value, "42");
         let source = place.join("sample.py");
         std::fs::write(&source, "def value(): return 1\n").unwrap();
         assert_eq!(
             ask(
                 json!({"id": "load", "code": "import sample\nfrom sample import value\nsample.value()"})
-            )["value"],
+            ).value,
             "1"
         );
         let refresh = |id, modules: &[&str]| json!({"id": id, "op": "refresh", "root": place, "modules": modules});
         std::fs::write(&source, "def value(): return 2\n").unwrap();
         let before = ask(json!({"id":"before", "code":"sample.value()"}));
-        assert_eq!(before["value"], "1");
-        assert_eq!(before["out"], "");
-        assert_eq!(ask(refresh("empty", &[]))["ok"], false);
+        assert_eq!(before.value, "1");
+        assert_eq!(before.out, "");
+        assert_ne!(ask(refresh("empty", &[])).exc, "");
         let refreshed = ask(refresh("fresh", &["sample"]));
-        assert_eq!(refreshed["ok"], true, "{refreshed}");
+        assert_eq!(refreshed.exc, "");
         assert_eq!(
-            ask(json!({"id": "bindings", "code": "(x, sample.value(), value())"}))["value"],
+            ask(json!({"id": "bindings", "code": "(x, sample.value(), value())"})).value,
             "(41, 2, 1)"
         );
         std::fs::write(
@@ -880,14 +919,9 @@ mod tests {
         )
         .unwrap();
         let failure = ask(refresh("failed", &["sample"]));
-        assert!(
-            failure["exc"]
-                .as_str()
-                .unwrap()
-                .contains("RuntimeError: reload")
-        );
+        assert!(failure.exc.contains("RuntimeError: reload"));
         assert_eq!(
-            ask(json!({"id": "rollback", "code": "sample.value()"}))["value"],
+            ask(json!({"id": "rollback", "code": "sample.value()"})).value,
             "2"
         );
         let first = place.join("first.py");
@@ -895,26 +929,21 @@ mod tests {
         ask(json!({"id": "first", "code": "import first"}));
         std::fs::write(&first, "new = 2\n").unwrap();
         let failed = ask(refresh("batch", &["first", "sample"]));
-        assert_eq!(failed["ok"], false);
+        assert_ne!(failed.exc, "");
         assert_eq!(
-            ask(json!({"id":"restored", "code":"(first.old, hasattr(first, 'new'))"}))["value"],
+            ask(json!({"id":"restored", "code":"(first.old, hasattr(first, 'new'))"})).value,
             "(1, False)"
         );
         let retry = ask(refresh("retry", &["first"]));
-        assert_eq!(retry["ok"], true);
+        assert_eq!(retry.exc, "");
         assert_eq!(
-            ask(json!({"id":"clean", "code":"(hasattr(first, 'old'), first.new)"}))["value"],
+            ask(json!({"id":"clean", "code":"(hasattr(first, 'old'), first.new)"})).value,
             "(False, 2)"
         );
         std::fs::remove_file(source).unwrap();
         let removed = ask(refresh("removed", &["sample"]));
-        assert!(
-            removed["exc"]
-                .as_str()
-                .unwrap()
-                .contains("Source for sample is missing")
-        );
-        assert_eq!(ask(json!({"id": "retained", "code": "x"}))["value"], "41");
+        assert!(removed.exc.contains("Source for sample is missing"));
+        assert_eq!(ask(json!({"id": "retained", "code": "x"})).value, "41");
         drop(input);
         assert!(child.wait().unwrap().success());
         std::fs::remove_dir_all(&place).ok();

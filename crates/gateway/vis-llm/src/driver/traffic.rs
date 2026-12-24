@@ -2,10 +2,12 @@
 use super::*;
 mod prefix;
 pub(super) use prefix::Prefixes;
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, num::Saturating};
-use vis_contract::foreign::{self, filled, given, object, text};
+use vis_contract::{
+    foreign::{self, filled, given, object, text},
+    nullable::Nullable,
+};
 
 #[derive(Default)]
 pub(super) struct Traffic {
@@ -24,6 +26,41 @@ pub(super) struct Traffic {
     system: Saturating<usize>,
     tools: Saturating<usize>,
     history: Saturating<usize>,
+}
+
+/// What one model call sent and received, as the log line shows it.
+#[derive(Serialize)]
+pub(super) struct Report {
+    http_requests: Saturating<usize>,
+    websocket_requests: Saturating<usize>,
+    request_bytes: Saturating<usize>,
+    uncompressed_bytes: Saturating<usize>,
+    response_bytes: Saturating<usize>,
+    encode_ms: Saturating<u64>,
+    ttft_ms: Option<u64>,
+    zstd_requests: Saturating<usize>,
+    ok: bool,
+    /// This field and the four after it are only in a detailed report.
+    #[serde(skip_serializing_if = "Nullable::is_absent")]
+    pub(super) images: Nullable<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    continuations: Option<Saturating<usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    system_bytes: Option<Saturating<usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools_bytes: Option<Saturating<usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    history_bytes: Option<Saturating<usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) caption_candidate: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache_read_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache_write_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefix: Option<prefix::Change>,
 }
 
 /// The parts of a request that the report measures. Each API has its own names for them.
@@ -121,27 +158,34 @@ impl Traffic {
         }
     }
 
-    pub(super) fn report(&self, ok: bool) -> Value {
-        let mut data = json!({
-            "http_requests":self.http, "websocket_requests":self.websocket,
-            "request_bytes":self.sent,"uncompressed_bytes":self.input_bytes,
-            "response_bytes":self.received,"encode_ms":self.encoding,
-            "ttft_ms":self.first.zip(self.started).map(|(at,start)|at.saturating_sub(start)),
-            "zstd_requests":self.compressed,"ok":ok
-        });
-        if self.detail
-            && let Some(fields) = data.as_object_mut()
-        {
-            let images = self.prefix.as_ref().map(prefix::Prefix::images);
-            fields.extend([
-                ("images".to_owned(), json!(images)),
-                ("continuations".to_owned(), json!(self.continuation)),
-                ("system_bytes".to_owned(), json!(self.system)),
-                ("tools_bytes".to_owned(), json!(self.tools)),
-                ("history_bytes".to_owned(), json!(self.history)),
-            ]);
+    pub(super) fn report(&self, ok: bool) -> Report {
+        let detail = |count| self.detail.then_some(count);
+        let ttft = self.first.zip(self.started);
+        Report {
+            http_requests: self.http,
+            websocket_requests: self.websocket,
+            request_bytes: self.sent,
+            uncompressed_bytes: self.input_bytes,
+            response_bytes: self.received,
+            encode_ms: self.encoding,
+            ttft_ms: ttft.map(|(at, start)| at.saturating_sub(start)),
+            zstd_requests: self.compressed,
+            ok,
+            images: if self.detail {
+                self.prefix.as_ref().map(prefix::Prefix::images).into()
+            } else {
+                Nullable::Absent
+            },
+            continuations: detail(self.continuation),
+            system_bytes: detail(self.system),
+            tools_bytes: detail(self.tools),
+            history_bytes: detail(self.history),
+            caption_candidate: None,
+            input_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            prefix: None,
         }
-        data
     }
 }
 
@@ -197,6 +241,7 @@ pub(super) fn compressed(request: &HttpRequest, provider: &str) -> Option<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_llm_providers::ports::Method;
 
     #[test]
@@ -226,7 +271,7 @@ mod tests {
         let mut stats = Traffic::new(true);
         let payload=br#"{"messages":[{"role":"user","content":[{"type":"image","source":{"data":"private"}}]}]}"#;
         stats.request(false, payload, payload.len(), 1);
-        let report = stats.report(true);
+        let report = json!(stats.report(true));
         assert_eq!(report["images"], 1);
         assert!(!report.to_string().contains("private"));
     }
@@ -237,7 +282,7 @@ mod tests {
         let payload = br#"{"messages":["private"],"system":"test","tools":[]}"#;
         stats.request(false, payload, 20, 1);
         stats.request(true, payload, payload.len(), 2);
-        let summary = stats.report(false);
+        let summary = json!(stats.report(false));
         assert_eq!(summary["uncompressed_bytes"], payload.len() * 2);
         assert_eq!(summary["request_bytes"], payload.len() + 20);
         assert_eq!(summary["system_bytes"], 12);

@@ -2431,7 +2431,7 @@ fn a_message_after_a_stored_failure_is_not_held() {
         };
         let end = Record::End {
             outcome: vis_engine::reducer::Outcome {
-                status: Status::Failed,
+                status: Settled::Failed,
                 content: vec![],
                 error: Some("No reply.".into()),
                 iteration_count: 0,

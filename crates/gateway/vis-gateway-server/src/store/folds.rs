@@ -412,7 +412,7 @@ fn goal_turn(db: &dyn db::Store, sid: &str, rows: &[db::TurnHistory]) -> db::Res
     };
     let turn = rows.iter().rev().find(is_set_by);
     Ok(turn
-        .filter(|_| goal.status.visible())
+        .filter(|_| goal.status.is_open())
         .and_then(|row| u64::try_from(row.turn_pos).ok()?.checked_add(1)))
 }
 

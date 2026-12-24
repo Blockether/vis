@@ -524,13 +524,12 @@ impl crate::services::Events for TeamEvents {
     fn publish_view<'a>(
         &'a self,
         _: Option<&'a str>,
-        kind: vis_events::Kind,
         _: u64,
-        fields: vis_events::Fields,
+        event: vis_events::Payload,
         _: bool,
     ) -> ApiFuture<'a, ()> {
-        if kind == vis_events::Kind::SessionTeamUpdated {
-            self.seen.lock().push(fields["agents"][0].clone());
+        if let vis_events::Payload::SessionTeamUpdated(team) = event {
+            self.seen.lock().push(json!(team.agents.first()));
         }
         Box::pin(async { Ok(()) })
     }
@@ -677,16 +676,17 @@ impl crate::services::Events for Slow {
     fn publish_view<'a>(
         &'a self,
         _: Option<&'a str>,
-        kind: vis_events::Kind,
         _: u64,
-        fields: vis_events::Fields,
+        event: vis_events::Payload,
         _: bool,
     ) -> ApiFuture<'a, ()> {
         if let Some(act) = self.act.take() {
             act();
         }
-        if let Some(task) = fields.get("task") {
-            self.states.lock().push((kind, task["state"].clone()));
+        let body = json!(event);
+        if let Some(task) = body.get("task") {
+            let state = task["state"].clone();
+            self.states.lock().push((event.kind(), state));
         }
         Box::pin(async { Ok(()) })
     }

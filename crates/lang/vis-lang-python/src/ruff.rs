@@ -9,13 +9,14 @@ use std::{
 };
 use vis_lang::fs::PathExt as _;
 
+use serde::Deserialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Error};
 use vis_lang::{Diagnostic, FormatResult, Level, LintResult, line_changes, results::counts};
 
 use crate::{
     errors::{self, clip},
-    shell,
+    or_default, shell,
 };
 
 /// What to say when no ruff exists anywhere the worker can see.
@@ -44,6 +45,30 @@ pub fn level_of(code: &str) -> Level {
     }
 }
 
+/// One row of `ruff --output-format json`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Finding {
+    #[serde(deserialize_with = "or_default")]
+    filename: String,
+    #[serde(deserialize_with = "or_default")]
+    location: Location,
+    /// A syntax error has none in older releases.
+    #[serde(deserialize_with = "or_default")]
+    code: String,
+    #[serde(deserialize_with = "or_default")]
+    message: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Location {
+    #[serde(deserialize_with = "or_default")]
+    row: u32,
+    #[serde(deserialize_with = "or_default")]
+    column: u32,
+}
+
 /// Ruff's JSON report as contract diagnostics.
 ///
 /// # Errors
@@ -61,23 +86,14 @@ pub fn diagnostics_of(report: &str, root: &Path) -> Result<Vec<Diagnostic>, Erro
     Ok(rows
         .into_iter()
         .map(|row| {
-            let code = row.get("code").and_then(Value::as_str).unwrap_or_default();
+            let row = Finding::deserialize(row).unwrap_or_default();
             Diagnostic {
-                path: display_path(
-                    row.get("filename")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                    root,
-                ),
-                line: number(row.get("location"), "row"),
-                column: number(row.get("location"), "column"),
-                level: level_of(code),
-                message: row
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                rule: code.to_owned(),
+                path: display_path(&row.filename, root),
+                line: row.location.row,
+                column: row.location.column,
+                level: level_of(&row.code),
+                message: row.message,
+                rule: row.code,
             }
         })
         .collect())
@@ -97,13 +113,6 @@ pub fn display_path(name: &str, root: &Path) -> String {
         |_| name.to_owned(),
         |rest| rest.to_string_lossy().into_owned(),
     )
-}
-
-fn number(at: Option<&Value>, key: &str) -> u32 {
-    at.and_then(|at| at.get(key))
-        .and_then(Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .unwrap_or(0)
 }
 
 /// The argv that checks formatting without writing.

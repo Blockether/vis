@@ -3725,6 +3725,7 @@ version = "1.10.0"
 dependencies = [
  "libc",
  "pulldown-cmark",
+ "serde",
  "serde_json",
  "vis-codec",
  "zstd",

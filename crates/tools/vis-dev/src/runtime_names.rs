@@ -12,7 +12,8 @@
     )
 )]
 
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{collections::BTreeMap, fs, io, path::Path, process::Command};
 use vis_codec::etag::sha256_hex;
 
@@ -36,13 +37,14 @@ const CRATES: &[&str] = &[
     "vis-contract",
 ];
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 struct Scan {
     named: Vec<String>,
     // Exact old lines in neutral files. A line cannot move to a new file.
     neutral: BTreeMap<String, BTreeMap<String, usize>>,
     other: BTreeMap<String, usize>,
     // External runtimes named by host code. The baseline cannot allow these.
+    #[serde(skip)]
     host: Vec<String>,
 }
 
@@ -61,22 +63,14 @@ fn main() -> io::Result<()> {
 }
 
 fn check(root: &Path, lower: bool) -> io::Result<()> {
-    let mut value: Value = serde_json::from_slice(&fs::read(root.join(BASELINE))?)?;
-    let allowed = Scan {
-        named: serde_json::from_value(value["named"].take())?,
-        neutral: serde_json::from_value(value["neutral"].take())?,
-        other: serde_json::from_value(value["other"].take())?,
-        host: Vec::new(),
-    };
+    let allowed: Scan = serde_json::from_slice(&fs::read(root.join(BASELINE))?)?;
     let present = scan(root)?;
     let bad = violations(&allowed, &present);
     if !bad.is_empty() {
         return Err(io::Error::other(bad.join("\n")));
     }
     if lower {
-        let mut bytes = serde_json::to_vec_pretty(
-            &json!({"named": present.named, "neutral": present.neutral, "other": present.other}),
-        )?;
+        let mut bytes = serde_json::to_vec_pretty(&present)?;
         bytes.push(b'\n');
         fs::write(root.join(BASELINE), bytes)?;
     }
@@ -152,8 +146,8 @@ fn scan(root: &Path) -> io::Result<Scan> {
         };
         let text = if path == DISTRIBUTION {
             let mut value: Value = serde_json::from_str(&text)?;
-            if value["runtime"].is_string() {
-                value["runtime"] = Value::Null;
+            if let Some(name @ Value::String(_)) = value.get_mut("runtime") {
+                *name = Value::Null;
             }
             serde_json::to_string_pretty(&value)?
         } else {

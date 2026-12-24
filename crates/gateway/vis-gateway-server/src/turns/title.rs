@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::NativeTurns;
+use vis_contract::event::{Payload, PromptSuggested};
 
 impl NativeTurns {
     /// Title the session at the start of a normal model turn. Local only.
@@ -27,19 +28,11 @@ impl NativeTurns {
         let tid = tid.to_owned();
         Some(self.0.tasks.lock().spawn(async move {
             if let Some(text) = sample.next_prompt(&titler, &tid).await {
-                let fields = vis_events::Fields::from_iter([
-                    ("turn_id".into(), tid.into()),
-                    ("text".into(), text.into()),
-                ]);
-                let _ = events
-                    .publish(
-                        &sid,
-                        vis_events::Kind::SessionPromptSuggested,
-                        fields,
-                        false,
-                        false,
-                    )
-                    .await;
+                let suggested = Payload::SessionPromptSuggested(PromptSuggested {
+                    turn_id: tid.into(),
+                    text,
+                });
+                let _ = events.publish(&sid, suggested, false, false).await;
             }
         }))
     }

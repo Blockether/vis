@@ -1,6 +1,7 @@
 //! Keep a refreshable prompt cache alive while a session waits.
 
 use crate::pricing::{self, Breakdown};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
@@ -23,14 +24,27 @@ pub struct WarmCost {
     pub cost: Option<Breakdown>,
 }
 
+/// The tokens of one warm call in the saved row of a turn.
+#[derive(Serialize)]
+struct WarmTokens {
+    input: u64,
+    output: u64,
+    cached: u64,
+    cache_created: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<u64>,
+}
+
 impl WarmCost {
     pub fn fields(&self) -> Value {
         let usage = &self.usage;
-        let mut tokens = json!({"input":usage.input,"output":usage.output,
-            "cached":usage.cache_read,"cache_created":usage.cache_write});
-        if usage.reasoning != 0 {
-            tokens["reasoning"] = json!(usage.reasoning);
-        }
+        let tokens = WarmTokens {
+            input: usage.input,
+            output: usage.output,
+            cached: usage.cache_read,
+            cache_created: usage.cache_write,
+            reasoning: Some(usage.reasoning).filter(|tokens| *tokens != 0),
+        };
         json!({"created-at":self.started_at,"model":self.route.model,"provider":self.route.provider,
             "tokens":tokens,"cost-usd":self.cost.map(Breakdown::total)})
     }

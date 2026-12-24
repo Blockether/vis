@@ -2,7 +2,10 @@
 mod connect;
 pub use connect::connect;
 mod diagnostics;
-use crate::wire::{Reply, Request};
+use crate::{
+    cargo_json::{self, Event, Message},
+    wire::{Reply, Request},
+};
 use diagnostics::{Locations, Section};
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use std::{
@@ -348,10 +351,10 @@ impl Engine {
                 Ok(v) => v,
                 Err(e) => return Ok(Reply::failed(e.to_string())),
             };
-            if doc.len() != 1 {
+            let (Some(mut dep), true) = (doc.remove("dep"), doc.is_empty()) else {
                 return Ok(Reply::failed("Expected one dependency".into()));
-            }
-            if let Some(path) = doc.get_mut("dep").and_then(|t| t.get_mut("path"))
+            };
+            if let Some(path) = dep.get_mut("path")
                 && let Some(s) = path.as_str()
             {
                 *path = toml::Value::String(
@@ -362,7 +365,7 @@ impl Engine {
                         .to_string(),
                 );
             }
-            next.insert(key.to_string(), doc["dep"].to_string());
+            next.insert(key.to_string(), dep.to_string());
         }
         if next == self.deps {
             return Ok(Reply::default());
@@ -397,16 +400,11 @@ impl Engine {
         }
         let mut search = BTreeSet::new();
         for row in String::from_utf8_lossy(&out.stdout).lines() {
-            let Ok(msg) = serde_json::from_str::<serde_json::Value>(row) else {
+            let Ok(event) = cargo_json::line::<Event>(row) else {
                 continue;
             };
-            for file in msg["filenames"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|s| s.as_str())
-            {
-                if let Some(dir) = Path::new(file).parent() {
+            for file in event.filenames {
+                if let Some(dir) = Path::new(&file).parent() {
                     search.insert(dir.to_path_buf());
                 }
             }
@@ -616,25 +614,20 @@ impl Engine {
             let mut retry = false;
             let mut text = String::new();
             for line in stderr.lines() {
-                let Ok(msg) = serde_json::from_str::<serde_json::Value>(line) else {
+                let Ok(msg) = cargo_json::line::<Message>(line) else {
                     continue;
                 };
                 text += &locations.explain(code, &file, &msg);
-                let diagnostic = msg["code"]["code"].as_str().unwrap_or_default();
-                for span in msg["spans"].as_array().into_iter().flatten() {
-                    if span["file_name"] != file {
+                let diagnostic = msg.code.code.as_deref().unwrap_or_default();
+                for span in &msg.spans {
+                    if span.file_name.as_ref() != Some(&file) {
                         continue;
                     }
-                    if let Some(name) = span["line_start"]
-                        .as_u64()
-                        .and_then(|line| usize::try_from(line).ok())
-                        .and_then(|line| lines.get(&line))
+                    if let Some(name) = span.line_start.and_then(|line| lines.get(&(line as usize)))
                     {
                         match diagnostic {
                             "E0525" => retry |= c.retry_closure(name),
-                            "E0382" if span["is_primary"] == true => {
-                                retry |= skip.insert(name.clone())
-                            }
+                            "E0382" if span.is_primary => retry |= skip.insert(name.clone()),
                             _ => {}
                         }
                     }

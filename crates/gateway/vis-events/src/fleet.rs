@@ -1,6 +1,6 @@
-use crate::{Fields, Hub, Kind, SequenceError};
-use serde_json::json;
+use crate::{Hub, Payload, SequenceError};
 use std::collections::{BTreeMap, BTreeSet};
+use vis_contract::event::SessionStatus;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FleetStatus {
@@ -9,22 +9,14 @@ pub struct FleetStatus {
     pub current_turn_id: Option<String>,
 }
 
-impl FleetStatus {
-    pub fn fields(&self) -> Fields {
-        [
-            ("is_live".into(), json!(self.is_live)),
-            (
-                "is_awaiting_input".into(),
-                json!(self.awaiting_input_count > 0),
-            ),
-            (
-                "awaiting_input_count".into(),
-                json!(self.awaiting_input_count),
-            ),
-            ("current_turn_id".into(), json!(self.current_turn_id)),
-        ]
-        .into_iter()
-        .collect()
+impl From<&FleetStatus> for SessionStatus {
+    fn from(status: &FleetStatus) -> Self {
+        Self {
+            is_live: status.is_live,
+            is_awaiting_input: status.awaiting_input_count > 0,
+            awaiting_input_count: status.awaiting_input_count,
+            current_turn_id: status.current_turn_id.as_deref().map(Into::into),
+        }
     }
 }
 
@@ -44,7 +36,7 @@ impl Hub {
             let old = before.get(sid).unwrap_or(&idle);
             let new = after.get(sid).unwrap_or(&idle);
             if old != new {
-                self.publish_fleet(Kind::SessionStatus, Some(sid), ts, new.fields())?;
+                self.publish_fleet(Some(sid), ts, &Payload::SessionStatus(new.into()))?;
             }
         }
         Ok(())

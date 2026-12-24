@@ -3,7 +3,8 @@ use std::io::Write as _;
 use vis_codec::sse::{Decoder, Item};
 use vis_contract::{
     content::{self, Block},
-    gateway::{Step, StepStatus, StepText, StepTextField, StepUpdated},
+    event::{StepText, StepTextField, StepUpdated},
+    gateway::{Step, StepStatus},
     open::or_default,
 };
 

@@ -4,13 +4,13 @@ use vis_contract::{
     content::Block,
     gateway::{
         self, IterationAttachment, RequestKind, StepError, StepStatus, StepUserInput,
-        TurnUtilization,
+        TurnSettledStatus as Settled, TurnUtilization,
     },
 };
 use vis_engine::{
     driver::{Record, Run},
     goal::Goal,
-    queue::{Hold, Status, Turn},
+    queue::{Hold, Turn},
     transcript::{Step, ToolResult},
 };
 
@@ -1179,11 +1179,11 @@ impl NativeStore {
                 w.council_publications
                     .retain(|(state, _), _| *state != run.run_id);
                 let (status, prior) = match outcome.status {
-                    Status::Cancelled => (db::TurnStatus::Interrupted, Some(db::PriorOutcome::Cancelled)),
-                    Status::Interrupted => (db::TurnStatus::Interrupted, None),
-                    Status::Failed => (db::TurnStatus::Error, None),
-                    Status::Suspended => (db::TurnStatus::Done, Some(db::PriorOutcome::Complete)),
-                    Status::Streaming | Status::Queued | Status::Completed | Status::Sent => (db::TurnStatus::Done, None),
+                    Settled::Cancelled => (db::TurnStatus::Interrupted, Some(db::PriorOutcome::Cancelled)),
+                    Settled::Interrupted => (db::TurnStatus::Interrupted, None),
+                    Settled::Failed => (db::TurnStatus::Error, None),
+                    Settled::Suspended => (db::TurnStatus::Done, Some(db::PriorOutcome::Complete)),
+                    Settled::Completed | Settled::Sent => (db::TurnStatus::Done, None),
                 };
                 let steps =
                     w.db.turns_iteration_usage(std::slice::from_ref(&run.turn_id))?;

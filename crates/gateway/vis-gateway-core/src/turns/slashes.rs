@@ -6,6 +6,7 @@ use crate::{
     store::SessionFacts,
 };
 use serde_json::{Value, json};
+use vis_contract::event::TurnProgress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -135,13 +136,19 @@ pub fn show_root(root: Option<&str>) -> String {
     )
 }
 
-pub fn progress(turn_id: &str, position: Option<u64>, created_at: u64, command: &str) -> Value {
-    let mut payload = json!({"turn_id":turn_id,"iteration":1,"progress":"slash",
-        "cmd":command,"created_at":created_at});
-    if let Some(position) = position {
-        payload["position"] = json!(position);
+pub fn progress(
+    turn_id: &str,
+    position: Option<u64>,
+    created_at: u64,
+    command: &str,
+) -> TurnProgress {
+    TurnProgress {
+        position,
+        created_at: Some(created_at),
+        iteration: Some(1),
+        cmd: Some(command.to_owned()),
+        ..TurnProgress::new(turn_id.into(), "slash".to_owned())
     }
-    payload
 }
 
 pub async fn rename(g: &Gateway, sid: &str, title: &str) -> Result<Option<String>, ApiError> {

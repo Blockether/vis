@@ -1,5 +1,6 @@
 //! Keep only the contract rules read by the settings validator.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, path::Path};
 
@@ -10,6 +11,15 @@ const GATEWAY: &[&str] = &[
     "setting_preview",
     "settings_target",
 ];
+
+/// What a settings rule reads from `distribution.json`.
+#[derive(Deserialize, Serialize)]
+struct Distribution {
+    /// The default runtime.
+    runtime: Option<String>,
+    /// The old places of the settings of a runtime.
+    legacy_runtime_settings: Value,
+}
 
 pub(crate) fn project(root: &Path) -> Vec<u8> {
     let schemas: BTreeMap<_, _> = ["config", "gateway", "toggle", "runtime", "runtime-package"]
@@ -25,13 +35,22 @@ pub(crate) fn project(root: &Path) -> Vec<u8> {
     let distribution =
         std::fs::read(root.join("contract/engine/resources/META-INF/vis/distribution.json"))
             .expect("read Vis distribution");
-    let distribution: Value =
+    let distribution: Distribution =
         serde_json::from_slice(&distribution).expect("parse Vis distribution");
-    let mut out = json!({"config":config,"gateway":{},"toggle":{},"distribution":{
-        "runtime":distribution["runtime"], "legacy_runtime_settings":distribution["legacy_runtime_settings"]
-    }});
+    let mut tables = BTreeMap::<&str, Map<String, Value>>::new();
     for ((file, name), schema) in defs {
-        out[file]["$defs"][name] = schema;
+        tables.entry(file).or_default().insert(name, schema);
+    }
+    let mut out = Map::from_iter([
+        ("config".into(), config),
+        ("gateway".into(), json!({})),
+        ("toggle".into(), json!({})),
+        ("distribution".into(), json!(distribution)),
+    ]);
+    for (file, table) in tables {
+        let rules = out.entry(file).or_insert_with(|| json!({}));
+        let rules = rules.as_object_mut().expect("config rules");
+        rules.insert("$defs".into(), Value::Object(table));
     }
     let mut bytes = serde_json::to_vec(&out).expect("encode config rules");
     bytes.push(b'\n');
@@ -69,7 +88,8 @@ fn rule<'a>(
                 let key = (home, key.to_owned());
                 if !reached.contains_key(&key) {
                     reached.insert(key.clone(), Value::Null);
-                    let body = rule(&schemas[home]["$defs"][&key.1], home, schemas, reached);
+                    let target = schemas[home].pointer(&format!("/$defs/{}", key.1));
+                    let body = rule(target.expect("config rule"), home, schemas, reached);
                     reached.insert(key, body);
                 }
                 value.clone()

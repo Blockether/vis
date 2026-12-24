@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use vis_contract::{
     activity::{Content, Evidence, Projection},
     content::Block,
-    gateway::{BlockUpdated, SessionGoal, Step, StepRevision, StepText, StepUpdated},
+    event::{BlockUpdated, StepText, StepUpdated},
+    gateway::{SessionGoal, Step, StepRevision},
 };
 
 fn fixture(name: &str) -> Value {

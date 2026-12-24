@@ -5,20 +5,16 @@
 //! before it.
 
 use crate::{
-    queue::Event,
     reducer::bounded,
     transcript::{Form, call_block},
 };
-use serde_json::json;
 use std::sync::Arc;
 use vis_codec::lock::Lock;
 use vis_contract::{
     activity::Projection,
     calls::Unfinished,
-    gateway::{
-        self, BlockUpdated, StepBlock, StepRecord, StepRevision, StepStatus, StepText,
-        StepTextField, StepUpdated, StepUserInput,
-    },
+    event::{BlockUpdated, Payload, StepText, StepTextField, StepUpdated},
+    gateway::{self, StepBlock, StepRecord, StepRevision, StepStatus, StepUserInput},
     ids::{BlockId, StepId},
     nullable::Nullable,
 };
@@ -30,7 +26,7 @@ pub type Steps = Arc<Lock<StepViews>>;
 /// One change of the open step.
 #[derive(Debug)]
 pub struct Change {
-    pub event: Event,
+    pub event: Payload,
     /// The whole step. The journal keeps it before the event goes out.
     pub store: Option<StepRecord>,
 }
@@ -197,7 +193,7 @@ impl StepViews {
             run: step.run.clone(),
         };
         Some(Change {
-            event: Event::new("step.text", json!(event)),
+            event: Payload::StepText(event),
             store: None,
         })
     }
@@ -228,7 +224,7 @@ impl StepViews {
             run: step.run.clone(),
         };
         Some(Change {
-            event: Event::new("block.updated", json!(event)),
+            event: Payload::BlockUpdated(event),
             store: is_stored.then(|| open.record.clone()),
         })
     }
@@ -287,7 +283,7 @@ impl StepViews {
             previous: self.closed.last().cloned(),
         };
         Change {
-            event: Event::new("step.updated", json!(event)),
+            event: Payload::StepUpdated(event),
             store: Some(open.record.clone()),
         }
     }

@@ -3,7 +3,7 @@ use crate::native::host::{
     ConfiguredProvider, CopilotKeychain, NativeTime, OAuthClient, ProviderConfig, configured,
 };
 use crate::{Configured, CredentialError, Credentials, Resolved, json_request};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, HashSet},
     fs::{self, File, OpenOptions},
@@ -861,8 +861,10 @@ impl NativeCredentials {
                 let bytes = read(path)
                     .map_err(unavailable)?
                     .ok_or(CredentialError::Missing)?;
-                let mut raw = serde_json::from_slice::<Value>(&bytes).map_err(unavailable)?;
-                raw["reauth_required"] = Value::Bool(true);
+                // The other fields of the file stay, also those that Vis does not know.
+                let mut raw: Map<String, Value> =
+                    serde_json::from_slice(&bytes).map_err(unavailable)?;
+                raw.insert("reauth_required".into(), true.into());
                 write(path, &serde_json::to_vec_pretty(&raw).map_err(unavailable)?)
                     .map_err(unavailable)?;
                 return Err(CredentialError::ReauthenticationRequired);

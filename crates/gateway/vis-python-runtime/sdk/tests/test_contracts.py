@@ -1273,7 +1273,6 @@ _OPEN = {
         gateway.json#/$defs/step_error/properties/data
         gateway.json#/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items
         gateway.json#/$defs/turn/properties/llm_routing_trace/anyOf/0/items
-        gateway.json#/$defs/turn_queued_deleted_payload/properties/attachments/items
         gateway.json#/$defs/view_requests/properties/requests/items
         provider.json#/$defs/limit_row/properties/subject
     """,

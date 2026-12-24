@@ -75,7 +75,7 @@ async fn change<E>(
             && let Some(change) = goal.history.last_mut()
             && last != Some(&*change)
         {
-            change.turn_id.get_or_insert_with(|| turn_id.to_owned());
+            change.turn_id.get_or_insert_with(|| turn_id.into());
         }
         let ended = old.filter(|old| old.id != goal.id);
         let ended = ended.map(|old| old.retire(now));
@@ -84,8 +84,11 @@ async fn change<E>(
         if !saved.map_err(store_error)? {
             continue;
         }
-        let event = Event::new("session.goal_updated", json!({"goal": goal}));
-        host.publish(sid, event).await?;
+        let updated = GoalUpdated {
+            goal: Some(goal.clone().into()),
+        };
+        host.publish(sid, Payload::SessionGoalUpdated(updated))
+            .await?;
         return Ok(Ok(Some(goal)));
     }
     Err(RunError::StaleRun)
@@ -164,7 +167,7 @@ pub(super) async fn start(
     };
     let set_in = match &current {
         Some(goal) if goal.is_set_by(&turn.presentation.request) => Some(policy.turn_position),
-        Some(goal) if goal.status.visible() => {
+        Some(goal) if goal.status.is_open() => {
             let found = host.0.store.goal_turn(sid.clone()).await;
             found.map_err(store_error)?
         }
@@ -244,14 +247,14 @@ pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
 /// The words of the goal until it is complete or cleared.
 pub(super) fn open_objective(policy: &TurnPolicy) -> Option<String> {
     let live = policy.goal.lock();
-    let goal = live.current.as_ref().filter(|goal| goal.status.visible())?;
+    let goal = live.current.as_ref().filter(|goal| goal.status.is_open())?;
     Some(goal.objective.clone())
 }
 
 /// The turn whose request has the words of the open goal, while the model still sees it.
 pub(super) fn shown_in(policy: &TurnPolicy) -> Option<u64> {
     let live = policy.goal.lock();
-    live.current.as_ref().filter(|goal| goal.status.visible())?;
+    live.current.as_ref().filter(|goal| goal.status.is_open())?;
     let turn = live.set_in?;
     let is_old =
         |prior: &crate::store::folds::Prior| prior.history.turns.iter().any(|(at, _)| *at == turn);
@@ -269,7 +272,7 @@ pub(super) fn note(policy: &TurnPolicy) -> Option<context::GoalNote> {
     let is_shown = shown_in(policy).is_some();
     let live = policy.goal.lock();
     let goal = live.current.as_ref()?;
-    let is_open = goal.status.visible();
+    let is_open = goal.status.is_open();
     (is_open || goal.is_ended_in(&policy.turn_id)).then(|| context::GoalNote {
         status: goal.status,
         objective: (is_open && !is_shown).then(|| goal.objective.clone()),

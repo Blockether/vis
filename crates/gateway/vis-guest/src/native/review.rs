@@ -11,7 +11,9 @@ pub(crate) use cache::Cache;
 mod cache_windows;
 #[cfg(windows)]
 pub(crate) use cache_windows::Cache;
+use serde::Deserialize;
 use std::{
+    collections::BTreeMap,
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -21,7 +23,19 @@ use vis_codec::etag::{Sha256Hex, sha256_hex};
 
 const MAX_ENTRIES: usize = 65_536;
 
-pub(super) fn managed_release(store: &Path, id: &str) -> io::Result<Option<serde_json::Value>> {
+/// The install record of a runtime. The gateway writes it with more fields.
+#[derive(Deserialize)]
+pub(super) struct ManagedRelease {
+    pub selected: Option<String>,
+    pub releases: Option<BTreeMap<String, ApprovedRelease>>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ApprovedRelease {
+    tree_sha256: String,
+}
+
+pub(super) fn managed_release(store: &Path, id: &str) -> io::Result<Option<ManagedRelease>> {
     let path = store.join(format!(".managed-{id}.json"));
     let file = match input(&path) {
         Ok(file) => file,
@@ -39,18 +53,10 @@ fn managed_digest(package: &Package, store: &Path) -> io::Result<Option<String>>
     let Some(state) = managed_release(store, &d.id)? else {
         return Ok(None);
     };
-    let rows = state
-        .get("releases")
-        .and_then(serde_json::Value::as_object)
+    let mut releases = state
+        .releases
         .ok_or_else(|| bad("Invalid runtime install record."))?;
-    rows.get(&d.version)
-        .map(|row| {
-            row.get("tree_sha256")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-                .ok_or_else(|| bad("Invalid runtime install receipt."))
-        })
-        .transpose()
+    Ok(releases.remove(&d.version).map(|row| row.tree_sha256))
 }
 
 fn check_managed_digest(package: &Package, store: &Path, digest: &str) -> io::Result<()> {

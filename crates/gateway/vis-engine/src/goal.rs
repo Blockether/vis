@@ -1,10 +1,12 @@
 //! Goal transitions. Commit the returned row with a revision check before announcing it.
 
-use crate::{
-    queue::{Status as TurnStatus, blank},
-    transcript::trim_nonblank,
-};
+use crate::{queue::blank, transcript::trim_nonblank};
 use serde::{Deserialize, Serialize};
+pub use vis_contract::gateway::{
+    GoalStatus as Status, GoalTransition as Transition, GoalTransitionActor as Actor,
+    GoalTransitionReason as Reason,
+};
+use vis_contract::gateway::{SessionGoal, TurnSettledStatus as TurnStatus};
 use vis_llm_providers::canonical::Usage;
 
 pub const RULES: &str = include_str!("../../../../contract/engine/prompts/goal-rules.txt");
@@ -12,96 +14,24 @@ pub const CONTINUATION: &str =
     include_str!("../../../../contract/engine/prompts/goal-continuation.txt");
 const MAX_ITERATIONS: u64 = 9_007_199_254_740_991;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    Active,
-    Paused,
-    Blocked,
-    BudgetLimited,
-    Complete,
-    Cleared,
-}
-impl Status {
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Paused => "paused",
-            Self::Blocked => "blocked",
-            Self::BudgetLimited => "budget_limited",
-            Self::Complete => "complete",
-            Self::Cleared => "cleared",
-        }
-    }
-    pub fn visible(self) -> bool {
-        matches!(
-            self,
-            Self::Active | Self::Paused | Self::Blocked | Self::BudgetLimited
-        )
-    }
-}
-
 /// The goal rules are in each system prompt, also without a goal. A prompt that changes at the
 /// start and the end of a goal would drop the prompt cache of the whole session.
 pub fn rules() -> &'static str {
     crate::prompt_text::goal_rules()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Actor {
-    User,
-    Model,
-    Gateway,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reason {
-    GoalSet,
-    PauseCommand,
-    ResumeCommand,
-    ClearCommand,
-    /// The user set the next goal while this one was open.
-    GoalReplaced,
-    NewMessage,
-    ModelBlocked,
-    ModelComplete,
-    IterationLimit,
-    TurnFailed,
-    TurnCancelled,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Transition {
-    pub status: Status,
-    pub changed_at: u64,
-    pub actor: Actor,
-    pub reason: Reason,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub turn_id: Option<String>,
-}
-
-impl Transition {
-    fn new(status: Status, changed_at: u64, reason: Reason) -> Self {
-        let actor = match reason {
-            Reason::ModelBlocked | Reason::ModelComplete => Actor::Model,
-            Reason::IterationLimit | Reason::TurnFailed | Reason::TurnCancelled => Actor::Gateway,
-            Reason::GoalSet
-            | Reason::PauseCommand
-            | Reason::ResumeCommand
-            | Reason::ClearCommand
-            | Reason::GoalReplaced
-            | Reason::NewMessage => Actor::User,
-        };
-        Self {
-            status,
-            changed_at,
-            actor,
-            reason,
-            turn_id: None,
-        }
-    }
+fn transition(status: Status, changed_at: u64, reason: Reason) -> Transition {
+    let actor = match reason {
+        Reason::ModelBlocked | Reason::ModelComplete => Actor::Model,
+        Reason::IterationLimit | Reason::TurnFailed | Reason::TurnCancelled => Actor::Gateway,
+        Reason::GoalSet
+        | Reason::PauseCommand
+        | Reason::ResumeCommand
+        | Reason::ClearCommand
+        | Reason::GoalReplaced
+        | Reason::NewMessage => Actor::User,
+    };
+    Transition::new(status, changed_at, actor, reason)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +49,26 @@ pub struct Goal {
     pub version: u64,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+/// The goal as clients see it.
+impl From<Goal> for SessionGoal {
+    fn from(goal: Goal) -> Self {
+        Self {
+            id: goal.id,
+            objective: goal.objective,
+            status: goal.status,
+            history: (!goal.history.is_empty()).then_some(goal.history),
+            iteration_budget: goal.iteration_budget,
+            tokens_used: goal.tokens_used,
+            time_used_ms: goal.time_used_ms,
+            revision: goal.revision,
+            version: goal.version,
+            created_at: goal.created_at,
+            updated_at: goal.updated_at,
+            iterations_used: goal.iterations_used,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,7 +196,7 @@ impl Goal {
         }
         Ok(Self {
             id,
-            history: vec![Transition::new(Status::Active, now, Reason::GoalSet)],
+            history: vec![transition(Status::Active, now, Reason::GoalSet)],
             objective: objective.into(),
             status: Status::Active,
             iteration_budget: budget,
@@ -306,7 +256,7 @@ impl Goal {
             }
             (Control::Pause, status) => {
                 self.known()?;
-                Err(GoalError(format!("Cannot pause a {} goal.", status.name())))
+                Err(GoalError(format!("Cannot pause a {} goal.", status.wire())))
             }
         }
     }
@@ -314,7 +264,7 @@ impl Goal {
     pub fn resume(&self, now: u64) -> Result<Option<Self>, GoalError> {
         self.known()?;
         if !matches!(self.status, Status::Paused | Status::Blocked) {
-            let status = self.status.name();
+            let status = self.status.wire();
             return Err(GoalError(format!("Cannot resume a {status} goal.")));
         }
         if self.reached() {
@@ -329,7 +279,7 @@ impl Goal {
     pub fn retire(&self, now: u64) -> Self {
         let next = self
             .status
-            .visible()
+            .is_open()
             .then(|| self.set_status(Status::Cleared, now, Reason::GoalReplaced));
         next.flatten().unwrap_or_else(|| self.clone())
     }
@@ -341,7 +291,7 @@ impl Goal {
             .then(|| {
                 self.change(now, |goal| {
                     if let Some(last) = goal.history.last_mut() {
-                        last.turn_id = Some(turn.to_owned());
+                        last.turn_id = Some(turn.into());
                     }
                 })
             })
@@ -351,7 +301,10 @@ impl Goal {
     /// The goal ended in `turn`, so the model hears its last status there.
     pub fn is_ended_in(&self, turn: &str) -> bool {
         matches!(self.status, Status::Complete | Status::Cleared)
-            && self.history.last().and_then(|last| last.turn_id.as_deref()) == Some(turn)
+            && self
+                .history
+                .last()
+                .is_some_and(|last| last.turn_id.as_ref().is_some_and(|id| id.as_str() == turn))
     }
 
     /// The caller excludes command-only, cancelled, resumed and Council turns.
@@ -444,7 +397,7 @@ impl Goal {
             g.status = status;
             g.version += u64::from(reason != Reason::IterationLimit);
             // Bound the session snapshot carried by list and stream responses.
-            g.history.push(Transition::new(status, now, reason));
+            g.history.push(transition(status, now, reason));
             g.history.drain(..g.history.len().saturating_sub(128));
         })
     }

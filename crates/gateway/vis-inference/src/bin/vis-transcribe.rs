@@ -126,11 +126,7 @@ fn transcribe(
         .with_confidence_method(confidence_method);
     let mut result = Transcript::default();
     for (index, path) in inputs.iter().enumerate() {
-        let failure = |code: &str, message: &str| {
-            let mut value = error(code, message);
-            value["input_index"] = json!(index);
-            value
-        };
+        let failure = |code: &str, message: &str| json!({"event": "error", "code": code, "error": message, "input_index": index});
         let mut progress = |percent: u32| {
             emit(json!({
                 "event": "progress", "input_index": index,

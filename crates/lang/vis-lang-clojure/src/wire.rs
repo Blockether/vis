@@ -4,7 +4,31 @@
 //! Answer:  `{"id","ok","result"|"error"}` on one line out.
 //! Other lines the JVM writes stay in the log and are not answers.
 
+use crate::answer::or_default;
+use serde::Deserialize;
 use serde_json::Value;
+
+/// One line of the library.
+#[derive(Debug, Deserialize)]
+pub struct Answer {
+    id: String,
+    #[serde(rename = "ok")]
+    pub is_ok: bool,
+    #[serde(default)]
+    pub result: Value,
+    #[serde(default, deserialize_with = "or_default")]
+    pub error: Problem,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Problem {
+    #[serde(deserialize_with = "or_default")]
+    pub message: Option<String>,
+    /// What the caller can do about it.
+    #[serde(deserialize_with = "or_default")]
+    pub hint: String,
+}
 
 /// The id of one request. It is unique inside a worker run.
 #[must_use]
@@ -17,20 +41,18 @@ pub fn request_id(counter: u64, nanos: u128) -> String {
 /// The log keeps every line the process wrote, so a request scans it instead of
 /// keeping a cursor: an answer is named once by its id, and old answers do not
 /// match a new request.
-pub fn find_answer(text: &str, id: &str) -> Option<Value> {
+pub fn find_answer(text: &str, id: &str) -> Option<Answer> {
     text.lines().find_map(|line| answer(line, id))
 }
 
 /// One answer line, when it answers `id`.
-fn answer(line: &str, id: &str) -> Option<Value> {
+fn answer(line: &str, id: &str) -> Option<Answer> {
     let line = line.trim();
     if !line.starts_with('{') {
         return None;
     }
-    let value: Value = serde_json::from_str(line).ok()?;
-    let matches = value.get("id").and_then(Value::as_str) == Some(id)
-        && value.get("ok").and_then(Value::as_bool).is_some();
-    matches.then_some(value)
+    let answer: Answer = serde_json::from_str(line).ok()?;
+    (answer.id == id).then_some(answer)
 }
 
 /// Split a configured command into words, keeping quoted runs whole.
@@ -107,7 +129,8 @@ mod tests {
     fn an_answer_is_found_between_the_lines_the_jvm_prints() {
         let log = "WARNING: Implicit use\n{\"id\":\"a\",\"ok\":true,\"result\":{\"ping\":true}}\n";
         let answer = find_answer(log, "a").unwrap();
-        assert_eq!(answer["result"]["ping"], serde_json::json!(true));
+        assert!(answer.is_ok);
+        assert_eq!(answer.result, serde_json::json!({"ping": true}));
     }
 
     #[test]

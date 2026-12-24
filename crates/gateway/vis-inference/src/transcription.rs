@@ -6,6 +6,7 @@ use crate::{
     assets::{self, Assets},
     vad,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
 use vis_gateway_core::ports::ASR_LANGUAGES;
@@ -72,19 +73,29 @@ pub fn mode(value: &str) -> Result<TranscriptMode, Value> {
 /// Each input keeps its own clock. Only the caller knows the recording start offsets.
 #[derive(Debug, Default)]
 pub struct Transcript {
-    segments: Vec<Value>,
-    words: Vec<Value>,
+    segments: Vec<Timed>,
+    words: Vec<Timed>,
+}
+
+/// A segment or a word at its place in the input.
+#[derive(Debug, Serialize)]
+struct Timed {
+    input_index: usize,
+    start_ms: u64,
+    end_ms: u64,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confidence: Option<f32>,
 }
 
 impl Transcript {
     pub fn append(&mut self, index: usize, result: AsrResult) {
-        let timed = |text: String, start: f64, end: f64| {
-            json!({
-                "input_index": index,
-                "start_ms": (start * 1000.0).round() as u64,
-                "end_ms": (end * 1000.0).round() as u64,
-                "text": text,
-            })
+        let timed = |text: String, start: f64, end: f64| Timed {
+            input_index: index,
+            start_ms: (start * 1000.0).round() as u64,
+            end_ms: (end * 1000.0).round() as u64,
+            text,
+            confidence: None,
         };
         for segment in result.segments() {
             self.segments.push(timed(
@@ -94,18 +105,14 @@ impl Transcript {
             ));
         }
         for word in result.words {
-            let mut item = timed(word.text, word.start_seconds, word.end_seconds);
-            if let Some(confidence) = word.confidence {
-                item["confidence"] = json!(confidence);
-            }
-            self.words.push(item);
+            self.words.push(Timed {
+                confidence: word.confidence,
+                ..timed(word.text, word.start_seconds, word.end_seconds)
+            });
         }
     }
 
     pub fn into_json(self) -> Value {
-        let mut result = json!({"event": "result"});
-        result["segments"] = Value::Array(self.segments);
-        result["words"] = Value::Array(self.words);
-        result
+        json!({"event": "result", "segments": self.segments, "words": self.words})
     }
 }

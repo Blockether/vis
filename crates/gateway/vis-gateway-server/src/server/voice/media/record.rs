@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use vis_contract::{event::VoicePlayback, voice::VoiceEvent};
 
 const KEEP: usize = 20;
 
@@ -131,17 +132,8 @@ fn set(fields: &mut Value, key: &str, value: Value) {
     }
 }
 
-/// The `(output_epoch, segment_id)` key of a TTS segment event.
-fn segment_key(fields: &Value) -> (u32, u32) {
-    let id = |key: &str| {
-        fields
-            .get(key)
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or_default()
-    };
-    (id("output_epoch"), id("segment_id"))
-}
+/// The output epoch and the segment ID of synthesized speech.
+type SegmentKey = (u32, u32);
 
 fn wall_ms() -> u64 {
     SystemTime::now()
@@ -380,8 +372,7 @@ impl Record {
         );
     }
 
-    pub(super) fn segment_committed(&mut self, fields: &Value, text: &str) {
-        let key = segment_key(fields);
+    pub(super) fn segment_committed(&mut self, key: SegmentKey, event: &VoiceEvent, text: &str) {
         self.with(|inner| {
             let path = inner.dir.join(format!("output-{}-{}.wav", key.0, key.1));
             let wav = Wav::create(&path, inner.tts_rate)?;
@@ -396,7 +387,7 @@ impl Record {
             );
             Ok(())
         });
-        self.event("tts.committed", fields.clone());
+        self.event("tts.committed", json!(event));
     }
 
     pub(super) fn segment_pcm(&mut self, epoch: u32, id: u32, pcm: &[i16]) {
@@ -420,8 +411,7 @@ impl Record {
         }
     }
 
-    pub(super) fn segment_finished(&mut self, event: &Value, receipt: Option<&Value>) {
-        let key = segment_key(event);
+    pub(super) fn segment_finished(&mut self, key: SegmentKey, receipt: Option<&VoicePlayback>) {
         let mut metric = json!({"output_epoch": key.0, "segment_id": key.1, "receipt": receipt});
         self.with(|inner| {
             if let Some(segment) = inner.segments.remove(&key) {
@@ -525,10 +515,16 @@ mod tests {
         record.partial(1, 1, "dzień");
         record.final_text(1, "dzień dobry");
         record.speech("t", "presentation:a", "hej", Some("muted"));
-        let fields = json!({"output_epoch": 0, "segment_id": 1});
-        record.segment_committed(&fields, "Cześć");
+        let committed = VoiceEvent::SpeechCommitted {
+            output_epoch: 0,
+            segment_id: 1,
+            turn_id: "t".into(),
+            text: "Cześć".into(),
+            source: "test".into(),
+        };
+        record.segment_committed((0, 1), &committed, "Cześć");
         record.segment_pcm(0, 1, &[4; 30]);
-        record.segment_finished(&fields, None);
+        record.segment_finished((0, 1), None);
         record.close("user_ended");
 
         let dir = root.join("sess").join("voice");

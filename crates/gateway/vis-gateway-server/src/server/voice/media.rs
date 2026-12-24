@@ -13,7 +13,6 @@ use endpoint::{Endpoint, Event};
 use output::Output;
 pub(crate) use output::speech_text;
 use record::Record;
-use serde::Deserialize as _;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,13 +26,20 @@ use tokio::{
 };
 use vis_contract::{
     content::{Block, BlockConversationPhase},
-    gateway::{StepUpdated, StepUserInput},
+    event::{
+        Payload, ViewClosed, ViewClosedLive, ViewOpened, VoiceAdmission, VoiceSpeech,
+        VoiceUtterance,
+    },
+    foreign,
+    gateway::{StepUserInput, TurnStatus},
     voice::{
-        VoiceState, VoiceStateAgent as Agent, VoiceStateCapture as Capture,
-        VoiceStateOutput as Speech, VoiceStateUtterance as Utterance,
+        EventOutputInterruptedAbort as Abort, EventTaskCancellationStatus,
+        EventUtteranceAdmittedStatus as Admitted, EventUtteranceRejectedReason as Rejection,
+        VoiceEvent, VoiceEventTaskCancellation, VoiceReceipt, VoiceState, VoiceStateAgent as Agent,
+        VoiceStateCapture as Capture, VoiceStateOutput as Speech, VoiceStateUtterance as Utterance,
     },
 };
-use vis_events::Kind;
+use vis_events::Event as Published;
 use vis_gateway_core::{
     Body, Gateway,
     ports::{Inference, LiveUpdate, LiveWork},
@@ -48,7 +54,7 @@ const MAX_ADMISSIONS: usize = 1024;
 const MAX_TEXT: usize = 4000;
 /// The microphone hears the assistant for this long after its last sample: latency and room echo.
 const PLAYBACK_TAIL_MS: u64 = 500;
-type Events = Vec<Value>;
+type Events = Vec<VoiceEvent>;
 type Result<T> = std::result::Result<T, Fault>;
 
 #[derive(Debug)]
@@ -123,11 +129,6 @@ impl Input {
     }
 }
 
-/// A string field of a wire event; missing or not a string is empty.
-fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or_default()
-}
-
 struct Media {
     lease: Arc<Lease>,
     gateway: Arc<Gateway>,
@@ -153,12 +154,41 @@ fn control(bytes: &[u8]) -> Result<Control> {
     })
 }
 
-fn state_event(lease: &Lease) -> Value {
-    json!({"type": "session.state", "state": lease.state()})
+fn state_event(lease: &Lease) -> VoiceEvent {
+    VoiceEvent::SessionState {
+        state: lease.state(),
+    }
 }
 
-fn error_event(code: &str, message: &str, fatal: bool) -> Value {
-    json!({"type": "error", "code": code, "message": message, "fatal": fatal})
+fn error_event(code: &str, message: &str, fatal: bool) -> VoiceEvent {
+    VoiceEvent::Error {
+        code: code.into(),
+        message: message.into(),
+        fatal,
+    }
+}
+
+fn rejected(id: u32, reason: Rejection) -> VoiceEvent {
+    VoiceEvent::UtteranceRejected {
+        utterance_id: id.into(),
+        reason,
+    }
+}
+
+/// The payload of voice.admission says the same as the receipt.
+fn admission(receipt: VoiceReceipt) -> VoiceAdmission {
+    VoiceAdmission {
+        voice_session_id: receipt.voice_session_id,
+        utterance_id: receipt.utterance_id,
+        idempotency_key: receipt.idempotency_key,
+        text: receipt.text,
+        revision: receipt.revision,
+        turn_id: receipt.turn_id,
+        status: receipt.status,
+        error: receipt.error,
+        position: None,
+        created_at: None,
+    }
 }
 
 impl Media {
@@ -171,16 +201,15 @@ impl Media {
     }
 
     /// It takes `&mut self`: the detector in `input` can move to another thread, but not be shared.
-    async fn publish(&mut self, kind: Kind, fields: Value) {
+    async fn publish(&mut self, payload: Payload) {
         let _ = self
             .gateway
             .services()
             .events
             .publish_view(
                 Some(&self.lease.sid),
-                kind,
                 self.gateway.ports().clock.wall_ms(),
-                fields.as_object().cloned().unwrap_or_default(),
+                payload,
                 true,
             )
             .await;
@@ -191,8 +220,8 @@ impl Media {
             "tts.aborted",
             json!({"reason": reason, "output_epoch": self.output.epoch()}),
         );
-        for fields in self.output.playback(&self.lease.id, reason) {
-            self.publish(Kind::VoicePlayback, fields).await;
+        for played in self.output.playback(&self.lease.id, reason) {
+            self.publish(Payload::VoicePlayback(played)).await;
         }
         self.output.interrupt();
         {
@@ -200,7 +229,7 @@ impl Media {
             state.output_epoch = self.output.epoch();
             state.output = Speech::Interrupted;
         }
-        events.push(self.output.abort_event("requested"));
+        events.push(self.output.abort_event(Abort::Requested));
         events.push(state_event(&self.lease));
     }
 
@@ -214,8 +243,8 @@ impl Media {
                 return Ok(());
             }
             Control::Receipt(epoch, id, played) => {
-                if let Some(fields) = self.output.receipt(&self.lease.id, epoch, id, played)? {
-                    self.publish(Kind::VoicePlayback, fields).await;
+                if let Some(played) = self.output.receipt(&self.lease.id, epoch, id, played)? {
+                    self.publish(Payload::VoicePlayback(played)).await;
                     self.speech(self.output.drained());
                 } else {
                     return Ok(());
@@ -274,8 +303,11 @@ impl Media {
                         task.status = Agent::Cancelling;
                     }
                     self.refresh_agent();
-                    events.push(json!({"type": "task.cancellation", "status": "requested", "turn_id": id,
-                        "message": "Cancellation was requested. Completed actions are not undone. Check the task history."}));
+                    events.push(VoiceEvent::TaskCancellation(VoiceEventTaskCancellation {
+                        status: EventTaskCancellationStatus::Requested,
+                        message: "Cancellation was requested. Completed actions are not undone. Check the task history.".into(),
+                        turn_id: Some(id.into()),
+                    }));
                 } else {
                     events.push(error_event(
                         "cancel_rejected",
@@ -350,9 +382,7 @@ impl Media {
         if self.input.current.is_some() || self.input.pending.len() >= MAX_INPUTS {
             self.record.cut_open(id, false);
             // Its frames find no open utterance and drop.
-            events.push(
-                json!({"type": "utterance.rejected", "utterance_id": id, "reason": "input_overflow"}),
-            );
+            events.push(rejected(id, Rejection::InputOverflow));
             return Ok(());
         }
         if self.input.epoch == Some(self.output.epoch()) {
@@ -376,7 +406,7 @@ impl Media {
             },
         )?;
         self.utterance(Utterance::Open);
-        events.push(json!({"type": "utterance.started", "utterance_id": id}));
+        events.push(VoiceEvent::UtteranceStarted { utterance_id: id });
         events.push(state_event(&self.lease));
         Ok(())
     }
@@ -420,7 +450,12 @@ impl Media {
                     row.revision = revision;
                     self.record.partial(id, revision, &text);
                     self.utterance(Utterance::Provisional);
-                    events.push(json!({"type": "transcript", "utterance_id": id, "revision": revision, "text": text, "final": false}));
+                    events.push(VoiceEvent::Transcript {
+                        utterance_id: id,
+                        revision,
+                        text,
+                        r#final: false,
+                    });
                     events.push(state_event(&self.lease));
                 }
             }
@@ -436,10 +471,27 @@ impl Media {
                 self.record
                     .event("asr.unheard", json!({"utterance_id": id}));
                 self.utterance(Utterance::Rejected);
-                events.push(json!({"type": "utterance.rejected", "utterance_id": id, "reason": "transcription_failed"}));
+                events.push(rejected(id, Rejection::TranscriptionFailed));
                 events.push(state_event(&self.lease));
             }
             _ => (),
+        }
+        Ok(())
+    }
+
+    /// Refuse a text or a session that is too long.
+    fn check_room(&self, text: &str) -> Result<()> {
+        if text.encode_utf16().count() > MAX_TEXT {
+            return Err(Fault(
+                "transcript_too_long",
+                "The transcript exceeds the text limit",
+            ));
+        }
+        if self.lease.receipts.lock().len() >= MAX_ADMISSIONS {
+            return Err(Fault(
+                "session_limit",
+                "Start a new voice session to continue",
+            ));
         }
         Ok(())
     }
@@ -453,28 +505,32 @@ impl Media {
     ) -> Result<()> {
         if text.is_empty() {
             self.utterance(Utterance::Rejected);
-            events.push(
-                json!({"type": "utterance.rejected", "utterance_id": id, "reason": "no_speech"}),
-            );
+            events.push(rejected(id, Rejection::NoSpeech));
         } else {
-            if text.encode_utf16().count() > MAX_TEXT {
-                return Err(Fault(
-                    "transcript_too_long",
-                    "The transcript exceeds the text limit",
-                ));
-            }
-            if self.lease.receipts.lock().len() >= MAX_ADMISSIONS {
-                return Err(Fault(
-                    "session_limit",
-                    "Start a new voice session to continue",
-                ));
-            }
+            self.check_room(text)?;
             let revision = row.revision.saturating_add(1);
             let key = format!("voice/{}/{id}", self.lease.id);
-            events.push(json!({"type": "transcript", "utterance_id": id, "revision": revision, "text": text, "final": true}));
-            let mut receipt = json!({"voice_session_id": self.lease.id, "utterance_id": id,
-                "idempotency_key": key, "text": text, "revision": revision});
-            self.publish(Kind::VoiceUtterance, receipt.clone()).await;
+            events.push(VoiceEvent::Transcript {
+                utterance_id: id,
+                revision,
+                text: text.into(),
+                r#final: true,
+            });
+            let mut receipt = VoiceReceipt::new(
+                self.lease.id.as_str().into(),
+                id.into(),
+                key.clone(),
+                text.into(),
+                revision.into(),
+            );
+            self.publish(Payload::VoiceUtterance(VoiceUtterance {
+                voice_session_id: receipt.voice_session_id.clone(),
+                utterance_id: receipt.utterance_id,
+                idempotency_key: key.clone(),
+                text: text.into(),
+                revision: receipt.revision,
+            }))
+            .await;
             match text
                 .trim_end_matches(['.', '!', '?'])
                 .to_ascii_lowercase()
@@ -503,20 +559,18 @@ impl Media {
                 "turn_features": {"voice_projection": true, "voice_segments": true}}),
             )
             .await;
-            let turn = response.as_ref().and_then(|row| row["turn_id"].as_str());
-            if let Some(turn) = turn {
-                let status = if response
-                    .as_ref()
-                    .is_some_and(|row| row["status"] == "queued")
-                {
-                    Agent::Queued
+            let answer: Answer = response.map(foreign::view).unwrap_or_default();
+            if let Some(turn) = answer.turn_id {
+                let is_queued = answer.status.as_deref() == Some(TurnStatus::Queued.wire());
+                let (status, admitted) = if is_queued {
+                    (Agent::Queued, Admitted::Queued)
                 } else {
-                    Agent::Running
+                    (Agent::Running, Admitted::Running)
                 };
-                receipt["turn_id"] = json!(turn);
-                receipt["status"] = json!(status);
+                receipt.turn_id = Some(turn.as_str().into());
+                receipt.status = Some(admitted.wire().into());
                 self.turns.insert(
-                    turn.into(),
+                    turn.clone(),
                     Turn {
                         epoch: row.epoch,
                         status,
@@ -526,10 +580,14 @@ impl Media {
                 );
                 self.utterance(Utterance::Admitted);
                 self.refresh_agent();
-                events.push(json!({"type": "utterance.admitted", "utterance_id": id,
-                    "turn_id": turn, "idempotency_key": key, "status": status}));
+                events.push(VoiceEvent::UtteranceAdmitted {
+                    utterance_id: id,
+                    turn_id: turn.into(),
+                    idempotency_key: key,
+                    status: admitted,
+                });
             } else {
-                receipt["error"] = json!("admission-failed");
+                receipt.error = Some("admission-failed".into());
                 self.utterance(Utterance::Rejected);
                 events.push(error_event(
                     "admission_rejected",
@@ -547,7 +605,8 @@ impl Media {
                     )
                 })?;
             self.lease.receipts.lock().insert(id, receipt.clone());
-            self.publish(Kind::VoiceAdmission, receipt).await;
+            self.publish(Payload::VoiceAdmission(admission(receipt)))
+                .await;
         }
         events.push(state_event(&self.lease));
         Ok(())
@@ -600,27 +659,39 @@ impl Media {
             Some(_) => return Ok(()),
             None => (),
         }
-        let Some(fields) = self.output.commit(turn, text, source) else {
+        let epoch = self.output.epoch();
+        let Some(id) = self.output.commit(turn, text) else {
             self.record
                 .speech(turn, source, text, Some("segment_overflow"));
             self.output_overflow(events).await;
             return Ok(());
         };
-        self.record.segment_committed(&fields, text);
+        let committed = VoiceEvent::SpeechCommitted {
+            output_epoch: epoch,
+            segment_id: id,
+            turn_id: turn.into(),
+            text: text.into(),
+            source: source.into(),
+        };
+        self.record.segment_committed((epoch, id), &committed, text);
         let Some(task) = self.turns.get_mut(turn) else {
             return Ok(());
         };
         task.sources.insert(source.into());
-        let mut wire = fields.clone();
-        wire["type"] = json!("speech.committed");
-        events.push(wire);
-        self.publish(
-            Kind::VoiceSpeech,
-            json!({"id": fields.get("segment_id"),
-            "epoch": fields.get("output_epoch"), "turn_id": turn, "source": source,
-            "generated": 0, "sent": 0, "played": 0, "finished": false}),
-        )
-        .await;
+        events.push(committed);
+        let speech = VoiceSpeech {
+            id: id.into(),
+            epoch: epoch.into(),
+            turn_id: turn.into(),
+            position: None,
+            created_at: None,
+            source: source.into(),
+            generated: 0,
+            sent: 0,
+            played: 0,
+            finished: false,
+        };
+        self.publish(Payload::VoiceSpeech(speech)).await;
         self.speech(Speech::Committed);
         Ok(())
     }
@@ -642,117 +713,133 @@ impl Media {
         self.abort_output("output_overflow", events).await;
     }
 
-    async fn turn_event(&mut self, event: Value, events: &mut Events) -> Result<()> {
-        let kind = str_field(&event, "type");
-        let turn = str_field(&event, "turn_id");
-        let owned = self.turns.contains_key(turn);
-        match kind {
-            "session.deleted" => self.lease.close("session_deleted"),
-            "view.close" => {
-                self.views.remove(str_field(&event, "view_id"));
+    async fn turn_event(&mut self, event: &Published, events: &mut Events) -> Result<()> {
+        let Some(payload) = event.payload() else {
+            return Ok(());
+        };
+        let turn = event.turn_id().unwrap_or_default();
+        let turn = turn.as_ref();
+        let is_owned = self.turns.contains_key(turn);
+        match payload {
+            Payload::SessionDeleted(_) => self.lease.close("session_deleted"),
+            Payload::ViewClose(
+                ViewClosed::Input { view_id, .. }
+                | ViewClosed::Live(ViewClosedLive { view_id, .. }),
+            ) => {
+                self.views.remove(&view_id);
             }
-            "view.open" if owned && event["kind"] == "input" => {
-                if self.views.len() >= 32 {
-                    return Err(Fault(
-                        "input_view_overflow",
-                        "Use the conversation to answer pending requests.",
-                    ));
-                }
-                self.views
-                    .insert(str_field(&event, "view_id").into(), turn.into());
+            Payload::ViewOpen(ViewOpened::Input { view_id, .. }) if is_owned => {
+                self.hold_view(view_id, turn)?;
             }
-            "step.updated" if event["step"].get("user_input").is_some() => {
-                let Ok(StepUpdated { step, .. }) = StepUpdated::deserialize(&event) else {
-                    return Ok(());
-                };
-                let received = step.user_input.unwrap_or_default();
-                if !task_steered(&mut self.turns, turn, step.position, &received) {
+            Payload::StepUpdated(updated) => {
+                let received = updated.step.user_input.unwrap_or_default();
+                if !task_steered(&mut self.turns, turn, updated.step.position, &received) {
                     return Ok(());
                 }
             }
-            "speech.committed" | "turn.completed" if !owned => {
-                self.record.speech(
-                    turn,
-                    kind,
-                    str_field(&event, "text"),
-                    Some("turn_not_owned"),
-                );
+            Payload::SpeechCommitted(speech) if is_owned => {
+                let at = Some(speech.iteration);
+                self.speak(turn, &speech.text, &speech.source, at, events)
+                    .await?;
+            }
+            Payload::SpeechCommitted(speech) => {
+                self.skip_speech(turn, event.name(), &speech.text);
                 return Ok(());
             }
-            _ if !owned => return Ok(()),
-            "turn.queued.deleted" => {
-                if let Some(task) = self.turns.get_mut(turn) {
-                    task.status = Agent::Terminal;
-                }
+            Payload::TurnCompleted(_) if !is_owned => {
+                self.skip_speech(turn, event.name(), "");
+                return Ok(());
             }
-            "turn.started" => {
-                if let Some(task) = self.turns.get_mut(turn) {
-                    task.status = Agent::Running;
-                }
+            _ if !is_owned => return Ok(()),
+            Payload::TurnQueuedDeleted(_) => self.set_agent(turn, Agent::Terminal),
+            Payload::TurnStarted(_) => self.set_agent(turn, Agent::Running),
+            Payload::SpeechInvalidated(_) => self.abort_turn(turn, event.name(), events).await,
+            Payload::TurnFailed(_) | Payload::TurnCancelled(_) | Payload::TurnInterrupted(_) => {
+                self.set_agent(turn, Agent::Terminal);
+                self.abort_turn(turn, event.name(), events).await;
             }
-            "speech.committed" => {
-                self.speak(
-                    turn,
-                    str_field(&event, "text"),
-                    str_field(&event, "source"),
-                    event.get("iteration").and_then(Value::as_u64),
-                    events,
-                )
-                .await?;
-            }
-            "speech.invalidated" | "turn.failed" | "turn.cancelled" | "turn.interrupted" => {
-                let Some(task) = self.turns.get_mut(turn) else {
-                    return Ok(());
-                };
-                if kind != "speech.invalidated" {
-                    task.status = Agent::Terminal;
-                }
-                if task.epoch == self.output.epoch() {
-                    self.abort_output(kind, events).await;
-                }
-            }
-            "turn.completed" => {
-                let mut answer = false;
-                let mut conversation = false;
-                let mut silent = false;
-                let mut unavailable = false;
-                let content = event["content"].as_array().into_iter().flatten();
-                for block in content.filter_map(|block| Block::deserialize(block).ok()) {
-                    match block {
-                        Block::Conversation {
-                            id, phase, text, ..
-                        } => {
-                            conversation = true;
-                            answer |= phase == BlockConversationPhase::Answer;
-                            let source = format!("presentation:{id}");
-                            self.speak(turn, &text, &source, None, events).await?;
-                        }
-                        Block::Silence { .. } => silent = true,
-                        Block::Error(error) => {
-                            unavailable |= error.code == "presentation_unavailable";
-                        }
-                        _ => {}
-                    }
-                }
-                if unavailable || !(answer || !conversation && silent) {
-                    self.speak(
-                        turn,
-                        "The spoken reply is unavailable. Please check the text answer.",
-                        "final:missing-speech",
-                        None,
-                        events,
-                    )
+            Payload::TurnCompleted(end) => {
+                self.speak_answer(turn, end.content.unwrap_or_default(), events)
                     .await?;
-                }
-                if let Some(task) = self.turns.get_mut(turn) {
-                    task.status = Agent::Terminal;
-                }
+                self.set_agent(turn, Agent::Terminal);
                 self.views.retain(|_, owner| owner != turn);
             }
             _ => return Ok(()),
         }
         self.refresh_agent();
         events.push(state_event(&self.lease));
+        Ok(())
+    }
+
+    /// The turn waits for the answer of the user.
+    fn hold_view(&mut self, view: String, turn: &str) -> Result<()> {
+        if self.views.len() >= 32 {
+            return Err(Fault(
+                "input_view_overflow",
+                "Use the conversation to answer pending requests.",
+            ));
+        }
+        self.views.insert(view, turn.into());
+        Ok(())
+    }
+
+    fn skip_speech(&mut self, turn: &str, source: &str, text: &str) {
+        self.record
+            .speech(turn, source, text, Some("turn_not_owned"));
+    }
+
+    fn set_agent(&mut self, turn: &str, status: Agent) {
+        if let Some(task) = self.turns.get_mut(turn) {
+            task.status = status;
+        }
+    }
+
+    async fn abort_turn(&mut self, turn: &str, reason: &str, events: &mut Events) {
+        let task = self.turns.get(turn);
+        if task.is_some_and(|task| task.epoch == self.output.epoch()) {
+            self.abort_output(reason, events).await;
+        }
+    }
+
+    async fn speak_answer(
+        &mut self,
+        turn: &str,
+        content: Vec<Block>,
+        events: &mut Events,
+    ) -> Result<()> {
+        let mut answer = false;
+        let mut conversation = false;
+        let mut silent = false;
+        let mut unavailable = false;
+        for block in content {
+            match block {
+                Block::Conversation {
+                    id, phase, text, ..
+                } => {
+                    conversation = true;
+                    answer |= phase == BlockConversationPhase::Answer;
+                    let source = format!("presentation:{id}");
+                    self.speak(turn, &text, &source, None, events).await?;
+                }
+                Block::Silence { .. } => silent = true,
+                Block::Error(error) => {
+                    unavailable |= error.code == "presentation_unavailable";
+                }
+                Block::Visual { .. }
+                | Block::Prose { .. }
+                | Block::Speech { .. }
+                | Block::Code(_)
+                | Block::Tool(_)
+                | Block::Reasoning(_)
+                | Block::Attachment { .. }
+                | Block::Notice { .. } => {}
+            }
+        }
+        if unavailable || !(answer || !conversation && silent) {
+            let text = "The spoken reply is unavailable. Please check the text answer.";
+            self.speak(turn, text, "final:missing-speech", None, events)
+                .await?;
+        }
         Ok(())
     }
 }
@@ -817,8 +904,18 @@ fn task_steered(
     true
 }
 
+/// What this file reads of an answer of the turn host.
+#[derive(Default, serde::Deserialize)]
+struct Answer {
+    #[serde(default, deserialize_with = "foreign::filled")]
+    turn_id: Option<String>,
+    #[serde(default, deserialize_with = "foreign::filled")]
+    status: Option<String>,
+}
+
 fn cancellation_requested(response: Option<Value>) -> bool {
-    response.is_some_and(|body| body["status"] == "cancelling")
+    let answer: Answer = response.map(foreign::view).unwrap_or_default();
+    answer.status.as_deref() == Some(Agent::Cancelling.wire())
 }
 
 async fn call(
@@ -1002,7 +1099,12 @@ pub(super) async fn run(
             break false;
         }
     };
-    let ready = json!({"type": "session.ready", "state": lease.state(), "capabilities": lease.capabilities, "limits": lease.limits});
+    let object = |value: &Value| value.as_object().cloned().unwrap_or_default();
+    let ready = VoiceEvent::SessionReady {
+        state: lease.state(),
+        capabilities: object(&lease.capabilities),
+        limits: object(&lease.limits),
+    };
     if prepared && send(&mut write, &ready).await.is_ok() {
         loop {
             let io = tokio::select! {
@@ -1028,13 +1130,16 @@ pub(super) async fn run(
                     None => Err(ENGINE_FAILED),
                 },
                 event = poll_fn(|cx| subscription.poll_event(cx, media.gateway.ports().clock.wall_ms())) => match event {
-                    Some(event) => media.turn_event(event, &mut events).await,
+                    Some(event) => match Published::from_wire(event) {
+                        Some(event) => media.turn_event(&event, &mut events).await,
+                        None => Ok(()),
+                    },
                     None => Err(Fault("event_overflow", "The voice connection is too slow")),
                 },
                 update = media.output.next(&port, &lease) => {
                     match update {
                         Ok(output::Update::Aborted(event)) => {
-                            media.record.event("tts.abort_acknowledged", event.clone());
+                            media.record.event("tts.abort_acknowledged", json!(event));
                             events.push(event);
                             Ok(())
                         }
@@ -1046,11 +1151,16 @@ pub(super) async fn run(
                             if socket::send(&mut write, 2, &pcm).await.is_err() { break }
                             Ok(())
                         }
-                        Ok(output::Update::Finished(event, receipt)) => {
-                            media.record.segment_finished(&event, receipt.as_ref());
-                            events.push(event);
-                            if let Some(fields) = receipt {
-                                media.publish(Kind::VoicePlayback, fields).await;
+                        Ok(output::Update::Finished { segment, samples, receipt }) => {
+                            let epoch = media.output.epoch();
+                            media.record.segment_finished((epoch, segment), receipt.as_ref());
+                            events.push(VoiceEvent::OutputFinished {
+                                output_epoch: epoch,
+                                segment_id: segment,
+                                sample_count: samples,
+                            });
+                            if let Some(played) = receipt {
+                                media.publish(Payload::VoicePlayback(played)).await;
                                 media.speech(media.output.drained());
                                 events.push(state_event(&lease));
                             }
@@ -1078,14 +1188,16 @@ pub(super) async fn run(
         .borrow_and_update()
         .as_ref()
         .map_or("connection_closed", |(reason, _)| *reason);
-    for fields in media.output.playback(&lease.id, reason) {
-        media.publish(Kind::VoicePlayback, fields).await;
+    for played in media.output.playback(&lease.id, reason) {
+        media.publish(Payload::VoicePlayback(played)).await;
     }
     media.output.interrupt();
     media.record.close(reason);
     let _ = send(
         &mut write,
-        &json!({"type": "session.closed", "reason": reason}),
+        &VoiceEvent::SessionClosed {
+            reason: reason.into(),
+        },
     )
     .await;
     let code = if reason == "user_ended" {
@@ -1111,8 +1223,8 @@ async fn drain_events(
     Ok(())
 }
 
-async fn send(write: &mut (impl AsyncWrite + Unpin), event: &Value) -> io::Result<()> {
-    socket::send(write, 1, event.to_string().as_bytes()).await
+async fn send(write: &mut (impl AsyncWrite + Unpin), event: &VoiceEvent) -> io::Result<()> {
+    socket::send(write, 1, &serde_json::to_vec(event)?).await
 }
 
 #[cfg(test)]

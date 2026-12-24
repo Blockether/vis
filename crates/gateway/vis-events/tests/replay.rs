@@ -3,7 +3,8 @@ use std::{
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
-use vis_events::{Fields, Hub, Kind, Limits, Subscription};
+use vis_contract::event::{SessionCreated, SessionDeleted, TitleUpdated};
+use vis_events::{Hub, Kind, Limits, Payload, Subscription};
 use vis_testkit::assert_schema;
 
 const A: &str = "00000000-0000-0000-0000-000000000001";
@@ -21,9 +22,12 @@ fn item(sub: &mut Subscription) -> Value {
 }
 
 fn publish(hub: &Hub, kind: Kind, body: Value, store: bool) -> u64 {
-    hub.publish(kind, A, 100, body.as_object().unwrap().clone(), store)
-        .unwrap()
-        .seq()
+    let payload = Payload::read(kind, &body).unwrap();
+    hub.publish(A, 100, &payload, store).unwrap().seq()
+}
+
+fn title(size: usize) -> Payload {
+    Payload::SessionTitleUpdated(TitleUpdated::new("x".repeat(size)))
 }
 
 fn seq(events: &[Value]) -> Vec<u64> {
@@ -41,7 +45,12 @@ fn activity_counts_follow_live_turns_and_owned_subscriptions() {
     drop(anonymous);
     assert_eq!(hub.activity_counts(), (1, 1));
     hub.release_client("client");
-    publish(&hub, Kind::TurnCompleted, json!({"turn_id":"t"}), true);
+    publish(
+        &hub,
+        Kind::TurnCompleted,
+        json!({"turn_id":"t", "status":"completed"}),
+        true,
+    );
     assert_eq!(hub.activity_counts(), (0, 0));
 }
 
@@ -51,13 +60,9 @@ fn the_global_ring_budget_evicts_idle_replay_before_live_replay() {
         total_ring_bytes: 2000,
         ..Limits::default()
     });
-    let text = "x".repeat(1200);
-    let title = || json!({"title":text}).as_object().unwrap().clone();
     let _watch = hub.subscribe_raw((A.into(), 0), 0, None);
-    hub.publish(Kind::SessionTitleUpdated, A, 0, title(), true)
-        .unwrap();
-    hub.publish(Kind::SessionTitleUpdated, B, 0, title(), true)
-        .unwrap();
+    hub.publish(A, 0, &title(1200), true).unwrap();
+    hub.publish(B, 0, &title(1200), true).unwrap();
     assert_eq!(hub.retention_counts(), (2, 1));
     assert_eq!(hub.floor(A), Some(0));
     assert_eq!(hub.floor(B), Some(1));
@@ -69,20 +74,9 @@ fn replay_pressure_discards_the_whole_oldest_idle_ring() {
         total_ring_bytes: 1900,
         ..Limits::default()
     });
-    let title = |size| {
-        json!({"title":"x".repeat(size)})
-            .as_object()
-            .unwrap()
-            .clone()
-    };
-    let first = hub
-        .publish(Kind::SessionTitleUpdated, A, 0, title(500), true)
-        .unwrap();
-    let last = hub
-        .publish(Kind::SessionTitleUpdated, A, 0, title(500), true)
-        .unwrap();
-    hub.publish(Kind::SessionTitleUpdated, B, 0, title(700), true)
-        .unwrap();
+    let first = hub.publish(A, 0, &title(500), true).unwrap();
+    let last = hub.publish(A, 0, &title(500), true).unwrap();
+    hub.publish(B, 0, &title(700), true).unwrap();
     assert!(last.seq() > first.seq());
     assert_eq!(hub.floor(A), Some(last.seq()));
     assert_eq!(hub.floor(B), Some(0));
@@ -105,7 +99,12 @@ fn replay_pressure_preserves_a_running_turn_even_if_it_exceeds_the_budget() {
     assert_eq!(hub.floor(A), Some(0));
     assert_eq!(hub.turn_start_seq(A, "t"), Some(start));
     assert_eq!(hub.retention_counts(), (1, 2));
-    publish(&hub, Kind::TurnCompleted, json!({"turn_id":"t"}), true);
+    publish(
+        &hub,
+        Kind::TurnCompleted,
+        json!({"turn_id":"t", "status":"completed"}),
+        true,
+    );
     assert_eq!(hub.retention_counts(), (1, 0));
 }
 
@@ -161,7 +160,7 @@ fn a_cursor_below_the_floor_reports_a_gap_at_head_even_during_a_turn() {
     publish(
         &hub,
         Kind::StepText,
-        json!({"turn_id":"t", "step_id":"t:1"}),
+        json!({"turn_id":"t", "step_id":"t:1", "base_revision":1, "revision":2, "field":"thinking", "offset":0, "text":"x"}),
         true,
     );
     assert_eq!(hub.floor(A), Some(2));
@@ -194,7 +193,7 @@ fn raw_replay_keeps_completed_turn_frames_and_live_delivery_is_not_filtered() {
     publish(
         &hub,
         Kind::StepText,
-        json!({"turn_id":"t", "step_id":"t:1"}),
+        json!({"turn_id":"t", "step_id":"t:1", "base_revision":1, "revision":2, "field":"thinking", "offset":0, "text":"x"}),
         true,
     );
     publish(
@@ -230,14 +229,17 @@ fn ring_keeps_only_the_latest_progress_and_running_block() {
         json!({"turn_id":"t","progress":"last"}),
         false,
     );
-    let receipt = |index| json!({"turn_id":"t", "block":{"id":format!("t:1:{index}"),"status":"running","activity":{}}});
+    let receipt = |index| {
+        json!({"turn_id":"t", "step_id":"t:1", "base_revision":1, "revision":2,
+            "block":{"id":format!("t:1:{index}"),"index":index,"status":"running"}})
+    };
     publish(&hub, Kind::BlockUpdated, receipt(0), false);
     let second = publish(&hub, Kind::BlockUpdated, receipt(1), false);
     let replace = publish(&hub, Kind::BlockUpdated, receipt(0), false);
     let queued = publish(
         &hub,
         Kind::TurnQueued,
-        json!({"turn_id":"u","request":"Send","deliver":"turn_end","attachments":["large"]}),
+        json!({"turn_id":"u","request":"Send","deliver":"turn_end","attachments":[{"filename":"a.txt","media_type":"text/plain","size":1,"size_label":"1 B"}]}),
         false,
     );
     let page = hub.raw_since(A, 0, 100).unwrap();
@@ -294,10 +296,15 @@ fn overflow_drops_only_the_slow_raw_connection() {
     assert_eq!(item(&mut slow)["cursor"], 12);
     publish(&hub, Kind::SessionCreated, json!({}), true);
     assert_eq!(item(&mut fast)["seq"], 13);
-    hub.publish_fleet(Kind::SessionDeleted, Some(B), 100, Fields::new())
+    hub.publish_fleet(Some(B), 100, &Payload::SessionDeleted(SessionDeleted {}))
         .unwrap();
-    hub.publish(Kind::SessionCreated, B, 100, Fields::new(), true)
-        .unwrap();
+    hub.publish(
+        B,
+        100,
+        &Payload::SessionCreated(SessionCreated::default()),
+        true,
+    )
+    .unwrap();
     assert!(next(&mut fast).is_pending());
     for seq in 14..=15 {
         publish(&hub, Kind::SessionCreated, json!({}), true);

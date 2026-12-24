@@ -1226,11 +1226,16 @@ impl VoiceMedia for Media {
             )
         })
     }
-    fn snapshot(&self, sid: String, vid: String) -> ApiFuture<'_, Option<Value>> {
+    fn snapshot(
+        &self,
+        sid: String,
+        vid: String,
+    ) -> ApiFuture<'_, Option<vis_contract::voice::VoiceSnapshot>> {
         Box::pin(async move {
             Ok(
                 (sid == SID && vid == VID && !self.closed.load(Ordering::SeqCst))
-                    .then(|| json!({"state":voice_state(),"receipts":[]})),
+                    .then(|| json!({"state":voice_state(),"receipts":[]}))
+                    .map(|snapshot| serde_json::from_value(snapshot).unwrap()),
             )
         })
     }

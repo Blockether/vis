@@ -12,6 +12,7 @@ use std::{collections::BTreeSet, sync::Arc};
 pub use vis_contract::shell::ShellStart;
 use vis_contract::{
     config::Sandbox,
+    event::Payload,
     gateway::{QueuePaused, Turn},
     open::or_default,
     provider::AuthStatus,
@@ -187,20 +188,19 @@ pub trait Events: Send + Sync {
     fn publish_view<'a>(
         &'a self,
         sid: Option<&'a str>,
-        kind: vis_events::Kind,
         ts: u64,
-        fields: vis_events::Fields,
+        payload: Payload,
         durable: bool,
     ) -> ApiFuture<'a, ()> {
         Box::pin(async move {
-            match sid {
-                Some(sid) => self
-                    .hub()
-                    .publish(kind, sid, ts, fields, durable)
-                    .map(|_| ()),
-                None => self.hub().publish_fleet(kind, None, ts, fields),
-            }
-            .map_err(|_| ApiError::new(500, "internal-error", "The event sequence is unavailable."))
+            let hub = self.hub();
+            let failed =
+                |_| ApiError::new(500, "internal-error", "The event sequence is unavailable.");
+            let Some(sid) = sid else {
+                return hub.publish_fleet(None, ts, &payload).map_err(failed);
+            };
+            let sent = hub.publish(sid, ts, &payload, durable);
+            sent.map(|_| ()).map_err(failed)
         })
     }
     /// New Activity of a running block. It reaches the step that the turn runs.
@@ -440,9 +440,18 @@ pub trait SessionHost: Send + Sync {
 
     /// Answer at once from the version-control cache of the session root. Start
     /// a background status read when the cache is cold or stale.
-    fn session_vc(&self, _session: String, _root: String) -> ApiFuture<'_, Value> {
+    fn session_vc(
+        &self,
+        _session: String,
+        _root: String,
+    ) -> ApiFuture<'_, vis_contract::event::SessionVc> {
         Box::pin(async {
-            Ok(json!({"kind":"none","computed_at":null,"stale":false,"computing":false}))
+            Ok(vis_contract::event::SessionVc::new(
+                "none".into(),
+                None,
+                false,
+                false,
+            ))
         })
     }
 
@@ -1017,7 +1026,11 @@ impl std::fmt::Debug for VoiceTicket {
 /// socket upgrade when it gets HTTP 101. Never upgrade on claim alone.
 pub trait VoiceMedia: Send + Sync {
     fn start(&self, request: LiveStart) -> ApiFuture<'_, Value>;
-    fn snapshot(&self, session: String, voice: String) -> ApiFuture<'_, Option<Value>>;
+    fn snapshot(
+        &self,
+        session: String,
+        voice: String,
+    ) -> ApiFuture<'_, Option<vis_contract::voice::VoiceSnapshot>>;
     fn close(&self, session: String, voice: String) -> ApiFuture<'_, bool>;
     fn claim(&self, ticket: VoiceTicket) -> ApiFuture<'_, bool>;
 }

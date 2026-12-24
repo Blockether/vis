@@ -2,8 +2,78 @@
 //!
 //! Arguments in, one JSON-lines request out. All clients share these request fixtures.
 
+use crate::answer::or_default;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use vis_extension::{Error, Result};
+
+/// The arguments of every tool, after [`crate::declaration::normalize`] checked their types.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Args {
+    #[serde(deserialize_with = "or_default")]
+    pub cwd: String,
+    #[serde(deserialize_with = "words")]
+    pub paths: Option<Vec<String>>,
+    #[serde(deserialize_with = "or_default")]
+    pub source: Option<String>,
+    #[serde(rename = "dry", deserialize_with = "or_default")]
+    pub is_dry: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub keyword: String,
+    #[serde(deserialize_with = "words")]
+    pub include: Option<Vec<String>>,
+    #[serde(deserialize_with = "words")]
+    pub exclude: Option<Vec<String>>,
+    #[serde(deserialize_with = "words")]
+    pub namespaces: Option<Vec<String>>,
+    #[serde(deserialize_with = "words")]
+    pub vars: Option<Vec<String>>,
+    #[serde(deserialize_with = "words")]
+    pub aliases: Option<Vec<String>>,
+    #[serde(deserialize_with = "or_default")]
+    pub build: String,
+    #[serde(rename = "coverage", deserialize_with = "or_default")]
+    pub has_coverage: bool,
+    #[serde(deserialize_with = "words")]
+    pub prefixes: Option<Vec<String>>,
+    #[serde(deserialize_with = "or_default")]
+    pub timeout_s: Option<f64>,
+    #[serde(deserialize_with = "or_default")]
+    pub port: u64,
+    #[serde(deserialize_with = "or_default")]
+    pub host: String,
+    #[serde(deserialize_with = "or_default")]
+    pub code: String,
+    #[serde(deserialize_with = "or_default")]
+    pub ns: String,
+    #[serde(deserialize_with = "or_default")]
+    pub timeout_ms: Option<u64>,
+}
+
+impl Args {
+    /// Seconds a test call may take.
+    pub fn test_seconds(&self) -> f64 {
+        self.timeout_s.unwrap_or(900.0)
+    }
+
+    /// Milliseconds an evaluation waits for its own answer.
+    pub fn eval_ms(&self) -> u64 {
+        self.timeout_ms.unwrap_or(30_000)
+    }
+}
+
+/// An array of words, or one word. An entry that is no word is blank.
+fn words<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    Ok(match Value::deserialize(from)? {
+        Value::String(one) => Some(vec![one]),
+        Value::Array(rows) => {
+            let words = rows.iter().map(|row| row.as_str().unwrap_or_default());
+            Some(words.map(str::to_owned).collect())
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => None,
+    })
+}
 
 /// One request to the library: its verb, its `repl` op, and its argument.
 #[derive(Debug)]
@@ -33,26 +103,22 @@ pub const TEST_ANSWER_MARGIN_S: f64 = 15.0;
 /// What only a host knows: the project-relative paths and the code that runs.
 #[derive(Debug, Default)]
 pub struct Plan<'a> {
-    /// Paths of `format`, relative to the project root.
+    /// Paths of `format` and `run_tests`, relative to the project root.
     pub targets: &'a [String],
     /// Code `repl_eval` evaluates: the repaired text when the reader changed it.
     pub code: &'a str,
 }
 
 /// The request of one tool, from its normalized arguments and the host's plan.
-pub fn ask(id: &str, args: &Value, plan: &Plan<'_>) -> Result<Ask> {
+pub fn ask(id: &str, args: &Args, plan: &Plan<'_>) -> Result<Ask> {
     match id {
         "format" => format(args, plan),
         "check" => Ok(check(args)),
-        "run_tests" => run_tests(args),
+        "run_tests" => run_tests(args, plan),
         "repl_start" => Ok(repl_start(args)),
         "repl_refresh" => {
-            let names = list(args, "namespaces");
-            if names.is_empty()
-                || args["namespaces"]
-                    .as_array()
-                    .is_some_and(|rows| rows.len() != names.len())
-            {
+            let names = list(&args.namespaces);
+            if names.is_empty() || args.namespaces.as_ref().map(Vec::len) != Some(names.len()) {
                 return invalid("Give one or more nonempty namespace names.");
             }
             Ok(Ask::repl("refresh", json!({"namespaces": names})))
@@ -70,48 +136,24 @@ pub fn ask(id: &str, args: &Value, plan: &Plan<'_>) -> Result<Ask> {
 }
 
 /// The exact paths the caller named, without dropping or trimming invalid entries.
-pub fn format_paths(args: &Value) -> Result<Vec<&str>> {
-    let source = text(args, "source");
-    let paths = args.get("paths").filter(|value| !value.is_null());
-    match (source, paths) {
+pub fn format_paths(args: &Args) -> Result<Vec<&str>> {
+    match (&args.source, &args.paths) {
         (Some(_), None) => Ok(vec![]),
         // A write names its files: other people edit in the project too.
-        (None, paths)
-            if flag(args, "dry")
-                && paths.is_none_or(|paths| paths.as_array().is_some_and(Vec::is_empty)) =>
-        {
-            Ok(vec!["."])
+        (None, paths) if args.is_dry && paths.as_ref().is_none_or(Vec::is_empty) => Ok(vec!["."]),
+        (None, Some(paths)) if paths.is_empty() => invalid("format paths must not be empty"),
+        (None, Some(paths)) if paths.iter().any(|path| path.trim().is_empty()) => {
+            invalid("format paths must be non-blank strings")
         }
-        (None, Some(paths)) => {
-            let paths = match paths {
-                Value::String(path) => vec![Some(path.as_str())],
-                Value::Array(paths) => paths.iter().map(Value::as_str).collect(),
-                _ => return invalid("format paths must be strings"),
-            };
-            if paths.is_empty() {
-                return invalid("format paths must not be empty");
-            }
-            paths
-                .into_iter()
-                .map(|path| {
-                    path.filter(|path| !path.trim().is_empty()).ok_or_else(|| {
-                        Error::fault(
-                            "invalid-arguments",
-                            "format paths must be non-blank strings",
-                            None,
-                        )
-                    })
-                })
-                .collect()
-        }
-        _ => invalid("format requires paths or source, not both"),
+        (None, Some(paths)) => Ok(paths.iter().map(String::as_str).collect()),
+        (None, None) | (Some(_), Some(_)) => invalid("format requires paths or source, not both"),
     }
 }
 
 /// The `write` key belongs to the private JVM protocol, not the public tool.
-fn format(args: &Value, plan: &Plan<'_>) -> Result<Ask> {
+fn format(args: &Args, plan: &Plan<'_>) -> Result<Ask> {
     let paths = format_paths(args)?;
-    if let Some(source) = text(args, "source") {
+    if let Some(source) = &args.source {
         return Ok(Ask::new("format", json!({"code": source})));
     }
     if plan.targets.len() != paths.len() || plan.targets.iter().any(|path| path.trim().is_empty()) {
@@ -119,14 +161,14 @@ fn format(args: &Value, plan: &Plan<'_>) -> Result<Ask> {
     }
     Ok(Ask::new(
         "format",
-        json!({"paths": plan.targets, "write": !flag(args, "dry")}),
+        json!({"paths": plan.targets, "write": !args.is_dry}),
     ))
 }
 
 /// A lint of the given source, of the given paths, or of the whole project.
-fn check(args: &Value) -> Ask {
-    let paths = list(args, "paths");
-    let source = text(args, "source").unwrap_or_default();
+fn check(args: &Args) -> Ask {
+    let paths = list(&args.paths);
+    let source = args.source.as_deref().unwrap_or_default();
     let arg = if !source.is_empty() {
         json!({"code": source})
     } else if paths.is_empty() {
@@ -138,34 +180,37 @@ fn check(args: &Value) -> Ask {
 }
 
 /// The project's tests, keeping a margin of its own limit to answer in.
-fn run_tests(args: &Value) -> Result<Ask> {
-    let paths = list(args, "paths");
+fn run_tests(args: &Args, plan: &Plan<'_>) -> Result<Ask> {
     let mut arg = Map::new();
-    if !paths.is_empty() {
-        arg.insert("paths".into(), json!(paths));
-    }
-    for key in ["include", "exclude", "namespaces", "vars", "aliases"] {
-        let values = list(args, key);
+    let paths = if plan.targets.is_empty() {
+        list(&args.paths)
+    } else {
+        plan.targets.to_vec()
+    };
+    for (key, values) in [
+        ("paths", paths),
+        ("include", list(&args.include)),
+        ("exclude", list(&args.exclude)),
+        ("namespaces", list(&args.namespaces)),
+        ("vars", list(&args.vars)),
+        ("aliases", list(&args.aliases)),
+    ] {
         if !values.is_empty() {
             arg.insert(key.into(), json!(values));
         }
     }
-    if let Some(keyword) = text(args, "keyword").filter(|name| !name.is_empty()) {
+    let keyword = &args.keyword;
+    if !keyword.is_empty() {
         if arg.contains_key("vars") || keyword.trim().is_empty() {
             return invalid("Give a test name as keyword or supply vars");
         }
         arg.insert("vars".into(), json!([keyword]));
     }
-    if let Some(build) = text(args, "build").filter(|text| !text.is_empty()) {
-        arg.insert("build".into(), json!(build));
+    insert_text(&mut arg, "build", &args.build);
+    if args.has_coverage {
+        arg.insert("coverage".into(), json!({"prefixes": list(&args.prefixes)}));
     }
-    if flag(args, "coverage") {
-        arg.insert(
-            "coverage".into(),
-            json!({"prefixes": list(args, "prefixes")}),
-        );
-    }
-    arg.insert("timeout_ms".into(), json!(answer_ms(timeout_s(args))));
+    arg.insert("timeout_ms".into(), json!(answer_ms(args.test_seconds())));
     Ok(Ask::new("test", Value::Object(arg)))
 }
 
@@ -175,16 +220,9 @@ pub fn answer_ms(timeout_s: f64) -> i64 {
     ((timeout_s - margin) * 1000.0).max(1.0) as i64
 }
 
-/// Seconds a test call may take.
-pub fn timeout_s(args: &Value) -> f64 {
-    args.get("timeout_s")
-        .and_then(Value::as_f64)
-        .unwrap_or(900.0)
-}
-
 /// A managed nREPL for the given aliases.
-fn repl_start(args: &Value) -> Ask {
-    let aliases = list(args, "aliases");
+fn repl_start(args: &Args) -> Ask {
+    let aliases = list(&args.aliases);
     let arg = if aliases.is_empty() {
         json!({})
     } else {
@@ -194,80 +232,52 @@ fn repl_start(args: &Value) -> Ask {
 }
 
 /// Stop the managed nREPL, or detach from one this worker only attached to.
-fn repl_stop(args: &Value) -> Ask {
-    let arg = match text(args, "build").filter(|text| !text.is_empty()) {
-        Some(build) => json!({"build": build}),
-        None => json!({}),
-    };
-    Ask::repl("stop", arg)
+fn repl_stop(args: &Args) -> Ask {
+    let mut arg = Map::new();
+    insert_text(&mut arg, "build", &args.build);
+    Ask::repl("stop", Value::Object(arg))
 }
 
 /// Attach to an nREPL the person started.
-fn repl_connect(args: &Value) -> Ask {
+fn repl_connect(args: &Args) -> Ask {
     let mut arg = Map::new();
-    if let Some(port) = args
-        .get("port")
-        .and_then(Value::as_u64)
-        .filter(|port| *port > 0)
-    {
-        arg.insert("port".into(), json!(port));
+    if args.port > 0 {
+        arg.insert("port".into(), json!(args.port));
     }
-    if let Some(host) = text(args, "host").filter(|text| !text.is_empty()) {
-        arg.insert("host".into(), json!(host));
-    }
-    if let Some(build) = text(args, "build").filter(|text| !text.is_empty()) {
-        arg.insert("build".into(), json!(build));
-    }
+    insert_text(&mut arg, "host", &args.host);
+    insert_text(&mut arg, "build", &args.build);
     Ask::repl("connect", Value::Object(arg))
 }
 
 /// One evaluation in the live REPL, of the code the reader accepted.
-fn repl_eval(args: &Value, plan: &Plan<'_>) -> Ask {
+fn repl_eval(args: &Args, plan: &Plan<'_>) -> Ask {
     let code = if plan.code.is_empty() {
-        text(args, "code").unwrap_or_default()
+        &args.code
     } else {
         plan.code
     };
     let mut arg = Map::from_iter([
         ("code".to_owned(), json!(code)),
-        (
-            "timeout_ms".to_owned(),
-            json!(
-                args.get("timeout_ms")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(30_000)
-            ),
-        ),
+        ("timeout_ms".to_owned(), json!(args.eval_ms())),
     ]);
-    if let Some(ns) = text(args, "ns").filter(|text| !text.is_empty()) {
-        arg.insert("ns".into(), json!(ns));
-    }
+    insert_text(&mut arg, "ns", &args.ns);
     Ask::new("repl-eval", Value::Object(arg))
 }
 
-/// A text argument, when the call gave one.
-pub fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
-    args.get(key).and_then(Value::as_str)
-}
-
-/// A flag argument.
-pub fn flag(args: &Value, key: &str) -> bool {
-    args.get(key).and_then(Value::as_bool) == Some(true)
-}
-
-/// A list argument: an array of words, one word, or nothing.
-pub fn list(args: &Value, key: &str) -> Vec<String> {
-    match args.get(key) {
-        Some(Value::Array(rows)) => rows
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .filter(|word| !word.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        Some(Value::String(one)) if !one.trim().is_empty() => vec![one.trim().to_owned()],
-        _ => Vec::new(),
+/// The library reads an absent key as the default.
+fn insert_text(arg: &mut Map<String, Value>, key: &str, text: &str) {
+    if !text.is_empty() {
+        arg.insert(key.into(), text.into());
     }
+}
+
+/// The words of a list argument, without blank ones.
+pub fn list(words: &Option<Vec<String>>) -> Vec<String> {
+    let words = words.iter().flatten().map(|word| word.trim());
+    words
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn invalid<T>(message: &str) -> Result<T> {

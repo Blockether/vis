@@ -9,13 +9,17 @@ use std::{
     time::Duration,
 };
 use vis_codec::lock::Lock;
-use vis_contract::provider::{AuthState, AuthStatus};
+use vis_contract::{
+    event::{Kind, Payload},
+    gateway::TurnSettledStatus as Status,
+    provider::{AuthState, AuthStatus},
+};
 use vis_engine::{
     driver::{
         CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Ports, Provider,
         ProviderFrame, Record, Run, RunError, RunResult, Tools, TurnPlan, run_turn,
     },
-    queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
+    queue::{Admission, Previews, RoutePick, SessionQueue, validate_submission},
     transcript::{ToolResult, text_message},
 };
 use vis_gateway_core::services::{ApiFuture, Probe, ProviderOp};
@@ -141,7 +145,7 @@ impl Script {
 #[derive(Default)]
 struct Turn {
     records: Lock<Vec<Record>>,
-    events: Lock<Vec<Event>>,
+    events: Lock<Vec<Payload>>,
     calls: Lock<Vec<Invocation>>,
 }
 impl Turn {
@@ -149,8 +153,8 @@ impl Turn {
         self.events
             .lock()
             .iter()
-            .filter(|event| event.payload["progress"] == "provider-retry")
-            .map(|event| event.payload.clone())
+            .map(|event| json!(event))
+            .filter(|event| event["progress"] == "provider-retry")
             .collect()
     }
 }
@@ -160,7 +164,7 @@ impl Clock for Turn {
     }
 }
 impl Events for Turn {
-    fn emit<'a>(&'a self, _: &'a Run, event: Event) -> BoxFuture<'a, Result<(), RunError>> {
+    fn emit<'a>(&'a self, _: &'a Run, event: Payload) -> BoxFuture<'a, Result<(), RunError>> {
         self.events.lock().push(event);
         Box::pin(async { Ok(()) })
     }
@@ -637,12 +641,9 @@ async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
     assert_eq!(out.status, Status::Failed);
     assert_eq!(json!(out.content)[0]["title"], "Sign-in required");
     let events = trace.events.lock();
-    let payload = &events
-        .iter()
-        .rfind(|event| event.kind == "step.updated")
-        .unwrap()
-        .payload;
-    assert_schema("gateway", "step_updated_payload", payload);
+    let updated = |event: &&Payload| event.kind() == Kind::StepUpdated;
+    let payload = json!(events.iter().rfind(updated).unwrap());
+    assert_schema("gateway", "step_updated_payload", &payload);
     let step = &payload["step"];
     assert_eq!(step["status"], "failed");
     let recorded: Value = serde_json::from_str(include_str!(

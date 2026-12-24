@@ -86,9 +86,8 @@ async fn announce(gw: &Gateway, detail: vis_events::AttachGeneration) {
         let _ = events
             .publish_view(
                 Some(detail.sid()),
-                vis_events::Kind::Notification,
                 gw.ports().clock.wall_ms(),
-                notice,
+                Payload::Notification(notice),
                 false,
             )
             .await;

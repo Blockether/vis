@@ -1,10 +1,14 @@
-use crate::{Event, Kind, ReadyMetadata, event::raw_ready};
+use crate::{
+    AUDIT_AFTER_MS, Event, Kind, Payload, ReadyMetadata,
+    event::{is_tick, ready_frame},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Weak},
     time::Instant,
 };
+use vis_contract::event::SubscriptionReady;
 
 #[cfg(test)]
 mod properties;
@@ -143,8 +147,12 @@ impl Slot {
         if kind == Kind::TurnProgress {
             return Some(Self::Progress);
         }
-        (kind == Kind::BlockUpdated && block_field(event, "status") == "running")
-            .then(|| Self::Block(block_field(event, "id").as_str().map(str::to_owned)))
+        if kind != Kind::BlockUpdated {
+            return None;
+        }
+        let block = event.subject().block;
+        let slot = || Self::Block(block.id.as_deref().map(str::to_owned));
+        block.is_running().then(slot)
     }
 }
 
@@ -164,35 +172,22 @@ pub(crate) struct Session {
     running: Option<(String, u64)>,
 }
 
-fn turn(event: &Event) -> Option<&str> {
-    event.as_wire()["turn_id"].as_str()
-}
-
-fn block_field<'a>(event: &'a Event, key: &str) -> &'a Value {
-    event
-        .as_wire()
-        .get("block")
-        .and_then(|block| block.get(key))
-        .unwrap_or(&Value::Null)
-}
-
 fn is_terminal(event: &Event) -> bool {
     event.kind().is_some_and(Kind::is_terminal)
 }
 
 fn retained(event: Arc<Event>, store: bool) -> Option<Arc<Event>> {
-    let body = event.as_wire();
-    let materialized = match event.kind() {
-        Some(Kind::TurnProgress) => !["silent_ms", "busy_ms", "deadline_in_ms"]
-            .iter()
-            .any(|k| body.get(*k).is_some()),
-        Some(Kind::BlockUpdated) => !block_field(&event, "id").is_null(),
+    let materialized = || match event.kind() {
+        Some(Kind::TurnProgress) => {
+            matches!(event.payload(), Some(Payload::TurnProgress(progress)) if !is_tick(&progress))
+        }
+        Some(Kind::BlockUpdated) => event.subject().block.id.is_some(),
         _ => false,
     };
-    if store || materialized {
+    if store || materialized() {
         Some(event)
     } else if event.name().starts_with("turn.queued") {
-        let mut body = body.clone();
+        let mut body = event.as_wire().clone();
         body.as_object_mut()?.shift_remove("attachments");
         Event::from_wire(body).map(Arc::new)
     } else {
@@ -263,12 +258,12 @@ impl Session {
         crate::LiveTurn::apply(&mut self.live_turn, event, crate::AttachLimits::default());
         self.attach_deleted |= event.kind() == Some(Kind::SessionDeleted);
         if event.kind() == Some(Kind::TurnStarted) {
-            self.running = turn(event).map(|id| (id.into(), event.seq()));
+            self.running = event.turn_id().map(|id| (id.into_owned(), event.seq()));
         } else if is_terminal(event)
             && self
                 .running
                 .as_ref()
-                .is_some_and(|(id, _)| turn(event) == Some(id))
+                .is_some_and(|(id, _)| event.turn_id().as_deref() == Some(id))
         {
             self.running = None;
         }
@@ -396,21 +391,16 @@ impl Session {
                 }
             }
         }
-        let tasks = self
-            .metadata
-            .tasks
-            .clone()
-            .unwrap_or((self.head, Vec::new()));
-        let cursor = tasks.0;
-        let mut frame = raw_ready(sid, cursor, ts, None, &Value::Null);
-        if let Some(fields) = frame.as_object_mut() {
-            fields.insert("is_live".into(), json!(self.running.is_some()));
-            fields.insert("tasks_seq".into(), json!(cursor));
-            fields.insert("tasks".into(), json!(tasks.1));
-            crate::event::hash_map_order(fields);
-        }
+        let tasks = self.metadata.tasks.clone();
+        let (cursor, tasks) = tasks.unwrap_or((self.head, Vec::new()));
+        let ready = SubscriptionReady {
+            audit_after_ms: Some(AUDIT_AFTER_MS),
+            tasks_seq: Some(cursor),
+            tasks: Some(tasks),
+            ..SubscriptionReady::new(cursor, None, self.running.is_some(), ts, None)
+        };
         Page {
-            events: vec![frame],
+            events: vec![ready_frame(sid, &ready)],
             cursor,
         }
     }
@@ -421,13 +411,13 @@ impl Session {
             .filter(|n| (self.floor..=self.head).contains(n));
         let cursor = inside.unwrap_or(self.head);
         let window = self.window(cursor);
-        let ready = raw_ready(
-            sid,
-            cursor,
-            ts,
-            self.live_turn.as_deref().map(crate::LiveTurn::turn_id),
-            &self.metadata.goal,
-        );
+        let turn = self.live_turn.as_deref().map(crate::LiveTurn::turn_id);
+        let goal = self.metadata.goal.clone();
+        let ready = SubscriptionReady {
+            audit_after_ms: Some(AUDIT_AFTER_MS),
+            ..SubscriptionReady::new(cursor, turn.map(Into::into), turn.is_some(), ts, goal)
+        };
+        let ready = ready_frame(sid, &ready);
         let gap = inside.is_none().then(|| Event::gap(sid, self.head, ts));
         let mut pages = VecDeque::new();
         let mut remaining = window.as_slice();

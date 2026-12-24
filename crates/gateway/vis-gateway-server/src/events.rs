@@ -19,12 +19,17 @@ use tokio::{
     time,
 };
 use vis_codec::lock::Lock;
-use vis_contract::gateway::{QueuePaused, StepRevision, Turn};
-use vis_engine::queue::Status;
+use vis_contract::{
+    event::{SessionCreated, SessionDeleted, TitleUpdated, TurnEnded, ViewClosed, ViewOpened},
+    gateway::{
+        QueuePaused, RequestKind, StepRevision, Turn, TurnSettledStatus, TurnStatus as Status,
+    },
+    task::Task,
+};
 use vis_events::{
-    Event, Fields, FleetSnapshot, Hub, Kind, Limits, ReadyMetadata,
+    Event, FleetSnapshot, Hub, Kind, Limits, Payload, ReadyMetadata,
     journal::{JournalCursor, JournalError, JournalReceipt, JournalRecord},
-    native::{FileJournal, FileStamp},
+    native::{FileJournal, FileStamp, LiveMarker, WaitingMarker},
 };
 use vis_gateway_core::{
     ApiError,
@@ -33,7 +38,7 @@ use vis_gateway_core::{
     store::{SessionFacts, Store, StoreFuture},
 };
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 struct UsageTotals {
     turns: u64,
     tokens_input: i64,
@@ -42,10 +47,6 @@ struct UsageTotals {
 }
 
 impl UsageTotals {
-    fn wire(&self) -> Value {
-        json!({"turns":self.turns,"tokens_input":self.tokens_input,"tokens_output":self.tokens_output,"cost_total":self.cost_total})
-    }
-
     fn add(&mut self, input: i64, output: i64, cost: f64) {
         self.turns += 1;
         self.tokens_input += input;
@@ -60,6 +61,13 @@ struct TurnMetrics {
     turns_failed: u64,
     duration_ms_total: i64,
     per_session: HashMap<String, UsageTotals>,
+}
+
+/// The answer of the shells to `WorkCall::Tasks`.
+#[derive(Default, serde::Deserialize)]
+struct ShellTasks {
+    #[serde(default)]
+    tasks: Vec<Task>,
 }
 
 type QueueSnapshot = (Vec<Turn>, Option<vis_engine::queue::Hold>);
@@ -355,15 +363,14 @@ impl NativeEvents {
     pub(crate) async fn publish(
         &self,
         sid: &str,
-        kind: Kind,
-        fields: Fields,
+        payload: Payload,
         stored: bool,
         mirror: bool,
     ) -> Result<bool, JournalError> {
         let lock = self.lock(sid);
         let order = lock.lock().await;
         let receipt = self
-            .publish_locked(order, sid, kind, fields, stored, mirror)
+            .publish_locked(order, sid, payload, stored, mirror)
             .await?;
         written(receipt).await
     }
@@ -374,14 +381,14 @@ impl NativeEvents {
     pub(crate) async fn publish_turn(
         &self,
         sid: &str,
-        kind: Kind,
-        fields: Fields,
+        payload: Payload,
         stored: bool,
     ) -> Result<(), JournalError> {
+        let kind = payload.kind();
         let lock = self.lock(sid);
         let order = lock.lock().await;
         let receipt = self
-            .publish_locked(order, sid, kind, fields, stored, true)
+            .publish_locked(order, sid, payload, stored, true)
             .await?;
         if kind == Kind::TurnStarted || kind.is_terminal() {
             written(receipt).await?;
@@ -402,25 +409,23 @@ impl NativeEvents {
         &self,
         order: MutexGuard<'_, ()>,
         sid: &str,
-        kind: Kind,
-        mut fields: Fields,
+        mut payload: Payload,
         stored: bool,
         mirror: bool,
     ) -> Result<Option<JournalReceipt>, JournalError> {
-        if kind == Kind::TurnStarted
-            && fields.get("request_kind").and_then(Value::as_str) == Some("council")
-            && let Some(id) = fields.get("turn_id").and_then(Value::as_str)
-            && let Some(turn) = self.running_turn(sid, id)
-            && let Some(council) = turn.council.value()
+        if let Payload::TurnStarted(start) = &mut payload
+            && start.request_kind == Some(RequestKind::Council)
+            && let Some(turn) = self.running_turn(sid, start.turn_id.as_str())
+            && !turn.council.is_absent()
         {
-            fields.insert("council".into(), json!(council));
+            start.council = turn.council;
         }
         let gateway = self.push.lock().upgrade();
         let progress = gateway
             .as_ref()
             .filter(|gw| gw.team().tracks_progress(sid))
-            .and_then(|_| vis_gateway_core::agents::progress(kind, &fields));
-        let receipt = self.admit(sid, kind, fields, stored, mirror).await?;
+            .and_then(|_| vis_gateway_core::agents::progress(&payload));
+        let receipt = self.admit(sid, &payload, stored, mirror).await?;
         drop(order);
         if let (Some(gw), Some(progress)) = (gateway, progress)
             && let Err(error) = vis_gateway_core::agents::child_progress(&gw, sid, progress).await
@@ -430,41 +435,13 @@ impl NativeEvents {
         Ok(receipt)
     }
 
-    pub(crate) async fn publish_parse(
-        &self,
-        sid: &str,
-        fields: Fields,
-    ) -> Result<(), JournalError> {
-        let lock = self.lock(sid);
-        let _order = lock.lock().await;
-        self.admit_with(sid, true, true, |seq| {
-            Event::response_parse(sid, seq, self.clock.wall_ms(), fields)
-        })
-        .await
-        .map(drop)
-    }
-
     /// The caller holds the session lock until admission to the writer queue.
     async fn admit(
         &self,
         sid: &str,
-        kind: Kind,
-        fields: Fields,
+        payload: &Payload,
         stored: bool,
         mirror: bool,
-    ) -> Result<Option<JournalReceipt>, JournalError> {
-        self.admit_with(sid, stored, mirror, |seq| {
-            Event::new(kind, sid, seq, self.clock.wall_ms(), fields)
-        })
-        .await
-    }
-
-    async fn admit_with(
-        &self,
-        sid: &str,
-        stored: bool,
-        mirror: bool,
-        make: impl FnOnce(u64) -> Event,
     ) -> Result<Option<JournalReceipt>, JournalError> {
         let head = self.seed(sid).await?;
         if !self.tails.lock().contains_key(sid) {
@@ -478,9 +455,10 @@ impl NativeEvents {
             self.tails.lock().insert(sid.to_owned(), (cursor, stamp));
         }
         let seq = self.journal.reserve(sid, head).await?;
+        let event = Event::new(sid, seq, self.clock.wall_ms(), payload);
         let event = self
             .hub
-            .publish_reserved(make(seq), stored)
+            .publish_reserved(event, stored)
             .map_err(|error| JournalError(format!("Event sequence: {error:?}")))?;
         if let Some(gateway) = self.push.lock().upgrade() {
             crate::push::on_event(gateway, &event);
@@ -511,7 +489,7 @@ impl NativeEvents {
 
     /// The terminal event of a turn whose gateway is gone. The store has the end when the
     /// gateway saved it before it stopped. Any other turn is interrupted.
-    async fn dead_turn_end(&self, sid: &str, tid: &str) -> (Kind, Fields) {
+    async fn dead_turn_end(&self, sid: &str, tid: &str) -> TurnEnded {
         let read = || self.store.saved_turn(sid.to_owned(), tid.to_owned());
         let mut row = read().await.ok().flatten();
         if row
@@ -523,45 +501,30 @@ impl NativeEvents {
             }
             row = read().await.ok().flatten();
         }
-        let kind = match row.as_ref().map(turn_status) {
-            Some(Status::Completed) => Kind::TurnCompleted,
-            Some(Status::Failed) => Kind::TurnFailed,
-            Some(Status::Cancelled) => Kind::TurnCancelled,
-            _ => Kind::TurnInterrupted,
+        let status = match row.as_ref().map(turn_status) {
+            Some(Status::Completed) => TurnSettledStatus::Completed,
+            Some(Status::Failed) => TurnSettledStatus::Failed,
+            Some(Status::Cancelled) => TurnSettledStatus::Cancelled,
+            _ => TurnSettledStatus::Interrupted,
         };
-        let mut fields = Fields::new();
-        fields.insert("turn_id".into(), json!(tid));
-        if let Some(kind) = row.as_ref().map(|row| row.meta.request_kind) {
-            fields.insert("request_kind".into(), json!(kind));
-        }
+        let mut end = TurnEnded::new(tid.into(), status);
+        end.request_kind = row.as_ref().map(|row| row.meta.request_kind);
         // A push alert leaves out a subagent.
-        if matches!(self.store.agent_get(sid.into()).await, Ok(Some(_))) {
-            fields.insert("subagent".into(), json!(true));
-        }
-        if let Some(row) = row.filter(|_| kind != Kind::TurnInterrupted) {
-            fields.insert("status".into(), json!(turn_status(&row)));
-            if let Some(error) = row
-                .error
-                .as_ref()
-                .and_then(|error| error.message.as_deref())
-            {
-                fields.insert("error".into(), json!(error));
-            }
-            fields.insert("content".into(), json!(row.content));
+        let child = self.store.agent_get(sid.into()).await;
+        end.subagent = matches!(child, Ok(Some(_))).then_some(true);
+        if let Some(row) = row.filter(|_| status != TurnSettledStatus::Interrupted) {
+            end.error = row.error.and_then(|error| error.message);
+            end.content = Some(row.content);
         } else {
-            fields.insert("status".into(), json!(Status::Interrupted));
-            fields.insert("error".into(), json!(crate::store::GATEWAY_STOPPED));
+            end.error = Some(crate::store::GATEWAY_STOPPED.into());
         }
         // The end names each step, so a client reads the ones that it missed.
         match self.store.turn_steps(sid.into(), tid.into()).await {
-            Ok(Some(steps)) => {
-                let steps: Vec<_> = steps.iter().map(StepRevision::from).collect();
-                fields.insert("steps".into(), json!(steps));
-            }
+            Ok(Some(steps)) => end.steps = Some(steps.iter().map(StepRevision::from).collect()),
             Ok(None) => {}
             Err(error) => glog!(session = sid; "Cannot read the steps of turn {tid}: {error:?}"),
         }
-        (kind, fields)
+        end
     }
 
     /// Read the current generation under the session lock. A settled turn
@@ -586,11 +549,12 @@ impl NativeEvents {
             .collect();
         let anchor = active_anchor(&records, &self.producer);
         let dead_turn = anchor.and_then(|row| {
-            let tid = row.event.as_wire()["turn_id"].as_str()?;
+            let tid = row.event.turn_id()?;
             let pid = row.pid?;
             (pid > 0 && !pid_alive(pid)).then_some(tid)
         });
-        if dead_turn.is_some_and(|tid| self.resumed.lock().get(sid).is_some_and(|id| id == tid)) {
+        let resumed = |tid: &str| self.resumed.lock().get(sid).is_some_and(|id| id == tid);
+        if dead_turn.as_deref().is_some_and(resumed) {
             // Old input Views and in-flight output belong to the dead process.
             self.seed(sid).await?;
             self.tails.lock().insert(sid.to_owned(), (cursor, stamp));
@@ -602,8 +566,8 @@ impl NativeEvents {
         self.seed(sid).await?;
         self.hub.set_recovered_task_ends(sid, recovered);
         if let Some(tid) = dead_turn {
-            let (kind, fields) = self.dead_turn_end(sid, tid).await;
-            let receipt = self.admit(sid, kind, fields, true, true).await?;
+            let end = Payload::from(self.dead_turn_end(sid, &tid).await);
+            let receipt = self.admit(sid, &end, true, true).await?;
             self.tails.lock().insert(sid.to_owned(), (cursor, stamp));
             // Keep the claim until the writer has landed the recovery terminal.
             if let Some(receipt) = receipt {
@@ -611,14 +575,10 @@ impl NativeEvents {
             }
         } else {
             if anchor.is_some() && !self.tails.lock().contains_key(sid) {
-                self.ingest(
-                    sid,
-                    records
-                        .into_iter()
-                        .filter(|row| row.producer.as_deref() != Some(&self.producer))
-                        .collect(),
-                )
-                .await?;
+                let own = Some(self.producer.as_str());
+                let mut foreign = records;
+                foreign.retain(|row| row.producer.as_deref() != own);
+                self.ingest(sid, foreign).await?;
             }
             // An existing cursor may still have unseen rows for the tailer.
             self.tails
@@ -730,17 +690,16 @@ fn active_anchor<'a>(records: &'a [JournalRecord], producer: &str) -> Option<&'a
                 !row.event
                     .kind()
                     .is_some_and(|kind| kind.is_terminal() || kind == Kind::TurnAttachmentUpdated)
-                    && row.event.as_wire()["turn_id"].is_string()
+                    && row.event.turn_id().is_some()
             })
         })?;
     if row.producer.as_deref() == Some(producer) {
         return None;
     }
-    let turn = &row.event.as_wire()["turn_id"];
+    let turn = row.event.turn_id();
     (!records.iter().skip(index.saturating_add(1)).any(|later| {
         later.event.kind() == Some(Kind::SessionDeleted)
-            || (later.event.kind().is_some_and(Kind::is_terminal)
-                && &later.event.as_wire()["turn_id"] == turn)
+            || (later.event.kind().is_some_and(Kind::is_terminal) && later.event.turn_id() == turn)
     }))
     .then_some(row)
 }
@@ -756,30 +715,28 @@ fn read_fleet(home: &Path) -> FleetSnapshot {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
-            let Some(marker) = std::fs::read(&path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            else {
+            let Ok(bytes) = std::fs::read(&path) else {
                 continue;
             };
-            let (Some(sid), Some(pid)) = (marker["session_id"].as_str(), marker["pid"].as_i64())
-            else {
-                continue;
+            let is_current = |sid: &str, pid: i64| {
+                pid_alive(pid) && path.file_stem().and_then(|v| v.to_str()) == Some(sid)
             };
-            if !pid_alive(pid) || path.file_stem().and_then(|v| v.to_str()) != Some(sid) {
-                continue;
-            }
             if live {
-                if let Some(tid) = marker["turn_id"].as_str() {
-                    let status = snapshot.entry(sid.to_owned()).or_default();
+                if let Ok(marker) = serde_json::from_slice::<LiveMarker>(&bytes)
+                    && is_current(&marker.session_id, marker.pid)
+                    && let Some(tid) = marker.turn_id
+                {
+                    let status = snapshot.entry(marker.session_id).or_default();
                     status.is_live = true;
-                    status.current_turn_id = Some(tid.to_owned());
+                    status.current_turn_id = Some(tid);
                 }
-            } else if let Some(requests) = marker["requests"].as_array() {
+            } else if let Ok(marker) = serde_json::from_slice::<WaitingMarker>(&bytes)
+                && is_current(&marker.session_id, marker.pid)
+            {
                 snapshot
-                    .entry(sid.to_owned())
+                    .entry(marker.session_id)
                     .or_default()
-                    .awaiting_input_count = requests.len() as u64;
+                    .awaiting_input_count = marker.requests.len() as u64;
             }
         }
     }
@@ -787,7 +744,7 @@ fn read_fleet(home: &Path) -> FleetSnapshot {
 }
 
 impl Events for NativeEvents {
-    fn metrics(&self) -> Fields {
+    fn metrics(&self) -> serde_json::Map<String, Value> {
         let m = self.metrics.lock();
         let (sessions, replay) = self.hub.retention_counts();
         let queued: usize = self
@@ -815,15 +772,7 @@ impl Events for NativeEvents {
             ("cost_total", json!(m.totals.cost_total)),
             ("turns_failed", json!(m.turns_failed)),
             ("duration_ms_total", json!(m.duration_ms_total)),
-            (
-                "per_session",
-                Value::Object(
-                    m.per_session
-                        .iter()
-                        .map(|(sid, usage)| (sid.clone(), usage.wire()))
-                        .collect(),
-                ),
-            ),
+            ("per_session", json!(m.per_session)),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))
@@ -843,11 +792,7 @@ impl Events for NativeEvents {
             };
             let failed =
                 || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
-            let (Some(kind), Value::Object(payload)) = (Kind::from_name(event.kind), event.payload)
-            else {
-                return Err(failed());
-            };
-            self.publish_locked(order, sid, kind, payload, true, true)
+            self.publish_locked(order, sid, event, true, true)
                 .await
                 .map(drop)
                 .map_err(|_| failed())
@@ -857,9 +802,8 @@ impl Events for NativeEvents {
     fn publish_view<'a>(
         &'a self,
         sid: Option<&'a str>,
-        kind: Kind,
         ts: u64,
-        fields: Fields,
+        payload: Payload,
         durable: bool,
     ) -> ApiFuture<'a, ()> {
         Box::pin(async move {
@@ -867,10 +811,13 @@ impl Events for NativeEvents {
                 || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
             match sid {
                 Some(sid) => {
-                    let input_changed = matches!(kind, Kind::ViewOpen | Kind::ViewClose)
-                        && fields.get("kind").and_then(Value::as_str) == Some("input");
+                    let input_changed = matches!(
+                        payload,
+                        Payload::ViewOpen(ViewOpened::Input { .. })
+                            | Payload::ViewClose(ViewClosed::Input { .. })
+                    );
                     let written = self
-                        .publish(sid, kind, fields, durable, false)
+                        .publish(sid, payload, durable, false)
                         .await
                         .map_err(|_| failed())?;
                     if written && input_changed {
@@ -880,14 +827,12 @@ impl Events for NativeEvents {
                     Ok(())
                 }
                 None => {
-                    let reload = kind == Kind::ExtensionsReloaded;
-                    let replay = reload.then(|| fields.clone());
                     self.hub
-                        .publish_fleet(kind, None, ts, fields)
+                        .publish_fleet(None, ts, &payload)
                         .map_err(|_| failed())?;
-                    if let Some(fields) = replay {
+                    if payload.kind() == Kind::ExtensionsReloaded {
                         for sid in self.hub.tracked_sessions() {
-                            self.publish(&sid, kind, fields.clone(), true, false)
+                            self.publish(&sid, payload.clone(), true, false)
                                 .await
                                 .map_err(|_| failed())?;
                         }
@@ -1017,7 +962,7 @@ impl Events for NativeEvents {
             // sends an event, also when the rows below have the change already.
             let head = self.hub.head(sid).unwrap_or_default();
             let gateway = self.push.lock().upgrade();
-            let (mut tasks, (agents, team_clocks)) = match gateway {
+            let (tasks, (agents, team_clocks)) = match gateway {
                 Some(gateway) => (
                     gateway
                         .services()
@@ -1028,18 +973,15 @@ impl Events for NativeEvents {
                     // comes back from the background sees it again.
                     vis_gateway_core::agents::team_frame(&gateway, sid).await?,
                 ),
-                None => (Value::Null, Default::default()),
+                None => Default::default(),
             };
-            let rows = match tasks.get_mut("tasks").map(Value::take) {
-                Some(Value::Array(rows)) => rows,
-                _ => Vec::new(),
-            };
+            let ShellTasks { tasks } = serde_json::from_value(tasks).unwrap_or_default();
             self.hub.set_metadata(
                 sid,
                 ReadyMetadata {
-                    goal: json!(facts.session.goal),
+                    goal: facts.session.goal,
                     agent_name: Some("Vis".into()),
-                    tasks: Some((head, rows)),
+                    tasks: Some((head, tasks)),
                     agents,
                     team_clocks,
                 },
@@ -1050,47 +992,33 @@ impl Events for NativeEvents {
 
     fn created(&self, facts: &SessionFacts) {
         self.hub.ensure_session(&facts.session.id, 0);
-        let mut fields = Fields::new();
-        if let Some(root) = &facts.root {
-            fields.insert("root".into(), json!(root));
-        }
-        if let Some(id) = &facts.session.project_id {
-            fields.insert("project_id".into(), json!(id));
-        }
-        if !facts.session.space_ids.is_empty() {
-            fields.insert("space_ids".into(), json!(facts.session.space_ids));
-        }
-        let _ = self.hub.publish_fleet(
-            Kind::SessionCreated,
-            Some(&facts.session.id),
-            self.clock.wall_ms(),
-            fields,
-        );
+        let session = &facts.session;
+        let created = Payload::SessionCreated(SessionCreated {
+            root: facts.root.clone(),
+            project_id: session.project_id.clone(),
+            space_ids: (!session.space_ids.is_empty()).then(|| session.space_ids.clone()),
+        });
+        let _ = self
+            .hub
+            .publish_fleet(Some(&session.id), self.clock.wall_ms(), &created);
     }
 
     fn renamed<'a>(&'a self, sid: &'a str, title: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let fields = [("title".into(), json!(title))].into_iter().collect();
-            let _ = self
-                .publish(sid, Kind::SessionTitleUpdated, fields, true, true)
-                .await;
+            let updated = Payload::SessionTitleUpdated(TitleUpdated::new(title.to_owned()));
+            let _ = self.publish(sid, updated, true, true).await;
         })
     }
 
     fn deleted<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
+            let deleted = Payload::SessionDeleted(SessionDeleted {});
             for sid in sessions {
                 let lock = self.lock(sid);
                 let _guard = lock.lock().await;
-                let _ = self
-                    .admit(sid, Kind::SessionDeleted, Fields::new(), false, false)
-                    .await;
-                let _ = self.hub.publish_fleet(
-                    Kind::SessionDeleted,
-                    Some(sid),
-                    self.clock.wall_ms(),
-                    Fields::new(),
-                );
+                let _ = self.admit(sid, &deleted, false, false).await;
+                let now = self.clock.wall_ms();
+                let _ = self.hub.publish_fleet(Some(sid), now, &deleted);
                 self.hub.forget(sid);
                 self.queues.lock().remove(sid);
                 self.clear_running_turn(sid);

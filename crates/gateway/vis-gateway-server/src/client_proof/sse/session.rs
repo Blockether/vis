@@ -2,9 +2,9 @@
 //! never share the global journal or let a peer choose the publication SID.
 use super::{Approved, Feed, Invalid, Parties, Target};
 use crate::client_proof::{credentials::Credential, session::Sessions};
-use serde_json::json;
 use std::sync::{Arc, atomic::Ordering};
 use tokio::net::UnixStream;
+use vis_contract::event::{GoalUpdated, Payload, TitleUpdated};
 use vis_events::{Hub, Kind, Sse, StreamClock};
 use vis_gateway_core::events::ByteStream;
 
@@ -93,19 +93,20 @@ impl<R: Approved> Attachment<'_, R> {
                     .resume(self.sessions.store, &self.sid)
                     .map_err(|_| Invalid)?
                     .ok_or(Invalid)?;
-                let field = match kind {
-                    Kind::SessionTitleUpdated => {
-                        ("title".into(), session.title.ok_or(Invalid)?.into())
+                let payload = match kind {
+                    Kind::SessionTitleUpdated => Payload::SessionTitleUpdated(TitleUpdated::new(
+                        session.title.ok_or(Invalid)?,
+                    )),
+                    Kind::SessionGoalUpdated => {
+                        Payload::SessionGoalUpdated(GoalUpdated { goal: session.goal })
                     }
-                    Kind::SessionGoalUpdated => ("goal".into(), json!(session.goal)),
                     _ => return Err(Invalid),
                 };
-                let fields = [field].into_iter().collect();
                 let at = self.clock.wall_ms();
                 self.check(self.target)?;
                 Ok(move || {
                     self.hub
-                        .publish(kind, &self.sid, at, fields, true)
+                        .publish(&self.sid, at, &payload, true)
                         .map_err(|_| Invalid)?;
                     Ok(())
                 })

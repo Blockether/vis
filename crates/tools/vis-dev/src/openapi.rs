@@ -6,10 +6,161 @@
     reason = "The generator must stop on a contract it cannot read"
 )]
 
-use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
-pub(crate) fn read_schema(root: &Path, name: &str) -> Value {
+/// One path of `x-vis-routes` in `gateway.json`.
+#[derive(Debug, Deserialize)]
+pub struct Route {
+    pub path: String,
+    pub audience: Audience,
+    #[serde(default)]
+    path_parameters: BTreeMap<String, String>,
+    /// By the lower-case HTTP method.
+    pub operations: BTreeMap<Method, Operation>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Operation {
+    pub tag: Tag,
+    pub section: String,
+    summary: String,
+    description: String,
+    pub request: RequestBody,
+    pub request_schema: Option<String>,
+    request_media: Option<Vec<String>>,
+    #[serde(default = "yes")]
+    body_required: bool,
+    pub response: ResponseKind,
+    pub response_schema: Option<String>,
+    statuses: BTreeMap<String, Status>,
+    #[serde(default)]
+    parameters: Vec<Value>,
+    #[serde(default)]
+    pub security: Security,
+    #[serde(default)]
+    pub protocol_exempt: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A status that differs from the usual answer of the operation.
+#[derive(Debug, Default, Deserialize)]
+struct Status {
+    description: Option<String>,
+    transport: Option<ResponseKind>,
+    schema: Option<String>,
+    media: Option<Vec<String>>,
+    #[serde(default)]
+    headers: Vec<String>,
+}
+
+// The names of the variants are the names in `vis_contract::routes`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Method {
+    Delete,
+    Get,
+    Patch,
+    Post,
+    Put,
+}
+
+impl Method {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Delete => "delete",
+            Self::Get => "get",
+            Self::Patch => "patch",
+            Self::Post => "post",
+            Self::Put => "put",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Audience {
+    Sdk,
+    Public,
+    Administration,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Tag {
+    Mutation,
+    Observation,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestBody {
+    None,
+    Json,
+    Binary,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponseKind {
+    Json,
+    Binary,
+    Sse,
+    Empty,
+    Resource,
+    Negotiated,
+    Html,
+    Markdown,
+    Websocket,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Security {
+    #[default]
+    Gateway,
+    GatewayOptional,
+    ContentTicket,
+    GatewayOrContentTicket,
+    Public,
+}
+
+/// The routes of the gateway schema.
+pub fn routes(schema: &Value) -> Vec<Route> {
+    Vec::deserialize(&schema["x-vis-routes"]).expect("x-vis-routes")
+}
+
+/// The wire protocol numbers of the `handshake` shape.
+#[derive(Debug)]
+pub struct Protocol {
+    pub version: i64,
+    pub min_client: i64,
+    pub min_gateway: i64,
+}
+
+impl Protocol {
+    pub fn of(schema: &Value) -> Self {
+        let number = |field: &str| {
+            let path = format!("/$defs/handshake/properties/{field}/const");
+            let number = schema.pointer(&path).and_then(Value::as_i64);
+            number.unwrap_or_else(|| panic!("No number at {path}"))
+        };
+        Self {
+            version: number("protocol"),
+            min_client: number("min_client"),
+            min_gateway: number("min_gateway"),
+        }
+    }
+}
+
+pub fn read_schema(root: &Path, name: &str) -> Value {
     assert!(
         name.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
@@ -33,29 +184,28 @@ fn text() -> Value {
     json!({"type": "string"})
 }
 
-fn media_content(media: &Value, bytes_only: bool) -> Value {
-    Value::Object(media.as_array().unwrap().iter().map(|name| {
-        let name = name.as_str().unwrap();
-        (name.to_owned(), json!({"schema": if !bytes_only && name.starts_with("text/") { text() } else { binary() }}))
+fn media_content(media: &[String], bytes_only: bool) -> Value {
+    Value::Object(media.iter().map(|name| {
+        (name.clone(), json!({"schema": if !bytes_only && name.starts_with("text/") { text() } else { binary() }}))
     }).collect())
 }
 
-fn content(transport: &str) -> Value {
+fn content(transport: ResponseKind) -> Value {
     match transport {
-        "json" => json!({"application/json": {"schema": {}}}),
-        "sse" => json!({"text/event-stream": {"schema": text()}}),
-        "html" => json!({"text/html": {"schema": text()}}),
-        "markdown" => json!({"text/markdown": {"schema": text()}}),
-        "binary" => json!({"application/octet-stream": {"schema": binary()}}),
-        "resource" => json!({"*/*": {}}),
-        "negotiated" => {
+        ResponseKind::Json => json!({"application/json": {"schema": {}}}),
+        ResponseKind::Sse => json!({"text/event-stream": {"schema": text()}}),
+        ResponseKind::Html => json!({"text/html": {"schema": text()}}),
+        ResponseKind::Markdown => json!({"text/markdown": {"schema": text()}}),
+        ResponseKind::Binary => json!({"application/octet-stream": {"schema": binary()}}),
+        ResponseKind::Resource => json!({"*/*": {}}),
+        ResponseKind::Negotiated => {
             json!({"application/json": {"schema": {}}, "text/plain": {"schema": text()}})
         }
-        _ => Value::Null,
+        ResponseKind::Empty | ResponseKind::Websocket => Value::Null,
     }
 }
 
-fn apply_schema(content: &mut Value, schema: Option<&str>) {
+fn apply_schema(content: &mut Value, schema: Option<&String>) {
     if let Some((media, schema)) = content.get_mut("application/json").zip(schema) {
         media["schema"] = if schema.contains(".json") {
             reference(schema)
@@ -85,107 +235,117 @@ fn status_description(code: &str) -> &'static str {
     }
 }
 
-fn responses(operation: &Value) -> Value {
-    let mut result = json!({});
-    for code in ["4XX", "5XX", "default"] {
-        result[code] = reference("#/components/responses/error");
+fn responses(operation: &Operation) -> Value {
+    let mut result: Map<String, Value> = ["4XX", "5XX", "default"]
+        .into_iter()
+        .map(|code| (code.into(), reference("#/components/responses/error")))
+        .collect();
+    if !operation.protocol_exempt {
+        let refused = reference("#/components/responses/incompatible_protocol");
+        result.insert("426".into(), refused);
     }
-    if operation["protocol_exempt"] != true {
-        result["426"] = reference("#/components/responses/incompatible_protocol");
+    let usual = Status::default();
+    let mut statuses: Vec<_> = operation.statuses.iter().collect();
+    let usual_code = match operation.response {
+        ResponseKind::Empty => "204",
+        ResponseKind::Websocket => "101",
+        ResponseKind::Json
+        | ResponseKind::Binary
+        | ResponseKind::Sse
+        | ResponseKind::Resource
+        | ResponseKind::Negotiated
+        | ResponseKind::Html
+        | ResponseKind::Markdown => "200",
     }
-    let transport = operation["response"].as_str().unwrap();
-    let mut statuses = operation["statuses"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    if !statuses.keys().any(|k| k.starts_with(['1', '2'])) {
-        let status = match transport {
-            "empty" => "204",
-            "websocket" => "101",
-            _ => "200",
-        };
-        statuses.insert(status.into(), json!({}));
+    .to_owned();
+    if !statuses
+        .iter()
+        .any(|(code, _)| code.starts_with(['1', '2']))
+    {
+        statuses.push((&usual_code, &usual));
     }
     for (code, info) in statuses {
-        let description = info["description"]
-            .as_str()
-            .unwrap_or_else(|| status_description(&code));
-        let mut response = json!({"description": description});
-        let mut body = info.get("media").map_or_else(
-            || content(info["transport"].as_str().unwrap_or(transport)),
-            |m| media_content(m, false),
+        let description = info.description.as_deref();
+        let mut response = Map::new();
+        let description = description.unwrap_or_else(|| status_description(code));
+        response.insert("description".into(), description.into());
+        let mut body = info.media.as_ref().map_or_else(
+            || content(info.transport.unwrap_or(operation.response)),
+            |media| media_content(media, false),
         );
         if !body.is_null() {
-            apply_schema(
-                &mut body,
-                info["schema"]
-                    .as_str()
-                    .or(operation["response_schema"].as_str()),
-            );
-            response["content"] = body;
+            let schema = info.schema.as_ref().or(operation.response_schema.as_ref());
+            apply_schema(&mut body, schema);
+            response.insert("content".into(), body);
         }
-        if let Some(headers) = info["headers"].as_array().filter(|h| !h.is_empty()) {
-            response["headers"] = Value::Object(
-                headers
-                    .iter()
-                    .map(|header| (header.as_str().unwrap().into(), json!({"schema": text()})))
-                    .collect(),
-            );
+        if !info.headers.is_empty() {
+            let headers = info.headers.iter();
+            let headers = headers.map(|header| (header.clone(), json!({"schema": text()})));
+            response.insert("headers".into(), Value::Object(headers.collect()));
         }
-        result[code] = response;
+        result.insert(code.clone(), Value::Object(response));
     }
-    result
+    Value::Object(result)
 }
 
-fn operation(path: &str, method: &str, audience: &Value, op: &Value) -> Value {
-    let id = std::iter::once(method)
+fn operation(path: &str, method: Method, audience: Audience, op: &Operation) -> Value {
+    let id = std::iter::once(method.name())
         .chain(
             path.split(|ch: char| !ch.is_ascii_alphanumeric())
                 .filter(|s| !s.is_empty()),
         )
         .collect::<Vec<_>>()
         .join("_");
-    let mut result = json!({"operationId": id, "summary": op["summary"], "description": op["description"],
-        "tags": [op["section"]], "x-vis-audience": audience, "responses": responses(op)});
-    let mut body = op.get("request_media").map_or_else(
-        || content(op["request"].as_str().unwrap()),
-        |m| media_content(m, true),
-    );
-    if !body.is_null() {
-        apply_schema(&mut body, op["request_schema"].as_str());
-        result["requestBody"] = json!({"required": op["body_required"] != false, "content": body});
-    }
-    let mut parameters = op["parameters"].as_array().cloned().unwrap_or_default();
-    let security = op["security"].as_str().unwrap_or_default();
-    if op["protocol_exempt"] != true && security != "content_ticket" {
-        parameters.push(reference(if security == "gateway_or_content_ticket" {
-            "#/components/parameters/client_protocol_or_ticket"
-        } else {
-            "#/components/parameters/client_protocol"
-        }));
+    let mut body = match (&op.request_media, op.request) {
+        (Some(media), _) => media_content(media, true),
+        (None, RequestBody::None) => Value::Null,
+        (None, RequestBody::Json) => content(ResponseKind::Json),
+        (None, RequestBody::Binary) => content(ResponseKind::Binary),
+    };
+    let body = (!body.is_null()).then(|| {
+        apply_schema(&mut body, op.request_schema.as_ref());
+        json!({"required": op.body_required, "content": body})
+    });
+    let mut parameters = op.parameters.clone();
+    if !op.protocol_exempt && op.security != Security::ContentTicket {
+        parameters.push(reference(
+            if op.security == Security::GatewayOrContentTicket {
+                "#/components/parameters/client_protocol_or_ticket"
+            } else {
+                "#/components/parameters/client_protocol"
+            },
+        ));
         parameters.push(reference(
             "#/components/parameters/minimum_gateway_protocol",
         ));
     }
-    if !parameters.is_empty() {
-        result["parameters"] = json!(parameters);
-    }
-    let schemes = match security {
-        "gateway_optional" => json!([{"bearer": []}, {"gateway_secret": []}, {}]),
-        "content_ticket" => json!([{"content_ticket": []}]),
-        "gateway_or_content_ticket" => {
-            json!([{"bearer": []}, {"gateway_secret": []}, {"content_ticket": []}])
+    let parameters = (!parameters.is_empty()).then(|| Value::Array(parameters));
+    let schemes = match op.security {
+        _ if op.response == ResponseKind::Websocket => Some(json!([{"voice_ticket": []}])),
+        Security::GatewayOptional => Some(json!([{"bearer": []}, {"gateway_secret": []}, {}])),
+        Security::ContentTicket => Some(json!([{"content_ticket": []}])),
+        Security::GatewayOrContentTicket => {
+            Some(json!([{"bearer": []}, {"gateway_secret": []}, {"content_ticket": []}]))
         }
-        "public" => json!([]),
-        _ if audience == "public" => json!([]),
-        _ => Value::Null,
+        Security::Public => Some(json!([])),
+        Security::Gateway => (audience == Audience::Public).then(|| json!([])),
     };
-    if op["response"] == "websocket" {
-        result["security"] = json!([{"voice_ticket": []}]);
-    } else if !schemes.is_null() {
-        result["security"] = schemes;
+    let mut result = Map::from_iter([
+        ("operationId".into(), id.into()),
+        ("summary".into(), op.summary.as_str().into()),
+        ("description".into(), op.description.as_str().into()),
+        ("tags".into(), json!([op.section])),
+        ("x-vis-audience".into(), json!(audience)),
+        ("responses".into(), responses(op)),
+    ]);
+    for (key, value) in [
+        ("requestBody", body),
+        ("parameters", parameters),
+        ("security", schemes),
+    ] {
+        result.extend(value.map(|value| (key.to_owned(), value)));
     }
-    result
+    Value::Object(result)
 }
 
 fn rewrite_refs(value: &mut Value, source: &str, pending: &mut BTreeSet<String>) {
@@ -227,26 +387,33 @@ fn rewrite_refs(value: &mut Value, source: &str, pending: &mut BTreeSet<String>)
     }
 }
 
-pub(crate) fn generate(root: &Path, schema: &Value) -> String {
-    let mut paths = json!({});
-    for route in schema["x-vis-routes"].as_array().unwrap() {
+pub fn generate(root: &Path, schema: &Value) -> String {
+    let known: BTreeMap<String, String> =
+        BTreeMap::deserialize(&schema["x-vis-path-parameters"]).expect("x-vis-path-parameters");
+    let mut paths = Map::new();
+    for route in routes(schema) {
         let mut params = Vec::new();
-        let path = route["path"].as_str().unwrap().split('/').map(|segment| {
+        let path = route.path.split('/').map(|segment| {
             if let Some(name) = segment.strip_prefix([':', '*']) {
-                let description = route["path_parameters"][name].as_str().or_else(|| schema["x-vis-path-parameters"][name].as_str()).expect("path parameter description");
+                let description = route.path_parameters.get(name).or_else(|| known.get(name));
+                let description = description.expect("path parameter description");
                 params.push(json!({"name": name, "in": "path", "required": true, "description": description, "schema": text()}));
                 format!("{{{name}}}")
             } else { segment.into() }
         }).collect::<Vec<_>>().join("/");
-        let mut item = json!({});
-        for (method, op) in route["operations"].as_object().unwrap() {
-            item[method] = operation(&path, method, &route["audience"], op);
-        }
+        let operations = route.operations.iter();
+        let mut item: Map<String, Value> = operations
+            .map(|(method, op)| {
+                let row = operation(&path, *method, route.audience, op);
+                (method.name().into(), row)
+            })
+            .collect();
         if !params.is_empty() {
-            item["parameters"] = json!(params);
+            item.insert("parameters".into(), Value::Array(params));
         }
-        paths[path] = item;
+        paths.insert(path, Value::Object(item));
     }
+    let mut paths = Value::Object(paths);
     let mut pending = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut schemas = schema["$defs"].clone();
@@ -263,28 +430,26 @@ pub(crate) fn generate(root: &Path, schema: &Value) -> String {
         rewrite_refs(&mut document, &target, &mut pending);
         schemas[format!("schema.{target}")] = document;
     }
-    let mut components = components();
-    components["schemas"] = schemas;
-    let protocol = &schema["$defs"]["handshake"]["properties"];
-    let version = &protocol["protocol"]["const"];
+    let protocol = Protocol::of(schema);
     let mut document = json!({
         "openapi": "3.1.1",
-        "info": {"title": "Vis Gateway", "version": version.to_string(), "summary": "The HTTP API of a Vis gateway.",
+        "info": {"title": "Vis Gateway", "version": protocol.version.to_string(), "summary": "The HTTP API of a Vis gateway.",
         "description": concat!("Each Vis client, the Python SDK included, uses this API: sessions and their turns, events, files, apps, voice, providers, automations and the gateway itself.\n\n",
             "`info.version` is the wire protocol version. A client sends its own protocol in the `x-vis-protocol` header. When the gateway cannot serve that protocol, it answers 426 with the protocol numbers that it accepts. The routes that report the identity of the gateway answer every protocol, so a client can always read the reason.\n\n",
             "The response media type tells you how to read the body. The `x-vis-audience` of an operation tells who calls it: `public` needs no token, `sdk` is the client API and `administration` is local lifecycle and metrics."),
         "license": {"name": "MIT"}},
         "servers": [{"url": "/", "description": "The gateway that served this document."}],
         "security": [{"bearer": []}, {"gateway_secret": []}], "tags": schema["x-vis-route-sections"],
-        "x-vis-protocol": {"version": version, "minimum_client": protocol["min_client"]["const"], "minimum_gateway": protocol["min_gateway"]["const"]},
-        "components": components, "paths": paths,
+        "x-vis-protocol": {"version": protocol.version, "minimum_client": protocol.min_client, "minimum_gateway": protocol.min_gateway},
+        "components": components(&schemas), "paths": paths,
     });
     document.sort_all_objects();
     serde_json::to_string(&document).expect("encode OpenAPI")
 }
 
-fn components() -> Value {
+fn components(schemas: &Value) -> Value {
     json!({
+        "schemas": schemas,
         "parameters": {
             "client_protocol": {"name": "x-vis-protocol", "in": "header", "required": true, "description": "The wire protocol version that the client uses.", "schema": {"type": "integer"}},
             "client_protocol_or_ticket": {"name": "x-vis-protocol", "in": "header", "required": false, "description": "Send the client wire protocol version unless the request includes a content ticket.", "schema": {"type": "integer"}},

@@ -1,6 +1,7 @@
 //! Offline Proptest 1.11.0 (alloc), ChaCha [42; 32], Vec(0..10, 12..49).
 //! Compare each prefix with an ordered list, recomputing wire sizes from scratch.
-use super::{Entry, Event, Kind, Limits, Session, Value, json};
+use super::{Entry, Event, Kind, Limits, Payload, Session, Value};
+use serde_json::json;
 
 #[derive(Default)]
 struct Log {
@@ -39,28 +40,16 @@ impl Log {
             4 | 5 => Kind::BlockUpdated,
             _ => unreachable!(),
         };
-        let mut fields = crate::Fields::new();
-        match op {
-            0 | 9 => {
-                fields.insert(
-                    "title".into(),
-                    json!(if op == 9 { "é".repeat(55) } else { "x".into() }),
-                );
-            }
-            6 => {
-                fields.insert("silent_ms".into(), json!(1));
-            }
-            _ => {
-                fields.insert("turn_id".into(), json!("T"));
-                if op != 3 {
-                    fields.insert(
-                        "block".into(),
-                        json!({"id":format!("T:1:{}", op - 4),"status":"running"}),
-                    );
-                }
-            }
-        }
-        let event = Event::new(kind, "A", self.head, 1, fields);
+        let body = match op {
+            0 => json!({"title":"x"}),
+            9 => json!({"title":"é".repeat(55)}),
+            3 => json!({"turn_id":"T","progress":"p"}),
+            6 => json!({"turn_id":"T","progress":"p","silent_ms":1}),
+            _ => json!({"turn_id":"T","step_id":"T:1","base_revision":1,"revision":2,
+                "block":{"id":format!("T:1:{}", op - 4),"index":op - 4,"status":"running"}}),
+        };
+        let payload = Payload::read(kind, &body).unwrap();
+        let event = Event::new("A", self.head, 1, &payload);
         session.accept(&Entry::new(event.clone(), matches!(op, 0 | 9)), limits);
         if op == 6 {
             return;
@@ -79,7 +68,7 @@ impl Log {
             assert_eq!(gap.cursor, self.floor);
             assert_eq!(gap.events.len(), 1);
             assert_eq!(gap.events[0]["seq"], self.floor);
-            assert_eq!(gap.events[0]["type"], Kind::EventElided.name());
+            assert_eq!(gap.events[0]["type"], Kind::EventElided.wire());
             after = self.floor;
         }
         let mut remaining = self.rows.as_slice();

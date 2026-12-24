@@ -2,11 +2,13 @@
 
 mod markers;
 
+pub use markers::{LiveMarker, WaitingMarker};
+
 use crate::journal::{
     JournalError, JournalFuture, JournalReceipt, JournalRecord, JournalSnapshot, MAX_JOURNAL_BYTES,
     RESERVATION_COUNT, WRITE_TIMEOUT_MS, WRITER_CAPACITY,
 };
-use crate::{AttachRead, AttachReadPermit, AttachReader, Event, session_id};
+use crate::{AttachRead, AttachReadPermit, AttachReader, Event, Kind, session_id};
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
@@ -638,7 +640,7 @@ fn write_event(
 ) -> io::Result<()> {
     let base = session_base(dir, event.sid())?;
     let row = JournalRecord::encode(event, producer, pid, stored);
-    if event.name() == "turn.started" {
+    if event.kind() == Some(Kind::TurnStarted) {
         open.forget(event.sid());
         fs::create_dir_all(dir)?;
         let (file, len) = rotate(&base.with_extension("ndjson"), &[], &row)?;

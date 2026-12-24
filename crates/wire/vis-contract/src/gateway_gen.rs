@@ -82,17 +82,41 @@ crate::vocab::vocabulary! {
         Sse => "sse",
         StreamableHttp => "streamable_http",
     }
+    /// How a toast looks.
+    /// `gateway.json` `/$defs/notice_level`.
+    NoticeLevel {
+        Info => "info",
+        Success => "success",
+        Warn => "warn",
+        Error => "error",
+    }
     /// Why the queue waits: the last turn failed, or the gateway stopped during it.
     /// `gateway.json` `/$defs/queue_pause_reason`.
     QueuePauseReason {
         TurnFailed => "turn_failed",
         TurnInterrupted => "turn_interrupted",
     }
+    /// Who gets it. `session`: only this session. `global`: every session.
+    /// `gateway.json` `/$defs/reach`.
+    Reach {
+        Session => "session",
+        Global => "global",
+    }
     /// Who started the turn: the person, or an entry of the Council.
     /// `gateway.json` `/$defs/request_kind`.
     RequestKind {
         User => "user",
         Council => "council",
+    }
+    /// Where a secret came from: `user` stored it through this API or pasted it, `detected` was
+    /// found in text on its way to the model, `config` comes from `environment` in configuration,
+    /// `extension` was stored by an extension.
+    /// `gateway.json` `/$defs/secret_source`.
+    SecretSource {
+        User => "user",
+        Detected => "detected",
+        Config => "config",
+        Extension => "extension",
     }
     /// The `session_order` setting that sorted this list.
     /// `gateway.json` `/$defs/session_list/properties/order`.
@@ -125,11 +149,6 @@ crate::vocab::vocabulary! {
         Failed => "failed",
         Cancelled => "cancelled",
         Interrupted => "interrupted",
-    }
-    /// `gateway.json` `/$defs/step_text_payload/properties/field`.
-    StepTextField {
-        Thinking => "thinking",
-        AssistantProse => "assistant_prose",
     }
     /// error: the steps have only an error, of one type and message.
     /// `gateway.json` `/$defs/trace_run/properties/kind`.
@@ -168,6 +187,16 @@ crate::vocab::vocabulary! {
     TurnRole {
         Assistant => "assistant",
     }
+    /// A turn status that ends a wait. Sent means the request went into another turn.
+    /// `gateway.json` `/$defs/turn_settled_status`.
+    TurnSettledStatus {
+        Completed => "completed",
+        Failed => "failed",
+        Cancelled => "cancelled",
+        Interrupted => "interrupted",
+        Suspended => "suspended",
+        Sent => "sent",
+    }
     /// The state of a turn: it waits or runs, or it settled.
     /// `gateway.json` `/$defs/turn_status`.
     TurnStatus {
@@ -202,6 +231,45 @@ pub struct AgentNoteWrite {
 pub struct AttachCursor {
     pub epoch: String,
     pub cursor: u64,
+}
+
+/// The running turn at attach: its start, the revision of every step, and the open step. open_step
+/// is absent when no step is open or when it does not fit; then the client reads it.
+/// `gateway.json` `/$defs/attach_transcript`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AttachTranscript {
+    /// Bounds: `minLength` 1.
+    pub turn_id: crate::ids::TurnId,
+    pub start: crate::event::TurnStarted,
+    /// The gateway cut text from start to fit max_seed_bytes. Absent means start is whole. A client
+    /// keeps the full request that it holds, or reads the turn.
+    /// Bounds: only `true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_start_truncated: Option<bool>,
+    pub steps: Vec<StepRevision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_step: Option<Step>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<crate::event::TurnProgress>,
+}
+
+impl AttachTranscript {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        turn_id: crate::ids::TurnId,
+        start: crate::event::TurnStarted,
+        steps: Vec<StepRevision>,
+    ) -> Self {
+        Self {
+            turn_id,
+            start,
+            is_start_truncated: None,
+            steps,
+            open_step: None,
+            progress: None,
+        }
+    }
 }
 
 /// Where a copied Council file came from. The sending client supplies it: a label, never proof of
@@ -250,49 +318,6 @@ impl AttachmentPreview {
             size_label,
             reference: None,
             path: None,
-        }
-    }
-}
-
-/// The payload of block.updated: one whole block. It replaces the held block with the same id.
-/// `gateway.json` `/$defs/block_updated_payload`.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct BlockUpdated {
-    /// Bounds: `minLength` 1.
-    pub turn_id: crate::ids::TurnId,
-    /// Bounds: `minLength` 1.
-    pub step_id: crate::ids::StepId,
-    /// Bounds: `minimum` 1.
-    pub base_revision: u64,
-    /// Bounds: `minimum` 1.
-    pub revision: u64,
-    pub block: StepBlock,
-    /// Only on a live event whose Activity has only changed rows: every row id of the block, in
-    /// order. block.activity.rows has the rows that changed since base_revision.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub row_ids: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run: Option<TraceRun>,
-}
-
-impl BlockUpdated {
-    /// The required fields. Each other field is absent.
-    #[must_use]
-    pub const fn new(
-        turn_id: crate::ids::TurnId,
-        step_id: crate::ids::StepId,
-        base_revision: u64,
-        revision: u64,
-        block: StepBlock,
-    ) -> Self {
-        Self {
-            turn_id,
-            step_id,
-            base_revision,
-            revision,
-            block,
-            row_ids: None,
-            run: None,
         }
     }
 }
@@ -712,6 +737,26 @@ impl QueuePaused {
     }
 }
 
+/// A secret without its value.
+/// `gateway.json` `/$defs/secret_info`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SecretInfo {
+    /// A secret name. The marker of the secret is `[secret:NAME]`.
+    /// Bounds: `pattern` `^(?=.*[A-Za-z])[A-Za-z0-9_]{1,64}$`.
+    pub name: String,
+    /// A short kebab-case class, such as `github-pat`, `password` or `private-key`.
+    /// Bounds: `minLength` 1, `maxLength` 64.
+    pub kind: String,
+    pub source: SecretSource,
+    /// `session`: only this session; `global`: every session.
+    pub scope: Reach,
+    /// The hosts that a tool call carrying the value may reach. `null`: any host the jail allows.
+    /// Bounds: `maxItems` 64.
+    pub hosts: Option<Vec<String>>,
+    /// Unix milliseconds.
+    pub created_at: u64,
+}
+
 /// The agent context of the session: a leader, or a subagent with its task.
 /// `gateway.json` `/$defs/session_agent`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -915,6 +960,28 @@ pub struct SessionRead {
     pub is_unread: bool,
 }
 
+/// Bounds: a rule in `allOf`.
+/// `gateway.json` `/$defs/settings_target`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SettingsTarget {
+    pub scope: crate::settings::SettingScope,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+}
+
+impl SettingsTarget {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(scope: crate::settings::SettingScope) -> Self {
+        Self {
+            scope,
+            target_id: None,
+        }
+    }
+}
+
 /// The sessions of one Space that a session list with `shelf_limit` does not send. An archived
 /// session counts only in `sessions`.
 /// `gateway.json` `/$defs/session_shelf_rest`.
@@ -1107,76 +1174,6 @@ pub struct StepRevision {
     /// Bounds: `minimum` 1.
     pub revision: u64,
     pub status: StepStatus,
-}
-
-/// The payload of step.text: text of a field from offset (UTF-16) to its end. It replaces all held
-/// text after offset.
-/// `gateway.json` `/$defs/step_text_payload`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct StepText {
-    /// Bounds: `minLength` 1.
-    pub turn_id: crate::ids::TurnId,
-    /// Bounds: `minLength` 1.
-    pub step_id: crate::ids::StepId,
-    /// Bounds: `minimum` 1.
-    pub base_revision: u64,
-    /// Bounds: `minimum` 1.
-    pub revision: u64,
-    pub field: StepTextField,
-    pub offset: u64,
-    pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run: Option<TraceRun>,
-}
-
-impl StepText {
-    /// The required fields. Each other field is absent.
-    #[must_use]
-    pub const fn new(
-        turn_id: crate::ids::TurnId,
-        step_id: crate::ids::StepId,
-        base_revision: u64,
-        revision: u64,
-        field: StepTextField,
-        offset: u64,
-        text: String,
-    ) -> Self {
-        Self {
-            turn_id,
-            step_id,
-            base_revision,
-            revision,
-            field,
-            offset,
-            text,
-            run: None,
-        }
-    }
-}
-
-/// The payload of step.updated: the whole step. It replaces the held step when its revision is
-/// higher.
-/// `gateway.json` `/$defs/step_updated_payload`.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct StepUpdated {
-    /// Bounds: `minLength` 1.
-    pub turn_id: crate::ids::TurnId,
-    pub step: Step,
-    /// The step before this one. A client that holds another revision or status reads that step.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub previous: Option<StepRevision>,
-}
-
-impl StepUpdated {
-    /// The required fields. Each other field is absent.
-    #[must_use]
-    pub const fn new(turn_id: crate::ids::TurnId, step: Step) -> Self {
-        Self {
-            turn_id,
-            step,
-            previous: None,
-        }
-    }
 }
 
 /// `gateway.json` `/$defs/step/properties/user_input/items`.

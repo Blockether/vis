@@ -9,6 +9,7 @@ use std::{
     task::Poll,
 };
 use tokio::{io::AsyncReadExt, net::UnixStream, time::timeout};
+use vis_contract::event::{Payload, TitleUpdated};
 use vis_events::{Hub, Sse, StreamClock};
 use vis_gateway_core::events::ByteStream;
 
@@ -32,16 +33,9 @@ struct Replay {
 }
 impl Replay {
     fn publish(&self, title: &str) {
-        let fields = [("title".into(), title.into())].into_iter().collect();
-        self.hub
-            .publish(
-                vis_events::Kind::SessionTitleUpdated,
-                SID,
-                100,
-                fields,
-                true,
-            )
-            .unwrap();
+        let updated = TitleUpdated::new(title.into());
+        let updated = Payload::SessionTitleUpdated(updated);
+        self.hub.publish(SID, 100, &updated, true).unwrap();
     }
 }
 impl Feed for Replay {

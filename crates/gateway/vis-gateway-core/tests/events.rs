@@ -7,8 +7,9 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::sse::{self, Decoder, Item};
+use vis_contract::event::{SessionCreated, SessionDeleted, TitleUpdated};
 use vis_contract::view::{ViewEvent, ViewEventKind, ViewEvents};
-use vis_events::{Fields, Kind};
+use vis_events::{Kind, Payload};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -103,15 +104,13 @@ fn json_body(response: Response) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+fn title(text: &str) -> Payload {
+    Payload::SessionTitleUpdated(TitleUpdated::new(text.into()))
+}
+
 fn emit(gw: &Gateway, sid: &str) {
     gw.events()
-        .publish(
-            Kind::SessionTitleUpdated,
-            sid,
-            10_000,
-            json!({"title":"Ready"}).as_object().unwrap().clone(),
-            true,
-        )
+        .publish(sid, 10_000, &title("Ready"), true)
         .unwrap();
 }
 

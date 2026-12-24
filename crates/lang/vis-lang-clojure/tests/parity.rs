@@ -7,8 +7,9 @@
 use serde_json::{Value, json};
 use vis_extension::Error;
 use vis_lang_clojure::{
+    answer::{Repl, read},
     declaration, map,
-    request::{self, Plan},
+    request::{self, Args, Plan},
 };
 
 /// The words a fault carries to the caller.
@@ -80,7 +81,8 @@ fn every_case_sends_the_request_the_other_implementations_send() {
             continue;
         };
         let code = evaluated(&entry, &args);
-        let targets: Vec<String> = request::list(&args, "paths");
+        let args: Args = read(args);
+        let targets = request::list(&args.paths);
         let plan = Plan {
             targets: &targets,
             code: &code,
@@ -114,6 +116,7 @@ fn the_verb_of_every_tool_is_the_one_the_library_answers() {
             continue;
         };
         let code = evaluated(&entry, &args);
+        let args: Args = read(args);
         let plan = Plan {
             targets: &[],
             code: &code,
@@ -140,10 +143,13 @@ fn formatting_without_paths_or_source_is_refused() {
         .expect("the fixture has the case");
     let row = declaration::row("format").expect("declared");
     let args = declaration::normalize(row, arguments(&refused)).expect("the arguments are typed");
-    let error = request::ask("format", &args, &Plan::default()).expect_err("it is refused");
+    let error = request::ask("format", &read(args), &Plan::default()).expect_err("it is refused");
     assert!(said(error).contains("paths or source, not both"));
     let dry = declaration::normalize(row, serde_json::json!({"dry": true})).expect("typed");
-    assert_eq!(request::format_paths(&dry).expect("the project"), ["."]);
+    assert_eq!(
+        request::format_paths(&read(dry)).expect("the project"),
+        ["."]
+    );
 }
 
 #[test]
@@ -170,7 +176,7 @@ fn format_refuses_old_flags_and_unsafe_targets() {
     ] {
         let args = declaration::normalize(row, call.clone()).expect("typed arguments");
         assert!(
-            request::ask("format", &args, &Plan::default()).is_err(),
+            request::ask("format", &read(args), &Plan::default()).is_err(),
             "{call}"
         );
     }
@@ -180,15 +186,16 @@ fn format_refuses_old_flags_and_unsafe_targets() {
 fn formatted_files_report_what_changed_and_what_was_written() {
     let files = fixtures()
         .into_iter()
-        .find_map(|entry| entry["answers"]["format"]["files"].as_array().cloned())
+        .map(|entry| entry["answers"]["format"]["files"].clone())
+        .find(Value::is_array)
         .expect("the fixture has formatted files");
-    let result = map::format_files(&files);
+    let result = map::format_files(read(files));
     assert_eq!(result.changed, ["src/a.clj"]);
     assert_eq!(result.unchanged, ["src/b.clj"]);
     assert!(result.is_written);
     assert_eq!(result.language, "clojure");
     let dry = json!([{"path": "src/a.clj", "changed": true, "wrote": false}]);
-    let preview = map::format_files(dry.as_array().unwrap());
+    let preview = map::format_files(read(dry));
     assert_eq!(preview.changed, ["src/a.clj"]);
     assert!(!preview.is_written);
 }
@@ -196,7 +203,7 @@ fn formatted_files_report_what_changed_and_what_was_written() {
 #[test]
 fn a_lint_keeps_the_findings_its_linter_reported() {
     let entry = case("check", "lint");
-    let result = map::lint(&entry["answers"]["lint"]);
+    let result = map::lint(read(entry["answers"]["lint"].clone()));
     assert_eq!(result.files, 1);
     assert_eq!(result.chosen_by, "clj-kondo + compiler");
     assert_eq!(result.diagnostics.len(), 2);
@@ -213,7 +220,8 @@ fn a_lint_keeps_the_findings_its_linter_reported() {
 #[test]
 fn a_test_run_counts_its_cases_and_keeps_its_coverage() {
     let entry = case("run_tests", "test");
-    let result = map::test_result(&entry["answers"]["test"], 12, "/project").expect("it ran");
+    let answer = read(entry["answers"]["test"].clone());
+    let result = map::test_result(answer, 12, "/project").expect("it ran");
     assert_eq!(result.total, 2);
     assert_eq!((result.passed, result.failed, result.skipped), (1, 1, 1));
     assert!(!result.is_passed);
@@ -238,14 +246,15 @@ fn a_runner_that_never_started_is_a_setup_error() {
                 && entry["answers"]["test"]["error"] == "No Lazytest runner."
         })
         .expect("the fixture has the case");
-    let said = map::test_result(&entry["answers"]["test"], 1, "/project").expect_err("no test ran");
+    let answer = read(entry["answers"]["test"].clone());
+    let said = map::test_result(answer, 1, "/project").expect_err("no test ran");
     assert!(said.contains("No Lazytest runner."), "{said}");
 }
 
 #[test]
 fn a_stopped_repl_says_why_its_last_start_failed() {
     let entry = case("repl_status", "repl:status");
-    let session = map::session(&entry["answers"]["repl:status"], "/project");
+    let session = map::session(read(entry["answers"]["repl:status"].clone()), "/project");
     assert!(!session.is_running);
     assert_eq!(session.state, "stopped");
     assert!(
@@ -263,7 +272,10 @@ fn a_repl_session_reports_all_four_states() {
         ("busy", "busy", true),
         ("down", "stopped", false),
     ] {
-        let session = map::session(&json!({"result": "status", "status": status}), "/project");
+        let session = map::session(
+            read(json!({"result": "status", "status": status})),
+            "/project",
+        );
         assert_eq!(session.state, state);
         assert_eq!(session.is_running, is_running);
     }
@@ -278,7 +290,7 @@ fn a_failed_evaluation_names_its_exception() {
             answer["status"].as_array().is_some().then_some(answer)
         })
         .expect("the fixture has a failed evaluation");
-    let result = map::repl_result(&answer, "/project", "(/ 1 0)", 1100, vec![]);
+    let result = map::repl_result(read(answer), "/project", "(/ 1 0)", 1100, vec![]);
     assert!(
         result.error.contains("ArithmeticException"),
         "{}",
@@ -296,7 +308,13 @@ fn an_evaluation_that_timed_out_keeps_reading() {
                 && entry["answers"]["repl-eval"]["timed_out"] == true
         })
         .expect("the fixture has the case");
-    let result = map::repl_result(&entry["answers"]["repl-eval"], "/project", "x", 10, vec![]);
+    let result = map::repl_result(
+        read(entry["answers"]["repl-eval"].clone()),
+        "/project",
+        "x",
+        10,
+        vec![],
+    );
     assert!(!result.is_running);
     assert!(
         result.error.contains("Timed out after 10 ms"),
@@ -315,10 +333,10 @@ fn code_that_cannot_be_repaired_is_not_evaluated() {
                 .is_some_and(|repair| repair.get("problem").is_some())
         })
         .expect("the fixture has the case");
-    let problem = &entry["repair"]["problem"];
-    let why = problem["why"].as_str().unwrap_or_default();
-    let session = map::session(&Value::Null, "/project");
-    let result = map::refused("(defn add2 [x]", problem, why, &session);
+    let problem = read(entry["repair"]["problem"].clone());
+    let session = map::session(Repl::default(), "/project");
+    let result = map::refused("(defn add2 [x]", problem, session);
+    assert!(result.error.contains("it closes more than it opens"));
     assert!(
         result.error.contains("Unmatched delimiter"),
         "{}",
@@ -338,13 +356,13 @@ fn long_test_logs_keep_the_cause_and_summary_within_budget() {
     let mut entry = case("run_tests", "test");
     let answer = &mut entry["answers"]["test"];
     answer["output"] = json!(format!("{}1 failed", "ż".repeat(8000)));
-    let result = map::test_result(answer, 12, "/project").unwrap();
+    let result = map::test_result(read(answer.clone()), 12, "/project").unwrap();
     assert!(result.output.chars().count() <= 4000);
     assert!(result.output.ends_with("1 failed"));
     assert_eq!(result.failures[0].test, "has-label");
     assert!(result.coverage.is_some());
     let setup = json!({"error":"Missing runner", "output":answer["output"]});
-    let error = map::test_result(&setup, 1, "/project").unwrap_err();
+    let error = map::test_result(read(setup), 1, "/project").unwrap_err();
     assert!(error.chars().count() <= 1000);
     assert!(error.contains("Missing runner"));
 }
@@ -352,10 +370,10 @@ fn long_test_logs_keep_the_cause_and_summary_within_budget() {
 #[test]
 fn keyword_selects_one_var() {
     let args = json!({"keyword":"x-test/adds"});
-    let ask = request::ask("run_tests", &args, &Plan::default()).unwrap();
+    let ask = request::ask("run_tests", &read(args), &Plan::default()).unwrap();
     assert_eq!(ask.arg["vars"], json!(["x-test/adds"]));
     let args = json!({"vars":["one"],"keyword":"two"});
-    assert!(request::ask("run_tests", &args, &Plan::default()).is_err());
+    assert!(request::ask("run_tests", &read(args), &Plan::default()).is_err());
 }
 
 #[test]
@@ -364,7 +382,7 @@ fn scope_comes_from_explicit_selectors() {
     assert!(declaration::normalize(row, json!({"affected": true})).is_err());
     let args = declaration::normalize(row, json!({"paths": "test/a_test.clj", "keyword": "adds"}))
         .unwrap();
-    let ask = request::ask("run_tests", &args, &Plan::default()).unwrap();
+    let ask = request::ask("run_tests", &read(args), &Plan::default()).unwrap();
     assert_eq!(ask.arg["paths"], json!(["test/a_test.clj"]));
     assert_eq!(ask.arg["vars"], json!(["adds"]));
 }
@@ -378,6 +396,6 @@ fn refresh_refuses_missing_or_malformed_namespace_names() {
         json!(["app.core", ""]),
     ] {
         let args = json!({"namespaces": names});
-        assert!(request::ask("repl_refresh", &args, &Plan::default()).is_err());
+        assert!(request::ask("repl_refresh", &read(args), &Plan::default()).is_err());
     }
 }

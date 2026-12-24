@@ -1,6 +1,6 @@
 //! Translate rustc spans back to the submitted text. Generated storage,
 //! imports from earlier cells and inference code have no user coordinates.
-use serde_json::Value;
+use crate::cargo_json::{Message, Severity};
 
 #[derive(Default)]
 pub(super) struct Section {
@@ -55,47 +55,42 @@ impl Locations {
         Some(format!("line {line}, column {col}\n{text}\n{pad}^"))
     }
 
-    pub fn explain(&self, user: &str, file: &str, msg: &Value) -> String {
+    pub(crate) fn explain(&self, user: &str, file: &str, msg: &Message) -> String {
         let mut out = String::new();
-        if msg["level"] != "error"
-            || msg["message"]
-                .as_str()
-                .is_some_and(|s| s.starts_with("aborting due to "))
+        let said = msg.message.as_deref();
+        if msg.level != Some(Severity::Error)
+            || said.is_some_and(|s| s.starts_with("aborting due to "))
         {
             return out;
         }
-        if let Some(id) = msg["code"]["code"].as_str() {
+        if let Some(id) = &msg.code.code {
             out += &format!("{id}: ");
         }
-        out += msg["message"].as_str().unwrap_or("Rust compilation failed");
+        out += said.unwrap_or("Rust compilation failed");
         out.push('\n');
-        for span in msg["spans"].as_array().into_iter().flatten() {
+        for span in &msg.spans {
             let mut site = span;
-            while let Some(parent) = site["expansion"]["span"].as_object() {
-                site = &site["expansion"]["span"];
-                if parent.get("file_name").is_some_and(|v| v == file) {
+            while let Some(parent) = &site.expansion {
+                site = &parent.span;
+                if site.file_name.as_deref() == Some(file) {
                     break;
                 }
             }
-            if site["file_name"] != file {
+            if site.file_name.as_deref() != Some(file) {
                 continue;
             }
-            if let Some(at) = site["byte_start"]
-                .as_u64()
-                .and_then(|b| usize::try_from(b).ok())
-                .and_then(|b| self.excerpt(user, b))
-            {
+            if let Some(at) = site.byte_start.and_then(|b| self.excerpt(user, b)) {
                 out += &at;
-                if let Some(reason) = span["label"].as_str() {
+                if let Some(reason) = &span.label {
                     out.push(' ');
                     out += reason;
                 }
                 out.push('\n');
             }
         }
-        for child in msg["children"].as_array().into_iter().flatten() {
-            if child["level"] == "help"
-                && let Some(hint) = child["message"].as_str()
+        for child in &msg.children {
+            if child.level == Some(Severity::Help)
+                && let Some(hint) = &child.message
             {
                 out += &format!("help: {hint}\n");
             }

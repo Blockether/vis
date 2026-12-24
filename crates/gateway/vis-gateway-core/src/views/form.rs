@@ -1,7 +1,7 @@
 //! Forms: a view that asks a person once and closes with the answer. A form is never stored.
 
 use super::{
-    Owner, Scope, ViewRegistry,
+    Owner, ViewRegistry,
     doors::are_objects,
     id, invalid_patch, logic, materialize,
     node::{Node, find, flatten, submit_scope},
@@ -20,13 +20,13 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
 use vis_contract::{
+    event::{Payload, ViewClosed, ViewOpened},
     open::Object,
     view::{
-        InputAnswer, InputOrigin, InputReason, InputView, OperatorAction, OperatorActionSubmit,
-        ViewOutcome, ViewRefusal,
+        InputAnswer, InputOrigin, InputReason, InputResult, InputView, OperatorAction,
+        OperatorActionSubmit, ViewOutcome, ViewRefusal,
     },
 };
-use vis_events::Kind;
 
 /// How long the owner of a closed form can read its answer.
 const RECEIPT_MS: u64 = 300_000;
@@ -106,15 +106,6 @@ impl Form {
         true
     }
 
-    const fn scope(&self) -> Scope<'_> {
-        Scope {
-            kind: "input",
-            id: self.view.id.as_str(),
-            sid: Some(self.sid.as_str()),
-            is_durable: true,
-        }
-    }
-
     /// Tell the clients that the form closed. Its answer goes only to its owner.
     async fn publish_closed(
         &self,
@@ -122,9 +113,12 @@ impl Form {
         reason: InputReason,
         now: u64,
     ) -> Result<(), ApiError> {
-        let body = [("result", json!({"reason":reason}))];
-        self.scope()
-            .publish(events, Kind::ViewClose, body, now)
+        let closed = ViewClosed::Input {
+            view_id: self.view.id.clone(),
+            result: InputResult { reason },
+        };
+        events
+            .publish_view(Some(&self.sid), now, Payload::ViewClose(closed), true)
             .await
     }
 
@@ -242,10 +236,14 @@ impl ViewRegistry {
             forms.insert(form.id().to_owned(), form.clone());
         }
         let events = &*gw.services().events;
-        let body = [("view", json!(form.view))];
+        let opened = ViewOpened::Input {
+            view_id: form.view.id.clone(),
+            view: form.view.clone(),
+        };
         let time = || gw.ports().clock.wall_ms();
-        let scope = form.scope();
-        let mut shown = scope.publish(events, Kind::ViewOpen, body, time()).await;
+        let mut shown = events
+            .publish_view(Some(&form.sid), time(), Payload::ViewOpen(opened), true)
+            .await;
         // The form can close first. A client that got the close before the form keeps it open.
         if shown.is_ok()
             && let Some(answer) = form.answer()

@@ -107,6 +107,13 @@ impl Printer {
                 "#[expect(clippy::struct_excessive_bools, reason = \"The contract has them\")]",
             );
         }
+        if fields.is_empty() {
+            self.line("#[expect(");
+            self.line("    clippy::empty_structs_with_brackets,");
+            self.line("    reason = \"Its JSON is an empty object\"");
+            self.line(")]");
+            return self.line(&format!("pub struct {} {{}}", item.name));
+        }
         self.line(&format!("pub struct {} {{", item.name));
         for field in fields {
             self.field(&item.module, field, "    ", "pub ");
@@ -562,6 +569,9 @@ fn joined(variants: &[Variant]) -> Vec<Joined> {
     rows
 }
 
+/// The longest arguments of a call that `rustfmt` keeps on one line.
+const CALL: usize = 60;
+
 /// The code that takes one field of a variant out of the fields of all variants.
 fn taken(field: &Field, is_mixed: bool) -> String {
     let name = ident(field);
@@ -570,11 +580,17 @@ fn taken(field: &Field, is_mixed: bool) -> String {
     } else {
         format!("self.{name}")
     };
-    match (field.is_required, field.is_nullable) {
-        (true, false) => format!("crate::open::needed({value}, {:?})?", field.name),
-        (true, true) => format!("crate::open::needed({value}.given(), {:?})?", field.name),
-        (false, _) => value,
+    let value = match (field.is_required, field.is_nullable) {
+        (true, false) => value,
+        (true, true) => format!("{value}.given()"),
+        (false, _) => return value,
+    };
+    let arguments = format!("{value}, {:?}", field.name);
+    if arguments.len() <= CALL {
+        return format!("crate::open::needed({arguments})?");
     }
+    let arguments = format!("{value},\n                {:?},", field.name);
+    format!("crate::open::needed(\n                {arguments}\n            )?")
 }
 
 fn ident(field: &Field) -> String {

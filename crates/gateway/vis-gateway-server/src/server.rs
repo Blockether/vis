@@ -33,6 +33,7 @@ use tokio::{
     task::JoinSet,
 };
 use vis_codec::lock::Lock;
+use vis_contract::event::SessionVc;
 use vis_gateway_core::{
     Body, BuildKind, Config, DEFAULT_HOST, Gateway, Peer, Ports, Request, Response,
     ports::{BoxFuture, Clock, Random, Readiness, Spawner},
@@ -490,13 +491,10 @@ impl SessionHost for NativeSessionHost {
         })
     }
 
-    fn session_vc(&self, session: String, root: String) -> ApiFuture<'_, Value> {
+    fn session_vc(&self, session: String, root: String) -> ApiFuture<'_, SessionVc> {
         Box::pin(async move {
             Ok(self.turns.as_ref().map_or_else(
-                || {
-                    serde_json::json!({"kind":crate::host::vc::vcs_kind(&root),
-                        "computed_at":null,"stale":false,"computing":false})
-                },
+                || crate::host::vc::unread(crate::host::vc::vcs_kind(&root)),
                 |turns| turns.vc().read(&session, &root),
             ))
         })

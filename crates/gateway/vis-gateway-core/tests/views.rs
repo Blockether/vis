@@ -1312,16 +1312,15 @@ impl vis_gateway_core::services::Events for Slow {
     fn publish_view<'a>(
         &'a self,
         _: Option<&'a str>,
-        kind: vis_events::Kind,
         _: u64,
-        fields: vis_events::Fields,
+        event: vis_events::Payload,
         _: bool,
     ) -> vis_gateway_core::services::ApiFuture<'a, ()> {
-        if kind == vis_events::Kind::ViewOpen {
+        if event.kind() == vis_events::Kind::ViewOpen {
             if let Some(act) = self.act.take() {
                 act();
             }
-            self.opened.lock().push(fields["view"].clone());
+            self.opened.lock().push(json!(event)["view"].clone());
         }
         Box::pin(async { Ok(()) })
     }

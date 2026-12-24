@@ -3,6 +3,7 @@
 use crate::{ApiError, automation::AutomationRunner, services::ApiFuture, store::SessionFacts};
 use serde_json::Value;
 use std::sync::Arc;
+use vis_contract::event::{ExtensionsReloaded, Payload};
 
 pub mod capabilities;
 pub mod client;
@@ -37,11 +38,10 @@ pub async fn reload(
         .events
         .publish_view(
             sid.as_deref(),
-            vis_events::Kind::ExtensionsReloaded,
             g.ports().clock.wall_ms(),
-            [("reload_id".into(), serde_json::json!(id))]
-                .into_iter()
-                .collect(),
+            Payload::ExtensionsReloaded(ExtensionsReloaded {
+                reload_id: id.clone(),
+            }),
             sid.is_some(),
         )
         .await?;

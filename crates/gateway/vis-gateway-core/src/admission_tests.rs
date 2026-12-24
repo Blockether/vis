@@ -248,9 +248,8 @@ impl Events for Bus {
     fn publish_view<'a>(
         &'a self,
         _: Option<&'a str>,
-        _: vis_events::Kind,
         _: u64,
-        _: vis_events::Fields,
+        _: vis_events::Payload,
         _: bool,
     ) -> services::ApiFuture<'a, ()> {
         Box::pin(async move {
@@ -519,11 +518,12 @@ fn revocation_stops_a_suspended_extension_stream_open() {
             Arc::new(move || live.load(Ordering::SeqCst))
         })
         .unwrap();
-    assert!(
-        gw.events()
-            .hold_notice(A, vis_events::Fields::new())
-            .is_none()
-    );
+    use vis_contract::{
+        event::Notification,
+        gateway::{NoticeLevel, Reach},
+    };
+    let notice = Notification::new("Ready".into(), NoticeLevel::Info, Reach::Session);
+    assert!(gw.events().hold_notice(A, notice).is_none());
     source.pause_notice.store(true, Ordering::SeqCst);
     let mut open = std::pin::pin!(scope.stream(0));
     let mut cx = Context::from_waker(Waker::noop());

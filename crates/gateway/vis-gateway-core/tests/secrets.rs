@@ -339,12 +339,11 @@ impl Events for Sequencer {
     fn publish_view<'a>(
         &'a self,
         _: Option<&'a str>,
-        kind: vis_events::Kind,
         _: u64,
-        _: vis_events::Fields,
+        event: vis_events::Payload,
         _: bool,
     ) -> ApiFuture<'a, ()> {
-        self.kinds.lock().push(kind);
+        self.kinds.lock().push(event.kind());
         Box::pin(async { Ok(()) })
     }
 }

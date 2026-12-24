@@ -333,6 +333,14 @@ impl InputOrigin {
     }
 }
 
+/// Public input close receipt. Submitted values and secret handles are returned only to the waiting
+/// extension, never to the event stream.
+/// `view.json` `/$defs/input_result`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct InputResult {
+    pub reason: InputReason,
+}
+
 /// Public input View projection. Routing, validation rules and secret-storage flags stay at the
 /// host; created_at and origin are engine stamps.
 /// `view.json` `/$defs/input_view`.
@@ -363,6 +371,58 @@ pub struct InputView {
     pub created_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<InputOrigin>,
+}
+
+/// Public live close receipt. SSE may omit the already-streamed view; consumers retain the picture
+/// assembled from open and patch events. Journal polling may include the settled view.
+/// `view.json` `/$defs/live_close`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LiveClose {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub view_id: String,
+    pub is_completed: bool,
+    pub reason: SettlementReason,
+    pub is_from_human: bool,
+    /// Bounds: `minLength` 1, `maxLength` 500.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<ViewPicture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elided: Option<Vec<Elided>>,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_id: Option<String>,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl LiveClose {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        view_id: String,
+        is_completed: bool,
+        reason: SettlementReason,
+        is_from_human: bool,
+    ) -> Self {
+        Self {
+            view_id,
+            is_completed,
+            reason,
+            is_from_human,
+            note: None,
+            view: None,
+            elided: None,
+            summary: None,
+            artifact_id: None,
+            error: None,
+        }
+    }
 }
 
 /// Host-stamped Activity invocation and optional persistent history that own a live view.

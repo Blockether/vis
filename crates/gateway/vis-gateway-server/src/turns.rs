@@ -6,7 +6,11 @@ use vis_contract::{
     agents::{Agent, AgentStatus},
     content::Block,
     council::{CouncilEntry, CouncilMemberState, CouncilOrigin, CouncilScope, CouncilSource},
-    gateway::{self, IterationAttachment, StepRevision, StepUserInput, TurnCost, TurnList},
+    event::{GoalUpdated, Payload, TurnEnded, TurnFile},
+    gateway::{
+        self, IterationAttachment, StepRevision, StepUserInput, TurnCost, TurnList,
+        TurnSettledStatus as Settled,
+    },
     nullable::Nullable,
     provider::Pricing,
 };
@@ -54,13 +58,11 @@ use vis_engine::{
     driver::{self, Cancel, Ports, Record, Run, RunError, RunResult, TurnPlan},
     prompt::{self, Guide, Runtime},
     queue::{
-        self, Admission, Event, Landing, QueueEffects, QueueError, SessionQueue, Status,
-        Submission, Turn,
+        self, Admission, Landing, QueueEffects, QueueError, SessionQueue, Status, Submission, Turn,
     },
     reducer::AnswerGate,
     transcript::text_message,
 };
-use vis_events::Kind;
 use vis_gateway_core::turns::terminal_fields;
 use vis_gateway_core::{
     ApiError, Gateway, Response,
@@ -588,25 +590,15 @@ impl NativeTurns {
         }
     }
 
-    async fn publish(&self, sid: &str, event: Event) -> Result<(), RunError> {
-        let Value::Object(payload) = event.payload else {
-            return Err(RunError::Events("Expected event fields.".into()));
-        };
-        let observed = if event.kind == "chunk.response-parse" {
-            self.0.events.publish_parse(sid, payload).await
-        } else {
-            let Some(kind) = Kind::from_name(event.kind) else {
-                return Err(RunError::Events(format!("Unknown event: {}", event.kind)));
-            };
-            self.0
-                .events
-                .publish_turn(sid, kind, payload, kind != Kind::TurnProgress)
-                .await
-        };
-        observed.map_err(|e| RunError::Events(format!("{e:?}")))?;
-        Ok(())
+    // An event is large. In a box it does not make the future of the whole turn larger.
+    fn publish<'a>(&'a self, sid: &'a str, event: Payload) -> BoxFuture<'a, Result<(), RunError>> {
+        let is_kept = !matches!(event, Payload::TurnProgress(_));
+        Box::pin(async move {
+            let sent = self.0.events.publish_turn(sid, event, is_kept).await;
+            sent.map_err(|e| RunError::Events(format!("{e:?}")))
+        })
     }
-    async fn effects(&self, sid: &str, effects: Vec<Event>) -> Result<(), ApiError> {
+    async fn effects(&self, sid: &str, effects: Vec<Payload>) -> Result<(), ApiError> {
         for event in effects {
             self.publish(sid, event).await.map_err(run_error)?;
         }
@@ -622,12 +614,8 @@ impl NativeTurns {
         accepts_audio: &(dyn Fn(&str) -> bool + Sync),
     ) -> Message {
         let mut message = text_message(Role::User, request).with_kind(MessageKind::UserRequest);
-        let mut descriptors = Vec::new();
         attach_files(&mut message, &mut attachments, accepts_audio);
-        for mut attachment in attachments {
-            attachment.remove("base64");
-            descriptors.push(Value::Object(attachment));
-        }
+        let descriptors: Vec<_> = attachments.iter().map(turn_file).collect();
         audio::prepare(self, run, Some(id), &descriptors)
             .await
             .attach(&mut message);
@@ -783,17 +771,12 @@ impl NativeTurns {
                 base.messages
                     .push(text_message(Role::User, &turn.input.request).with_kind(MessageKind::UserRequest));
             }
-            let mut attachment_descriptors = Vec::new();
-            if let Some(user) = base.messages.last_mut() {
+            let attachment_descriptors: Vec<TurnFile> = if let Some(user) = base.messages.last_mut() {
                 attach_files(user, &mut turn.input.attachments, &*execution.accepts_audio);
-                for row in &turn.input.attachments {
-                    let descriptor = ["filename", "media_type", "reference", "kind", "size", "native_input", "origin"]
-                        .into_iter()
-                        .filter_map(|k| row.get(k).map(|v| (k.to_owned(), v.clone())))
-                        .collect();
-                    attachment_descriptors.push(Value::Object(descriptor));
-                }
-            }
+                turn.input.attachments.iter().map(turn_file).collect()
+            } else {
+                Vec::new()
+            };
             let summaries = public_work
                 && match this.gateway() {
                     Some(gw) => gw.thinking_summaries(leader.unwrap_or(&sid)).await.unwrap_or_default(),
@@ -976,9 +959,9 @@ impl NativeTurns {
             let (landing, count, content) = match result {
                 Ok(RunResult::Terminal(value)) => (
                     match value.status {
-                        Status::Cancelled => Landing::UserCancelled,
-                        Status::Completed => Landing::Completed,
-                        Status::Suspended => Landing::Suspended,
+                        Settled::Cancelled => Landing::UserCancelled,
+                        Settled::Completed => Landing::Completed,
+                        Settled::Suspended => Landing::Suspended,
                         _ => Landing::Failed,
                     },
                     value.iteration_count,
@@ -994,7 +977,7 @@ impl NativeTurns {
                             turn_id: id.clone(),
                             run_id,
                         },
-                        Status::Failed,
+                        Settled::Failed,
                     )
                     .await;
                     (Landing::Failed, 0, vec![])
@@ -1254,6 +1237,11 @@ fn mark_audio(row: &mut serde_json::Map<String, Value>, accepts: &(dyn Fn(&str) 
     {
         row.insert("native_input".into(), true.into());
     }
+}
+
+/// The file as the events name it, without its bytes.
+fn turn_file(row: &serde_json::Map<String, Value>) -> TurnFile {
+    serde::Deserialize::deserialize(row).unwrap_or_default()
 }
 
 /// Add the files of a message: first the sounds, then the pictures, as the history does.
@@ -2033,7 +2021,7 @@ impl NativeTurns {
                                 turn_id: tid.clone(),
                                 run_id,
                             };
-                            if self.settle_lost_turn(run, Status::Cancelled).await {
+                            if self.settle_lost_turn(run, Settled::Cancelled).await {
                                 return Ok(Response::json(
                                     200,
                                     &json!({"status":"cancelled","turn_id":tid}),
@@ -2224,7 +2212,7 @@ impl NativeTurns {
             .unwrap_or_default();
         let health = with_side_costs(health, &warms, &side);
         let suspended = matches!(&record, Record::End { outcome, .. }
-            if outcome.status == Status::Suspended);
+            if outcome.status == Settled::Suspended);
         let selected = self.cancelled_route(run, &record).await;
         let result = self
             .0
@@ -2281,7 +2269,7 @@ impl NativeTurns {
     /// The route that the user selected, for a turn that ends as cancelled.
     async fn cancelled_route(&self, run: &Run, record: &Record) -> Option<canonical::Route> {
         let is_cancelled = matches!(record, Record::End { outcome, .. }
-            if outcome.status == Status::Cancelled);
+            if outcome.status == Settled::Cancelled);
         if !is_cancelled {
             return None;
         }
@@ -2364,12 +2352,12 @@ impl NativeTurns {
     }
 }
 impl driver::Events for NativeTurns {
-    fn emit<'a>(&'a self, run: &'a Run, event: Event) -> BoxFuture<'a, Result<(), RunError>> {
+    fn emit<'a>(&'a self, run: &'a Run, event: Payload) -> BoxFuture<'a, Result<(), RunError>> {
         Box::pin(self.publish_run(run, event))
     }
 }
 impl NativeTurns {
-    async fn publish_run(&self, run: &Run, event: Event) -> Result<(), RunError> {
+    async fn publish_run(&self, run: &Run, event: Payload) -> Result<(), RunError> {
         let current = self
             .0
             .runs
@@ -2382,14 +2370,11 @@ impl NativeTurns {
         if !current {
             return Err(RunError::StaleRun);
         }
-        let has_started = event.kind == "turn.started";
-        let has_ended = matches!(
-            event.kind,
-            "turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted"
-        );
-        if has_ended {
-            let content = event.payload.get("content").cloned();
-            self.land(run, content.and_then(Block::read_all)).await;
+        let has_started = matches!(event, Payload::TurnStarted(_));
+        let end = event.turn_end();
+        let has_ended = end.is_some();
+        if let Some(end) = end {
+            self.land(run, end.content.clone()).await;
         }
         self.publish(&run.session_id, event).await?;
         if has_ended {
@@ -2483,8 +2468,8 @@ impl NativeTurns {
 
     /// End a turn that no run task holds: save its end and tell the clients.
     /// False when the store refuses the end.
-    async fn settle_lost_turn(&self, run: Run, status: Status) -> bool {
-        let error = (status == Status::Failed).then(|| "Cannot complete turn.".to_owned());
+    async fn settle_lost_turn(&self, run: Run, status: Settled) -> bool {
+        let error = (status == Settled::Failed).then(|| "Cannot complete turn.".to_owned());
         let record = Record::End {
             outcome: vis_engine::reducer::Outcome {
                 status,
@@ -2508,15 +2493,9 @@ impl NativeTurns {
             }
         };
         self.0.events.record_turn(&run.session_id, &finish);
-        let kind = if status == Status::Cancelled {
-            "turn.cancelled"
-        } else {
-            "turn.failed"
-        };
-        let mut payload = json!({"turn_id":run.turn_id,"status":status,"subagent":false});
-        if let Some(error) = error {
-            payload["error"] = json!(error);
-        }
+        let mut end = TurnEnded::new(run.turn_id.as_str().into(), status);
+        end.subagent = Some(false);
+        end.error = error;
         // The end names each step, so a client reads the ones that it missed.
         match self
             .0
@@ -2525,18 +2504,14 @@ impl NativeTurns {
             .await
         {
             Ok(Some(steps)) => {
-                let steps: Vec<_> = steps.iter().map(StepRevision::from).collect();
-                payload["steps"] = json!(steps);
+                end.steps = Some(steps.iter().map(StepRevision::from).collect());
             }
             Ok(None) => {}
             Err(store) => {
                 glog!(session = run.session_id; "Cannot read the steps of turn {}: {store:?}", run.turn_id);
             }
         }
-        if let Err(error) = self
-            .publish(&run.session_id, Event::new(kind, payload))
-            .await
-        {
+        if let Err(error) = self.publish(&run.session_id, end.into()).await {
             glog!(session = run.session_id; "Cannot publish the end of turn {}: {error:?}", run.turn_id);
         }
         true
@@ -2854,7 +2829,7 @@ impl driver::Policy for TurnPolicy {
         &self,
         run: &Run,
         _: Option<&canonical::Route>,
-        attachments: &[Value],
+        attachments: &[TurnFile],
     ) -> vis_engine::media::Media {
         audio::prepare(&self.host, run, None, attachments).await
     }
@@ -2899,7 +2874,7 @@ impl driver::Policy for TurnPolicy {
         }
         if let Some(error) = self.context_failed {
             return Ok(Some(vis_engine::reducer::Outcome {
-                status: Status::Failed,
+                status: Settled::Failed,
                 content: vec![],
                 error: Some(error.into()),
                 iteration_count: 0,
@@ -2914,7 +2889,7 @@ impl driver::Policy for TurnPolicy {
             Err(error) => {
                 glog!(session = self.sid; "Cannot check the session goal: {error:?}");
                 Some(driver::Halt {
-                    status: Status::Failed,
+                    status: Settled::Failed,
                     content: vec![],
                     error: Some("Cannot check the session goal.".into()),
                 })
@@ -3007,7 +2982,7 @@ impl driver::Policy for TurnPolicy {
         }
     }
 
-    async fn finished_goal(&self, _: &Run, status: Status) {
+    async fn finished_goal(&self, _: &Run, status: Settled) {
         if let Err(error) = goals::account(self, |current, owner, now| {
             current.pause_on_failure(owner, status, now)
         })
@@ -3638,9 +3613,12 @@ mod tests {
             },
         );
         assert_eq!(turns.status_running_count(), 1);
-        driver::Events::emit(&turns, &run, Event::new("turn.cancelled", json!({
-            "turn_id": run.turn_id, "status": "cancelled", "request_kind": "user", "created_at": 10,
-        }))).await.unwrap();
+        let mut end = TurnEnded::new(run.turn_id.as_str().into(), Settled::Cancelled);
+        end.request_kind = Some(gateway::RequestKind::User);
+        end.created_at = Some(10);
+        driver::Events::emit(&turns, &run, end.into())
+            .await
+            .unwrap();
         let counts = (turns.status_running_count(), turns.running_count());
         let state = turns.session(&sid);
         let mut next = std::pin::pin!(Session::lock_for(&state, Operation::Submit));

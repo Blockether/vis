@@ -1,4 +1,5 @@
 use super::*;
+use vis_contract::gateway::{NoticeLevel, Reach};
 use vis_guest::native::discover_installed;
 
 fn path(name: &str) -> PathBuf {
@@ -614,11 +615,11 @@ async def proof() -> str:
             let notices = gateway.events().take_notices("metadata-proof");
             assert_eq!(notices.len(), 1);
             let notice = &notices[0];
-            assert_eq!(notice["text"], "Worker notice");
-            assert_eq!(notice["extension"], "metadata");
-            assert_eq!(notice["level"], "success");
-            assert_eq!(notice["scope"], "session");
-            assert_eq!(notice["notice_id"], "metadata-test");
+            assert_eq!(notice.text, "Worker notice");
+            assert_eq!(notice.extension.as_deref(), Some("metadata"));
+            assert_eq!(notice.level, NoticeLevel::Success);
+            assert_eq!(notice.scope, Reach::Session);
+            assert_eq!(notice.notice_id.as_deref(), Some("metadata-test"));
         } else {
             assert_eq!(value, want, "{id}");
         }

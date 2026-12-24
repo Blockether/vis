@@ -8,6 +8,10 @@ use std::{
 };
 use vis_contract::{
     content::Block,
+    event::{
+        Payload, QueuePaused as Paused, QueueResumed, TurnDeleted, TurnDrained, TurnEdited,
+        TurnMoved, TurnQueued, TurnSent,
+    },
     gateway::{
         self, AttachmentPreview, QueuePaused, RequestKind, StepUserInput, TurnEditHold, TurnRole,
     },
@@ -17,18 +21,6 @@ use vis_gateway_core::ApiError;
 
 mod preview;
 pub use preview::{attachment_previews, format_bytes, request_previews};
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Event {
-    pub kind: &'static str,
-    pub payload: Value,
-}
-
-impl Event {
-    pub fn new(kind: &'static str, payload: Value) -> Self {
-        Self { kind, payload }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmissionError {
@@ -193,11 +185,53 @@ pub struct Presentation {
     pub edit: Option<EditHold>,
 }
 
+impl EditHold {
+    /// The hold for other clients: its end, without its token.
+    const fn shown(&self) -> TurnEditHold {
+        TurnEditHold {
+            expires_at: self.expires_at,
+        }
+    }
+}
+
+impl Presentation {
+    fn previews(&self) -> Option<Vec<AttachmentPreview>> {
+        let rows = &self.attachment_previews;
+        (!rows.is_empty()).then(|| rows.clone())
+    }
+}
+
 impl Turn {
+    /// The event of a turn that waits for its `deliver`.
+    fn queued(&self, deliver: Deliver) -> Payload {
+        let shown = &self.presentation;
+        let mut row = TurnQueued::new(self.turn_id.as_str().into(), shown.request.clone(), deliver);
+        row.idempotency_key.clone_from(&shown.idempotency_key);
+        row.display_request.clone_from(&shown.display_request);
+        row.request_preview.clone_from(&shown.request_preview);
+        row.attachment_previews = shown.previews();
+        Payload::TurnQueued(row)
+    }
+
+    /// The event of a change of this queued turn. Another client must not learn the token that
+    /// owns the hold.
+    fn edited(&self) -> Payload {
+        let shown = &self.presentation;
+        let mut row = TurnEdited::new(
+            self.turn_id.as_str().into(),
+            shown.request.clone(),
+            self.deliver.unwrap_or_default(),
+        );
+        row.display_request.clone_from(&shown.display_request);
+        row.request_preview.clone_from(&shown.request_preview);
+        row.attachment_previews = shown.previews();
+        row.edit = shown.edit.as_ref().map(EditHold::shown);
+        Payload::TurnQueuedUpdated(row)
+    }
+
     /// The turn as the routes give it. The edit hold names its end, never its token.
     pub fn wire(&self) -> gateway::Turn {
         let shown = &self.presentation;
-        let previews = &shown.attachment_previews;
         gateway::Turn {
             role: Some(TurnRole::Assistant),
             content: Some(self.content.clone().unwrap_or_default()),
@@ -216,10 +250,8 @@ impl Turn {
             idempotency_key: shown.idempotency_key.clone(),
             display_request: shown.display_request.clone(),
             request_preview: shown.request_preview.clone(),
-            attachment_previews: (!previews.is_empty()).then(|| previews.clone()),
-            edit: shown.edit.as_ref().map(|hold| TurnEditHold {
-                expires_at: hold.expires_at,
-            }),
+            attachment_previews: shown.previews(),
+            edit: shown.edit.as_ref().map(EditHold::shown),
             ..gateway::Turn::new(
                 self.turn_id.as_str().into(),
                 self.session_id.as_str().into(),
@@ -318,7 +350,7 @@ impl Accepted {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QueueEffects {
-    pub events: Vec<Event>,
+    pub events: Vec<Payload>,
     /// Launch after committing this transition. The queue holds the running slot.
     pub launch: Option<String>,
 }
@@ -674,7 +706,7 @@ impl Delivery {
 pub struct SendNow {
     pub marked: Vec<String>,
     pub skipped: Vec<(String, &'static str)>,
-    pub events: Vec<Event>,
+    pub events: Vec<Payload>,
 }
 
 pub fn command_request(text: &str) -> bool {
@@ -694,7 +726,7 @@ pub struct Cancellation {
     pub http_status: u16,
     pub response: Value,
     pub turn_to_signal: Option<String>,
-    pub events: Vec<Event>,
+    pub events: Vec<Payload>,
 }
 
 impl SessionQueue {
@@ -761,10 +793,7 @@ impl SessionQueue {
         turn.started_at = None;
         turn.queued_at.get_or_insert(now);
         turn.deliver = Some(Deliver::TurnEnd);
-        let mut payload = presentation_json(&turn.presentation);
-        payload["turn_id"] = json!(id);
-        payload["deliver"] = json!(Deliver::TurnEnd);
-        effects.events.push(Event::new("turn.queued", payload));
+        effects.events.push(turn.queued(Deliver::TurnEnd));
     }
 
     /// True while a client holds the queued turn `id` for editing.
@@ -984,15 +1013,12 @@ impl SessionQueue {
         let mut effects = QueueEffects::default();
         if queued {
             self.queue.push_back(turn_id.clone());
-            let mut payload = presentation_json(&turn.presentation);
-            payload["turn_id"] = json!(turn_id);
-            payload["deliver"] = json!(deliver);
-            effects.events.push(Event::new("turn.queued", payload));
+            effects.events.push(turn.queued(deliver));
         } else {
             if self.paused.take().is_some() {
                 effects
                     .events
-                    .push(Event::new("queue.resumed", json!({"is_auto": true})));
+                    .push(Payload::QueueResumed(QueueResumed { is_auto: true }));
             }
             self.running = Some(turn_id.clone());
             effects.launch = Some(turn_id.clone());
@@ -1024,7 +1050,7 @@ impl SessionQueue {
         id: &str,
         mut edit: QueueEdit,
         now: u64,
-    ) -> Result<Vec<Event>, QueueError> {
+    ) -> Result<Vec<Payload>, QueueError> {
         validate_edit(&edit)?;
         self.guard_edit(
             id,
@@ -1042,7 +1068,7 @@ impl SessionQueue {
         let mut events = Vec::new();
         let changed = self.queued_turn_mut(id)?.apply(&mut edit, hold, release);
         if changed && let Some(turn) = self.turns.get(id) {
-            events.push(updated(turn));
+            events.push(turn.edited());
         }
         if let Some(position) = edit.queue_position
             && let Some(from) = self.queue.iter().position(|v| v == id)
@@ -1052,10 +1078,9 @@ impl SessionQueue {
                 && let Some(moved) = self.queue.remove(from)
             {
                 self.queue.insert(to, moved);
-                events.push(Event::new(
-                    "turn.queued.moved",
-                    json!({"turn_id": id, "queue": self.queue}),
-                ));
+                let queue = self.queue.iter().map(|id| id.as_str().into()).collect();
+                let moved = TurnMoved::new(id.into(), queue);
+                events.push(Payload::TurnQueuedMoved(moved));
             }
         }
         Ok(events)
@@ -1095,7 +1120,7 @@ impl SessionQueue {
         Ok(())
     }
     /// Release the edit holds that outlived their client, one event per row.
-    pub fn expire_edits(&mut self, now: u64) -> Vec<Event> {
+    pub fn expire_edits(&mut self, now: u64) -> Vec<Payload> {
         let held: Vec<String> = self
             .queue
             .iter()
@@ -1113,7 +1138,7 @@ impl SessionQueue {
         for id in held {
             if let Some(turn) = self.turns.get_mut(&id) {
                 turn.presentation.edit = None;
-                events.push(updated(turn));
+                events.push(turn.edited());
             }
         }
         events
@@ -1137,7 +1162,7 @@ impl SessionQueue {
                 result.marked.push(id.clone());
                 if turn.deliver != Some(Deliver::NextIteration) {
                     turn.deliver = Some(Deliver::NextIteration);
-                    result.events.push(updated(turn));
+                    result.events.push(turn.edited());
                 }
             }
         }
@@ -1157,7 +1182,7 @@ impl SessionQueue {
         into: &str,
         iteration: u64,
         now: u64,
-    ) -> (Vec<Delivery>, Vec<Event>) {
+    ) -> (Vec<Delivery>, Vec<Payload>) {
         let (mut deliveries, mut events) = (Vec::new(), Vec::new());
         if self.running() != Some(into) || iteration == 0 {
             return (deliveries, events);
@@ -1180,10 +1205,9 @@ impl SessionQueue {
             turn.sent_at = Some(now);
             turn.deliver = None;
             turn.content = Some(Vec::new());
-            events.push(Event::new(
-                "turn.queued.sent",
-                json!({"turn_id": id, "into_turn_id": into, "iteration": iteration}),
-            ));
+            let mut sent = TurnSent::new(id.as_str().into(), into.into());
+            sent.iteration = Some(iteration);
+            events.push(Payload::TurnQueuedSent(sent));
             false
         });
         (deliveries, events)
@@ -1198,10 +1222,10 @@ impl SessionQueue {
         Some(turn)
     }
 
-    pub fn delete(&mut self, id: &str) -> Result<Event, QueueError> {
+    pub fn delete(&mut self, id: &str) -> Result<Payload, QueueError> {
         self.queued_turn_mut(id)?;
         self.remove_row(id);
-        Ok(Event::new("turn.queued.deleted", json!({"turn_id": id})))
+        Ok(Payload::TurnQueuedDeleted(TurnDeleted::new(id.into())))
     }
 
     /// Mark a stop and decide the result for POST /turns/:tid/cancel.
@@ -1255,7 +1279,7 @@ impl SessionQueue {
         &mut self,
         id: &str,
         owner_key: Option<&str>,
-    ) -> Result<Vec<Event>, QueueError> {
+    ) -> Result<Vec<Payload>, QueueError> {
         if self.running() != Some(id) {
             return Ok(Vec::new());
         }
@@ -1279,7 +1303,7 @@ impl SessionQueue {
         Ok(self.drop_before_floor())
     }
 
-    fn drop_before_floor(&mut self) -> Vec<Event> {
+    fn drop_before_floor(&mut self) -> Vec<Payload> {
         let Some(floor) = self.cancel_floor else {
             return Vec::new();
         };
@@ -1289,11 +1313,15 @@ impl SessionQueue {
             .filter(|id| self.turns.get(*id).is_some_and(|turn| turn.epoch < floor))
             .cloned()
             .collect();
-        stale.into_iter().filter_map(|id| self.remove_row(&id)).map(|t| {
-            let mut payload = json!({"turn_id": t.turn_id, "request": t.presentation.request, "reason": "cancelled"});
-            if !t.presentation.attachment_previews.is_empty() { payload["attachments"] = json!(t.presentation.attachment_previews); }
-            Event::new("turn.queued.deleted", payload)
-        }).collect()
+        let rows = stale.into_iter().filter_map(|id| self.remove_row(&id));
+        rows.map(|turn| {
+            let mut gone = TurnDeleted::new(turn.turn_id.into());
+            gone.attachments = turn.presentation.previews();
+            gone.request = Some(turn.presentation.request);
+            gone.reason = Some("cancelled".to_owned());
+            Payload::TurnQueuedDeleted(gone)
+        })
+        .collect()
     }
 
     /// `id` must name the active turn; a late completion has no effect.
@@ -1335,10 +1363,10 @@ impl SessionQueue {
                         .saturating_add(1),
                     at: now,
                 });
-                effects.events.push(Event::new(
-                    "queue.paused",
-                    json!({"reason":"turn_failed","held":self.queue.len()}),
-                ));
+                effects.events.push(Payload::QueuePaused(Paused {
+                    reason: HoldReason::TurnFailed,
+                    held: u64::try_from(self.queue.len()).unwrap_or(u64::MAX),
+                }));
                 return effects;
             }
             _ => {}
@@ -1359,7 +1387,7 @@ impl SessionQueue {
         let mut effects = self.drain_idle(now);
         effects
             .events
-            .insert(0, Event::new("queue.resumed", json!({"is_auto":is_auto})));
+            .insert(0, Payload::QueueResumed(QueueResumed { is_auto }));
         effects
     }
 
@@ -1391,53 +1419,11 @@ impl SessionQueue {
         turn.status = Status::Streaming;
         turn.started_at = Some(now);
         self.running = Some(id.clone());
-        effects
-            .events
-            .push(Event::new("turn.queued.drained", json!({"turn_id": id})));
+        let drained = TurnDrained::new(id.as_str().into());
+        effects.events.push(Payload::TurnQueuedDrained(drained));
         effects.launch = Some(id);
         effects
     }
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "Presentation has only string map keys, so it always serializes"
-)]
-fn presentation_json(presentation: &Presentation) -> Value {
-    let mut value = serde_json::to_value(presentation).expect("presentation is JSON");
-    wire_edit(&mut value);
-    value
-}
-
-/// The wire view of a held row names the expiry only. Another client must not
-/// learn the token that owns the hold.
-fn wire_edit(value: &mut Value) {
-    if let Some(edit) = value.get_mut("edit").and_then(Value::as_object_mut) {
-        edit.remove("token");
-    }
-}
-
-fn updated(turn: &Turn) -> Event {
-    let mut payload = serde_json::Map::new();
-    payload.insert("turn_id".into(), json!(turn.turn_id));
-    payload.insert("request".into(), json!(turn.presentation.request));
-    payload.insert("deliver".into(), json!(turn.deliver));
-    if let Some(display) = &turn.presentation.display_request {
-        payload.insert("display_request".into(), json!(display));
-    }
-    if let Some(preview) = &turn.presentation.request_preview {
-        payload.insert("request_preview".into(), json!(preview));
-    }
-    if !turn.presentation.attachment_previews.is_empty() {
-        payload.insert(
-            "attachment_previews".into(),
-            json!(turn.presentation.attachment_previews),
-        );
-    }
-    if let Some(hold) = &turn.presentation.edit {
-        payload.insert("edit".into(), json!({"expires_at": hold.expires_at}));
-    }
-    Event::new("turn.queued.updated", Value::Object(payload))
 }
 
 #[cfg(test)]

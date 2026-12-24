@@ -1,5 +1,6 @@
 //! Run Cargo in the project without starting the REPL.
 use crate::{
+    cargo_json::{self, Event, Metadata, Reason, TargetKind},
     checks::{diagnostics, directory},
     errors::failed,
     tools::row,
@@ -190,12 +191,14 @@ struct TestArgs {
 }
 
 impl TestArgs {
-    fn targets(&self, meta: &Value, cwd: &Path) -> Result<Vec<String>, Error> {
-        let members = meta["workspace_members"]
-            .as_array()
+    fn targets(&self, meta: &Metadata, cwd: &Path) -> Result<Vec<String>, Error> {
+        let members = meta
+            .workspace_members
+            .as_ref()
             .ok_or_else(|| failed("Missing workspace members"))?;
-        let packages = meta["packages"]
-            .as_array()
+        let packages = meta
+            .packages
+            .as_ref()
             .ok_or_else(|| failed("Missing packages"))?;
         let mut packages_given = self.cargo.packages();
         let mut selected = packages_given.next().unwrap_or_default();
@@ -215,7 +218,7 @@ impl TestArgs {
             let source = cwd.join(source);
             let mut found = packages
                 .iter()
-                .filter(|pkg| pkg["source"].is_null() && members.contains(&pkg["id"]))
+                .filter(|pkg| pkg.source.is_none() && members.contains(&pkg.id))
                 .flat_map(|pkg| {
                     crate::workspace::test_targets(pkg).map(move |(root, flag)| (pkg, root, flag))
                 })
@@ -225,9 +228,7 @@ impl TestArgs {
                     "{path} is not a test target root. See test_paths in rs.workspace()."
                 )));
             };
-            let name = pkg["name"]
-                .as_str()
-                .ok_or_else(|| failed("Missing package name"))?;
+            let name = pkg.name.as_str();
             if found.next().is_some() || (!selected.is_empty() && selected != name) {
                 return Err(failed(
                     "Use unambiguous test target roots from one package matching package",
@@ -403,31 +404,23 @@ impl CargoOutput {
     fn parse(stdout: &str) -> Self {
         let mut output = Self::default();
         for line in stdout.lines() {
-            let event: Value = match serde_json::from_str(line) {
-                Ok(event) => event,
-                Err(_) => {
-                    output.text.push_str(line);
-                    output.text.push('\n');
-                    continue;
-                }
-            };
-            match event["reason"].as_str() {
-                Some("compiler-message") => {
+            // A line that is no event comes from a test or from another program.
+            let event: Event = cargo_json::line(line).unwrap_or_default();
+            match event.reason {
+                Reason::CompilerMessage => {
                     output.messages.push_str(line);
                     output.messages.push('\n');
-                    if let Some(message) = event["message"]["rendered"]
-                        .as_str()
-                        .or_else(|| event["message"]["message"].as_str())
-                    {
-                        output.text.push_str(message);
+                    let message = event.message;
+                    if let Some(message) = message.rendered.or(message.message) {
+                        output.text.push_str(&message);
                         if !message.ends_with('\n') {
                             output.text.push('\n');
                         }
                     }
                 }
-                Some("compiler-artifact") => output.collect_artifacts(&event),
-                Some("build-script-executed" | "build-finished") => (),
-                _ => {
+                Reason::CompilerArtifact => output.collect_artifacts(event),
+                Reason::BuildScriptExecuted | Reason::BuildFinished => (),
+                Reason::Other => {
                     output.text.push_str(line);
                     output.text.push('\n');
                 }
@@ -436,25 +429,15 @@ impl CargoOutput {
         output
     }
 
-    fn collect_artifacts(&mut self, event: &Value) {
+    fn collect_artifacts(&mut self, event: Event) {
         // Dependency outputs live in deps/; build scripts are not build products.
-        if event["target"]["kind"].as_array().is_some_and(|kinds| {
-            kinds
-                .iter()
-                .any(|kind| kind.as_str() == Some("custom-build"))
-        }) {
+        if event.target.kind.contains(&TargetKind::CustomBuild) {
             return;
         }
-        let executable = event["executable"].as_str();
-        for file in event["filenames"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .chain(executable)
-        {
-            let path = Path::new(file);
-            let kind = if Some(file) == executable {
+        let executable = event.executable;
+        for file in event.filenames.into_iter().chain(executable.clone()) {
+            let path = Path::new(&file);
+            let kind = if Some(&file) == executable.as_ref() {
                 "binary"
             } else if path
                 .parent()
@@ -469,7 +452,7 @@ impl CargoOutput {
                     _ => continue,
                 }
             };
-            self.artifacts.insert(file.into(), kind);
+            self.artifacts.insert(file, kind);
         }
     }
 }
@@ -744,13 +727,14 @@ mod tests {
 
     #[test]
     fn target_roots_precede_the_name_filter() {
-        let mut meta = json!({"workspace_members":["a","b"],"packages":[
+        let meta = json!({"workspace_members":["a","b"],"packages":[
             {"id":"a","name":"a","targets":[
                 {"test":true,"src_path":"/w/src/lib.rs","kind":["lib"],"name":"a"},
                 {"test":true,"src_path":"/w/src/main.rs","kind":["bin"],"name":"app"},
                 {"test":true,"src_path":"/w/tests/start.rs","kind":["test"],"name":"start"}]},
             {"id":"b","name":"b","targets":[{"test":true,"src_path":"/w/b/src/lib.rs","kind":["lib"],"name":"b"}]}
         ]});
+        let mut meta: Metadata = serde_json::from_value(meta).unwrap();
         let args: TestArgs = vis_extension::decode_args(
             json!({"paths":["src/lib.rs","tests/start.rs","src/main.rs"],"keyword":"works"}),
         )
@@ -776,7 +760,7 @@ mod tests {
             let args: TestArgs = vis_extension::decode_args(json!({"paths":paths})).unwrap();
             assert!(args.targets(&meta, Path::new("/w")).is_err());
         }
-        meta["packages"][1]["targets"][0]["src_path"] = json!("/w/src/lib.rs");
+        meta.packages.as_mut().unwrap()[1].targets[0].src_path = "/w/src/lib.rs".into();
         assert!(args.targets(&meta, Path::new("/w")).is_err());
     }
 

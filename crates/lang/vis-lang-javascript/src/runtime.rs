@@ -1,8 +1,11 @@
 //! Which JavaScript runtime a project uses: Node.js or Bun, the Node that a
 //! version file pins, the dotenv variables of a REPL and the built Nest entry.
 
-use crate::{fault, text};
-use serde_json::Value;
+use crate::{
+    fault,
+    json::{self, Manifest, or_default},
+};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -30,14 +33,6 @@ const PINS: [&str; 2] = [".nvmrc", ".node-version"];
 /// The separator of the `PATH` entries of this platform.
 const PATH_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
 
-/// The JSON of a file, or an empty value when it is missing or broken.
-pub fn json(file: PathBuf) -> Value {
-    vis_lang::fs::read(file)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
-}
-
 /// The runtime that the project asks for: `auto` detects, else the request runs.
 pub fn select(root: &Path, requested: &str) -> Result<&'static str> {
     match requested {
@@ -59,8 +54,7 @@ fn detected(root: &Path) -> &'static str {
         if BUN_LOCKS.iter().any(|name| dir.join(name).entry_exists()) {
             return "bun";
         }
-        let manifest = json(dir.join("package.json"));
-        let manager = text(&manifest, "packageManager");
+        let manager = Manifest::of(dir).package_manager;
         if manager.starts_with("bun@") {
             return "bun";
         }
@@ -537,13 +531,18 @@ fn missing(message: impl Into<String>) -> Error {
     Error::fault("tool-missing", message.into(), None)
 }
 
-/// The built Nest entry that a REPL loads, and whether it runs the app's `init`.
-///
-/// `null` when `nest` is empty, so that the REPL is a plain one.
-pub fn profile(root: &Path, args: &Value) -> Result<Value> {
-    let wanted = text(args, "nest");
+/// What the driver of a REPL loads before the first evaluation.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(crate) enum Profile {
+    /// The built Nest entry, and whether it runs the app's `init`.
+    Nest { entry: PathBuf, init: bool },
+}
+
+/// The profile that `nest` names. `None` when it is empty, so that the REPL is a plain one.
+pub(crate) fn profile(root: &Path, wanted: &str, init: bool) -> Result<Option<Profile>> {
     if wanted.is_empty() {
-        return Ok(Value::Null);
+        return Ok(None);
     }
     let entry = if wanted == "auto" {
         nest_entry(root)?
@@ -557,22 +556,31 @@ pub fn profile(root: &Path, args: &Value) -> Result<Value> {
         }
         settle(&named)
     };
-    Ok(serde_json::json!({"kind":"nest","entry":entry,"init":args["init"]==true}))
+    Ok(Some(Profile::Nest { entry, init }))
+}
+
+/// `nest-cli.json`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct NestCli {
+    #[serde(deserialize_with = "or_default")]
+    entry_file: String,
+    #[serde(deserialize_with = "or_default")]
+    source_root: String,
 }
 
 /// The newer of the two entries that `nest build` can write.
 fn nest_entry(root: &Path) -> Result<PathBuf> {
-    let config = json(root.join("nest-cli.json"));
-    let choice = |key: &str, fallback: &str| {
-        config
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .unwrap_or(fallback)
-            .to_owned()
+    let config: NestCli = json::file(root.join("nest-cli.json"));
+    let or = |value: String, fallback: &str| {
+        if value.is_empty() {
+            fallback.to_owned()
+        } else {
+            value
+        }
     };
-    let entry = format!("{}.js", choice("entryFile", "main"));
-    let source_root = choice("sourceRoot", "src");
+    let entry = format!("{}.js", or(config.entry_file, "main"));
+    let source_root = or(config.source_root, "src");
     let candidates = [
         root.join("dist").join(&entry),
         root.join("dist").join(&source_root).join(&entry),
@@ -909,19 +917,21 @@ mod tests {
         let older = tree.file("dist/main.js", "");
         std::thread::sleep(std::time::Duration::from_millis(1100));
         let newer = tree.file("dist/src/main.js", "");
-        let built = profile(tree.path(), &serde_json::json!({"nest": "auto"})).expect("a profile");
-        assert_eq!(built["kind"], "nest");
-        assert_eq!(built["init"], false);
-        let entry = Path::new(built["entry"].as_str().expect("an entry"));
-        assert_eq!(entry, settle(&newer), "the newer build wins");
-        assert_ne!(entry, settle(&older));
+        let built = profile(tree.path(), "auto", false).expect("a profile");
+        let nest = |entry: &Path, init| {
+            let entry = settle(entry);
+            Some(Profile::Nest { entry, init })
+        };
+        assert_eq!(built, nest(&newer, false), "the newer build wins");
+        let shown = serde_json::to_value(&built).expect("JSON");
+        assert_eq!(
+            shown,
+            serde_json::json!({"kind": "nest", "entry": settle(&newer), "init": false})
+        );
 
         std::fs::remove_file(&newer).expect("one build");
-        let only = profile(tree.path(), &serde_json::json!({"nest": "auto"})).expect("a profile");
-        assert_eq!(
-            Path::new(only["entry"].as_str().expect("an entry")),
-            settle(&older)
-        );
+        let only = profile(tree.path(), "auto", false).expect("a profile");
+        assert_eq!(only, nest(&older, false));
     }
 
     #[test]
@@ -932,24 +942,15 @@ mod tests {
             r#"{"entryFile": "bootstrap", "sourceRoot": "apps/api/src"}"#,
         );
         let built = tree.file("dist/apps/api/src/bootstrap.js", "");
-        let found = profile(
-            tree.path(),
-            &serde_json::json!({"nest": "auto", "init": true}),
-        )
-        .expect("a profile");
-        assert_eq!(
-            Path::new(found["entry"].as_str().expect("an entry")),
-            settle(&built)
-        );
-        assert_eq!(found["init"], true);
+        let found = profile(tree.path(), "auto", true).expect("a profile");
+        let entry = settle(&built);
+        assert_eq!(found, Some(Profile::Nest { entry, init: true }));
     }
 
     #[test]
     fn a_missing_build_names_both_layouts() {
         let tree = Tree::new("nest-missing");
-        let refused = reason(
-            profile(tree.path(), &serde_json::json!({"nest": "auto"})).expect_err("a refusal"),
-        );
+        let refused = reason(profile(tree.path(), "auto", false).expect_err("a refusal"));
         assert!(refused.contains("No built Nest entry in"), "{refused}");
         let refused = refused.replace('\\', "/");
         assert!(refused.contains("dist/main.js"), "{refused}");
@@ -961,20 +962,11 @@ mod tests {
     fn an_explicit_entry_must_exist() {
         let tree = Tree::new("nest-explicit");
         let named = tree.file("dist/worker/main.js", "");
-        let chosen = profile(
-            tree.path(),
-            &serde_json::json!({"nest": "dist/worker/main.js"}),
-        )
-        .expect("a profile");
-        assert_eq!(
-            Path::new(chosen["entry"].as_str().expect("an entry")),
-            settle(&named)
-        );
+        let chosen = profile(tree.path(), "dist/worker/main.js", false).expect("a profile");
+        let entry = settle(&named);
+        assert_eq!(chosen, Some(Profile::Nest { entry, init: false }));
 
-        let refused = reason(
-            profile(tree.path(), &serde_json::json!({"nest": "dist/gone.js"}))
-                .expect_err("a refusal"),
-        );
+        let refused = reason(profile(tree.path(), "dist/gone.js", false).expect_err("a refusal"));
         assert!(refused.contains("dist/gone.js"), "{refused}");
         assert!(refused.contains("does not exist"), "{refused}");
     }

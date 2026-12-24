@@ -10,11 +10,16 @@ use std::{
 };
 use vis_lang::fs::PathExt as _;
 
+use serde::Deserialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Result};
 use vis_lang::{TestFailure, TestResult, run as run_tool};
 
-use crate::{fault, runtime, text};
+use crate::{
+    Args, fault,
+    json::{Manifest, or_default, rows},
+    runtime,
+};
 
 /// How much of the runner's own output the result keeps.
 const OUTPUT_TAIL: usize = 20_000;
@@ -89,7 +94,7 @@ pub async fn tests(
     } else {
         let parsed = serde_json::from_str(&written)
             .map_err(|error| fault(format!("{name} wrote invalid JSON: {error}\n{}", details())))?;
-        json_result(&parsed, root, &output, duration_ms)
+        json_result(parsed, root, &output, duration_ms)
     };
     if !ran.is_ok() && counted.failed == 0 {
         counted.is_passed = false;
@@ -122,21 +127,21 @@ impl Options {
                 return Err(fault(format!("Unknown test argument {key}")));
             }
         }
-        let max_failures = match args.get("max_failures") {
-            None | Some(Value::Null) => 0,
+        let mut args = Args::deserialize(args).unwrap_or_default();
+        args.paths.retain(|path| !path.is_empty());
+        let max_failures = match &args.max_failures {
+            None => 0,
             Some(value) => value
                 .as_i64()
+                .filter(|limit| *limit >= 0)
                 .ok_or_else(|| fault("max_failures must be a nonnegative integer"))?,
         };
-        if max_failures < 0 {
-            return Err(fault("max_failures must be a nonnegative integer"));
-        }
         Ok(Self {
-            paths: paths(args),
-            keyword: text(args, "keyword").to_owned(),
             max_failures,
-            timeout: crate::timeout(args, TIMEOUT)?,
-            requested: text(args, "runtime").to_owned(),
+            timeout: args.timeout(TIMEOUT)?,
+            paths: args.paths,
+            keyword: args.keyword,
+            requested: args.runtime,
         })
     }
 }
@@ -163,14 +168,8 @@ fn chosen(root: &Path, runtime: &str, requested: &str) -> Result<&'static str> {
 
 /// The runner that `package.json` declares: vitest, then jest.
 fn declared(root: &Path) -> Option<&'static str> {
-    let manifest = crate::runtime::json(root.join("package.json"));
-    DECLARED.into_iter().find(|name| {
-        ["devDependencies", "dependencies"].iter().any(|key| {
-            manifest
-                .get(*key)
-                .is_some_and(|group| group.get(*name).is_some())
-        })
-    })
+    let manifest = Manifest::of(root);
+    DECLARED.into_iter().find(|name| manifest.installs(name))
 }
 
 /// The project's own `node_modules/.bin/<name>`, the nearest one upwards.
@@ -296,20 +295,6 @@ fn node_paths(root: &Path, paths: &[String]) -> Vec<String> {
             }
         })
         .collect()
-}
-
-/// The caller's paths, whether they came as one string or as a list.
-fn paths(args: &Value) -> Vec<String> {
-    match args.get("paths") {
-        Some(Value::Array(rows)) => rows
-            .iter()
-            .filter_map(Value::as_str)
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        Some(Value::String(path)) if !path.is_empty() => vec![path.clone()],
-        _ => Vec::new(),
-    }
 }
 
 /// A file path as the result spells it: relative to the project when it is inside.
@@ -691,39 +676,93 @@ impl JUnit<'_> {
     }
 }
 
+/// The JSON report of Jest and Vitest.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct JsonReport {
+    #[serde(deserialize_with = "or_default")]
+    num_total_tests: u64,
+    #[serde(deserialize_with = "or_default")]
+    num_passed_tests: u64,
+    #[serde(deserialize_with = "or_default")]
+    num_failed_tests: u64,
+    #[serde(deserialize_with = "or_default")]
+    num_pending_tests: u64,
+    #[serde(deserialize_with = "or_default")]
+    num_todo_tests: u64,
+    #[serde(deserialize_with = "rows")]
+    test_results: Vec<Suite>,
+}
+
+/// One test file.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Suite {
+    #[serde(deserialize_with = "or_default")]
+    name: String,
+    #[serde(deserialize_with = "or_default")]
+    status: Outcome,
+    #[serde(deserialize_with = "or_default")]
+    message: String,
+    #[serde(deserialize_with = "rows")]
+    assertion_results: Vec<Assertion>,
+}
+
+/// One test.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Assertion {
+    #[serde(deserialize_with = "or_default")]
+    status: Outcome,
+    /// The names of the groups around it.
+    #[serde(deserialize_with = "rows")]
+    ancestor_titles: Vec<String>,
+    #[serde(deserialize_with = "or_default")]
+    title: String,
+    #[serde(deserialize_with = "rows")]
+    failure_messages: Vec<String>,
+    #[serde(deserialize_with = "or_default")]
+    location: Location,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Location {
+    #[serde(deserialize_with = "or_default")]
+    line: u64,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Outcome {
+    Failed,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
 /// A Jest or Vitest JSON report as a result. A file that fails before its tests
 /// run, for example on an import error, counts as one failure.
-fn json_result(report: &Value, root: &Path, output: &str, duration_ms: u64) -> TestResult {
+fn json_result(report: JsonReport, root: &Path, output: &str, duration_ms: u64) -> TestResult {
     let mut failures = Vec::new();
     let mut broken = 0;
-    for suite in rows(report, "testResults") {
-        let path = suite
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let cases = rows(suite, "assertionResults");
-        for case in cases {
-            if case.get("status").and_then(Value::as_str) != Some("failed") {
+    for suite in report.test_results {
+        let path = suite.name.as_str();
+        let mut ran_a_failure = false;
+        for case in suite.assertion_results {
+            if case.status != Outcome::Failed {
                 continue;
             }
-            let message = strip_ansi(&joined(case, "failureMessages"))
+            ran_a_failure = true;
+            let message = strip_ansi(&case.failure_messages.join("\n"))
                 .trim()
                 .to_owned();
-            let line = case
-                .get("location")
-                .and_then(|at| at.get("line"))
-                .and_then(Value::as_u64)
-                .filter(|line| *line != 0)
-                .map_or_else(|| line_in(&message, path), whole);
-            let mut names: Vec<&str> = rows(case, "ancestorTitles")
-                .iter()
-                .map(|title| title.as_str().unwrap_or_default())
-                .collect();
-            names.push(
-                case.get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-            );
+            let line = match case.location.line {
+                0 => line_in(&message, path),
+                line => whole(line),
+            };
+            let mut names = case.ancestor_titles;
+            names.push(case.title);
             failures.push(TestFailure {
                 test: names.join(" › "),
                 path: relative(path, root),
@@ -731,21 +770,8 @@ fn json_result(report: &Value, root: &Path, output: &str, duration_ms: u64) -> T
                 message,
             });
         }
-        let message = strip_ansi(
-            suite
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        )
-        .trim()
-        .to_owned();
-        let ran_a_failure = cases
-            .iter()
-            .any(|case| case.get("status").and_then(Value::as_str) == Some("failed"));
-        if suite.get("status").and_then(Value::as_str) == Some("failed")
-            && !message.is_empty()
-            && !ran_a_failure
-        {
+        let message = strip_ansi(&suite.message).trim().to_owned();
+        if suite.status == Outcome::Failed && !message.is_empty() && !ran_a_failure {
             broken += 1;
             failures.push(TestFailure {
                 test: file_name(path),
@@ -755,12 +781,11 @@ fn json_result(report: &Value, root: &Path, output: &str, duration_ms: u64) -> T
             });
         }
     }
-    let skipped = count(report, "numPendingTests").saturating_add(count(report, "numTodoTests"));
     result(
-        count(report, "numTotalTests").saturating_add(broken),
-        count(report, "numPassedTests"),
-        count(report, "numFailedTests").saturating_add(broken),
-        skipped,
+        whole(report.num_total_tests).saturating_add(broken),
+        whole(report.num_passed_tests),
+        whole(report.num_failed_tests).saturating_add(broken),
+        whole(report.num_pending_tests).saturating_add(whole(report.num_todo_tests)),
         duration_ms,
         tidy(failures, root),
         output.to_owned(),
@@ -816,28 +841,6 @@ fn result(
         output,
         coverage: None,
     }
-}
-
-/// The rows of an array field, or none.
-fn rows<'a>(value: &'a Value, key: &str) -> &'a [Value] {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
-}
-
-/// A field of strings joined as lines, or the empty string.
-fn joined(value: &Value, key: &str) -> String {
-    rows(value, key)
-        .iter()
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// A counter field, or 0.
-fn count(value: &Value, key: &str) -> u32 {
-    value.get(key).and_then(Value::as_u64).map_or(0, whole)
 }
 
 /// A count as the result spells it.
@@ -929,7 +932,7 @@ mod tests {
     fn empty_report_is_not_a_pass() {
         assert!(
             !json_result(
-                &serde_json::json!({"testResults":[]}),
+                serde_json::from_value(json!({"testResults":[]})).unwrap(),
                 Path::new("."),
                 "",
                 0
@@ -982,7 +985,8 @@ mod tests {
                 },
             ],
         });
-        let counted = json_result(&report, root, "", 0);
+        let report = serde_json::from_value(report).unwrap();
+        let counted = json_result(report, root, "", 0);
         assert_eq!(
             (
                 counted.total,
@@ -1391,11 +1395,9 @@ Error [ERR_TEST_FAILURE]: 2 == 3
 
     #[test]
     fn one_string_path_is_one_path() {
-        assert_eq!(paths(&json!({"paths": "test"})), vec!["test".to_owned()]);
-        assert_eq!(
-            paths(&json!({"paths": ["a", "", "b"]})),
-            vec!["a".to_owned(), "b".to_owned()]
-        );
-        assert!(paths(&json!({})).is_empty());
+        assert_eq!(options(json!({"paths": "test"})).unwrap().paths, ["test"]);
+        let some = options(json!({"paths": ["a", "", "b"]})).unwrap();
+        assert_eq!(some.paths, ["a", "b"]);
+        assert!(options(json!({})).unwrap().paths.is_empty());
     }
 }

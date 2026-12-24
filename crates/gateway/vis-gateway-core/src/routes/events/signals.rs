@@ -17,6 +17,10 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::lock::Lock;
+use vis_contract::{
+    event::{Notification, Payload},
+    gateway::{NoticeLevel, Reach},
+};
 
 const BACKLOG: usize = 1000;
 const MAX_TOPIC: usize = 200;
@@ -376,16 +380,9 @@ pub(super) fn notify<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFu
             ],
         )?;
         let text = optional(obj, "text", usize::MAX)?.ok_or_else(invalid)?;
-        let level = body["level"]
-            .as_str()
-            .filter(|s| matches!(*s, "info" | "success" | "warn" | "error"))
-            .ok_or_else(invalid)?;
-        let scope = optional(obj, "scope", usize::MAX)?
-            .map(|s| match s {
-                "global" | "session" => Ok(s),
-                _ => Err(invalid()),
-            })
-            .transpose()?;
+        let level = optional(obj, "level", usize::MAX)?;
+        let level = level.and_then(NoticeLevel::from_wire).ok_or_else(invalid)?;
+        let scope = optional(obj, "scope", usize::MAX)?.map(reach).transpose()?;
         let raw = optional(obj, "session", usize::MAX)?;
         let session = session(g, raw).await?;
         let owner = g
@@ -407,35 +404,36 @@ impl Gateway {
         body: Value,
     ) -> Result<Value, ApiError> {
         let obj = body.as_object().ok_or_else(invalid)?;
-        let text = body["text"].as_str().ok_or_else(invalid)?;
-        let level = body["level"]
-            .as_str()
-            .filter(|level| matches!(*level, "success" | "warn" | "error"))
-            .unwrap_or("info");
-        let scope = body["scope"].as_str().filter(|s| !s.is_empty());
-        if !matches!(scope, None | Some("global" | "session")) {
-            return Err(invalid());
-        }
+        let word = |key| obj.get(key).and_then(Value::as_str);
+        let text = word("text").ok_or_else(invalid)?;
+        let level = word("level").and_then(NoticeLevel::from_wire);
+        let level = level.unwrap_or(NoticeLevel::Info);
+        let scope = word("scope").filter(|s| !s.is_empty());
+        let scope = scope.map(reach).transpose()?;
         publish_notice(self, owner, session, scope, level, text, obj).await?;
         Ok(Value::Null)
     }
+}
+
+fn reach(word: &str) -> Result<Reach, ApiError> {
+    Reach::from_wire(word).ok_or_else(invalid)
 }
 
 async fn publish_notice(
     g: &Gateway,
     owner: &str,
     session: Option<&str>,
-    scope: Option<&str>,
-    level: &str,
+    scope: Option<Reach>,
+    level: NoticeLevel,
     text: &str,
     obj: &serde_json::Map<String, Value>,
 ) -> Result<(), ApiError> {
     let scope = scope.unwrap_or(if session.is_some() {
-        "session"
+        Reach::Session
     } else {
-        "global"
+        Reach::Global
     });
-    if scope == "session" && session.is_none() {
+    if scope == Reach::Session && session.is_none() {
         return Err(refused());
     }
     let title = optional(obj, "title", 120)?
@@ -455,44 +453,28 @@ async fn publish_notice(
             .map(str::to_owned)
             .or_else(|| g.ports().random.uuid())
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot allocate a notice id."))?;
-        let mut fields = vis_events::Fields::from_iter([
-            ("text".into(), json!(text)),
-            ("level".into(), json!(level)),
-            ("scope".into(), json!(scope)),
-            ("notice_id".into(), json!(notice)),
-            ("extension".into(), json!(owner)),
-        ]);
-        if let Some(title) = title {
-            fields.insert("title".into(), json!(title));
-        }
-        if let Some(duration) = duration {
-            fields.insert("duration_ms".into(), json!(duration));
-        }
+        let notice = Notification {
+            notice_id: Some(notice),
+            extension: Some(owner.to_owned()),
+            title: title.map(str::to_owned),
+            duration_ms: duration,
+            ..Notification::new(text.to_owned(), level, scope)
+        };
         let stamp = g.ports().clock.wall_ms();
         let events = &g.services().events;
-        if scope == "session" {
+        if scope == Reach::Session {
             let session = session.ok_or_else(refused)?;
-            if let Some(fields) = g.events().hold_notice(session, fields) {
+            if let Some(notice) = g.events().hold_notice(session, notice) {
+                let notice = Payload::Notification(notice);
                 events
-                    .publish_view(
-                        Some(session),
-                        vis_events::Kind::Notification,
-                        stamp,
-                        fields,
-                        false,
-                    )
+                    .publish_view(Some(session), stamp, notice, false)
                     .await?;
             }
         } else {
             for sid in g.events().tracked_sessions() {
+                let notice = Payload::Notification(notice.clone());
                 events
-                    .publish_view(
-                        Some(&sid),
-                        vis_events::Kind::Notification,
-                        stamp,
-                        fields.clone(),
-                        false,
-                    )
+                    .publish_view(Some(&sid), stamp, notice, false)
                     .await?;
             }
         }

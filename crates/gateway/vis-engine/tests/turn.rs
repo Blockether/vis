@@ -1,3 +1,6 @@
+mod sent;
+
+use sent::Sent;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +15,9 @@ use vis_contract::{
     activity::Projection,
     calls::Unfinished,
     content::{Block, BlockConversationPhase},
-    gateway::StepRevision,
+    event::{Payload, TurnFile},
+    gateway::{StepRevision, TurnSettledStatus as Status},
+    open::Object,
 };
 use vis_engine::{
     driver::{
@@ -20,7 +25,7 @@ use vis_engine::{
         Policy, Ports, Provider, ProviderFrame, ProviderStream, Record, Run, RunError, RunResult,
         Tools, TurnPlan, run_turn,
     },
-    queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
+    queue::{Admission, Previews, RoutePick, SessionQueue, validate_submission},
     reducer::AnswerGate,
     transcript::{ToolResult, text_message},
 };
@@ -34,7 +39,7 @@ use vis_llm_providers::{
 use vis_testkit::assert_schema;
 
 /// Every whole block that the run sent, in order.
-fn sent_blocks(events: &[Event]) -> Vec<Value> {
+fn sent_blocks(events: &[Sent]) -> Vec<Value> {
     events
         .iter()
         .filter(|event| event.kind == "block.updated")
@@ -43,7 +48,7 @@ fn sent_blocks(events: &[Event]) -> Vec<Value> {
 }
 
 /// The last `step.updated` of each step.
-fn closed_steps(events: &[Event]) -> Vec<Value> {
+fn closed_steps(events: &[Sent]) -> Vec<Value> {
     events
         .iter()
         .filter(|event| event.kind == "step.updated")
@@ -52,20 +57,7 @@ fn closed_steps(events: &[Event]) -> Vec<Value> {
         .collect()
 }
 
-fn assert_event(event: &Event, seq: usize) {
-    // The pinned SSE recording includes this diagnostic outside the typed events.
-    if event.kind == "chunk.response-parse" {
-        let detail: Value =
-            serde_json::from_str(event.payload["detail"].as_str().unwrap()).unwrap();
-        assert_eq!(detail["status"], "done");
-        assert!(detail["iteration"].as_u64().unwrap() > 0);
-        assert!(detail["duration_ms"].is_u64());
-        assert!(detail["code_length"].is_u64());
-        assert!(detail["forms"].is_u64());
-        assert_eq!(detail["code_observation"]["form_count"], 0);
-        assert!(event.payload["turn_id"].is_string());
-        return;
-    }
+fn assert_event(event: &Sent, seq: usize) {
     let mut envelope = event.payload.clone();
     envelope["schema"] = json!(1);
     envelope["ts"] = json!(42);
@@ -111,7 +103,7 @@ struct Scripted {
     invocations: Lock<Vec<Invocation>>,
     results: Lock<VecDeque<ToolResult>>,
     records: Lock<Vec<Record>>,
-    events: Lock<Vec<Event>>,
+    events: Lock<Vec<Sent>>,
     order: Lock<Vec<&'static str>>,
     now: AtomicU64,
     wait_tool: bool,
@@ -185,8 +177,9 @@ impl Tools for Scripted {
 }
 
 impl Events for Scripted {
-    fn emit<'a>(&'a self, _: &'a Run, event: Event) -> BoxFuture<'a, Result<(), RunError>> {
+    fn emit<'a>(&'a self, _: &'a Run, event: Payload) -> BoxFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
+            let event = Sent::from(&event);
             self.order.lock().push(event.kind);
             let mut events = self.events.lock();
             assert_event(&event, events.len() + 1);
@@ -345,10 +338,9 @@ fn terminal(result: RunResult) -> vis_engine::reducer::Outcome {
 #[derive(Debug)]
 struct Snapshot;
 impl Policy for Snapshot {
-    fn utilization(&self) -> Option<Value> {
-        Some(
-            json!({"auto_compress_above":200000,"model_input_limit":200000,"latest_measured_input_tokens":100}),
-        )
+    fn utilization(&self) -> Option<Object> {
+        let used = json!({"auto_compress_above":200000,"model_input_limit":200000,"latest_measured_input_tokens":100});
+        used.as_object().cloned()
     }
 }
 
@@ -373,7 +365,6 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
             "step.text",
             "step.text",
             "turn.progress",
-            "chunk.response-parse",
             "step.updated",
             "turn.completed",
             "context.updated"
@@ -384,10 +375,10 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
     assert_eq!(events[3].payload["offset"], 0);
     assert_eq!(events[4].payload["offset"], 4);
     assert_eq!(events[4].payload["text"], "b");
-    assert_eq!(events[7].payload["step"]["status"], "done");
-    assert!(events[7].payload["step"].get("assistant_prose").is_none());
-    assert_eq!(events[8].payload["status"], "completed");
-    assert_eq!(events[8].payload["steps"][0]["status"], "done");
+    assert_eq!(events[6].payload["step"]["status"], "done");
+    assert!(events[6].payload["step"].get("assistant_prose").is_none());
+    assert_eq!(events[7].payload["status"], "completed");
+    assert_eq!(events[7].payload["steps"][0]["status"], "done");
     let order = host.order.lock();
     assert!(
         order.iter().position(|v| *v == "store.end")
@@ -498,7 +489,7 @@ fn retries_partial_output_only_and_never_admits_partial_tool_input() {
 }
 
 /// Before each provider retry the step has no partial text, and its next text starts at 0.
-fn assert_retry_clears_the_step(events: &[Event], count: usize) {
+fn assert_retry_clears_the_step(events: &[Sent], count: usize) {
     let retries: Vec<_> = events
         .iter()
         .enumerate()
@@ -1816,7 +1807,12 @@ fn folds_from_a_block_reach_the_saved_form() {
 
 struct MediaFixture;
 impl Policy for MediaFixture {
-    async fn media(&self, _: &Run, _: Option<&Route>, files: &[Value]) -> vis_engine::media::Media {
+    async fn media(
+        &self,
+        _: &Run,
+        _: Option<&Route>,
+        files: &[TurnFile],
+    ) -> vis_engine::media::Media {
         use vis_engine::media::{Image, Media, Recording, Skipped};
         assert_eq!(files.len(), 2);
         Media {
@@ -1841,10 +1837,12 @@ impl Policy for MediaFixture {
 fn initial_media_shows_only_image_parts_and_recording_words() {
     let host = Scripted::new(vec![reply("done")]);
     let mut plan = plan();
-    plan.attachment_descriptors = vec![
-        json!({"filename":"map.png"}),
-        json!({"filename":"memo.wav"}),
-    ];
+    plan.attachment_descriptors = ["map.png", "memo.wav"]
+        .map(|name| TurnFile {
+            filename: Some(name.into()),
+            ..TurnFile::default()
+        })
+        .into();
     plan.root = Some("/projects/shared".into());
     run_ready(run_turn(
         host.ports(&MediaFixture),

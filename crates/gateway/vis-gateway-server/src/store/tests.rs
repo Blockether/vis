@@ -666,9 +666,8 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     // has a short preview, even when the stored stdout is over the SSE limit.
     assert!(raw.len() > MAX_FRAME_BYTES);
     let publish = |kind, body: Value| {
-        hub.publish(kind, &sid, 1, body.as_object().unwrap().clone(), true)
-            .unwrap()
-            .seq()
+        let payload = vis_events::Payload::read(kind, &body).unwrap();
+        hub.publish(&sid, 1, &payload, true).unwrap().seq()
     };
     let seq = publish(
         Kind::BlockUpdated,
@@ -676,7 +675,10 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
         "block":{"id":format!("{old}:1:0"),"index":0,"status":"done","code":"read()",
         "stdout":raw,"silent":false}}),
     );
-    let terminal = publish(Kind::TurnCompleted, json!({"turn_id":old,"status":"done"}));
+    let terminal = publish(
+        Kind::TurnCompleted,
+        json!({"turn_id":old,"status":"completed"}),
+    );
     let (id, stub) = read(ready(poll_fn(|cx| stream.as_mut().poll_next(cx))).unwrap());
     assert_eq!(&*id, seq.to_string());
     assert_eq!(
@@ -3371,7 +3373,7 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
     use vis_contract::provider::Pricing;
     use vis_engine::{
         driver::{Journal as _, Record, Run},
-        queue::{Status, Turn},
+        queue::Turn,
         reducer::Outcome,
         transcript::{Step, text_message},
     };
@@ -3526,7 +3528,7 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
             &run,
             Record::End {
                 outcome: Outcome {
-                    status: Status::Completed,
+                    status: vis_contract::gateway::TurnSettledStatus::Completed,
                     content,
                     error: None,
                     iteration_count: 1,

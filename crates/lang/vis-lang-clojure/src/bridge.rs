@@ -18,11 +18,15 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 use vis_extension::{CallContext, Error, Result, services::ShellHandle};
 
-use crate::{jvm, wire};
+use crate::{
+    answer::{Repl, ReplStatus, read},
+    jvm, wire,
+};
 
 /// How long a request may take when the caller names no limit.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(900);
@@ -72,25 +76,25 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     static MAIN: Processes = Processes::default();
     static CHECK: Processes = Processes::default();
-    static REPLS: RefCell<BTreeMap<String, Value>> = const { RefCell::new(BTreeMap::new()) };
+    static REPLS: RefCell<BTreeMap<String, Repl>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Status must not start a JVM, or queue behind work in the REPL lane.
-pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Value> {
+pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Repl> {
     let key = root.to_string_lossy().into_owned();
     let Ok(mut processes) = MAIN.with(Arc::clone).try_lock_owned() else {
         return Ok(REPLS.with_borrow(|repls| repls.get(&key).cloned().unwrap_or_default()));
     };
     if !REPLS.with_borrow(|repls| repls.contains_key(&key)) {
-        return Ok(Value::Null);
+        return Ok(Repl::default());
     }
     let Some(process) = processes.get_mut(&key) else {
-        return Ok(Value::Null);
+        return Ok(Repl::default());
     };
     if !alive(cx, process).await {
         processes.remove(&key);
         REPLS.with_borrow_mut(|repls| repls.remove(&key));
-        return Ok(Value::Null);
+        return Ok(Repl::default());
     }
     let answer = request(
         cx,
@@ -102,21 +106,28 @@ pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Value> {
         DEFAULT_TIMEOUT,
     )
     .await?;
+    let answer: Repl = read(answer);
     REPLS.with_borrow_mut(|repls| repls.insert(key, answer.clone()));
     Ok(answer)
 }
 
 /// What status callers can observe while a command holds the main lane.
-fn in_flight(previous: &Value, verb: &str, op: &str, root: &str) -> Option<Value> {
-    let status = previous.get("status").and_then(Value::as_str);
-    if verb == "repl" && op == "start" && !matches!(status, Some("up" | "starting")) {
-        return Some(json!({"result": "status", "status": "starting", "cwd": root}));
+fn in_flight(previous: Option<&Repl>, verb: &str, op: &str, root: &str) -> Option<Repl> {
+    let status = previous.map_or(ReplStatus::Down, |repl| repl.status);
+    if verb == "repl" && op == "start" && !matches!(status, ReplStatus::Up | ReplStatus::Starting) {
+        return Some(Repl {
+            result: "status".into(),
+            status: ReplStatus::Starting,
+            cwd: root.into(),
+            ..Repl::default()
+        });
     }
-    if (verb == "repl-eval" || (verb == "repl" && op == "refresh")) && status == Some("up") {
-        let mut busy = previous.clone();
-        busy["result"] = json!("status");
-        busy["status"] = json!("busy");
-        return Some(busy);
+    if (verb == "repl-eval" || (verb == "repl" && op == "refresh")) && status == ReplStatus::Up {
+        return Some(Repl {
+            result: "status".into(),
+            status: ReplStatus::Busy,
+            ..previous?.clone()
+        });
     }
     None
 }
@@ -124,7 +135,7 @@ fn in_flight(previous: &Value, verb: &str, op: &str, root: &str) -> Option<Value
 /// Restore the previous snapshot when a request finishes or is cancelled.
 struct Activity<'a> {
     key: &'a str,
-    previous: Option<Value>,
+    previous: Option<Repl>,
 }
 
 impl Drop for Activity<'_> {
@@ -155,7 +166,7 @@ pub async fn call(
     };
     let mut activity = if matches!(verb, "repl" | "repl-eval") {
         let previous = REPLS.with_borrow(|repls| repls.get(&key).cloned());
-        if let Some(state) = in_flight(previous.as_ref().unwrap_or(&Value::Null), verb, op, &key) {
+        if let Some(state) = in_flight(previous.as_ref(), verb, op, &key) {
             REPLS.with_borrow_mut(|repls| repls.insert(key.clone(), state));
         }
         Some(Activity {
@@ -183,7 +194,7 @@ pub async fn call(
         && op != "refresh"
         && let Ok(answer) = &answer
     {
-        activity.previous = Some(answer.clone());
+        activity.previous = Some(read(answer.clone()));
     }
     let running = alive(cx, &mut process).await;
     if !running && let Some(activity) = activity.as_mut() {
@@ -306,23 +317,17 @@ async fn request(
 }
 
 /// The result of an answer, or the error the library attached to it.
-fn reply(answer: Value) -> Result<Value> {
-    if answer.get("ok").and_then(Value::as_bool) == Some(true) {
-        return Ok(answer.get("result").cloned().unwrap_or(Value::Null));
+fn reply(answer: wire::Answer) -> Result<Value> {
+    if answer.is_ok {
+        return Ok(answer.result);
     }
-    let error = answer.get("error").cloned().unwrap_or(Value::Null);
-    let message = error
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or("The Clojure library failed.");
-    let mut said = message.to_owned();
-    if let Some(hint) = error
-        .get("hint")
-        .and_then(Value::as_str)
-        .filter(|hint| !hint.trim().is_empty())
-    {
+    let error = answer.error;
+    let mut said = error
+        .message
+        .unwrap_or_else(|| "The Clojure library failed.".into());
+    if !error.hint.trim().is_empty() {
         said.push_str(" — ");
-        said.push_str(hint);
+        said.push_str(&error.hint);
     }
     Err(Error::fault("clojure-error", said, None))
 }
@@ -351,18 +356,20 @@ fn take(process: &mut Process) -> Result<ShellHandle> {
 
 /// The session this worker is bound to, as the library names its REPLs.
 async fn session(cx: &CallContext) -> Result<String> {
-    let caller: Value = cx.host_call("caller", ()).await?;
+    #[derive(Deserialize)]
+    struct Caller {
+        session_id: Option<String>,
+    }
+    let caller: Caller = cx.host_call("caller", ()).await?;
     caller
-        .get("session_id")
-        .and_then(Value::as_str)
+        .session_id
         .map(|id| format!("vis-lang-clojure-{id}"))
         .ok_or_else(|| Error::fault("clojure-session", "The worker has no session.", None))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Lane, in_flight};
-    use serde_json::{Value, json};
+    use super::{Lane, Repl, ReplStatus, in_flight};
 
     #[test]
     fn a_lint_and_a_test_run_use_different_jvms() {
@@ -376,15 +383,19 @@ mod tests {
 
     #[test]
     fn status_reports_start_and_eval_without_waiting_for_the_lane() {
-        let warming = in_flight(&Value::Null, "repl", "start", "/project").expect("warming");
-        assert_eq!(warming["status"], "starting");
-        assert!(in_flight(&Value::Null, "repl-eval", "", "/project").is_none());
+        let warming = in_flight(None, "repl", "start", "/project").expect("warming");
+        assert_eq!(warming.status, ReplStatus::Starting);
+        assert!(in_flight(None, "repl-eval", "", "/project").is_none());
 
-        let live = json!({"id": "project", "result": "started", "status": "up", "port": 7888});
-        assert!(in_flight(&live, "repl", "start", "/project").is_none());
-        let busy = in_flight(&live, "repl-eval", "", "/project").expect("busy");
-        assert_eq!(busy["status"], "busy");
-        assert_eq!(busy["port"], 7888);
-        assert_eq!(live["status"], "up");
+        let live = Repl {
+            result: "started".into(),
+            status: ReplStatus::Up,
+            port: 7888,
+            ..Repl::default()
+        };
+        assert!(in_flight(Some(&live), "repl", "start", "/project").is_none());
+        let busy = in_flight(Some(&live), "repl-eval", "", "/project").expect("busy");
+        assert_eq!((busy.status, busy.port), (ReplStatus::Busy, 7888));
+        assert_eq!(busy.result, "status");
     }
 }
