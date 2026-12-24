@@ -1,5 +1,6 @@
-//! Read-only checks with the project's installed TypeScript, ESLint, Biome and `lint` script.
+//! Read-only checks with the project's installed TypeScript, ESLint, Biome and check scripts.
 use std::{
+    collections::HashSet,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     path::{Path, PathBuf},
     pin::Pin,
@@ -275,7 +276,8 @@ struct Part {
     files: u32,
     diagnostics: Vec<Diagnostic>,
     commands: Vec<Vec<String>>,
-    ran: bool,
+    /// The checkers that ran.
+    ran: Vec<String>,
 }
 
 impl Part {
@@ -298,6 +300,7 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
             Ok(Part::default())
         }),
         Box::pin(types(cx, root, timeout)),
+        Box::pin(types_script(cx, root, timeout)),
     ];
     if args["lint"].as_bool().unwrap_or(true) {
         parts.push(Box::pin(eslint(cx, root, timeout)));
@@ -310,7 +313,7 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
         all.files = all.files.max(part.files);
         all.diagnostics.extend(part.diagnostics);
         all.commands.extend(part.commands);
-        all.ran |= part.ran;
+        all.ran.extend(part.ran);
     }
     let Part {
         files,
@@ -318,17 +321,29 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
         mut commands,
         ran,
     } = all;
-    if !ran {
+    if ran.is_empty() {
         diagnostics.push(coverage(Level::Warning, "No project checks ran"));
     }
+    // The type check script can start the same compiler.
+    let mut seen = HashSet::new();
+    diagnostics.retain(|row| {
+        row.path.is_empty()
+            || seen.insert((
+                row.path.clone(),
+                row.line,
+                row.column,
+                row.rule.clone(),
+                row.message.clone(),
+            ))
+    });
     diagnostics.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
-    let clean = ran
+    let clean = !ran.is_empty()
         && diagnostics
             .iter()
             .all(|row| row.rule == "check/coverage" && row.level == Level::Info);
     let mut result = LintResult::of("javascript", files, diagnostics);
     result.is_clean = clean;
-    result.chosen_by = "project".into();
+    result.chosen_by = ran.join(" + ");
     if commands.len() == 1 {
         result.command = commands.pop().unwrap_or_default();
     }
@@ -373,7 +388,7 @@ async fn eslint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part
         files,
         diagnostics,
         commands: vec![output.command],
-        ran: true,
+        ran: vec!["ESLint".into()],
     })
 }
 
@@ -406,89 +421,168 @@ async fn biome(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part>
         files,
         diagnostics,
         commands: vec![output.command],
-        ran: true,
+        ran: vec!["Biome".into()],
     })
 }
 
-/// What a check does with the `lint` script of `package.json`.
+/// What a check does with a script of `package.json`.
 #[derive(Debug, PartialEq, Eq)]
-enum LintScript {
-    /// The project has none, or it only starts ESLint or Biome, which run on their own.
+enum Script {
+    /// It only starts tools that the check runs on its own.
     Covered,
     /// It can change files, and a check never does.
     Writes,
+    /// Only these steps: the check runs the others on its own.
+    Rest(String),
     Run,
 }
 
-fn plan_lint_script(line: &str, has: impl Fn(&str) -> bool) -> LintScript {
-    let mut steps = line
+fn plan_script(line: &str, covers: impl Fn(&[&str]) -> bool) -> Script {
+    let steps: Vec<_> = line
         .split(['&', '|', ';'])
         .map(str::trim)
-        .filter(|step| !step.is_empty());
-    let covered = steps.all(|step| {
-        let mut words = step.split_whitespace().skip_while(|word| *word == "npx");
-        words
-            .next()
-            .is_some_and(|word| matches!(word, "eslint" | "biome") && has(word))
+        .filter(|step| !step.is_empty())
+        .collect();
+    let (covered, rest): (Vec<&str>, Vec<&str>) = steps.iter().partition(|step| {
+        let words = step.split_whitespace().skip_while(|word| *word == "npx");
+        covers(&words.collect::<Vec<_>>())
     });
-    if covered {
-        LintScript::Covered
+    // Each step must stand alone: no pipe, quote or variable, and the same directory.
+    let is_chain = line.split("&&").count() == steps.len()
+        && !line.contains(['|', ';', '\'', '"', '`', '$', '(', '<', '>'])
+        && !steps.iter().any(|step| step.starts_with("cd "));
+    if rest.is_empty() {
+        Script::Covered
     } else if ["--fix", "--write", ":fix"]
         .iter()
         .any(|flag| line.contains(flag))
     {
-        LintScript::Writes
+        Script::Writes
+    } else if is_chain && !covered.is_empty() {
+        Script::Rest(rest.join(" && "))
     } else {
-        LintScript::Run
+        Script::Run
     }
+}
+
+/// A plain `tsc` checks the nearest project and its references, as [`types`] does.
+fn plan_types_script(line: &str, has_tsc: bool) -> Script {
+    plan_script(line, |step| {
+        has_tsc
+            && step.split_first().is_some_and(|(tool, args)| {
+                *tool == "tsc"
+                    && args
+                        .iter()
+                        .all(|arg| matches!(*arg, "-b" | "--build" | "--noEmit"))
+            })
+    })
+}
+
+fn plan_lint_script(line: &str, has: impl Fn(&str) -> bool) -> Script {
+    plan_script(line, |step| {
+        step.first()
+            .is_some_and(|tool| matches!(*tool, "eslint" | "biome") && has(tool))
+    })
 }
 
 /// Run the `lint` script of the project. Many projects keep their own linters there.
 async fn lint_script(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
-    let manifest = runtime::json(root.join("package.json"));
-    let line = manifest["scripts"]["lint"].as_str().unwrap_or_default();
     let has =
         |name: &str| binary(root, name).is_some() && (name != "eslint" || lint_expected(root));
-    match plan_lint_script(line, has) {
-        LintScript::Covered => return Ok(Part::default()),
-        LintScript::Writes => {
-            return Ok(Part::skipped(
-                Level::Warning,
-                "Lint script: skipped; it can change files. Run it in the shell.",
-            ));
-        }
-        LintScript::Run => (),
-    }
+    script(cx, root, timeout, &["lint"], |line| {
+        plan_lint_script(line, has)
+    })
+    .await
+}
+
+/// Run the type check script of the project. It can check more than TypeScript, or
+/// each package of a workspace.
+async fn types_script(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
+    let has_tsc = binary(root, "tsc").is_some() && ts_config(root).is_some();
+    let names = ["typecheck", "type-check", "check-types"];
+    script(cx, root, timeout, &names, |line| {
+        plan_types_script(line, has_tsc)
+    })
+    .await
+}
+
+/// Run the first script of `names` that the project has.
+async fn script(
+    cx: &CallContext,
+    root: &Path,
+    timeout: Duration,
+    names: &[&str],
+    plan: impl Fn(&str) -> Script,
+) -> Result<Part> {
+    let manifest = runtime::json(root.join("package.json"));
+    let Some((name, line)) = names
+        .iter()
+        .find_map(|name| Some((*name, manifest["scripts"][*name].as_str()?)))
+    else {
+        return Ok(Part::default());
+    };
     let manager = if runtime::select(root, "")? == "bun" {
         "bun"
     } else {
         "npm"
     };
-    let argv = [manager, "run", "--silent", "lint"].map(str::to_owned);
-    let output = invoke(cx, root, argv.to_vec(), timeout).await?;
-    let diagnostic = if output.is_ok() {
-        coverage(
-            Level::Info,
-            format!("Lint script: {manager} run lint passed"),
-        )
-    } else {
-        let printed = runner::strip_ansi(&format!("{}{}", output.out, output.err));
-        Diagnostic {
-            rule: "lint".into(),
-            message: format!(
-                "{manager} run lint failed with exit code {}.\n{}",
-                output.exit_code,
-                runner::tail(printed.trim(), SCRIPT_TAIL)
-            ),
-            ..Diagnostic::default()
+    let shown = format!("{manager} run {name}");
+    let whole = [manager, "run", "--silent", name]
+        .map(str::to_owned)
+        .to_vec();
+    let argv = match plan(line) {
+        Script::Covered => {
+            return Ok(Part::skipped(
+                Level::Info,
+                &format!("{shown}: covered; it only starts tools that this check runs"),
+            ));
         }
+        Script::Writes => {
+            return Ok(Part::skipped(
+                Level::Warning,
+                &format!("{shown}: skipped; it can change files. Run it in the shell."),
+            ));
+        }
+        // Like `npm run`, it finds the programs of the project.
+        Script::Rest(steps) if manager == "npm" => {
+            vec![
+                "npm".into(),
+                "exec".into(),
+                "--silent".into(),
+                "-c".into(),
+                steps,
+            ]
+        }
+        Script::Rest(_) | Script::Run => whole,
     };
+    let output = invoke(cx, root, argv, timeout).await?;
     Ok(Part {
-        diagnostics: vec![diagnostic],
+        diagnostics: script_findings(root, &shown, name, &output),
         commands: vec![output.command],
-        ran: true,
+        ran: vec![shown],
         ..Part::default()
     })
+}
+
+/// The type errors that a script printed, or the end of its output when it failed otherwise.
+fn script_findings(root: &Path, shown: &str, name: &str, run: &ToolRun) -> Vec<Diagnostic> {
+    if run.is_ok() {
+        return vec![coverage(Level::Info, format!("{shown}: passed"))];
+    }
+    let types = type_errors(root, run);
+    if !types.is_empty() {
+        return types;
+    }
+    let printed = runner::strip_ansi(&format!("{}{}", run.out, run.err));
+    vec![Diagnostic {
+        rule: name.into(),
+        message: format!(
+            "{shown} failed with exit code {}.\n{}",
+            run.exit_code,
+            runner::tail(printed.trim(), SCRIPT_TAIL)
+        ),
+        ..Diagnostic::default()
+    }]
 }
 
 async fn types(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
@@ -538,7 +632,7 @@ async fn types(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part>
     }))
     .await;
     let mut part = Part {
-        ran: true,
+        ran: vec!["tsc".into()],
         ..Part::default()
     };
     for (project, output) in projects.iter().zip(runs) {
@@ -686,6 +780,14 @@ fn type_files(run: &ToolRun) -> Option<u32> {
 }
 
 fn type_findings(root: &Path, run: &ToolRun) -> Vec<Diagnostic> {
+    let mut diagnostics = type_errors(root, run);
+    if diagnostics.is_empty() && (!run.is_ok() || type_files(run).is_none()) {
+        diagnostics.push(failed(root, "tsc", run));
+    }
+    diagnostics
+}
+
+fn type_errors(root: &Path, run: &ToolRun) -> Vec<Diagnostic> {
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     for row in run.out.lines().chain(run.err.lines()) {
         let header = row
@@ -721,9 +823,6 @@ fn type_findings(root: &Path, run: &ToolRun) -> Vec<Diagnostic> {
             last.message.push('\n');
             last.message.push_str(row);
         }
-    }
-    if diagnostics.is_empty() && (!run.is_ok() || type_files(run).is_none()) {
-        diagnostics.push(failed(root, "tsc", run));
     }
     diagnostics
 }
@@ -773,23 +872,70 @@ mod tests {
             "npx eslint src --max-warnings 0",
             "eslint . --fix",
         ] {
-            assert_eq!(plan(line), LintScript::Covered, "{line}");
+            assert_eq!(plan(line), Script::Covered, "{line}");
         }
         for line in [
             "node scripts/lint.mjs",
             "oxlint",
-            "eslint . && oxlint",
+            "eslint . | tee lint.log && oxlint",
+            "cd web && eslint . && oxlint",
             "biome lint .",
         ] {
-            assert_eq!(plan(line), LintScript::Run, "{line}");
+            assert_eq!(plan(line), Script::Run, "{line}");
         }
+        assert_eq!(plan("eslint . && oxlint"), Script::Rest("oxlint".into()));
         for line in [
             "oxlint --fix",
             "npm run lint:fix",
             "eslint . && prettier --write .",
         ] {
-            assert_eq!(plan(line), LintScript::Writes, "{line}");
+            assert_eq!(plan(line), Script::Writes, "{line}");
         }
+    }
+
+    #[test]
+    fn a_check_runs_the_type_check_script_that_does_more_than_tsc() {
+        let plan = |line: &str| plan_types_script(line, true);
+        for line in ["tsc", "tsc --noEmit", "npx tsc -b --noEmit"] {
+            assert_eq!(plan(line), Script::Covered, "{line}");
+            assert_eq!(plan_types_script(line, false), Script::Run, "{line}");
+        }
+        for line in [
+            "tsc --noEmit -p tsconfig.test.json",
+            "bun run --filter '*' typecheck",
+            "vue-tsc --noEmit",
+        ] {
+            assert_eq!(plan(line), Script::Run, "{line}");
+        }
+        assert_eq!(
+            plan("node a.mjs --check && node b.mjs --check && tsc -b --noEmit"),
+            Script::Rest("node a.mjs --check && node b.mjs --check".into())
+        );
+    }
+
+    #[test]
+    fn a_failed_script_gives_its_type_errors_or_its_output() {
+        let findings = |out: &str| {
+            let run = ToolRun {
+                out: out.into(),
+                exit_code: 2,
+                ..ToolRun::default()
+            };
+            script_findings(Path::new("/app"), "npm run typecheck", "typecheck", &run)
+        };
+        let types = findings("src/a.ts(3,5): error TS2322: Wrong type.\n  Detail.\n");
+        assert_eq!(
+            (types.len(), &*types[0].path, types[0].line),
+            (1, "src/a.ts", 3)
+        );
+        let other = findings("The vocabulary is stale.\n");
+        assert_eq!(other[0].rule, "typecheck");
+        assert!(
+            other[0]
+                .message
+                .contains("npm run typecheck failed with exit code 2")
+        );
+        assert!(other[0].message.contains("The vocabulary is stale."));
     }
 
     #[test]

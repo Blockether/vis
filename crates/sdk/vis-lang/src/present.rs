@@ -114,6 +114,14 @@ fn tests_line(value: &Value) -> String {
     line
 }
 
+/// Name what ran. A model that cannot see it runs the same checks again in the shell.
+fn checked_by(value: &Value) -> String {
+    match text(value, "chosen_by") {
+        name if name.is_empty() => name,
+        name => format!("Checked by {name}\n"),
+    }
+}
+
 fn package_line(package: &Value) -> String {
     let mut line = text(package, "name");
     let Some(paths) = package.get("test_paths").and_then(Value::as_array) else {
@@ -165,7 +173,8 @@ fn heading(value: &Value) -> Option<(&'static str, String)> {
         (
             "LintResult",
             format!(
-                "{} errors, {} warnings",
+                "{}{} errors, {} warnings",
+                checked_by(value),
                 count(value, "errors"),
                 count(value, "warnings")
             ),
@@ -380,6 +389,11 @@ mod tests {
         assert_eq!(eval["value"], "142");
         let check = present(json!({"diagnostics":[],"duration_ms":1534}));
         assert_eq!(check["text"], "0 errors, 0 warnings · 1.53s");
+        let named = present(json!({"diagnostics":[],"chosen_by":"tsc + npm run lint"}));
+        assert_eq!(
+            named["text"],
+            "Checked by tsc + npm run lint\n0 errors, 0 warnings"
+        );
         let code = present(json!({"changed":[],"source":"print(1)","duration_ms":47}));
         assert_eq!(code["text"], "print(1)\n· 47ms");
         assert_eq!(code["source"], "print(1)");

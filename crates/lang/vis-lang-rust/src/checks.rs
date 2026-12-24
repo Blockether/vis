@@ -216,9 +216,9 @@ impl Tool for FormatTool {
     }
 }
 
-/// Read each error, and the warnings of the package `own` or of all packages. Cargo also
+/// Read each error, and the warnings of the packages `own` or of all packages. Cargo also
 /// reports the warnings of the workspace crates that `own` depends on.
-pub(crate) fn diagnostics(output: &str, own: Option<&str>) -> Result<LintResult, Error> {
+pub(crate) fn diagnostics(output: &str, own: Option<&[String]>) -> Result<LintResult, Error> {
     let mut findings = Vec::new();
     let mut files = BTreeSet::new();
     for line in output.lines() {
@@ -233,7 +233,9 @@ pub(crate) fn diagnostics(output: &str, own: Option<&str>) -> Result<LintResult,
             Some("error") => Level::Error,
             _ => continue,
         };
-        if matches!(level, Level::Warning) && own.is_some_and(|own| event["package_id"] != own) {
+        if matches!(level, Level::Warning)
+            && own.is_some_and(|own| !own.iter().any(|id| event["package_id"] == **id))
+        {
             continue;
         }
         let span = msg["spans"]
@@ -253,7 +255,12 @@ pub(crate) fn diagnostics(output: &str, own: Option<&str>) -> Result<LintResult,
             rule: msg["code"]["code"].as_str().unwrap_or_default().into(),
         });
     }
-    findings.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+    findings.sort_by(|a, b| {
+        let site = |row: &Diagnostic| (row.path.clone(), row.line, row.column);
+        (site(a), &a.rule, &a.message).cmp(&(site(b), &b.rule, &b.message))
+    });
+    // Cargo reports a library once more for its unit tests.
+    findings.dedup();
     Ok(LintResult::of("rust", files.len() as u32, findings))
 }
 

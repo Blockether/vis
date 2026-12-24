@@ -107,11 +107,13 @@ pub fn lint(result: &Value) -> LintResult {
         .and_then(Value::as_array)
         .map(|rows| rows.iter().map(diagnostic).collect())
         .unwrap_or_default();
-    LintResult::of(
+    let mut lint = LintResult::of(
         LANGUAGE,
         u32::try_from(number(result, "files")).unwrap_or(0),
         findings,
-    )
+    );
+    lint.chosen_by = "clj-kondo + compiler".into();
+    lint
 }
 
 /// One failing test as a contract failure.

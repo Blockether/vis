@@ -54,7 +54,7 @@
       "label": "Check Clojure code",
       "presenter": "lint"
     },
-    "doc": "Check Clojure with clj-kondo and compiler diagnostics.\n\nFindings keep clj-kondo's own rule names. Reflection and boxed-math warnings only exist while code is compiled, so the code being linted is compiled in a namespace that is thrown away afterwards. With no paths and no source, the project's own source roots are linted.",
+    "doc": "Check code in one call with clj-kondo and the Clojure compiler.\n\nRun no clj-kondo command beside it.\n\nFindings keep clj-kondo's own rule names. Reflection and boxed-math warnings only exist while code is compiled, so the code being linted is compiled in a namespace that is thrown away afterwards. With no paths and no source, the project's own source roots are linted.",
     "id": "check",
     "parameters": [
       {

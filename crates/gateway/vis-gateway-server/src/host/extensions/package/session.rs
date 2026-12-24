@@ -2480,6 +2480,7 @@ fn project_guide<'a>(
     let mut methods = BTreeSet::new();
     let mut signatures = BTreeMap::<_, BTreeSet<_>>::new();
     let mut exceptions = Vec::new();
+    let mut checks = Vec::new();
     let mut example = None;
     let mut count = 0_usize;
     for (language, tool) in tools {
@@ -2494,6 +2495,12 @@ fn project_guide<'a>(
         // Named arguments have no order. Keep required fields first.
         params.sort_by_key(|field| (!field.ends_with('!'), field.clone()));
         let name = format!("{alias}{sep}{method}");
+        // Without it a model takes `rs.check` for `cargo check` and runs Clippy in the shell too.
+        if method == "check"
+            && let Some(line) = tool.summary.lines().next().filter(|line| !line.is_empty())
+        {
+            checks.push(format!("\n{name}: {line}"));
+        }
         if !params.iter().any(|p| p == "cwd") {
             exceptions.push(name.clone());
         } else if method == "repl_status" && params.len() == 1 && example.is_none() {
@@ -2555,6 +2562,7 @@ fn project_guide<'a>(
             let _ = write!(text, " {args}");
         }
     }
+    text.extend(checks);
     if languages.contains_key("rs") && methods.contains("workspace") {
         text.push_str("\nRust workspace→package,test_paths.");
     }
@@ -2717,7 +2725,7 @@ mod tests {
     #[test]
     fn signature_groups_preserve_types_and_partial_language_availability() {
         use vis_guest::runtime::services::binding;
-        let mut row = binding("py.check", &[], &[], "");
+        let mut row = binding("py.check", &[], &[], "Run Ruff and Pyright.\n\nDetails.");
         row.contract.insert("parameters".into(),json!([{"name":"paths","type":["string","array"]},{"name":"dry","type":"boolean","default":false}]));
         let mut other = row.clone();
         other.tool = "clj.check".to_owned();
@@ -2736,6 +2744,7 @@ mod tests {
         );
         assert!(text.contains("clj,py.check dry~ paths+"));
         assert!(!text.contains("*.check"));
+        assert!(text.contains("\npy.check: Run Ruff and Pyright.") && !text.contains("Details."));
         assert!(!text.contains("repl_status"));
         assert!(project_guide(None, std::iter::empty()).is_empty());
     }

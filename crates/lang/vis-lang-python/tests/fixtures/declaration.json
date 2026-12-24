@@ -316,7 +316,7 @@
             "label": "Check Python code",
             "presenter": "lint"
           },
-          "doc": "Lint and check types in one call, with Ruff and the installed type checker of the project. Run no separate type check beside it.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.",
+          "doc": "Check types and lint in one call with Ruff and the Pyright, mypy or ty of the project.\n\nBoth run at the same time. Run no ruff or type check command beside it. Without an installed type checker only Ruff runs, and chosen_by says so.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.",
           "id": "check",
           "parameters": [
             {

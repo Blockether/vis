@@ -26,7 +26,7 @@
             "label": "Check JavaScript project",
             "presenter": "lint"
           },
-          "doc": "Check types and lint in one call. It runs the TypeScript compiler, ESLint, Biome and the lint script of package.json at the same time, so run no typecheck or lint command beside it. It changes no files. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. ESLint runs when the project configures it. Each tool reports whether it ran or was skipped. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
+          "doc": "Check types and lint in one call with tsc, ESLint, Biome and the typecheck and lint scripts of package.json.\n\nThe checkers run at the same time and change no files. Run no npm run typecheck, npm run lint, tsc or eslint command beside it. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. ESLint runs when the project configures it. The result names each tool that ran in chosen_by. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
           "id": "check",
           "parameters": [
             {

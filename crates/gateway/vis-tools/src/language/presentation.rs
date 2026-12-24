@@ -160,7 +160,7 @@ fn quote(arg: &str) -> String {
     }
 }
 
-fn command(argv: &[String], chosen_by: &str) -> Vec<Value> {
+fn command(argv: &[String]) -> Vec<Value> {
     let mut content = Vec::new();
     if !argv.is_empty() {
         let joined = argv
@@ -169,19 +169,16 @@ fn command(argv: &[String], chosen_by: &str) -> Vec<Value> {
             .collect::<Vec<_>>()
             .join(" ");
         block(&mut content, "Command", &joined, Some("shell"));
-        if !chosen_by.is_empty() {
-            content.push(text(format!("Chosen by {chosen_by}")));
-        }
     }
     content
 }
 
 pub fn format_presentation(label: &str, result: &FormatResult) -> Value {
-    presentation(
-        label,
-        &format_summary(result),
-        command(&result.command, &result.chosen_by),
-    )
+    let mut content = command(&result.command);
+    if !content.is_empty() && !result.chosen_by.is_empty() {
+        content.push(text(format!("Chosen by {}", result.chosen_by)));
+    }
+    presentation(label, &format_summary(result), content)
 }
 
 fn format_summary(result: &FormatResult) -> String {
@@ -353,7 +350,10 @@ fn clean(label: &str, summary: &str, checked: u64, content: Vec<Value>) -> Value
 }
 
 pub fn lint_presentation(label: &str, result: &LintResult) -> Value {
-    let content = command(&result.command, &result.chosen_by);
+    let mut content = command(&result.command);
+    if !result.chosen_by.is_empty() {
+        content.push(text(format!("Checked by {}", result.chosen_by)));
+    }
     if result.is_clean {
         clean(label, "no findings", result.files, content)
     } else {

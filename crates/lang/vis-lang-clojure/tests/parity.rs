@@ -196,6 +196,7 @@ fn a_lint_keeps_the_findings_its_linter_reported() {
     let entry = case("check", "lint");
     let result = map::lint(&entry["answers"]["lint"]);
     assert_eq!(result.files, 1);
+    assert_eq!(result.chosen_by, "clj-kondo + compiler");
     assert_eq!(result.diagnostics.len(), 2);
     assert_eq!(result.diagnostics[0].rule, "unresolved-symbol");
     assert_eq!(result.diagnostics[0].line, 2);

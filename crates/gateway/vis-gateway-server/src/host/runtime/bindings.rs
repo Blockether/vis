@@ -21,8 +21,8 @@ pub(super) fn core_rules(runtime: &str) -> String {
         let mut guide = String::from(
             "## Built-in tools\nUse built-ins for files. Prefer the project language tools over the shell for tests, checks, lint, formatting, builds and REPLs, \
              even if earlier turns used shell commands. They run the project's own toolchain and return typed results. \
-             One `check` call covers types and lint together: run no separate typecheck or lint command. \
-             Use the shell for git, for commands that no tool covers, when a language tool cannot start, or when the user or the project rules ask for it. Report only failing checks and relevant lines. Do not reuse tool names for variables or helpers. \
+             One `check` call covers types and lint together: run no separate typecheck or lint command. The result names what ran or was skipped. \
+             Use the shell for git, for commands that no tool covers, when a language tool cannot start, or when the user asks for it. Report only failing checks and relevant lines. Do not reuse tool names for variables or helpers. \
              Match your runtime's spelling for multiword names. Use `doc` for full arguments.",
         );
         for binding in with_session_services(Vec::new(), false) {

@@ -39,9 +39,11 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
         message: "finding".into(),
         rule: "R01".into(),
     });
-    let lint = LintResult::of("go", rows.to_vec(), 3).with_command(fixture.command, "project");
+    // Several commands have no single command line, but the card still names them.
+    let lint = LintResult::of("go", rows.to_vec(), 3).with_command(Vec::new(), "types + lint");
     let value = lint_presentation("Lint", &lint);
     assert_presentation(&value);
+    assert!(value.to_string().contains("Checked by types + lint"));
     assert_eq!(value["verdict"], "failed");
     assert_eq!(value["summary"], "2 warnings in 2 of 3 files");
     assert_eq!(value["sections"][0]["headline"], "src");

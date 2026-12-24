@@ -70,6 +70,8 @@ fn first_system_message_teaches_bound_verbs_before_worker_start() {
         }
         assert!(body.contains("Prefer the project language tools over the shell"));
         assert!(body.contains("One `check` call covers types and lint together"));
+        // A project rule that names a command must not send the model to the shell.
+        assert!(!body.contains("project rules ask for it"));
         assert!(body.contains("`show`: Read numbered lines"));
         assert!(body.contains("`edit`: Edit an existing file"));
         assert!(body.contains("Do not reuse tool names"));

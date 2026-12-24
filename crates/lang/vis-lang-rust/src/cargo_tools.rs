@@ -15,9 +15,9 @@ struct CargoArgs {
     /// Crate or workspace directory, relative to the session root.
     #[serde(default)]
     cwd: String,
-    /// Select a package by Cargo package spec.
+    /// One Cargo package spec, or a list to build together.
     #[serde(default)]
-    package: String,
+    package: vis_lang::OneOrMany,
     /// Select all workspace members.
     #[serde(default)]
     workspace: bool,
@@ -36,9 +36,10 @@ struct CargoArgs {
     /// Compilation platform (e.g. wasm32-wasip1). Omit for Cargo's configured default.
     #[serde(default)]
     platform: String,
-    /// Select all Cargo targets (libraries, bins, examples, tests and benches).
+    /// Select all Cargo targets (libraries, bins, examples, tests and benches). check does so
+    /// unless this is False or platform is set.
     #[serde(default)]
-    all_targets: bool,
+    all_targets: Option<bool>,
     /// Seconds before Cargo is stopped. A first build and a wait for another build count too.
     #[serde(default = "default_timeout")]
     timeout: f64,
@@ -50,6 +51,19 @@ fn default_timeout() -> f64 {
 }
 
 impl CargoArgs {
+    fn packages(&self) -> impl Iterator<Item = &str> {
+        self.package
+            .0
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
+    }
+
+    /// A check without the tests is half a check. Tests often do not build for another platform.
+    fn checks_all_targets(&self) -> bool {
+        self.all_targets.unwrap_or(self.platform.is_empty())
+    }
+
     fn argv(&self, subcommand: &str) -> Vec<String> {
         let mut argv = [
             "cargo",
@@ -59,10 +73,9 @@ impl CargoArgs {
         ]
         .map(str::to_owned)
         .to_vec();
-        for (flag, value) in [("package", &self.package), ("target", &self.platform)] {
-            if !value.is_empty() {
-                argv.push(format!("--{flag}={value}"));
-            }
+        argv.extend(self.packages().map(|name| format!("--package={name}")));
+        if !self.platform.is_empty() {
+            argv.push(format!("--target={}", self.platform));
         }
         if !self.features.is_empty() {
             argv.push(format!("--features={}", self.features.join(",")));
@@ -72,7 +85,14 @@ impl CargoArgs {
             (self.all_features, "--all-features"),
             (self.no_default_features, "--no-default-features"),
             (self.release, "--release"),
-            (self.all_targets, "--all-targets"),
+            (
+                if subcommand == "clippy" {
+                    self.checks_all_targets()
+                } else {
+                    self.all_targets == Some(true)
+                },
+                "--all-targets",
+            ),
         ] {
             if enabled {
                 argv.push(flag.into());
@@ -87,23 +107,36 @@ impl CargoArgs {
         self.argv("clippy")
     }
 
-    fn package_argv(&self) -> Vec<String> {
-        let mut argv = ["cargo", "pkgid", "--color=never"]
-            .map(str::to_owned)
-            .to_vec();
-        if !self.package.is_empty() {
-            argv.push(format!("--package={}", self.package));
+    /// The commands that print the ID of each selected package.
+    fn package_argvs(&self) -> Vec<Vec<String>> {
+        let argv = |name: Option<&str>| {
+            let words = ["cargo", "pkgid", "--color=never"].map(str::to_owned);
+            let name = name.map(|name| format!("--package={name}"));
+            words.into_iter().chain(name).collect::<Vec<_>>()
+        };
+        let named: Vec<_> = self.packages().map(|name| argv(Some(name))).collect();
+        if named.is_empty() {
+            vec![argv(None)]
+        } else {
+            named
         }
-        argv
     }
 
-    /// The ID of the one package that Cargo selects. A workspace root can select several.
-    async fn own_package(&self, cx: &CallContext) -> Result<Option<String>, Error> {
+    /// The IDs of the packages that Cargo selects. A workspace root can select all.
+    async fn own_packages(&self, cx: &CallContext) -> Result<Option<Vec<String>>, Error> {
         if self.workspace {
             return Ok(None);
         }
-        let done = self.run(cx, self.package_argv()).await?;
-        Ok(done.is_ok().then(|| done.out.trim().to_owned()))
+        let runs = self.package_argvs().into_iter();
+        let mut own = Vec::new();
+        for done in vis_lang::join_all(runs.map(|argv| self.run(cx, argv))).await {
+            let done = done?;
+            if !done.is_ok() {
+                return Ok(None);
+            }
+            own.push(done.out.trim().to_owned());
+        }
+        Ok(Some(own))
     }
 
     fn target_error(&self, stderr: &str) -> Option<Error> {
@@ -144,7 +177,8 @@ struct TestArgs {
     /// Test target roots relative to cwd (e.g. src/lib.rs or tests/start.rs) from one package.
     #[serde(default)]
     paths: vis_lang::OneOrMany,
-    /// Run tests whose name contains this text.
+    /// Run tests whose name contains this text. Cargo still builds all test targets: add paths
+    /// to build one.
     #[serde(default)]
     keyword: String,
     /// Match the full test name instead of a substring.
@@ -163,7 +197,11 @@ impl TestArgs {
         let packages = meta["packages"]
             .as_array()
             .ok_or_else(|| failed("Missing packages"))?;
-        let mut selected = self.cargo.package.as_str();
+        let mut packages_given = self.cargo.packages();
+        let mut selected = packages_given.next().unwrap_or_default();
+        if packages_given.next().is_some() {
+            return Err(failed("Use paths with one package"));
+        }
         let mut flags = Vec::new();
         for path in &self.paths.0 {
             let source = Path::new(path);
@@ -212,7 +250,9 @@ impl TestArgs {
                 "Pass a test name as keyword; exact requires a keyword",
             ));
         }
-        if !self.paths.0.is_empty() && (self.cargo.workspace || self.cargo.all_targets) {
+        if !self.paths.0.is_empty()
+            && (self.cargo.workspace || self.cargo.all_targets == Some(true))
+        {
             return Err(failed(
                 "paths cannot be combined with workspace or all_targets",
             ));
@@ -242,7 +282,7 @@ impl Tool for CheckTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<CargoArgs, LintResult>(
             self.id(),
-            "Check Rust types and lint in one call with Clippy, so run no cargo check beside it. all_targets also checks tests, examples and benches.",
+            "Check types and lint in one call with Clippy, which includes cargo check, on all targets. A warning fails it, as with -D warnings.\n\nRun no cargo check or clippy beside it. It covers libraries, bins, tests, examples and benches. Pass several crates as a list in package.",
             json!({"label":"Check Rust project","presenter":"lint"}),
             "verification",
         )
@@ -251,7 +291,7 @@ impl Tool for CheckTool {
         Box::pin(async move {
             let args: CargoArgs = vis_extension::decode_args(given)?;
             let (done, own) =
-                vis_lang::join(args.run(cx, args.lint_argv()), args.own_package(cx)).await;
+                vis_lang::join(args.run(cx, args.lint_argv()), args.own_packages(cx)).await;
             let (done, own) = (done?, own?);
             let parsed = CargoOutput::parse(&done.out);
             let mut result = diagnostics(&parsed.messages, own.as_deref())?;
@@ -263,6 +303,12 @@ impl Tool for CheckTool {
                 )));
             }
             result.command = done.command;
+            result.chosen_by = if args.checks_all_targets() {
+                "cargo clippy (types and lint, with tests)"
+            } else {
+                "cargo clippy (types and lint, without tests)"
+            }
+            .into();
             crate::encoded(result)
         })
     }
@@ -564,24 +610,24 @@ mod tests {
             assert!(done.status.success(), "{argv:?}: {done:?}");
             String::from_utf8(done.stdout).unwrap()
         };
-        let check = |name: &str| {
-            let args = CargoArgs {
-                package: name.into(),
-                ..Default::default()
-            };
+        let check = |names: &[&str]| {
+            let args: CargoArgs = vis_extension::decode_args(json!({"package": names})).unwrap();
             let parsed = CargoOutput::parse(&cargo(args.lint_argv()));
-            let own = cargo(args.package_argv());
-            let result = diagnostics(&parsed.messages, Some(own.trim())).unwrap();
+            let own = args.package_argvs().into_iter();
+            let own: Vec<_> = own.map(|argv| cargo(argv).trim().to_owned()).collect();
+            let result = diagnostics(&parsed.messages, Some(&own)).unwrap();
             let found = result.diagnostics.iter();
             found
                 .map(|d| (d.path.replace('\\', "/"), d.rule.clone()))
                 .collect::<Vec<_>>()
         };
         let finding = |path: &str| vec![(path.to_owned(), "clippy::needless_return".to_owned())];
-        let (top, low) = (check("top"), check("low"));
+        let (top, low, both) = (check(&["top"]), check(&["low"]), check(&["top", "low"]));
         std::fs::remove_dir_all(&root).unwrap();
+        // The unit tests of a library build it again. The finding still counts once.
         assert_eq!(top, finding("top/src/lib.rs"));
         assert_eq!(low, finding("low/src/lib.rs"));
+        assert_eq!(both, [low, top].concat());
     }
 
     #[test]
