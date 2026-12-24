@@ -564,7 +564,7 @@ impl NativeTurns {
             if inner.strong_count() == 0 {
                 break;
             }
-            // A watcher can take time to close. Keep it off the local engine thread.
+            // A watcher can take time to close. Keep it off the worker threads.
             let _ = tokio::task::spawn_blocking(move || vis_tools::native::index::sweep_idle(ttl))
                 .await;
         }
@@ -1598,8 +1598,14 @@ impl Turns for NativeTurns {
             if result.running != 0 {
                 glog!("{} turns did not park before shutdown.", result.running);
             }
-            let mut tasks = self.0.tasks.take();
-            tasks.shutdown().await;
+            // A task that still runs can start another one before it stops.
+            loop {
+                let mut tasks = self.0.tasks.take();
+                if tasks.is_empty() {
+                    break;
+                }
+                tasks.shutdown().await;
+            }
             for warmer in self.0.warmers.take().into_values() {
                 warmer.close();
             }

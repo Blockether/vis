@@ -51,8 +51,8 @@ Each session starts its next turn when the last one ends.
 | `text_ms` | From the time the model sends a piece to the time the client has it |
 | `turn_extra_ms` | Turn time without the time that the model took |
 | `store.work`, `store.reads` | Jobs of the store thread and of the readers: wait in the queue, then run |
-| `cpu.*` | Cores used by the main thread, store threads, pool, whole gateway and its children |
-| `stalls` | Lines about a blocked gateway thread in the log |
+| `cpu.*` | Cores used by the main thread, store threads, pool (worker threads and blocking jobs), whole gateway and its children |
+| `stalls` | Log lines that say no gateway thread was free |
 
 `probe`, `list` and `open` are open loop: a request that is due while the last one waits
 counts from its planned time. So one stall of 500 ms gives 100 slow probes, not one.

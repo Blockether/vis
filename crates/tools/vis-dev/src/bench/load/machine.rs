@@ -127,7 +127,7 @@ fn group(is_main: bool, name: &str) -> &'static str {
         "main"
     } else if name.starts_with("vis-store") {
         "store"
-    } else if name.starts_with("tokio") {
+    } else if name.starts_with("vis-gateway") || name.starts_with("tokio") {
         "pool"
     } else {
         "other"

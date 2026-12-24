@@ -16,7 +16,7 @@ pub(crate) struct Caller {
     pub credential: Credential,
 }
 
-/// Handles for deferred requests. The gateway thread owns all of them.
+/// Handles for deferred requests.
 #[derive(Clone)]
 pub(crate) struct Projects {
     pub(super) store: ProjectStore,

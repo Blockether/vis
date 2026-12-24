@@ -1,4 +1,4 @@
-//! Run speech SDK operations on the gateway loop.
+//! Run speech SDK operations in gateway tasks.
 
 pub(super) mod workflow;
 

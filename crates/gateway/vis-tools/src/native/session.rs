@@ -649,7 +649,7 @@ struct Dispatcher {
 impl Drop for Dispatcher {
     fn drop(&mut self) {
         let _ = self.commands.send(Command::ShutDown);
-        // Joining a host callback here could block the local engine thread.
+        // Joining a host callback here could block a worker thread.
         // The channel closes the actor and the actor reaps the shell processes.
         self.thread.take();
     }

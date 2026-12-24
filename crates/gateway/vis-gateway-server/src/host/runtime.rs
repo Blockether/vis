@@ -2804,7 +2804,7 @@ fn credential(name: &str) -> bool {
 }
 
 /// A scoped `fs/access` runner for a worker or session file grant. Calls can
-/// run off the gateway thread. A refusal cannot expand the native policy.
+/// run on any thread. A refusal cannot expand the native policy.
 pub(crate) trait FileGate: Send + Sync {
     fn check(&self, access: Access, path: &Path) -> Result<(), String>;
 }

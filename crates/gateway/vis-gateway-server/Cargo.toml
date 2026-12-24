@@ -37,7 +37,7 @@ vis-lang-javascript = { path = "../../lang/vis-lang-javascript" }
 vis-lang-rust = { path = "../../lang/vis-lang-rust" }
 vis-lang-clojure = { path = "../../lang/vis-lang-clojure" }
 vis-lang-python = { path = "../../lang/vis-lang-python" }
-tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util", "sync", "signal", "macros", "process"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "io-util", "sync", "signal", "macros", "process"] }
 hyper = { version = "=1.13.0", features = ["http1", "server", "client"] }
 http-body-util = "=0.1.5"
 hyper-util = { version = "=0.1.21", features = ["tokio"] }

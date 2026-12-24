@@ -86,33 +86,39 @@ impl Spawner for NativeSpawner {
     }
 }
 
-/// The detached host tasks of each runtime. Shutdown stops them, so that no task keeps
-/// the store open after the gateway stops.
-static DETACHED: LazyLock<Lock<HashMap<runtime::Id, JoinSet<()>>>> = LazyLock::new(Lock::default);
+/// The detached host tasks of each runtime, or `None` when the gateway of the runtime
+/// stopped. No task keeps the store open after that.
+static DETACHED: LazyLock<Lock<HashMap<runtime::Id, Option<JoinSet<()>>>>> =
+    LazyLock::new(Lock::default);
 
 /// How often the gateway deletes expired secrets and checks the age of their key.
 const SECRET_MAINTENANCE_MS: u64 = 3_600_000;
 
+/// Run a host task that no caller waits for. A stopped gateway drops it instead.
 // Keep one task allocation and scheduling path for these host services.
 #[inline(never)]
 pub(crate) fn spawn(work: BoxFuture<'static, ()>) {
     let mut detached = DETACHED.lock();
-    let tasks = detached.entry(runtime::Handle::current().id()).or_default();
-    while tasks.try_join_next().is_some() {}
-    tasks.spawn(work);
+    let tasks = detached
+        .entry(runtime::Handle::current().id())
+        .or_insert_with(|| Some(JoinSet::new()));
+    if let Some(tasks) = tasks {
+        while tasks.try_join_next().is_some() {}
+        tasks.spawn(work);
+    }
 }
 
-/// How often the gateway checks that its thread still runs tasks.
+/// How often the gateway checks that it still has a free thread.
 const STALL_CHECK: Duration = Duration::from_millis(100);
-/// A longer delay goes to the log: every session waits for this thread.
+/// A longer delay goes to the log: each session waited for a thread.
 const STALL_LIMIT: Duration = Duration::from_millis(250);
 
-/// Log each time the shared gateway thread could not run tasks for too long.
+/// Log each time that no thread was free to run a timer for too long.
 async fn watch_stalls() {
     loop {
-        let (start, cpu) = (Instant::now(), thread_cpu());
+        let (start, cpu) = (Instant::now(), process_cpu());
         tokio::time::sleep(STALL_CHECK).await;
-        let used = thread_cpu()
+        let used = process_cpu()
             .zip(cpu)
             .map(|(now, then)| now.saturating_sub(then));
         if let Some(text) = stall(start.elapsed(), used) {
@@ -121,59 +127,58 @@ async fn watch_stalls() {
     }
 }
 
-/// The log line of a check that ended late. `used` is the CPU time of the thread: near the
-/// delay when one task held the thread, near zero when the computer was too busy to run it.
+/// The log line of a check that ended late. `used` is the CPU time of all threads of the
+/// gateway: high when Vis itself was busy, low when its threads waited or got no processor.
 fn stall(elapsed: Duration, used: Option<Duration>) -> Option<String> {
     let late = elapsed.saturating_sub(STALL_CHECK);
     (late >= STALL_LIMIT).then(|| {
         let cpu = used.map_or_else(String::new, |used| {
-            format!(" It used {} ms of CPU time.", used.as_millis())
+            format!(" Vis used {} ms of CPU time.", used.as_millis())
         });
         format!(
-            "The gateway thread was blocked for {} ms.{cpu}",
+            "No gateway thread was free for {} ms.{cpu}",
             late.as_millis()
         )
     })
 }
 
+/// The CPU time of all threads of this process.
 #[cfg(unix)]
-fn thread_cpu() -> Option<Duration> {
+fn process_cpu() -> Option<Duration> {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
     // SAFETY: `time` is a valid timespec for this call.
-    let code = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut time) };
+    let code = unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &raw mut time) };
     let (secs, nanos) = (time.tv_sec.try_into().ok()?, time.tv_nsec.try_into().ok()?);
     (code == 0).then(|| Duration::new(secs, nanos))
 }
 
 #[cfg(not(unix))]
-fn thread_cpu() -> Option<Duration> {
+fn process_cpu() -> Option<Duration> {
     None
 }
 
 #[cfg(test)]
 #[test]
-fn a_stall_says_if_the_thread_computed_or_waited() {
+fn a_stall_says_how_long_no_thread_was_free() {
     let ms = Duration::from_millis;
     assert_eq!(stall(ms(349), Some(ms(300))), None);
     let text = |used| stall(ms(500), used).unwrap();
     assert_eq!(
         text(Some(ms(7))),
-        "The gateway thread was blocked for 400 ms. It used 7 ms of CPU time."
+        "No gateway thread was free for 400 ms. Vis used 7 ms of CPU time."
     );
-    assert_eq!(text(None), "The gateway thread was blocked for 400 ms.");
+    assert_eq!(text(None), "No gateway thread was free for 400 ms.");
 }
 
-/// Stop each detached host task of this runtime and wait until it is dropped.
+/// Stop each detached host task of this runtime and wait until it is dropped. A task that
+/// still runs can start no other one.
 pub(crate) async fn stop_detached() {
     let id = runtime::Handle::current().id();
-    // A task that still runs can start another one before it stops.
-    loop {
-        let Some(mut tasks) = DETACHED.lock().remove(&id) else {
-            return;
-        };
+    let tasks = DETACHED.lock().insert(id, None).flatten();
+    if let Some(mut tasks) = tasks {
         tasks.shutdown().await;
     }
 }
@@ -1470,6 +1475,13 @@ mod detached_tests {
                 .await
                 .expect("the detached task stops within 1 s");
             assert_eq!(Arc::strong_count(&held), 1);
+            let late = held.clone();
+            spawn(Box::pin(async move { drop(late) }));
+            assert_eq!(
+                Arc::strong_count(&held),
+                1,
+                "a stopped gateway starts no task"
+            );
         });
     }
 }

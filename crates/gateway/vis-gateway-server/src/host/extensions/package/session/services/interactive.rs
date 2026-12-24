@@ -1,4 +1,4 @@
-//! Move a worker's View and input requests onto the local gateway loop.
+//! Move a worker's View and input requests into gateway tasks.
 
 use super::{
     Relay,

@@ -256,7 +256,7 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
 }
 
 /// Prepare and queue a write beside the store thread, which serves every session, and beside
-/// the gateway thread. That thread then waits once, not once for each part, and a caller that
+/// the worker threads. The turn then waits once, not once for each part, and a caller that
 /// goes away does not stop the write between two parts.
 async fn beside<T: Send + 'static>(
     work: impl FnOnce() -> StoreResult<T> + Send + 'static,

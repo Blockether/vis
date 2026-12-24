@@ -1,6 +1,6 @@
 # Architecture
 
-The gateway runs its core on one thread, through host ports.
+The gateway runs its core in Tokio tasks, through host ports.
 
 ## Gateway crates
 
@@ -38,9 +38,15 @@ flowchart LR
 
 ## Shared state
 
-The core runs on one thread, in a Tokio `current_thread` runtime with a `LocalSet`. Host threads handle blocking SQLite, guest FFI, large zstd blobs and file trees. Ports return futures that stay on the thread.
+The gateway has one multi-thread Tokio runtime with a worker thread per processor. Each connection, turn and background job is a task. Any free thread continues it, so many sessions run at the same time.
 
-The state itself is ready for several threads: ports are `Send + Sync`, owners are `Arc`, flags and counters are atomics, and all other shared values are in `vis_codec::lock::Lock`.
+- Two tasks can run at the same moment. A spawned task can start before the next line of the code that spawned it.
+- Do not block a worker thread for more than about 10 ms. Host threads handle blocking SQLite, guest FFI, large zstd blobs and file trees. Use `spawn_blocking` for the rest.
+- Ports return a `vis_codec::future::BoxFuture`, which is `Send`.
+- Start a task that nobody waits for with `server::spawn` or the `Spawner` port. Shutdown stops these tasks.
+- The log says when no worker thread was free for a long time.
+
+Ports are `Send + Sync`, owners are `Arc`, flags and counters are atomics, and all other shared values are in `vis_codec::lock::Lock`.
 
 - Keep a lock short. Copy a value out, then call other code.
 - Drop the guard before `.await`. Clippy denies `await_holding_invalid_type`.
@@ -56,6 +62,7 @@ The state itself is ready for several threads: ports are `Send + Sync`, owners a
   - provider routes: `catalog_at` or `usage`, then the locks of `ModelDriver`
 - Values that change together share one lock. Check a state and change it under the same guard: `Runs` holds the turns of the host and its drain state.
 - A change with an event holds the session lock of `NativeEvents` for both.
+- A reader that loads a session keeps its `LoadedSession` until the subscription exists.
 - To wait for a change, first register the waker or read the serial, then check the state. Else a change between the two wakes nobody.
 - Keep a thread local only for a value that belongs to one thread. Say why in a comment.
 
@@ -69,7 +76,7 @@ Hosts implement traits from `vis-gateway-core::ports`. The core makes decisions 
 | --- | --- | --- |
 | `Clock` | wall time in ms, monotonic ms, sleep | tokio time |
 | `Random` | random bytes, UUIDs | `getrandom` |
-| `Spawner` | run a local future in the background | `spawn_local` |
+| `Spawner` | run a future in the background | `server::spawn` |
 | `Store` | sessions, turns, events, settings, blobs | SQLite on a thread |
 | `Http` | outbound request with a streamed body | hyper + rustls |
 | `Guest` | run a block, guest RPC, checkpoints | worker processes |
@@ -78,7 +85,7 @@ Hosts implement traits from `vis-gateway-core::ports`. The core makes decisions 
 | `Inference` | speech and decision engine operations | `vis-inference` or absent |
 
 - A missing port is `None` in `Ports` and gets the contract's unavailable reply.
-- Pass plain `vis-contract` data. Use `async fn` for generic ports and `LocalBoxFuture` for `Rc<dyn Port>`.
+- Pass plain `vis-contract` data. Use `async fn` for generic ports and `BoxFuture` for `Arc<dyn Port>`.
 - Behavior tests use `vis-gateway-core::testing` for a manual clock, counted IDs, memory store and scripted provider and guest. Keep them free of sleeps and sockets.
 
 ## Inference
@@ -95,7 +102,7 @@ Vis loads engines on demand and advertises them once the assets and backend can 
 
 ## Requests, responses and streams
 
-- `Gateway::handle(Request) -> Response` takes method, path, query, lowercase headers, body bytes and peer facts (loopback, jailed). It returns status, headers and `Body` (`Empty`, `Bytes` or local `Stream` for SSE, NDJSON or binary ranges).
+- `Gateway::handle(Request) -> Response` takes method, path, query, lowercase headers, body bytes and peer facts (loopback, jailed). It returns status, headers and `Body` (`Empty`, `Bytes` or `Stream` for SSE, NDJSON or binary ranges).
 - The host passes bytes. Core order is CORS, request coding, protocol gate, auth, lease touch, readiness, router.
 - Handlers are `async fn(&Gateway, &Request, Params) -> Result<Response, ApiError>`. `ApiError` writes the contract envelope. Use `vis-codec::wire` for JSON.
 

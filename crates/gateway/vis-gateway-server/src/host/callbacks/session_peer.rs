@@ -1,4 +1,4 @@
-//! Dispatch revision-bound invokes on the local gateway loop.
+//! Dispatch revision-bound invokes in gateway tasks.
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod native;
@@ -112,7 +112,7 @@ struct Job {
     admission: Admission,
 }
 
-/// The producer can run off the gateway loop but does not execute services.
+/// The producer can run on any thread but does not execute services.
 pub(in crate::host) struct Bridge {
     send: mpsc::Sender<Job>,
     pending: Pending,
@@ -236,7 +236,7 @@ pub(in crate::host) fn start(ports: Ports) -> (Bridge, ScopeControl) {
             }
         }
         // Dropping the ingress cancels each call. Let input and client ports
-        // release their live receipts before discarding the local service loop.
+        // release their live receipts before discarding the service loop.
         while running.join_next().await.is_some() {}
     }));
     (

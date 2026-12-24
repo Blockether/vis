@@ -18,7 +18,7 @@
 | `vis-gateway-core` | Run the gateway logic | Route handlers and middleware |
 | `vis-contract` | Check route audience and response kind for the owned pipe | Reuses the route table linked by `vis-gateway-core` |
 | `vis-inference` | Local model port when sidecars open | `full` only. 1,743,904 bytes on macOS arm64 with media commands and inference dependencies |
-| `tokio` | Local executor, TCP, timers, stop signals, and sound previews | Standard-library child processes, Tokio `process` off |
+| `tokio` | Run tasks on a worker thread per processor (`rt-multi-thread`), TCP, timers, stop signals, and sound previews | Standard-library child processes, Tokio `process` off. `rt-multi-thread` lets many sessions run at the same time and adds 116,592 bytes on macOS arm64 |
 | `hyper` | Serve and send HTTP/1.1 | HTTP/1.1 server. Outbound provider client adds HTTP/2 and TLS |
 | `hyper-util` | Adapt Tokio sockets for Hyper | Adapter only |
 | `http-body-util` | Collect HTTP request frames | Body helpers only |

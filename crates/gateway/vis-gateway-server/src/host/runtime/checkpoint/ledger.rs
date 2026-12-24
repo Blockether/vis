@@ -169,7 +169,7 @@ impl Generation {
     }
 
     /// Run before reconfigure or the next eval. The synchronous peer bulk call
-    /// runs off the event loop; a failed stage never changes the durable pair.
+    /// runs on a blocking thread; a failed stage never changes the durable pair.
     pub(crate) async fn capture(
         &mut self,
         store: &NativeStore,

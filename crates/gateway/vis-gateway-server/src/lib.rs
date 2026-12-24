@@ -668,13 +668,18 @@ fn serve(
     rt.block_on(server::serve(options))
 }
 
+/// One runtime with a worker thread per processor. A connection, a turn or a background
+/// job is a task, and any free thread continues it.
 fn gateway_runtime() -> std::io::Result<tokio::runtime::Runtime> {
     // Periodic file scans can keep the extra blocking threads alive.
     runtime(std::time::Duration::from_secs(1))
 }
 
 fn runtime(keep_alive: std::time::Duration) -> io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread()
+    tokio::runtime::Builder::new_multi_thread()
+        .thread_name("vis-gateway")
+        // A turn needs as much stack as the main thread of a process has.
+        .thread_stack_size(8 * 1024 * 1024)
         .thread_keep_alive(keep_alive)
         .enable_all()
         .build()

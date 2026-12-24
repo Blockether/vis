@@ -213,7 +213,7 @@ impl Jail {
     /// A sidecar is not a trust root: it must match the pinned library hash.
     /// Stage the verified bytes in a private host directory before loading.
     /// A process loads the library once: the pinned hash allows one set of bytes, and
-    /// macOS checks the signature of each new copy while the event loop waits.
+    /// macOS checks the signature of each new copy while the caller waits.
     pub fn load(resources: &Path, scratch: &Path) -> io::Result<Self> {
         static LOADED: Mutex<Option<Jail>> = Mutex::new(None);
         #[cfg(target_os = "linux")]

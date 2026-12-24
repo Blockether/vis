@@ -99,15 +99,11 @@ impl VcWatch {
         };
         let (entry, kicks) = self.enter(sid, top);
         if let Some(kicks) = kicks {
-            // No other reader waits while the watcher starts.
-            let watcher = watch(top, entry.kick.clone());
-            entry.snapshot.lock().watched = watcher.is_some();
             crate::server::spawn(Box::pin(refresh(
                 Arc::downgrade(self),
                 top.to_path_buf(),
                 Arc::downgrade(&entry),
                 kicks,
-                watcher,
             )));
         }
         let mut snapshot = entry.snapshot.lock();
@@ -216,8 +212,18 @@ async fn refresh(
     top: PathBuf,
     entry: Weak<Root>,
     mut receive: UnboundedReceiver<Kick>,
-    _watcher: Option<notify::RecommendedWatcher>,
 ) {
+    let Some(kick) = entry.upgrade().map(|entry| entry.kick.clone()) else {
+        return;
+    };
+    // A watcher of a large work tree can start slowly. It starts before the first read,
+    // so no change is lost between them. It runs until this task ends.
+    let dir = top.clone();
+    let watcher = crate::host::spawn_blocking(move || self::watch(&dir, kick)).await;
+    let watcher = watcher.ok().flatten();
+    if let Some(entry) = entry.upgrade() {
+        entry.snapshot.lock().watched = watcher.is_some();
+    }
     loop {
         let kick = match tokio::time::timeout(Duration::from_secs(60), receive.recv()).await {
             Ok(Some(kick)) => kick,

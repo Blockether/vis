@@ -292,7 +292,7 @@ struct Receipt<T> {
     waiter: Option<Waker>,
 }
 
-/// Run blocking package work off the engine thread, with no executor dependency.
+/// Run blocking package work on its own thread, with no executor dependency.
 fn off_thread<'a, T: Send + 'static>(
     job: impl FnOnce() -> Result<T, Fault> + Send + 'static,
 ) -> RuntimeFuture<'a, T> {

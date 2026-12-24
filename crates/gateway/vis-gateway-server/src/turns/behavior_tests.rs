@@ -3,6 +3,7 @@ mod accounts;
 mod compaction;
 mod continued_child;
 mod history;
+mod parallel;
 mod steps;
 
 use super::*;
@@ -23,7 +24,7 @@ use vis_gateway_core::{
     ports::{Direction, Inference, Readiness, SpeechBatch, SpeechCatalog},
     services::{ProviderRoutes, Routing, Services},
     store::ModelPin,
-    testing::{CountedIds, InlineSpawner},
+    testing::CountedIds,
 };
 use vis_llm_providers::canonical::{
     CanonicalRequest, Content, FinalResponse, Route, StreamFailure,
@@ -536,7 +537,7 @@ impl Harness {
             Ports {
                 clock: clock.clone(),
                 random: Arc::new(CountedIds::default()),
-                spawner: Arc::new(InlineSpawner),
+                spawner: Arc::new(crate::server::NativeSpawner),
             },
             Readiness::Ready,
             Services {

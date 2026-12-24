@@ -276,7 +276,7 @@ impl FileJournal {
     }
 
     pub fn reserve<'a>(&'a self, sid: &'a str, previous: u64) -> JournalFuture<'a, u64> {
-        // A hit needs no file I/O. If a refill owns the lock, wait off the gateway thread.
+        // A hit needs no file I/O. If a refill owns the lock, wait on a blocking thread.
         if let Ok(next) = next_after(previous)
             && let Ok(ranges) = self.ranges.try_lock()
             && ranges

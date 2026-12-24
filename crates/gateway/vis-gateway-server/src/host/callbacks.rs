@@ -1,4 +1,4 @@
-//! Move admitted worker calls onto the local gateway loop.
+//! Move admitted worker calls into gateway tasks.
 
 mod history;
 pub(in crate::host) mod secrets;

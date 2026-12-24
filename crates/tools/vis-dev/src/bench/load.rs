@@ -527,7 +527,10 @@ impl Bench<'_> {
 fn metrics(samples: Samples, used: &machine::Use, log: &str) -> Metrics {
     let mut metrics = Metrics::new();
     metrics.insert("turns".into(), count(samples.turn.len()));
-    let stalls = log.matches("thread was blocked").count();
+    // An older baseline has one gateway thread and names it in another sentence.
+    let stalls = ["No gateway thread was free", "gateway thread was blocked"]
+        .map(|line| log.matches(line).count());
+    let stalls = stalls.iter().sum();
     metrics.insert("stalls".into(), count(stalls));
     store_times(&mut metrics, log);
     for (name, list) in [
