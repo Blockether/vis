@@ -61,6 +61,8 @@
   macOS then runs the gateway and its builds like a background service, about four times slower.
 - Changed runtime package or SDK: run its `build-package macos-arm64 <dir>` and put the result in
   `home/.vis/runtimes/<id>/<version>` of the dev home before the restart. The gateway does not do this in dev.
+  Move away `home/.vis/runtimes/.release-<sha256 of "<id>/<version>">.sha256` too. It holds the digest of the first
+  package of that version, and with another package no session can run a tool. Then run one tool call in a session.
 - Restart without asking. Then check that `/healthz` shows the current protocol, and report any turns that stopped.
 
 ## Checks
