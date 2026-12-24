@@ -3,7 +3,7 @@
 //! block that asked, and the boundary masks the block's own printed output.
 
 use serde_json::{Map, Value, json};
-use vis_gateway_core::{ApiError, Gateway};
+use vis_gateway_core::{ApiError, Gateway, secrets::Secrets};
 
 use super::{GET_SECRET, LIST_SECRETS};
 
@@ -28,21 +28,24 @@ pub(super) async fn call(
     match tool {
         LIST_SECRETS => {
             only(&fields, &[])?;
-            gw.secrets_load(sid).await?;
-            Ok(json!({"secrets": gw.secrets().lock().list(sid)}))
+            let secrets = gw.with_secrets(sid, |secrets| secrets.list(sid)).await?;
+            Ok(json!({ "secrets": secrets }))
         }
         GET_SECRET => {
             only(&fields, &["name"])?;
             active(gw, sid, activation)?;
             let name = name("name").ok_or_else(invalid)?;
-            gw.secrets_load(sid).await?;
-            if !gw.secrets().lock().is_jailed(sid) {
+            let read = |secrets: &mut Secrets| {
+                let value = secrets.value(sid, name).map(str::to_owned);
+                secrets.is_jailed(sid).then_some(value)
+            };
+            let Some(value) = gw.with_secrets(sid, read).await? else {
                 return Err(ApiError::new(
                     403,
                     "secret-unjailed",
                     "A secret goes only into a jailed block, and the jail of this session is off.",
                 ));
-            }
+            };
             // Direct reads have no destination host to check.
             if gw.services().turns.injection_risk(sid) {
                 return Err(ApiError::new(
@@ -51,7 +54,6 @@ pub(super) async fn call(
                     "This turn cannot read secrets directly.",
                 ));
             }
-            let value = gw.secrets().lock().value(sid, name).map(str::to_owned);
             Ok(value.map_or(Value::Null, Value::String))
         }
         _ => Err(invalid()),
@@ -99,13 +101,11 @@ pub(in crate::host) async fn restore(
     if !has_marker(text) {
         return Ok(text.to_owned());
     }
-    gw.secrets_load(sid)
-        .await
-        .map_err(|_| "Cannot read the secrets of this session.".to_owned())?;
     let door = vis_gateway_core::secrets::Door { tool, hosts };
-    gw.secrets()
-        .lock()
-        .restore(sid, text, door, gw.services().turns.injection_risk(sid))
+    let is_risky = gw.services().turns.injection_risk(sid);
+    gw.with_secrets(sid, |secrets| secrets.restore(sid, text, door, is_risky))
+        .await
+        .map_err(|_| "Cannot read the secrets of this session.".to_owned())?
         .map(|restored| restored.text)
         .map_err(|error| error.to_string())
 }

@@ -1059,20 +1059,21 @@ fn guarded_turn_inspects_masked_results_and_invalidates_encoded_history() {
             .into(),
         ],
     )];
-    call.history = Some(vis_engine::driver::SettledHistory {
+    let history = vis_engine::driver::SettledHistory {
         estimate: vis_engine::request_health::HistoryEstimate::default().at(0),
         chat: None,
         fingerprints: None,
-    });
+    };
+    call.history = Some(history.clone());
     let retry = call.clone();
-    run_ready(call.guard(&Inspector, "s", false, |call| {
-        if let Content::ToolResult { text, .. } =
-            &mut call.request_mut().messages[0].parts[0].content
-        {
-            *text = "masked".into();
-        }
-    }))
-    .unwrap();
+    let mut masked = CanonicalRequest::clone(&call.request);
+    if let Content::ToolResult { text, .. } = &mut masked.messages[0].parts[0].content {
+        *text = "masked".into();
+    }
+    call.replace_request(std::sync::Arc::new(masked));
+    assert!(call.history.is_none());
+    call.history = Some(history);
+    run_ready(call.inspect(&Inspector, "s", false)).unwrap();
     assert!(call.history.is_none());
     assert!(retry.history.is_some());
     assert!(

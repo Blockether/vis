@@ -100,23 +100,27 @@ impl CallRequest {
         })
     }
 
-    /// Mask secrets before inspection. Replacing any part invalidates encoded history
-    /// and cache fingerprints, even when the original request is shared with a retry.
-    pub async fn guard(
+    /// Withhold unsafe tool output. Mask secrets before this.
+    pub async fn inspect(
         &mut self,
         turns: &dyn vis_gateway_core::turns::Turns,
         sid: &str,
         sampling: bool,
-        mask: impl FnOnce(&mut Self),
     ) -> Result<(), StreamFailure> {
-        let original = Arc::clone(&self.request);
-        mask(self);
-        vis_injection_guard::inspect_request(turns, sid, &mut self.request, sampling).await?;
-        if !Arc::ptr_eq(&original, &self.request) {
-            self.history = None;
-            self.cache = None;
+        let mut request = Arc::clone(&self.request);
+        vis_injection_guard::inspect_request(turns, sid, &mut request, sampling).await?;
+        if !Arc::ptr_eq(&request, &self.request) {
+            self.replace_request(request);
         }
         Ok(())
+    }
+
+    /// Send another request. The encoded history and the cache fingerprints of the old
+    /// one do not fit it, even when a retry shares the old request.
+    pub fn replace_request(&mut self, request: Arc<CanonicalRequest>) {
+        self.request = request;
+        self.history = None;
+        self.cache = None;
     }
 
     /// Update an unsent request, keeping any previously sent snapshot intact.

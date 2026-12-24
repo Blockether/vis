@@ -17,7 +17,7 @@ pub(super) struct Scopes {
     /// The loads that run now. A reload starts those that it covers again, so it
     /// waits for no load and holds back no other session.
     running: Lock<Vec<(Option<PathBuf>, Weak<Notify>)>>,
-    /// Scopes that ended while work still held them, and running automations.
+    /// Ended scopes that work can still use, and running automations.
     held: Held,
 }
 
@@ -206,10 +206,11 @@ impl Scopes {
     fn discard(&self, mut retain: impl FnMut(&ScopeRow) -> bool) {
         self.rows.lock().retain(|row| {
             let keep = retain(row);
-            let workers = &row.catalog.workers;
-            if !keep && workers.is_held() {
+            if !keep {
+                // A call that found this scope can still take a hold on it.
                 let mut held = self.held.lock();
-                held.push((row.key.clone(), Arc::downgrade(workers)));
+                held.retain(|(_, workers)| workers.strong_count() != 0);
+                held.push((row.key.clone(), Arc::downgrade(&row.catalog.workers)));
             }
             keep
         });
@@ -377,7 +378,7 @@ impl Installed {
     pub(super) async fn stop_unapproved(&self) {
         let held = {
             let mut held = self.extension_scopes.held.lock();
-            held.retain(|(_, workers)| workers.upgrade().is_some_and(|row| row.is_held()));
+            held.retain(|(_, workers)| workers.strong_count() != 0);
             held.clone()
         };
         for (key, workers) in held {

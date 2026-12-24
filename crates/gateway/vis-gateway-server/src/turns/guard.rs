@@ -8,7 +8,7 @@ use std::sync::{Arc, Weak};
 use serde_json::Value;
 use vis_engine::driver::{CallRequest, Provider, ProviderStream};
 use vis_gateway_core::Gateway;
-use vis_gateway_core::secrets::{Origin, SecretRow};
+use vis_gateway_core::secrets::{Origin, SecretRow, Secrets};
 use vis_llm_providers::canonical::{CanonicalRequest, Content, StreamFailure};
 use vis_llm_providers::ports::LocalFuture;
 
@@ -62,45 +62,48 @@ impl Provider for Guarded {
                 .gateway
                 .upgrade()
                 .ok_or_else(vis_injection_guard::unavailable)?;
-            let redact = gw.secrets_redact();
-            if redact {
-                gw.secrets_load(&self.sid).await.ok();
+            if gw.secrets_redact() {
+                mask(&gw, &self.sid, &mut call).await;
             }
-            call.guard(
-                gw.services().turns.as_ref(),
-                &self.sid,
-                self.sampling,
-                |call| guard_call(&gw, &self.sid, call, redact),
-            )
-            .await?;
+            call.inspect(gw.services().turns.as_ref(), &self.sid, self.sampling)
+                .await?;
             self.inner.request(call).await
         })
     }
 }
 
 /// Mask `call` in place. New secrets are stored after the call leaves.
-fn guard_call(gw: &Arc<Gateway>, sid: &str, call: &mut CallRequest, redact: bool) {
-    // Without the jail nothing is masked.
-    if !redact || !gw.secrets().lock().is_jailed(sid) {
-        return;
-    }
+async fn mask(gw: &Arc<Gateway>, sid: &str, call: &mut CallRequest) {
     let now = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
-    let mut found = Vec::new();
-    {
-        let mut secrets = gw.secrets().lock();
-        let mut guard = |text: &str| {
-            let masked = secrets.guard(sid, text, now);
-            found.extend(masked.found);
-            (masked.text != text).then_some(masked.text)
-        };
-        if let Some(request) = guard_request(&mut guard, &call.request) {
-            call.request = Arc::new(request);
-        }
-        if let Some(text) = call.standing_context.as_deref().and_then(&mut guard) {
-            call.standing_context = Some(text);
-        }
-    }
+    let loaded = gw.with_secrets(sid, |secrets| mask_call(secrets, sid, call, now));
+    let found = match loaded.await {
+        Ok(found) => found,
+        // The store failed. Mask with what this gateway holds.
+        Err(_) => mask_call(&mut gw.secrets().lock(), sid, call, now),
+    };
     announce(gw, sid, found);
+}
+
+/// Look at the jail and mask under one lock, so that a reset of the secrets between
+/// them cannot let a value out. Return the new secrets.
+fn mask_call(secrets: &mut Secrets, sid: &str, call: &mut CallRequest, now: i64) -> Vec<SecretRow> {
+    let mut found = Vec::new();
+    // Without the jail nothing is masked.
+    if !secrets.is_jailed(sid) {
+        return found;
+    }
+    let mut guard = |text: &str| {
+        let masked = secrets.guard(sid, text, now);
+        found.extend(masked.found);
+        (masked.text != text).then_some(masked.text)
+    };
+    if let Some(request) = guard_request(&mut guard, &call.request) {
+        call.replace_request(Arc::new(request));
+    }
+    if let Some(text) = call.standing_context.as_deref().and_then(&mut guard) {
+        call.standing_context = Some(text);
+    }
+    found
 }
 
 fn announce(gw: &Arc<Gateway>, sid: &str, found: Vec<SecretRow>) {
