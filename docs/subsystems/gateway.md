@@ -45,7 +45,9 @@ The state itself is ready for several threads: ports are `Send + Sync`, owners a
 - Keep a lock short. Copy a value out, then call other code.
 - Drop the guard before `.await`. Clippy denies `await_holding_invalid_type`.
 - Never take a lock that the thread already holds. A debug build panics with the line of the first holder.
-- Take two locks only in one order: `Hub.state` before the queue of a connection, `ModelDriver` `rows` before `config` before `live`.
+- Take two locks only in one order: the session slots of `NativeTurns` before the locks of `NativeEvents`, `Hub.state` before the queue of a connection, `Scopes` `running` before `rows` before `held`, `ModelDriver` `rows` before `config` before `live`.
+- Values that change together share one lock. Check a state and change it under the same guard: `Runs` holds the turns of the host and its drain state.
+- A change with an event holds the session lock of `NativeEvents` for both.
 - Keep a thread local only for a value that belongs to one thread. Say why in a comment.
 
 Core crates avoid `tokio`, `std::fs`, `std::net`, `std::process`, `std::thread`, `std::time::Instant`, `std::time::SystemTime` and `std::env`.

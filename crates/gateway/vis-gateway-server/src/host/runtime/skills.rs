@@ -15,11 +15,12 @@ impl SkillGates {
     }
 
     fn for_worker(&self, sid: &str) -> SkillGate {
-        if let Some(gate) = self.current(sid) {
+        let mut gates = self.0.lock();
+        if let Some(gate) = gates.get(sid).and_then(Weak::upgrade) {
             return gate;
         }
         let gate = SkillGate::default();
-        self.0.lock().insert(sid.to_owned(), Arc::downgrade(&gate));
+        gates.insert(sid.to_owned(), Arc::downgrade(&gate));
         gate
     }
 

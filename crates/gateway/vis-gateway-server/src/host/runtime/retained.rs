@@ -157,25 +157,29 @@ impl Lease {
         self.released.load(Ordering::SeqCst)
     }
 
-    pub fn current(&self) -> bool {
-        self.state.upgrade().is_some_and(|s| {
-            s.lock()
-                .current
-                .get(&self.id)
-                .is_some_and(|mark| std::ptr::eq(mark.as_ptr(), Arc::as_ptr(&self.reusable)))
-        })
+    fn is_current(&self, state: &State) -> bool {
+        state
+            .current
+            .get(&self.id)
+            .is_some_and(|mark| std::ptr::eq(mark.as_ptr(), Arc::as_ptr(&self.reusable)))
     }
 
+    pub fn current(&self) -> bool {
+        self.state
+            .upgrade()
+            .is_some_and(|state| self.is_current(&state.lock()))
+    }
+
+    /// Keep the worker, unless a release, a reload or a newer lease came first.
     pub fn park(&self, entry: Entry) {
-        if !self.reusable.load(Ordering::SeqCst) || !self.current() || !entry.live() {
-            return;
-        }
         let Some(state) = self.state.upgrade() else {
             return;
         };
         let mut state = state.lock();
-        state.idle.retain(|_, entry| entry.live());
-        state.idle.insert(self.id.clone(), entry);
+        if self.reusable.load(Ordering::SeqCst) && self.is_current(&state) && entry.live() {
+            state.idle.retain(|_, entry| entry.live());
+            state.idle.insert(self.id.clone(), entry);
+        }
     }
 
     pub fn arm(&self) {
@@ -329,7 +333,10 @@ mod tests {
     use super::super::Object;
     use super::*;
     use std::sync::{Arc, atomic::Ordering};
-    use vis_guest::Namespace;
+    use vis_guest::{
+        Namespace,
+        runtime::{Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker},
+    };
 
     #[test]
     fn release_revokes_calls_but_reload_preserves_running_turns() {
@@ -357,41 +364,125 @@ mod tests {
         assert!(cache.checkout("leader").0.current());
     }
 
+    type Probe = Box<dyn FnOnce() + Send>;
+
+    /// A worker process that lives while `alive` is set. `probe` runs once when somebody
+    /// asks whether it lives.
+    #[derive(Clone)]
+    struct Process {
+        alive: Arc<AtomicBool>,
+        probe: Arc<Lock<Option<Probe>>>,
+    }
+    impl Default for Process {
+        fn default() -> Self {
+            Self {
+                alive: Arc::new(AtomicBool::new(true)),
+                probe: Arc::default(),
+            }
+        }
+    }
+    impl RuntimeWorker for Process {
+        fn abort(&self) {
+            self.alive.store(false, Ordering::SeqCst);
+        }
+        fn is_active(&self) -> bool {
+            if let Some(probe) = self.probe.take() {
+                probe();
+            }
+            self.alive.load(Ordering::SeqCst)
+        }
+        fn request(&self, _: Operation) -> RuntimeFuture<'_, Value> {
+            panic!("Use only the worker lifetime.")
+        }
+    }
+    impl Runtime for Process {
+        fn start(&self, _: Descriptor, _: Role) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
+            Box::pin(async { Ok(Box::new(self.clone()) as Box<dyn RuntimeWorker>) })
+        }
+    }
+
+    async fn worker(process: Process) -> Worker {
+        use super::super::{NativeRandom, Scope, ToolClock, ToolPorts, WorkerAuthority};
+
+        let root = std::env::temp_dir();
+        let session = Session::start(
+            Scope {
+                session: "session".into(),
+                namespace: Namespace("worker".into()),
+                root: root.clone(),
+                scratch: None,
+                home: root.clone(),
+            },
+            ToolPorts {
+                authority: Arc::new(WorkerAuthority::new(Policy::default(), None)),
+                random: Box::new(NativeRandom),
+                clock: Box::new(ToolClock(std::time::Instant::now())),
+                shell: None,
+                bridge: None,
+                shell_logs: None,
+                task_number: None,
+                shell_context: None,
+                attachments: None,
+                other_callbacks: None,
+                skills: None,
+            },
+            Box::new(move |_| Box::new(process)),
+            Descriptor {
+                descriptor_version: 1,
+                id: "fixture".into(),
+                version: "0.1.0".into(),
+                display_name: "Fixture".into(),
+                language: "fixture".into(),
+                protocol_version: Some(vis_guest::runtime::PROTOCOL_VERSION),
+                protocols: None,
+                roles: vec![Role::Session],
+                commands: None,
+                interpreter: None,
+                browser: None,
+                platforms: None,
+                sandbox: None,
+                session: None,
+                docs: None,
+                discovery: None,
+            },
+            "eval".into(),
+            Object::new(),
+        )
+        .await
+        .unwrap();
+        Worker {
+            session,
+            link: Link::default(),
+            continuity: Some(Continuity {
+                key: Key {
+                    home: root.clone(),
+                    root,
+                    session_root: None,
+                    root_inode: None,
+                    policy: Policy::default(),
+                    runtime_id: "runtime".into(),
+                    interpreter: None,
+                    tool: "eval".into(),
+                    declarations: Arc::default(),
+                    shell_on: true,
+                },
+                context: Default::default(),
+                capabilities: None,
+            }),
+            saved: true,
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            peer: None,
+        }
+    }
+
     #[tokio::test]
     async fn warm_worker_without_task_handles_starts_once_until_it_exits() {
-        use super::super::{NativeRandom, Scope, ToolClock, ToolPorts, WorkerAuthority};
-        use vis_guest::runtime::{
-            Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
-        };
-
-        struct Process(Arc<AtomicBool>);
-        impl RuntimeWorker for Process {
-            fn abort(&self) {
-                self.0.store(false, Ordering::SeqCst);
-            }
-            fn is_active(&self) -> bool {
-                self.0.load(Ordering::SeqCst)
-            }
-            fn request(&self, _: Operation) -> RuntimeFuture<'_, Value> {
-                panic!("Use only the worker lifetime.")
-            }
-        }
-        struct Start(Arc<AtomicBool>);
-        impl Runtime for Start {
-            fn start(&self, _: Descriptor, _: Role) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
-                Box::pin(async {
-                    Ok(Box::new(Process(Arc::clone(&self.0))) as Box<dyn RuntimeWorker>)
-                })
-            }
-        }
-
         let cache = Cache::default();
-        let mut alive = Arc::new(AtomicBool::new(true));
+        let mut process = Process::default();
         let mut starts = 0;
-        let root = std::env::temp_dir();
         for turn in 0usize..6 {
             if turn == 3 {
-                alive.store(false, Ordering::SeqCst);
+                process.abort();
             }
             let id = if turn == 4 { "other" } else { "session" };
             let (lease, prior) = cache.checkout(id);
@@ -399,76 +490,8 @@ mod tests {
                 entry.worker
             } else {
                 starts += 1;
-                alive = Arc::new(AtomicBool::new(true));
-                let live = Arc::clone(&alive);
-                let session = Session::start(
-                    Scope {
-                        session: "session".into(),
-                        namespace: Namespace("worker".into()),
-                        root: root.clone(),
-                        scratch: None,
-                        home: root.clone(),
-                    },
-                    ToolPorts {
-                        authority: Arc::new(WorkerAuthority::new(Policy::default(), None)),
-                        random: Box::new(NativeRandom),
-                        clock: Box::new(ToolClock(std::time::Instant::now())),
-                        shell: None,
-                        bridge: None,
-                        shell_logs: None,
-                        task_number: None,
-                        shell_context: None,
-                        attachments: None,
-                        other_callbacks: None,
-                        skills: None,
-                    },
-                    Box::new(move |_| Box::new(Start(live))),
-                    Descriptor {
-                        descriptor_version: 1,
-                        id: "fixture".into(),
-                        version: "0.1.0".into(),
-                        display_name: "Fixture".into(),
-                        language: "fixture".into(),
-                        protocol_version: Some(vis_guest::runtime::PROTOCOL_VERSION),
-                        protocols: None,
-                        roles: vec![Role::Session],
-                        commands: None,
-                        interpreter: None,
-                        browser: None,
-                        platforms: None,
-                        sandbox: None,
-                        session: None,
-                        docs: None,
-                        discovery: None,
-                    },
-                    "eval".into(),
-                    Object::new(),
-                )
-                .await
-                .unwrap();
-                Worker {
-                    session,
-                    link: Link::default(),
-                    continuity: Some(Continuity {
-                        key: Key {
-                            home: root.clone(),
-                            root: root.clone(),
-                            session_root: None,
-                            root_inode: None,
-                            policy: Policy::default(),
-                            runtime_id: "runtime".into(),
-                            interpreter: None,
-                            tool: "eval".into(),
-                            declarations: Arc::default(),
-                            shell_on: true,
-                        },
-                        context: Default::default(),
-                        capabilities: None,
-                    }),
-                    saved: false,
-                    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-                    peer: None,
-                }
+                process = Process::default();
+                worker(process.clone()).await
             };
             worker.saved = true;
             let owner = worker.link.owner.clone();
@@ -499,6 +522,29 @@ mod tests {
                 assert!(state.idle.keys().eq(["session"]));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_worker_is_not_kept_when_a_reload_comes_while_it_is_parked() {
+        let cache = Cache::default();
+        let (lease, _) = cache.checkout("session");
+        let process = Process::default();
+        let entry = worker(process.clone()).await.retire().unwrap();
+        // The reload comes on another thread in the middle of the last check.
+        let shared = Cache(Arc::clone(&cache.0));
+        let (send, reloaded) = std::sync::mpsc::channel();
+        process.probe.set(Some(Box::new(move || {
+            let (done, wait) = std::sync::mpsc::channel();
+            let reload = std::thread::spawn(move || {
+                shared.clear();
+                let _ = done.send(());
+            });
+            let _ = wait.recv_timeout(Duration::from_millis(100));
+            send.send(reload).unwrap();
+        })));
+        lease.park(entry);
+        reloaded.recv().unwrap().join().unwrap();
+        assert!(cache.checkout("session").1.is_none());
     }
 
     #[cfg(unix)]

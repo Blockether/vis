@@ -131,9 +131,14 @@ fn extension_digest(declarations: &[Value]) -> Value {
 }
 
 impl Scopes {
-    /// Run `load` from the start again each time that a reload covers `root`. A result
-    /// that comes back is current until the next await.
-    async fn load_current<T>(&self, root: Option<&Path>, load: impl AsyncFn() -> T) -> T {
+    /// Run `load` from the start again each time that a reload covers `root`, then `keep`
+    /// the result. A reload either starts the load again or ends the row that `keep` adds.
+    async fn load_current<T, R>(
+        &self,
+        root: Option<&Path>,
+        load: impl AsyncFn() -> T,
+        keep: impl FnOnce(T) -> R,
+    ) -> R {
         loop {
             let stale = Arc::new(Notify::new());
             {
@@ -141,10 +146,17 @@ impl Scopes {
                 running.retain(|(_, load)| load.strong_count() != 0);
                 running.push((root.map(Path::to_owned), Arc::downgrade(&stale)));
             }
-            tokio::select! {
+            let loaded = tokio::select! {
                 biased;
-                () = stale.notified() => {}
-                loaded = load() => return loaded,
+                () = stale.notified() => continue,
+                loaded = load() => loaded,
+            };
+            let running = self.running.lock();
+            if running
+                .iter()
+                .any(|(_, load)| std::ptr::eq(load.as_ptr(), Arc::as_ptr(&stale)))
+            {
+                return keep(loaded);
             }
         }
     }
@@ -226,13 +238,13 @@ impl Scopes {
 
     pub(super) fn reload(&self, root: Option<&Path>) {
         let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
-        for (held, load) in self.running.lock().iter() {
-            if provider_scope::covers(root.as_deref(), held.as_deref())
-                && let Some(load) = load.upgrade()
-            {
+        self.running.lock().retain(|(held, load)| {
+            let covered = provider_scope::covers(root.as_deref(), held.as_deref());
+            if covered && let Some(load) = load.upgrade() {
                 load.notify_one();
             }
-        }
+            !covered
+        });
         self.discard(|row| !provider_scope::covers(root.as_deref(), row.key.root.as_deref()));
     }
 
@@ -452,34 +464,44 @@ impl Installed {
                     runtime.clone(),
                     context,
                 );
-                report.await.map(|report| (report, attachments))
-            };
-            let loaded = scopes.load_current(key.root.as_deref(), load).await?;
-            let ((mut workers, declarations, failed), attachments) = loaded;
-            if !sid.is_empty() {
-                let settings = self
-                    .store
-                    .settings_read(SettingOwner::Session(sid.into()))
-                    .await
-                    .map_err(|_| io::Error::other("Cannot load session tool filters"))?;
-                if let Some(value) = settings.get(crate::store::SESSION_TOOLS) {
-                    let filters: Vec<String> =
-                        serde_json::from_value(value.clone()).map_err(io::Error::other)?;
+                let (mut workers, declarations, failed) = report.await?;
+                if let Some(filters) = self.tool_filters(sid).await? {
                     workers.filter_tools(&filters);
                 }
-            }
+                Ok(Catalog {
+                    workers: Arc::new(workers),
+                    context_digest: extension_digest(&declarations),
+                    declarations,
+                    failed,
+                    attachments,
+                    prompts: Lock::default(),
+                })
+            };
+            let keep = |loaded: io::Result<Catalog>| {
+                let catalog = loaded.map(Arc::new);
+                catalog.inspect(|catalog| scopes.keep(key.clone(), catalog.clone()))
+            };
+            let root = key.root.as_deref();
+            let catalog = scopes.load_current(root, load, keep).await?;
             crate::host::extensions::rebuild::start(&self.gateway.lock());
-            let catalog = Arc::new(Catalog {
-                workers: Arc::new(workers),
-                context_digest: extension_digest(&declarations),
-                declarations,
-                failed,
-                attachments,
-                prompts: Lock::default(),
-            });
-            scopes.keep(key, catalog.clone());
             Ok(catalog)
         })
+    }
+
+    /// The tool filters of a session. A host scope has none.
+    async fn tool_filters(&self, sid: &str) -> io::Result<Option<Vec<String>>> {
+        if sid.is_empty() {
+            return Ok(None);
+        }
+        let settings = self
+            .store
+            .settings_read(SettingOwner::Session(sid.into()))
+            .await
+            .map_err(|_| io::Error::other("Cannot load session tool filters"))?;
+        settings
+            .get(crate::store::SESSION_TOOLS)
+            .map(|value| serde_json::from_value(value.clone()).map_err(io::Error::other))
+            .transpose()
     }
 
     async fn command_scope(&self, facts: &SessionFacts) -> Result<Option<Arc<Catalog>>, ApiError> {
@@ -542,9 +564,10 @@ impl Installed {
         let root = facts.root.as_ref().map(PathBuf::from);
         let (home, user) = host_roots(&self.home).map_err(|_| config_error())?;
 
-        self.retained.reload_session(&sid);
         self.prompt_cache.reload_session(&facts, sources);
         self.release_extension_session(&sid).await;
+        // After the scope ended: a worker that starts before this line can have old tools.
+        self.retained.reload_session(&sid);
         self.stop_unapproved().await;
         let catalog = self
             .extension_scope(&sid, root.clone(), sources, package)
@@ -827,7 +850,7 @@ mod tests {
         };
         let root = Path::new("/vis-test/one");
         let mut cx = Context::from_waker(Waker::noop());
-        let mut run = std::pin::pin!(scopes.load_current(Some(root), load));
+        let mut run = std::pin::pin!(scopes.load_current(Some(root), load, |start| start));
         assert!(run.as_mut().poll(&mut cx).is_pending());
         scopes.reload(Some(Path::new("/vis-test/two")));
         assert!(run.as_mut().poll(&mut cx).is_pending());
@@ -836,6 +859,23 @@ mod tests {
         scopes.reload(Some(root));
         gate.notify_one();
         assert_eq!(run.as_mut().poll(&mut cx), Poll::Ready(2));
+    }
+
+    /// A reload on another thread can come after the last step of the load.
+    #[tokio::test]
+    async fn a_reload_between_a_load_and_its_row_starts_the_load_again() {
+        let scopes = Scopes::default();
+        let root = Some(Path::new("/vis-test/one"));
+        let starts = Lock::new(0);
+        let load = async || {
+            let start = *starts.lock() + 1;
+            starts.set(start);
+            if start == 1 {
+                scopes.reload(root);
+            }
+            start
+        };
+        assert_eq!(scopes.load_current(root, load, |start| start).await, 2);
     }
 
     #[tokio::test]

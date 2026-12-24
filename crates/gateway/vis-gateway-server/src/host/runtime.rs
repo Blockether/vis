@@ -256,10 +256,11 @@ impl Installed {
             .map_err(|_| config_error())?;
             let root = root_dir.map(PathBuf::from);
             if revoke {
-                self.retained.clear();
                 self.provider_scopes.invalidate(root.as_deref());
                 super::extensions::clear_loose_discovery();
                 self.extension_scopes.reload(root.as_deref());
+                // After the scopes ended: a worker that starts before this line can have old tools.
+                self.retained.clear();
                 self.stop_unapproved().await;
                 let gateway = self.gateway.lock().upgrade();
                 if let Some(gw) = &gateway {
@@ -1343,7 +1344,8 @@ impl LazyWorker {
         let scope = TurnScope::new(catalog);
         let mut bindings = self.bindings(&scope).await;
         let notice = reload_notice(&self.extensions(), &scope.extensions, &failed);
-        // No await from here: the scope and the tools of the worker change together.
+        // No await from here: a cancel must not leave the scope without the tools of the
+        // worker. The caller holds the worker slot, so no other task sees them apart.
         self.scope.replace(scope);
         if notice.is_some() {
             self.notice.replace(notice);

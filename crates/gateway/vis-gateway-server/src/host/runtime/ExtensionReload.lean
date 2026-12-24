@@ -7,7 +7,7 @@
    its lock or phase forbids does nothing: that task still waits.
 
    Assumed, not proved:
-   - Rust does these transitions: the executor is local, and the tokio locks exclude.
+   - Rust does these transitions: the locks of `Scopes` and the tokio locks exclude.
    - A stopped worker runs no extension code. A restart in flight can still start
      and bind a worker before it sees `closed`, and then aborts it.
    - A load reads all approvals at one instant (`read`). `stop_unapproved` reads
