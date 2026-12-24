@@ -57,6 +57,16 @@ assert report['files']==1 and report['errors']==1 and report['warnings']==2,repo
 assert {d['rule'] for d in report['diagnostics']}=={'lint/suspicious/noDebugger','unicorn/no-empty-file','TS2322'},report
 assert isinstance(report['text'],str) and report['text'].strip(),report
 print(report['text'])`);
+ // Without Oxlint, a configured ESLint does the lint work.
+ rmSync(join(project,'.oxlintrc.json'));
+ writeFileSync(join(project,'eslint.config.mjs'),'export default [];');
+ writeFileSync(join(tools,'eslint'),`#!/usr/bin/env node
+if (process.argv.slice(2).join(' ') !== '--format json .') process.exit(2);
+console.log(JSON.stringify([{filePath:process.cwd()+'/a.js',messages:[{severity:1,line:1,column:2,ruleId:'no-unused-vars',message:'unused'}]}]));
+`,{mode:0o755});
+ await run(`report=await js.check(cwd='checks')
+assert report['errors']==1 and report['warnings']==2,report
+assert {d['rule'] for d in report['diagnostics']}=={'lint/suspicious/noDebugger','no-unused-vars','TS2322'},report`);
  await run(`assert (await js.repl_stop(cwd='checks'))['state']=='stopped'`);
  const sourceFile=join(project,'input.ts');
  const original='let a=1;';

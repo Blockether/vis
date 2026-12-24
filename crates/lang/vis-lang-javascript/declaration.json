@@ -26,7 +26,7 @@
             "label": "Check JavaScript project",
             "presenter": "lint"
           },
-          "doc": "Does npm run typecheck, npm run lint, npx tsc --noEmit, npx oxlint and npx biome lint in one call.\n\nThe checkers run at the same time and change no files. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. Oxlint runs when the project uses it, with the arguments of its lint script. That script also runs each other linter it names, such as ESLint. The result names each tool that ran in chosen_by. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
+          "doc": "Does npm run typecheck, npm run lint, npx tsc --noEmit, npx oxlint, npx eslint and npx biome lint in one call.\n\nThe checkers run at the same time and change no files. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. Oxlint and ESLint run with the arguments of the lint script that names them. Without a lint script, a project that has both uses Oxlint. The result names each tool that ran in chosen_by. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
           "id": "check",
           "parameters": [
             {

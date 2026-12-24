@@ -1,4 +1,4 @@
-//! Read-only checks with the project's installed TypeScript, Oxlint, Biome and check scripts.
+//! Read-only checks with the project's installed TypeScript, Oxlint, ESLint, Biome and check scripts.
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash as _, Hasher as _},
@@ -27,6 +27,18 @@ pub(crate) const MARKERS: &[&str] = &[
     "jsconfig.json",
     "bun.lock",
     "bun.lockb",
+    "eslint.config.js",
+    "eslint.config.mjs",
+    "eslint.config.cjs",
+    "eslint.config.ts",
+    "eslint.config.mts",
+    "eslint.config.cts",
+    ".eslintrc",
+    ".eslintrc.js",
+    ".eslintrc.cjs",
+    ".eslintrc.json",
+    ".eslintrc.yaml",
+    ".eslintrc.yml",
 ];
 
 /// Look no farther than the first repository boundary for project-owned files.
@@ -286,6 +298,7 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
     if args["lint"].as_bool().unwrap_or(true) {
         parts.push(Box::pin(biome(cx, root, timeout)));
         parts.push(Box::pin(oxlint(cx, root, timeout)));
+        parts.push(Box::pin(eslint(cx, root, timeout)));
         parts.push(Box::pin(lint_script(cx, root, timeout)));
     }
     let mut all = Part::default();
@@ -378,16 +391,59 @@ const OXLINT_CONFIGS: [&str; 3] = [".oxlintrc.json", ".oxlintrc.jsonc", "oxlint.
 
 /// The lint script decides when there is one: a script of the project can give the same
 /// config to a wrapper that brings its own plugins.
-fn oxlint_expected(root: &Path) -> bool {
+fn script_names(root: &Path, tool: &str) -> Option<bool> {
     let line = lint_line(root);
-    if !line.is_empty() {
-        return line.split_whitespace().any(|word| word == "oxlint");
-    }
-    scope(root).any(|dir| {
-        declares(&runtime::json(dir.join("package.json")), "oxlint")
-            || OXLINT_CONFIGS
-                .iter()
-                .any(|name| dir.join(name).file_exists())
+    (!line.is_empty()).then(|| line.split_whitespace().any(|word| word == tool))
+}
+
+fn oxlint_expected(root: &Path) -> bool {
+    script_names(root, "oxlint").unwrap_or_else(|| {
+        scope(root).any(|dir| {
+            declares(&runtime::json(dir.join("package.json")), "oxlint")
+                || OXLINT_CONFIGS
+                    .iter()
+                    .any(|name| dir.join(name).file_exists())
+        })
+    })
+}
+
+/// Without a lint script, Oxlint does the work when the project has both.
+fn eslint_expected(root: &Path) -> bool {
+    script_names(root, "eslint").unwrap_or_else(|| {
+        !oxlint_expected(root)
+            && scope(root).any(|dir| {
+                let manifest = runtime::json(dir.join("package.json"));
+                declares(&manifest, "eslint")
+                    || manifest.get("eslintConfig").is_some()
+                    || MARKERS
+                        .iter()
+                        .filter(|name| name.contains("eslint"))
+                        .any(|name| dir.join(name).file_exists())
+            })
+    })
+}
+
+async fn eslint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
+    // A transitive eslint binary without a project config checks no files.
+    let wanted = eslint_expected(root);
+    let Some(eslint) = binary(root, "eslint").filter(|_| wanted) else {
+        return Ok(Part::skipped(
+            wanted,
+            "ESLint: skipped; no project-local executable",
+        ));
+    };
+    let mut argv = vec![eslint, "--format".into(), "json".into()];
+    let args = script_args(&lint_line(root), "eslint").filter(|args| !args.is_empty());
+    argv.extend(args.unwrap_or_else(|| vec![".".into()]));
+    let output = invoke(cx, root, argv, timeout).await?;
+    let (files, mut diagnostics) = eslint_findings(root, &output);
+    diagnostics.extend(saw_files("ESLint", files, &diagnostics));
+    Ok(Part {
+        files,
+        diagnostics,
+        commands: vec![output.command],
+        ran: vec!["ESLint".into()],
+        ..Part::default()
     })
 }
 
@@ -601,7 +657,7 @@ fn plan_types_script(line: &str, has_tsc: bool) -> Script {
 fn plan_lint_script(line: &str, has: impl Fn(&str) -> bool) -> Script {
     plan_script(line, |step| {
         step.first()
-            .is_some_and(|tool| matches!(*tool, "biome" | "oxlint") && has(tool))
+            .is_some_and(|tool| matches!(*tool, "eslint" | "biome" | "oxlint") && has(tool))
     })
 }
 
@@ -611,17 +667,10 @@ async fn lint_script(cx: &CallContext, root: &Path, timeout: Duration) -> Result
         binary(root, name).is_some()
             && match name {
                 "oxlint" => oxlint_expected(root),
+                "eslint" => eslint_expected(root),
                 _ => true,
             }
     };
-    if lint_line(root).is_empty()
-        && scope(root).any(|dir| declares(&runtime::json(dir.join("package.json")), "eslint"))
-    {
-        return Ok(Part::skipped(
-            true,
-            "ESLint: not run; this check starts it only through the lint script of package.json",
-        ));
-    }
     script(cx, root, timeout, &["lint"], |line| {
         plan_lint_script(line, has)
     })
@@ -810,6 +859,46 @@ fn failed(root: &Path, tool: &str, run: &ToolRun) -> Diagnostic {
         ),
         ..Diagnostic::default()
     }
+}
+
+fn eslint_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
+    let Ok(report) = serde_json::from_str::<Vec<Value>>(&run.out) else {
+        return (0, vec![failed(root, "eslint", run)]);
+    };
+    let number = |value: &Value| {
+        value
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or_default()
+    };
+    let mut diagnostics: Vec<_> = report
+        .iter()
+        .flat_map(|file| {
+            file["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(move |row| Diagnostic {
+                    path: relative(
+                        root,
+                        Path::new(file["filePath"].as_str().unwrap_or_default()),
+                    ),
+                    line: number(&row["line"]),
+                    column: number(&row["column"]),
+                    level: if row["severity"] == 2 {
+                        Level::Error
+                    } else {
+                        Level::Warning
+                    },
+                    message: row["message"].as_str().unwrap_or_default().into(),
+                    rule: row["ruleId"].as_str().unwrap_or("eslint").into(),
+                })
+        })
+        .collect();
+    if !run.is_ok() && !diagnostics.iter().any(|row| row.level == Level::Error) {
+        diagnostics.push(failed(root, "eslint", run));
+    }
+    (u32::try_from(report.len()).unwrap_or(u32::MAX), diagnostics)
 }
 
 fn biome_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
@@ -1046,7 +1135,7 @@ mod tests {
     }
 
     #[test]
-    fn oxlint_runs_when_the_lint_script_or_the_project_asks_for_it() {
+    fn a_linter_runs_when_the_lint_script_or_the_project_asks_for_it() {
         let root = std::env::temp_dir().join(format!("vis-oxlint-{}", std::process::id()));
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let expected = |manifest: &str, has_config: bool| {
@@ -1064,6 +1153,15 @@ mod tests {
         assert!(!expected(&script("node scripts/lint.mjs"), true));
         assert!(expected("{}", true) && !expected("{}", false));
         assert!(expected(r#"{"devDependencies":{"oxlint":"1"}}"#, false));
+        // ESLint runs when the script names it, or when the project has no Oxlint.
+        let eslint = |manifest: &str, has_oxlint: bool| {
+            expected(manifest, has_oxlint);
+            eslint_expected(&root)
+        };
+        let both = r#"{"devDependencies":{"eslint":"1"}}"#;
+        assert!(eslint(both, false) && !eslint(both, true));
+        assert!(eslint(&script("eslint . && oxlint"), true));
+        assert!(!eslint(&script("oxlint"), false));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1130,6 +1228,17 @@ mod tests {
         assert_eq!(other[0].rule, "npm run typecheck");
         assert!(other[0].message.starts_with("failed with exit code 2"));
         assert!(other[0].message.contains("The vocabulary is stale."));
+    }
+
+    #[test]
+    fn eslint_counts_files_and_keeps_source_locations() {
+        let run = ToolRun { exit_code: 1, out: r#"[{"filePath":"/project/a.js","messages":[{"ruleId":"no-undef","severity":2,"line":2,"column":3,"message":"missing"}]},{"filePath":"/project/b.js","messages":[]}]"#.into(), ..ToolRun::default() };
+        let (files, diagnostics) = eslint_findings(Path::new("/project"), &run);
+        assert_eq!(files, 2);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].path, "a.js");
+        assert_eq!(diagnostics[0].column, 3);
+        assert_eq!(diagnostics[0].rule, "no-undef");
     }
 
     #[test]
@@ -1217,14 +1326,9 @@ mod tests {
             err: "no configuration".into(),
             ..ToolRun::default()
         };
-        assert_eq!(
-            oxlint_findings(Path::new("."), &run).1[0].level,
-            Level::Error
-        );
-        assert_eq!(
-            biome_findings(Path::new("."), &run).1[0].level,
-            Level::Error
-        );
+        for findings in [oxlint_findings, eslint_findings, biome_findings] {
+            assert_eq!(findings(Path::new("."), &run).1[0].level, Level::Error);
+        }
         assert_eq!(type_findings(Path::new("."), &run)[0].level, Level::Error);
     }
 }

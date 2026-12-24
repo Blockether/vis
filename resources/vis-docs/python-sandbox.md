@@ -41,10 +41,10 @@ Use named arguments. Pick `py` for Python, `js` for JavaScript and TypeScript,
 
 One `check` call covers types and lint together:
 
-- `js.check` runs the TypeScript compiler, Oxlint, Biome and the `typecheck` and `lint`
-  scripts of `package.json`. Oxlint gets the arguments of the `lint` script. Another
-  linter, such as ESLint, runs only through that script. It skips a script that can
-  change files. `lint=False` checks only types.
+- `js.check` runs the TypeScript compiler, Oxlint or ESLint, Biome and the `typecheck`
+  and `lint` scripts of `package.json`. The linter gets the arguments of the `lint`
+  script. Without that script, a project that has both linters uses Oxlint. A script
+  that can change files does not run. `lint=False` checks only types.
 - `rs.check` runs Clippy, which also does the work of `cargo check`. It covers tests,
   examples and benches. `package` takes one crate or a list.
 - `py.check` runs Ruff and the type checker of the project: Pyright, mypy or ty.
