@@ -739,9 +739,121 @@ fn linux_jail_confines_every_process_and_never_falls_back() {
         .current_dir(&work)
         .args(["-c", "printf ran > fallback"]);
     let started = launcher.spawn(command, LaunchPurpose::Version, LaunchStdio::default());
-    let error = started.err().expect("a refused policy started a process");
+    let error = started.expect_err("a refused policy started a process");
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
     assert!(!work.join("fallback").exists());
+}
+
+/// Production code on a real kernel jail, not a model. The profile is valid, but
+/// the kernel refuses to apply it. Keep it: it is evidence for VERIFY-08.
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_jail_refuses_the_start_when_the_kernel_refuses_a_valid_policy() {
+    const CHILD: &str = "VIS_TEST_KERNEL_REFUSAL";
+    // The limit stays on a process for its whole life, so use a process of its own.
+    if env::var_os(CHILD).is_none() {
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "linux_jail_refuses_the_start_when_the_kernel_refuses_a_valid_policy",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stderr);
+        eprintln!("{log}");
+        assert!(output.status.success(), "{}", output.status);
+        // A filter that matches no test also succeeds. Require a result.
+        assert!(log.contains("kernel refusal: ") || log.contains("SKIP real jail test"));
+        return;
+    }
+    let temp = Temp(
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .canonicalize()
+            .unwrap()
+            .join(format!("vis-jail-kernel-{}", std::process::id())),
+    );
+    let work = temp.0.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let Some(jail) = linux_jail(&work) else {
+        return;
+    };
+    // Control: the kernel accepts this policy before the limit.
+    let (status, error) = linux_shell(&jail, &work, Profile::default(), "printf ran > before");
+    assert!(status.success(), "{status}: {error}");
+    assert!(work.join("before").exists());
+
+    fill_landlock_layers();
+    // Control: a process without a jail still starts and writes here.
+    let open = Command::new("/bin/bash")
+        .current_dir(&work)
+        .args(["-c", "printf ran > open"])
+        .status()
+        .unwrap();
+    assert!(open.success() && work.join("open").exists());
+
+    let launcher = Launcher::new(
+        jail,
+        |_: &LaunchPurpose| Ok(Profile::default()),
+        work.clone(),
+        work.clone(),
+    );
+    let mut command = Command::new("/bin/bash");
+    command
+        .current_dir(&work)
+        .args(["-c", "printf ran > fallback"]);
+    let log = work.join("refusal");
+    let stdio = LaunchStdio {
+        stdout: None,
+        stderr: Some(fs::File::create(&log).unwrap().into()),
+    };
+    // A backend may refuse in the launcher or in the child before it runs the command.
+    match launcher.spawn(command, LaunchPurpose::Version, stdio) {
+        Err(error) => {
+            let text = error.to_string();
+            assert!(text.contains("Argument list too long"), "{text}");
+            eprintln!("kernel refusal: start: {text}");
+        }
+        Ok(mut child) => {
+            let status = child.wait().unwrap();
+            let error = fs::read_to_string(&log).unwrap();
+            // The namespace supervisor reports the failed setup step with status 125.
+            assert_eq!(status.code(), Some(125), "{error}");
+            assert!(error.contains("stage="), "{error}");
+            eprintln!("kernel refusal: child: {status}: {}", error.trim());
+        }
+    }
+    assert!(!work.join("fallback").exists());
+}
+
+/// Use all 16 Landlock layers of this thread. The rules name only new block
+/// devices, so plain commands still work. The kernel then refuses one more
+/// layer (E2BIG) and, as in each Landlock domain, any mount.
+#[cfg(target_os = "linux")]
+fn fill_landlock_layers() {
+    const MAKE_BLOCK: u64 = 1 << 11;
+    let handled = MAKE_BLOCK;
+    // SAFETY: the calls take flags, one live u64 of the given size and an owned descriptor.
+    unsafe {
+        assert_eq!(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+        let rules = libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            &raw const handled,
+            size_of::<u64>(),
+            0,
+        );
+        assert!(rules >= 0, "Landlock: {}", io::Error::last_os_error());
+        for layer in 1..=16 {
+            let applied = libc::syscall(libc::SYS_landlock_restrict_self, rules, 0);
+            assert_eq!(applied, 0, "layer {layer}: {}", io::Error::last_os_error());
+        }
+        let extra = libc::syscall(libc::SYS_landlock_restrict_self, rules, 0);
+        let error = io::Error::last_os_error();
+        assert_eq!(extra, -1, "the kernel accepted a 17th layer");
+        assert_eq!(error.raw_os_error(), Some(libc::E2BIG), "{error}");
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -1730,6 +1730,7 @@ mod tests {
 
     const PROBE_MODE: &str = "VIS_TEST_WORKER_ACCESS";
     const PROBE_PORT: &str = "VIS_TEST_WORKER_PORT";
+    const PROBE_CHILD: &str = "VIS_TEST_WORKER_CHILD";
 
     fn in_app_container() -> bool {
         use windows_sys::Win32::{
@@ -1764,6 +1765,19 @@ mod tests {
         flag != 0
     }
 
+    /// Names of the private folder. The control must read and write through each.
+    fn outside_names(outside: &Path) -> [PathBuf; 4] {
+        let text = outside.to_string_lossy().into_owned();
+        [
+            outside.to_path_buf(),
+            PathBuf::from(r"..\outside"),
+            PathBuf::from(format!(r"\\?\{}", text.trim_start_matches(r"\\?\"))),
+            PathBuf::from(text.to_uppercase()),
+        ]
+    }
+
+    /// The probe of the two worker tests below. It runs production code in a real
+    /// Windows jail, not a model. Keep it: it is evidence for VERIFY-08.
     #[test]
     fn worker_access_probe() {
         use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
@@ -1777,11 +1791,25 @@ mod tests {
         let port = std::env::var(PROBE_PORT).unwrap().parse::<u16>().unwrap();
         let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
         let connection = TcpStream::connect_timeout(&address.into(), Duration::from_secs(5));
+        // A public address checks general egress. The control needs a network.
+        let public = SocketAddrV4::new(Ipv4Addr::new(1, 1, 1, 1), 443);
+        let egress = TcpStream::connect_timeout(&public.into(), Duration::from_secs(5));
+        let outside = PathBuf::from(std::env::var_os("VIS_TEST_OUTSIDE").unwrap());
         if !jailed {
             drop(connection.unwrap());
+            drop(egress.unwrap());
+            for name in outside_names(&outside) {
+                assert_eq!(fs::read(name.join("private.txt")).unwrap(), b"private");
+                fs::write(name.join("unexpected.txt"), b"control").unwrap();
+                fs::remove_file(outside.join("unexpected.txt")).unwrap();
+            }
             println!("worker loopback connected");
             return;
         }
+        assert!(
+            egress.is_err(),
+            "the jailed worker reached a public address"
+        );
         let error = connection.unwrap_err();
         // The Windows ARM runner drops the connection attempt. The parent
         // verifies a live listener on both sides of this probe and no accept.
@@ -1793,12 +1821,70 @@ mod tests {
             ),
             "{error}"
         );
-        let outside = PathBuf::from(std::env::var_os("VIS_TEST_OUTSIDE").unwrap());
         fs::write("inside.txt", b"allowed").unwrap();
-        assert!(fs::read(outside.join("private.txt")).is_err());
-        assert!(fs::write(outside.join("unexpected.txt"), b"denied").is_err());
         assert!(std::env::var_os("VIS_WINDOWS_JAIL_TEST_RESOURCES").is_none());
+        for name in outside_names(&outside) {
+            assert!(fs::read(name.join("private.txt")).is_err(), "{name:?}");
+            assert!(
+                fs::write(name.join("unexpected.txt"), b"denied").is_err(),
+                "{name:?}"
+            );
+        }
+        // A child reports the end of its checks in a file: it may have no pipes.
+        match std::env::var(PROBE_CHILD) {
+            Ok(report) => fs::write(report, b"checked").unwrap(),
+            Err(_) => check_children(),
+        }
         println!("worker access checked");
+    }
+
+    /// Every child of a jailed worker runs the same checks: a nested child, a
+    /// background child without pipes, and a program copied to the work folder.
+    /// Windows may refuse to start the copy. It must never start unconfined.
+    fn check_children() {
+        let program = std::env::current_exe().unwrap();
+        let child = |program: &Path, report: &str| {
+            let mut command = Command::new(program);
+            command
+                .args([
+                    "--exact",
+                    "native::windows::tests::worker_access_probe",
+                    "--nocapture",
+                ])
+                .env(PROBE_CHILD, report);
+            command
+        };
+        let mut background = child(&program, "background.txt")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let checked = |output: std::process::Output| {
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            assert!(
+                output.status.success() && text.contains("worker access checked"),
+                "{}: {text}",
+                output.status
+            );
+        };
+        checked(child(&program, "nested.txt").output().unwrap());
+        assert!(background.wait().unwrap().success());
+        for report in ["nested.txt", "background.txt"] {
+            assert_eq!(fs::read(report).unwrap(), b"checked", "{report}");
+        }
+        let copy = std::env::current_dir().unwrap().join("copied-probe.exe");
+        fs::copy(&program, &copy).unwrap();
+        match child(&copy, "copied.txt").output() {
+            Ok(output) => {
+                checked(output);
+                println!("work folder program: confined");
+            }
+            Err(error) => {
+                assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+                println!("work folder program: refused: {error}");
+            }
+        }
     }
 
     fn expect_worker(mut child: Box<dyn WorkerProcess>, marker: &str) {
@@ -1810,7 +1896,8 @@ mod tests {
             let result = pipes.read.take(65536).read_to_string(&mut output);
             let _ = send.send(result.map(|_| output));
         });
-        let deadline = Instant::now() + Duration::from_secs(20);
+        // Each refused connection may take five seconds, in up to four processes.
+        let deadline = Instant::now() + Duration::from_secs(90);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
                 break status;
@@ -1829,6 +1916,7 @@ mod tests {
             status.success() && output.contains(marker),
             "{status}: {output}"
         );
+        println!("{output}");
     }
 
     fn check_worker(name: &str, session: bool) {
@@ -1919,6 +2007,8 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    // Both tests run production code in a real Windows jail, not a model. Keep
+    // them: they are evidence for the confinement matrix (VERIFY-08).
     #[test]
     #[ignore = "Requires native Windows and pinned visjail.dll"]
     fn session_worker_requires_the_provider_and_keeps_private_files_out() {

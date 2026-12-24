@@ -7,7 +7,7 @@ cat target/windows-jail/vis-jail/prebuilds/*/release.json
 check_tests() {
   local output name
   output=$(mktemp)
-  cargo test --locked -j2 --target "$TARGET" --lib "$@" -- --include-ignored --test-threads=1 </dev/null | tr -d '\r' | tee "$output"
+  cargo test --locked -j2 --target "$TARGET" --lib "$@" -- --include-ignored --test-threads=1 --show-output </dev/null | tr -d '\r' | tee "$output"
   while read -r name; do
     grep -Fxq "test $name ... ok" "$output" || { echo "Missing pass: $name" >&2; return 1; }
   done
