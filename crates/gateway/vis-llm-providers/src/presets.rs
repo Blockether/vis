@@ -47,6 +47,10 @@ impl CodexTier {
         body: &mut Map<String, Value>,
     ) {
         for (key, value) in extras.into_iter().flatten() {
+            // Vis itself keeps to this limit. A provider refuses a field that it does not know.
+            if key == "max_context_tokens" {
+                continue;
+            }
             if key != "service_tier" || Self::from_wire(value).is_none() {
                 body.insert(key.clone(), value.clone());
             }

@@ -325,6 +325,15 @@ fn codex_http_sends_the_cache_key_as_the_session_affinity_header() {
 }
 
 #[test]
+fn the_context_limit_of_a_caller_is_not_for_the_provider() {
+    use vis_llm_providers::presets::CodexTier;
+    let options = json!({"max_context_tokens":20_000,"top_k":4});
+    let mut sent = serde_json::Map::new();
+    CodexTier::merge_caller("anthropic", options.as_object(), None, &mut sent);
+    assert_eq!(Value::from(sent), json!({"top_k":4}));
+}
+
+#[test]
 fn codex_speed_changes_wire_and_price_for_only_that_preset() {
     use vis_llm_providers::presets::{CodexTier, PRESETS};
 
