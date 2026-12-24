@@ -316,7 +316,7 @@
             "label": "Check Python code",
             "presenter": "lint"
           },
-          "doc": "Check types and lint in one call with Ruff and the Pyright, mypy or ty of the project.\n\nBoth run at the same time. Run no ruff or type check command beside it. Without an installed type checker only Ruff runs, and chosen_by says so.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.",
+          "doc": "Does ruff check and the pyright, mypy or ty of the project in one call.\n\nBoth run at the same time. Without an installed type checker only Ruff runs, and chosen_by says so.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.",
           "id": "check",
           "parameters": [
             {
@@ -422,7 +422,7 @@
             "presenter": "format",
             "show_start": false
           },
-          "doc": "Format Python with Ruff from the project or PATH.\n\nPass explicit paths to write files, or use dry=true to preview changes. Pass source instead of paths to format text in memory, even when it is empty.",
+          "doc": "Does ruff format on the files in paths. dry=True alone is ruff format --check of the project.\n\nRuff comes from the project or PATH. Pass explicit paths to write files, or use dry=true to preview changes. Pass source instead of paths to format text in memory, even when it is empty.",
           "id": "format",
           "parameters": [
             {
@@ -956,7 +956,7 @@
             "label": "Run Python tests",
             "presenter": "tests"
           },
-          "doc": "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.",
+          "doc": "Does pytest with the Python of the project.\n\nWithout one it uses the system Python 3.12 or newer. Counts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.",
           "id": "run_tests",
           "parameters": [
             {

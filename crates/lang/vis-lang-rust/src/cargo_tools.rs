@@ -282,7 +282,7 @@ impl Tool for CheckTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<CargoArgs, LintResult>(
             self.id(),
-            "Check types and lint in one call with Clippy, which includes cargo check, on all targets. A warning fails it, as with -D warnings.\n\nRun no cargo check or clippy beside it. It covers libraries, bins, tests, examples and benches. Pass several crates as a list in package.",
+            "Does cargo check and cargo clippy --all-targets -- -D warnings in one call.\n\nClippy does both. Any warning makes is_clean false. It covers libraries, bins, tests, examples and benches. Pass several crates as a list in package.",
             json!({"label":"Check Rust project","presenter":"lint"}),
             "verification",
         )
@@ -325,7 +325,7 @@ impl Tool for TestTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<TestArgs, TestResult>(
             self.id(),
-            "Run Rust tests with Cargo. Use package to choose a crate and paths for specific test target roots. keyword filters test names.",
+            "Does cargo test.\n\nUse package to choose a crate and paths for specific test target roots. keyword filters test names.",
             json!({"label":"Test Rust project","presenter":"tests"}),
             "verification",
         )

@@ -37,9 +37,12 @@ struct FormatArgs {
     dry: bool,
 }
 
+#[derive(Debug, PartialEq)]
 enum FormatTarget<'a> {
     Source(&'a str),
     Files(&'a [String]),
+    /// Check all packages at cwd. A write names its files: other people edit there too.
+    Project,
 }
 
 impl FormatArgs {
@@ -50,8 +53,9 @@ impl FormatArgs {
         ) {
             (Some(source), None) => Ok(FormatTarget::Source(source)),
             (None, Some(paths)) if !paths.is_empty() => Ok(FormatTarget::Files(paths)),
+            (None, _) if self.dry => Ok(FormatTarget::Project),
             _ => Err(failed(
-                "Pass source or a nonempty list of .rs files in paths",
+                "Give the .rs files to write in paths, or a text in source. dry=True alone checks the project",
             )),
         }
     }
@@ -137,6 +141,83 @@ async fn format_text(
     })
 }
 
+/// What `cargo fmt` would change: the files relative to `cwd`, the differences and the command.
+async fn unformatted(
+    cx: &CallContext,
+    cwd: &Path,
+) -> Result<(Vec<String>, String, Vec<String>), Error> {
+    let check = ["cargo", "fmt", "--check", "--", "--color=never"];
+    let (names, shown) = vis_lang::join(
+        run(cx, check.into_iter().chain(["-l"]))
+            .cwd(cwd)
+            .into_future(),
+        run(cx, check).cwd(cwd).into_future(),
+    )
+    .await;
+    let (names, shown) = (names?, shown?);
+    // Exit code 1 means both a difference and a file that does not parse.
+    let is_broken = names.err.lines().any(|line| line.starts_with("error"));
+    if !names.is_ok() && (is_broken || names.out.trim().is_empty()) {
+        return Err(failed(format!("cargo fmt failed: {}", names.err.trim())));
+    }
+    let files: BTreeSet<_> = names
+        .out
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let path = Path::new(line);
+            let path = path.strip_prefix(cwd).unwrap_or(path);
+            path.to_string_lossy().into_owned()
+        })
+        .collect();
+    let root = format!("Diff in {}/", cwd.display());
+    let differences = shown.out.replace(&root, "Diff in ");
+    Ok((files.into_iter().collect(), differences, shown.command))
+}
+
+/// The added and removed lines in the output of `cargo fmt --check`.
+fn changed_lines(differences: &str) -> (u64, u64) {
+    let count = |sign| differences.lines().filter(|l| l.starts_with(sign)).count() as u64;
+    (count('+'), count('-'))
+}
+
+/// How much of the differences a preview shows.
+const SHOWN_DIFFERENCES: usize = 4_000;
+
+/// A preview shows the lines, like `cargo fmt --check`: whose lines they are decides what to do.
+fn show_differences(mut value: Value, differences: &str) -> Value {
+    let differences = differences.trim_end();
+    if !differences.is_empty()
+        && let Some(text) = value["text"].as_str()
+    {
+        let mut shown: String = differences.chars().take(SHOWN_DIFFERENCES).collect();
+        if shown.len() < differences.len() {
+            shown.push_str("\n… more differences. Give one file in paths to see its lines.");
+        }
+        value["text"] = json!(format!("{text}\n{shown}"));
+    }
+    value
+}
+
+/// The differences of one file, as `rustfmt --check` prints them.
+async fn file_differences(
+    cx: &CallContext,
+    edition: &str,
+    name: &str,
+    edit: &FileEdit,
+) -> Result<String, Error> {
+    let done = run(
+        cx,
+        ["rustfmt", "--edition", edition, "--check", "--color=never"],
+    )
+    .cwd(edit.path.parent().unwrap_or(&edit.path))
+    .stdin(&edit.before)
+    .await?;
+    Ok(done
+        .out
+        .replace("Diff in <stdin>", &format!("Diff in {name}")))
+}
+
 pub struct FormatTool;
 impl Tool for FormatTool {
     fn id(&self) -> &'static str {
@@ -148,7 +229,7 @@ impl Tool for FormatTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<FormatArgs, FormatResult>(
             self.id(),
-            "Format explicit .rs files with rustfmt. Files are written unless dry is true. Source text is always formatted in memory.",
+            "Does cargo fmt on the .rs files in paths. dry=True alone is cargo fmt --check of the project.\n\nWith paths rustfmt uses edition, not the one of Cargo.toml. Files are written unless dry is true. Source text is always formatted in memory.",
             json!({"label":"Format Rust code","presenter":"format"}),
             "mutation",
         )
@@ -167,10 +248,16 @@ impl Tool for FormatTool {
                 language: "rust".into(),
                 ..Default::default()
             };
+            let mut differences = String::new();
             match target {
                 FormatTarget::Source(text) => {
                     let done = format_text(cx, &cwd, edition, text).await?;
                     result.source = record(&mut result, text, done);
+                }
+                FormatTarget::Project => {
+                    let cwd = vis_lang::fs::canonicalize(&cwd)?;
+                    (result.changed, differences, result.command) = unformatted(cx, &cwd).await?;
+                    (result.lines_added, result.lines_removed) = changed_lines(&differences);
                 }
                 FormatTarget::Files(names) => {
                     let cwd = vis_lang::fs::canonicalize(&cwd)?;
@@ -208,10 +295,19 @@ impl Tool for FormatTool {
                             });
                         }
                     }
+                    if args.dry {
+                        let named = result.changed.iter().zip(&edits).take(FORMAT_JOBS);
+                        let shown = vis_lang::join_all(
+                            named.map(|(name, edit)| file_differences(cx, edition, name, edit)),
+                        );
+                        for one in shown.await {
+                            differences.push_str(&one?);
+                        }
+                    }
                     result.is_written = apply_edits(edits, args.dry)?;
                 }
             }
-            crate::encoded(result)
+            crate::encoded(result).map(|value| show_differences(value, &differences))
         })
     }
 }
@@ -292,6 +388,23 @@ mod tests {
             let args = vis_extension::decode_args::<FormatArgs>(given).unwrap();
             assert!(matches!(args.target().unwrap(), FormatTarget::Source("")));
         }
+        // `cargo fmt --check` names no file, so its tool needs none.
+        let args = vis_extension::decode_args::<FormatArgs>(json!({"dry": true})).unwrap();
+        assert_eq!(args.target().unwrap(), FormatTarget::Project);
+    }
+
+    #[test]
+    fn a_preview_shows_the_lines_that_would_change() {
+        let shown = |text: &str| {
+            let value = show_differences(json!({"text": "1 file would change"}), text);
+            value["text"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(shown(""), "1 file would change");
+        let lines = "Diff in src/lib.rs:4:\n-fn a(){}\n+fn a() {}\n";
+        assert!(shown(lines).ends_with("+fn a() {}"));
+        assert_eq!(changed_lines(lines), (1, 1));
+        let long = shown(&"-line\n".repeat(2_000));
+        assert!(long.len() < SHOWN_DIFFERENCES + 200 && long.contains("Give one file in paths"));
     }
 
     #[test]

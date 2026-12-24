@@ -26,7 +26,7 @@
             "label": "Check JavaScript project",
             "presenter": "lint"
           },
-          "doc": "Check types and lint in one call with tsc, ESLint, Biome and the typecheck and lint scripts of package.json.\n\nThe checkers run at the same time and change no files. Run no npm run typecheck, npm run lint, tsc or eslint command beside it. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. ESLint runs when the project configures it. The result names each tool that ran in chosen_by. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
+          "doc": "Does npm run typecheck, npm run lint, npx tsc --noEmit, npx eslint and npx biome lint in one call.\n\nThe checkers run at the same time and change no files. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. ESLint runs when the project configures it. The result names each tool that ran in chosen_by. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
           "id": "check",
           "parameters": [
             {
@@ -61,7 +61,7 @@
             "label": "Format JavaScript or TypeScript",
             "presenter": "format"
           },
-          "doc": "Format explicit files with project-local Prettier, Biome, or Oxfmt. File mode writes changed files by default; dry=true previews without writing. Pass source instead of paths to format in memory, even when source is empty. filename hints at the source language and config; it is never a write target. No dependencies are installed.",
+          "doc": "Does prettier, biome format or oxfmt on the files in paths. dry=True only checks them.\n\nThe formatter comes from the project. File mode writes changed files by default; dry=true previews without writing. Pass source instead of paths to format in memory, even when source is empty. filename hints at the source language and config; it is never a write target. No dependencies are installed.",
           "id": "format",
           "parameters": [
             {
@@ -110,7 +110,7 @@
             "label": "Run JavaScript tests",
             "presenter": "tests"
           },
-          "doc": "Run the project's own test runner: Vitest or Jest when package.json\ndeclares it, else bun test on Bun or node:test on Node.\n\nA declared runner wins over runtime. Jest and Vitest come from the\nproject's node_modules/.bin. Counts and failures come from the report\nthe runner writes: JSON for Jest and Vitest, JUnit for bun test and\nnode:test. A directory given to node:test runs its *.test.* and *.spec.*\nfiles. node:test refuses a nonzero max_failures. Jest and Vitest refuse\nruntime=\"bun\". Raises ToolMissing when the runner or runtime is not installed and\nToolTimeout when the run outlives timeout.",
+          "doc": "Runs the tests of npm test: vitest, jest, bun test or node --test.\n\nVitest or Jest runs when package.json declares it, else bun test on Bun or node:test on Node.\n\nA declared runner wins over runtime. Jest and Vitest come from the\nproject's node_modules/.bin. Counts and failures come from the report\nthe runner writes: JSON for Jest and Vitest, JUnit for bun test and\nnode:test. A directory given to node:test runs its *.test.* and *.spec.*\nfiles. node:test refuses a nonzero max_failures. Jest and Vitest refuse\nruntime=\"bun\". Raises ToolMissing when the runner or runtime is not installed and\nToolTimeout when the run outlives timeout.",
           "id": "run_tests",
           "parameters": [
             {

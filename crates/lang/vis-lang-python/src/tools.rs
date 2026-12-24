@@ -18,9 +18,9 @@ use vis_lang::{FormatResult, LintResult, OneOrMany, ReplResult, ReplSession, Tes
 use crate::{errors, project, pytest, repl, ruff};
 
 /// Method descriptions included in the manifest.
-const FORMAT_DOC: &str = "Format Python with Ruff from the project or PATH.\n\nPass explicit paths to write files, or use dry=true to preview changes. Pass source instead of paths to format text in memory, even when it is empty.";
-const CHECK_DOC: &str = "Check types and lint in one call with Ruff and the Pyright, mypy or ty of the project.\n\nBoth run at the same time. Run no ruff or type check command beside it. Without an installed type checker only Ruff runs, and chosen_by says so.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.";
-const TEST_DOC: &str = "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.";
+const FORMAT_DOC: &str = "Does ruff format on the files in paths. dry=True alone is ruff format --check of the project.\n\nRuff comes from the project or PATH. Pass explicit paths to write files, or use dry=true to preview changes. Pass source instead of paths to format text in memory, even when it is empty.";
+const CHECK_DOC: &str = "Does ruff check and the pyright, mypy or ty of the project in one call.\n\nBoth run at the same time. Without an installed type checker only Ruff runs, and chosen_by says so.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.";
+const TEST_DOC: &str = "Does pytest with the Python of the project.\n\nWithout one it uses the system Python 3.12 or newer. Counts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.";
 const REFRESH_DOC: &str = "Reload Python source modules in the live interpreter without restarting it. Pass one or more loaded module names in dependency order. Existing imports made with `from ... import ...` and existing instances can still point to old code. Refresh never discards REPL globals or restarts the interpreter.";
 const START_DOC: &str = "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWith sync_dependencies enabled, uv or Poetry installs dependencies when project files change. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.";
 const STATUS_DOC: &str = "Whether this directory has a live interpreter, and what launched it.";
@@ -120,7 +120,14 @@ impl FormatArgs {
                     dry: self.dry,
                 })
             }
-            (None, _) => Err(errors::arguments("pass source or nonempty paths to format")),
+            // A write names its files: other people edit in the project too.
+            (None, None) if self.dry => Ok(FormatTarget::Files {
+                paths: vec![".".into()],
+                dry: true,
+            }),
+            (None, _) => Err(errors::arguments(
+                "give the files to write in paths, or a text in source; dry=True alone checks the project",
+            )),
         }
     }
 }
@@ -584,6 +591,20 @@ mod tests {
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
             assert!(seconds(Some(bad)).is_err());
         }
+    }
+
+    #[test]
+    fn a_dry_format_without_paths_checks_the_project() {
+        let target = |given| {
+            serde_json::from_value::<FormatArgs>(given)
+                .unwrap()
+                .target()
+        };
+        assert!(target(json!({})).is_err());
+        let FormatTarget::Files { paths, dry } = target(json!({"dry": true})).unwrap() else {
+            panic!("expected files")
+        };
+        assert_eq!((paths, dry), (vec![".".to_owned()], true));
     }
 
     #[test]

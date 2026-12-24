@@ -75,6 +75,13 @@ pub fn format_paths(args: &Value) -> Result<Vec<&str>> {
     let paths = args.get("paths").filter(|value| !value.is_null());
     match (source, paths) {
         (Some(_), None) => Ok(vec![]),
+        // A write names its files: other people edit in the project too.
+        (None, paths)
+            if flag(args, "dry")
+                && paths.is_none_or(|paths| paths.as_array().is_some_and(Vec::is_empty)) =>
+        {
+            Ok(vec!["."])
+        }
         (None, Some(paths)) => {
             let paths = match paths {
                 Value::String(path) => vec![Some(path.as_str())],

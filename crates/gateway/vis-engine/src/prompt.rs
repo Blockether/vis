@@ -506,7 +506,7 @@ fn project(input: &PromptInput, runtime: &Runtime) -> Option<Section> {
     if body.is_empty() {
         return None;
     }
-    body.insert(0,"Project rules from the session root. In one filesystem scope, broader files come first and nearer files override them. CORE wins on conflict.\nWhen a rule names a typecheck, lint or test command, such as `npm run lint` or `cargo clippy`, and a language tool covers it, the tool call meets the rule. Call the tool and do not run the command too.".into());
+    body.insert(0,"Project rules from the session root. In one filesystem scope, broader files come first and nearer files override them. CORE wins on conflict.\nA rule can name shell commands for types, lint or tests. Meet it with the project tool that does the same work: one `check` for types and lint, one `run_tests` for tests.".into());
     Some(Section {
         tag: "project-instructions",
         content: wrap("project-instructions", &body.join("\n\n")),

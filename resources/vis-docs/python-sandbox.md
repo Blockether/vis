@@ -39,7 +39,7 @@ Use named arguments. Pick `py` for Python, `js` for JavaScript and TypeScript,
 `rs` for Rust or `clj` for Clojure. See `await doc("py.run_tests")` for pytest options.
 [Tool filters](configuration.md#choose-single-tools) use the extension names.
 
-One `check` call covers types and lint together, so no other check command is needed:
+One `check` call covers types and lint together:
 
 - `js.check` runs the TypeScript compiler, ESLint, Biome and the `typecheck` and `lint`
   scripts of `package.json`. It skips a script that can change files. `lint=False`
@@ -51,6 +51,10 @@ One `check` call covers types and lint together, so no other check command is ne
 - `clj.check` runs clj-kondo and the Clojure compiler.
 
 The first line of the result names what ran, for example `Checked by tsc + npm run lint`.
+
+`format` writes the files you name in `paths`. Without `paths`, `rs.format(dry=True)`,
+`py.format(dry=True)` and `clj.format(dry=True)` check the whole project, like
+`cargo fmt --check`. `rs.format` also shows the lines that would change.
 
 Use `paths` to select tests and `keyword` to filter their names. For Rust, choose a
 target root such as `src/lib.rs` or `tests/parser.rs` from the `test_paths` in

@@ -142,6 +142,8 @@ fn formatting_without_paths_or_source_is_refused() {
     let args = declaration::normalize(row, arguments(&refused)).expect("the arguments are typed");
     let error = request::ask("format", &args, &Plan::default()).expect_err("it is refused");
     assert!(said(error).contains("paths or source, not both"));
+    let dry = declaration::normalize(row, serde_json::json!({"dry": true})).expect("typed");
+    assert_eq!(request::format_paths(&dry).expect("the project"), ["."]);
 }
 
 #[test]

@@ -2495,8 +2495,8 @@ fn project_guide<'a>(
         // Named arguments have no order. Keep required fields first.
         params.sort_by_key(|field| (!field.ends_with('!'), field.clone()));
         let name = format!("{alias}{sep}{method}");
-        // Without it a model takes `rs.check` for `cargo check` and runs Clippy in the shell too.
-        if method == "check"
+        // A model looks for the tool of each command that a project rule names.
+        if matches!(method, "check" | "run_tests" | "format")
             && let Some(line) = tool.summary.lines().next().filter(|line| !line.is_empty())
         {
             checks.push(format!("\n{name}: {line}"));
@@ -2536,7 +2536,7 @@ fn project_guide<'a>(
         text.push('.');
     }
     if methods.contains("format") {
-        text.push_str(" Format: source XOR nonempty paths.");
+        text.push_str(" Format: paths or source.");
     }
     // Group equal signatures only. A partial selection must never imply extra calls.
     let mut groups = BTreeMap::<_, Vec<_>>::new();
@@ -2562,6 +2562,7 @@ fn project_guide<'a>(
             let _ = write!(text, " {args}");
         }
     }
+    checks.sort();
     text.extend(checks);
     if languages.contains_key("rs") && methods.contains("workspace") {
         text.push_str("\nRust workspace→package,test_paths.");
