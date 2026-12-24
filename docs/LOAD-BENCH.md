@@ -9,11 +9,16 @@ inside the gateway does not change the bench. The model is a local fixture. No c
 ## Run
 
 ```sh
-cargo build --bin vis --bin vis-bench
-target/debug/vis-bench load --vis target/debug/vis \
+cargo build --profile fast -p vis-gateway-server --bin vis
+cargo build --profile fast -p vis-dev --bin vis-bench
+target/fast/vis-bench load --vis target/fast/vis \
   --runtimes <runtime store> --resources <jail resources> --json new.json
-target/debug/vis-bench load-compare old.json new.json
+target/fast/vis-bench load-compare old.json new.json
 ```
+
+The `fast` profile is optimized and incremental. A small change builds in 2 to 4 s, and a
+release in about 160 s. Its speed is near a release, but not the same: compare two `fast`
+builds with each other, and take published numbers from a release build.
 
 | Option | Use |
 | --- | --- |

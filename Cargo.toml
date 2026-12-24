@@ -266,6 +266,16 @@ opt-level = 3
 [workspace.metadata.cargo-shear]
 ignored-paths = ["crates/wire/vis-schema/src/idn_props.rs"]
 
+# Optimized code for benchmarks. A small change builds in seconds, a release in minutes.
+[profile.fast]
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 256
+incremental = true
+strip = false
+debug = "line-tables-only"
+
 [profile.ffi]
 inherits = "release"
 panic = "unwind"
