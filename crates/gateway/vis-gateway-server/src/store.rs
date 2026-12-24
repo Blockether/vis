@@ -773,8 +773,6 @@ impl NativeStore {
     }
 }
 
-pub(crate) const SESSION_TOOLS: &str = "session_tools";
-
 fn editable(mut settings: Settings) -> Settings {
     settings.remove(DICTATION_LANGUAGE);
     settings
@@ -1407,9 +1405,6 @@ impl Store for NativeStore {
                 provider: input.model.as_ref().map(|p| p.provider.clone()),
                 ..Default::default()
             })?;
-            if let Some(tools) = input.tools {
-                w.db.set_session_setting(&id, SESSION_TOOLS, Some(&json!(tools)))?;
-            }
             if let Some(sources) = input.sources {
                 let global = sources.iter().any(|source| source == "global");
                 let project = sources.iter().any(|source| source == "project");

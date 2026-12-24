@@ -164,8 +164,8 @@ fn one_shot_keeps_resume_options_and_literal_prompt_separate() {
             "-p",
             "--session-id",
             "s",
-            "--tools",
-            "-tool",
+            "--name",
+            "sample",
             "--",
             "--json",
             "output",
@@ -177,7 +177,7 @@ fn one_shot_keeps_resume_options_and_literal_prompt_separate() {
         panic!("expected one shot")
     };
     assert_eq!(args.value("prompt"), Some("--json output"));
-    assert_eq!(args.value("tools"), Some("-tool"));
+    assert_eq!(args.value("name"), Some("sample"));
     assert!(args.flag("persist"));
     let error = invoke(&["-p", "--session-id", "s", "--vanilla", "task"]);
     assert_eq!(error.code, 2);

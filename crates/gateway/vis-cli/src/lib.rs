@@ -661,7 +661,6 @@ fn one_shot(raw: Vec<String>) -> Command {
         "json-schema",
         "trajectory",
         "extensions",
-        "tools",
     ];
     const MODES: &[&str] = &[
         "code",
@@ -685,7 +684,7 @@ fn one_shot(raw: Vec<String>) -> Command {
         if let Some(&key) = VALUE.iter().find(|k| word.strip_prefix("--") == Some(**k)) {
             let val = words.peek().copied().unwrap_or_default();
             let looks_like_flag = option_shape(val);
-            let exclusion = matches!(key, "extensions" | "tools") && !val.starts_with("--");
+            let exclusion = key == "extensions" && !val.starts_with("--");
             if val.trim().is_empty() || val == "--" || (looks_like_flag && !exclusion) {
                 let got = if looks_like_flag {
                     format!(" (got {val})")

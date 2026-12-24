@@ -1042,7 +1042,6 @@ export interface SessionEdit {
   is_favorite?: boolean;
   archived?: boolean;
   project_id?: string | null;
-  tools?: string[];
   /** A new root folder for the session. */
   root?: string;
 }
@@ -2486,8 +2485,6 @@ export type SessionCreateRequest = {
   sources?: ('global' | 'project')[] | null;
   /** List optional extensions to keep, or prefix each name with '-' to turn off those extensions. */
   extensions?: SessionLaunchSelection;
-  /** List tools of optional extensions to keep, or prefix each name with '-' to turn off those tools. */
-  tools?: SessionLaunchSelection;
   title?: string;
   /** A retry with the same key returns the same session. */
   idempotency_key?: string;

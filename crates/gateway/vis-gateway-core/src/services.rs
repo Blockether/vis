@@ -469,16 +469,6 @@ pub trait SessionHost: Send + Sync {
         })
     }
 
-    fn set_tools(&self, _id: String, _tools: Vec<String>) -> ApiFuture<'_, ()> {
-        Box::pin(async {
-            Err(ApiError::new(
-                503,
-                "runtime-unavailable",
-                "Select an available session runtime.",
-            ))
-        })
-    }
-
     fn preview_setting(&self, id: String, _slot: String, _value: String) -> ApiFuture<'_, bool> {
         Box::pin(async move {
             Err(

@@ -191,7 +191,6 @@ pub struct NewSession {
     pub idempotency_key: Option<String>,
     pub sources: Option<Vec<String>>,
     pub extensions: Option<Vec<String>>,
-    pub tools: Option<Vec<String>>,
     pub client_extensions: Option<Value>,
 }
 

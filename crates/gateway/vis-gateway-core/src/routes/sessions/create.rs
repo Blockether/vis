@@ -31,7 +31,6 @@ struct Body {
     project_id: Value,
     sources: Value,
     extensions: Value,
-    tools: Value,
     provider: Value,
     model: Value,
     account: Value,
@@ -53,7 +52,6 @@ struct CreateRequest {
     space_ids: Vec<String>,
     sources: Option<Vec<String>>,
     extensions: Option<Vec<String>>,
-    tools: Option<Vec<String>>,
     pin: Option<ModelPin>,
     /// The provider of the pin decides if it is right.
     account: Value,
@@ -92,10 +90,8 @@ impl CreateRequest {
             ),
         };
         let extensions = "extensions must be a list of extension names";
-        let tools = "tools must be a list of tool names";
         let sources = sources(&body.sources)?;
         let extensions = list_of(&body.extensions, extensions)?;
-        let tools = list_of(&body.tools, tools)?;
         let pin = pin(&body.provider, &body.model)?;
         if pin.is_none() && !body.account.is_null() {
             return Err(create_error("account needs a provider and a model"));
@@ -113,7 +109,6 @@ impl CreateRequest {
             space_ids: space_ids.unwrap_or_default(),
             sources,
             extensions,
-            tools,
             pin,
             account: body.account,
             key: key.filter(|key| !key.trim().is_empty()),
@@ -175,7 +170,6 @@ impl CreateRequest {
             idempotency_key: self.key,
             sources: self.sources,
             extensions: self.extensions,
-            tools: self.tools,
             client_extensions: self.client_extensions,
             ..NewSession::default()
         };

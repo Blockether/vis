@@ -382,14 +382,12 @@ struct Edit {
     archived: Nullable<Value>,
     project_id: Nullable<Value>,
     root: Nullable<Value>,
-    tools: Nullable<Value>,
     title: Value,
 }
 
 enum Change {
     Record(SessionPatch),
     Root(String),
-    Tools(Value),
 }
 
 impl Edit {
@@ -409,8 +407,6 @@ impl Edit {
         } else if let Some(root) = given(self.root) {
             let root = text(&root).ok_or_else(|| invalid("root must be a non-blank string"))?;
             return Ok(Change::Root(root.trim().to_owned()));
-        } else if let Some(tools) = given(self.tools) {
-            return Ok(Change::Tools(tools));
         } else {
             SessionPatch::Title(text(&self.title).ok_or_else(|| {
                 let message = "title must be a non-blank string";
@@ -429,10 +425,6 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let s = lookup(g, &raw).await?.ok_or_else(unknown)?;
         let updated = match edit.change()? {
             Change::Root(root) => working_tree::change_root(g, s, &root).await?,
-            Change::Tools(tools) => {
-                set_tools(g, s, &tools).await?;
-                lookup(g, &raw).await?.ok_or_else(unknown)?
-            }
             Change::Record(patch) => {
                 let id = s.session.id;
                 patch_record(g, id, patch).await?.ok_or_else(unknown)?
@@ -440,21 +432,6 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         };
         answer(200, soul(g, &updated))
     })
-}
-
-async fn set_tools(g: &Gateway, s: SessionFacts, tools: &Value) -> Result<(), ApiError> {
-    let id = s.session.id;
-    if s.session.archived_at.is_some() {
-        return Err(ApiError::new(
-            409,
-            "session-archived",
-            "this session is archived and read-only - unarchive it to keep working",
-        )
-        .extra("session_id", id));
-    }
-    let message = "tools must be a list of tool names";
-    let tools = list_of(tools, message)?.ok_or_else(|| invalid(message))?;
-    g.services().sessions.set_tools(id, tools).await
 }
 
 /// Change the stored record, tell the clients and release what an archived session holds.

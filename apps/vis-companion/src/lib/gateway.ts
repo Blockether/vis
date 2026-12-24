@@ -5499,7 +5499,6 @@ export class GatewayClient {
     spaceId?: string;
     sources?: readonly SessionSource[];
     extensions?: readonly string[];
-    tools?: readonly string[];
     runtimeId?: string;
     idempotencyKey?: string;
   }): Promise<SessionCreated> {
@@ -5513,7 +5512,6 @@ export class GatewayClient {
       space_ids: opts.spaceId ? [opts.spaceId] : undefined,
       sources: opts.sources,
       extensions: opts.extensions,
-      tools: opts.tools,
       runtime_id: opts.runtimeId,
       idempotency_key: opts.idempotencyKey,
     } satisfies Partial<Record<keyof SessionCreateFields, unknown>>);

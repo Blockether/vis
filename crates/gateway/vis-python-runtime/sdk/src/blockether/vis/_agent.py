@@ -353,7 +353,6 @@ class _Agent(Generic[_Client, _Session]):
         project: str | PathLike[str],
         client: _Client | None,
         extensions: Iterable[Extension],
-        tools: Iterable[str] | None,
         provider: str | None,
         model: str | None,
     ) -> None:
@@ -361,20 +360,12 @@ class _Agent(Generic[_Client, _Session]):
             raise TypeError(f"client must be a {self._client_class.__name__}")
         self._extensions = ClientExtensions(extensions)
         self._owns_client = client is None
-        if tools is not None:
-            if isinstance(tools, str):
-                raise TypeError("tools must be an iterable of tool names")
-            tools = list(tools)
-            if not all(isinstance(name, str) for name in tools):
-                raise TypeError("tools must be an iterable of tool names")
         self.client = client if client is not None else self._client_class.local()
         options = self.client._backend.session_options(project)
         self.project: str = options["root"]
         self._options: dict[str, JSONValue] = {"root": self.project}
         if "channel" in options:
             self._options["channel"] = options["channel"]
-        if tools is not None:
-            self._options["tools"] = list(tools)
         if provider is not None:
             self._options["provider"] = provider
         if model is not None:
@@ -415,11 +406,10 @@ class Agent(_Agent[Client, Session]):
         *,
         client: Client | None = None,
         extensions: Iterable[Extension] = (),
-        tools: Iterable[str] | None = None,
         provider: str | None = None,
         model: str | None = None,
     ) -> None:
-        self._prepare(project, client, extensions, tools, provider, model)
+        self._prepare(project, client, extensions, provider, model)
 
     @property
     def session(self) -> Session:
@@ -548,11 +538,10 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         *,
         client: AsyncClient | None = None,
         extensions: Iterable[Extension] = (),
-        tools: Iterable[str] | None = None,
         provider: str | None = None,
         model: str | None = None,
     ) -> None:
-        self._prepare(project, client, extensions, tools, provider, model)
+        self._prepare(project, client, extensions, provider, model)
         self._session_lock = asyncio.Lock()
 
     @property

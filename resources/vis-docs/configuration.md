@@ -159,42 +159,6 @@ Parts without **Auto**, **On**, and **Off** stay on. Flags override `VIS_SOURCES
 
 Edits to skipped files return 409. [Create a session by API](sessions-api.md#create-a-session).
 
-### Choose single tools
-
-```bash
-vis-agent -p "List the available tools" --tools py.check,py.repl_eval   # only these two tools of py
-vis-agent -p "List the available tools" --tools -py.repl_stop               # every tool except py.repl_stop
-vis-agent -p "List the available tools" --tools 'py.repl_*'                 # only the REPL tools of py
-```
-
-`--tools` uses extension tool names. For example, `py.check` controls access to
-`await py.check()` in the [sandbox](python-sandbox.md#project-language-tools).
-Use `py` for Python, `js` for JavaScript and TypeScript, `rs` for Rust and `clj` for Clojure
-in filters, calls and help, such as `await doc("py.check")`.
-
-`*` matches any part of a name.
-Give either names to keep or `-names` to skip. A keep list affects only named extensions.
-Unknown names fail at startup and list available tools. `--tools` overrides `VIS_TOOLS`.
-
-For MCP, Vis matches only the server in names like `linear.get_issue`. `-linear.*`
-disables all tools and prompts on `linear` alone. Vis removes disabled tools from the
-Python sandbox and rejects calls through saved handles. MCP server names stay in the
-sandbox. Extension prompts and runtime text may still mention disabled tools. Only
-extensions with **Auto**, **On**, and **Off** support selection.
-
-### Change the tools of a saved session
-
-```bash
-vis-agent -p --session-id 6d78b3f2 --tools -py.repl_stop "Run the tests"
-vis-agent -p "List the available tools" --continue --tools py.check,py.repl_eval
-vis-agent -p "List the available tools" --resume --tools '*'                # every tool on again
-```
-
-`--tools` saves the replacement list for the first session opened with `--session-id`,
-`--continue`, or `--resume`. Later resumes keep it. `VIS_TOOLS` applies only to new sessions.
-Programs can change tools anytime. A busy session picks up the list at its next step.
-[Change tools by API](sessions-api.md#change-the-tools-of-a-session).
-
 ## Providers and models
 
 The UI has presets and sign-in for OpenAI, Anthropic (API or coding plan), OpenAI Codex,
@@ -1033,7 +997,6 @@ not a grant. Turning it back on cannot restore revoked access.
 
 | Change | When it takes effect |
 | --- | --- |
-| [Tools in a busy session](#change-the-tools-of-a-saved-session) | At the next step. No restart needed. |
 | Access revoked by the host | The next protected operation must pass a fresh check, even with a saved handle. Do not wait for `/reload`. |
 | [Python interpreter](#python-interpreter) replaced after discovery | Restart the gateway. |
 | [Python TLS validation](#python-tls-validation) | Reload workers. Restart Vis if the gateway has a registration worker. Existing connections keep their settings. |

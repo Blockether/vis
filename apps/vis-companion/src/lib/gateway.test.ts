@@ -91,7 +91,6 @@ it('sends the group and launch options from the session create contract', async 
     spaceId,
     sources,
     extensions: [],
-    tools: ['-sample.read_*'],
   });
   const [[url, request]] = fetchMock.mock.calls;
   expect(url).toBe(`${conn.url}/v1/sessions?include=model`);
@@ -99,7 +98,7 @@ it('sends the group and launch options from the session create contract', async 
   const sent = JSON.parse(String(request.body));
   expect(Object.keys(sent).every((key) => Object.hasOwn(fields, key))).toBe(true);
   expect(sent).toEqual({
-    channel: 'web', space_ids: [spaceId], sources, extensions: [], tools: ['-sample.read_*'],
+    channel: 'web', space_ids: [spaceId], sources, extensions: [],
   });
 });
 

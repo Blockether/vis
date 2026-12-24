@@ -173,7 +173,7 @@ fn execute_session(
         let root = env::current_dir()?;
         let body = json!({"channel":"cli","title":args.value("name"),"root":root,"runtime_id":globals.runtime,
             "provider":args.value("provider"),"model":args.value("model"),"sources":sources,
-            "extensions":values("extensions"),"tools":values("tools")});
+            "extensions":values("extensions")});
         endpoint.request_for(SLOW, Method::POST, "/v1/sessions", Some(body))?
     };
     let sid = Some(session.id.as_str())

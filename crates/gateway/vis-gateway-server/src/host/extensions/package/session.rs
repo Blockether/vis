@@ -1991,20 +1991,6 @@ impl Extensions {
         self.tools.keys()
     }
 
-    // Filter the actual export table before either guest bindings or nested calls see it.
-    pub(in crate::host) fn filter_tools(&mut self, filters: &[String]) {
-        Arc::make_mut(&mut self.tools)
-            .retain(|key, export| tool_selected(export.binding.as_deref().unwrap_or(key), filters));
-        self.prompts.retain(|row| {
-            !built_in::reserved(&row.text.name)
-                || self
-                    .tools
-                    .values()
-                    .filter_map(|e| self.workers.get(e.worker))
-                    .any(|worker| worker.owner == row.text.name)
-        });
-    }
-
     pub(in crate::host) fn declarations(&self) -> impl Iterator<Item = ToolBinding> + '_ {
         self.tools.iter().map(|(name, export)| {
             let row = &export.declaration;
@@ -2313,43 +2299,6 @@ fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
     }
 }
 
-fn tool_selected(name: &str, filters: &[String]) -> bool {
-    let name = name.replace('/', ".");
-    let mut positive = false;
-    let mut allowed = false;
-    for rule in filters {
-        let deny = rule.starts_with('-');
-        positive |= !deny;
-        let pattern = rule
-            .strip_prefix('-')
-            .unwrap_or(rule)
-            .replace('/', ".")
-            .replace('-', "_");
-        let matches = if let Some((first, last)) = pattern.split_once('*') {
-            name.strip_prefix(first).is_some_and(|mut rest| {
-                let mut parts = last.split('*');
-                let suffix = parts.next_back().unwrap_or_default();
-                for part in parts {
-                    let Some((_, tail)) = rest.split_once(part) else {
-                        return false;
-                    };
-                    rest = tail;
-                }
-                rest.ends_with(suffix)
-            })
-        } else {
-            pattern == name
-        };
-        if matches {
-            if deny {
-                return false;
-            }
-            allowed = true;
-        }
-    }
-    !positive || allowed
-}
-
 // Schema order can put a required argument after a default, as in py.repl_refresh.
 fn project_parameters(contract: &mut Object) {
     if let Some(params) = contract.get_mut("parameters").and_then(Value::as_array_mut) {
@@ -2603,22 +2552,6 @@ mod tests {
     }
 
     use std::sync::atomic::Ordering;
-
-    #[test]
-    fn tool_selection_matches_guest_paths_and_denies_take_priority() {
-        let selected = |name, rules: &[&str]| {
-            tool_selected(
-                name,
-                &rules.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-            )
-        };
-        assert!(selected("py/check", &["py.check"]));
-        assert!(!selected("py.repl_status", &["py.check"]));
-        assert!(!selected("py.repl_status", &["*", "-py.repl-*"]));
-        assert!(selected("rs.workspace", &["-py.*"]));
-        assert!(selected("rs.run_tests", &["r*.run*ts"]));
-        assert!(!selected("rs.run_tests", &["r*.run*t"]));
-    }
 
     #[cfg(unix)]
     #[tokio::test]

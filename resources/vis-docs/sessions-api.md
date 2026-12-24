@@ -170,7 +170,6 @@ row = client.routes.post_sessions(body={**options, "sources": ["project"], "exte
 |---|---|
 | `sources` | The configuration tiers that the session reads: `global`, `project`, both, or none. [Leave out global or project configuration](configuration.md#leave-out-global-or-project-configuration) describes each tier |
 | `extensions` | Keeps the named extensions, or turns off each `-name` entry. An empty list turns off every optional extension |
-| `tools` | Keeps only the named tools of the extensions that they name, or turns off each `-name` entry. A `*` matches any part of a name, as in `py.repl_*`. [Choose single tools](configuration.md#choose-single-tools) describes the rules |
 | `project_id`, `space_ids` | File the new session at creation. `space_ids` lists its Private Spaces. |
 | `idempotency_key` | For 10 minutes, the same key returns the session that the first request made, also while that request still runs. A key has 1 to 200 characters |
 
@@ -178,23 +177,8 @@ Use a fresh key for each new session. Failed requests release their keys for ret
 
 | Error | Fix |
 |---|---|
-| 400 for unknown tier, extension, or tool | Use known names. |
-| 400 for empty or mixed `tools` | Use a nonempty list of names or a list of `-name` entries. |
+| 400 for unknown tier or extension | Use known names. |
 | 400 `not-a-directory` | Set `root` to an existing directory. No session was created. |
-
-## Change the tools of a session
-
-```python
-session = Session.get(session_id)
-session.update(tools=["-py.repl_start", "-py.repl_stop"])
-```
-
-This filter disables Python REPL start and stop. Use [extension names in filters](configuration.md#choose-single-tools)
-and [the same prefixes in session code](python-sandbox.md#project-language-tools).
-
-Use `agent.session.update(tools=[...])` for an `Agent`. The new list replaces the old one immediately if idle, or at the next step if busy. It survives resume. Send `["*"]` to enable every tool.
-
-Unknown tools or mixed names and `-name` entries return 400 and keep the old list. Archived sessions return 409.
 
 ## Read the key bindings
 

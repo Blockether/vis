@@ -37,7 +37,6 @@ print(result.is_passed)
 
 Use named arguments. Pick `py` for Python, `js` for JavaScript and TypeScript,
 `rs` for Rust or `clj` for Clojure. See `await doc("py.run_tests")` for pytest options.
-[Tool filters](configuration.md#choose-single-tools) use the extension names.
 
 One `check` call covers types and lint together:
 

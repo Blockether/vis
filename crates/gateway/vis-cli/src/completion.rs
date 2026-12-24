@@ -101,7 +101,6 @@ const ONE_SHOT: &[(&str, bool)] = &[
     ("no-project", false),
     ("vanilla", false),
     ("extensions", true),
-    ("tools", true),
     ("debug", false),
     ("help", false),
 ];

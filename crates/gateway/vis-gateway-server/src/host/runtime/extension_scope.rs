@@ -471,13 +471,10 @@ impl Installed {
                         runtime.clone(),
                         context,
                     );
-                    let (mut workers, declarations, failed) = report.await?;
+                    let (workers, declarations, failed) = report.await?;
                     // A session without a tool looks the same as one that never had it.
                     for failure in &failed {
                         glog!(session = sid; "Cannot load the extension {}: {}", failure.label(), failure.error);
-                    }
-                    if let Some(filters) = self.tool_filters(sid).await? {
-                        workers.filter_tools(&filters);
                     }
                     Ok(Catalog {
                         workers: Arc::new(workers),
@@ -498,22 +495,6 @@ impl Installed {
             crate::host::extensions::rebuild::start(&self.gateway.lock());
             Ok(catalog)
         })
-    }
-
-    /// The tool filters of a session. A host scope has none.
-    async fn tool_filters(&self, sid: &str) -> io::Result<Option<Vec<String>>> {
-        if sid.is_empty() {
-            return Ok(None);
-        }
-        let settings = self
-            .store
-            .settings_read(SettingOwner::Session(sid.into()))
-            .await
-            .map_err(|_| io::Error::other("Cannot load session tool filters"))?;
-        settings
-            .get(crate::store::SESSION_TOOLS)
-            .map(|value| serde_json::from_value(value.clone()).map_err(io::Error::other))
-            .transpose()
     }
 
     async fn command_scope(&self, facts: &SessionFacts) -> Result<Option<Arc<Catalog>>, ApiError> {
@@ -643,26 +624,6 @@ impl Installed {
             catalog.extend(rows.map(|(row, _)| (row.name.clone(), (runtime.clone(), row))));
         }
         (catalog, complete)
-    }
-
-    pub(crate) async fn set_tools(
-        &self,
-        sid: String,
-        filters: Vec<String>,
-    ) -> Result<(), ApiError> {
-        let owner = SettingOwner::Session(sid.clone());
-        let current = self.store.settings_read(owner.clone()).await?;
-        self.store
-            .settings_write(
-                owner,
-                current,
-                [(crate::store::SESSION_TOOLS.into(), Some(json!(filters)))].into(),
-            )
-            .await?;
-        self.retained.reload_session(&sid);
-        self.prompt_cache.release(&sid);
-        self.release_extension_session(&sid).await;
-        Ok(())
     }
 
     pub(crate) async fn release_extension_session(&self, sid: &str) {

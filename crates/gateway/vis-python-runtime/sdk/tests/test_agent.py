@@ -246,18 +246,6 @@ def test_invalid_client_is_rejected_before_default_engine():
         Agent(client=object())
 
 
-def test_tools_reach_the_new_conversation(gateway):
-    with gateway.agent(tools=("-py.lint_code", "py.repl_*")):
-        assert gateway.sessions[0]["tools"] == ["-py.lint_code", "py.repl_*"]
-
-
-@pytest.mark.parametrize("tools", ["py.lint_code", [1]])
-def test_tools_must_be_names(gateway, tools):
-    with pytest.raises(TypeError, match="tool names"):
-        Agent("/work", client=gateway.client, tools=tools)
-    assert not gateway.calls
-
-
 class Delivery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -4772,7 +4772,7 @@
           "request_schema": "session_edit",
           "tag": "mutation",
           "summary": "Update a session",
-          "description": "Change the session title, favorite state, archive state, project, or tool list. Supply one change per request. A request to archive a session that is still working, or to change the tools of an archived session, returns 409.",
+          "description": "Change the session title, favorite state, archive state, project, or root. Supply one change per request. A request to archive a session that is still working returns 409.",
           "section": "Sessions",
           "statuses": {
             "200": {
@@ -12460,12 +12460,6 @@
             "null"
           ]
         },
-        "tools": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "root": {
           "type": "string",
           "minLength": 1,
@@ -17908,13 +17902,6 @@
         "extensions": {
           "$ref": "#/$defs/session_launch_selection",
           "description": "List optional extensions to keep, or prefix each name with '-' to turn off those extensions. An empty list turns off all optional extensions. Omit this field or send null to use the default."
-        },
-        "tools": {
-          "$ref": "#/$defs/session_launch_selection",
-          "contains": {
-            "pattern": "\\S"
-          },
-          "description": "List tools of optional extensions to keep, or prefix each name with '-' to turn off those tools. Use '*' to match multiple names. Give at least one selector. Omit this field or send null to use the default."
         },
         "title": {
           "type": "string"
