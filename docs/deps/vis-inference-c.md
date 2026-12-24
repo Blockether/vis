@@ -5,7 +5,7 @@ ggml) into the binary. These engines need no sidecar library.
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |
-| `cc` (build only) | Compile `c/src` and one kernel table per instruction set | None at run time; the engine adds about 300 KB |
+| `cc` (build only) | Compile `c/src`, in parallel, and one kernel table per instruction set | None at run time; the engine adds about 300 KB |
 | `cmake` (build only) | Build `zonos/` and its static ggml | None at run time; ZONOS3 and ggml add a few MB |
 
 The engine is based on [tstt](https://github.com/spelabs-ai/tstt) by SPE Labs (MIT); see `NOTICE`.

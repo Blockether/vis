@@ -100,6 +100,15 @@ fn kernel_tables(arch: &str) {
 }
 
 fn main() {
+    // Most crates wait for this script, so the two engines build at the same time.
+    std::thread::scope(|scope| {
+        scope.spawn(zonos);
+        speech();
+    });
+}
+
+/// Builds the speech engine in `c/src` and its kernel tables.
+fn speech() {
     // Cargo scans the directory recursively. A stale file entry forces a rebuild on every run.
     println!("cargo:rerun-if-changed=c/src");
     println!("cargo:rerun-if-changed=build.rs");
@@ -128,7 +137,6 @@ fn main() {
         println!("cargo:rustc-link-lib=m");
         println!("cargo:rustc-link-lib=pthread");
     }
-    zonos();
 }
 
 /// Builds the ZONOS3 C++ engine on ggml (CPU only) and links it statically.

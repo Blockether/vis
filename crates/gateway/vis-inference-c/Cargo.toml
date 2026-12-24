@@ -8,7 +8,7 @@ publish.workspace = true
 links = "tstt"
 
 [build-dependencies]
-cc = "=1.13.0"
+cc = { version = "=1.13.0", features = ["parallel"] }
 cmake = "=0.1.58"
 
 [lints]
