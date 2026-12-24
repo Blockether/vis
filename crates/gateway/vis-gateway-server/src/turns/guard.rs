@@ -76,11 +76,10 @@ impl Provider for Guarded {
 async fn mask(gw: &Arc<Gateway>, sid: &str, call: &mut CallRequest) {
     let now = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
     let loaded = gw.with_secrets(sid, |secrets| mask_call(secrets, sid, call, now));
-    let found = match loaded.await {
-        Ok(found) => found,
-        // The store failed. Mask with what this gateway holds.
-        Err(_) => mask_call(&mut gw.secrets().lock(), sid, call, now),
-    };
+    // When the store fails, mask with what this gateway holds.
+    let found = loaded
+        .await
+        .unwrap_or_else(|_| mask_call(&mut gw.secrets().lock(), sid, call, now));
     announce(gw, sid, found);
 }
 
