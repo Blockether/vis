@@ -96,7 +96,7 @@ function post(path: string, body: unknown, init: RequestInit = {}): Request {
     headers: {
       'content-type': 'application/json',
       'cf-connecting-ip': '203.0.113.7',
-      ...(init.headers ?? {}),
+      ...init.headers,
     },
     body: JSON.stringify(body),
     ...init,

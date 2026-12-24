@@ -11,15 +11,14 @@
     "db:init": "wrangler d1 execute vis-extension-center --local --file schema.sql",
     "moderate": "node moderate.mjs",
     "test": "npm run build && vitest run",
-    "lint": "eslint .",
+    "lint": "oxlint",
     "premoderate": "node extension-validator.mjs"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
     "esbuild": "0.28.2",
-    "eslint": "10.11.0",
     "jsdom": "29.1.1",
     "miniflare": "5.20261001.0-alpha",
+    "oxlint": "1.81.0",
     "sharp": "0.35.5",
     "vite": "8.3.8",
     "vitest": "4.1.12",

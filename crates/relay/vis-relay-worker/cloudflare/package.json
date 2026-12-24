@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
     "test": "node --test test/*.test.mjs && vitest run",
     "format:check": "prettier --check test/*.mjs scripts/*.mjs",
-    "lint": "eslint test/*.mjs scripts/*.mjs",
+    "lint": "oxlint",
     "test:watch": "vitest",
     "dev": "npm run build && wrangler dev --remote",
     "deploy": "npm run build && wrangler deploy"
@@ -17,11 +17,10 @@
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261003.1",
     "@types/node": "24.13.6",
-    "eslint": "9.39.5",
     "jsonc-parser": "3.3.1",
+    "oxlint": "1.81.0",
     "prettier": "3.9.9",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.71.0",
     "vite": "8.3.8",
     "vitest": "4.1.12",
     "wrangler": "4.147.0"
