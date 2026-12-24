@@ -1027,3 +1027,53 @@ async fn session_queue_snapshot_is_scoped_and_replaced() {
     assert_eq!(native.queued(sid), json!([]));
     assert_eq!(native.queue_paused(sid), Value::Null);
 }
+
+// A client ignores each task event up to `tasks_seq`, because the rows contain it.
+#[tokio::test]
+async fn a_task_that_starts_during_the_load_is_newer_than_the_snapshot() {
+    use vis_gateway_core::{
+        Config, Gateway, Ports,
+        ports::Readiness,
+        services::{Services, ShellHost},
+        testing::{CountedIds, InlineSpawner},
+    };
+    /// Reads the rows, then a task starts before the caller goes on.
+    struct Starts(Arc<NativeEvents>, Value);
+    impl ShellHost for Starts {
+        fn work<'a>(&'a self, sid: String, _: WorkCall) -> ApiFuture<'a, Value> {
+            Box::pin(async move {
+                let start = fields(json!({"task":{"id":"new"}}));
+                self.0
+                    .publish(&sid, Kind::TaskStarted, start, false, false)
+                    .await
+                    .unwrap();
+                Ok(json!({"tasks":self.1}))
+            })
+        }
+    }
+    for rows in [json!([]), json!([{"id":"old"}])] {
+        let (native, facts, _home) = setup().await;
+        let sid = facts.session.id;
+        let native = Arc::new(native);
+        let g = Arc::new(Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Arc::new(ManualClock::new(900)),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                store: native.store.clone(),
+                events: native.clone(),
+                shell: Arc::new(Starts(native.clone(), rows.clone())),
+                ..Default::default()
+            },
+        ));
+        native.attach_push(&g);
+        assert!(native.load_session(&sid).await.unwrap().is_some());
+        let page = native.hub.tasks_since(&sid, -1, 900).unwrap();
+        assert_eq!(page.events[0]["tasks"], rows);
+        assert!(page.events[0]["tasks_seq"].as_u64() < native.hub.head(&sid));
+    }
+}

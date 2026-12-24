@@ -1011,8 +1011,11 @@ impl Events for NativeEvents {
             self.hydrate(sid, false)
                 .await
                 .map_err(|_| ApiError::new(500, "internal-error", "Event journal unavailable"))?;
+            // A client drops the task events up to this head. A task that changes after it
+            // sends an event, also when the rows below have the change already.
+            let head = self.hub.head(sid).unwrap_or_default();
             let gateway = self.push.lock().upgrade();
-            let (tasks, (agents, team_clocks)) = match gateway {
+            let (mut tasks, (agents, team_clocks)) = match gateway {
                 Some(gateway) => (
                     gateway
                         .services()
@@ -1025,19 +1028,16 @@ impl Events for NativeEvents {
                 ),
                 None => (Value::Null, Default::default()),
             };
-            // Install the Task snapshot at the publication head, not at the
-            // reconnect cursor. The empty snapshot can track the current head.
-            let tasks = tasks
-                .get("tasks")
-                .and_then(Value::as_array)
-                .filter(|rows| !rows.is_empty())
-                .map(|rows| (self.hub.head(sid).unwrap_or_default(), rows.clone()));
+            let rows = match tasks.get_mut("tasks").map(Value::take) {
+                Some(Value::Array(rows)) => rows,
+                _ => Vec::new(),
+            };
             self.hub.set_metadata(
                 sid,
                 ReadyMetadata {
                     goal: facts.session.goal.unwrap_or(Value::Null),
                     agent_name: Some("Vis".into()),
-                    tasks,
+                    tasks: Some((head, rows)),
                     agents,
                     team_clocks,
                 },

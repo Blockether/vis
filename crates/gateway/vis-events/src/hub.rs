@@ -314,6 +314,8 @@ impl Hub {
         )
     }
 
+    /// Take the next number and publish. Only one publisher of a session can use this: the
+    /// number and the event take the lock one after the other.
     pub fn publish(
         &self,
         kind: Kind,
