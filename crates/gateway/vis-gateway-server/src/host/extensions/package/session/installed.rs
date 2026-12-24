@@ -206,8 +206,12 @@ impl Installed {
         }
         // Finish closing the old lane before the new one can use its host services.
         prior.abort();
-        let first = self.deferred.lock().take().is_some();
-        let next = self.rebind().await.inspect_err(|error| {
+        // The scope stays active during its first start: `deferred` ends after `live` changed.
+        let first = self.deferred.lock().is_some();
+        let next = self.rebind().await;
+        let is_open = next.as_ref().is_ok_and(|next| self.live.replace(next));
+        self.deferred.replace(None);
+        let next = next.inspect_err(|error| {
             if first && let Some(key) = self.key.lock().as_deref() {
                 // A new worker answered differently. The next session starts it at once.
                 learn(key, None);
@@ -220,10 +224,11 @@ impl Installed {
                 ),
             );
         })?;
-        if !self.live.replace(&next) {
-            return Err(worker_fault("The extension scope is closed."));
+        if is_open {
+            Ok(next)
+        } else {
+            Err(worker_fault("The extension scope is closed."))
         }
-        Ok(next)
     }
 
     async fn rebind(&self) -> Result<Arc<dyn RuntimeWorker>, Fault> {
@@ -503,5 +508,59 @@ mod tests {
         let call = views::callback("before_block".into(), "b", Object::new()).unwrap();
         second.timed_call(call, 100).await.unwrap();
         assert_eq!(launches.load(Ordering::SeqCst), 2);
+    }
+
+    /// A scope that is not active is loaded again, and its calls fail.
+    #[tokio::test]
+    async fn a_learned_package_stays_active_while_it_starts() {
+        let launches = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::new(tokio::sync::Semaphore::new(1));
+        let greeting = Hello {
+            protocol_version: PROTOCOL_VERSION,
+            role: Role::Extension,
+            limits: Object::new(),
+        };
+        let bind: Bind = serde_json::from_value(
+            json!({"package_dir":"x","declaration":{"name":"slow-test"},"implementation":"x","prepared":{}}),
+        )
+        .unwrap();
+        let open = || {
+            let (launches, gate) = (launches.clone(), gate.clone());
+            move || -> RuntimeFuture<'static, Box<dyn RuntimeWorker>> {
+                let (launches, gate) = (launches.clone(), gate.clone());
+                Box::pin(async move {
+                    launches.fetch_add(1, Ordering::SeqCst);
+                    gate.acquire().await.unwrap().forget();
+                    Ok(Box::new(Hook {
+                        active: AtomicBool::new(true),
+                        changed: false,
+                        calls: Arc::new(AtomicUsize::new(1)),
+                    }) as Box<dyn RuntimeWorker>)
+                })
+            }
+        };
+        let (first, _) = start(open(), greeting.clone(), &bind, "a".into(), "slow".into())
+            .await
+            .unwrap();
+        first.bind(bind.clone()).await.unwrap();
+        let (second, _) = start(open(), greeting, &bind, "b".into(), "slow".into())
+            .await
+            .unwrap();
+        second.bind(bind).await.unwrap();
+        let call = || views::callback("before_block".into(), "b", Object::new()).unwrap();
+        {
+            let mut pending = second.timed_call(call(), 100);
+            let wait = tokio::time::timeout(std::time::Duration::ZERO, &mut pending);
+            assert!(wait.await.is_err());
+            assert_eq!(launches.load(Ordering::SeqCst), 2);
+            assert!(second.is_active(), "the scope is inactive while it starts");
+        }
+        assert!(second.is_active(), "a cancelled start closed the scope");
+        gate.add_permits(1);
+        second.timed_call(call(), 100).await.unwrap();
+        assert_eq!(launches.load(Ordering::SeqCst), 3);
+        assert!(second.is_active());
+        second.abort();
+        assert!(!second.is_active());
     }
 }
