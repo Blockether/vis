@@ -348,16 +348,14 @@ fn status(top: &Path) -> Value {
     let Ok(mut child) = child else {
         return failed();
     };
-    let Some(mut stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return failed();
-    };
-    let reader = std::thread::Builder::new().spawn(move || {
-        let mut text = Vec::new();
-        stdout.read_to_end(&mut text).map(|_| text)
+    let reader = child.stdout.take().and_then(|mut stdout| {
+        let read = move || {
+            let mut text = Vec::new();
+            stdout.read_to_end(&mut text).map(|_| text)
+        };
+        std::thread::Builder::new().spawn(read).ok()
     });
-    let Ok(reader) = reader else {
+    let Some(reader) = reader else {
         let _ = child.kill();
         let _ = child.wait();
         return failed();

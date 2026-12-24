@@ -112,9 +112,7 @@ impl FileJournal {
                                 open.forget(&sid);
                                 let _ = done.send(remove_session(&output, &sid));
                             }
-                            WriteWork::Flush(done) => {
-                                let _ = done.send(());
-                            }
+                            WriteWork::Flush(done) => drop(done.send(())),
                         }
                     }
                     (batch, open)
@@ -580,7 +578,7 @@ impl Appenders {
     #[cfg(unix)]
     fn append(&mut self, sid: &str, row: &[u8]) -> Option<io::Result<()>> {
         use std::os::unix::fs::{FileExt, MetadataExt};
-        self.clock += 1;
+        self.clock = self.clock.saturating_add(1);
         let kept = self.files.get_mut(sid)?;
         kept.used = self.clock;
         let current = kept.file.metadata().ok().filter(|meta| {

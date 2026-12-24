@@ -114,7 +114,7 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    pub fn new(event: Event, store: bool) -> Self {
+    pub(crate) fn new(event: Event, store: bool) -> Self {
         let event = Arc::new(event);
         let frame = Frame::retained(&event, store);
         let bytes = frame.as_ref().map_or_else(
@@ -139,13 +139,12 @@ enum Slot {
 
 impl Slot {
     fn of(event: &Event) -> Option<Self> {
-        match event.kind()? {
-            Kind::TurnProgress => Some(Self::Progress),
-            Kind::BlockUpdated if block_field(event, "status") == "running" => Some(Self::Block(
-                block_field(event, "id").as_str().map(str::to_owned),
-            )),
-            _ => None,
+        let kind = event.kind()?;
+        if kind == Kind::TurnProgress {
+            return Some(Self::Progress);
         }
+        (kind == Kind::BlockUpdated && block_field(event, "status") == "running")
+            .then(|| Self::Block(block_field(event, "id").as_str().map(str::to_owned)))
     }
 }
 
