@@ -11,6 +11,14 @@ const STATUS_DOC: &str = "Check whether this session has a live Rust REPL in thi
 const STOP_DOC: &str = "Stop this session's Rust REPL in this directory and discard its state.";
 const EVAL_DOC: &str = "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Starts automatically on first use.";
 const DEFAULT_EVAL_TIMEOUT: f64 = 120.0;
+
+/// Read a `timeout` argument in seconds.
+pub(crate) fn limit(seconds: f64) -> Result<std::time::Duration, Error> {
+    std::time::Duration::try_from_secs_f64(seconds)
+        .ok()
+        .filter(|limit| !limit.is_zero())
+        .ok_or_else(|| Error::fault("rust", "timeout must be a positive number of seconds", None))
+}
 /// A method row: the schema the SDK derives, plus the Activity and the tag.
 pub(crate) fn row<A: ArgsSchema, T: schemars::JsonSchema>(
     id: &str,
@@ -199,17 +207,7 @@ impl Tool for ReplEvalTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: EvalArgs = vis_extension::decode_args(given)?;
-            let seconds = args.timeout.unwrap_or(DEFAULT_EVAL_TIMEOUT);
-            let timeout = std::time::Duration::try_from_secs_f64(seconds)
-                .ok()
-                .filter(|limit| !limit.is_zero())
-                .ok_or_else(|| {
-                    vis_extension::Error::fault(
-                        "rust",
-                        "timeout must be a positive number of seconds",
-                        None,
-                    )
-                })?;
+            let timeout = limit(args.timeout.unwrap_or(DEFAULT_EVAL_TIMEOUT))?;
             let result: ReplResult = repl::eval(cx, &args.cwd, &args.code, timeout).await?;
             crate::encoded(result)
         })

@@ -39,6 +39,10 @@ Use named arguments. Pick `py` for Python, `js` for JavaScript and TypeScript,
 `rs` for Rust or `clj` for Clojure. See `await doc("py.run_tests")` for pytest options.
 [Tool filters](configuration.md#choose-single-tools) use the extension names.
 
+One `check` call covers types and lint together. `await js.check(cwd="web")` runs the
+TypeScript compiler, ESLint, Biome and the `lint` script of `package.json` at the same
+time. It skips a `lint` script that can change files. `lint=False` checks only types.
+
 Use `paths` to select tests and `keyword` to filter their names. For Rust, choose a
 target root such as `src/lib.rs` or `tests/parser.rs` from the `test_paths` in
 `await rs.workspace()`. Give paths relative to `cwd`, all from one

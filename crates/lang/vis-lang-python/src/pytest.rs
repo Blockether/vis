@@ -14,7 +14,7 @@ use vis_lang::fs::PathExt as _;
 use vis_extension::{CallContext, Error};
 use vis_lang::TestResult;
 
-use crate::{coverage, errors, interpreter, junit, shell};
+use crate::{bytecode::Bytecode, coverage, errors, interpreter, junit, shell};
 
 /// How much of the run's own output a result keeps.
 pub const OUTPUT_TAIL: usize = 4000;
@@ -22,7 +22,7 @@ pub const OUTPUT_TAIL: usize = 4000;
 pub const INSTALL_HINT: &str = "add pytest to the project, for example `uv add --dev pytest`.";
 /// What to say when the project has no coverage.py.
 pub const COVERAGE_HINT: &str = "add coverage to the project, for example `uv add --dev coverage`.";
-/// How long a run may take.
+/// How long a run may take unless the caller sets `timeout`.
 pub const RUN_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// What one call asks the run for.
@@ -36,6 +36,8 @@ pub struct Options<'a> {
     pub keyword: &'a str,
     /// Stop after this many failures; 0 runs every test.
     pub max_failures: u32,
+    /// How long the run may take.
+    pub timeout: Duration,
 }
 
 /// The argv of one pytest run. `report` stays outside the project.
@@ -75,7 +77,7 @@ pub fn coverage_argv(python: &[String], target: &Path) -> Vec<String> {
 }
 
 /// A private directory for the report and the coverage data, outside the project.
-fn workspace(base: PathBuf) -> Result<PathBuf, Error> {
+fn workspace(base: &Path) -> Result<PathBuf, Error> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
@@ -90,6 +92,7 @@ async fn attempt(
     python: &[String],
     options: &Options<'_>,
     workspace: &Path,
+    bytecode: &Path,
     measured: bool,
 ) -> Result<Option<TestResult>, Error> {
     let report = workspace.join("report.xml");
@@ -105,12 +108,9 @@ async fn attempt(
         ),
     )
     .cwd(options.root)
-    .env(
-        "PYTHONPYCACHEPREFIX",
-        workspace.join("bytecode").to_string_lossy(),
-    )
-    .env("PYTHONDONTWRITEBYTECODE", "1")
-    .timeout(RUN_TIMEOUT);
+    .env("PYTHONPYCACHEPREFIX", bytecode.to_string_lossy())
+    .env_remove("PYTHONDONTWRITEBYTECODE")
+    .timeout(options.timeout);
     if measured {
         call = call.env(
             "COVERAGE_FILE",
@@ -179,8 +179,13 @@ pub async fn run(
         // A failed coverage install still runs the tests and says why.
         let _ = crate::provision::ensure(cx, options.root, &python, "coverage", "coverage").await;
     }
-    let workspace = workspace(cx.temp_dir().await?)?;
-    let result = run_in(cx, &python, options, &workspace, measured).await;
+    let workspace = workspace(&cx.temp_dir().await?)?;
+    let bytecode = Bytecode::take(&shell::session_scratch(cx).await?, &workspace);
+    let result = run_in(cx, &python, options, &workspace, bytecode.path(), measured).await;
+    // A run that Vis stopped can still write into the folder.
+    if result.is_ok() {
+        bytecode.keep();
+    }
     let _ = vis_lang::fs::remove_dir_all(&workspace);
     result
 }
@@ -190,10 +195,12 @@ async fn run_in(
     python: &[String],
     options: &Options<'_>,
     workspace: &Path,
+    bytecode: &Path,
     measured: bool,
 ) -> Result<TestResult, Error> {
-    let Some(mut result) = attempt(cx, python, options, workspace, measured).await? else {
-        let mut plain = attempt(cx, python, options, workspace, false)
+    let Some(mut result) = attempt(cx, python, options, workspace, bytecode, measured).await?
+    else {
+        let mut plain = attempt(cx, python, options, workspace, bytecode, false)
             .await?
             .ok_or_else(|| errors::failed("pytest wrote no report"))?;
         let why = format!("coverage.py is not installed. {COVERAGE_HINT}");

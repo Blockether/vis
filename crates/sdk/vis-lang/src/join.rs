@@ -1,8 +1,34 @@
 use std::{
     future::{Future, poll_fn},
-    pin::Pin,
+    pin::{Pin, pin},
     task::Poll,
 };
+
+/// Run two futures at the same time.
+pub async fn join<A, B>(a: impl Future<Output = A>, b: impl Future<Output = B>) -> (A, B) {
+    let (mut a, mut b) = (pin!(a), pin!(b));
+    let (mut left, mut right) = (None, None);
+    poll_fn(|cx| {
+        if left.is_none()
+            && let Poll::Ready(value) = a.as_mut().poll(cx)
+        {
+            left = Some(value);
+        }
+        if right.is_none()
+            && let Poll::Ready(value) = b.as_mut().poll(cx)
+        {
+            right = Some(value);
+        }
+        match (left.take(), right.take()) {
+            (Some(a), Some(b)) => Poll::Ready((a, b)),
+            waiting => {
+                (left, right) = waiting;
+                Poll::Pending
+            }
+        }
+    })
+    .await
+}
 
 /// Run futures at the same time and give their results in order.
 pub async fn join_all<T>(futures: impl IntoIterator<Item = impl Future<Output = T>>) -> Vec<T> {
@@ -44,5 +70,12 @@ mod tests {
         }));
         let limit = std::time::Duration::from_secs(5);
         assert_eq!(tokio::time::timeout(limit, runs).await.unwrap(), [1, 2]);
+        let slow = async {
+            tokio::task::yield_now().await;
+            meet.wait().await;
+            "slow"
+        };
+        let both = join(slow, async { meet.wait().await.is_leader() });
+        assert_eq!(tokio::time::timeout(limit, both).await.unwrap().0, "slow");
     }
 }

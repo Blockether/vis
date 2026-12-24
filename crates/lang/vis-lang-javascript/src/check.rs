@@ -1,7 +1,9 @@
-//! Read-only checks with the project's installed ESLint, Biome and TypeScript.
+//! Read-only checks with the project's installed TypeScript, ESLint, Biome and `lint` script.
 use std::{
     hash::{DefaultHasher, Hash as _, Hasher as _},
     path::{Path, PathBuf},
+    pin::Pin,
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 use vis_lang::fs::PathExt as _;
@@ -10,7 +12,10 @@ use serde_json::Value;
 use vis_extension::{CallContext, Result};
 use vis_lang::{Diagnostic, Level, LintResult, ToolRun};
 
-use crate::{runner::Scratch, runtime};
+use crate::{
+    runner::{self, Scratch},
+    runtime,
+};
 
 pub(crate) const BIOME_CONFIGS: &[&str] = &["biome.json", "biome.jsonc"];
 
@@ -199,180 +204,120 @@ fn coverage(level: Level, message: impl Into<String>) -> Diagnostic {
     }
 }
 
-/// The incremental state of one TypeScript project, kept between checks.
+/// How much of the output of a failed `lint` script the result keeps.
+const SCRIPT_TAIL: usize = 8_000;
+
+/// How long the state of a project that nobody checks stays.
+const STATE_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// The incremental state of one TypeScript project, kept between checks and sessions.
 ///
-/// A check moves the file into its own scratch directory and back, so checks that
-/// run together never share it. Paths in the file are relative to its directory:
-/// both directories must have the same parent.
+/// TypeScript compares the content of each file with it, so old state costs time and
+/// never hides an error. A check works on its own copy in its scratch directory.
+/// Paths in the file are relative to that directory: the same depth gives the same paths.
 struct BuildInfo {
-    kept: PathBuf,
+    kept: Option<PathBuf>,
     used: PathBuf,
 }
 
 impl BuildInfo {
-    fn take(scratch: &Path, project: &Path) -> Self {
+    fn take(state: Option<&Path>, scratch: &Path, project: &Path) -> Self {
         let mut hash = DefaultHasher::new();
-        project.hash(&mut hash);
+        (project, scratch.components().count()).hash(&mut hash);
         let name = format!("{:016x}.tsbuildinfo", hash.finish());
         let info = Self {
-            kept: scratch.with_file_name("types").join(&name),
+            kept: state.map(|dir| dir.join("types").join(&name)),
             used: scratch.join(name),
         };
-        // Without earlier state the check is slower, not wrong.
-        vis_lang::fs::rename(&info.kept, &info.used).ok();
+        if let Some(kept) = &info.kept {
+            // Without earlier state the check is slower, not wrong.
+            vis_lang::fs::copy(kept, &info.used).ok();
+        }
         info
     }
 
+    /// Publish the whole file at once: checks of other sessions read it.
     fn keep(&self) {
-        if let Some(dir) = self.kept.parent()
-            && vis_lang::fs::create_dir_all(dir).is_ok()
+        let Some((kept, dir)) = self
+            .kept
+            .as_ref()
+            .and_then(|kept| Some((kept, kept.parent()?)))
+        else {
+            return;
+        };
+        static WRITE: AtomicU64 = AtomicU64::new(0);
+        let next = WRITE.fetch_add(1, Ordering::Relaxed);
+        let staged = dir.join(format!("{}-{next}.tmp", std::process::id()));
+        if vis_lang::fs::create_dir_all(dir).is_ok()
+            && vis_lang::fs::copy(&self.used, &staged)
+                .and_then(|_| vis_lang::fs::rename(&staged, kept))
+                .is_err()
         {
-            vis_lang::fs::rename(&self.used, &self.kept).ok();
+            vis_lang::fs::remove_file(&staged).ok();
+        }
+        drop_old_state(dir);
+    }
+}
+
+fn drop_old_state(dir: &Path) {
+    for entry in vis_lang::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let age = path.link_meta().and_then(|meta| meta.modified());
+        if age.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STATE_AGE)) {
+            vis_lang::fs::remove_file(&path).ok();
         }
     }
 }
 
+/// What one checker found, or why it did not run.
+#[derive(Default)]
+struct Part {
+    files: u32,
+    diagnostics: Vec<Diagnostic>,
+    commands: Vec<Vec<String>>,
+    ran: bool,
+}
+
+impl Part {
+    fn skipped(level: Level, message: &str) -> Self {
+        Self {
+            diagnostics: vec![coverage(level, message)],
+            ..Self::default()
+        }
+    }
+}
+
+type Checking<'a> = Pin<Box<dyn Future<Output = Result<Part>> + 'a>>;
+
+/// Run each checker of the project. They only read it, so they run at the same time.
 pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResult> {
     let timeout = crate::timeout(args, 120.0)?;
-    crate::repl::warm(cx, root).await;
-    let eslint = binary(root, "eslint");
-    let biome = binary(root, "biome");
-    let config = ts_config(root);
-    let tsc = config.as_ref().and_then(|_| binary(root, "tsc"));
-    let mut diagnostics = Vec::new();
-    let mut commands = Vec::new();
-    let mut files = 0;
-    let mut ran = false;
-    let launch = if eslint.is_some() || biome.is_some() || tsc.is_some() {
-        // Use the project Node for npm shims, even in a Bun project.
-        Some(runtime::launch(cx, root, "node").await?)
-    } else {
-        None
-    };
-    // A transitive eslint binary without a project config checks no files.
-    let eslint_wanted = lint_expected(root);
-    if let (Some(eslint), Some(launch)) = (eslint.clone().filter(|_| eslint_wanted), &launch) {
-        let argv = vec![eslint, "--format".into(), "json".into(), ".".into()];
-        let output = invoke(cx, root, launch, argv, timeout).await?;
-        (files, diagnostics) = lint_findings(root, &output);
-        diagnostics.push(coverage(
-            if files == 0 {
-                Level::Warning
-            } else {
-                Level::Info
-            },
-            format!("ESLint: reported {files} files in the project directory"),
-        ));
-        commands.push(output.command);
-        ran = true;
-    } else {
-        let (level, message) = match (eslint_wanted, eslint.is_some()) {
-            (true, _) => (
-                Level::Warning,
-                "ESLint: skipped; no project-local executable",
-            ),
-            (false, true) => (
-                Level::Info,
-                "ESLint: skipped; the project has no ESLint config",
-            ),
-            (false, false) => (Level::Info, "ESLint: skipped; no project-local executable"),
-        };
-        diagnostics.push(coverage(level, message));
+    let mut parts: Vec<Checking<'_>> = vec![
+        Box::pin(async {
+            crate::repl::warm(cx, root).await;
+            Ok(Part::default())
+        }),
+        Box::pin(types(cx, root, timeout)),
+    ];
+    if args["lint"].as_bool().unwrap_or(true) {
+        parts.push(Box::pin(eslint(cx, root, timeout)));
+        parts.push(Box::pin(biome(cx, root, timeout)));
+        parts.push(Box::pin(lint_script(cx, root, timeout)));
     }
-    if let (Some(biome), Some(launch)) = (biome, &launch) {
-        let argv = vec![biome, "lint".into(), "--reporter=json".into(), ".".into()];
-        let output = invoke(cx, root, launch, argv, timeout).await?;
-        let (count, findings) = biome_findings(root, &output);
-        files = files.max(count);
-        diagnostics.extend(findings);
-        diagnostics.push(coverage(
-            if count == 0 {
-                Level::Warning
-            } else {
-                Level::Info
-            },
-            format!("Biome: reported {count} files in the project directory"),
-        ));
-        commands.push(output.command);
-        ran = true;
-    } else {
-        let expected = scope(root).any(|dir| {
-            BIOME_CONFIGS
-                .iter()
-                .any(|name| dir.join(name).file_exists())
-                || declares(&runtime::json(dir.join("package.json")), "@biomejs/biome")
-        });
-        diagnostics.push(coverage(
-            if expected {
-                Level::Warning
-            } else {
-                Level::Info
-            },
-            "Biome: skipped; no project-local executable",
-        ));
+    let mut all = Part::default();
+    for part in vis_lang::join_all(parts).await {
+        let part = part?;
+        all.files = all.files.max(part.files);
+        all.diagnostics.extend(part.diagnostics);
+        all.commands.extend(part.commands);
+        all.ran |= part.ran;
     }
-    match (config, tsc, launch) {
-        (Some(config), Some(tsc), Some(launch)) => {
-            let scratch = Scratch::new(cx, "check").await?;
-            let projects = ts_projects(&config);
-            let runs = vis_lang::join_all(projects.iter().map(|project| {
-                let (scratch, launch, tsc) = (scratch.path(), &launch, tsc.clone());
-                async move {
-                    let info = BuildInfo::take(scratch, project);
-                    let argv = vec![
-                        tsc,
-                        "--noEmit".into(),
-                        "--pretty".into(),
-                        "false".into(),
-                        "--project".into(),
-                        project.to_string_lossy().into_owned(),
-                        "--incremental".into(),
-                        "--diagnostics".into(),
-                        "--tsBuildInfoFile".into(),
-                        info.used.to_string_lossy().into_owned(),
-                    ];
-                    let output = invoke(cx, root, launch, argv, timeout).await;
-                    info.keep();
-                    output
-                }
-            }))
-            .await;
-            for (project, output) in projects.iter().zip(runs) {
-                let output = output?;
-                diagnostics.extend(type_findings(root, &output));
-                let files = type_files(&output);
-                let project = relative(root, project);
-                diagnostics.push(match files {
-                    Some(n) if n > 0 => coverage(
-                        Level::Info,
-                        format!("TypeScript: checked {project} ({n} files including libraries)"),
-                    ),
-                    _ => coverage(
-                        Level::Warning,
-                        format!("TypeScript: no files reported for {project}"),
-                    ),
-                });
-                commands.push(output.command);
-            }
-            ran = true;
-        }
-        (Some(_), _, _) => diagnostics.push(coverage(
-            Level::Warning,
-            "TypeScript: skipped; no project-local tsc",
-        )),
-        (None, _, _) => {
-            let expected = scope(root)
-                .any(|dir| declares(&runtime::json(dir.join("package.json")), "typescript"));
-            diagnostics.push(coverage(
-                if expected {
-                    Level::Warning
-                } else {
-                    Level::Info
-                },
-                "TypeScript: skipped; no tsconfig.json or jsconfig.json",
-            ));
-        }
-    }
+    let Part {
+        files,
+        mut diagnostics,
+        mut commands,
+        ran,
+    } = all;
     if !ran {
         diagnostics.push(coverage(Level::Warning, "No project checks ran"));
     }
@@ -390,13 +335,239 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
     Ok(result)
 }
 
+/// The level of a coverage note: a checker that saw no file is a warning.
+fn seen(files: u32) -> Level {
+    if files == 0 {
+        Level::Warning
+    } else {
+        Level::Info
+    }
+}
+
+async fn eslint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
+    let program = binary(root, "eslint");
+    // A transitive eslint binary without a project config checks no files.
+    let wanted = lint_expected(root);
+    let Some(eslint) = program.clone().filter(|_| wanted) else {
+        let (level, message) = match (wanted, program.is_some()) {
+            (true, _) => (
+                Level::Warning,
+                "ESLint: skipped; no project-local executable",
+            ),
+            (false, true) => (
+                Level::Info,
+                "ESLint: skipped; the project has no ESLint config",
+            ),
+            (false, false) => (Level::Info, "ESLint: skipped; no project-local executable"),
+        };
+        return Ok(Part::skipped(level, message));
+    };
+    let argv = vec![eslint, "--format".into(), "json".into(), ".".into()];
+    let output = invoke(cx, root, argv, timeout).await?;
+    let (files, mut diagnostics) = lint_findings(root, &output);
+    diagnostics.push(coverage(
+        seen(files),
+        format!("ESLint: reported {files} files in the project directory"),
+    ));
+    Ok(Part {
+        files,
+        diagnostics,
+        commands: vec![output.command],
+        ran: true,
+    })
+}
+
+async fn biome(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
+    let Some(biome) = binary(root, "biome") else {
+        let expected = scope(root).any(|dir| {
+            BIOME_CONFIGS
+                .iter()
+                .any(|name| dir.join(name).file_exists())
+                || declares(&runtime::json(dir.join("package.json")), "@biomejs/biome")
+        });
+        let level = if expected {
+            Level::Warning
+        } else {
+            Level::Info
+        };
+        return Ok(Part::skipped(
+            level,
+            "Biome: skipped; no project-local executable",
+        ));
+    };
+    let argv = vec![biome, "lint".into(), "--reporter=json".into(), ".".into()];
+    let output = invoke(cx, root, argv, timeout).await?;
+    let (files, mut diagnostics) = biome_findings(root, &output);
+    diagnostics.push(coverage(
+        seen(files),
+        format!("Biome: reported {files} files in the project directory"),
+    ));
+    Ok(Part {
+        files,
+        diagnostics,
+        commands: vec![output.command],
+        ran: true,
+    })
+}
+
+/// What a check does with the `lint` script of `package.json`.
+#[derive(Debug, PartialEq, Eq)]
+enum LintScript {
+    /// The project has none, or it only starts ESLint or Biome, which run on their own.
+    Covered,
+    /// It can change files, and a check never does.
+    Writes,
+    Run,
+}
+
+fn plan_lint_script(line: &str, has: impl Fn(&str) -> bool) -> LintScript {
+    let mut steps = line
+        .split(['&', '|', ';'])
+        .map(str::trim)
+        .filter(|step| !step.is_empty());
+    let covered = steps.all(|step| {
+        let mut words = step.split_whitespace().skip_while(|word| *word == "npx");
+        words
+            .next()
+            .is_some_and(|word| matches!(word, "eslint" | "biome") && has(word))
+    });
+    if covered {
+        LintScript::Covered
+    } else if ["--fix", "--write", ":fix"]
+        .iter()
+        .any(|flag| line.contains(flag))
+    {
+        LintScript::Writes
+    } else {
+        LintScript::Run
+    }
+}
+
+/// Run the `lint` script of the project. Many projects keep their own linters there.
+async fn lint_script(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
+    let manifest = runtime::json(root.join("package.json"));
+    let line = manifest["scripts"]["lint"].as_str().unwrap_or_default();
+    let has =
+        |name: &str| binary(root, name).is_some() && (name != "eslint" || lint_expected(root));
+    match plan_lint_script(line, has) {
+        LintScript::Covered => return Ok(Part::default()),
+        LintScript::Writes => {
+            return Ok(Part::skipped(
+                Level::Warning,
+                "Lint script: skipped; it can change files. Run it in the shell.",
+            ));
+        }
+        LintScript::Run => (),
+    }
+    let manager = if runtime::select(root, "")? == "bun" {
+        "bun"
+    } else {
+        "npm"
+    };
+    let argv = [manager, "run", "--silent", "lint"].map(str::to_owned);
+    let output = invoke(cx, root, argv.to_vec(), timeout).await?;
+    let diagnostic = if output.is_ok() {
+        coverage(
+            Level::Info,
+            format!("Lint script: {manager} run lint passed"),
+        )
+    } else {
+        let printed = runner::strip_ansi(&format!("{}{}", output.out, output.err));
+        Diagnostic {
+            rule: "lint".into(),
+            message: format!(
+                "{manager} run lint failed with exit code {}.\n{}",
+                output.exit_code,
+                runner::tail(printed.trim(), SCRIPT_TAIL)
+            ),
+            ..Diagnostic::default()
+        }
+    };
+    Ok(Part {
+        diagnostics: vec![diagnostic],
+        commands: vec![output.command],
+        ran: true,
+        ..Part::default()
+    })
+}
+
+async fn types(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
+    let Some(config) = ts_config(root) else {
+        let expected =
+            scope(root).any(|dir| declares(&runtime::json(dir.join("package.json")), "typescript"));
+        let level = if expected {
+            Level::Warning
+        } else {
+            Level::Info
+        };
+        return Ok(Part::skipped(
+            level,
+            "TypeScript: skipped; no tsconfig.json or jsconfig.json",
+        ));
+    };
+    let Some(tsc) = binary(root, "tsc") else {
+        return Ok(Part::skipped(
+            Level::Warning,
+            "TypeScript: skipped; no project-local tsc",
+        ));
+    };
+    let scratch = Scratch::new(cx, "check").await?;
+    let state = cx.state_dir().await.ok();
+    let projects = ts_projects(&config);
+    let runs = vis_lang::join_all(projects.iter().map(|project| {
+        let info = BuildInfo::take(state.as_deref(), scratch.path(), project);
+        let argv = vec![
+            tsc.clone(),
+            "--noEmit".into(),
+            "--pretty".into(),
+            "false".into(),
+            "--project".into(),
+            project.to_string_lossy().into_owned(),
+            "--incremental".into(),
+            "--diagnostics".into(),
+            "--tsBuildInfoFile".into(),
+            info.used.to_string_lossy().into_owned(),
+        ];
+        async move {
+            let output = invoke(cx, root, argv, timeout).await;
+            if output.is_ok() {
+                info.keep();
+            }
+            output
+        }
+    }))
+    .await;
+    let mut part = Part {
+        ran: true,
+        ..Part::default()
+    };
+    for (project, output) in projects.iter().zip(runs) {
+        let output = output?;
+        part.diagnostics.extend(type_findings(root, &output));
+        let project = relative(root, project);
+        part.diagnostics.push(match type_files(&output) {
+            Some(n) if n > 0 => coverage(
+                Level::Info,
+                format!("TypeScript: checked {project} ({n} files including libraries)"),
+            ),
+            _ => coverage(
+                Level::Warning,
+                format!("TypeScript: no files reported for {project}"),
+            ),
+        });
+        part.commands.push(output.command);
+    }
+    Ok(part)
+}
+
+/// Run a program of the project under its own Node: npm shims need one, even in a Bun project.
 async fn invoke(
     cx: &CallContext,
     root: &Path,
-    launch: &runtime::Launch,
     argv: Vec<String>,
     timeout: Duration,
 ) -> Result<ToolRun> {
+    let launch = runtime::launch(cx, root, "node").await?;
     let mut run = vis_lang::run(cx, argv).cwd(root).timeout(timeout);
     if let Some((name, value)) = launch.env() {
         run = run.env(name, value);
@@ -562,25 +733,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn type_state_moves_to_one_check_and_back() {
+    fn type_state_passes_to_a_check_of_another_session() {
         let base = std::env::temp_dir().join(format!("vis-js-types-{}", std::process::id()));
-        let (first, second) = (base.join("check-1"), base.join("check-2"));
-        for dir in [&first, &second] {
-            std::fs::create_dir_all(dir).unwrap();
-        }
+        // Vis removes the scratch directory of a check with its call.
+        let session = |name: &str| {
+            let scratch = base.join(name).join("extension/check");
+            std::fs::create_dir_all(&scratch).unwrap();
+            scratch
+        };
+        let state = base.join("state");
         let project = Path::new("/project/tsconfig.json");
-        let cold = BuildInfo::take(&first, project);
+        let first = session("first");
+        let cold = BuildInfo::take(Some(&state), &first, project);
         assert!(!cold.used.exists());
         std::fs::write(&cold.used, "state").unwrap();
         cold.keep();
-        let warm = BuildInfo::take(&second, project);
-        assert_eq!(std::fs::read_to_string(&warm.used).unwrap(), "state");
-        // A check that runs now, or another project, starts cold.
-        assert!(!BuildInfo::take(&first, project).used.exists());
-        warm.keep();
-        let other = BuildInfo::take(&first, Path::new("/other/tsconfig.json"));
-        assert!(!other.used.exists());
+        std::fs::remove_dir_all(base.join("first")).unwrap();
+        for name in ["second", "third"] {
+            let warm = BuildInfo::take(Some(&state), &session(name), project);
+            assert_eq!(std::fs::read_to_string(&warm.used).unwrap(), "state");
+        }
+        // Another project, or a directory with other relative paths, starts cold.
+        let other = Path::new("/other/tsconfig.json");
+        let deeper = session("second/deeper");
+        for (scratch, project) in [(session("fourth"), other), (deeper, project)] {
+            let cold = BuildInfo::take(Some(&state), &scratch, project);
+            assert!(!cold.used.exists());
+        }
+        assert_eq!(std::fs::read_dir(state.join("types")).unwrap().count(), 1);
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_check_runs_the_linters_that_only_the_lint_script_knows() {
+        let plan = |line: &str| plan_lint_script(line, |name| name == "eslint");
+        for line in [
+            "",
+            "eslint .",
+            "npx eslint src --max-warnings 0",
+            "eslint . --fix",
+        ] {
+            assert_eq!(plan(line), LintScript::Covered, "{line}");
+        }
+        for line in [
+            "node scripts/lint.mjs",
+            "oxlint",
+            "eslint . && oxlint",
+            "biome lint .",
+        ] {
+            assert_eq!(plan(line), LintScript::Run, "{line}");
+        }
+        for line in [
+            "oxlint --fix",
+            "npm run lint:fix",
+            "eslint . && prettier --write .",
+        ] {
+            assert_eq!(plan(line), LintScript::Writes, "{line}");
+        }
     }
 
     #[test]

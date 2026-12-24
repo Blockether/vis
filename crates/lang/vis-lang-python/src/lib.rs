@@ -12,6 +12,7 @@
     )
 )]
 
+mod bytecode;
 pub mod coverage;
 pub mod environment;
 pub mod errors;

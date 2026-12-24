@@ -316,7 +316,7 @@
             "label": "Check Python code",
             "presenter": "lint"
           },
-          "doc": "Check Python with Ruff and an installed project type checker.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.",
+          "doc": "Lint and check types in one call, with Ruff and the installed type checker of the project. Run no separate type check beside it.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.",
           "id": "check",
           "parameters": [
             {
@@ -1009,6 +1009,13 @@
                 "array",
                 "string"
               ]
+            },
+            {
+              "default": 900.0,
+              "doc": "Seconds before the run is stopped.",
+              "name": "timeout",
+              "required": false,
+              "type": "number"
             }
           ],
           "result": {

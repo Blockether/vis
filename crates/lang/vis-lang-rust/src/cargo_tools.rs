@@ -39,6 +39,14 @@ struct CargoArgs {
     /// Select all Cargo targets (libraries, bins, examples, tests and benches).
     #[serde(default)]
     all_targets: bool,
+    /// Seconds before Cargo is stopped. A first build and a wait for another build count too.
+    #[serde(default = "default_timeout")]
+    timeout: f64,
+}
+
+/// A first build of a large workspace takes minutes. A stopped one starts again.
+fn default_timeout() -> f64 {
+    900.0
 }
 
 impl CargoArgs {
@@ -124,7 +132,8 @@ impl CargoArgs {
 
     async fn run(&self, cx: &CallContext, argv: Vec<String>) -> Result<ToolRun, Error> {
         let cwd = directory(cx, &self.cwd).await?;
-        self.checked_target(run(cx, argv).cwd(cwd).await?)
+        let limit = crate::tools::limit(self.timeout)?;
+        self.checked_target(run(cx, argv).cwd(cwd).timeout(limit).await?)
     }
 }
 
@@ -233,7 +242,7 @@ impl Tool for CheckTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<CargoArgs, LintResult>(
             self.id(),
-            "Check Rust types and lint the selected project with Clippy.",
+            "Check Rust types and lint in one call with Clippy, so run no cargo check beside it. all_targets also checks tests, examples and benches.",
             json!({"label":"Check Rust project","presenter":"lint"}),
             "verification",
         )
@@ -241,8 +250,9 @@ impl Tool for CheckTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: CargoArgs = vis_extension::decode_args(given)?;
-            let done = args.run(cx, args.lint_argv()).await?;
-            let own = args.own_package(cx).await?;
+            let (done, own) =
+                vis_lang::join(args.run(cx, args.lint_argv()), args.own_package(cx)).await;
+            let (done, own) = (done?, own?);
             let parsed = CargoOutput::parse(&done.out);
             let mut result = diagnostics(&parsed.messages, own.as_deref())?;
             if !done.is_ok() && result.errors == 0 {
@@ -304,7 +314,10 @@ async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<Value, Error> {
         }
         scope_args(&mut argv, args.targets(&meta, &cwd)?);
     }
-    let done = args.cargo.checked_target(run(cx, argv).cwd(cwd).await?)?;
+    let limit = crate::tools::limit(args.cargo.timeout)?;
+    let done = args
+        .cargo
+        .checked_target(run(cx, argv).cwd(cwd).timeout(limit).await?)?;
     crate::encoded(test_result(&done))
 }
 
@@ -602,6 +615,7 @@ mod tests {
             "platform": "wasm32-wasip1", "paths": ["tests/ledger.rs"]
         }))
         .unwrap();
+        assert_eq!(args.cargo.timeout, default_timeout());
         assert!(
             args.argv()
                 .unwrap()

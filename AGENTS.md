@@ -76,7 +76,7 @@ Use these tools, not `cargo test` or `npm test` in the shell. Use named argument
 
 - Run `rs.format(paths=...)` on changed `.rs` files. For a test target, pass a root from
   `rs.workspace()` (`test_paths`) as `paths`.
-- Companion: also run `npm run lint` in `apps/vis-companion`. CI runs it too.
+- `js.check` runs `npm run lint` of the Companion too. Outside a Vis session run it yourself: CI does.
 - Push only after the checks pass.
 - Changed `vis-gen` inputs (including `contract/schema/` or `contract/engine/`): run
   `cargo run --bin vis-gen` in `bash`. Commit outputs with inputs.

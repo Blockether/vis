@@ -36,7 +36,6 @@ pub async fn tests(
 ) -> Result<TestResult> {
     let options = Options::parse(args)?;
     let name = plan(root, &options, runtime)?;
-    crate::repl::warm(cx, root).await;
     let scratch = Scratch::new(cx, "tests").await?;
     let junit = matches!(name, "node" | "bun");
     let report = scratch
@@ -44,7 +43,12 @@ pub async fn tests(
         .join(if junit { "report.xml" } else { "report.json" });
     let mut argv = argv(root, name, &options, &report)?;
     // Jest and Vitest run Node themselves, so the selected one goes first on PATH.
-    let launch = runtime::launch(cx, root, runtime).await?;
+    let ((), launch) = vis_lang::join(
+        crate::repl::warm(cx, root),
+        runtime::launch(cx, root, runtime),
+    )
+    .await;
+    let launch = launch?;
     if name == "node"
         && let Some(program) = argv.first_mut()
     {
@@ -327,7 +331,7 @@ fn relative(path: &str, root: &Path) -> String {
 }
 
 /// The last `count` characters of `text`.
-fn tail(text: &str, count: usize) -> &str {
+pub(crate) fn tail(text: &str, count: usize) -> &str {
     let total = text.chars().count();
     if total <= count {
         return text;
@@ -348,7 +352,7 @@ fn file_name(path: &str) -> String {
 }
 
 /// `text` without the ANSI color sequences a runner writes.
-fn strip_ansi(text: &str) -> String {
+pub(crate) fn strip_ansi(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut chars = text.char_indices().peekable();
     while let Some((_, ch)) = chars.next() {

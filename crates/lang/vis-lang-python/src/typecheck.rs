@@ -204,15 +204,21 @@ async fn select(cx: &CallContext, root: &Path) -> Result<Option<(Checker, String
     Ok(None)
 }
 
-pub(crate) async fn combine(
+/// What the type checker of the project found.
+pub(crate) struct Types {
+    checker: Checker,
+    command: Vec<String>,
+    found: Vec<Diagnostic>,
+}
+
+/// Check the types of `files`. `None` when the project has no type checker.
+pub(crate) async fn run(
     cx: &CallContext,
     root: &Path,
     files: &[PathBuf],
-    mut lint: LintResult,
-) -> Result<LintResult, Error> {
+) -> Result<Option<Types>, Error> {
     let Some((checker, program)) = select(cx, root).await? else {
-        lint.chosen_by = MISSING.into();
-        return Ok(lint);
+        return Ok(None);
     };
     let run = vis_lang::run(cx, checker.argv(program, files, root))
         .cwd(root)
@@ -235,13 +241,26 @@ pub(crate) async fn combine(
             run.failure_details(root)
         )));
     };
-    lint.diagnostics.extend(found);
+    Ok(Some(Types {
+        checker,
+        command: run.command,
+        found,
+    }))
+}
+
+/// One result for the findings of Ruff and the type checker.
+pub(crate) fn combine(mut lint: LintResult, types: Option<Types>) -> LintResult {
+    let Some(types) = types else {
+        lint.chosen_by = MISSING.into();
+        return lint;
+    };
+    lint.diagnostics.extend(types.found);
     lint.diagnostics
         .sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
     let mut result = LintResult::of("python", lint.files, lint.diagnostics);
-    result.command = run.command;
-    result.chosen_by = format!("ruff + {}", checker.name());
-    Ok(result)
+    result.command = types.command;
+    result.chosen_by = format!("ruff + {}", types.checker.name());
+    result
 }
 
 #[cfg(test)]

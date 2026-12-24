@@ -19,7 +19,7 @@ use crate::{errors, project, pytest, repl, ruff};
 
 /// Method descriptions included in the manifest.
 const FORMAT_DOC: &str = "Format Python with Ruff from the project or PATH.\n\nPass explicit paths to write files, or use dry=true to preview changes. Pass source instead of paths to format text in memory, even when it is empty.";
-const CHECK_DOC: &str = "Check Python with Ruff and an installed project type checker.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.";
+const CHECK_DOC: &str = "Lint and check types in one call, with Ruff and the installed type checker of the project. Run no separate type check beside it.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.";
 const TEST_DOC: &str = "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.";
 const REFRESH_DOC: &str = "Reload Python source modules in the live interpreter without restarting it. Pass one or more loaded module names in dependency order. Existing imports made with `from ... import ...` and existing instances can still point to old code. Refresh never discards REPL globals or restarts the interpreter.";
 const START_DOC: &str = "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWith sync_dependencies enabled, uv or Poetry installs dependencies when project files change. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.";
@@ -218,8 +218,12 @@ impl Tool for CheckTool {
                     paths
                 };
                 let files = python_files(&root, &paths)?;
-                let lint = ruff::check_files(cx, &files, &root).await?;
-                crate::typecheck::combine(cx, &root, &files, lint).await?
+                let (lint, types) = vis_lang::join(
+                    ruff::check_files(cx, &files, &root),
+                    crate::typecheck::run(cx, &root, &files),
+                )
+                .await;
+                crate::typecheck::combine(lint?, types?)
             };
             let checker = result.chosen_by.clone();
             vis_extension::encode_result(result).map(|value| {
@@ -260,6 +264,13 @@ struct TestArgs {
     /// Also measure coverage: lines, branches and gaps (coverage.py).
     #[serde(default)]
     coverage: bool,
+    /// Seconds before the run is stopped.
+    #[serde(default = "default_test_timeout")]
+    timeout: f64,
+}
+
+fn default_test_timeout() -> f64 {
+    pytest::RUN_TIMEOUT.as_secs_f64()
 }
 
 #[derive(Deserialize, ExtensionArgs)]
@@ -322,6 +333,7 @@ impl Tool for RunTestsTool {
                 root: &root,
                 keyword: &args.keyword,
                 max_failures: args.max_failures,
+                timeout: seconds(Some(args.timeout))?,
             };
             let result = pytest::run(cx, &options, args.coverage).await?;
             let hint = result.coverage.as_ref().map(|coverage| {

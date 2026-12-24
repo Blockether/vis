@@ -26,7 +26,7 @@
             "label": "Check JavaScript project",
             "presenter": "lint"
           },
-          "doc": "Run project-local ESLint, Biome lint and the TypeScript compiler without fixing or emitting code. ESLint lints the project directory when the project configures it; Biome lints it too. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. Each tool reports whether it ran or was skipped. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
+          "doc": "Check types and lint in one call. It runs the TypeScript compiler, ESLint, Biome and the lint script of package.json at the same time, so run no typecheck or lint command beside it. It changes no files. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. ESLint runs when the project configures it. Each tool reports whether it ran or was skipped. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
           "id": "check",
           "parameters": [
             {
@@ -42,6 +42,13 @@
               "name": "timeout",
               "required": false,
               "type": "number"
+            },
+            {
+              "default": true,
+              "doc": "False checks only types.",
+              "name": "lint",
+              "required": false,
+              "type": "boolean"
             }
           ],
           "result": {
