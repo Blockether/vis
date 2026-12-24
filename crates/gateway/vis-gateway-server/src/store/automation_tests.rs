@@ -65,7 +65,7 @@ impl Turns for FakeTurns {
                         &db_id,
                         &db::FinishTurn {
                             status: Some(db::TurnStatus::Done),
-                            content: Some(json!([{"type":"prose","markdown":answer}])),
+                            content: Some(crate::store::prose(answer)),
                             ..Default::default()
                         },
                     )?;
@@ -545,7 +545,7 @@ async fn callback_link_commits_once_and_recovery_only_settles_terminal_turns() {
                     w.db.turn_finish(
                         &tid,
                         &db::FinishTurn {
-                            content: Some(json!([{"type":"prose","markdown":"The receipt."}])),
+                            content: Some(crate::store::prose("The receipt.")),
                             ..Default::default()
                         },
                     )?;
@@ -595,7 +595,7 @@ async fn callback_link_commits_once_and_recovery_only_settles_terminal_turns() {
     );
     let (sid, tid) = links[1].clone();
     let turn = store.session_turn(sid, tid).await.unwrap().unwrap();
-    assert_eq!(turn["status"], "interrupted");
+    assert_eq!(turn.status, vis_contract::gateway::TurnStatus::Interrupted);
     drop(g);
     drop(store);
     worker.join().unwrap();

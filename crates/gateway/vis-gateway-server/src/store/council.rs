@@ -1,5 +1,4 @@
 use super::{NativeStore, db};
-use serde_json::json;
 use vis_contract::council::{
     CouncilEntry, CouncilOrigin, CouncilPing, CouncilPublication, CouncilSource, CouncilThread,
 };
@@ -116,7 +115,7 @@ pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_,
             w.council_publications
                 .entry(step)
                 .or_default()
-                .push(json!(publication));
+                .push(publication);
         }
         Ok(wire(record))
     })

@@ -351,7 +351,11 @@ impl Printer {
         self.line("#[serde(untagged, try_from = \"serde_json::Value\")]");
         self.line(&format!("pub enum {name} {{"));
         for branch in branches {
-            let kind = self.kind(module, &branch.kind);
+            let mut kind = self.kind(module, &branch.kind);
+            // A struct is much bigger than a text or a number.
+            if branch.json == Json::Object && matches!(branch.kind, Kind::Named(_)) {
+                kind = format!("Box<{kind}>");
+            }
             self.line(&format!("    {:?}({kind}),", branch.json));
         }
         self.line("}");

@@ -5,7 +5,8 @@ use crate::{
     ApiError,
     store::{SettingChanges, SettingOwner, Settings, Store, StoreError},
 };
-use serde_json::Value;
+use serde_json::json;
+use vis_contract::config::McpServer;
 
 const PREFIX: &str = "config:mcp/servers:";
 
@@ -23,11 +24,12 @@ pub(super) async fn read(store: &dyn Store, owner: &SettingOwner) -> Result<Snap
     let mut snapshot = Snapshot::default();
     for (key, value) in store.settings_read(owner.clone()).await? {
         if let Some(name) = key.strip_prefix(PREFIX) {
-            snapshot.definitions.push(Definition {
+            let spec = McpServer::read(&value).ok();
+            snapshot.definitions.extend(spec.map(|spec| Definition {
                 name: name.into(),
-                spec: value,
+                spec,
                 managed: true,
-            });
+            }));
         } else if key.starts_with("mcp_")
             && let Some(enabled) = value.as_bool()
         {
@@ -41,8 +43,9 @@ pub(super) async fn write(
     store: &dyn Store,
     owner: &SettingOwner,
     name: &str,
-    spec: Option<Value>,
+    spec: Option<McpServer>,
 ) -> Result<(), ApiError> {
+    let spec = spec.map(|spec| json!(spec));
     let key = format!("{PREFIX}{name}");
     save(store, owner, |before| {
         let mut changes = before

@@ -1,6 +1,8 @@
 //! Preset data from the Vis picker and provider table.
 use crate::{canonical::CacheTtl, codec::ProviderFacts, ports::Headers};
+use serde::Serialize;
 use serde_json::{Map, Value};
+use vis_contract::provider::Billing;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CodexTier {
@@ -99,11 +101,11 @@ impl AuthKind {
             Self::Local => "none",
         }
     }
-    pub const fn billing(self) -> &'static str {
+    pub const fn billing(self) -> Billing {
         match self {
-            Self::ApiKey => "metered",
-            Self::OAuth => "subscription",
-            Self::Local => "local",
+            Self::ApiKey => Billing::Metered,
+            Self::OAuth => Billing::Subscription,
+            Self::Local => Billing::Local,
         }
     }
 }
@@ -165,13 +167,38 @@ pub fn registered_ids() -> Vec<&'static str> {
     ids
 }
 
-pub fn picker(configured: &[&str], managed: &[&str]) -> serde_json::Value {
-    let rows: Vec<_> = PRESETS.iter().filter(|p|!configured.contains(&p.id)&&!managed.contains(&p.id)).map(|p| {
-        let mut row=serde_json::json!({"id":p.id,"label":p.label,"auth_kind":p.auth.wire(),"is_local":p.auth==AuthKind::Local,"models":p.defaults,"base_url":p.base_url});
-        if p.style != ApiStyle::Chat { row["api_style"]=serde_json::json!(p.style.wire()); }
-        row
-    }).collect();
-    serde_json::json!({"presets":rows})
+/// The providers that a person can add.
+#[derive(Debug, Serialize)]
+pub struct Picker {
+    pub presets: Vec<PresetRow>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PresetRow {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub auth_kind: &'static str,
+    pub is_local: bool,
+    pub models: &'static [&'static str],
+    pub base_url: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_style: Option<&'static str>,
+}
+
+pub fn picker(configured: &[&str]) -> Picker {
+    let presets = PRESETS.iter().filter(|p| !configured.contains(&p.id));
+    let presets = presets.map(|p| PresetRow {
+        id: p.id,
+        label: p.label,
+        auth_kind: p.auth.wire(),
+        is_local: p.auth == AuthKind::Local,
+        models: p.defaults,
+        base_url: p.base_url,
+        api_style: (p.style != ApiStyle::Chat).then(|| p.style.wire()),
+    });
+    Picker {
+        presets: presets.collect(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

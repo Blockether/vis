@@ -1,5 +1,5 @@
 //! The shapes that code uses. Each shape that these lead to comes with them.
-use super::Shape;
+use super::{Shape, types::Kind};
 
 /// A shape with the name and the module of its definition.
 const fn shape(file: &'static str, pointer: &'static str, name: &'static str) -> Shape {
@@ -178,12 +178,28 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/session_list/properties/order",
         "SessionOrder",
     ),
+    shape("gateway", "/$defs/project_delete_result", "ProjectDeleted"),
+    shape(
+        "gateway",
+        "/$defs/project_sessions_moved",
+        "ProjectSessionsMoved",
+    ),
     shape("gateway", "/$defs/project_overview", "ProjectOverview"),
     shape(
         "gateway",
         "/$defs/project_overview/properties/projects/items",
         "ProjectSummary",
     ),
+    shape("gateway", "/$defs/turn", "Turn"),
+    shape("gateway", "/$defs/turn_status", "TurnStatus"),
+    shape("gateway", "/$defs/turn_list", "TurnList"),
+    shape("gateway", "/$defs/turn_delivery", "TurnDelivery"),
+    shape("gateway", "/$defs/turn_tokens", "TurnTokens"),
+    shape("gateway", "/$defs/turn_cost", "TurnCost"),
+    shape("gateway", "/$defs/turn_utilization", "TurnUtilization"),
+    shape("gateway", "/$defs/queued_turn_edit_hold", "TurnEditHold"),
+    shape("gateway", "/$defs/queue_paused_marker", "QueuePaused"),
+    shape("gateway", "/$defs/queue_pause_reason", "QueuePauseReason"),
     shape("gateway", "/$defs/turn_council", "TurnCouncil"),
     shape("gateway", "/$defs/turn_council_entry", "TurnCouncilEntry"),
     shape("gateway", "/$defs/request_kind", "RequestKind"),
@@ -207,6 +223,99 @@ pub(super) const SHAPES: &[Shape] = &[
         "McpAuthStatus",
     ),
     shape("gateway", "/$defs/mcp_token_status", "McpTokenStatus"),
+    shape("gateway", "/$defs/mcp_server", "McpServerRow"),
+    shape(
+        "gateway",
+        "/$defs/mcp_server/properties/status",
+        "McpServerStatus",
+    ),
+    shape(
+        "gateway",
+        "/$defs/mcp_server/properties/transport",
+        "McpTransportKind",
+    ),
+    shape("gateway", "/$defs/decision_models", "DecisionModels"),
+    Shape {
+        module: "settings",
+        ..shape("toggle", "/$defs/scope", "SettingScope")
+    },
+    Shape {
+        module: "settings",
+        ..shape(
+            "toggle",
+            "/$defs/contribution/properties/inheritance",
+            "SettingInheritance",
+        )
+    },
+    Shape {
+        module: "settings",
+        ..shape("gateway", "/$defs/setting", "Setting")
+    },
+    Shape {
+        module: "settings",
+        ..shape(
+            "gateway",
+            "/$defs/setting/properties/overridden_by",
+            "SettingOverride",
+        )
+    },
+    Shape {
+        module: "settings",
+        ..shape("gateway", "/$defs/setting_source", "SettingSource")
+    },
+    Shape {
+        module: "settings",
+        ..shape("gateway", "/$defs/setting_level", "SettingLevel")
+    },
+    Shape {
+        module: "settings",
+        ..shape(
+            "gateway",
+            "/$defs/setting_write/properties/action",
+            "SettingAction",
+        )
+    },
+    Shape {
+        module: "settings",
+        ..shape("gateway", "/$defs/settings", "Settings")
+    },
+    Shape {
+        module: "settings",
+        ..shape(
+            "gateway",
+            "/$defs/settings/properties/groups/items",
+            "SettingsGroup",
+        )
+    },
+    Shape {
+        module: "settings",
+        ..shape(
+            "gateway",
+            "/$defs/settings/properties/project_extensions",
+            "ProjectExtensions",
+        )
+    },
+    Shape {
+        module: "settings",
+        ..shape("gateway", "/$defs/settings_extension", "SettingsExtension")
+    },
+    Shape {
+        module: "settings",
+        ..shape("gateway", "/$defs/setting_preview", "SettingPreview")
+    },
+    Shape {
+        module: "settings",
+        ..shape("gateway", "/$defs/presets_value", "SoundPresets")
+    },
+    Shape {
+        module: "settings",
+        ..shape(
+            "gateway",
+            "/$defs/presets_value/properties/custom/items",
+            "SoundPreset",
+        )
+    },
+    shape("gateway", "/$defs/web_launch", "WebLaunch"),
     shape(
         "gateway",
         "/$defs/transcript_turn/properties/status",
@@ -245,7 +354,317 @@ pub(super) const SHAPES: &[Shape] = &[
             "ShellStatus",
         )
     },
+    shape("provider", "/$defs/report", "LimitsReport"),
+    shape(
+        "provider",
+        "/$defs/report/properties/status",
+        "ReportStatus",
+    ),
+    shape("provider", "/$defs/report/properties/static", "RateLimits"),
+    shape("provider", "/$defs/report/properties/dynamic", "Quota"),
+    shape("provider", "/$defs/report/properties/error", "ReportError"),
+    shape(
+        "provider",
+        "/$defs/report/properties/error/properties/data",
+        "ReportErrorData",
+    ),
+    shape("provider", "/$defs/limit_row", "LimitRow"),
+    shape(
+        "provider",
+        "/$defs/limit_row/properties/scope",
+        "LimitScope",
+    ),
+    shape("provider", "/$defs/limit_row/properties/kind", "LimitKind"),
+    shape(
+        "provider",
+        "/$defs/limit_row/properties/precision",
+        "LimitPrecision",
+    ),
+    shape(
+        "provider",
+        "/$defs/limit_row/properties/source",
+        "LimitSource",
+    ),
+    shape("provider", "/$defs/window", "LimitWindow"),
+    shape("provider", "/$defs/window/properties/kind", "WindowKind"),
+    shape("provider", "/$defs/window/properties/unit", "WindowUnit"),
+    shape(
+        "provider",
+        "/$defs/reset_credits/properties/status",
+        "ResetCreditsStatus",
+    ),
+    shape("provider", "/$defs/model", "CatalogModel"),
+    Shape {
+        module: "provider",
+        ..shape(
+            "gateway",
+            "/$defs/provider_status/properties/status",
+            "AuthStatus",
+        )
+    },
+    Shape {
+        module: "provider",
+        derives: &["Copy"],
+        ..shape(
+            "gateway",
+            "/$defs/provider_status/properties/status/properties/auth_state",
+            "AuthState",
+        )
+    },
+    Shape {
+        module: "provider",
+        derives: &["Copy"],
+        ..shape(
+            "gateway",
+            "/$defs/provider_status/properties/status/properties/console",
+            "ConsoleLink",
+        )
+    },
+    Shape {
+        module: "provider",
+        ..shape("gateway", "/$defs/provider_account", "ProviderAccount")
+    },
+    Shape {
+        module: "provider",
+        ..shape("gateway", "/$defs/provider_models", "ProviderModels")
+    },
+    Shape {
+        module: "provider",
+        ..shape("gateway", "/$defs/provider_auth/oneOf/0", "SignInFlow")
+    },
+    Shape {
+        module: "provider",
+        derives: &["Copy"],
+        ..shape(
+            "gateway",
+            "/$defs/provider_auth/oneOf/0/properties/kind",
+            "SignInKind",
+        )
+    },
+    Shape {
+        module: "provider",
+        derives: &["Copy"],
+        ..shape(
+            "gateway",
+            "/$defs/provider_auth/oneOf/0/properties/purpose",
+            "SignInPurpose",
+        )
+    },
+    Shape {
+        module: "provider",
+        derives: &["Copy"],
+        ..shape(
+            "gateway",
+            "/$defs/provider_auth/oneOf/0/properties/callback_mode",
+            "CallbackMode",
+        )
+    },
+    Shape {
+        module: "provider",
+        ..shape("gateway", "/$defs/provider_auth/oneOf/1", "SignInAnswer")
+    },
+    Shape {
+        module: "provider",
+        derives: &["Copy"],
+        ..shape(
+            "gateway",
+            "/$defs/provider_auth/oneOf/1/properties/status",
+            "SignInStatus",
+        )
+    },
+    Shape {
+        module: "provider",
+        ..shape("gateway", "/$defs/provider_reset_outcome", "ResetResult")
+    },
+    Shape {
+        module: "provider",
+        derives: &["Copy"],
+        ..shape(
+            "gateway",
+            "/$defs/provider_reset_outcome/properties/outcome",
+            "ResetOutcome",
+        )
+    },
+    shape("provider", "/$defs/model/properties/billing", "Billing"),
+    shape(
+        "provider",
+        "/$defs/model/properties/pricing_source/oneOf/1",
+        "PricingSource",
+    ),
+    shape(
+        "provider",
+        "/$defs/model/properties/modalities",
+        "Modalities",
+    ),
+    Shape {
+        module: "push",
+        ..shape("gateway", "/$defs/capability_push", "PushStatus")
+    },
+    Shape {
+        module: "push",
+        ..shape(
+            "gateway",
+            "/$defs/capability_push/properties/apns",
+            "ApnsStatus",
+        )
+    },
+    Shape {
+        module: "push",
+        ..shape(
+            "gateway",
+            "/$defs/capability_push/properties/fcm",
+            "FcmStatus",
+        )
+    },
+    Shape {
+        module: "push",
+        ..shape(
+            "gateway",
+            "/$defs/capability_push/properties/web_push",
+            "WebPushStatus",
+        )
+    },
+    Shape {
+        module: "push",
+        ..shape(
+            "gateway",
+            "/$defs/capability_push/properties/relay",
+            "RelayStatus",
+        )
+    },
+    Shape {
+        module: "push",
+        ..shape("gateway", "/$defs/device", "DeviceView")
+    },
+    Shape {
+        module: "push",
+        ..shape("gateway", "/$defs/devices", "DeviceList")
+    },
+    Shape {
+        module: "push",
+        ..shape("gateway", "/$defs/device_registered", "DeviceRegistered")
+    },
+    Shape {
+        module: "push",
+        ..shape("gateway", "/$defs/device_test", "DeviceTest")
+    },
+    Shape {
+        module: "push",
+        ..shape(
+            "gateway",
+            "/$defs/device_test/properties/results/items",
+            "DeviceDelivery",
+        )
+    },
+    Shape {
+        module: "push",
+        ..shape("gateway", "/$defs/machine_order", "MachineOrder")
+    },
     shape("voice", "/$defs/state", "VoiceState"),
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/speech_request", "SpeechText")
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/speech_voice_edit", "VoiceEdit")
+    },
+    Shape {
+        module: "voice",
+        ..shape(
+            "gateway",
+            "/$defs/capability_speech_model",
+            "SpeechModelState",
+        )
+    },
+    Shape {
+        module: "voice",
+        ..shape(
+            "gateway",
+            "/$defs/capability_speech_model/properties/status",
+            "SpeechModelStatus",
+        )
+    },
+    Shape {
+        module: "voice",
+        ..shape(
+            "gateway",
+            "/$defs/capability_speech_model/properties/licenses/items",
+            "ModelTerms",
+        )
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/voice_model", "VoiceModel")
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/voice_job", "SpeechJob")
+    },
+    Shape {
+        module: "voice",
+        ..shape(
+            "gateway",
+            "/$defs/voice_job/properties/direction",
+            "SpeechDirection",
+        )
+    },
+    Shape {
+        module: "voice",
+        ..shape(
+            "gateway",
+            "/$defs/voice_job/properties/phase",
+            "SpeechPhase",
+        )
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/voice_job/properties/audio", "JobAudio")
+    },
+    Shape {
+        module: "voice",
+        ..shape(
+            "gateway",
+            "/$defs/voice_job/properties/fallback",
+            "JobFallback",
+        )
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/transcription_segment", "SpeechSegment")
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/capability_voice_engine", "VoiceEngine")
+    },
+    Shape {
+        module: "voice",
+        ..shape(
+            "gateway",
+            "/$defs/capability_speech_engine",
+            "SynthesisEngine",
+        )
+    },
+    Shape {
+        module: "voice",
+        ..shape(
+            "gateway",
+            "/$defs/capability_speech_voice/properties/gender",
+            "VoiceGender",
+        )
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/capability_speech_voice", "SpeechVoice")
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/speech_voices", "SpeechVoices")
+    },
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/speech_voice", "ImportedVoice")
+    },
     shape("automations", "/$defs/automation", "Automation"),
     shape("automations", "/$defs/automation_list", "AutomationList"),
     shape(
@@ -268,10 +687,125 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/webhook_result/properties/reason/anyOf/0",
         "WebhookReason",
     ),
+    shape("view", "/$defs/live_view", "LiveView"),
+    shape(
+        "view",
+        "/$defs/app_surfaces/properties/session",
+        "SessionSurface",
+    ),
+    shape("view", "/$defs/input_view", "InputView"),
+    shape("view", "/$defs/operator_action", "OperatorAction"),
+    shape(
+        "view",
+        "/$defs/submission/properties/values/items",
+        "SubmissionValue",
+    ),
+    shape("view", "/$defs/log_entry/properties/source", "LogSource"),
+    shape("view", "/$defs/live_patch", "LivePatch"),
+    shape("view", "/$defs/view", "ViewPicture"),
+    shape("view", "/$defs/answer", "InputAnswer"),
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/view_ending", "ViewEnding")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/view_outcome", "ViewOutcome")
+    },
+    Shape {
+        module: "view",
+        ..shape(
+            "gateway",
+            "/$defs/view_outcome/properties/reason",
+            "ViewRefusal",
+        )
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/view_log", "ViewLog")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_event", "ViewEvent")
+    },
+    Shape {
+        module: "view",
+        ..shape(
+            "gateway",
+            "/$defs/sdk_view_event/properties/type",
+            "ViewEventKind",
+        )
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_events", "ViewEvents")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_close", "ViewClose")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_reply", "ViewReply")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_submission", "SubmissionStep")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_validation", "ViewValidation")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_watch", "ViewWatch")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_watch_reply", "ViewWatchReply")
+    },
+    Shape {
+        module: "view",
+        ..shape(
+            "gateway",
+            "/$defs/sdk_view_watch_reply/properties/readiness",
+            "ViewReadiness",
+        )
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_state", "ViewState")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_status", "ViewStatus")
+    },
+    Shape {
+        module: "view",
+        ..shape("gateway", "/$defs/sdk_view_result", "ViewOpened")
+    },
 ];
 
 /// The copies of a recursive shape, one for each depth: the file, the copy and the shape.
 pub(super) const SAME: &[(&str, &str, &str)] = &[
     ("activity", "/$defs/row1", "/$defs/row"),
     ("activity", "/$defs/row2", "/$defs/row"),
+];
+
+/// The places that Rust keeps as they came, so that no key, no digit and no order gets lost: the
+/// nodes of a view and what patches and people put into them. A shortcut key is a character or a
+/// word.
+pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
+    ("view", "/$defs/component", Kind::Any),
+    ("view", "/$defs/public_component", Kind::Any),
+    ("view", "/$defs/form_component", Kind::Any),
+    ("view", "/$defs/live_op", Kind::Any),
+    ("view", "/$defs/input_value", Kind::Any),
+    ("view", "/$defs/answer/properties/values", Kind::Object),
+    ("view", "/$defs/shortcut_key", Kind::Text),
+    (
+        "gateway",
+        "/$defs/sdk_view_event/properties/values",
+        Kind::Object,
+    ),
 ];

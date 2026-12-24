@@ -1,6 +1,12 @@
 //! Convert approved declarations into scoped fleet rows and inference leases.
 use super::*;
 use crate::host::runtime::provider_scope::Lease;
+use serde::Deserialize;
+use serde_json::Map;
+use vis_contract::{
+    foreign::{self, count, fields, filled, flag, object, trimmed, words},
+    provider::ReportStatus,
+};
 use vis_gateway_core::{
     extensions::{ProviderBindings, ProviderCallback},
     services::Probe,
@@ -13,12 +19,116 @@ use vis_llm_providers::{
     presets::{ApiStyle, AuthKind},
 };
 
-fn text(value: &Value) -> Option<&str> {
-    value.as_str().map(str::trim).filter(|s| !s.is_empty())
+/// The registration of a provider in an extension.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Declaration {
+    #[serde(deserialize_with = "trimmed")]
+    id: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    label: Option<String>,
+    #[serde(deserialize_with = "flag")]
+    is_managed: Option<bool>,
+    #[serde(deserialize_with = "fields")]
+    callbacks: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "object")]
+    preset: Preset,
 }
 
-fn style(value: &Value) -> Option<ApiStyle> {
-    match text(value)? {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Preset {
+    #[serde(deserialize_with = "words")]
+    default_models: Vec<String>,
+    #[serde(deserialize_with = "trimmed")]
+    base_url: Option<String>,
+    #[serde(deserialize_with = "trimmed")]
+    api_style: Option<String>,
+    #[serde(deserialize_with = "trimmed")]
+    responses_path: Option<String>,
+    #[serde(deserialize_with = "fields")]
+    llm_headers: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "fields")]
+    extra_body: Option<Map<String, Value>>,
+}
+
+impl Declaration {
+    fn of(lease: &Lease, id: &str) -> Option<Self> {
+        lease.provider(id).map(foreign::view)
+    }
+
+    fn has(&self, slot: &str) -> bool {
+        let callbacks = self.callbacks.as_ref();
+        callbacks.is_some_and(|callbacks| callbacks.contains_key(slot))
+    }
+}
+
+/// A model that the `enrich_models` callback of a provider describes.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Enriched {
+    #[serde(deserialize_with = "trimmed")]
+    name: Option<String>,
+    #[serde(deserialize_with = "count")]
+    context: Option<u64>,
+    #[serde(deserialize_with = "flag")]
+    is_tools_supported: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    is_vision_supported: Option<bool>,
+    /// The options of the model.
+    #[serde(deserialize_with = "fields")]
+    extra: Option<Map<String, Value>>,
+}
+
+impl Enriched {
+    /// The API style in the options. `Err` when Vis does not know it.
+    fn api_style(&self) -> Result<Option<String>, ()> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Extra {
+            api_style: Option<Value>,
+        }
+        let extra: Extra = self.extra.as_ref().map(foreign::view).unwrap_or_default();
+        let Some(given) = extra.api_style else {
+            return Ok(None);
+        };
+        let name = given.as_str().map(str::trim).ok_or(())?;
+        style(name).map(|_| Some(name.to_owned())).ok_or(())
+    }
+
+    fn model(self, api_style: Option<String>) -> Option<ConfiguredModel> {
+        let options: ModelOptions = self.extra.map(foreign::view).unwrap_or_default();
+        Some(ConfiguredModel {
+            name: self.name?,
+            context: self.context,
+            api_style,
+            options: ModelOptions {
+                is_tools_supported: self.is_tools_supported.or(options.is_tools_supported),
+                is_vision_supported: self.is_vision_supported.or(options.is_vision_supported),
+                ..options
+            },
+            ..ConfiguredModel::default()
+        })
+    }
+}
+
+/// The answer of a token callback. The token is secret, so it has no `Debug`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Token {
+    #[serde(deserialize_with = "trimmed")]
+    token: Option<String>,
+    api_url: Option<Value>,
+    #[serde(deserialize_with = "trimmed")]
+    api_style: Option<String>,
+    #[serde(deserialize_with = "trimmed")]
+    responses_path: Option<String>,
+    #[serde(deserialize_with = "fields")]
+    llm_headers: Option<Map<String, Value>>,
+}
+
+fn style(name: &str) -> Option<ApiStyle> {
+    match name {
         "openai" | "chat" | "openai-compatible-chat" => Some(ApiStyle::Chat),
         "anthropic" | "messages" => Some(ApiStyle::Messages),
         "openai-responses" | "responses" | "openai-compatible-responses" => {
@@ -29,8 +139,7 @@ fn style(value: &Value) -> Option<ApiStyle> {
     }
 }
 
-fn endpoint(value: &Value) -> Option<&str> {
-    let url = text(value)?;
+fn endpoint(url: &str) -> Option<&str> {
     if url.len() > 2048 || url.contains(['#', '?', '\\', ' ', '\r', '\n', '\t']) {
         return None;
     }
@@ -49,42 +158,30 @@ fn endpoint(value: &Value) -> Option<&str> {
     (scheme == "https" || scheme == "http" && loopback).then_some(url)
 }
 
-fn response_path(value: &Value) -> Option<String> {
-    text(value)
-        .filter(|path| {
-            path.starts_with('/')
-                && !path.starts_with("//")
-                && !path.contains(['#', '?', '\\', '\r', '\n'])
-        })
-        .map(str::to_owned)
+fn is_response_path(path: &str) -> bool {
+    path.starts_with('/') && !path.starts_with("//") && !path.contains(['#', '?', '\\', '\r', '\n'])
 }
 
-fn headers(value: &Value) -> Option<Headers> {
-    Some(
-        value
-            .as_object()?
-            .iter()
-            .filter_map(|(name, value)| {
-                let name = name.to_ascii_lowercase();
-                let value = value.as_str()?;
-                if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    || matches!(
-                        name.as_str(),
-                        "host"
-                            | "content-length"
-                            | "transfer-encoding"
-                            | "connection"
-                            | "proxy-authorization"
-                    )
-                    || value.bytes().any(|b| b.is_ascii_control())
-                {
-                    return None;
-                }
-                Some((name, value.into()))
-            })
-            .take(24)
-            .collect(),
-    )
+fn headers(given: &Map<String, Value>) -> Headers {
+    let headers = given.iter().filter_map(|(name, value)| {
+        let name = name.to_ascii_lowercase();
+        let value = value.as_str()?;
+        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || matches!(
+                name.as_str(),
+                "host"
+                    | "content-length"
+                    | "transfer-encoding"
+                    | "connection"
+                    | "proxy-authorization"
+            )
+            || value.bytes().any(|b| b.is_ascii_control())
+        {
+            return None;
+        }
+        Some((name, value.into()))
+    });
+    headers.take(24).collect()
 }
 
 async fn inspect(
@@ -93,8 +190,9 @@ async fn inspect(
     callback: ProviderCallback,
     probe: Probe,
 ) -> Option<Value> {
-    let row = lease.provider(id)?;
-    row["callbacks"].get(callback.slot())?;
+    if !Declaration::of(lease, id)?.has(callback.slot()) {
+        return None;
+    }
     let cached = lease.cached(id, callback);
     // A cached answer has no age, so a recent check is not known here.
     let is_live = matches!(probe, Probe::Recent | Probe::All);
@@ -105,68 +203,55 @@ async fn inspect(
     }
 }
 
-fn definition(row: &Value, enrich: Option<&Value>) -> Option<Definition> {
-    let id = text(&row["id"])?;
-    let preset = &row["preset"];
-    let mut entry = ConfiguredProvider {
-        id: id.into(),
-        ..ConfiguredProvider::default()
-    };
-    entry.models = preset["default_models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(text)
-        .take(256)
+/// The models of an answer. None of them when one has an API style that Vis does not know.
+fn enriched_models(answer: Option<&Value>) -> Vec<ConfiguredModel> {
+    let rows = answer.and_then(Value::as_array).into_iter().flatten();
+    let models = rows.map(|row| {
+        let row: Enriched = foreign::view(row);
+        row.api_style().map(|api_style| row.model(api_style))
+    });
+    let models: Vec<_> = models.collect::<Result<_, _>>().unwrap_or_default();
+    models.into_iter().take(256).flatten().collect()
+}
+
+fn definition(declared: Declaration, enrich: Option<&Value>) -> Option<Definition> {
+    let preset = declared.preset;
+    let names = preset.default_models.iter().map(|name| name.trim());
+    let models = names
+        .filter(|name| !name.is_empty())
         .map(|name| ConfiguredModel {
             name: name.into(),
-            ..Default::default()
-        })
-        .collect();
-    if let Some(enriched) = enrich.and_then(Value::as_array).filter(|rows| {
-        rows.iter().all(|row| {
-            row["extra"]["api_style"].is_null() || style(&row["extra"]["api_style"]).is_some()
-        })
-    }) {
-        for model in enriched.iter().take(256) {
-            let Some(name) = text(&model["name"]) else {
-                continue;
-            };
-            let mut options = model["extra"].as_object().cloned().unwrap_or_default();
-            for field in ["is_tools_supported", "is_vision_supported"] {
-                if model[field].is_boolean() {
-                    options.insert(field.into(), model[field].clone());
-                }
-            }
-            let model = ConfiguredModel {
-                name: name.into(),
-                context: model["context"].as_u64(),
-                api_style: options.get("api_style").and_then(text).map(str::to_owned),
-                options: options.into_iter().collect(),
-                ..Default::default()
-            };
-            if let Some(prior) = entry.models.iter_mut().find(|prior| prior.name == name) {
-                *prior = model;
-            } else {
-                entry.models.push(model);
-            }
+            ..ConfiguredModel::default()
+        });
+    let mut entry = ConfiguredProvider {
+        id: declared.id?,
+        models: models.take(256).collect(),
+        ..ConfiguredProvider::default()
+    };
+    for model in enriched_models(enrich) {
+        let mut known = entry.models.iter_mut();
+        if let Some(prior) = known.find(|prior| prior.name == model.name) {
+            *prior = model;
+        } else {
+            entry.models.push(model);
         }
     }
     let mut def = entry.definition();
     def.project = true;
-    def.base_url = endpoint(&preset["base_url"]).map(str::to_owned);
-    def.style = style(&preset["api_style"]);
-    def.responses_path = response_path(&preset["responses_path"]);
-    def.extra_headers = headers(&preset["llm_headers"]).unwrap_or_default();
-    def.extra_body = preset["extra_body"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    def.base_url = preset
+        .base_url
+        .as_deref()
+        .and_then(endpoint)
+        .map(str::to_owned);
+    def.style = preset.api_style.as_deref().and_then(style);
+    def.responses_path = preset.responses_path.filter(|path| is_response_path(path));
+    def.extra_headers = preset.llm_headers.as_ref().map(headers).unwrap_or_default();
+    def.extra_body = preset.extra_body.unwrap_or_default();
     Some(def)
 }
 
 async fn inspected_definition(lease: &Lease, id: &str, probe: Probe) -> Option<Definition> {
-    let declaration = lease.provider(id)?;
+    let declaration = Declaration::of(lease, id)?;
     let models = inspect(lease, id, ProviderCallback::EnrichModels, probe).await;
     definition(declaration, models.as_ref())
 }
@@ -178,7 +263,7 @@ pub(in crate::host) async fn fleet(
     let mut rows = Vec::new();
     let catalog = Catalog::default();
     for id in lease.ids() {
-        let Some(declaration) = lease.provider(id) else {
+        let Some(declaration) = Declaration::of(lease, id) else {
             continue;
         };
         let status = inspect(lease, id, ProviderCallback::Status, probe).await;
@@ -187,8 +272,9 @@ pub(in crate::host) async fn fleet(
             continue;
         };
         let mut provider = def.row(&catalog, &[]);
-        provider.label = declaration["label"].as_str().unwrap_or(id).into();
-        provider.managed = declaration["is_managed"] == true;
+        let auth = declaration.has("auth_fn").then_some(AuthKind::OAuth);
+        provider.label = declaration.label.unwrap_or_else(|| id.to_owned());
+        provider.managed = declaration.is_managed == Some(true);
         let status = vis_llm::native::bound_status(status.as_ref());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -197,16 +283,12 @@ pub(in crate::host) async fn fleet(
             .unwrap_or_default();
         rows.push(vis_llm::native::ProjectProviderRow {
             provider,
-            auth: if declaration["callbacks"].get("auth_fn").is_some() {
-                Some(AuthKind::OAuth)
-            } else {
-                None
-            },
+            auth,
             status,
             limits: if quota.is_some() {
                 vis_llm::native::bound_limits(id, quota.as_ref(), now)
             } else {
-                limits::empty_report(id, "unsupported", 0)
+                limits::empty_report(id, ReportStatus::Unsupported, 0)
             },
         });
     }
@@ -265,20 +347,21 @@ impl ScopedCredentials {
 }
 
 pub(in crate::host) fn credential(value: &Value) -> Option<Resolved> {
-    let token = text(&value["token"])?;
+    let answer: Token = foreign::view(value);
+    let token = answer.token?;
     if token.bytes().any(|b| b.is_ascii_control()) {
         return None;
     }
-    let token_base = endpoint(&value["api_url"]).map(str::to_owned);
-    if !value["api_url"].is_null() && token_base.is_none() {
-        return None;
-    }
+    let token_base = match &answer.api_url {
+        Some(url) => Some(endpoint(url.as_str()?.trim())?.to_owned()),
+        None => None,
+    };
     Some(Resolved {
-        credential: Some(token.into()),
+        credential: Some(token),
         token_base,
-        style: style(&value["api_style"]),
-        responses_path: response_path(&value["responses_path"]),
-        headers: headers(&value["llm_headers"]),
+        style: answer.api_style.as_deref().and_then(style),
+        responses_path: answer.responses_path.filter(|path| is_response_path(path)),
+        headers: answer.llm_headers.as_ref().map(headers),
         ..Resolved::default()
     })
 }
@@ -309,8 +392,8 @@ impl ScopedCredentials {
     ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async move {
             let lease = self.lease().await?;
-            let row = lease.provider(id).ok_or(CredentialError::Unavailable)?;
-            let bound = |slot: &str| row["callbacks"].get(slot).is_some();
+            let declaration = Declaration::of(&lease, id).ok_or(CredentialError::Unavailable)?;
+            let bound = |slot: &str| declaration.has(slot);
             let read = async || {
                 for slot in ["get_token_fn", "detect_fn"] {
                     if bound(slot)

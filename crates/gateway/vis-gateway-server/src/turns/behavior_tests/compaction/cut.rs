@@ -88,7 +88,7 @@ impl Case {
                     &id,
                     &vis_store::FinishTurn {
                         status: Some(vis_store::TurnStatus::Done),
-                        content: Some(json!([{"type":"prose","markdown":answer}])),
+                        content: Some(crate::store::prose(&answer)),
                         ..Default::default()
                     },
                 )
@@ -408,15 +408,8 @@ fn a_refusal_after_compaction_ends_the_turn() {
 fn a_fold_inside_a_turn_keeps_the_live_context() {
     run(async {
         let c = long_steps(estimate_input).await;
-        let view = json!({"id":"cccccccc-0000-4000-8000-000000000003","session_id":c.sid,
-            "placement":"attachment","agent_note":"REVIEW NOTE"});
-        let row = vis_gateway_core::views::ViewRecord {
-            owner: vis_gateway_core::views::Owner::Extension("build".into()),
-            view,
-            result: None,
-            reload: None,
-            logs: Default::default(),
-        };
+        let id = "cccccccc-0000-4000-8000-000000000003";
+        let row = crate::view_store::noted_app(id, &c.sid, "REVIEW NOTE");
         c.h.store.view_put(row).await.unwrap();
         c.work(20, "Rename every file").await;
         assert_eq!(c.script.summaries.lock().len(), 1);

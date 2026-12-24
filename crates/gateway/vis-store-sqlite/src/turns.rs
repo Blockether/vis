@@ -8,7 +8,11 @@ use crate::{
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_contract::gateway::StepStatus;
+use vis_contract::{
+    content::Block,
+    gateway::{RequestKind, StepStatus, TurnCouncil, TurnCouncilEntry},
+    nullable::Nullable,
+};
 
 mod events;
 mod facts;
@@ -76,28 +80,49 @@ pub(crate) fn latest_run(db: &Connection, turn: &str) -> Result<Option<LatestRun
 }
 
 fn meta(r: &Row<'_>) -> rusqlite::Result<TurnMeta> {
-    let kind: String = r.get("request_kind")?;
     Ok(TurnMeta {
         id: r.get("id")?,
         position: r.get("position")?,
         status: crate::turn_status(r, "status")?,
         created_at: r.get("created_at")?,
-        request_kind: if kind == "user" {
-            RequestKind::User
-        } else {
-            RequestKind::Council
-        },
+        request_kind: request_kind(r)?,
     })
 }
 
+fn request_kind(r: &Row<'_>) -> rusqlite::Result<RequestKind> {
+    let kind: String = r.get("request_kind")?;
+    Ok(if kind == RequestKind::User.wire() {
+        RequestKind::User
+    } else {
+        RequestKind::Council
+    })
+}
+
+/// The stored answer of a turn. `None` when it stored none. An older gateway saved the text of
+/// an ended goal without an ID.
+fn answer(r: &Row<'_>) -> rusqlite::Result<Option<Vec<Block>>> {
+    let text = crate::blob_text(r, "content_json")?;
+    let content: Option<Value> = text
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|error| crate::column_error(r, "content_json", error))?;
+    let mut blocks = content.and_then(Block::read_all);
+    for block in blocks.iter_mut().flatten() {
+        if let Block::Prose { id, .. } = block
+            && id.is_empty()
+        {
+            *id = goal_note_id(r.get_ref("id")?.as_str()?);
+        }
+    }
+    Ok(blocks)
+}
+
+fn prior_outcome(r: &Row<'_>) -> rusqlite::Result<Option<PriorOutcome>> {
+    let text: Option<String> = r.get("prior_outcome")?;
+    Ok(text.and_then(|text| text.parse().ok()))
+}
+
 fn turn_row(r: &Row<'_>) -> rusqlite::Result<Turn> {
-    let canonical: Option<String> = crate::blob_text(r, "content_json")?;
-    let content = canonical
-        .map(|text| {
-            serde_json::from_str(&text).map_err(|e| crate::column_error(r, "content_json", e))
-        })
-        .transpose()?
-        .unwrap_or(Value::Array(Vec::new()));
     Ok(Turn {
         meta: meta(r)?,
         kind: "turn".into(),
@@ -113,12 +138,12 @@ fn turn_row(r: &Row<'_>) -> rusqlite::Result<Turn> {
         output_tokens: r.get("output_tokens")?,
         output_reasoning_tokens: r.get("output_reasoning_tokens")?,
         total_cost: r.get("total_cost_usd")?,
-        content,
+        content: answer(r)?.unwrap_or_default(),
         error: json_col(r, "error")?,
         council: None,
         provider: r.get("llm_root_provider")?,
         model: r.get("llm_root_model")?,
-        prior_outcome: r.get("prior_outcome")?,
+        prior_outcome: prior_outcome(r)?,
     })
 }
 
@@ -130,18 +155,40 @@ fn council(db: &Connection, turn: &mut Turn) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn read_council(db: &Connection, id: &str) -> Result<Option<CouncilTurn>> {
+pub(crate) fn read_council(db: &Connection, id: &str) -> Result<Option<TurnCouncil>> {
     let mut entries=rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),e.content,e.title,e.author_sid,e.source,e.reply_required,
         (SELECT st.title FROM session_state st WHERE st.session_soul_id=e.author_sid ORDER BY st.version DESC LIMIT 1) FROM
         (SELECT council_entry_id,1 AS position FROM session_turn_soul WHERE id=?1 UNION ALL SELECT council_entry_id,position FROM session_turn_council_entry WHERE session_turn_soul_id=?1) q
-        JOIN council_entry e ON e.id=q.council_entry_id ORDER BY q.position",[id],|r| Ok(CouncilTurn {entry_id:r.get(0)?,thread_id:r.get(1)?,content:r.get(2)?,title:r.get(3)?,author_session_id:r.get(4)?,source:r.get(5)?,reply_required:r.get(6)?,author_title:r.get(7)?,entries:None}))?;
-    if let Some(first) = entries.first().cloned() {
-        return Ok(Some(CouncilTurn {
-            entries: (entries.len() > 1).then(|| std::mem::take(&mut entries)),
-            ..first
-        }));
-    }
-    Ok(None)
+        JOIN council_entry e ON e.id=q.council_entry_id ORDER BY q.position",[id],council_entry)?;
+    let Some(first) = entries.first().cloned() else {
+        return Ok(None);
+    };
+    Ok(Some(TurnCouncil {
+        entry_id: first.entry_id,
+        thread_id: first.thread_id,
+        author_session_id: first.author_session_id,
+        author_title: first.author_title,
+        source: first.source,
+        title: first.title,
+        content: first.content,
+        reply_required: first.reply_required,
+        note: first.note,
+        entries: (entries.len() > 1).then(|| std::mem::take(&mut entries)),
+    }))
+}
+
+fn council_entry(r: &Row<'_>) -> rusqlite::Result<TurnCouncilEntry> {
+    Ok(TurnCouncilEntry {
+        entry_id: r.get(0)?,
+        thread_id: r.get(1)?,
+        content: r.get(2)?,
+        title: Nullable::from(r.get::<_, Option<String>>(3)?),
+        author_session_id: r.get::<_, String>(4)?.into(),
+        source: r.get(5)?,
+        reply_required: r.get(6)?,
+        author_title: r.get(7)?,
+        note: None,
+    })
 }
 
 fn full_turns(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Turn>> {
@@ -286,7 +333,7 @@ impl SqliteStore {
                 total_cost_usd=coalesce(?12,total_cost_usd),llm_root_provider=coalesce(?13,llm_root_provider),llm_root_model=coalesce(?14,llm_root_model),
                 llm_root_account=coalesce(?18,llm_root_account),
                 content_json=coalesce(?15,content_json),error=coalesce(?16,error),prior_outcome=coalesce(?17,prior_outcome)
-                WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,finish.prior_outcome,cost.and_then(|c|c.account.as_ref())])?!=0;
+                WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,finish.prior_outcome.map(PriorOutcome::as_str),cost.and_then(|c|c.account.as_ref())])?!=0;
             if updated {
                 // Cancellation can drop ASR before the last file. No transcript will follow.
                 crate::execute_cached(db, "INSERT OR IGNORE INTO session_attachment_meta(attachment_id,key,value)
@@ -295,7 +342,7 @@ impl SqliteStore {
                 // A run can end without the step that it closes: nothing stays open.
                 let status = match finish.status.unwrap_or_default() {
                     TurnStatus::Error => StepStatus::Failed,
-                    TurnStatus::Interrupted if finish.prior_outcome.as_deref() == Some("cancelled") => StepStatus::Cancelled,
+                    TurnStatus::Interrupted if finish.prior_outcome == Some(PriorOutcome::Cancelled) => StepStatus::Cancelled,
                     TurnStatus::Done => StepStatus::Done,
                     TurnStatus::Running | TurnStatus::Interrupted => StepStatus::Interrupted,
                 };
@@ -344,16 +391,8 @@ pub(crate) fn turn_history_on(db: &Connection, id: &str) -> Result<Vec<TurnHisto
 }
 
 pub(crate) fn read_history(r: &Row<'_>) -> rusqlite::Result<TurnHistory> {
-    let content: Option<Value> = crate::blob_text(r, "content_json")?
-        .map(|s| serde_json::from_str(&s))
-        .transpose()
-        .map_err(|e| crate::column_error(r, "content_json", e))?;
     Ok(TurnHistory {
-        request_kind: if r.get::<_, String>("request_kind")? == "user" {
-            RequestKind::User
-        } else {
-            RequestKind::Council
-        },
+        request_kind: request_kind(r)?,
         council: r
             .get::<_, Option<i64>>("council_entry_id")?
             .map(|id| {
@@ -368,7 +407,7 @@ pub(crate) fn read_history(r: &Row<'_>) -> rusqlite::Result<TurnHistory> {
         user_request: crate::blob_text(r, "user_request")?,
         status: crate::turn_status(r, "status")?,
         iteration_count: r.get("iteration_count")?,
-        content: content.filter(|v| !v.is_null() && !v.as_array().is_some_and(Vec::is_empty)),
+        content: answer(r)?.filter(|blocks| !blocks.is_empty()),
     })
 }
 
@@ -405,8 +444,7 @@ impl SqliteStore {
             let sql=format!("{CHAIN}, eligible AS (SELECT q.id,q.created_at,c.depth,q.position FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)), latest AS (SELECT * FROM eligible ORDER BY depth,position DESC,created_at DESC LIMIT 1) SELECT (SELECT count(*) FROM eligible) total,q.id,q.created_at,ts.status,ts.content_json,ts.duration_ms,ts.llm_root_provider,ts.llm_root_model FROM (SELECT 1) LEFT JOIN latest q ON TRUE LEFT JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)");
             Ok(db.query_row(&sql,[sid],|r|{
                 let turn=if let Some(id)=r.get::<_,Option<String>>(1)? {
-                    let text=crate::blob_text(r,"content_json")?;
-                    let content=text.map(|s|serde_json::from_str(&s).map_err(|e|crate::column_error(r,"content_json",e))).transpose()?.unwrap_or_else(||Value::Array(Vec::new()));
+                    let content=answer(r)?.unwrap_or_default();
                     Some(ChildTurn{id,created_at:r.get(2)?,status:crate::turn_status(r,"status")?,content,duration_ms:r.get::<_,Option<i64>>(5)?.unwrap_or_default(),provider:r.get(6)?,model:r.get(7)?})
                 }else{None};
                 Ok(LatestChildTurn{total:r.get(0)?,turn})
@@ -494,7 +532,7 @@ impl TurnStore for SqliteStore {
 
     fn turn_states(&self, id: &str) -> vis_store::Result<Vec<TurnState>> {
         self.read(|db| rows(db,"SELECT s.id,s.version,s.forked_from_session_turn_state_id,s.status,s.prior_outcome,s.llm_root_provider,s.llm_root_model,s.created_at,
-            (SELECT count(*) FROM session_turn_iteration i WHERE i.session_turn_state_id=s.id) FROM session_turn_state s WHERE s.session_turn_soul_id=?1 ORDER BY s.version",[id],|r|Ok(TurnState {state_id:r.get(0)?,version:r.get(1)?,forked_from_session_turn_state_id:r.get(2)?,status:crate::turn_status(r,"status")?,prior_outcome:r.get(4)?,provider:r.get(5)?,model:r.get(6)?,created_at:r.get(7)?,iteration_count:r.get(8)?})))
+            (SELECT count(*) FROM session_turn_iteration i WHERE i.session_turn_state_id=s.id) FROM session_turn_state s WHERE s.session_turn_soul_id=?1 ORDER BY s.version",[id],|r|Ok(TurnState {state_id:r.get(0)?,version:r.get(1)?,forked_from_session_turn_state_id:r.get(2)?,status:crate::turn_status(r,"status")?,prior_outcome:prior_outcome(r)?,provider:r.get(5)?,model:r.get(6)?,created_at:r.get(7)?,iteration_count:r.get(8)?})))
     }
 
     fn session_turns(&self, id: &str) -> vis_store::Result<Vec<Turn>> {

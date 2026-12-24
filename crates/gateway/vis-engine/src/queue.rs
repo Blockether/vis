@@ -8,7 +8,10 @@ use std::{
 };
 use vis_contract::{
     content::Block,
-    gateway::{AttachmentPreview, StepUserInput},
+    gateway::{
+        self, AttachmentPreview, QueuePaused, RequestKind, StepUserInput, TurnEditHold, TurnRole,
+    },
+    nullable::Nullable,
 };
 use vis_gateway_core::ApiError;
 
@@ -112,35 +115,14 @@ pub fn validate_submission(
 
 pub(crate) use vis_gateway_core::prompt::{blank, whitespace};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Deliver {
-    #[default]
-    TurnEnd,
-    NextIteration,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    Streaming,
-    Queued,
-    Completed,
-    Failed,
-    /// A person stopped the turn, or a leader stopped its subagent.
-    Cancelled,
-    /// The gateway stopped before the turn ended.
-    Interrupted,
-    Suspended,
-    Sent,
-}
+pub use vis_contract::gateway::{TurnDelivery as Deliver, TurnStatus as Status};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
     pub turn_id: String,
     pub session_id: String,
     pub status: Status,
-    pub request_kind: String,
+    pub request_kind: RequestKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub council_entry_id: Option<i64>,
     pub created_at: u64,
@@ -212,6 +194,42 @@ pub struct Presentation {
 }
 
 impl Turn {
+    /// The turn as the routes give it. The edit hold names its end, never its token.
+    pub fn wire(&self) -> gateway::Turn {
+        let shown = &self.presentation;
+        let previews = &shown.attachment_previews;
+        gateway::Turn {
+            role: Some(TurnRole::Assistant),
+            content: Some(self.content.clone().unwrap_or_default()),
+            council_entry_id: self.council_entry_id.and_then(|id| id.try_into().ok()),
+            queued_at: self.queued_at,
+            position: self.position,
+            started_at: self.started_at,
+            cancelling_at: self.cancelling_at,
+            completed_at: self.completed_at.map_or(Nullable::Absent, Nullable::Value),
+            iteration_count: self.iteration_count,
+            into_turn_id: self.into_turn_id.as_deref().map(Into::into),
+            iteration: self.iteration,
+            sent_at: self.sent_at,
+            deliver: self.deliver,
+            request: Nullable::Value(shown.request.clone()),
+            idempotency_key: shown.idempotency_key.clone(),
+            display_request: shown.display_request.clone(),
+            request_preview: shown.request_preview.clone(),
+            attachment_previews: (!previews.is_empty()).then(|| previews.clone()),
+            edit: shown.edit.as_ref().map(|hold| TurnEditHold {
+                expires_at: hold.expires_at,
+            }),
+            ..gateway::Turn::new(
+                self.turn_id.as_str().into(),
+                self.session_id.as_str().into(),
+                self.status,
+                self.request_kind,
+                self.created_at,
+            )
+        }
+    }
+
     fn ready_for_iteration(&self, cancel_floor: Option<u64>, now: u64) -> bool {
         self.deliver == Some(Deliver::NextIteration)
             && cancel_floor.is_none_or(|floor| self.epoch >= floor)
@@ -305,12 +323,7 @@ pub struct QueueEffects {
     pub launch: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HoldReason {
-    TurnFailed,
-    TurnInterrupted,
-}
+pub use vis_contract::gateway::QueuePauseReason as HoldReason;
 
 /// The pause marker of a held queue: the reason, a counter
 /// that goes up for each pause, and the pause time.
@@ -326,12 +339,11 @@ impl Hold {
     /// reason: it is the first pause.
     pub fn stored(value: &Value) -> Self {
         let number = |key: &str| value.get(key).and_then(Value::as_u64);
+        let reason = value.get("reason").and_then(Value::as_str);
         Self {
-            reason: if value.get("reason").and_then(Value::as_str) == Some("turn_interrupted") {
-                HoldReason::TurnInterrupted
-            } else {
-                HoldReason::TurnFailed
-            },
+            reason: reason
+                .and_then(HoldReason::from_wire)
+                .unwrap_or(HoldReason::TurnFailed),
             generation: number("gen").unwrap_or(1),
             at: number("at").unwrap_or_default(),
         }
@@ -341,8 +353,12 @@ impl Hold {
         json!({"reason":self.reason,"gen":self.generation,"at":self.at})
     }
     /// The wire marker, with the number of held turns.
-    pub fn marker(&self, held: usize) -> Value {
-        json!({"reason":self.reason,"held":held,"gen":self.generation,"at":self.at})
+    pub fn marker(&self, held: usize) -> QueuePaused {
+        QueuePaused {
+            r#gen: Some(self.generation),
+            at: i64::try_from(self.at).ok(),
+            ..QueuePaused::new(self.reason, u64::try_from(held).unwrap_or(u64::MAX))
+        }
     }
 }
 
@@ -520,8 +536,7 @@ fn attachments_field(
 fn deliver_field(body: &Value) -> Result<Option<Deliver>, AdmissionError> {
     body.get("deliver")
         .map(|value| match value.as_str() {
-            Some("turn_end") => Ok(Deliver::TurnEnd),
-            Some("next_iteration") => Ok(Deliver::NextIteration),
+            Some(word) if let Some(deliver) = Deliver::from_wire(word) => Ok(deliver),
             _ => Err(invalid("deliver must be turn_end or next_iteration")),
         })
         .transpose()
@@ -935,11 +950,10 @@ impl SessionQueue {
                 Status::Streaming
             },
             request_kind: if council_entry_id.is_some() {
-                "council"
+                RequestKind::Council
             } else {
-                "user"
-            }
-            .into(),
+                RequestKind::User
+            },
             council_entry_id,
             created_at: now,
             queued_at: queued.then_some(now),
@@ -1397,7 +1411,7 @@ fn presentation_json(presentation: &Presentation) -> Value {
 
 /// The wire view of a held row names the expiry only. Another client must not
 /// learn the token that owns the hold.
-pub fn wire_edit(value: &mut Value) {
+fn wire_edit(value: &mut Value) {
     if let Some(edit) = value.get_mut("edit").and_then(Value::as_object_mut) {
         edit.remove("token");
     }

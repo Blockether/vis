@@ -32,7 +32,7 @@ fn claude_pkce_and_subscription_file_match_vis() {
     let json: Value = serde_json::from_slice(&grant.body).unwrap();
     assert_eq!(json["state"], pkce.state());
     assert_eq!(json["redirect_uri"], "http://localhost:53692/callback");
-    let token = OAuthToken::parse(OAuth::Anthropic, 200, &json!({"access_token":"sample","refresh_token":"new","expires_in":3600,"organization":{"uuid":"org"}}), None, None, 1000).unwrap();
+    let token = OAuthToken::parse(OAuth::Anthropic, 200, &json!({"access_token":"sample","refresh_token":"new","expires_in":3600,"organization":{"uuid":"org"}}).to_string(), None, 1000).unwrap();
     let bytes = token.file_bytes(OAuth::Anthropic, 1000).unwrap();
     assert_eq!(bytes, br#"{"access_token":"sample","refresh_token":"new","expires_at_ms":3301000,"account_uuid":"org","saved_at_ms":1000}"#);
     assert_eq!(
@@ -57,7 +57,7 @@ fn codex_device_steps_and_account_claim() {
     let device = DeviceCode::parse(
         OAuth::Codex,
         200,
-        &json!({"device_auth_id":"private-code","usercode":"WORK","interval":"99"}),
+        &json!({"device_auth_id":"private-code","usercode":"WORK","interval":"99"}).to_string(),
     )
     .unwrap();
     assert_eq!(device.interval_ms, 60_000);
@@ -68,12 +68,12 @@ fn codex_device_steps_and_account_claim() {
         json!({"device_auth_id":"private-code","user_code":"WORK"})
     );
     assert!(matches!(
-        codex_poll(404, &Value::Null),
+        codex_poll(404, ""),
         Ok(DevicePoll::Pending { extra_wait_ms: 0 })
     ));
     let DevicePoll::Authorized(grant) = codex_poll(
         200,
-        &json!({"authorization_code":"auth+code","code_verifier":"check"}),
+        &json!({"authorization_code":"auth+code","code_verifier":"check"}).to_string(),
     )
     .unwrap() else {
         panic!("expected a grant")
@@ -87,8 +87,7 @@ fn codex_device_steps_and_account_claim() {
     let token = OAuthToken::parse(
         OAuth::Codex,
         200,
-        &json!({"access_token":access,"refresh_token":"new","expires_in":900}),
-        None,
+        &json!({"access_token":access,"refresh_token":"new","expires_in":900}).to_string(),
         None,
         1000,
     )
@@ -103,21 +102,17 @@ fn copilot_github_credential_is_not_the_inference_lease() {
     let req = device_start(OAuth::Copilot, CLIENT.id, Some("example.test")).unwrap();
     assert_eq!(req.url, "https://example.test/login/device/code");
     assert!(req.headers.contains_key("editor-version"));
-    let device = DeviceCode::parse(OAuth::Copilot, 200, &json!({"user_code":"CODE","device_code":"private","verification_uri":"https://example.test/activate","interval":1})).unwrap();
+    let device = DeviceCode::parse(OAuth::Copilot, 200, &json!({"user_code":"CODE","device_code":"private","verification_uri":"https://example.test/activate","interval":1}).to_string()).unwrap();
     assert_eq!(device.interval_ms, 5000);
     assert!(matches!(
-        copilot_poll(200, &json!({"error":"slow_down"}), AccountType::Business, 1),
+        copilot_poll(200, r#"{"error":"slow_down"}"#, AccountType::Business, 1),
         Ok(DevicePoll::Pending {
             extra_wait_ms: 5000
         })
     ));
-    let DevicePoll::Authorized(oauth) = copilot_poll(
-        200,
-        &json!({"access_token":"mock"}),
-        AccountType::Business,
-        17,
-    )
-    .unwrap() else {
+    let DevicePoll::Authorized(oauth) =
+        copilot_poll(200, r#"{"access_token":"mock"}"#, AccountType::Business, 17).unwrap()
+    else {
         panic!("expected an OAuth token")
     };
     assert_eq!(
@@ -127,7 +122,7 @@ fn copilot_github_credential_is_not_the_inference_lease() {
     let req = copilot_exchange(&oauth.oauth_token, None).unwrap();
     assert_eq!(req.method, Method::Get);
     assert_eq!(req.headers["authorization"], "Bearer mock");
-    let value = json!({"token":"new-short-lease","expires_at":1800,"refresh_in":400,"endpoints":{"api":"https://other.example.test/v1/"}});
+    let value = json!({"token":"new-short-lease","expires_at":1800,"refresh_in":400,"endpoints":{"api":"https://other.example.test/v1/"}}).to_string();
     let lease = CopilotLease::parse(200, &value, oauth.account_type, None, 300_000, |host| {
         host == "other.example.test"
     })
@@ -157,22 +152,25 @@ fn antigravity_refresh_uses_host_secret_and_retains_refresh_credential() {
     let text = String::from_utf8(request.body).unwrap();
     assert!(text.contains("refresh_token=ref%2B"));
     assert!(text.contains("client_secret=mock%2B%2F+secret"));
-    let first = OAuthToken::parse(
+    let mut first = OAuthToken::parse(
         OAuth::Antigravity,
         200,
-        &json!({"access_token":"a","refresh_token":"r","expires_in":3600}),
+        r#"{"access_token":"a","refresh_token":"r","expires_in":3600}"#,
         None,
-        antigravity_email(503, &Value::Null),
         0,
     )
     .unwrap();
     assert_eq!(first.file_bytes(OAuth::Antigravity, 11).unwrap(), br#"{"access_token":"a","refresh_token":"r","expires_at_ms":3600000,"email":null,"saved_at":11}"#);
+    first.account = antigravity_email(200, r#"{"email":"mock@example.test"}"#);
+    assert_eq!(
+        antigravity_email(503, r#"{"email":"mock@example.test"}"#),
+        None
+    );
     let next = OAuthToken::parse(
         OAuth::Antigravity,
         200,
-        &json!({"access_token":"b","expires_in":3600}),
+        r#"{"access_token":"b","expires_in":3600}"#,
         Some(&first),
-        Some("mock@example.test"),
         300,
     )
     .unwrap();

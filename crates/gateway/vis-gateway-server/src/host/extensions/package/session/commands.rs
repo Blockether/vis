@@ -20,20 +20,14 @@ impl Extensions {
         &mut self,
         worker: &Arc<Worker>,
         bound: &Bound,
-        declaration: &Value,
+        declaration: &Manifest,
     ) {
         if worker.discovered {
             return;
         }
-        let Some(entries) = declaration.get("slash_commands") else {
-            return;
-        };
-        for entry in items(entries) {
-            let Some(name) = entry.get("name").and_then(Value::as_str) else {
-                continue;
-            };
-            let target = format!("slash_commands/{name}");
-            let name = format!("/{name}");
+        for entry in &declaration.slash_commands {
+            let target = format!("slash_commands/{}", entry.name);
+            let name = format!("/{}", entry.name);
             if slashes::reserved(&name) || !bound.bound.contains(&target) {
                 continue;
             }
@@ -45,18 +39,16 @@ impl Extensions {
             {
                 continue;
             }
-            let mut row = Object::from_iter([("name".into(), json!(name))]);
-            for field in ["doc", "usage", "saveable"] {
-                if let Some(value) = entry.get(field) {
-                    row.insert(field.into(), value.clone());
-                }
-            }
+            let row = json!(manifest::SlashCommand {
+                name: name.clone(),
+                ..entry.clone()
+            });
             self.commands.insert(
                 name,
                 Command {
                     worker: worker.clone(),
                     target,
-                    row: Value::Object(row),
+                    row,
                 },
             );
         }

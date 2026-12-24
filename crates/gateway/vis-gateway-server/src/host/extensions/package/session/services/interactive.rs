@@ -3,11 +3,15 @@
 use super::{
     Relay,
     activity::Activity,
-    input::{Inputs, Secrets},
+    input::{Inputs, Secrets, is_form},
+    refusal,
 };
+use crate::host::extensions::package::gateway_call::shaped;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
+use vis_contract::{open::or_default, view::InputAnswer};
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{ExtensionViewBinding, Owner},
@@ -83,14 +87,7 @@ impl Interactive {
                             };
                             let reply = match result {
                                 Ok(value) => HostResult::Value { value },
-                                Err(error) => {
-                                    let envelope = error.envelope();
-                                    HostResult::Error {
-                                        error: envelope["error"]["message"].as_str().unwrap_or("The extension service failed.").into(),
-                                        error_data: envelope["error"].as_object().cloned(),
-                                        cancelled: None,
-                                    }
-                                }
+                                Err(error) => refusal(&error),
                             };
                             let _ = call.reply.send(reply);
                         }));
@@ -171,39 +168,62 @@ fn invalid() -> ApiError {
     ApiError::new(400, "invalid-request", "Invalid extension input request.")
 }
 
-fn ask_body(payload: &Value) -> Result<(Value, bool), ApiError> {
-    let fields = payload.as_object().ok_or_else(invalid)?;
-    if fields.keys().any(|key| {
-        ![
-            "title",
-            "prompt",
-            "is_confirmation",
-            "is_masked",
-            "timeout_ms",
-        ]
-        .contains(&key.as_str())
-    }) || ["is_confirmation", "is_masked"].iter().any(|key| {
-        fields
-            .get(*key)
-            .is_some_and(|v| !v.is_null() && !v.is_boolean())
-    }) {
-        return Err(invalid());
+/// The payload of `ask_service` in `extension-host.json`: one question to the person.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Question {
+    prompt: String,
+    title: Option<String>,
+    is_confirmation: Option<bool>,
+    is_masked: Option<bool>,
+    timeout_ms: Option<u64>,
+}
+
+impl Question {
+    fn read(payload: Value) -> Result<Self, ApiError> {
+        shaped(payload)
+            .filter(|question: &Self| !question.prompt.trim().is_empty())
+            .ok_or_else(invalid)
     }
-    let prompt = payload["prompt"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(invalid)?;
-    let title = payload["title"].as_str().unwrap_or("Input needed");
-    let confirmation = payload["is_confirmation"] == true;
-    let ty = if confirmation {
-        "checkbox"
-    } else if payload["is_masked"] == true {
-        "password"
-    } else {
-        "plaintext"
-    };
-    let body = json!({"title":title,"nodes":[{"type":ty,"id":"value","label":prompt}],"timeout_ms":payload["timeout_ms"]});
-    Ok((body, confirmation))
+
+    fn confirms(&self) -> bool {
+        self.is_confirmation == Some(true)
+    }
+
+    /// The same question as a form with one field.
+    fn form(&self) -> Value {
+        let kind = if self.confirms() {
+            "checkbox"
+        } else if self.is_masked == Some(true) {
+            "password"
+        } else {
+            "plaintext"
+        };
+        json!({
+            "title": self.title.as_deref().unwrap_or("Input needed"),
+            "nodes": [{"type":kind,"id":"value","label":self.prompt}],
+            "timeout_ms": self.timeout_ms,
+        })
+    }
+}
+
+/// The keys of a live View call that choose its owner. The View registry checks the rest.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LiveOwner {
+    on_event: Option<Value>,
+    hooks: Option<Value>,
+    #[serde(deserialize_with = "or_default")]
+    view_id: Option<String>,
+}
+
+impl LiveOwner {
+    fn is_generation(&self, gateway: &Gateway) -> bool {
+        let view = self.view_id.as_deref();
+        self.on_event.is_some()
+            || self.hooks.is_some()
+            || view.is_some_and(|id| gateway.views().has_extension_generation(id))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -221,51 +241,31 @@ async fn run(
         .upgrade()
         .ok_or_else(|| ApiError::new(503, "engine-unavailable", "The gateway stopped."))?;
     if matches!(door, Door::Live) {
-        let explicit = !payload["on_event"].is_null()
-            || !payload["hooks"].is_null()
-            || payload["view_id"]
-                .as_str()
-                .is_some_and(|id| gateway.views().has_extension_generation(id));
-        if !sid.is_empty() && !explicit {
+        let live = LiveOwner::deserialize(&payload).unwrap_or_default();
+        if !sid.is_empty() && !live.is_generation(&gateway) {
             return relay.live(&gateway, sid, owner, payload).await;
         }
+        let session = (!sid.is_empty()).then_some(sid);
         return gateway
             .views()
-            .extension_live(
-                &gateway,
-                (!sid.is_empty()).then_some(sid),
-                owner,
-                binding,
-                payload,
-            )
+            .extension_live(&gateway, session, owner, binding, payload)
             .await;
     }
     if sid.is_empty() {
         return Err(invalid());
     }
-    let (body, confirmation) = if matches!(door, Door::Ask) {
-        ask_body(&payload)?
+    let question = matches!(door, Door::Ask)
+        .then(|| Question::read(payload.take()))
+        .transpose()?;
+    let body = if let Some(question) = &question {
+        question.form()
     } else {
         let fields = payload.as_object_mut().ok_or_else(invalid)?;
-        if fields
-            .remove("session_id")
-            .is_some_and(|value| value != sid)
-            || fields.keys().any(|key| {
-                ![
-                    "title",
-                    "description",
-                    "nodes",
-                    "submit_label",
-                    "cancel_label",
-                    "is_cancellable",
-                    "timeout_ms",
-                ]
-                .contains(&key.as_str())
-            })
-        {
+        let session = fields.remove("session_id");
+        if session.is_some_and(|value| value != sid) || !is_form(&payload) {
             return Err(invalid());
         }
-        (payload, false)
+        payload
     };
     let views = gateway.views().clone();
     drop(gateway);
@@ -283,14 +283,16 @@ async fn run(
             }),
         )
         .await?;
-    if !matches!(door, Door::Ask) {
+    let Some(question) = question else {
         return Ok(answer);
-    }
-    if answer["is_submitted"] != true {
+    };
+    let answer = InputAnswer::deserialize(answer).ok();
+    let Some(answer) = answer.filter(|answer| answer.is_submitted) else {
         return Ok(json!({"status":"cancelled","value":null}));
+    };
+    let mut value = answer.values.and_then(|mut values| values.remove("value"));
+    if question.confirms() {
+        value = Some(Value::Bool(value == Some(Value::Bool(true))));
     }
-    let value = &answer["values"]["value"];
-    Ok(
-        json!({"status":"answered","value":if confirmation { json!(value == true) } else { value.clone() }}),
-    )
+    Ok(json!({"status":"answered","value":value}))
 }

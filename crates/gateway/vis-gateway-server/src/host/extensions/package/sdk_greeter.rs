@@ -108,7 +108,7 @@ class Greetings(Greetings):
     );
     fs::write(greetings, module).unwrap();
     let manifest = project.join("vis-extension.json");
-    let mut declaration = document(&manifest, 128 * 1024).unwrap();
+    let mut declaration: Value = document(&manifest, 128 * 1024).unwrap();
     declaration["implementations"][id] = json!("extension.py");
     fs::write(manifest, declaration.to_string()).unwrap();
     let installer = InstallHost {

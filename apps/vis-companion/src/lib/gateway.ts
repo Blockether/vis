@@ -2152,16 +2152,6 @@ export function isCommandRequest(request: string): boolean {
   return /^\/[A-Za-z]/.test(text) || (text.startsWith('!') && text.slice(1).trim() !== '');
 }
 
-/** The gateway-owned hold paired with a queued backlog, or no hold at all. */
-function queuePausedFromWire(value: unknown): QueuePausedMarker | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const row = value as Record<string, unknown>;
-  return {
-    reason: typeof row.reason === 'string' ? row.reason : 'turn_failed',
-    held: Math.max(0, Number(row.held ?? 0)),
-  };
-}
-
 type InlineAttachmentPayload = Pick<GatewayAttachment, 'base64' | 'media_type'>;
 
 function attachmentPayloadBlob(attachment: InlineAttachmentPayload): Blob {
@@ -5640,7 +5630,7 @@ export class GatewayClient {
     const merged = this.storeSessionDetail(sid, row);
     if (queuedTurns) {
       this.storeQueuedTurns(sid, queuedTurns);
-      this.queuePaused.set(sid, queuePausedFromWire(queuePaused));
+      this.queuePaused.set(sid, queuePaused ?? null);
     }
     return merged;
   }
@@ -5686,7 +5676,7 @@ export class GatewayClient {
     const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=${TURN_STEP_LIMIT}&attachments=descriptors&summary=true`;
     const since = this.sessionTranscript(sid).state.seq;
     const answer = await this.request<Session & SessionViewsAnswer & {
-      attach: AttachFloor; queued_turns: Turn[]; queue_paused: unknown;
+      attach: AttachFloor; queued_turns: Turn[]; queue_paused: QueuePausedMarker | null;
       transcript: { turns: HeldTurn[]; total: number; offset: number; has_more: boolean };
       model_settings: SessionModel;
     }>('GET', path, undefined, signal, true);
@@ -5706,7 +5696,7 @@ export class GatewayClient {
     }, since, true, signal);
     signal.throwIfAborted();
     this.storeQueuedTurns(sid, queued_turns);
-    this.queuePaused.set(sid, queuePausedFromWire(queue_paused));
+    this.queuePaused.set(sid, queue_paused ?? null);
     return { session, attach, transcript: history, liveViews: liveViewsFromWire(live_views.views).map(appSummary),
       inputViews: inputViewsFromWire(input_views.requests), model: model_settings };
   }
@@ -7340,9 +7330,9 @@ export class GatewayClient {
   ): Promise<{ turns: QueuedTurn[]; paused: QueuePausedMarker | null }> {
     const response = await this.request<{
       turns: Turn[];
-      queue_paused?: Record<string, unknown> | null;
+      queue_paused?: QueuePausedMarker | null;
     }>('GET', `/v1/sessions/${encodeURIComponent(sid)}/turns?status=queued`, undefined, signal);
-    const paused = queuePausedFromWire(response.queue_paused);
+    const paused = response.queue_paused ?? null;
     this.queuePaused.set(sid, paused);
     return { turns: this.storeQueuedTurns(sid, response.turns), paused };
   }

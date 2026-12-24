@@ -7,7 +7,8 @@ use std::{
 };
 use vis_config::Tier;
 
-type Declarations = BTreeMap<String, Value>;
+/// `None` is a declaration of another shape.
+type Declarations = BTreeMap<String, Option<Declared>>;
 
 fn directory(path: &Path) -> PathBuf {
     discovery::canonical_db(path).unwrap_or_else(|_| path.to_owned())
@@ -17,13 +18,15 @@ fn add_layers(out: &mut Declarations, config: &Config, layers: &[(Tier, &Path)])
     for (tier, base) in layers {
         if let Some(rows) = config.layer(*tier)["extensions"].as_object() {
             for (name, spec) in rows {
-                let mut spec = spec.clone();
-                if let Some(source) = spec["source"].as_str()
+                let mut spec = Declared::read(spec);
+                if let Some(Declared { source, .. }) = &mut spec
                     && !source.contains("://")
                     && !source.starts_with('~')
                     && !source.is_empty()
                 {
-                    spec["source"] = json!(directory(&base.join(source)));
+                    // A path that is not text cannot be a source.
+                    let path = directory(&base.join(&*source));
+                    *source = path.to_str().unwrap_or_default().to_owned();
                 }
                 out.insert(name.clone(), spec);
             }
@@ -40,10 +43,8 @@ fn project_specs(config: &Config, cwd: &Path, overlay_alias: bool) -> Declaratio
     specs
 }
 
-fn is_glob(spec: &Value) -> bool {
-    spec["source"]
-        .as_str()
-        .is_some_and(|s| !s.contains("://") && s.contains(['*', '?', '[']))
+fn is_glob(spec: Option<&Declared>) -> bool {
+    spec.is_some_and(|s| !s.source.contains("://") && s.source.contains(['*', '?', '[']))
 }
 
 struct Sync<'a> {
@@ -78,7 +79,7 @@ impl Sync<'_> {
         let runtime = self.host.runtime.descriptor();
         let root = container.join(version);
         let version = interpreter::approval_version(&self.host.runtime);
-        let identity = approval::identity(&root, &runtime.id, &version, digest)?;
+        let identity = Identity::new(&root, &runtime.id, &version, digest)?;
         approval::check_current(&root)?;
         approval::verify(self.host.catalog, &identity, &root)?;
         // A runtime update carried the approval. Install the package again: it
@@ -110,6 +111,7 @@ impl Sync<'_> {
         let active: BTreeMap<_, _> = installed(&store)?.into_iter().collect();
         let pending = self.legacy(scope, destination, root, specs);
         for (name, spec) in specs {
+            let spec = spec.as_ref();
             if is_glob(spec) || pending.contains(name) {
                 continue;
             }
@@ -122,7 +124,9 @@ impl Sync<'_> {
         if self.prune {
             for (name, version) in active {
                 let container = store.join(&name);
-                if specs.get(&name).is_some_and(|s| !is_glob(s)) || !owned(&container, &version)? {
+                if specs.get(&name).is_some_and(|s| !is_glob(s.as_ref()))
+                    || !owned(&container, &version)?
+                {
                     continue;
                 }
                 if self.dry {
@@ -180,7 +184,10 @@ impl Sync<'_> {
             .map(|rows| rows.into_iter().map(|(name, _)| name).collect())
             .unwrap_or_default();
         for row in rows {
-            let spec = specs.get(&row.name).filter(|spec| !is_glob(spec));
+            let spec = specs
+                .get(&row.name)
+                .map(Option::as_ref)
+                .filter(|spec| !is_glob(*spec));
             if let (Some(spec), Some(reason)) =
                 (spec.filter(|_| row.status == "legacy"), &row.error)
             {
@@ -227,7 +234,14 @@ impl Sync<'_> {
     /// Replace an old package that cannot migrate with its declared package. The
     /// old folder moves to a `.old-product` name. It moves back when the declared
     /// package does not install.
-    fn replace(&mut self, scope: &str, destination: &Path, name: &str, spec: &Value, kept: &str) {
+    fn replace(
+        &mut self,
+        scope: &str,
+        destination: &Path,
+        name: &str,
+        spec: Option<&Declared>,
+        kept: &str,
+    ) {
         if self.dry {
             self.row(scope, name, "would-replace-legacy", None, None);
             return;
@@ -296,7 +310,7 @@ impl Sync<'_> {
         &mut self,
         store: &Path,
         name: &str,
-        spec: &Value,
+        spec: Option<&Declared>,
         before: Option<&str>,
     ) -> io::Result<(&'static str, Option<String>)> {
         let spec = Spec::parse(name, spec, self.host.user)?;
@@ -354,7 +368,7 @@ impl Sync<'_> {
             None
         };
         let revision = revision
-            .or_else(|| approved.as_ref().and_then(|v| v["revision"].as_str()))
+            .or_else(|| approved.as_ref().map(|row| row.revision.as_str()))
             .ok_or_else(|| bad("Set a valid Git commit SHA."))?;
         self.host.checkout_install(
             store,
@@ -424,30 +438,17 @@ struct Spec<'a> {
 }
 
 impl<'a> Spec<'a> {
-    fn parse(name: &str, raw: &'a Value, user: &Path) -> io::Result<Self> {
-        let invalid = || bad("Use a valid extension package declaration.");
-        if !name_ok(name)
-            || !raw.as_object().is_some_and(|m| {
-                m.iter().all(|(k, v)| {
-                    matches!(
-                        k.as_str(),
-                        "source" | "subdirectory" | "revision" | "version"
-                    ) && v.is_string()
-                })
-            })
-        {
-            return Err(invalid());
-        }
-        let source = raw["source"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(invalid)?;
-        let folder = raw["subdirectory"].as_str();
-        let revision = raw["revision"].as_str();
-        let version = raw["version"].as_str().filter(|v| *v != "latest");
+    fn parse(name: &str, raw: Option<&'a Declared>, user: &Path) -> io::Result<Self> {
+        let raw = raw
+            .filter(|raw| name_ok(name) && !raw.source.trim().is_empty())
+            .ok_or_else(|| bad("Use a valid extension package declaration."))?;
+        let source = raw.source.as_str();
+        let folder = raw.subdirectory.as_deref();
+        let revision = raw.revision.as_deref();
+        let version = raw.version.as_deref().filter(|v| *v != "latest");
         if revision.is_some_and(|s| !center::sha(s))
             || version.is_some_and(|s| !version_ok(s))
-            || revision.is_some() && raw["version"].is_string()
+            || revision.is_some() && raw.version.is_some()
         {
             return Err(bad(
                 "Choose a full lowercase Git commit SHA or a release version.",
@@ -455,7 +456,7 @@ impl<'a> Spec<'a> {
         }
         let source = match center::Repository::from_source(source, folder)? {
             Some(repo) => Origin::Git(repo),
-            None if revision.is_none() && raw["version"].is_null() => {
+            None if revision.is_none() && raw.version.is_none() => {
                 Origin::Local(local_source(source, folder, user)?)
             }
             None => return Err(bad("Select a revision or version only for GitHub sources.")),
@@ -467,21 +468,21 @@ impl<'a> Spec<'a> {
         })
     }
 
-    fn matches(&self, row: &Value, refresh: bool) -> bool {
+    fn matches(&self, row: &Receipt, refresh: bool) -> bool {
         match &self.source {
             Origin::Local(root) => {
                 !refresh
-                    && row["repository_url"].is_null()
-                    && row["archive_sha256"].is_null()
-                    && row["source"].as_str() == root.to_str()
+                    && row.repository_url.is_none()
+                    && row.archive_sha256.is_none()
+                    && row.source.as_deref() == root.to_str()
             }
             Origin::Git(repo) => {
-                row["repository_url"] == repo.url
-                    && row["subdirectory"] == repo.folder
-                    && if let Some(revision) = self.revision {
-                        row["revision"] == revision
+                row.repository_url.as_ref() == Some(&repo.url)
+                    && row.subdirectory.as_ref() == Some(&repo.folder)
+                    && if self.revision.is_some() {
+                        row.revision.as_deref() == self.revision
                     } else if let Some(version) = self.version {
-                        row["version"] == version
+                        row.version == version
                     } else {
                         !refresh
                     }

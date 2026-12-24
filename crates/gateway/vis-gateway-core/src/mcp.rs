@@ -10,6 +10,14 @@ use std::{
     },
 };
 use vis_codec::lock::Lock;
+use vis_contract::{
+    config::McpServer,
+    gateway::{
+        McpAuthFlow, McpAuthStatus, McpCallbackMode, McpServerRow, McpServerStatus, McpTokenStatus,
+    },
+    nullable::Nullable,
+    settings::SettingScope,
+};
 
 pub mod oauth;
 pub mod rpc;
@@ -142,7 +150,7 @@ pub trait Host: Send + Sync {
         &self,
         _owner: SettingOwner,
         _name: String,
-        _server: Option<Value>,
+        _server: Option<McpServer>,
     ) -> ApiFuture<'_, ()> {
         Box::pin(async {
             Err(fault(
@@ -157,7 +165,7 @@ pub trait Host: Send + Sync {
         &'a self,
         _owner: &'a SettingOwner,
         _name: &'a str,
-        _spec: &'a Value,
+        _spec: &'a McpServer,
         _secret: String,
     ) -> ApiFuture<'a, ()> {
         Box::pin(async {
@@ -185,7 +193,11 @@ pub trait Host: Send + Sync {
     ) -> ApiFuture<'_, Arc<dyn Connection>> {
         self.connect(server)
     }
-    fn token_status(&self, name: String, _server: Option<Definition>) -> ApiFuture<'_, Value> {
+    fn token_status(
+        &self,
+        name: String,
+        _server: Option<Definition>,
+    ) -> ApiFuture<'_, McpTokenStatus> {
         Box::pin(async move { Ok(oauth::signed_out(&name)) })
     }
     fn scoped_token_status(
@@ -193,7 +205,7 @@ pub trait Host: Send + Sync {
         _owner: SettingOwner,
         name: String,
         def: Option<Definition>,
-    ) -> ApiFuture<'_, Value> {
+    ) -> ApiFuture<'_, McpTokenStatus> {
         self.token_status(name, def)
     }
     fn forget_token(&self, _name: String) -> ApiFuture<'_, ()> {
@@ -202,24 +214,28 @@ pub trait Host: Send + Sync {
     fn forget_scoped_token(&self, _owner: SettingOwner, name: String) -> ApiFuture<'_, ()> {
         self.forget_token(name)
     }
-    fn begin_oauth(&self, _server: Definition, _mode: oauth::CallbackMode) -> ApiFuture<'_, Value> {
+    fn begin_oauth(
+        &self,
+        _server: Definition,
+        _mode: McpCallbackMode,
+    ) -> ApiFuture<'_, McpAuthFlow> {
         Box::pin(async { Err(fault(400, "mcp/oauth-failed", "MCP sign-in is unavailable")) })
     }
     fn begin_oauth_for(
         &self,
         _owner: SettingOwner,
         server: Definition,
-        mode: oauth::CallbackMode,
-    ) -> ApiFuture<'_, Value> {
+        mode: McpCallbackMode,
+    ) -> ApiFuture<'_, McpAuthFlow> {
         self.begin_oauth(server, mode)
     }
     fn oauth_flow_owner(&self, _id: &str) -> Option<SettingOwner> {
         None
     }
-    fn oauth_flow(&self, id: String, action: oauth::Action) -> ApiFuture<'_, Value> {
+    fn oauth_flow(&self, id: String, action: oauth::Action) -> ApiFuture<'_, oauth::Answer> {
         Box::pin(async move {
             match action {
-                oauth::Action::Cancel => Ok(json!({"flow_id":id,"is_cancelled":true})),
+                oauth::Action::Cancel => Ok(oauth::Answer::Cancelled { flow_id: id }),
                 _ => Err(oauth::not_found()),
             }
         })
@@ -240,7 +256,12 @@ impl Host for MemoryHost {
                 .collect())
         })
     }
-    fn write(&self, owner: SettingOwner, name: String, server: Option<Value>) -> ApiFuture<'_, ()> {
+    fn write(
+        &self,
+        owner: SettingOwner,
+        name: String,
+        server: Option<McpServer>,
+    ) -> ApiFuture<'_, ()> {
         Box::pin(async move {
             let key = (owner, name.clone());
             if let Some(spec) = server {
@@ -265,7 +286,7 @@ type Key = (SettingOwner, String);
 #[derive(Clone)]
 pub struct Definition {
     pub name: String,
-    pub spec: Value,
+    pub spec: McpServer,
     pub managed: bool,
 }
 
@@ -280,7 +301,7 @@ impl std::fmt::Debug for Definition {
 
 impl Definition {
     pub fn enabled(&self) -> bool {
-        self.spec["enabled"] != false
+        self.spec.is_enabled()
     }
 }
 
@@ -293,8 +314,15 @@ enum Link {
 
 struct Entry {
     source: SettingOwner,
-    spec: Value,
+    /// The definition of the link. A killed link has none.
+    spec: Option<McpServer>,
     link: Link,
+}
+
+impl Entry {
+    fn is_of(&self, source: &SettingOwner, def: &Definition) -> bool {
+        self.source == *source && self.spec.as_ref() == Some(&def.spec)
+    }
 }
 
 // A cancelled guest RPC must not leave this definition connecting forever.
@@ -413,19 +441,17 @@ impl Registry {
         &self,
         owner: SettingOwner,
         name: String,
-        mut spec: Option<Value>,
+        mut spec: Option<McpServer>,
     ) -> Result<(), ApiError> {
-        if let Some(server) = spec.as_mut()
-            && let Some(secret) = server["auth"]["client_secret"].as_str()
-            && !secret.trim().is_empty()
-            && !secret.contains("${")
-        {
+        let auth = spec.as_mut().and_then(McpServer::remote_mut);
+        let secret = auth.and_then(|remote| {
+            let secret = &mut remote.auth.as_mut()?.client_secret;
+            secret.take_if(|secret| !secret.trim().is_empty() && !secret.contains("${"))
+        });
+        if let (Some(server), Some(secret)) = (&spec, secret) {
             self.host
-                .save_client_secret(&owner, &name, server, secret.to_owned())
+                .save_client_secret(&owner, &name, server, secret)
                 .await?;
-            if let Some(auth) = server["auth"].as_object_mut() {
-                auth.shift_remove("client_secret");
-            }
         }
         if let Some(store) = self
             .scoped_store
@@ -491,7 +517,7 @@ impl Registry {
                 (owner.clone(), name),
                 Entry {
                     source: owner,
-                    spec: Value::Null,
+                    spec: None,
                     link: Link::Killed,
                 },
             )
@@ -543,7 +569,7 @@ impl Registry {
             !matches!(entry.link, Link::Killed)
                 && if *pool == owner {
                     rows.get(name)
-                        .is_none_or(|def| !self.enabled(owners, def) || entry.spec != def.spec)
+                        .is_none_or(|def| !self.enabled(owners, def) || !entry.is_of(&owner, def))
                 } else {
                     matches!(&entry.link, Link::Connected(conn) if conn.is_closed())
                 }
@@ -591,8 +617,7 @@ impl Registry {
             let mut links = self.links.lock();
             if links.get(&key).is_some_and(|entry| {
                 matches!(entry.link, Link::Killed)
-                    || (entry.source == *source
-                        && entry.spec == def.spec
+                    || (entry.is_of(source, def)
                         && match &entry.link {
                             Link::Connected(c) => !c.is_closed(),
                             Link::Connecting(_) => true,
@@ -605,7 +630,7 @@ impl Registry {
                 key.clone(),
                 Entry {
                     source: source.clone(),
-                    spec: def.spec.clone(),
+                    spec: Some(def.spec.clone()),
                     link: Link::Connecting(marker.clone()),
                 },
             )
@@ -653,7 +678,7 @@ impl Registry {
         Ok(reply)
     }
 
-    pub async fn token_status(&self, name: String) -> Result<Value, ApiError> {
+    pub async fn token_status(&self, name: String) -> Result<McpTokenStatus, ApiError> {
         self.host.token_status(name, None).await
     }
 
@@ -662,7 +687,7 @@ impl Registry {
         owner: &SettingOwner,
         name: String,
         def: Option<&Definition>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<McpTokenStatus, ApiError> {
         self.host
             .scoped_token_status(owner.clone(), name, def.cloned())
             .await
@@ -672,30 +697,38 @@ impl Registry {
         &self,
         owner: SettingOwner,
         def: Definition,
-        mode: oauth::CallbackMode,
-    ) -> Result<Value, ApiError> {
+        mode: McpCallbackMode,
+    ) -> Result<McpAuthFlow, ApiError> {
         self.host.begin_oauth_for(owner, def, mode).await
     }
 
-    pub async fn oauth_flow(&self, id: String, action: oauth::Action) -> Result<Value, ApiError> {
+    pub async fn oauth_flow(
+        &self,
+        id: String,
+        action: oauth::Action,
+    ) -> Result<oauth::Answer, ApiError> {
         let owner = self.host.oauth_flow_owner(&id);
-        let row = self.host.oauth_flow(id, action).await?;
-        if row["status"] == "ok"
-            && let Some(server) = row["server"].as_str()
+        let answer = self.host.oauth_flow(id, action).await?;
+        if let oauth::Answer::Flow(flow) = &answer
+            && flow.status == McpAuthStatus::Ok
         {
             self.close_matching(|(_, name), entry| {
-                name == server && owner.as_ref().is_none_or(|owner| *owner == entry.source)
+                *name == flow.server && owner.as_ref().is_none_or(|owner| *owner == entry.source)
             })
             .await;
         }
-        Ok(row)
+        Ok(answer)
     }
 
-    pub async fn forget(&self, name: String) -> Result<Value, ApiError> {
+    pub async fn forget(&self, name: String) -> Result<McpTokenStatus, ApiError> {
         self.forget_for(SettingOwner::Global, name).await
     }
 
-    pub async fn forget_for(&self, owner: SettingOwner, name: String) -> Result<Value, ApiError> {
+    pub async fn forget_for(
+        &self,
+        owner: SettingOwner,
+        name: String,
+    ) -> Result<McpTokenStatus, ApiError> {
         self.host
             .forget_scoped_token(owner.clone(), name.clone())
             .await?;
@@ -711,17 +744,13 @@ impl Registry {
         owners: &[SettingOwner],
         owner: &SettingOwner,
         def: &Definition,
-        source: &str,
-    ) -> Value {
+    ) -> McpServerRow {
         let scoped = owners.len() > 1;
         let enabled = self.enabled(owners, def);
         let links = self.links.lock();
         let link = link_owner(owners, owner)
             .and_then(|pool| links.get(&(pool, def.name.clone())))
-            .filter(|entry| {
-                matches!(entry.link, Link::Killed)
-                    || (entry.source == *owner && entry.spec == def.spec)
-            })
+            .filter(|entry| matches!(entry.link, Link::Killed) || entry.is_of(owner, def))
             .map(|entry| &entry.link);
         let killed = matches!(link, Some(Link::Killed));
         let catalog = match link {
@@ -730,53 +759,53 @@ impl Registry {
         };
         let connected = enabled && catalog.is_some_and(|c| !c.needs_auth);
         let status = if connected {
-            "connected"
+            McpServerStatus::Connected
         } else if scoped {
-            "disconnected"
+            McpServerStatus::Disconnected
         } else if killed {
-            "killed"
+            McpServerStatus::Killed
         } else if !enabled {
-            "disabled"
+            McpServerStatus::Disabled
         } else if matches!(link, Some(Link::Failed | Link::Connected(_))) {
-            "unhealthy"
+            McpServerStatus::Unhealthy
         } else {
-            "connecting"
+            McpServerStatus::Connecting
         };
-        let mut row = json!({"name":def.name,"transport":def.spec["transport"],"enabled":enabled,
-            "is_connected":connected,"status":status,"is_managed":scoped || def.managed,
-            "tools":catalog.map_or(0, |c| c.tools.len())});
-        if scoped {
-            row["source"] = json!(source);
-            row["is_override"] = json!(owners.last() == Some(owner));
-        } else {
-            row["is_killed"] = json!(killed);
+        let spec = &def.spec;
+        let mut row = McpServerRow {
+            is_killed: (!scoped).then_some(killed),
+            tools: Nullable::Value(catalog.map_or(0, |c| c.tools.len()) as i64),
+            timeout_ms: spec.timeout_ms,
+            source: scoped.then(|| owner_scope(owner)),
+            is_override: scoped.then(|| owners.last() == Some(owner)),
+            ..McpServerRow::new(
+                def.name.clone(),
+                spec.kind(),
+                enabled,
+                connected,
+                status,
+                scoped || def.managed,
+            )
+        };
+        let names = |map: &Option<BTreeMap<String, String>>| {
+            let map = map.as_ref().filter(|map| !map.is_empty());
+            map.map(|map| map.keys().cloned().collect())
+        };
+        if let Some(stdio) = spec.stdio() {
+            row.command = Some(stdio.command.clone());
+            row.args.clone_from(&stdio.args);
+            row.args.take_if(|args| !scoped && args.is_empty());
+            row.cwd.clone_from(&stdio.cwd);
+            row.env_names = names(&stdio.env);
         }
-        for k in ["command", "args", "cwd", "url", "timeout_ms"] {
-            if let Some(v) = def
-                .spec
-                .get(k)
-                .filter(|v| scoped || k != "args" || !v.as_array().is_some_and(Vec::is_empty))
-            {
-                row[k] = v.clone();
-            }
-        }
-        for (k, public) in [("headers", "header_names"), ("env", "env_names")] {
-            if let Some(map) = def.spec[k].as_object().filter(|m| !m.is_empty()) {
-                let mut names: Vec<_> = map.keys().collect();
-                names.sort_unstable();
-                row[public] = json!(names);
-            }
-        }
-        if let Some(url) = def.spec["url"].as_str() {
-            let (icon, pending) = self.host.favicon(url, enabled && !killed);
-            if let Some(icon) = icon {
-                row["favicon"] = json!(icon);
-            }
-            if pending {
-                row["favicon_pending"] = json!(true);
-            }
-            row["is_authorized"] = json!(false);
-            row["needs_auth"] = json!(catalog.is_some_and(|c| c.needs_auth));
+        if let Some(remote) = spec.remote() {
+            let (icon, pending) = self.host.favicon(&remote.url, enabled && !killed);
+            row.url = Some(remote.url.clone());
+            row.header_names = names(&remote.headers);
+            row.favicon = icon;
+            row.favicon_pending = pending.then_some(true);
+            row.is_authorized = Some(false);
+            row.needs_auth = Some(catalog.is_some_and(|c| c.needs_auth));
         }
         row
     }
@@ -796,10 +825,7 @@ impl Registry {
         let entry = links.get(&(pool, def.name.clone()))?;
         match &entry.link {
             Link::Connected(conn)
-                if entry.source == *source
-                    && entry.spec == def.spec
-                    && !conn.is_closed()
-                    && !conn.catalog().needs_auth =>
+                if entry.is_of(source, def) && !conn.is_closed() && !conn.catalog().needs_auth =>
             {
                 Some(conn.clone())
             }
@@ -853,10 +879,7 @@ impl Registry {
             .get(&key)
             .and_then(|entry| match &entry.link {
                 Link::Connected(c)
-                    if entry.source == owner
-                        && entry.spec == def.spec
-                        && !c.catalog().needs_auth
-                        && !c.is_closed() =>
+                    if entry.is_of(&owner, &def) && !c.catalog().needs_auth && !c.is_closed() =>
                 {
                     Some(c.clone())
                 }
@@ -901,7 +924,6 @@ impl Registry {
         } else {
             params
         };
-        let input = input.filter(|_| def.spec["elicitation"] != false);
         conn.call_with_input(method, params, input).await
     }
 }
@@ -944,95 +966,65 @@ pub fn unknown() -> ApiError {
     fault(404, "mcp/not-found", "Unknown MCP server")
 }
 
-/// Copy the saved values that `keep_env` and `keep_headers` name into the written server.
-/// A name that the saved server does not have is an error, so a write never stores an
-/// empty secret.
-pub fn keep_values(
-    mut raw: Value,
-    body: &Value,
-    previous: Option<&Value>,
-) -> Result<Value, ApiError> {
-    for (keep, key) in [("keep_env", "env"), ("keep_headers", "headers")] {
-        let Some(names) = body.get(keep).filter(|v| !v.is_null()) else {
-            continue;
-        };
-        let invalid = |m: String| fault(400, "mcp/invalid-server", m);
-        let saved = previous.and_then(|p| p.get(key));
-        let map = raw
-            .as_object_mut()
-            .ok_or_else(|| invalid("MCP server must be an object".into()))?;
-        let entry = map.entry(key).or_insert_with(|| json!({}));
-        let target = entry
-            .as_object_mut()
-            .ok_or_else(|| invalid(format!("{key} must be an object")))?;
-        for name in names
-            .as_array()
-            .ok_or_else(|| invalid(format!("{keep} must be a list of names")))?
-        {
-            let (name, value) = name
-                .as_str()
-                .and_then(|n| Some((n, saved?.get(n)?)))
-                .ok_or_else(|| {
-                    invalid(format!("The saved server has no {key} value named {name}"))
-                })?;
-            target.insert(name.to_owned(), value.clone());
-        }
+const fn owner_scope(owner: &SettingOwner) -> SettingScope {
+    match owner {
+        SettingOwner::Global => SettingScope::Global,
+        SettingOwner::Project(_) => SettingScope::Project,
+        SettingOwner::Session(_) => SettingScope::Session,
     }
-    Ok(raw)
 }
 
-pub fn normalize_spec(raw: &Value, previous: Option<&Value>) -> Result<Value, ApiError> {
-    let error = || fault(400, "mcp/invalid-server", "Invalid MCP server definition");
-    let mut spec = raw
-        .as_object()
-        .cloned()
-        .ok_or_else(|| fault(400, "mcp/invalid-server", "MCP server must be an object"))?;
-    spec.shift_remove("name");
-    for key in ["env", "headers", "auth"] {
-        if !spec.contains_key(key)
-            && let Some(v) = previous.and_then(|v| v.get(key))
-        {
-            spec.insert(key.into(), v.clone());
-        }
-    }
-    let stdio = match spec.get("transport").and_then(Value::as_str) {
-        Some("stdio") => true,
-        Some("streamable_http" | "sse") => false,
-        _ => return Err(error()),
-    };
-    if spec
-        .get(if stdio { "command" } else { "url" })
-        .and_then(Value::as_str)
-        .is_none_or(|s| s.trim().is_empty())
-    {
-        return Err(error());
-    }
-    for (key, value) in &spec {
-        let valid = match key.as_str() {
-            "transport" => true,
-            "command" | "cwd" => stdio && value.as_str().is_some_and(|s| !s.trim().is_empty()),
-            "url" => !stdio && value.as_str().is_some_and(|s| !s.trim().is_empty()),
-            "args" => {
-                stdio
-                    && value
-                        .as_array()
-                        .is_some_and(|v| v.iter().all(Value::is_string))
-            }
-            "env" | "headers" => {
-                stdio == (key == "env")
-                    && value
-                        .as_object()
-                        .is_some_and(|v| v.values().all(Value::is_string))
-            }
-            "listen" => !stdio && value.is_boolean(),
-            "enabled" | "roots" | "sampling" => value.is_boolean(),
-            "timeout_ms" => value.as_u64().is_some_and(|n| n > 0),
-            "auth" => !stdio && value.is_object(),
-            _ => false,
+/// The server that a client writes. `keep_env` and `keep_headers` name values of the saved server
+/// that the written one gets. A map that the client leaves out keeps all its saved values.
+#[derive(Default)]
+pub(crate) struct Written {
+    pub server: Value,
+    pub keep_env: Option<Vec<String>>,
+    pub keep_headers: Option<Vec<String>>,
+}
+
+impl Written {
+    /// The whole definition. A name that the saved server does not have is an error, so a write
+    /// never stores an empty secret.
+    pub(crate) fn over(self, saved: Option<&McpServer>) -> Result<McpServer, ApiError> {
+        let invalid = |message: String| fault(400, "mcp/invalid-server", message);
+        let Value::Object(mut spec) = self.server else {
+            return Err(invalid("MCP server must be an object".into()));
         };
-        if !valid {
-            return Err(error());
+        let env = saved.and_then(McpServer::stdio);
+        let env = env.and_then(|stdio| stdio.env.as_ref());
+        let remote = saved.and_then(McpServer::remote);
+        let headers = remote.and_then(|remote| remote.headers.as_ref());
+        for (names, key, saved) in [
+            (self.keep_env, "env", env),
+            (self.keep_headers, "headers", headers),
+        ] {
+            let Some(names) = names else {
+                continue;
+            };
+            let map = spec.entry(key).or_insert_with(|| json!({}));
+            let map = map.as_object_mut();
+            let map = map.ok_or_else(|| invalid(format!("{key} must be an object")))?;
+            for name in names {
+                let value = saved.and_then(|saved| saved.get(&name));
+                let value = value.ok_or_else(|| {
+                    invalid(format!("The saved server has no {key} value named {name}"))
+                })?;
+                map.insert(name, json!(value));
+            }
         }
+        spec.shift_remove("name");
+        let auth = remote.and_then(|remote| remote.auth.as_ref());
+        for (key, saved) in [
+            ("env", env.map(|env| json!(env))),
+            ("headers", headers.map(|headers| json!(headers))),
+            ("auth", auth.map(|auth| json!(auth))),
+        ] {
+            if let Some(saved) = saved.filter(|_| !spec.contains_key(key)) {
+                spec.insert(key.into(), saved);
+            }
+        }
+        McpServer::read_exact(&Value::Object(spec))
+            .map_err(|_| invalid("Invalid MCP server definition".into()))
     }
-    Ok(Value::Object(spec))
 }

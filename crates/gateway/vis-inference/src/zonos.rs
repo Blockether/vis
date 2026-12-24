@@ -1,11 +1,11 @@
 //! ZONOS3-Mini in the Vis engine: voices cloned from a short clip.
 
 use crate::{
-    assets::field,
+    catalog::{Asset, Voice},
     speech::{Worker, mono, wav_with},
 };
-use serde_json::{Value, json};
 use std::{fs, path::PathBuf, time::UNIX_EPOCH};
+use vis_contract::voice::SpeechVoice;
 use vis_gateway_core::ports::{Audio, SpeechWork};
 
 pub(crate) const ENGINE: &str = "zonos3-local";
@@ -15,7 +15,7 @@ const SAMPLE: &str =
     "This is how I sound, reading at an ordinary pace, with the pauses left where they fall.";
 
 impl Worker {
-    pub(crate) fn required(&self, engine: &str, _id: Option<&str>) -> Result<Vec<&Value>, String> {
+    pub(crate) fn required(&self, engine: &str, _id: Option<&str>) -> Result<Vec<&Asset>, String> {
         if engine == ENGINE {
             Ok(vec![self.assets.entry(ASSET)])
         } else {
@@ -23,42 +23,40 @@ impl Worker {
         }
     }
 
-    fn zonos_builtins(&self) -> impl Iterator<Item = &Value> {
-        self.assets.entry(ASSET)["voices"]
-            .as_array()
-            .into_iter()
-            .flatten()
+    fn zonos_builtins(&self) -> &[Voice] {
+        &self.assets.entry(ASSET).voices
     }
 
     fn zonos_ready(&self) -> bool {
         self.assets.installed(self.assets.entry(ASSET))
     }
 
-    pub(crate) fn zonos_voices(&self) -> Vec<Value> {
+    pub(crate) fn zonos_voices(&self) -> Vec<SpeechVoice> {
         let imports = self.voices.all();
         let model = self.assets.state(&[self.assets.entry(ASSET)], false);
         let builtins = self
             .zonos_builtins()
-            .filter(|voice| !imports.iter().any(|import| import["id"] == voice["id"]))
-            .cloned()
+            .iter()
+            .filter(|voice| !imports.iter().any(|import| import.id == voice.id))
+            .map(|voice| SpeechVoice {
+                language: voice.language.clone(),
+                gender: voice.gender,
+                ..SpeechVoice::new(voice.id.clone(), voice.label.clone())
+            })
             .collect::<Vec<_>>();
         builtins
             .into_iter()
             .chain(imports)
             .map(|mut row| {
-                let id = field(&row, "id").to_owned();
                 if self
-                    .zonos_sample_path(&id)
+                    .zonos_sample_path(&row.id)
                     .is_some_and(|path| path.is_file())
                 {
-                    row["is_sample_ready"] = json!(true);
+                    row.is_sample_ready = Some(true);
                 } else if self.zonos_ready() {
-                    row["is_sample_preparable"] = json!(true);
+                    row.is_sample_preparable = Some(true);
                 }
-                row["model"] = model.clone();
-                if let Some(row) = row.as_object_mut() {
-                    row.remove("embedding");
-                }
+                row.model = Some(model.clone());
                 row
             })
             .collect()
@@ -81,7 +79,7 @@ impl Worker {
     pub(crate) fn default_zonos_voice(&self) -> Result<String, String> {
         self.zonos_voices()
             .first()
-            .map(|row| field(row, "id").to_owned())
+            .map(|row| row.id.clone())
             .ok_or_else(|| "No ZONOS3 voice is available".into())
     }
 
@@ -96,7 +94,7 @@ impl Worker {
             .ok()?
             .as_millis();
         let voice = self.voices.public(id)?;
-        let text = voice["clip_text"].as_str().unwrap_or_default();
+        let text = voice.clip_text.unwrap_or_default();
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         let input = format!("{}:{modified}:{text}", meta.len());
         for byte in input.bytes() {
@@ -108,7 +106,7 @@ impl Worker {
     fn zonos_sample_path(&self, id: &str) -> Option<PathBuf> {
         let stem = if self.voices.clip(id).is_some() {
             self.clip_key(id)?
-        } else if self.zonos_builtins().any(|voice| voice["id"] == id) {
+        } else if self.zonos_builtins().iter().any(|voice| voice.id == id) {
             id.to_owned()
         } else {
             return None;
@@ -143,12 +141,13 @@ impl Worker {
         }
         let voice = self
             .zonos_builtins()
-            .find(|voice| voice["id"] == id)
+            .iter()
+            .find(|voice| voice.id == id)
             .ok_or_else(|| format!("No ZONOS3 voice named {id:?}"))?;
         let path = self
             .assets
             .dir(self.assets.entry(ASSET))
-            .join(field(voice, "embedding"));
+            .join(&voice.embedding);
         fs::read(path)
             .map(|bytes| floats(&bytes))
             .map_err(|_| format!("Cannot read the ZONOS3 voice {id:?}"))

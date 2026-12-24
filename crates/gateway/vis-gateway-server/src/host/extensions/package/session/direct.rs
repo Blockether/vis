@@ -198,20 +198,22 @@ async fn execute(
     let permit = queued.permit();
     let entry = snapshot.native_entry.as_ref().ok_or_else(denied)?;
     let bytes = fs::read(snapshot.root.join("vis-extension.json")).map_err(|_| denied())?;
-    if snapshot
-        .declaration
-        .pointer("/implementations/native/entry")
-        .and_then(Value::as_str)
-        != Some(&snapshot.implementation)
-        || snapshot.declaration["jail"] == false
-        || serde_json::from_slice::<Value>(&bytes).map_err(|_| denied())? != snapshot.declaration
+    let declaration = &snapshot.declaration;
+    let is_native = matches!(
+        declaration.implementations.get("native"),
+        Some(Implementation::Native { entry, .. }) if *entry == snapshot.implementation
+    );
+    if !is_native
+        // This path has no review, so it also refuses a permission that it does not know.
+        || declaration.json["jail"] == false
+        || serde_json::from_slice::<Value>(&bytes).map_err(|_| denied())? != declaration.json
         || snapshot.name() != permit.package.name
-        || snapshot.declaration["version"] != permit.version
+        || declaration.version.as_ref() != Some(&permit.version)
         || vis_codec::etag::sha256(&bytes) != permit.manifest
         || !snapshot.host_programs.is_empty()
         || !snapshot.programs.is_empty()
-        || snapshot
-            .declaration
+        || declaration
+            .json
             .get("permissions")
             .is_some_and(|v| v.as_object().is_none_or(|o| !o.is_empty()))
         || native::entry(&snapshot.root, &snapshot.implementation).map_err(|_| denied())? != *entry

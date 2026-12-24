@@ -1,7 +1,7 @@
 //! A jailed process can reach the network only through this proxy. A [`Gate`]
 //! checks the session network policy for each destination.
 
-use crate::server::NativeRandom;
+use crate::{host::extensions::approval::document, server::NativeRandom};
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use hyper::{
     Method, Request, Response, StatusCode,
@@ -12,6 +12,7 @@ use hyper::{
     upgrade::OnUpgrade,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
+use serde::Deserialize;
 use std::{
     convert::Infallible,
     io,
@@ -56,14 +57,18 @@ pub(crate) trait Gate: Send + Sync {
     fn floor(&self) -> (Network, Vec<u16>);
 }
 
+/// The part of a registry row of a gateway that a jail needs.
+#[derive(Deserialize)]
+struct Running {
+    port: u16,
+}
+
 /// The ports of the running gateways, which a jailed process must not reach.
 pub(crate) fn gateway_ports(home: &Path) -> Vec<u16> {
     let mut reserved = vec![7890];
     if let Ok(files) = home.join("gateway/registry").read_dir() {
         for entry in files.flatten() {
-            if let Ok(row) = crate::host::extensions::approval::document(&entry.path(), 8192)
-                && let Some(port) = row["port"].as_u64().and_then(|p| u16::try_from(p).ok())
-            {
+            if let Ok(Running { port }) = document(&entry.path(), 8192) {
                 reserved.push(port);
             }
         }

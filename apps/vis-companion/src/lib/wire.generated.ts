@@ -31,11 +31,6 @@
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/2/properties/instructions/items
 //   gateway.json/$defs/decision_request/properties/state
 //   gateway.json/$defs/decision_request/properties/state/items
-//   gateway.json/$defs/device_registered/properties/device
-//   gateway.json/$defs/device_registered/properties/push
-//   gateway.json/$defs/device_test/properties/results/items
-//   gateway.json/$defs/devices/properties/devices/items
-//   gateway.json/$defs/devices/properties/push
 //   gateway.json/$defs/mcp_app_envelope/properties/arguments
 //   gateway.json/$defs/mcp_app_envelope/properties/permissions/additionalProperties
 //   gateway.json/$defs/mcp_app_envelope/properties/result
@@ -69,12 +64,11 @@
 //   gateway.json/$defs/setting/properties/own_value
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
-//   gateway.json/$defs/settings/properties/lineage/items
-//   gateway.json/$defs/speech_voice/properties/voice
 //   gateway.json/$defs/step_block/properties/render_segments
 //   gateway.json/$defs/step_block/properties/result_detail
 //   gateway.json/$defs/step_error/properties/data
 //   gateway.json/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items
+//   gateway.json/$defs/turn/properties/llm_routing_trace/anyOf/0/items
 //   gateway.json/$defs/turn_metadata/properties/confidence
 //   gateway.json/$defs/turn_metadata/properties/eval
 //   gateway.json/$defs/turn_metadata/properties/llm_actual
@@ -87,9 +81,9 @@
 //   gateway.json/$defs/turn_request/properties/reasoning_default
 //   gateway.json/$defs/turn_request/properties/turn_features
 //   gateway.json/$defs/turn_start_data
+//   gateway.json/$defs/turn_utilization/properties/prompt_cache
 //   gateway.json/$defs/view_requests/properties/requests/items
 //   provider.json/$defs/limit_row/properties/subject
-//   provider.json/$defs/report/properties/error/properties/data
 //   runtime.json/$defs/binding_row/properties/contract
 //   runtime.json/$defs/file_request/allOf/1/properties/args/prefixItems
 //   runtime.json/$defs/guest_context/properties/session
@@ -334,7 +328,7 @@ export interface SdkViewState {
   view_id: string;
   is_open: boolean;
   view?: ViewLiveView;
-  result?: ViewLiveResult | string;
+  result?: ViewEnding;
 }
 
 export interface SdkViewReply {
@@ -363,7 +357,7 @@ export interface SdkViewStatus {
   view_id: string;
   is_open: boolean;
   seq?: number;
-  result?: ViewLiveResult | string;
+  result?: ViewEnding;
 }
 
 export type SdkGlobalAppRequest = AppDoorRequest | SdkViewOpen;
@@ -768,10 +762,11 @@ export interface SpeechRequest {
   language?: string;
 }
 
+/** Changes of an imported voice. */
 export interface SpeechVoiceEdit {
-  name?: string;
-  text?: string;
-  language?: string;
+  name?: string | null;
+  text?: string | null;
+  language?: string | null;
 }
 
 export interface TurnRequest {
@@ -818,7 +813,7 @@ export interface TurnQueueEdit {
     native_input?: boolean;
     origin?: AttachmentOrigin;
   } & TurnStartData)[];
-  deliver?: 'turn_end' | 'next_iteration';
+  deliver?: TurnDelivery;
   /** The new 1-based place of the turn among the queued turns. */
   queue_position?: number;
   /** `hold` takes the row for editing or extends the hold, `cancel` releases it and leaves the turn queued, `save` applies the edit and releases it. */
@@ -1016,8 +1011,13 @@ export interface ProviderAccount {
   /** True for the first account in the order. */
   is_primary: boolean;
   status: {
-    auth_state: string;
+    /** `verified`: the provider accepted the sign-in. */
+    auth_state: 'degraded' | 'rejected' | 'signed_out' | 'unverified' | 'verified';
     is_authenticated: boolean;
+    /** What the person must do about the sign-in. */
+    error?: string;
+    /** Who owns the sign-in, when it is not this gateway. */
+    detail?: string;
     /** Only for an Alibaba plan: whether an Alibaba Cloud sign-in reads its quota from the console. */
     console?: 'linked' | 'available';
   };
@@ -1750,6 +1750,15 @@ export interface SettingsTarget {
   target_id?: string;
 }
 
+export type SettingSource = 'default' | 'global' | 'project' | 'group' | 'session';
+
+/** One scope on the way from the machine to the target of the settings. */
+export interface SettingLevel {
+  scope: ToggleScope;
+  target_id?: string;
+  label?: string;
+}
+
 export interface Setting {
   id: string;
   label: string;
@@ -1757,14 +1766,10 @@ export interface Setting {
   type: 'boolean' | 'enum' | 'string' | 'number' | 'array' | 'object';
   scopes?: ToggleScope[];
   scope?: ToggleScope;
-  source?: 'default' | 'global' | 'project' | 'group' | 'session';
+  source?: SettingSource;
   is_override?: boolean;
   /** The closest wider scope that decides this inherited row. */
-  decided_in?: {
-    scope: ToggleScope;
-    target_id?: string;
-    label?: string;
-  };
+  decided_in?: SettingLevel;
   overridden_by?: {
     scope: ToggleScope;
     enabled?: boolean;
@@ -1797,7 +1802,7 @@ export interface Setting {
   applies?: 'immediate' | 'next_call' | 'next_turn' | 'reload' | 'restart';
   own_value?: JsonValue;
   inherited_value?: SettingValue;
-  inherited_source?: 'default' | 'global' | 'project' | 'group' | 'session';
+  inherited_source?: SettingSource;
   max_length?: number;
   /** A string row that accepts a blank value. */
   is_optional?: boolean;
@@ -1820,7 +1825,7 @@ export interface Settings {
   target_id: string | null;
   label?: string;
   revision: string;
-  lineage?: { [key: string]: JsonValue }[];
+  lineage?: SettingLevel[];
   /** Project extensions of the context session. */
   project_extensions?: {
     target_id: string;
@@ -2173,7 +2178,7 @@ export interface SettingPreviewResult {
 }
 
 /** A turn record that still waits for settlement. */
-export type TurnOpenStatus = 'pending' | 'queued' | 'streaming';
+export type TurnOpenStatus = 'queued' | 'streaming';
 
 export interface ProtocolCompatibility {
   behind: number | null;
@@ -2204,7 +2209,7 @@ export interface IncompatibleProtocol {
 export type TurnExecutionTerminalStatus = 'completed' | 'failed' | 'cancelled' | 'interrupted';
 
 /** A turn status that ends a wait. */
-export type TurnSettledStatus = TurnExecutionTerminalStatus | 'suspended' | 'error' | 'sent';
+export type TurnSettledStatus = TurnExecutionTerminalStatus | 'suspended' | 'sent';
 
 /** The Council entry that started the turn. */
 export interface TurnCouncil {
@@ -2237,41 +2242,103 @@ export interface TurnCouncilEntry {
   note?: string;
 }
 
+/** When a queued message goes to the model: as its own turn after the running one, or in the next step of the running one. */
+export type TurnDelivery = 'turn_end' | 'next_iteration';
+
+/** The tokens of all model calls of a turn. */
+export interface TurnTokens {
+  cache_created: number;
+  cached: number;
+  input: number;
+  input_regular: number;
+  output: number;
+  reasoning: number;
+  /** Input and output together. */
+  total?: number;
+}
+
+/** The price of a turn in USD. */
+export interface TurnCost {
+  total_cost: number;
+  provider?: string;
+  model?: string;
+  /** The three input parts together. */
+  input_cost?: number;
+  input_uncached_cost?: number;
+  /** Input that the provider read from its cache. */
+  input_cached_cost?: number;
+  input_cache_write_cost?: number;
+  output_cost?: number;
+}
+
+/** The state of a turn: it waits or runs, or it settled. */
+export type TurnStatus = TurnOpenStatus | TurnSettledStatus;
+
+/** The context use after the last model call of a turn. */
+export interface TurnUtilization {
+  last_request_tokens: number;
+  /** The input of all model calls together. */
+  turn_total_tokens: number;
+  model_input_limit: number;
+  /** The input size at which Vis compresses the session. */
+  auto_compress_above?: number;
+  /** The last request in percent of the limit. */
+  saturation: number;
+  headroom_tokens: number;
+  /** What the provider read from its cache and why. */
+  prompt_cache?: { [key: string]: JsonValue };
+}
+
 /** One turn of a session as the turn routes answer it. */
 export interface Turn {
   turn_id: string;
   session_id: string;
-  status: TurnOpenStatus | TurnSettledStatus;
+  status: TurnStatus;
   request?: string | null;
   request_kind: RequestKind;
-  role?: string;
+  role?: 'assistant';
   content?: ContentContent;
   created_at: number;
   position?: number;
   completed_at?: number | null;
-  duration_ms?: number | null;
+  duration_ms?: number;
   into_turn_id?: string;
   iteration?: number;
   sent_at?: number;
   iteration_count?: number;
   council?: TurnCouncil | null;
-  tokens?: {
-    cache_created: number;
-    cached: number;
-    input: number;
-    input_regular: number;
-    output: number;
-    reasoning: number;
-  };
-  cost?: {
-    total_cost: number;
-  };
+  tokens?: TurnTokens;
+  cost?: TurnCost;
   /** On submission, replay session events after this cursor. */
   seq?: number;
   /** Paste-folded text to show instead of the request. */
   display_request?: string;
   error?: string;
   attachments?: TurnAttachment[];
+  queued_at?: number;
+  started_at?: number;
+  /** When somebody asked to stop the running turn. */
+  cancelling_at?: number;
+  /** The Council entry that a live turn answers. */
+  council_entry_id?: number;
+  deliver?: TurnDelivery;
+  idempotency_key?: string;
+  request_preview?: string;
+  attachment_previews?: AttachmentPreview[];
+  edit?: QueuedTurnEditHold;
+  /** The sequence of the first event of the turn, while the gateway still has it. */
+  event_start_seq?: number;
+  provider?: string | null;
+  model?: string | null;
+  llm_selected?: ModelRoute | null;
+  llm_actual?: ModelRoute | null;
+  is_llm_fallback?: boolean;
+  /** The routing events of a fallback call. */
+  llm_routing_trace?: { [key: string]: JsonValue }[] | null;
+  /** The turn ended with a question to the user. */
+  is_needs_input?: boolean;
+  tokens_per_second?: number | null;
+  utilization?: TurnUtilization | null;
 }
 
 export interface TurnList {
@@ -2515,7 +2582,7 @@ export interface SessionForkTurns {
     request?: string | null;
     request_kind?: RequestKind;
     council?: TurnCouncil | null;
-    status: string;
+    status: TurnStatus;
     created_at: number;
     answer?: string | null;
     is_forked?: boolean;
@@ -2782,11 +2849,20 @@ export interface CapabilitySpeech {
   engines: CapabilitySpeechEngine[];
 }
 
+/** Whether a speech model can work now. */
 export interface CapabilitySpeechModel {
-  status: string;
+  status: 'absent' | 'downloading' | 'ready' | 'failed' | 'unavailable';
   progress?: number;
   phase?: string;
+  /** Why the model is unavailable, such as inference-unavailable. */
+  reason?: string;
   error?: string | null;
+  licenses?: {
+    asset: string;
+    license: string;
+    notice?: string;
+    source_url?: string;
+  }[];
 }
 
 export interface CapabilityVoiceEngine {
@@ -2806,6 +2882,8 @@ export interface CapabilitySpeechVoice {
   id: string;
   label: string;
   language?: string;
+  /** The voice of a built-in speaker. */
+  gender?: 'female' | 'male';
   license?: string;
   notice?: string;
   source_url?: string;
@@ -2907,14 +2985,30 @@ export interface MachineOrder {
   machine_ids: string[];
 }
 
+/** One registered device. */
+export interface Device {
+  token_preview: string;
+  /** The relay delivers to this device. */
+  is_relayed: boolean;
+  relay_url: string | null;
+  platform: string;
+  environment: string;
+  client: string;
+  client_version: string | null;
+  label: string | null;
+  bundle_id: string | null;
+  registered_at: number;
+  last_seen: number;
+}
+
 export interface Devices {
-  devices: { [key: string]: JsonValue }[];
-  push: { [key: string]: JsonValue };
+  devices: Device[];
+  push: CapabilityPush;
 }
 
 export interface DeviceRegistered {
-  device: { [key: string]: JsonValue };
-  push?: { [key: string]: JsonValue };
+  device: Device;
+  push: CapabilityPush;
 }
 
 export interface Removed {
@@ -2926,7 +3020,14 @@ export interface Forgotten {
 }
 
 export interface DeviceTest {
-  results: { [key: string]: JsonValue }[];
+  results: {
+    token_preview: string;
+    /** The HTTP status, or 0 when no push service answered. */
+    status: number;
+    reason: string;
+    is_delivered: boolean;
+  }[];
+  push: CapabilityPush;
 }
 
 export interface FsEntry {
@@ -2974,8 +3075,13 @@ export interface ProviderModels {
 
 export interface ProviderStatus {
   status: {
-    auth_state: string;
+    /** `verified`: the provider accepted the sign-in. */
+    auth_state: 'degraded' | 'rejected' | 'signed_out' | 'unverified' | 'verified';
     is_authenticated: boolean;
+    /** What the person must do about the sign-in. */
+    error?: string;
+    /** Who owns the sign-in, when it is not this gateway. */
+    detail?: string;
     /** Only for an Alibaba plan: whether an Alibaba Cloud sign-in reads its quota from the console. */
     console?: 'linked' | 'available';
   };
@@ -2995,7 +3101,8 @@ export type ProviderAuth =
       expires_at: number;
       url?: string;
       redirect_uri?: string;
-      callback_mode?: string;
+      /** How the browser returns: to the app, to a port of this gateway, or by a pasted URL. */
+      callback_mode?: 'app' | 'loopback' | 'manual';
       /** Present on the Alibaba Cloud console sign-in. */
       purpose?: 'console';
       user_code?: string;
@@ -3011,7 +3118,14 @@ export type ProviderAuth =
       }[];
     }
   | {
-      status: string;
+      status:
+        | 'pending'
+        | 'ok'
+        | 'error'
+        | 'confirm-account'
+        | 'cancelled'
+        | 'logged-out'
+        | 'not-authenticated';
       /** The UUID of the account that has the same workspace or organization id. */
       account?: string;
       /** The label of that account. */
@@ -3035,6 +3149,9 @@ export type AppView =
       patches: ViewViewDelta[];
     };
 
+/** How a live view ended: its result, or one word for an app that a new one replaced. */
+export type ViewEnding = ViewLiveResult | string;
+
 export interface ViewOutcome {
   is_accepted: boolean;
   seq?: number;
@@ -3046,6 +3163,7 @@ export interface ViewOutcome {
     | 'disabled'
     | 'disconnected'
     | 'invalid'
+    | 'invalid_values'
     | 'missing_values'
     | 'not_cancellable'
     | 'not_reorderable'
@@ -3056,6 +3174,19 @@ export interface ViewOutcome {
     | 'unknown_node'
     | 'unsupported'
     | null;
+  /** The action of the request. */
+  action?: string;
+  view_id?: string;
+  /** The receipt of a Send to an app. */
+  submission?: ViewSubmission;
+  /** The new selection. */
+  item_ids?: string[];
+  /** The key of an accepted shortcut. */
+  key?: string;
+  /** The thread of an accepted draft. */
+  thread_id?: string;
+  /** What is wrong with each input, by node id. */
+  errors?: { [key: string]: string };
 }
 
 export interface ViewRequests {
@@ -3081,10 +3212,12 @@ export interface ViewLog {
 }
 
 export interface VoiceModel {
-  status: string;
+  status: 'absent' | 'downloading' | 'ready' | 'failed' | 'unavailable';
   engine: string;
   progress?: number;
   phase?: string;
+  /** Why the model is unavailable, such as inference-unavailable. */
+  reason?: string;
   error?: string | null;
   licenses?: {
     asset: string;
@@ -3099,35 +3232,46 @@ export interface DictationStart {
   ticket: string;
 }
 
+/** One transcription or synthesis. */
 export interface VoiceJob {
+  id: string;
+  direction?: 'transcribe' | 'synthesize';
+  engine?: string;
+  phase?: 'queued' | 'preparing' | 'transcribing' | 'synthesizing' | 'done' | 'failed';
+  progress?: number;
+  is_done: boolean;
+  created_at?: number;
+  updated_at?: number;
+  voice?: string;
+  /** The words of a transcription. */
+  text?: string;
+  segments?: TranscriptionSegment[];
   /** Detected speech on the original timeline in milliseconds, with exclusive ends. */
   speech_spans?: {
     start_ms: number;
     end_ms: number;
   }[];
-  id: string;
-  direction?: string;
-  engine?: string;
-  phase?: string;
-  progress?: number;
-  is_done: boolean;
-  created_at?: number;
-  updated_at?: number;
+  /** The audio of a synthesis. */
+  audio?: {
+    media_type: string;
+    bytes: number;
+    sample_rate?: number;
+  };
+  error?: string;
+  /** The local engine that did the work after the provider failed. */
+  fallback?: {
+    engine: string;
+    error: string;
+  };
 }
 
 export interface SpeechVoices {
-  engine: {
-    id: string;
-    label?: string;
-  };
-  voices: {
-    id: string;
-    label?: string;
-  }[];
+  engine: CapabilityVoiceEngine;
+  voices: CapabilitySpeechVoice[];
 }
 
 export interface SpeechVoice {
-  voice: { [key: string]: JsonValue };
+  voice: CapabilitySpeechVoice;
 }
 
 export interface DecisionModels {
@@ -3415,6 +3559,19 @@ export interface McpServer {
   header_names?: string[];
   /** The names of the stored environment variables. */
   env_names?: string[];
+  /** A stdio server only. */
+  command?: string;
+  /** A stdio server only. */
+  args?: string[];
+  /** A stdio server only. */
+  cwd?: string;
+  /** An HTTP server only. */
+  url?: string;
+  timeout_ms?: number;
+  /** The scope of the definition. */
+  source?: ToggleScope;
+  /** The scope of the list has this definition. */
+  is_override?: boolean;
 }
 
 export interface McpDeleted {
@@ -3556,7 +3713,7 @@ export interface ProviderLimitsChangedPayload {
 
 /** The payload of queue.paused: the queue holds held turns for reason. */
 export interface QueuePausedPayload {
-  reason: string;
+  reason: QueuePauseReason;
   held: number;
 }
 
@@ -3684,7 +3841,7 @@ export interface TurnQueuedPayload {
   position?: number;
   created_at?: number;
   request: string;
-  deliver: 'turn_end' | 'next_iteration';
+  deliver: TurnDelivery;
   idempotency_key?: string;
   request_preview?: string;
   attachment_previews?: AttachmentPreview[];
@@ -3731,7 +3888,7 @@ export interface TurnQueuedUpdatedPayload {
   position?: number;
   created_at?: number;
   request: string;
-  deliver: 'turn_end' | 'next_iteration';
+  deliver: TurnDelivery;
   display_request?: string;
   request_preview?: string;
   attachment_previews?: AttachmentPreview[];
@@ -3907,9 +4064,12 @@ export interface SessionAgent {
     | 'blocked';
 }
 
+/** Why the queue waits: the last turn failed, or the gateway stopped during it. */
+export type QueuePauseReason = 'turn_failed' | 'turn_interrupted';
+
 /** The live hold of the turn queue: held turns wait for reason. */
 export interface QueuePausedMarker {
-  reason: string;
+  reason: QueuePauseReason;
   held: number;
   gen?: number;
   at?: number;
@@ -4181,7 +4341,7 @@ export interface SdkViewWatch {
 export interface SdkViewWatchReply {
   watch_id?: string;
   readiness?: 'changed' | 'event' | 'closed' | 'cancelled';
-  result?: ViewLiveResult | string;
+  result?: ViewEnding;
 }
 
 export interface SdkViewEvents {
@@ -4189,7 +4349,11 @@ export interface SdkViewEvents {
   cursor: number;
   is_open?: boolean;
   seq?: number;
-  result?: ViewLiveResult | string;
+  result?: ViewEnding;
+  /** True when the saved picture waits for its owner. */
+  is_stale?: boolean;
+  /** Only an answer of the app door has it. */
+  view_id?: string;
 }
 
 export interface SdkNullValue {
@@ -5542,6 +5706,8 @@ export interface ConfigMcpAuth {
   client_metadata_url?: string | false;
   /** Secret of a pre-registered client as an environment reference, such as ${FIGMA_CLIENT_SECRET}. */
   client_secret?: string;
+  /** Issuer of the only authorization server that can get the client secret. */
+  issuer?: string;
   /** Fixed port of the sign-in callback. */
   callback_port?: number;
   scope?: string;
@@ -6096,6 +6262,8 @@ export interface ProviderWindow {
   kind: 'calendar' | 'lifetime' | 'rolling';
   unit?: 'day' | 'hour' | 'minute' | 'month' | 'week' | 'year';
   size?: number;
+  /** The length of a window that is no whole number of minutes. */
+  duration_ms?: number;
   resets_at?: number;
 }
 
@@ -6161,7 +6329,10 @@ export interface ProviderReport {
   error?: {
     type: CommonNonBlankString;
     message: CommonNonBlankString;
-    data?: { [key: string]: JsonValue };
+    data?: {
+      /** The HTTP status of the provider. */
+      status?: number;
+    };
   };
 }
 
@@ -6171,6 +6342,10 @@ export interface ProviderPricingTier {
   output?: number;
   cache_read?: number;
   cache_write?: number;
+  /** Cache writes that stay five minutes. */
+  cache_write_5m?: number;
+  /** Cache writes that stay one hour. */
+  cache_write_1h?: number;
   above_tokens: number;
 }
 
@@ -6180,6 +6355,10 @@ export interface ProviderPricing {
   output: number;
   cache_read?: number;
   cache_write?: number;
+  /** Cache writes that stay five minutes. */
+  cache_write_5m?: number;
+  /** Cache writes that stay one hour. */
+  cache_write_1h?: number;
   tiers?: ProviderPricingTier[];
 }
 
@@ -7288,11 +7467,14 @@ export interface ViewRequest {
   session_id?: CommonNonBlankString;
 }
 
+/** How a form closed: a person sent it or cancelled it, its owner stopped, or its time ended. */
+export type ViewInputReason = 'submitted' | 'cancelled' | 'interrupted' | 'timeout';
+
 export interface ViewAnswer {
   is_submitted: boolean;
-  reason: CommonNonBlankString;
+  reason: ViewInputReason;
   request_id: CommonNonBlankString;
-  values?: { [key: string]: string | boolean | number | string[] | null };
+  values?: { [key: string]: ViewInputValue };
 }
 
 export interface ViewTableColumn {
@@ -7399,12 +7581,15 @@ export interface ViewLink {
   tone?: ViewTone;
 }
 
+/** The old or the new side of a diff. */
+export type ViewDiffSide = 'old' | 'new';
+
 /** The diff lines that a thread belongs to: the file path, the old or new side and the 1-based line on that side. */
 export interface ViewAnchor {
   path: CommonNonBlankString;
-  side: 'old' | 'new';
+  side: ViewDiffSide;
   /** The side of start_line when the range starts on the other side, as in a change from a removed line to an added line. */
-  start_side?: 'old' | 'new';
+  start_side?: ViewDiffSide;
   /** The first line of a range. */
   start_line?: number;
   line: number;
@@ -8602,7 +8787,7 @@ export interface ViewLiveArtifact {
 
 /** Public input close receipt. */
 export interface ViewInputResult {
-  reason: CommonNonBlankString;
+  reason: ViewInputReason;
 }
 
 /** Public live close receipt. */

@@ -111,7 +111,17 @@ mod tests {
 
     fn policy(raw: serde_json::Value) -> Policy {
         let dir = std::env::temp_dir();
-        crate::policy_settings::policy(&raw, &dir, &dir, &dir.join("vis-egress-state")).unwrap()
+        let config = vis_contract::config::Sandbox::read(&raw).unwrap();
+        crate::policy_settings::policy(&config, &dir, &dir, &dir.join("vis-egress-state")).unwrap()
+    }
+
+    /// The sandboxes of a host config and of a session that adds nothing to it.
+    fn both(raw: &serde_json::Value) -> vis_config::Sandboxes {
+        let host = vis_contract::config::Sandbox::read(raw).unwrap();
+        vis_config::Sandboxes {
+            session: host.clone(),
+            host,
+        }
     }
 
     /// Send one request through the proxy. Returns the status and the body.
@@ -220,7 +230,7 @@ mod tests {
             std::fs::create_dir_all(path).unwrap();
         }
         let session = |raw: serde_json::Value| {
-            super::super::filesystem_policy(&state, &home, &work, &raw, &raw).unwrap()
+            super::super::filesystem_policy(&state, &home, &work, &both(&raw)).unwrap()
         };
         let on = session(serde_json::json!({"jail":{"enabled":true,"keychain":true,
             "network":{"inbound_ports":[5273]}}}));
@@ -255,7 +265,7 @@ mod tests {
         let raw = serde_json::json!({"jail":{"enabled":true,"network":{
             "rules":[{"host":"127.0.0.1","access":"read-only"}]
         }}});
-        let policy = super::super::filesystem_policy(&state, &home, &work, &raw, &raw).unwrap();
+        let policy = super::super::filesystem_policy(&state, &home, &work, &both(&raw)).unwrap();
         let live = Arc::new(Live(RwLock::new(policy.clone())));
         let proxy = start(live, state.clone()).await.unwrap();
         let profile = policy

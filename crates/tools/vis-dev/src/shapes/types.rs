@@ -138,6 +138,8 @@ pub(super) struct Types<'a> {
     shapes: &'a [Shape],
     /// The recursive shape that each copy of it stands for.
     same: &'a [(&'static str, &'static str, &'static str)],
+    /// The places that Rust reads as this kind, not as their own type.
+    plain: &'a [(&'static str, &'static str, Kind)],
     /// `None` while the shape is read.
     items: BTreeMap<At, Option<Item>>,
 }
@@ -147,11 +149,13 @@ impl<'a> Types<'a> {
         documents: &'a Documents,
         shapes: &'a [Shape],
         same: &'a [(&'static str, &'static str, &'static str)],
+        plain: &'a [(&'static str, &'static str, Kind)],
     ) -> Result<Vec<Item>> {
         let mut types = Self {
             documents,
             shapes,
             same,
+            plain,
             items: BTreeMap::new(),
         };
         for shape in shapes {
@@ -193,6 +197,12 @@ impl<'a> Types<'a> {
     fn value(&mut self, at: &At, seen: &mut Vec<At>) -> Result<Read> {
         if self.documents.value(at)? == &Value::Bool(true) {
             return Ok(Read::of(Kind::Any));
+        }
+        let mut plain = self.plain.iter();
+        if let Some((_, _, kind)) =
+            plain.find(|(file, pointer, _)| at.file == *file && at.pointer == *pointer)
+        {
+            return Ok(Read::of(kind.clone()));
         }
         let schema = self.documents.object(at)?;
         check_keys(at, schema)?;

@@ -1,8 +1,10 @@
 //! The `local` and `project` scopes of `mcp add`, `add-json` and `remove`, as in `claude mcp`.
 //! `local` is `.vis/config.yml` of the current directory and `project` is its `.mcp.json`.
 
+use super::{Auth, Server, Transport};
 use crate::argument;
 use crate::config::NativeConfigFiles;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     fs, io,
@@ -10,6 +12,7 @@ use std::{
     sync::Arc,
 };
 use vis_config::{Config, ConfigPaths, ConfigSources, Tier};
+use vis_contract::open::or_default;
 
 pub(super) struct Files {
     root: PathBuf,
@@ -20,11 +23,9 @@ fn canonical(name: &str) -> Option<String> {
     vis_gateway_core::mcp::canonical_name(name)
 }
 
-fn has(servers: &Value, name: &str) -> bool {
+fn has(servers: &Map<String, Value>, name: &str) -> bool {
     let wanted = canonical(name);
-    servers
-        .as_object()
-        .is_some_and(|map| map.keys().any(|key| canonical(key) == wanted))
+    servers.keys().any(|key| canonical(key) == wanted)
 }
 
 /// Remove `name` from a server map; keys match by their canonical name.
@@ -42,42 +43,61 @@ fn object<'a>(map: &'a mut Map<String, Value>, key: &str) -> Option<&'a mut Map<
     entry.as_object_mut()
 }
 
-/// The Claude Code entry of a Vis server spec, in the shape that `claude mcp add` writes.
-fn entry(spec: &Value) -> Value {
-    if at(spec, "transport") == "stdio" {
-        return json!({
-            "type": "stdio",
-            "command": at(spec, "command"),
-            "args": at(spec, "args").as_array().cloned().unwrap_or_default(),
-            "env": at(spec, "env").as_object().cloned().unwrap_or_default(),
-        });
+/// The Claude Code entry of a Vis server, in the shape that `claude mcp add` writes.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Entry<'a> {
+    Stdio {
+        command: &'a str,
+        args: &'a [String],
+        env: &'a Map<String, Value>,
+    },
+    Http(Remote<'a>),
+    Sse(Remote<'a>),
+}
+
+#[derive(Serialize)]
+struct Remote<'a> {
+    url: &'a str,
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    headers: &'a Map<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    oauth: Option<Oauth<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Oauth<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    callback_port: Option<u16>,
+}
+
+impl<'a> From<&'a Server> for Entry<'a> {
+    fn from(server: &'a Server) -> Self {
+        let Auth {
+            client_id,
+            callback_port,
+        } = &server.auth;
+        let remote = || Remote {
+            url: &server.url,
+            headers: &server.headers,
+            oauth: (client_id.is_some() || callback_port.is_some()).then_some(Oauth {
+                client_id: client_id.as_deref(),
+                callback_port: *callback_port,
+            }),
+        };
+        match server.transport {
+            Transport::Stdio => Self::Stdio {
+                command: &server.command,
+                args: &server.args,
+                env: &server.env,
+            },
+            Transport::Sse => Self::Sse(remote()),
+            Transport::StreamableHttp => Self::Http(remote()),
+        }
     }
-    let kind = if at(spec, "transport") == "sse" {
-        "sse"
-    } else {
-        "http"
-    };
-    let mut out = json!({"type": kind, "url": at(spec, "url")});
-    if at(spec, "headers")
-        .as_object()
-        .is_some_and(|h| !h.is_empty())
-    {
-        put(&mut out, "headers", at(spec, "headers").clone());
-    }
-    let mut oauth = Map::new();
-    if let Some(id) = at(spec, "auth").get("client_id").filter(|v| !v.is_null()) {
-        oauth.insert("clientId".into(), id.clone());
-    }
-    if let Some(port) = at(spec, "auth")
-        .get("callback_port")
-        .filter(|v| !v.is_null())
-    {
-        oauth.insert("callbackPort".into(), port.clone());
-    }
-    if !oauth.is_empty() {
-        put(&mut out, "oauth", Value::Object(oauth));
-    }
-    out
 }
 
 /// Put `spec` under `mcp.servers.<name>` of a config, or remove `name` with no `spec`.
@@ -100,18 +120,22 @@ fn save_server(raw: &mut Value, name: &str, spec: Option<&Value>) -> Option<()> 
     Some(())
 }
 
-static NULL: Value = Value::Null;
-
-/// The field `key` of an object, or null.
-fn at<'a>(value: &'a Value, key: &str) -> &'a Value {
-    value.get(key).unwrap_or(&NULL)
+/// The parts of a config layer that name servers. Another shape names none.
+#[derive(Default, Deserialize)]
+struct Layer {
+    #[serde(default, deserialize_with = "or_default")]
+    mcp: Declared,
 }
 
-/// Set the field `key` of an object. Other values do not change.
-fn put(value: &mut Value, key: &str, item: impl Into<Value>) {
-    if let Some(map) = value.as_object_mut() {
-        map.insert(key.to_owned(), item.into());
-    }
+#[derive(Default, Deserialize)]
+struct Declared {
+    #[serde(default, deserialize_with = "or_default")]
+    servers: Map<String, Value>,
+}
+
+/// Does this config layer define `name`?
+fn declares(layer: &Value, name: &str) -> bool {
+    Layer::deserialize(layer).is_ok_and(|layer| has(&layer.mcp.servers, name))
 }
 
 fn config_error(error: &vis_config::ConfigError) -> io::Error {
@@ -162,23 +186,22 @@ impl Files {
         self.root.join(".mcp.json")
     }
 
-    fn mcp_json(&self) -> io::Result<Value> {
+    fn mcp_json(&self) -> io::Result<Map<String, Value>> {
         let path = self.mcp_json_path();
         if !path.is_file() {
-            return Ok(json!({}));
+            return Ok(Map::new());
         }
-        let value: Value = serde_json::from_str(&fs::read_to_string(&path)?)
-            .map_err(|error| argument(&format!("{} is not valid JSON: {error}", path.display())))?;
-        if !value.is_object() {
-            return Err(argument(&format!(
-                "{} is not a JSON object",
-                path.display()
-            )));
-        }
-        Ok(value)
+        serde_json::from_str(&fs::read_to_string(&path)?).map_err(|error| {
+            let problem = if error.is_data() {
+                "is not a JSON object".into()
+            } else {
+                format!("is not valid JSON: {error}")
+            };
+            argument(&format!("{} {problem}", path.display()))
+        })
     }
 
-    fn write_mcp_json(&self, value: &Value) -> io::Result<PathBuf> {
+    fn write_mcp_json(&self, value: &Map<String, Value>) -> io::Result<PathBuf> {
         let path = self.mcp_json_path();
         let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
         let temp = PathBuf::from(format!("{}.tmp", path.display()));
@@ -190,27 +213,23 @@ impl Files {
     /// Does `scope` itself define `name`? For `project`, only `.mcp.json` counts.
     /// `user` is `~/.vis/config.yml` and the `state.yml` of the gateway.
     pub(super) fn defines(&self, scope: &str, name: &str) -> io::Result<bool> {
-        let servers =
-            |config: &Config, tier| has(at(at(config.layer(tier), "mcp"), "servers"), name);
         Ok(match scope {
-            "local" => servers(&self.config()?, Tier::Overlay),
+            "local" => declares(self.config()?.layer(Tier::Overlay), name),
             "user" => {
                 let config = self.config()?;
-                servers(&config, Tier::GlobalYaml) || servers(&config, Tier::State)
+                declares(config.layer(Tier::GlobalYaml), name)
+                    || declares(config.layer(Tier::State), name)
             }
-            _ => has(at(&self.mcp_json()?, "mcpServers"), name),
+            _ => {
+                let servers = self.mcp_json()?.remove("mcpServers");
+                servers.is_some_and(|servers| servers.as_object().is_some_and(|m| has(m, name)))
+            }
         })
     }
 
     /// Is `name` declared for the project in `vis.yml`, not in `.mcp.json`?
     pub(super) fn in_project_yaml(&self, name: &str) -> io::Result<bool> {
-        Ok(has(
-            at(
-                at(self.config()?.layer(Tier::ProjectYaml), "mcp"),
-                "servers",
-            ),
-            name,
-        ))
+        Ok(declares(self.config()?.layer(Tier::ProjectYaml), name))
     }
 
     /// Save or, with no `spec`, delete `name` in `scope`. Returns the changed file.
@@ -239,13 +258,11 @@ impl Files {
             return Ok(self.overlay_path());
         }
         let mut raw = self.mcp_json()?;
-        if let Some(servers) = raw
-            .as_object_mut()
-            .and_then(|top| object(top, "mcpServers"))
-        {
+        if let Some(servers) = object(&mut raw, "mcpServers") {
             without(servers, name);
             if let Some(spec) = spec {
-                servers.insert(name.to_owned(), entry(spec));
+                let entry = json!(Entry::from(&Server::read(spec)?));
+                servers.insert(name.to_owned(), entry);
             }
         }
         self.write_mcp_json(&raw)
@@ -258,6 +275,7 @@ mod tests {
 
     #[test]
     fn claude_entries_keep_the_claude_mcp_shape() {
+        let entry = |spec: &Value| json!(Entry::from(&Server::read(spec).unwrap()));
         assert_eq!(
             entry(&json!({"transport":"stdio","command":"npx","args":["-y","x"]})),
             json!({"type":"stdio","command":"npx","args":["-y","x"],"env":{}})

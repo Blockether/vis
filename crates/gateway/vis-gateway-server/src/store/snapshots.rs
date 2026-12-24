@@ -204,7 +204,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(saved.0.user_request.as_deref(), Some("Check the receipt"));
-        assert_eq!(saved.0.content[0]["markdown"], "Checked");
+        assert_eq!(saved.0.content[0].prose(), Some("Checked"));
         assert_eq!(saved.0.input_tokens, 8);
         assert_eq!(saved.0.input_cache_read_tokens, 5);
         assert_eq!(saved.0.output_tokens, 2);

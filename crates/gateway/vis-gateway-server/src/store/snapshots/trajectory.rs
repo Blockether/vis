@@ -1,7 +1,6 @@
 use super::*;
 use serde::Deserialize as _;
 use std::collections::{BTreeMap, BTreeSet};
-use vis_contract::content::Block;
 use vis_gateway_core::snapshot::trajectory::{
     Budget, CacheWarm, Document, ExtraMetrics, File, Metrics, ModelCall, Parent, StoredTurn,
     Trajectory,
@@ -46,13 +45,6 @@ pub(super) fn run(
     let mut value = build.document(&top, info.as_ref(), 0)?.json;
     scrub.json(&mut value);
     Ok(Some(value))
-}
-
-fn answer(content: Value) -> Vec<Block> {
-    let Value::Array(blocks) = content else {
-        return Vec::new();
-    };
-    blocks.into_iter().filter_map(Block::read).collect()
 }
 
 fn warms(health: &Value) -> Vec<CacheWarm> {
@@ -147,7 +139,7 @@ impl Builder<'_> {
                 created_at: row.meta.created_at,
                 request: super::super::turn_request(&row),
                 files: files(&row.meta.id),
-                answer: answer(row.content),
+                answer: row.content,
                 input_tokens: row.input_tokens,
                 output_tokens: row.output_tokens,
                 cached_tokens: row.input_cache_read_tokens,

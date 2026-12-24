@@ -29,7 +29,7 @@ struct Identity {
 
 struct Cache {
     epoch: u64,
-    declarations: VecDeque<(Identity, Value, usize)>,
+    declarations: VecDeque<(Identity, Declaration, usize)>,
     bytes: usize,
 }
 
@@ -47,7 +47,7 @@ pub(in crate::host) fn clear() {
 }
 
 /// Keep a declaration, unless a reload cleared the cache after `epoch`.
-fn remember(epoch: u64, key: Identity, value: Value, size: usize) {
+fn remember(epoch: u64, key: Identity, value: Declaration, size: usize) {
     let mut cache = CACHE.lock();
     if cache.epoch != epoch {
         return;
@@ -156,7 +156,7 @@ fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snaps
         scratch,
         root,
         installed: source.directory.join(&source.entry),
-        declaration: Value::Null,
+        declaration: Declaration::default(),
         implementation: source.entry,
         native_entry: None,
         built_in: None,
@@ -179,7 +179,12 @@ async fn declaration(
     user: &Path,
     snapshot: &Snapshot,
     limits: Object,
-) -> io::Result<Value> {
+) -> io::Result<Declaration> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Answer {
+        declaration: Value,
+    }
     let run = snapshot.scratch.0.join("run");
     let mut boot = runtime.boot_paths();
     boot.push(snapshot.root.clone());
@@ -224,7 +229,7 @@ async fn declaration(
         if !cap.supports(DISCOVER) {
             return Err(bad("The runtime did not negotiate loose discovery."));
         }
-        let mut response = worker
+        let answer = worker
             .request(Frame::Discover(Discover {
                 package_dir: text(&snapshot.root)?.into(),
                 entry: snapshot.implementation.clone(),
@@ -237,43 +242,42 @@ async fn declaration(
             }))
             .await
             .map_err(|error| io::Error::other(error.message))?;
-        let declaration = response
-            .as_object_mut()
-            .filter(|row| row.len() == 1)
-            .and_then(|row| row.remove("declaration"))
-            .ok_or_else(|| bad("Use one discovery declaration."))?;
+        let Answer { declaration } =
+            Answer::deserialize(answer).map_err(|_| bad("Use one discovery declaration."))?;
         validate(
             &runtime.descriptor().id,
             &snapshot.implementation,
-            &declaration,
-        )?;
-        Ok(declaration)
+            declaration,
+        )
     }
     .await;
     let _ = worker.request(Frame::Stop {}).await;
     answer
 }
 
-fn validate(runtime: &str, entry: &str, declaration: &Value) -> io::Result<()> {
-    if !rules::accepts(declaration) {
-        let part = rules::broken_part(declaration);
+fn validate(runtime: &str, entry: &str, declaration: Value) -> io::Result<Declaration> {
+    if !rules::accepts(&declaration) {
+        let part = rules::broken_part(&declaration);
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{part} does not follow the extension contract."),
         ));
     }
+    let declaration = Declaration::read(declaration)?;
+    let own = Implementation::Entry(entry.to_owned());
+    let selected = &declaration.implementations;
     if declaration
+        .json
         .get("runtime")
         .is_some_and(|value| value != runtime)
-        || declaration["implementations"]
-            .as_object()
-            .is_none_or(|rows| rows.len() != 1 || rows.get(runtime).is_none_or(|e| e != entry))
+        || selected.len() != 1
+        || selected.get(runtime) != Some(&own)
     {
         return Err(bad(
             "A discovered declaration must select its own source file.",
         ));
     }
-    Ok(())
+    Ok(declaration)
 }
 
 pub(super) async fn pick(
@@ -386,28 +390,29 @@ pub(super) async fn pick(
                     continue;
                 }
             };
-            let size = serde_json::to_vec(&value)?.len();
+            let size = serde_json::to_vec(&value.json)?.len();
             remember(epoch, key.clone(), value.clone(), size);
             value
         };
-        let Some(name) = snapshot.declaration["name"].as_str() else {
+        let name = snapshot.name().to_owned();
+        if name.is_empty() {
             failed.push(LoadFailure::new(
                 None,
                 Some(key.file),
                 &"The extension declaration has no name.",
             ));
             continue;
-        };
+        }
         snapshot.loose_review = Some((
             home.to_owned(),
             loose_review::Identity {
                 path: key.file,
                 source_digest: key.source,
                 runtime_digest: key.release,
-                extension: name.to_owned(),
+                extension: name.clone(),
             },
         ));
-        selected.insert(name.to_owned(), snapshot);
+        selected.insert(name, snapshot);
     }
     Ok((selected.into_values().collect(), failed))
 }
@@ -430,19 +435,14 @@ pub(in crate::host) async fn names(
     let runtime = interpreter::bind_scope(runtime.clone(), &home).await?;
     let (rows, _) = pick(&home, &user, session_root, realm, &runtime, resources).await?;
     for row in rows {
-        if let Some(name) = row.declaration["name"].as_str() {
-            names.extensions.push(name.into());
-        }
-        names.symbols.extend(
-            declared_tools(&row.declaration).filter_map(|(group, tool)| {
-                let id = tool["id"].as_str()?;
-                Some(
-                    group
-                        .map_or_else(|| id.into(), |group| format!("{group}.{id}"))
-                        .replace('-', "_"),
-                )
-            }),
-        );
+        names.extensions.push(row.name().to_owned());
+        let tools = row.declaration.all_tools().map(|(group, tool)| {
+            let id = &tool.id;
+            group
+                .map_or_else(|| id.clone(), |group| format!("{group}.{id}"))
+                .replace('-', "_")
+        });
+        names.symbols.extend(tools);
     }
     Ok(())
 }

@@ -4,10 +4,11 @@
 use super::{
     Found, Login, Reply, SignIn, Target, client_auth, client_auth_method, dpop, error_code, now,
     protected, refuse,
-    shapes::{ClientAuth, Grant, ServerMeta, TokenAnswer},
+    shapes::{ClientAuth, ServerMeta, TokenAnswer},
     signed_in, wants_dpop,
 };
 use std::path::PathBuf;
+use vis_contract::config::McpGrant;
 use vis_gateway_core::{
     ApiError,
     mcp::{Definition, fault},
@@ -72,7 +73,7 @@ struct Request<'a> {
     owner: &'a SettingOwner,
     server: &'a str,
     target: &'a Target,
-    grant: Grant,
+    grant: McpGrant,
     found: &'a Found,
     scope: Option<&'a str>,
 }
@@ -91,7 +92,7 @@ impl Request<'_> {
             return Ok(value.into());
         }
         let path = file.ok_or_else(|| {
-            let grant = self.grant.wire();
+            let grant = self.grant.word();
             self.failure(&format!("`auth` has no `{key}` for the grant `{grant}`."))
         })?;
         if *self.owner != SettingOwner::Global {
@@ -126,7 +127,7 @@ impl Request<'_> {
         let auth = &self.target.auth;
         let pem = self.text(key).await?;
         let client = auth.client_id.as_deref().ok_or_else(|| {
-            let grant = self.grant.wire();
+            let grant = self.grant.word();
             self.failure(&format!(
                 "`auth` has no `client_id` for the grant `{grant}`."
             ))
@@ -270,8 +271,8 @@ impl Login {
         };
         let (client, headers) = request.client(endpoint).await?;
         let assertion = match grant {
-            Grant::ClientCredentials => None,
-            Grant::JwtBearer => {
+            McpGrant::ClientCredentials => None,
+            McpGrant::JwtBearer => {
                 let secret = Secret {
                     key: "assertion",
                     text: auth.assertion.as_ref(),
@@ -279,7 +280,7 @@ impl Login {
                 };
                 Some(request.text(secret).await?)
             }
-            Grant::EnterpriseManaged => Some(self.id_jag(&request).await?),
+            McpGrant::EnterpriseManaged => Some(self.id_jag(&request).await?),
         };
         let mut fields: Vec<(&str, &str)> = client
             .iter()

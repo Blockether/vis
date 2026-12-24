@@ -22,8 +22,9 @@ pub(in crate::host) use relay::release_session;
 pub(super) use relay::{Relay, WorkerPeer};
 pub(in crate::host) use ui_media::reply as ui_media_fields;
 
-use crate::store::NativeStore;
-use serde_json::{Value, json};
+use crate::{host::extensions::package::gateway_call::shaped, store::NativeStore};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -31,9 +32,27 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use vis_gateway_core::{extensions::AuthPrint, turns::State};
+use vis_gateway_core::{ApiError, extensions::AuthPrint, turns::State};
 use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{CallId, HostResult};
+
+/// The refusal of the gateway as the answer of a service.
+pub(super) fn refusal(error: &ApiError) -> HostResult {
+    HostResult::Error {
+        error: error.message().into(),
+        error_data: Some(error.fields()),
+        cancelled: None,
+    }
+}
+
+/// The refusal of a service that has only a text.
+fn problem(error: impl Into<String>) -> HostResult {
+    HostResult::Error {
+        error: error.into(),
+        error_data: None,
+        cancelled: None,
+    }
+}
 
 /// The ID is minted for this extension worker, not supplied by the session guest.
 #[derive(Clone, Default)]
@@ -192,29 +211,47 @@ impl Service {
         })
     }
 
-    fn operation(self, mut payload: Value) -> Option<State> {
-        if payload.is_null() {
-            return match self {
-                Self::Keys | Self::Items => Some(State::List),
-                Self::Clear => Some(State::Clear),
-                _ => None,
-            };
-        }
-        let fields = payload.as_object_mut()?;
-        let key = |fields: &mut serde_json::Map<String, Value>| {
-            let key = fields.remove("key")?;
-            Some(key.as_str().filter(|s| !s.trim().is_empty())?.to_owned())
+    fn operation(self, payload: Value) -> Option<State> {
+        let key = |payload| {
+            let Key { key } = shaped(payload)?;
+            (!key.trim().is_empty()).then_some(key)
         };
-        let operation = match self {
-            Self::Get => State::Get(key(fields)?),
-            Self::Set => State::Set(key(fields)?, fields.remove("value")?),
-            Self::Delete => State::Delete(key(fields)?),
-            Self::Update => State::Update(fields.remove("values")?.as_object()?.clone()),
-            Self::Pop => State::Pop(key(fields)?, Value::Null),
+        Some(match self {
+            Self::Keys | Self::Items if payload.is_null() => State::List,
+            Self::Clear if payload.is_null() => State::Clear,
+            Self::Get => State::Get(key(payload)?),
+            Self::Set => {
+                let Entry { key, value } = shaped(payload)?;
+                State::Set(Some(key).filter(|key| !key.trim().is_empty())?, value)
+            }
+            Self::Delete => State::Delete(key(payload)?),
+            Self::Update => State::Update(shaped::<Entries>(payload)?.values),
+            Self::Pop => State::Pop(key(payload)?, Value::Null),
             _ => return None,
-        };
-        fields.is_empty().then_some(operation)
+        })
     }
+}
+
+/// The payload of the state services that name one key.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Key {
+    key: String,
+}
+
+/// The payload of `state-set_service`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    key: String,
+    value: Value,
+}
+
+/// The payload of `state-update_service`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entries {
+    values: Map<String, Value>,
 }
 
 impl Services {
@@ -289,14 +326,8 @@ impl Services {
         self
     }
 
-    pub(super) fn with_host_env(mut self, names: &Value) -> Self {
-        self.host_env = names
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
+    pub(super) fn with_host_env(mut self, names: &[String]) -> Self {
+        self.host_env = names.to_vec();
         self
     }
 
@@ -424,7 +455,7 @@ impl HostCalls for Services {
             return Err(HostFailure);
         }
         let verdict = matches!(service, Service::Interactive(interactive::Door::Input))
-            && payload["op"] == "validate";
+            && input::is_verdict(&payload);
         if !verdict && self.extension_reply_is_masked(&request.active_block, &payload) {
             return Err(HostFailure);
         }
@@ -492,11 +523,9 @@ impl HostCalls for Services {
             Service::HostEnv => {
                 let name = payload.as_str().ok_or(HostFailure)?;
                 if !self.host_env.iter().any(|allowed| allowed == name) {
-                    return Ok(HostResult::Error {
-                        error: "Declare the environment name in the extension contract.".into(),
-                        error_data: None,
-                        cancelled: None,
-                    });
+                    return Ok(problem(
+                        "Declare the environment name in the extension contract.",
+                    ));
                 }
                 json!(std::env::var(name).ok())
             }
@@ -550,13 +579,7 @@ impl HostCalls for Services {
                 };
                 match ui_media::reply(rule.as_str().ok_or(HostFailure)?, request) {
                     Ok(value) => value,
-                    Err(error) => {
-                        return Ok(HostResult::Error {
-                            error,
-                            error_data: None,
-                            cancelled: None,
-                        });
-                    }
+                    Err(error) => return Ok(problem(error)),
                 }
             }
             Service::ContractProblems => {
@@ -571,13 +594,7 @@ impl HostCalls for Services {
                 );
                 match contracts::problems(name, definition, value) {
                     Ok(lines) => json!(lines),
-                    Err(error) => {
-                        return Ok(HostResult::Error {
-                            error,
-                            error_data: None,
-                            cancelled: None,
-                        });
-                    }
+                    Err(error) => return Ok(problem(error)),
                 }
             }
             Service::Caller if payload.is_null() => {
@@ -588,7 +605,7 @@ impl HostCalls for Services {
                     .extension_caller(sid, run)
                     .map_err(|_| HostFailure)?
             }
-            Service::Setting => self.settings.as_ref().ok_or(HostFailure)?.read(&payload)?,
+            Service::Setting => self.settings.as_ref().ok_or(HostFailure)?.read(payload)?,
             Service::SettingRoot => self.settings.as_ref().ok_or(HostFailure)?.root(&payload)?,
             Service::SessionRoot => self
                 .settings

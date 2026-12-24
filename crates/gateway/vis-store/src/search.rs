@@ -17,9 +17,9 @@ pub struct SearchHit {
     pub side: SearchSide,
     pub snippet: Option<String>,
     pub at: i64,
-    pub request_kind: RequestKind,
+    pub request_kind: vis_contract::gateway::RequestKind,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub council: Option<CouncilTurn>,
+    pub council: Option<vis_contract::gateway::TurnCouncil>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

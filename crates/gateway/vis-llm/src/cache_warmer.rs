@@ -4,6 +4,7 @@ use crate::pricing::{self, Breakdown};
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
+use vis_contract::provider::Pricing;
 use vis_engine::driver::Cancel;
 use vis_llm_providers::{
     canonical::{CacheTtl, Route, Usage},
@@ -64,7 +65,7 @@ pub(crate) struct Savings(f64);
 
 impl Savings {
     pub fn new(
-        rates: &Value,
+        rates: &Pricing,
         input: u64,
         cached: u64,
         write_ttl: Option<CacheTtl>,

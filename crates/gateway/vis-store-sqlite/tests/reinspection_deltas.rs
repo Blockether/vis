@@ -1,4 +1,5 @@
 use serde_json::json;
+use vis_contract::gateway::StepError;
 use vis_store::{
     FinishTurn, IterationStore, NewIteration, NewSession, NewTurn, SessionStore, TurnStatus,
     TurnStore,
@@ -27,7 +28,7 @@ fn turn(db: &SqliteStore, sid: &str) -> (String, String) {
 fn append(db: &SqliteStore, id: &str, failed: bool) {
     db.iteration_append(&NewIteration {
         turn_id: id.into(),
-        error: failed.then(|| json!({"message":"failed"})),
+        error: failed.then(|| StepError::new("failed")),
         ..Default::default()
     })
     .unwrap();

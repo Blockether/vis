@@ -1,7 +1,11 @@
 //! Host admission, execution and read port for session turns.
 use crate::{ApiError, Response, services::ApiFuture, store::SessionFacts};
-use serde_json::{Value, json};
-use vis_contract::council::{CouncilEntry, CouncilOrigin};
+use serde_json::Value;
+use vis_contract::{
+    council::{CouncilEntry, CouncilOrigin},
+    gateway::{Turn, TurnStatus},
+    nullable::Nullable,
+};
 
 pub mod slashes;
 
@@ -212,33 +216,18 @@ pub enum State {
     Pop(String, Value),
 }
 
-/// Apply the public terminal-turn shape to an owned turn detail.
-pub fn terminal_fields(row: &mut Value, rate: Option<f64>) {
-    for key in ["provider", "model"] {
-        row[key] = row["cost"][key].clone();
+/// Add what a turn detail tells about a turn that ended.
+pub fn terminal_fields(turn: &mut Turn, rate: Option<f64>) {
+    let cost = turn.cost.as_ref();
+    turn.provider = cost.and_then(|cost| cost.provider.clone()).into();
+    turn.model = cost.and_then(|cost| cost.model.clone()).into();
+    if let Some(tokens) = &mut turn.tokens {
+        tokens.total = Some(tokens.input.saturating_add(tokens.output));
     }
-    let input = row["tokens"]["input"].as_i64().unwrap_or_default();
-    let output = row["tokens"]["output"].as_i64().unwrap_or_default();
-    row["tokens"] = json!({"input":input,"output":output,
-        "cache_created":row["tokens"]["cache_created"].as_i64().unwrap_or_default(),
-        "cached":row["tokens"]["cached"].as_i64().unwrap_or_default(),
-        "total":input.saturating_add(output)});
-    row["is_needs_input"] = json!(row["status"] == "suspended");
-    row["tokens_per_second"] = json!(rate);
-    if let Some(fields) = row.as_object_mut() {
-        for key in [
-            "error",
-            "eval",
-            "llm_selected",
-            "llm_actual",
-            "is_llm_fallback",
-            "llm_routing_trace",
-            "utilization",
-        ] {
-            fields.entry(key).or_insert(Value::Null);
-        }
-        if fields.get("council") == Some(&Value::Null) {
-            fields.shift_remove("council");
-        }
+    let is_asked = turn.is_needs_input == Some(true);
+    turn.is_needs_input = Some(is_asked || turn.status == TurnStatus::Suspended);
+    turn.tokens_per_second = rate.into();
+    if turn.council == Nullable::Null {
+        turn.council = Nullable::Absent;
     }
 }

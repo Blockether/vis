@@ -1,6 +1,5 @@
-use crate::catalog::Digest;
+use crate::catalog::{Asset, Digest, Pin};
 use crate::{env_path, lock, nonce};
-use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
@@ -10,12 +9,16 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use vis_contract::{
+    nullable::Nullable,
+    voice::{SpeechModelState, SpeechModelStatus},
+};
 
 #[derive(Debug)]
 pub(crate) struct Assets {
     root: PathBuf,
-    manifest: Vec<Value>,
-    downloads: Mutex<HashMap<String, Value>>,
+    manifest: Vec<Asset>,
+    downloads: Mutex<HashMap<String, SpeechModelState>>,
 }
 
 impl Assets {
@@ -31,23 +34,19 @@ impl Assets {
         }
     }
 
-    pub(crate) fn all(&self) -> &[Value] {
-        &self.manifest
-    }
-
     #[expect(
         clippy::expect_used,
         reason = "Callers pass ID constants that the embedded manifest contains"
     )]
-    pub(crate) fn entry(&self, id: &str) -> &Value {
-        self.all()
+    pub(crate) fn entry(&self, id: &str) -> &Asset {
+        self.manifest
             .iter()
-            .find(|row| row["id"] == id)
+            .find(|row| row.id == id)
             .expect("known asset")
     }
 
-    pub(crate) fn dir(&self, asset: &Value) -> PathBuf {
-        self.root.join(field(asset, "install-dir"))
+    pub(crate) fn dir(&self, asset: &Asset) -> PathBuf {
+        self.root.join(&asset.install_dir)
     }
 
     pub(crate) fn spoken_sample(&self, engine: &str, file: &str) -> PathBuf {
@@ -56,7 +55,7 @@ impl Assets {
             .join(file)
     }
 
-    pub(crate) fn required(&self, engine: &str) -> Result<Vec<&Value>, String> {
+    pub(crate) fn required(&self, engine: &str) -> Result<Vec<&Asset>, String> {
         let assets = match engine {
             crate::asr::ENGINE => {
                 vec![self.entry(crate::asr::ASSET), self.entry(crate::vad::ASSET)]
@@ -66,11 +65,11 @@ impl Assets {
         Ok(assets)
     }
 
-    pub(crate) fn installed(&self, asset: &Value) -> bool {
+    pub(crate) fn installed(&self, asset: &Asset) -> bool {
         complete(asset, &self.dir(asset))
     }
 
-    pub(crate) fn state(&self, needed: &[&Value], native_ready: bool) -> Value {
+    pub(crate) fn state(&self, needed: &[&Asset], native_ready: bool) -> SpeechModelState {
         let jobs = lock(&self.downloads);
         let count = needed.len().saturating_add(usize::from(native_ready));
         let mut ready = usize::from(native_ready);
@@ -80,25 +79,25 @@ impl Assets {
             if self.installed(asset) {
                 ready = ready.saturating_add(1);
                 progress = progress.saturating_add(100);
-            } else if let Some(row) = jobs.get(field(asset, "id")) {
-                if row["status"] == "failed" {
+            } else if let Some(row) = jobs.get(&asset.id) {
+                if row.status == SpeechModelStatus::Failed {
                     return row.clone();
                 }
-                progress = progress.saturating_add(row["progress"].as_u64().unwrap_or_default());
-                phase = phase.or(row["phase"].as_str());
+                progress = progress.saturating_add(row.progress.unwrap_or_default());
+                phase = phase.or(row.phase.as_deref());
             }
         }
         if ready == count {
-            json!({"status":"ready"})
+            SpeechModelState::new(SpeechModelStatus::Ready)
         } else if let Some(phase) = phase {
-            json!({"status":"downloading", "phase":phase, "progress": progress / count as u64})
+            transfer(phase, progress / count as u64)
         } else {
-            json!({"status":"absent"})
+            SpeechModelState::new(SpeechModelStatus::Absent)
         }
     }
 
-    pub(crate) fn start(self: &Arc<Self>, asset: &Value) {
-        let id = field(asset, "id").to_owned();
+    pub(crate) fn start(self: &Arc<Self>, asset: &Asset) {
+        let id = asset.id.clone();
         let mut jobs = lock(&self.downloads);
         let ready = self.installed(asset)
             && (transcription_license(asset).is_none()
@@ -109,7 +108,7 @@ impl Assets {
         if ready
             || jobs
                 .get(&id)
-                .is_some_and(|job| job["status"] == "downloading")
+                .is_some_and(|job| job.status == SpeechModelStatus::Downloading)
         {
             return;
         }
@@ -125,30 +124,15 @@ impl Assets {
             if result.is_ok() {
                 jobs.remove(&id);
             } else {
-                jobs.insert(id.clone(), json!({"status":"failed", "error":format!("Could not install {id} from any source")}));
+                let error = format!("Could not install {id} from any source");
+                jobs.insert(id, failed(error));
             }
         });
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "The embedded manifest is checked in and pinned, never user input"
-)]
-pub(crate) fn field<'a>(value: &'a Value, key: &str) -> &'a str {
-    value[key].as_str().expect("pinned manifest string")
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "The embedded manifest is checked in and pinned, never user input"
-)]
-pub(crate) fn rows<'a>(value: &'a Value, key: &str) -> &'a Vec<Value> {
-    value[key].as_array().expect("pinned manifest array")
-}
-
-fn transcription_license(asset: &Value) -> Option<&'static [u8]> {
-    match asset["id"].as_str()? {
+fn transcription_license(asset: &Asset) -> Option<&'static [u8]> {
+    match asset.id.as_str() {
         crate::asr::ASSET => Some(include_bytes!("../licenses/gigaam.txt")),
         crate::vad::ASSET => Some(include_bytes!("../licenses/fireredvad.txt")),
         _ => None,
@@ -161,35 +145,28 @@ fn matches_text(path: &Path, text: &[u8]) -> bool {
         && fs::read(path).is_ok_and(|bytes| bytes == text)
 }
 
-pub(crate) fn complete(asset: &Value, dir: &Path) -> bool {
+pub(crate) fn complete(asset: &Asset, dir: &Path) -> bool {
     inventory_present(asset, dir)
         && transcription_license(asset)
             .is_none_or(|text| matches_text(&dir.join("LICENSE.txt"), text))
 }
 
 // The C API distinguishes incomplete downloads from same-size corrupt files.
-pub(crate) fn inventory_present(asset: &Value, dir: &Path) -> bool {
-    let revision = asset["revision"].as_str();
+pub(crate) fn inventory_present(asset: &Asset, dir: &Path) -> bool {
+    let revision = asset.revision.as_deref();
     if let Some(revision) = revision
         && !fs::read_to_string(dir.join(".vis-verified")).is_ok_and(|text| text.trim() == revision)
     {
         return false;
     }
     // Both transcription models have a fixed inventory but no revision receipt.
-    if revision.is_some()
-        || matches!(
-            asset["id"].as_str(),
-            Some(crate::asr::ASSET | crate::vad::ASSET)
-        )
-    {
-        let files = rows(&asset["sources"][0], "files");
-        return rows(asset, "requires").iter().all(|name| {
-            let Some(path) = name.as_str().map(|name| dir.join(name)) else {
-                return false;
-            };
-            files
+    if revision.is_some() || matches!(asset.id.as_str(), crate::asr::ASSET | crate::vad::ASSET) {
+        return asset.requires.iter().all(|name| {
+            let path = dir.join(name);
+            asset
+                .files()
                 .iter()
-                .find(|file| file["path"] == *name)
+                .find(|file| file.path == *name)
                 .is_some_and(|file| {
                     // Speech models may link to a shared cache. Revision receipts cover regular files only.
                     let metadata = if revision.is_some() {
@@ -198,23 +175,20 @@ pub(crate) fn inventory_present(asset: &Value, dir: &Path) -> bool {
                         fs::metadata(path)
                     };
                     metadata.is_ok_and(|metadata| {
-                        metadata.is_file() && Some(metadata.len()) == file["bytes"].as_u64()
+                        metadata.is_file() && Some(metadata.len()) == file.bytes
                     })
                 })
         });
     }
-    rows(asset, "requires")
-        .iter()
-        .all(|file| file.as_str().is_some_and(|file| dir.join(file).is_file()))
+    asset.requires.iter().all(|file| dir.join(file).is_file())
 }
 
-fn model_notice(asset: &Value) -> String {
-    let file = &asset["sources"][0]["files"][0];
+fn model_notice(asset: &Asset) -> String {
     format!(
         "Modified file: {}\n{}\nSource: {}\n",
-        field(file, "path"),
-        field(asset, "attribution"),
-        field(asset, "source-url")
+        asset.files().first().map_or("", |file| &file.path),
+        asset.attribution,
+        asset.source_url.as_deref().unwrap_or_default()
     )
 }
 
@@ -233,15 +207,26 @@ fn publish_text(dir: &Path, name: &str, text: &[u8]) -> io::Result<()> {
     result
 }
 
-fn publish_credits(asset: &Value, dir: &Path) -> io::Result<()> {
+fn publish_credits(asset: &Asset, dir: &Path) -> io::Result<()> {
     if transcription_license(asset).is_some() {
         publish_text(dir, "MODEL-NOTICE.txt", model_notice(asset).as_bytes())?;
     }
     Ok(())
 }
 
-fn transfer(phase: &str, progress: u64) -> Value {
-    json!({"status":"downloading", "phase":phase, "progress": progress})
+fn transfer(phase: &str, progress: u64) -> SpeechModelState {
+    SpeechModelState {
+        phase: Some(phase.to_owned()),
+        progress: Some(progress),
+        ..SpeechModelState::new(SpeechModelStatus::Downloading)
+    }
+}
+
+pub(crate) fn failed(error: String) -> SpeechModelState {
+    SpeechModelState {
+        error: Nullable::Value(error),
+        ..SpeechModelState::new(SpeechModelStatus::Failed)
+    }
 }
 
 pub(crate) struct Scratch(pub(crate) PathBuf);
@@ -252,7 +237,7 @@ impl Drop for Scratch {
 }
 
 pub(crate) fn install(
-    asset: &Value,
+    asset: &Asset,
     destination: &Path,
     mut report: impl FnMut(&str, u64),
 ) -> io::Result<()> {
@@ -260,7 +245,7 @@ pub(crate) fn install(
         .parent()
         .ok_or_else(|| io::Error::other("Invalid model directory"))?;
     fs::create_dir_all(parent)?;
-    let partials = parent.join(".vis-downloads").join(field(asset, "id"));
+    let partials = parent.join(".vis-downloads").join(&asset.id);
     fs::create_dir_all(&partials)?;
     // Keep the lock file so two gateways always lock the same file.
     let lock = OpenOptions::new()
@@ -271,11 +256,10 @@ pub(crate) fn install(
     lock.lock()?;
     if let Some(text) = transcription_license(asset)
         && !matches_text(&destination.join("LICENSE.txt"), text)
+        && let Some(weight) = asset.files().first()
+        && pinned(&destination.join(&weight.path), weight)?
     {
-        let weight = &asset["sources"][0]["files"][0];
-        if pinned(&destination.join(field(weight, "path")), weight)? {
-            publish_text(destination, "LICENSE.txt", text)?;
-        }
+        publish_text(destination, "LICENSE.txt", text)?;
     }
     if complete(asset, destination) {
         return publish_credits(asset, destination);
@@ -287,57 +271,52 @@ pub(crate) fn install(
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())
         .find(|token| bearer_token(token));
-    let candidates = rows(asset, "sources");
-    let gated = |source: &&Value| source["is-token-required"] == true;
-    for source in candidates
+    let (gated, open): (Vec<_>, Vec<_>) = asset
+        .sources
         .iter()
-        .filter(gated)
-        .filter(|_| token.is_some())
-        .chain(candidates.iter().filter(|source| !gated(source)))
-    {
+        .partition(|source| source.is_token_required);
+    let gated = gated.into_iter().filter(|_| token.is_some());
+    for source in gated.chain(open) {
         let http = Transfer {
-            token: token.as_deref().filter(|_| gated(&source)),
+            token: token.as_deref().filter(|_| source.is_token_required),
             #[cfg(test)]
             loopback: false,
         };
         let _ = fs::remove_dir_all(&files);
         fs::create_dir(&files)?;
-        let result = if source["kind"] == "archive" {
-            cached(source, &partials, http, |bytes| {
-                report("downloading", percent(bytes, source) * 9 / 10)
+        let result = if let Some(archive) = source.archive() {
+            cached(&archive, &partials, http, |bytes| {
+                report("downloading", percent(bytes, &archive) * 9 / 10)
             })
             .and_then(|archive| {
                 // The pinned digest above authenticates every archive member.
                 extract(&archive, &files, |progress| report("extracting", progress))
             })
         } else {
-            let items = rows(source, "files");
-            let total = items
-                .iter()
-                .map(|r| r["bytes"].as_u64().unwrap_or(0))
-                .sum::<u64>()
-                .max(1);
+            let items = &source.files;
+            let total: u64 = items.iter().filter_map(|file| file.bytes).sum();
+            let total = total.max(1);
             let mut done = 0u64;
             items.iter().try_for_each(|file| {
                 let part = cached(file, &partials, http, |bytes| {
-                    let weight = file["bytes"].as_u64().unwrap_or_default();
+                    let weight = file.bytes.unwrap_or_default();
                     report("downloading", {
                         let part = weight.saturating_mul(percent(bytes, file)) / 100;
                         share(done.saturating_add(part), total)
                     });
                 })?;
-                let output = files.join(field(file, "path"));
+                let output = files.join(&file.path);
                 if let Some(parent) = output.parent() {
                     fs::create_dir_all(parent)?;
                 }
                 if fs::hard_link(&part, &output).is_err() {
                     fs::copy(part, output)?;
                 }
-                done = done.saturating_add(file["bytes"].as_u64().unwrap_or(0));
+                done = done.saturating_add(file.bytes.unwrap_or_default());
                 Ok::<_, io::Error>(())
             })
         };
-        let nested = files.join(field(asset, "install-dir"));
+        let nested = files.join(&asset.install_dir);
         let content = if nested.is_dir() {
             nested
         } else {
@@ -346,7 +325,7 @@ pub(crate) fn install(
         if result.is_err() {
             continue;
         }
-        if let Some(revision) = asset["revision"].as_str() {
+        if let Some(revision) = &asset.revision {
             fs::write(content.join(".vis-verified"), format!("{revision}\n"))?;
         }
         if complete(asset, &content) {
@@ -419,8 +398,8 @@ fn extract(path: &Path, destination: &Path, mut report: impl FnMut(u64)) -> io::
     }
 }
 
-fn percent(bytes: u64, source: &Value) -> u64 {
-    share(bytes, source["bytes"].as_u64().unwrap_or(1))
+fn percent(bytes: u64, source: &Pin) -> u64 {
+    share(bytes, source.bytes.unwrap_or(1))
 }
 
 /// The percentage of `total` that is done. It stays below 100 until the work ends.
@@ -474,7 +453,7 @@ pub(crate) fn loopback() -> Transfer<'static> {
 
 /// Keep a verified copy of `source` in `directory`, resuming a partial transfer.
 pub(crate) fn fetch(
-    source: &Value,
+    source: &Pin,
     directory: &Path,
     http: Transfer<'_>,
     progress: impl FnMut(u64),
@@ -483,23 +462,23 @@ pub(crate) fn fetch(
 }
 
 /// Check a file against the size and digest pinned for it.
-pub(crate) fn pinned(path: &Path, source: &Value) -> io::Result<bool> {
-    let bytes = source["bytes"].as_u64();
+pub(crate) fn pinned(path: &Path, source: &Pin) -> io::Result<bool> {
+    let bytes = source.bytes;
     if bytes.is_some_and(|bytes| fs::metadata(path).map_or(true, |meta| meta.len() != bytes)) {
         return Ok(false);
     }
-    Ok(model_digest(path)?.matches(bytes, field(source, "sha256")))
+    Ok(model_digest(path)?.matches(bytes, &source.sha256))
 }
 
 fn cached(
-    source: &Value,
+    source: &Pin,
     directory: &Path,
     http: Transfer<'_>,
     mut progress: impl FnMut(u64),
 ) -> io::Result<PathBuf> {
-    let expected = field(source, "sha256");
+    let expected = &source.sha256;
     let path = directory.join(format!("{expected}.part"));
-    let total = source["bytes"].as_u64().filter(|n| *n > 0);
+    let total = source.bytes.filter(|n| *n > 0);
     let partial = fs::symlink_metadata(&path)
         .ok()
         .filter(|metadata| metadata.is_file());
@@ -524,7 +503,7 @@ fn cached(
 }
 
 fn transfer_file(
-    source: &Value,
+    source: &Pin,
     dest: &Path,
     resume: bool,
     http: Transfer<'_>,
@@ -540,7 +519,7 @@ fn transfer_file(
             Err(err) => return Err(err),
         }
     }
-    let url = field(source, "url");
+    let url = &source.url;
     if http
         .token
         .is_some_and(|token| !bearer_token(token) || !http.accepts_token(url))
@@ -615,7 +594,7 @@ fn transfer_file(
     }
 }
 
-fn verify_transfer(source: &Value, dest: &Path, success: bool) -> io::Result<()> {
+fn verify_transfer(source: &Pin, dest: &Path, success: bool) -> io::Result<()> {
     if !success {
         return Err(io::Error::other("Model download failed"));
     }
@@ -646,6 +625,15 @@ fn model_digest(dest: &Path) -> io::Result<Digest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::Source;
+
+    fn pin(path: &str, bytes: usize) -> Pin {
+        Pin {
+            path: path.into(),
+            bytes: Some(bytes as u64),
+            ..Pin::default()
+        }
+    }
 
     #[test]
     fn cached_model_checks_the_digest_and_removes_bad_bytes() {
@@ -658,8 +646,11 @@ mod tests {
         let expected = vis_codec::etag::sha256_hex(bytes);
         let cached_path = scratch.0.join(format!("{expected}.part"));
         fs::rename(&part, &cached_path).unwrap();
-        let asset =
-            json!({"url": "https://invalid.invalid", "sha256": expected, "bytes": bytes.len()});
+        let asset = Pin {
+            url: "https://invalid.invalid".into(),
+            sha256: expected,
+            ..pin("", bytes.len())
+        };
         assert_eq!(
             cached(&asset, &scratch.0, Transfer::default(), |n| assert_eq!(
                 n,
@@ -676,7 +667,7 @@ mod tests {
         assert!(cached_path.exists());
         fs::write(&cached_path, bytes).unwrap();
         let mut wrong_size = asset;
-        wrong_size["bytes"] = json!(bytes.len() + 1);
+        wrong_size.bytes = Some(bytes.len() as u64 + 1);
         assert!(verify_transfer(&wrong_size, &cached_path, true).is_err());
         assert!(!cached_path.exists());
     }
@@ -697,13 +688,14 @@ mod tests {
         ] {
             let mut fixture = store.entry(id).clone();
             let bytes = b"fixture weights";
-            fixture["sources"][0]["files"][0]["bytes"] = json!(bytes.len());
-            fixture["sources"][0]["files"][0]["sha256"] = json!(vis_codec::etag::sha256_hex(bytes));
+            let weight = &mut fixture.sources[0].files[0];
+            weight.bytes = Some(bytes.len() as u64);
+            weight.sha256 = vis_codec::etag::sha256_hex(bytes);
             let asset = &fixture;
             let dir = store.dir(asset);
             fs::create_dir_all(&dir).unwrap();
-            let weight = &asset["sources"][0]["files"][0];
-            let weights = dir.join(field(weight, "path"));
+            let weight = &asset.files()[0];
+            let weights = dir.join(&weight.path);
             fs::write(&weights, bytes).unwrap();
             let path = dir.join("LICENSE.txt");
             assert!(!store.installed(asset));
@@ -712,13 +704,13 @@ mod tests {
             install(asset, &dir, |_, _| panic!("no transfer needed")).unwrap();
             assert!(store.installed(asset));
             assert_eq!(fs::read(&path).unwrap(), license);
-            assert!(pinned(&path, &asset["sources"][0]["files"][1]).unwrap());
+            assert!(pinned(&path, &asset.files()[1]).unwrap());
             fs::remove_file(dir.join("MODEL-NOTICE.txt")).unwrap();
             install(asset, &dir, |_, _| panic!("no transfer needed")).unwrap();
             assert_eq!(fs::read(&weights).unwrap(), bytes);
             let notice = fs::read_to_string(dir.join("MODEL-NOTICE.txt")).unwrap();
-            assert!(notice.contains(field(asset, "attribution")));
-            assert!(notice.contains(field(weight, "path")));
+            assert!(notice.contains(&asset.attribution));
+            assert!(notice.contains(&weight.path));
         }
     }
 
@@ -729,10 +721,10 @@ mod tests {
         let vad = store.entry(crate::vad::ASSET);
         let dir = store.dir(vad);
         fs::create_dir_all(&dir).unwrap();
-        for file in rows(&vad["sources"][0], "files") {
-            File::create(dir.join(field(file, "path")))
+        for file in vad.files() {
+            File::create(dir.join(&file.path))
                 .unwrap()
-                .set_len(file["bytes"].as_u64().unwrap())
+                .set_len(file.bytes.unwrap())
                 .unwrap();
         }
         fs::write(
@@ -756,12 +748,15 @@ mod tests {
     fn revisioned_pack_needs_its_receipt_and_both_pinned_sizes() {
         let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
         fs::create_dir(&scratch.0).unwrap();
-        let asset = json!({
-            "revision": "pinned", "requires": ["model.gguf", "mmproj.gguf"],
-            "sources": [{"files": [
-                {"path": "model.gguf", "bytes": 5}, {"path": "mmproj.gguf", "bytes": 6}
-            ]}]
-        });
+        let asset = Asset {
+            revision: Some("pinned".into()),
+            requires: vec!["model.gguf".into(), "mmproj.gguf".into()],
+            sources: vec![Source {
+                files: vec![pin("model.gguf", 5), pin("mmproj.gguf", 6)],
+                ..Source::default()
+            }],
+            ..Asset::default()
+        };
         fs::write(scratch.0.join("model.gguf"), b"model").unwrap();
         fs::write(scratch.0.join("mmproj.gguf"), b"mmproj").unwrap();
         assert!(!complete(&asset, &scratch.0));
@@ -815,9 +810,12 @@ mod tests {
         (port, worker)
     }
 
-    fn fixture_source(port: u16) -> Value {
-        json!({"url":format!("http://127.0.0.1:{port}/model"), "bytes":5,
-            "sha256":"9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4"})
+    fn fixture_source(port: u16) -> Pin {
+        Pin {
+            url: format!("http://127.0.0.1:{port}/model"),
+            sha256: "9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4".into(),
+            ..pin("", 5)
+        }
     }
 
     #[test]
@@ -877,13 +875,21 @@ mod tests {
 
     #[test]
     fn native_tts_download_progress_counts_the_ready_runtime() {
-        let asset = json!({"id":"asset", "install-dir":"asset", "requires":["model.gguf"]});
+        let asset = Asset {
+            id: "asset".into(),
+            install_dir: "asset".into(),
+            requires: vec!["model.gguf".into()],
+            ..Asset::default()
+        };
         let store = Assets {
             root: std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())),
             manifest: Vec::new(),
             downloads: Mutex::default(),
         };
-        assert_eq!(store.state(&[&asset], true), json!({"status":"absent"}));
+        assert_eq!(
+            store.state(&[&asset], true).status,
+            SpeechModelStatus::Absent
+        );
         store
             .downloads
             .lock()

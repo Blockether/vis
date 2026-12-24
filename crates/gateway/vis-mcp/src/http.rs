@@ -3,14 +3,16 @@
 mod input;
 
 use super::{
-    Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request,
+    Cause, Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request,
     initialize, invalid, limit,
     params::{Parameters, header_value},
     read_catalog,
     stateless::{self, DISCOVER, VERSION as STATELESS, probe_fallback},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, VecDeque},
     future::poll_fn,
     sync::{
@@ -21,9 +23,16 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_codec::sse::{Decoder, Event, Item};
+use vis_contract::{
+    config::McpTransport,
+    foreign::{self, word},
+};
 use vis_gateway_core::{
     ApiError,
-    mcp::{CallInput, Connection, Definition, fault, rpc},
+    mcp::{
+        CallInput, Connection, Definition, fault,
+        rpc::{self, Message},
+    },
     ports::{Clock, Spawner},
     services::ApiFuture,
 };
@@ -111,9 +120,9 @@ impl HttpMcp {
         prover: Option<Prover>,
     ) -> Result<Arc<dyn Connection>, ApiError> {
         let spec = &definition.spec;
-        let url = spec["url"]
-            .as_str()
-            .filter(|u| origin(u).is_some())
+        let remote = spec
+            .remote()
+            .filter(|remote| origin(&remote.url).is_some())
             .ok_or_else(|| {
                 fault(
                     400,
@@ -121,7 +130,7 @@ impl HttpMcp {
                     "MCP server URL must be an HTTP URL",
                 )
             })?;
-        let mut headers = headers(&spec["headers"])?;
+        let mut headers = headers(remote.headers.iter().flatten())?;
         let scheme = if prover.is_some() { "DPoP" } else { "Bearer" };
         if let Some(token) = access_token {
             headers.insert("authorization".into(), format!("{scheme} {token}"));
@@ -129,7 +138,7 @@ impl HttpMcp {
         let rpc = HttpRpc {
             host: self.clone(),
             client: stateless::Client::new(self.clock.clone(), self.spawner.clone()),
-            url: url.into(),
+            url: remote.url.clone(),
             headers,
             oauth: access_token.is_some(),
             prover,
@@ -145,14 +154,15 @@ impl HttpMcp {
             callers: input::Active::default(),
             features: Features::new(spec, self.clock.clone()),
             id: AtomicU64::new(0),
-            ms: spec["timeout_ms"].as_u64().unwrap_or(30_000).max(1),
+            ms: spec.timeout_ms.unwrap_or(30_000).max(1),
         };
-        match spec["transport"].as_str() {
-            Some("streamable_http") => {
+        match &spec.transport {
+            McpTransport::StreamableHttp(remote) => {
                 rpc.set_version(STATELESS);
                 match rpc
                     .request(DISCOVER, json!({}), true, rpc.ms.min(PROBE_MS), None)
                     .await
+                    .map(foreign::view)
                 {
                     Ok(info) if stateless::supported(&info) => {
                         let catalog = read_catalog(&rpc, &info).await.map(|mut catalog| {
@@ -169,16 +179,13 @@ impl HttpMcp {
                 rpc.version.lock().take();
                 let info = initial_request(&rpc).await;
                 if let Err(first) = &info
-                    && matches!(
-                        first.envelope()["error"]["upstream_status"].as_u64(),
-                        Some(400 | 404 | 405)
-                    )
+                    && matches!(Cause::of(first).upstream_status, Some(400 | 404 | 405))
                 {
                     return rpc.connect_legacy().await.map_err(|_| first.clone());
                 }
                 let rpc = Arc::new(rpc);
                 let connection = connect_initialized(rpc.clone(), info).await?;
-                if spec["listen"] != false
+                if remote.listen != Some(false)
                     && !connection.catalog().needs_auth
                     && let Some(spawner) = &self.spawner
                 {
@@ -186,8 +193,8 @@ impl HttpMcp {
                 }
                 Ok(connection)
             }
-            Some("sse") => rpc.connect_legacy().await,
-            _ => Err(fault(
+            McpTransport::Sse(_) => rpc.connect_legacy().await,
+            McpTransport::Stdio(_) => Err(fault(
                 400,
                 "mcp/invalid-server",
                 "Expected an MCP HTTP transport",
@@ -196,15 +203,31 @@ impl HttpMcp {
     }
 }
 
-fn annotate(method: &str, params: &Value, headers: &mut Headers) {
-    headers.insert("mcp-method".into(), method.into());
-    let target = match method {
-        "tools/call" | "prompts/get" => params["name"].as_str(),
-        "resources/read" => params["uri"].as_str(),
-        _ => None,
-    };
-    if let Some(target) = target {
-        headers.insert("mcp-name".into(), header_value(target));
+impl HttpRpc {
+    /// The headers that tell a stateless server what the call is for.
+    fn annotate(&self, method: &str, params: &Value) -> Headers {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Target<'a> {
+            #[serde(borrow, deserialize_with = "word")]
+            name: Option<Cow<'a, str>>,
+            #[serde(borrow, deserialize_with = "word")]
+            uri: Option<Cow<'a, str>>,
+        }
+        let mut headers = Headers::from([("mcp-method".into(), method.into())]);
+        let target: Target<'_> = foreign::view(params);
+        let target = match method {
+            "tools/call" | "prompts/get" => target.name,
+            "resources/read" => target.uri,
+            _ => None,
+        };
+        if let Some(target) = target {
+            headers.insert("mcp-name".into(), header_value(&target));
+            if method == "tools/call" {
+                self.parameters.lock().write(&target, params, &mut headers);
+            }
+        }
+        headers
     }
 }
 
@@ -370,9 +393,15 @@ impl HttpRpc {
             if self.expired.load(Ordering::SeqCst) {
                 return Err(fault(503, "mcp/unavailable", "MCP connection closed."));
             }
+            let is_stateless = self.stateless();
+            let headers = if is_stateless {
+                self.annotate(method, &params)
+            } else {
+                Headers::new()
+            };
             let (id, frame) = crate::frame(
                 &self.id,
-                self.stateless().then_some(&*self.features),
+                is_stateless.then_some(&*self.features),
                 method,
                 params,
                 answer,
@@ -383,7 +412,8 @@ impl HttpRpc {
                     self.callers.register(&inbox);
                     inbox
                 });
-                let mut exchange = std::pin::pin!(self.exchange(id, frame, inbox.as_deref()));
+                let mut exchange =
+                    std::pin::pin!(self.exchange(id, frame, headers, inbox.as_deref()));
                 if let Some((inbox, input)) = inbox.as_deref().zip(input) {
                     let mut answers = std::pin::pin!(self.answer_inputs(inbox, input));
                     poll_fn(|cx| match exchange.as_mut().poll(cx) {
@@ -418,21 +448,19 @@ impl HttpRpc {
         url: String,
         frame: Option<Value>,
     ) -> ApiFuture<'_, HttpResponse> {
-        self.send_at(method, url, frame, None)
+        self.send_with(method, url, frame, Headers::new())
     }
 
-    fn send_at<'a>(
-        &'a self,
+    fn send_with(
+        &self,
         method: Method,
         url: String,
         frame: Option<Value>,
-        last: Option<&'a str>,
-    ) -> ApiFuture<'a, HttpResponse> {
+        more: Headers,
+    ) -> ApiFuture<'_, HttpResponse> {
         Box::pin(async move {
             let mut headers = self.headers.clone();
-            if let Some(last) = last {
-                headers.insert("last-event-id".into(), last.into());
-            }
+            headers.extend(more);
             let mut body = Vec::new();
             headers.insert(
                 "accept".into(),
@@ -444,14 +472,6 @@ impl HttpRpc {
                 .into(),
             );
             if let Some(frame) = frame {
-                if self.stateless() {
-                    let name = frame["method"].as_str().ok_or_else(invalid)?;
-                    let params = &frame["params"];
-                    annotate(name, params, &mut headers);
-                    if name == "tools/call" {
-                        self.parameters.lock().write(params, &mut headers);
-                    }
-                }
                 headers.insert("content-type".into(), "application/json".into());
                 body = vis_codec::wire::ordered_json_str(&frame).into_bytes();
                 if body.len() > WIRE_LIMIT {
@@ -601,11 +621,14 @@ impl HttpRpc {
     }
 
     async fn get_stream(&self, cursor: &Cursor) -> Result<HttpResponse, ApiError> {
-        let last = (!cursor.id.is_empty()).then_some(cursor.id.as_str());
+        let mut headers = Headers::new();
+        if !cursor.id.is_empty() {
+            headers.insert("last-event-id".into(), cursor.id.clone());
+        }
         deadline(
             &*self.host.clock,
             self.ms,
-            self.send_at(Method::Get, self.url.clone(), None, last),
+            self.send_with(Method::Get, self.url.clone(), None, headers),
         )
         .await
     }
@@ -617,9 +640,9 @@ impl HttpRpc {
             match self.get_stream(&cursor).await {
                 Ok(response) if content_type(&response) == "text/event-stream" => {
                     let mut events = cursor.start(response);
-                    while let Ok(Some(frame)) = events.message().await {
-                        if !self.callers.deliver(&self.url, &frame, &self.features) {
-                            let _ = self.incoming(&self.url, frame, None).await;
+                    while let Ok(Some(message)) = events.message().await {
+                        if !self.callers.deliver(&self.url, &message, &self.features) {
+                            let _ = self.incoming(&self.url, message, None).await;
                         }
                     }
                     cursor.update(&events)?;
@@ -627,13 +650,9 @@ impl HttpRpc {
                     self.host.clock.sleep(cursor.delay()).await;
                 }
                 Err(error)
-                    if matches!(
-                        error.envelope()["error"]["upstream_status"].as_u64(),
-                        Some(400..=499)
-                    ) && !matches!(
-                        error.envelope()["error"]["upstream_status"].as_u64(),
-                        Some(401 | 408 | 429)
-                    ) =>
+                    if Cause::of(&error).upstream_status.is_some_and(|status| {
+                        matches!(status, 400..=499) && !matches!(status, 401 | 408 | 429)
+                    }) =>
                 {
                     return Err(error);
                 }
@@ -664,15 +683,10 @@ impl HttpRpc {
             }
             cursor.update(&events)?;
             drop(events);
+            reply?;
             // Do not POST a call twice. Only a cursor on its own stream can resume it.
             if self.stateless() || cursor.id.is_empty() {
-                return Err(reply.err().unwrap_or_else(invalid));
-            }
-            if let Err(error) = reply
-                && (error.envelope()["error"]["type"] != "mcp/http-error"
-                    || error.envelope()["error"]["upstream_status"].is_number())
-            {
-                return Err(error);
+                return Err(invalid());
             }
             self.host.clock.sleep(cursor.delay()).await;
             response = self.get_stream(&cursor).await?;
@@ -700,6 +714,7 @@ impl HttpRpc {
         &self,
         id: Option<u64>,
         frame: Value,
+        headers: Headers,
         inbox: Option<&input::Inbox>,
     ) -> Result<Value, ApiError> {
         if let Some(pipe) = &self.legacy {
@@ -725,11 +740,11 @@ impl HttpRpc {
             lease.is_reusable = result.is_ok()
                 || result
                     .as_ref()
-                    .is_err_and(|e| e.envelope()["error"]["rpc_code"].is_number());
+                    .is_err_and(|e| Cause::of(e).rpc_code.is_some());
             return result;
         }
         let mut response = self
-            .send(Method::Post, self.url.clone(), Some(frame))
+            .send_with(Method::Post, self.url.clone(), Some(frame), headers)
             .await?;
         if let Some(session) =
             header(&response.headers, "mcp-session-id").filter(|_| !self.stateless())
@@ -870,10 +885,10 @@ impl Events {
         }
     }
 
-    async fn message(&mut self) -> Result<Option<Value>, ApiError> {
+    async fn message(&mut self) -> Result<Option<Message>, ApiError> {
         while let Some(event) = self.next().await? {
             if event.event == "message"
-                && let Some(message) = vis_codec::wire::parse_json(&event.data)
+                && let Some(message) = Message::parse(&event.data)
             {
                 return Ok(Some(message));
             }
@@ -888,12 +903,12 @@ impl Events {
         endpoint: &str,
         inbox: Option<&input::Inbox>,
     ) -> Result<Option<Value>, ApiError> {
-        while let Some(frame) = self.message().await? {
-            if frame["id"].as_u64() == Some(id) && frame.get("method").is_none() {
-                return rpc::response(&frame, id).map(Some);
+        while let Some(message) = self.message().await? {
+            if message.answers() == Some(id) {
+                return message.result(id).map(Some);
             }
             if !rpc.stateless() {
-                rpc.incoming(endpoint, frame, inbox).await?;
+                rpc.incoming(endpoint, message, inbox).await?;
             }
         }
         Ok(None)
@@ -953,9 +968,9 @@ fn content_type(response: &HttpResponse) -> &str {
         .trim()
 }
 
-fn headers(input: &Value) -> Result<Headers, ApiError> {
+fn headers<'a>(input: impl Iterator<Item = (&'a String, &'a String)>) -> Result<Headers, ApiError> {
     let mut out = Headers::new();
-    for (name, value) in input.as_object().into_iter().flatten() {
+    for (name, value) in input {
         let name = name.to_ascii_lowercase();
         let invalid_header = || {
             fault(
@@ -964,7 +979,6 @@ fn headers(input: &Value) -> Result<Headers, ApiError> {
                 "MCP server has an invalid request header",
             )
         };
-        let value = value.as_str().ok_or_else(invalid_header)?;
         if name.is_empty()
             || !name
                 .bytes()
@@ -981,7 +995,7 @@ fn headers(input: &Value) -> Result<Headers, ApiError> {
                     | "mcp-protocol-version"
                     | "proxy-authorization"
             )
-            || out.insert(name, value.into()).is_some()
+            || out.insert(name, value.clone()).is_some()
         {
             return Err(invalid_header());
         }

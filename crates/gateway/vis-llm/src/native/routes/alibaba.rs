@@ -4,7 +4,7 @@
 use super::Routes;
 use crate::Definition;
 use crate::native::credentials::random_tag;
-use serde_json::{Value, json};
+use vis_contract::provider::{AuthStatus, ConsoleLink, LimitsReport, ReportStatus};
 use vis_llm_providers::{
     alibaba_console::{
         self, AccessKey, Answer, Site,
@@ -32,6 +32,11 @@ fn console_site(def: &Definition, preset_url: &str) -> Option<Site> {
         return None;
     }
     alibaba_console::site(def.base_url.as_deref().unwrap_or(preset_url))
+}
+
+/// No answer came.
+fn silent<E>(_: E) -> Answer {
+    Answer::Silent(ReportStatus::Error)
 }
 
 impl Routes {
@@ -70,7 +75,7 @@ impl Routes {
         site: Site,
         access: &Access,
         budget: u64,
-    ) -> Value {
+    ) -> LimitsReport {
         let previous = self
             .usage
             .lock()
@@ -88,31 +93,39 @@ impl Routes {
         };
         crate::transport::before(self.time.as_ref(), alibaba_console::TIMEOUT_MS, read)
             .await
-            .unwrap_or_else(|()| empty_report(id, "error", self.time.wall_ms()))
+            .unwrap_or_else(|()| empty_report(id, ReportStatus::Error, self.time.wall_ms()))
     }
 
-    async fn console_attempt(&self, id: &str, site: Site, access: &Access, budget: u64) -> Value {
+    async fn console_attempt(
+        &self,
+        id: &str,
+        site: Site,
+        access: &Access,
+        budget: u64,
+    ) -> LimitsReport {
         let wall = self.time.wall_ms();
         let timeout = budget.clamp(6_000, 7_000);
+        let (Ok(answer) | Err(answer)) = self.console_answer(id, site, access, wall, timeout).await;
+        limits::console_report(id, answer, wall)
+    }
+
+    async fn console_answer(
+        &self,
+        id: &str,
+        site: Site,
+        access: &Access,
+        wall: i64,
+        timeout: u64,
+    ) -> Result<Answer, Answer> {
         for _ in 0..2 {
             let key = match access {
                 Access::Pair(key) => key.clone(),
-                Access::SignIn => match self.sts_key(id, site, wall, timeout).await {
-                    Ok(key) => key,
-                    Err(report) => return report,
-                },
+                Access::SignIn => self.sts_key(id, site, wall, timeout).await?,
             };
-            let (token, was_cached) = match self.console_token(id, site, &key, wall, timeout).await
-            {
-                Ok(minted) => minted,
-                Err(report) => return report,
-            };
-            let Some(request) = alibaba_console::usage_request(id, site, &token) else {
-                return empty_report(id, "unsupported", wall);
-            };
-            let Ok((code, body)) = self.exchange(request, timeout).await else {
-                return empty_report(id, "error", wall);
-            };
+            let (token, was_cached) = self.console_token(id, site, &key, wall, timeout).await?;
+            let request = alibaba_console::usage_request(id, site, &token)
+                .ok_or(Answer::Silent(ReportStatus::Unsupported))?;
+            let (code, body) = self.exchange(request, timeout).await.map_err(silent)?;
             let answer = alibaba_console::parse_usage(id, code, &body);
             if answer == Answer::SignedOut {
                 self.console.lock().remove(id);
@@ -120,9 +133,9 @@ impl Routes {
             if answer == Answer::SignedOut && was_cached {
                 continue;
             }
-            return limits::console_report(id, answer, wall);
+            return Ok(answer);
         }
-        limits::console_report(id, Answer::SignedOut, wall)
+        Ok(Answer::SignedOut)
     }
 
     /// The cached console token of `id`, or a new one, with whether it was cached.
@@ -133,7 +146,7 @@ impl Routes {
         key: &AccessKey,
         wall: i64,
         timeout: u64,
-    ) -> Result<(String, bool), Value> {
+    ) -> Result<(String, bool), Answer> {
         let cached = self
             .console
             .lock()
@@ -143,14 +156,11 @@ impl Routes {
         if let Some(token) = cached {
             return Ok((token, true));
         }
-        let nonce = random_tag().map_err(|_| empty_report(id, "error", wall))?;
+        let nonce = random_tag().map_err(silent)?;
         let request = alibaba_console::token_request(site, key, wall, &nonce);
-        let (code, body) = self
-            .exchange(request, timeout)
-            .await
-            .map_err(|_| empty_report(id, "error", wall))?;
-        let token = alibaba_console::parse_token(code, &body, wall)
-            .ok_or_else(|| limits::console_report(id, Answer::Rejected(code), wall))?;
+        let (code, body) = self.exchange(request, timeout).await.map_err(silent)?;
+        let token =
+            alibaba_console::parse_token(code, &body, wall).ok_or(Answer::Rejected(code))?;
         self.console
             .lock()
             .insert(id.into(), (key.id.clone(), token.clone()));
@@ -165,7 +175,7 @@ impl Routes {
         site: Site,
         wall: i64,
         timeout: u64,
-    ) -> Result<AccessKey, Value> {
+    ) -> Result<AccessKey, Answer> {
         let _gate = self.console_gate.lock().await;
         let cached = self
             .sts
@@ -176,33 +186,26 @@ impl Routes {
         if let Some(key) = cached {
             return Ok(key);
         }
-        let report = |answer| limits::console_report(id, answer, wall);
         let mut session = self
             .credentials
             .console_session(site)
-            .ok_or_else(|| report(Answer::Unlinked))?;
+            .ok_or(Answer::Unlinked)?;
         for attempt in 0..2 {
             if attempt > 0 || session.is_stale(wall) {
-                session = self
-                    .refresh_console(site, &session, wall, timeout)
-                    .await
-                    .map_err(report)?;
+                session = self.refresh_console(site, &session, wall, timeout).await?;
             }
             let request = oauth::exchange_request(site, &session.access_token);
-            let (code, body) = self
-                .exchange(request, timeout)
-                .await
-                .map_err(|_| empty_report(id, "error", wall))?;
+            let (code, body) = self.exchange(request, timeout).await.map_err(silent)?;
             match oauth::parse_sts(code, &body, wall) {
                 Ok((key, ends)) => {
                     self.sts.lock().insert(id.into(), (key.clone(), ends));
                     return Ok(key);
                 }
                 Err(401) if attempt == 0 => {}
-                Err(status) => return Err(report(Answer::Failed(status, None))),
+                Err(status) => return Err(Answer::Failed(status, None)),
             }
         }
-        Err(report(Answer::Unlinked))
+        Err(Answer::Unlinked)
     }
 
     /// Refresh the sign-in on `site` and save it. A refused refresh token ends
@@ -248,17 +251,12 @@ impl Routes {
 
     /// Add the console sign-in state to the status of an Alibaba plan:
     /// `linked` with a saved Alibaba Cloud sign-in, else `available`.
-    pub(super) fn with_console(&self, def: &Definition, mut status: Value) -> Value {
-        let preset = def.preset_or_custom();
-        if let Some(site) = console_site(def, preset.base_url)
-            && let Some(map) = status.as_object_mut()
-        {
-            let linked = self.credentials.console_session(site).is_some();
-            map.insert(
-                "console".into(),
-                json!(if linked { "linked" } else { "available" }),
-            );
-        }
-        status
+    pub(super) fn with_console(&self, def: &Definition, status: AuthStatus) -> AuthStatus {
+        let site = console_site(def, def.preset_or_custom().base_url);
+        let console = site.map(|site| match self.credentials.console_session(site) {
+            Some(_) => ConsoleLink::Linked,
+            None => ConsoleLink::Available,
+        });
+        AuthStatus { console, ..status }
     }
 }

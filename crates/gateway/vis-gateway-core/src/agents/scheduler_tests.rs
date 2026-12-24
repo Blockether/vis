@@ -8,7 +8,10 @@ use crate::{
     turns::Turns,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
-use vis_contract::council::CouncilMemberState;
+use vis_contract::{
+    council::CouncilMemberState,
+    gateway::{RequestKind, Turn, TurnStatus},
+};
 
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";
 
@@ -128,6 +131,21 @@ impl Routing for Scheduler {
 }
 
 impl Store for Scheduler {
+    fn session_turns(&self, id: String) -> StoreFuture<'_, Vec<Turn>> {
+        Box::pin(async move {
+            let turn = |turn: &str, position| Turn {
+                position: Some(position),
+                ..Turn::new(
+                    turn.into(),
+                    id.as_str().into(),
+                    TurnStatus::Cancelled,
+                    RequestKind::User,
+                    0,
+                )
+            };
+            Ok(vec![turn("first-turn", 1), turn("parent-turn", 2)])
+        })
+    }
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
             let turn_count = i64::from(self.admitted.lock().contains(&id));
@@ -453,6 +471,19 @@ fn ending_a_task_wakes_its_waiter() {
     assert_eq!(ended["state"], "done", "{ended}");
     assert_eq!(ended["snapshot"]["status"], "failed", "{ended}");
     assert!(!ready(cancel_task(&gw, LEADER, "active", task)).unwrap());
+}
+
+#[test]
+fn a_task_names_the_cancelled_leader_turn_that_ended_it() {
+    let scheduler = Arc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let task = &batch[0].id.to_string();
+    assert_eq!(ready(cancelled_turn(&gw, LEADER, task)).unwrap(), None);
+    let child = batch[0].session_id.to_string();
+    ready(scheduler.agent_patch(child, AgentStatus::Cancelled.into())).unwrap();
+    let turn = ready(cancelled_turn(&gw, LEADER, task)).unwrap();
+    assert_eq!(turn.as_deref(), Some("t2"));
 }
 
 #[test]

@@ -14,6 +14,10 @@ use std::{
     task::{Context, Poll},
 };
 use vis_codec::lock::Lock;
+use vis_contract::voice::{
+    SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechPhase, SpeechVoice,
+    VoiceEdit,
+};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::{
@@ -730,23 +734,39 @@ fn decisions_expose_only_local_models_and_validate_before_dispatch() {
     );
 }
 
-#[derive(Default)]
 struct Models {
-    status: Lock<&'static str>,
+    status: Lock<SpeechModelStatus>,
     seen: Lock<Vec<String>>,
+}
+impl Default for Models {
+    fn default() -> Self {
+        Self {
+            status: Lock::new(SpeechModelStatus::Absent),
+            seen: Lock::default(),
+        }
+    }
 }
 impl Models {
     fn record(&self, call: &str) {
         self.seen.lock().push(call.into());
     }
 }
-fn row(dir: &str, done: bool) -> Value {
-    json!({"id":"job","direction":dir,"engine":"fake","phase": if done {"done"} else {"queued"}, "is_done": done})
+fn row(direction: SpeechDirection, done: bool) -> SpeechJob {
+    SpeechJob {
+        direction: Some(direction),
+        engine: Some("fake".into()),
+        phase: Some(if done {
+            SpeechPhase::Done
+        } else {
+            SpeechPhase::Queued
+        }),
+        ..SpeechJob::new("job".into(), done)
+    }
 }
-struct Updates(VecDeque<Value>);
+struct Updates(VecDeque<SpeechJob>);
 impl Stream for Updates {
-    type Item = Value;
-    fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Value>> {
+    type Item = SpeechJob;
+    fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<SpeechJob>> {
         Poll::Ready(self.0.pop_front())
     }
 }
@@ -770,23 +790,27 @@ impl Inference for Models {
             })
         })
     }
-    fn speech_readiness(&self, model: SpeechModel) -> ApiFuture<'_, Value> {
+    fn speech_readiness(&self, model: SpeechModel) -> ApiFuture<'_, SpeechModelState> {
         Box::pin(async move {
             self.record(&format!("read:{:?}:{}", model.direction, model.engine));
-            Ok(json!({"status":self.status.get()}))
+            Ok(SpeechModelState::new(self.status.get()))
         })
     }
-    fn prepare(&self, model: SpeechModel) -> ApiFuture<'_, Value> {
+    fn prepare(&self, model: SpeechModel) -> ApiFuture<'_, SpeechModelState> {
         Box::pin(async move {
             self.record(&format!(
                 "prepare:{:?}:{}",
                 model.voice.as_deref(),
                 model.license_accepted
             ));
-            Ok(json!({"status":"downloading","phase":"transfer","progress":0.0}))
+            Ok(SpeechModelState {
+                phase: Some("transfer".into()),
+                progress: Some(0),
+                ..SpeechModelState::new(SpeechModelStatus::Downloading)
+            })
         })
     }
-    fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, Value> {
+    fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, SpeechJob> {
         Box::pin(async move {
             self.record("submit");
             match work {
@@ -799,11 +823,11 @@ impl Inference for Models {
                     assert!(!preserve_audio);
                     assert_eq!(engine, "fake");
                     assert_eq!(wav.len(), 44);
-                    Ok(row("transcribe", false))
+                    Ok(row(SpeechDirection::Transcribe, false))
                 }
                 SpeechBatch::Synthesize(work) => {
                     assert!(work.text.encode_utf16().count() > 280);
-                    Ok(row("synthesize", false))
+                    Ok(row(SpeechDirection::Synthesize, false))
                 }
             }
         })
@@ -823,11 +847,11 @@ impl Inference for Models {
             })
         })
     }
-    fn speech_job(&self, id: String) -> ApiFuture<'_, Option<Value>> {
+    fn speech_job(&self, id: String) -> ApiFuture<'_, Option<SpeechJob>> {
         Box::pin(async move {
             Ok(match id.as_str() {
-                "speech-job" => Some(row("synthesize", false)),
-                "voice-job" => Some(row("transcribe", false)),
+                "speech-job" => Some(row(SpeechDirection::Synthesize, false)),
+                "voice-job" => Some(row(SpeechDirection::Transcribe, false)),
                 _ => None,
             })
         })
@@ -842,28 +866,33 @@ impl Inference for Models {
         Box::pin(async move {
             assert_eq!(id, "voice-job");
             let stream: JobUpdates = Box::pin(Updates(VecDeque::from([
-                row("transcribe", false),
-                row("transcribe", true),
-                json!(null),
+                row(SpeechDirection::Transcribe, false),
+                row(SpeechDirection::Transcribe, true),
+                row(SpeechDirection::Transcribe, false),
             ])));
             Ok(stream)
         })
     }
-    fn voices(&self, _: String) -> ApiFuture<'_, Vec<Value>> {
-        Box::pin(async { Ok(vec![json!({"id":"pocket","label":"Pocket"})]) })
+    fn voices(&self, _: String) -> ApiFuture<'_, Vec<SpeechVoice>> {
+        Box::pin(async { Ok(vec![SpeechVoice::new("pocket".into(), "Pocket".into())]) })
     }
-    fn import_voice(&self, engine: String, clip: VoiceClip) -> ApiFuture<'_, Value> {
+    fn import_voice(&self, engine: String, clip: VoiceClip) -> ApiFuture<'_, SpeechVoice> {
         Box::pin(async move {
             assert_eq!(engine, "fake");
             assert_eq!(clip.name.as_deref(), Some("Example"));
             assert_eq!(clip.bytes, b"clip");
-            Ok(json!({"id":"pocket","label":"Example"}))
+            Ok(SpeechVoice::new("pocket".into(), "Example".into()))
         })
     }
-    fn update_voice(&self, _: String, id: String, changes: Value) -> ApiFuture<'_, Option<Value>> {
+    fn update_voice(
+        &self,
+        _: String,
+        id: String,
+        changes: VoiceEdit,
+    ) -> ApiFuture<'_, Option<SpeechVoice>> {
         Box::pin(async move {
-            assert_eq!(changes, json!({"name":"New"}));
-            Ok(Some(json!({"id":id,"label":"New"})))
+            assert_eq!(json!(changes), json!({"name":"New","text":null}));
+            Ok(Some(SpeechVoice::new(id, "New".into())))
         })
     }
     fn forget_voice(&self, _: String, id: String) -> ApiFuture<'_, bool> {
@@ -938,10 +967,7 @@ impl Inference for Models {
 
 #[test]
 fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
-    let models = Arc::new(Models {
-        status: Lock::new("absent"),
-        ..Default::default()
-    });
+    let models = Arc::new(Models::default());
     let g = gateway(
         Services {
             inference: Some(models.clone()),
@@ -1015,7 +1041,7 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
     refusal(&g, post("hello", -1), 400, "invalid-request");
     refusal(&g, post(&"x".repeat(20001), 21), 413, "text-too-long");
     refusal(&g, post("hello", 21), 425, "engine-not-ready");
-    models.status.set("ready");
+    models.status.set(SpeechModelStatus::Ready);
     refusal(
         &g,
         request("POST", "/v1/voice").with_body(b"not wav".to_vec()),
@@ -1138,17 +1164,24 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
         201,
         "speech_voice",
     );
-    refusal(
-        &g,
-        body(request("PATCH", "/v1/speech/voices/pocket"), &json!({})),
-        400,
-        "invalid-request",
-    );
+    for wrong in [
+        json!({}),
+        json!({"name":5}),
+        json!({"name":"New","extra":1}),
+        json!(["New"]),
+    ] {
+        refusal(
+            &g,
+            body(request("PATCH", "/v1/speech/voices/pocket"), &wrong),
+            400,
+            "invalid-request",
+        );
+    }
     check(
         &g,
         body(
             request("PATCH", "/v1/speech/voices/pocket"),
-            &json!({"name":"New"}),
+            &json!({"name":"New","text":null}),
         ),
         200,
         "speech_voice",

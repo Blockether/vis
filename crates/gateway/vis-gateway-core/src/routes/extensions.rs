@@ -12,6 +12,7 @@ use crate::{
     store::SessionFacts,
 };
 use serde_json::{Value, json};
+use vis_contract::settings::SettingScope;
 
 pub(super) const ROUTES: Area = &[
     (Method::Post, "/v1/extensions/reload", reload),
@@ -285,7 +286,7 @@ fn reload<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             return Err(invalid());
         }
         let t = settings::request_target(g, r, &b).await?;
-        let target = if t.scope == "session" {
+        let target = if t.scope == SettingScope::Session {
             crate::extensions::ReloadTarget::Session(t.id.ok_or_else(invalid)?)
         } else {
             crate::extensions::ReloadTarget::Catalog(t.root)

@@ -6,12 +6,16 @@
 
 use crate::{
     ApiError, Gateway,
-    services::HistoryLog,
-    store::{ModelRoute, SessionFacts, StepCall, TranscriptTurn},
+    services::{HistoryLog, HistoryLogKind, ShellEnd},
+    store::{SessionFacts, StepCall, TranscriptTurn},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ops::Range};
-use vis_contract::gateway::{Step, StepStatus};
+use vis_contract::{
+    gateway::{ModelRoute, RequestKind, Step, StepStatus, TurnCouncil},
+    open::or_default,
+};
 
 /// Characters of a text that come with its handle.
 pub const PREVIEW: usize = 160;
@@ -201,13 +205,101 @@ fn handle(address: &Address, text: &str, chars: Option<u64>) -> Value {
     json!({"$text": {"ref": address.encode(), "chars": chars, "preview": preview}})
 }
 
-fn status(value: &Value) -> &'static str {
-    match value["status"].as_str() {
-        Some("done" | "completed") => "done",
-        Some("error" | "failed") => "error",
-        Some("cancelled") => "cancelled",
-        Some("interrupted") => "interrupted",
-        _ => "running",
+/// What a history shows of a stored turn beside its steps. A field of another shape is absent.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Saved {
+    #[serde(deserialize_with = "or_default")]
+    position: i64,
+    #[serde(deserialize_with = "or_default")]
+    status: Status,
+    #[serde(deserialize_with = "or_default")]
+    duration_ms: Option<i64>,
+    #[serde(deserialize_with = "or_default")]
+    input_tokens: i64,
+    #[serde(deserialize_with = "or_default")]
+    output_tokens: i64,
+    #[serde(deserialize_with = "or_default")]
+    input_cache_read_tokens: i64,
+    #[serde(deserialize_with = "or_default")]
+    total_cost: f64,
+    #[serde(deserialize_with = "or_default")]
+    iteration_count: i64,
+    #[serde(deserialize_with = "or_default")]
+    block_count: i64,
+    #[serde(deserialize_with = "or_default")]
+    failed_block_count: i64,
+    #[serde(deserialize_with = "or_default")]
+    request_kind: Option<RequestKind>,
+    #[serde(deserialize_with = "or_default")]
+    request: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    user_request: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    council: Option<TurnCouncil>,
+    #[serde(deserialize_with = "or_default")]
+    content: Vec<Value>,
+    #[serde(deserialize_with = "or_default")]
+    error: Option<Fault>,
+}
+
+/// The words of a stored turn. An older gateway used other ones.
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    #[serde(alias = "completed")]
+    Done,
+    #[serde(alias = "failed")]
+    Error,
+    Cancelled,
+    Interrupted,
+    #[default]
+    Running,
+}
+
+/// The words of one block of an answer.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Words {
+    #[serde(rename = "type", deserialize_with = "or_default")]
+    kind: String,
+    #[serde(deserialize_with = "or_default")]
+    markdown: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Fault {
+    Text(String),
+    Row { message: String },
+}
+
+impl Saved {
+    fn read(turn: &TranscriptTurn) -> Self {
+        Self::deserialize(&turn.fields).unwrap_or_default()
+    }
+
+    fn answer(&self) -> String {
+        let texts = self.content.iter().filter_map(|block| {
+            let block = Words::deserialize(block).ok()?;
+            let text = block.text.filter(|_| block.kind == "text");
+            block.markdown.or(text)
+        });
+        texts.collect::<Vec<_>>().join("\n")
+    }
+
+    fn request(&self) -> &str {
+        let council = self.council.as_ref().map(|council| &council.content);
+        let request = self.request.as_ref().or(self.user_request.as_ref());
+        request.or(council).map_or("", String::as_str)
+    }
+
+    fn error(&self) -> Option<&str> {
+        self.error.as_ref().map(|error| match error {
+            Fault::Text(text) | Fault::Row { message: text } => text.as_str(),
+        })
     }
 }
 
@@ -223,48 +315,6 @@ const fn step_status(status: StepStatus) -> &'static str {
 /// A history address counts in `i64`, as the store does.
 fn signed(position: u64) -> i64 {
     i64::try_from(position).unwrap_or(i64::MAX)
-}
-
-fn answer(turn: &Value) -> String {
-    turn["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|block| {
-            block["markdown"].as_str().or_else(|| {
-                (block["type"] == "text")
-                    .then(|| block["text"].as_str())
-                    .flatten()
-            })
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn request(turn: &Value) -> String {
-    turn["request"]
-        .as_str()
-        .or_else(|| turn["user_request"].as_str())
-        .or_else(|| turn["council"]["content"].as_str())
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// The message of an error value: a string, or its `message`.
-fn error(value: &Value) -> Option<&str> {
-    value["error"]
-        .as_str()
-        .or_else(|| value["error"]["message"].as_str())
-}
-
-fn count(row: &Value, key: &str) -> i64 {
-    row[key].as_i64().unwrap_or_default()
-}
-
-fn usage(turn: &Value) -> Value {
-    json!({"input_tokens": count(turn, "input_tokens"), "output_tokens": count(turn, "output_tokens"),
-        "cache_read_tokens": count(turn, "input_cache_read_tokens"),
-        "cost": turn["total_cost"].as_f64().unwrap_or_default()})
 }
 
 /// The model that answered a step, from its saved call when there is one.
@@ -296,11 +346,11 @@ async fn logs(
 }
 
 /// A process a block started: its alias, how it ended and its output.
-fn shell_row(log: &HistoryLog) -> Value {
+fn shell_row(log: &HistoryLog, end: &ShellEnd) -> Value {
     let address = Address::Log {
         name: log.name.clone(),
     };
-    json!({"name": log.label, "state": log.facts["state"], "exit": log.facts["exit"],
+    json!({"name": log.label, "state": end.state, "exit": end.exit,
         "output": handle(&address, &log.preview, Some(log.chars))})
 }
 
@@ -310,9 +360,11 @@ fn iteration_row(turn: i64, it: &Step, calls: &[StepCall], logs: &[HistoryLog]) 
     let iteration_id = call.map(|call| call.iteration_id.as_str());
     let mine: Vec<&HistoryLog> = logs
         .iter()
-        .filter(|log| match log.kind.as_str() {
-            "routing" => iteration_id.is_some() && log.iteration_id.as_deref() == iteration_id,
-            _ => log.step == Some(step),
+        .filter(|log| match log.kind {
+            HistoryLogKind::Routing(_) => {
+                iteration_id.is_some() && log.iteration_id.as_deref() == iteration_id
+            }
+            HistoryLogKind::Shell(_) | HistoryLogKind::Runtime => log.step == Some(step),
         })
         .collect();
     let blocks: Vec<Value> = (1..)
@@ -327,7 +379,7 @@ fn iteration_row(turn: i64, it: &Step, calls: &[StepCall], logs: &[HistoryLog]) 
             // A clipped stdout reads its whole text from the retained log.
             let full = mine
                 .iter()
-                .find(|log| log.kind == "runtime" && log.block == Some(block));
+                .find(|log| log.kind == HistoryLogKind::Runtime && log.block == Some(block));
             let stdout = form.stdout.as_deref().map(|text| {
                 full.map_or_else(
                     || handle(&at("stdout"), text, None),
@@ -344,8 +396,11 @@ fn iteration_row(turn: i64, it: &Step, calls: &[StepCall], logs: &[HistoryLog]) 
             });
             let shells: Vec<Value> = mine
                 .iter()
-                .filter(|log| log.kind == "shell" && log.block == Some(block))
-                .map(|log| shell_row(log))
+                .filter(|log| log.block == Some(block))
+                .filter_map(|log| match &log.kind {
+                    HistoryLogKind::Shell(end) => Some(shell_row(log, end)),
+                    HistoryLogKind::Routing(_) | HistoryLogKind::Runtime => None,
+                })
                 .collect();
             let code = form.code.value().map_or("", String::as_str);
             let error = form.error.as_deref();
@@ -356,28 +411,35 @@ fn iteration_row(turn: i64, it: &Step, calls: &[StepCall], logs: &[HistoryLog]) 
                 "shells": shells})
         })
         .collect();
+    let routing: Vec<_> = mine
+        .iter()
+        .filter_map(|log| match &log.kind {
+            HistoryLogKind::Routing(failure) => Some(failure),
+            HistoryLogKind::Shell(_) | HistoryLogKind::Runtime => None,
+        })
+        .collect();
     json!({"position": step, "status": step_status(it.status), "model": model(it, call),
-        "duration_ms": it.duration_ms, "blocks": blocks,
-        "routing": mine.iter().filter(|log| log.kind == "routing")
-            .map(|log| log.facts.clone()).collect::<Vec<_>>()})
+        "duration_ms": it.duration_ms, "blocks": blocks, "routing": routing})
 }
 
 /// One turn. With `logs`, its iterations and blocks come too.
 fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> Value {
-    let x = &row.fields;
-    let position = x["position"].as_i64().unwrap_or_default();
+    let saved = Saved::read(row);
+    let position = saved.position;
     let at = |part: &str| Address::Turn {
         turn: position,
         part: part.to_owned(),
     };
-    let saved = answer(x);
-    let mut turn = json!({"position": position, "status": status(x),
-        "duration_ms": x["duration_ms"], "usage": usage(x),
-        "iteration_count": count(x, "iteration_count"), "block_count": count(x, "block_count"),
-        "failed_block_count": count(x, "failed_block_count"),
-        "request": handle(&at("request"), &request(x), None),
-        "answer": (!saved.trim().is_empty()).then(|| handle(&at("answer"), &saved, None)),
-        "error": error(x).map(|text| handle(&at("error"), text, None))});
+    let answer = saved.answer();
+    let mut turn = json!({"position": position, "status": saved.status,
+        "duration_ms": saved.duration_ms,
+        "usage": {"input_tokens": saved.input_tokens, "output_tokens": saved.output_tokens,
+            "cache_read_tokens": saved.input_cache_read_tokens, "cost": saved.total_cost},
+        "iteration_count": saved.iteration_count, "block_count": saved.block_count,
+        "failed_block_count": saved.failed_block_count,
+        "request": handle(&at("request"), saved.request(), None),
+        "answer": (!answer.trim().is_empty()).then(|| handle(&at("answer"), &answer, None)),
+        "error": saved.error().map(|text| handle(&at("error"), text, None))});
     if let Some(logs) = logs {
         turn["iterations"] = row
             .steps
@@ -385,8 +447,8 @@ fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> Value {
             .map(|it| iteration_row(position, it, &row.calls, logs))
             .collect();
     }
-    if x["request_kind"] == "council" {
-        turn["author"] = x["council"]["author"].clone();
+    if saved.request_kind == Some(RequestKind::Council) {
+        turn["author"] = json!(saved.council.map(|council| council.author_session_id));
     }
     turn
 }
@@ -501,17 +563,18 @@ async fn search(
     while at < turns.end {
         let end = (at + LOAD).min(turns.end);
         for row in load(g, sid, at..end, true).await? {
-            let turn = row.fields["position"].as_i64().unwrap_or_default();
+            let saved = Saved::read(&row);
+            let turn = saved.position;
             for (part, text) in [
-                ("request", request(&row.fields)),
-                ("answer", answer(&row.fields)),
-                ("error", error(&row.fields).unwrap_or_default().to_owned()),
+                ("request", saved.request()),
+                ("answer", &saved.answer()),
+                ("error", saved.error().unwrap_or_default()),
             ] {
                 let address = Address::Turn {
                     turn,
                     part: part.to_owned(),
                 };
-                hits.text(json!({"turn": turn, "part": part}), &address, &text);
+                hits.text(json!({"turn": turn, "part": part}), &address, text);
             }
             for it in &row.steps {
                 let iteration = signed(it.position);
@@ -576,10 +639,11 @@ pub async fn read_text(
                 .await?
                 .pop()
                 .ok_or_else(gone)?;
+            let saved = Saved::read(&row);
             match part.as_str() {
-                "answer" => answer(&row.fields),
-                "error" => error(&row.fields).unwrap_or_default().to_owned(),
-                _ => request(&row.fields),
+                "answer" => saved.answer(),
+                "error" => saved.error().unwrap_or_default().to_owned(),
+                _ => saved.request().to_owned(),
             }
         }
         Address::Block {
@@ -714,6 +778,41 @@ mod tests {
         ] {
             assert!(Address::decode(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_turn_shows_its_words_and_who_asked() {
+        let turn = |fields| TranscriptTurn {
+            id: "t".into(),
+            fields,
+            revisions: Vec::new(),
+            steps: Vec::new(),
+            calls: Vec::new(),
+        };
+        let row = turn_row(
+            &turn(
+                json!({"position": 2, "status": "failed", "duration_ms": 5, "total_cost": 0.5,
+                "input_tokens": "x", "request_kind": "council", "request": null,
+                "council": {"entry_id": 1, "thread_id": 1, "author_session_id": "s9",
+                    "source": "publish", "content": "Look."},
+                "content": [{"type":"prose","markdown":"One."},{"type":"text","text":"Two."},
+                    {"type":"speech","text":"Three."}, 7],
+                "error": {"message": "Broken."}}),
+            ),
+            None,
+        );
+        assert_eq!(row["status"], "error");
+        assert_eq!(row["duration_ms"], 5);
+        assert_eq!(row["usage"]["cost"], 0.5);
+        assert_eq!(row["usage"]["input_tokens"], 0);
+        assert_eq!(row["request"]["$text"]["preview"], "Look.");
+        assert_eq!(row["answer"]["$text"]["preview"], "One.\nTwo.");
+        assert_eq!(row["error"]["$text"]["preview"], "Broken.");
+        assert_eq!(row["author"], "s9");
+        let empty = turn_row(&turn(json!({"error": null})), None);
+        assert_eq!(empty["status"], "running");
+        assert!(empty["duration_ms"].is_null() && empty["error"].is_null());
+        assert!(empty["answer"].is_null() && empty.get("author").is_none());
     }
 
     #[test]

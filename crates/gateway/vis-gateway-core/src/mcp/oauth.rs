@@ -3,12 +3,7 @@
 use super::fault;
 use crate::ApiError;
 use serde_json::{Value, json};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CallbackMode {
-    Loopback,
-    App,
-}
+use vis_contract::gateway::{McpAuthFlow, McpCallbackMode, McpTokenStatus};
 
 pub enum Action {
     Poll,
@@ -34,9 +29,31 @@ pub fn not_found() -> ApiError {
     )
 }
 
-pub fn signed_out(name: &str) -> Value {
-    json!({"server":name,"is_authorized":false,"is_expired":false,"has_refresh_token":false,
-        "expires_at":null,"scope":null})
+/// The answer of a flow action.
+#[derive(Debug)]
+pub enum Answer {
+    Flow(McpAuthFlow),
+    Cancelled { flow_id: String },
+}
+
+impl Answer {
+    pub fn wire(&self) -> Value {
+        match self {
+            Self::Flow(flow) => json!(flow),
+            Self::Cancelled { flow_id } => json!({"flow_id":flow_id,"is_cancelled":true}),
+        }
+    }
+}
+
+pub fn signed_out(name: &str) -> McpTokenStatus {
+    McpTokenStatus {
+        server: name.into(),
+        is_authorized: false,
+        is_expired: false,
+        has_refresh_token: false,
+        expires_at: None,
+        scope: None,
+    }
 }
 
 pub fn base64url(bytes: &[u8]) -> String {
@@ -54,7 +71,7 @@ pub fn challenge(verifier: &str) -> String {
 pub struct Pending {
     state: String,
     verifier: String,
-    pub mode: CallbackMode,
+    pub mode: McpCallbackMode,
     pub expires_at_ms: u64,
 }
 
@@ -71,7 +88,7 @@ impl Pending {
     pub fn new(
         state: [u8; 32],
         verifier: [u8; 32],
-        mode: CallbackMode,
+        mode: McpCallbackMode,
         expires_at_ms: u64,
     ) -> Self {
         Self {
@@ -97,7 +114,7 @@ impl Pending {
             return Err(not_found());
         }
         if !self.matches(returned_state)
-            && !(self.mode == CallbackMode::Loopback && returned_state.is_none())
+            && !(self.mode == McpCallbackMode::Loopback && returned_state.is_none())
         {
             return Err(fault(
                 400,
@@ -133,7 +150,7 @@ mod tests {
     #[test]
     fn app_requires_returned_state_and_refuses_expired_proof() {
         fn proof() -> Pending {
-            Pending::new([1; 32], [2; 32], CallbackMode::App, 10)
+            Pending::new([1; 32], [2; 32], McpCallbackMode::App, 10)
         }
         let state = proof().state().to_owned();
         assert!(proof().claim(9, Some(&state)).is_ok());

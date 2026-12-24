@@ -67,15 +67,15 @@ fn snapshot(
     real_dir(root)?;
     copy_path(root, &frozen, &mut CopyBudget::new(approval::SNAPSHOT))?;
     let (declaration, implementation, receipt) = native::read(home, root, &frozen, target)?;
-    if declaration.get("name").and_then(Value::as_str) != Some(name)
-        || declaration.get("version").and_then(Value::as_str) != Some(release)
+    if declaration.name != name
+        || declaration.version.as_deref() != Some(release)
         || pointer(container, "current")?.as_deref() != Some(release)
         || disabled(container)
     {
         return Err(bad("The selected native package changed during review."));
     }
     let policy = grants::policy(grants::rows(&declaration)?, session_root, None, user, home)?;
-    let host_programs = approval::verify_executables(&declaration, &receipt)?;
+    let host_programs = approval::verify_executables(&declaration, &receipt.executables)?;
     let programs = approval::worker_programs(&host_programs);
     let native_entry = Some(native::entry(&frozen, &implementation)?);
     Ok(Snapshot {

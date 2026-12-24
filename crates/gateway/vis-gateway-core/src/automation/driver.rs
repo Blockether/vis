@@ -10,12 +10,12 @@ use crate::{
     turns::{Call, Operation, Query},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use vis_contract::{
     automations::{AutomationRecord, Run, RunRecord, RunStatus, RunTriggerKind, Target, TargetNew},
-    content::Block,
+    content::{self, Block},
+    gateway::{Turn, TurnStatus},
     ids::{SessionId, TurnId},
-    open::or_default,
 };
 
 #[derive(Debug, Default)]
@@ -413,43 +413,20 @@ async fn retry(
 
 const ASKED: &str = "The run asked for input. An automation cannot answer questions.";
 
-/// The parts of a turn that settle its run.
-#[derive(Deserialize)]
-struct Turn {
-    status: TurnState,
-    #[serde(default)]
-    is_needs_input: bool,
-    #[serde(default)]
-    content: Value,
-    #[serde(default, deserialize_with = "or_default")]
-    error: Option<String>,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum TurnState {
-    Completed,
-    Failed,
-    Cancelled,
-    Interrupted,
-    Suspended,
-    NeedsInput,
-    #[serde(other)]
-    Open,
-}
-
 /// The run status for a turn that ended, and whether the turn asked for input.
 /// A turn that waits for an answer fails the run: nobody answers an automation, and a waiting run blocks its queue.
-const fn outcome(turn: &Turn) -> Option<(RunStatus, bool)> {
+fn outcome(turn: &Turn) -> Option<(RunStatus, bool)> {
     match turn.status {
-        TurnState::Completed => Some((RunStatus::Completed, false)),
-        TurnState::Failed => Some((RunStatus::Failed, false)),
-        TurnState::Cancelled => Some((RunStatus::Cancelled, false)),
+        TurnStatus::Suspended => Some((RunStatus::Failed, true)),
+        TurnStatus::Completed if turn.is_needs_input == Some(true) => {
+            Some((RunStatus::Failed, true))
+        }
+        TurnStatus::Completed => Some((RunStatus::Completed, false)),
+        TurnStatus::Failed => Some((RunStatus::Failed, false)),
+        TurnStatus::Cancelled => Some((RunStatus::Cancelled, false)),
         // The gateway stopped: nobody knows how far the work got.
-        TurnState::Interrupted => Some((RunStatus::Unknown, false)),
-        TurnState::Suspended | TurnState::NeedsInput => Some((RunStatus::Failed, true)),
-        TurnState::Open if turn.is_needs_input => Some((RunStatus::Failed, true)),
-        TurnState::Open => None,
+        TurnStatus::Interrupted => Some((RunStatus::Unknown, false)),
+        TurnStatus::Queued | TurnStatus::Streaming | TurnStatus::Sent => None,
     }
 }
 
@@ -465,7 +442,7 @@ async fn settled(
     };
     let store = &g.services().store;
     let turn = store.session_turn(sid.to_string(), tid.to_string());
-    let Some(turn) = turn.await?.and_then(|turn| Turn::deserialize(turn).ok()) else {
+    let Some(turn) = turn.await? else {
         return Ok(false);
     };
     let Some((status, asked)) = outcome(&turn) else {
@@ -476,14 +453,17 @@ async fn settled(
     if asked {
         run.error = Some(ASKED.into());
     } else if status == RunStatus::Completed {
-        let answer = vis_codec::wire::text_projection(&turn.content);
+        let answer = content::text(turn.content.as_deref().unwrap_or_default());
         let answer = answer.trim();
         run.is_silent = answer.starts_with("[SILENT]");
         run.answer = (!answer.is_empty()).then(|| answer.to_owned());
     } else {
         run.error = turn.error;
     }
-    if status == RunStatus::Failed && stalled(turn.content) && retries(row, &record.key) {
+    if status == RunStatus::Failed
+        && stalled(turn.content.as_deref().unwrap_or_default())
+        && retries(row, &record.key)
+    {
         retry(g, row, &mut record).await?;
     }
     finish(g, row, record.run).await?;
@@ -491,10 +471,10 @@ async fn settled(
 }
 
 /// Whether the turn stopped before it reached the model, so that nothing ran.
-fn stalled(content: Value) -> bool {
-    let blocks = Block::read_all(content).unwrap_or_default();
-    let mut blocks = blocks.iter();
-    blocks.any(|block| matches!(block, Block::Error(error) if error.code == "turn_stalled"))
+fn stalled(content: &[Block]) -> bool {
+    content
+        .iter()
+        .any(|block| matches!(block, Block::Error(error) if error.code == "turn_stalled"))
 }
 
 #[cfg(test)]
@@ -528,38 +508,46 @@ mod tests {
 
     #[test]
     fn a_turn_that_asks_for_input_fails_the_run() {
-        for (turn, expected) in [
+        use vis_contract::gateway::RequestKind;
+        for (status, asks, expected) in [
+            (TurnStatus::Suspended, None, Some((RunStatus::Failed, true))),
             (
-                json!({"status":"suspended","is_needs_input":true}),
+                TurnStatus::Completed,
+                Some(true),
                 Some((RunStatus::Failed, true)),
             ),
             (
-                json!({"status":"needs_input"}),
-                Some((RunStatus::Failed, true)),
-            ),
-            (
-                json!({"status":"completed"}),
+                TurnStatus::Completed,
+                None,
                 Some((RunStatus::Completed, false)),
             ),
             (
-                json!({"status":"cancelled"}),
+                TurnStatus::Cancelled,
+                None,
                 Some((RunStatus::Cancelled, false)),
             ),
             (
-                json!({"status":"interrupted"}),
+                TurnStatus::Interrupted,
+                None,
                 Some((RunStatus::Unknown, false)),
             ),
-            (json!({"status":"streaming"}), None),
+            (TurnStatus::Streaming, None, None),
         ] {
-            let read = Turn::deserialize(&turn).unwrap();
-            assert_eq!(outcome(&read), expected, "{turn}");
+            let turn = Turn {
+                is_needs_input: asks,
+                ..Turn::new("t".into(), "s".into(), status, RequestKind::User, 0)
+            };
+            assert_eq!(outcome(&turn), expected, "{status:?}");
         }
     }
 
     #[test]
     fn a_stalled_turn_is_known_by_its_error() {
-        let error = |code: &str| json!([{"type":"error","code":code,"message":"Stopped."}]);
-        assert!(stalled(error("turn_stalled")));
-        assert!(!stalled(error("provider_error")));
+        let error = |code: &str| {
+            let error = content::BlockError::new("e".into(), code.into(), "Stopped.".into());
+            [Block::from(error)]
+        };
+        assert!(stalled(&error("turn_stalled")));
+        assert!(!stalled(&error("provider_error")));
     }
 }

@@ -6,15 +6,21 @@
 //! (`POST /v1/sessions/:sid/run`), and no model is called. Logs go to stderr.
 //! Two resources tell the client to read again: workspace changes and Council pings.
 
-use super::super::{Endpoint, Reply, attached, set};
+use super::super::{Endpoint, Refusal, Reply, attached, read, set};
 use crate::argument;
 use hyper::{Method, body::Bytes};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Write},
     time::Duration,
 };
 use vis_cli::{Arguments, Globals, Output};
+use vis_contract::{
+    council::{CouncilEntry, CouncilEntryPage},
+    nullable::Nullable,
+    open::or_default,
+};
 
 /// The MCP revisions that this server speaks, newest first.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -39,46 +45,101 @@ struct Server<'a> {
     root: String,
     sid: Option<String>,
     /// The Council entry cursor of the last `vis://council/changes` read.
-    council_after: Option<i64>,
+    council_after: Option<u64>,
 }
 
 const CHANGES: &str = "vis://workspace/changes";
 const COUNCIL: &str = "vis://council/changes";
 
-/// The entries of one Council page that ping `sid`.
-fn pinged(page: &Value, sid: &str) -> Vec<Value> {
-    at(page, "entries")
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|entry| {
-            at(entry, "ping")
-                .as_array()
-                .is_some_and(|ping| ping.iter().any(|id| id == sid))
-        })
-        .cloned()
-        .collect()
-}
-
 /// Council entries after the cursor that ping `sid`, and the cursor after the last entry.
-fn pings(endpoint: &Endpoint, sid: &str, mut after: i64) -> io::Result<(Vec<Value>, i64)> {
+fn pings(endpoint: &Endpoint, sid: &str, mut after: u64) -> io::Result<(Vec<CouncilEntry>, u64)> {
     let mut found = Vec::new();
     loop {
         let path = format!("/v1/sessions/{sid}/council/entries?after={after}&limit=50");
-        let page = endpoint.request(Method::GET, &path, None)?;
-        found.extend(pinged(&page, sid));
-        let next = at(&page, "after").as_i64().unwrap_or(after);
-        if at(&page, "has_more") != true || next <= after {
+        let CouncilEntryPage {
+            entries,
+            after: next,
+            has_more,
+        } = endpoint.get(&path)?;
+        found.extend(entries.into_iter().filter(|entry| has_ping(entry, sid)));
+        if !has_more || next <= after {
             return Ok((found, next));
         }
         after = next;
     }
 }
 
-// A refresh hint, not a revision. Ask the language journal for the scoped delta.
-fn change_hint(endpoint: &Endpoint, path: &str) -> io::Result<Value> {
-    let status = endpoint.request(Method::GET, path, None)?;
-    Ok(json!({"computed_at":at(&status,"computed_at")}))
+fn has_ping(entry: &CouncilEntry, sid: &str) -> bool {
+    entry.ping.iter().any(|id| id == sid)
+}
+
+/// A refresh hint, not a revision. Ask the language journal for the scoped delta.
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+struct Hint {
+    computed_at: Option<u64>,
+}
+
+/// A message of the MCP client. A field of another type counts as absent.
+#[derive(Deserialize)]
+struct Message {
+    #[serde(default, deserialize_with = "or_default")]
+    jsonrpc: String,
+    /// Absent for a notification.
+    #[serde(default)]
+    id: Nullable<Value>,
+    #[serde(default, deserialize_with = "or_default")]
+    method: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    params: Params,
+    /// Only a response of the client has it.
+    #[serde(default)]
+    result: Nullable<IgnoredAny>,
+}
+
+/// The parameters that this server reads.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Params {
+    #[serde(deserialize_with = "or_default")]
+    protocol_version: String,
+    #[serde(deserialize_with = "or_default")]
+    name: String,
+    #[serde(deserialize_with = "or_default")]
+    uri: String,
+    #[serde(deserialize_with = "or_default")]
+    arguments: Code,
+}
+
+#[derive(Default, Deserialize)]
+struct Code {
+    code: Option<String>,
+}
+
+/// The runtimes of the gateway.
+#[derive(Deserialize)]
+struct Runtimes {
+    runtimes: Vec<Runtime>,
+}
+
+#[derive(Deserialize)]
+struct Runtime {
+    id: String,
+    display_name: String,
+    tool_name: String,
+}
+
+#[derive(Deserialize)]
+struct Session {
+    id: String,
+}
+
+/// The end of a block.
+#[derive(Deserialize)]
+struct Ran {
+    #[serde(default)]
+    result: Value,
+    #[serde(default)]
+    is_error: bool,
 }
 
 struct Subscription {
@@ -134,13 +195,6 @@ impl Drop for Subscription {
     }
 }
 
-static NULL: Value = Value::Null;
-
-/// The field `key` of an object, or null.
-fn at<'a>(value: &'a Value, key: &str) -> &'a Value {
-    value.get(key).unwrap_or(&NULL)
-}
-
 fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
@@ -150,14 +204,10 @@ fn tool_result(text: &str, is_error: bool) -> Value {
 }
 
 fn failure(reply: &Reply) -> String {
-    serde_json::from_slice::<Value>(&reply.body)
-        .ok()
-        .and_then(|body| {
-            at(at(&body, "error"), "message")
-                .as_str()
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| format!("the gateway answered HTTP {}", reply.status.as_u16()))
+    serde_json::from_slice(&reply.body).map_or_else(
+        |_| format!("the gateway answered HTTP {}", reply.status.as_u16()),
+        |Refusal { error }| error.message().to_owned(),
+    )
 }
 
 impl Drop for Server<'_> {
@@ -166,7 +216,7 @@ impl Drop for Server<'_> {
         if let Some(endpoint) = &self.endpoint
             && let Some(id) = &endpoint.lease
         {
-            let _ = endpoint.request(Method::DELETE, &format!("/v1/clients/{id}"), None);
+            endpoint.release(id);
         }
     }
 }
@@ -178,13 +228,7 @@ impl Server<'_> {
             // A managed gateway must stay up between tool calls. Only a local
             // gateway can check our PID while stdin is idle.
             if endpoint.local_pid.is_some() {
-                let registration = json!({"kind":"cli-client", "pid":std::process::id()});
-                let lease = endpoint.request(Method::POST, "/v1/clients", Some(registration))?;
-                let id = at(&lease, "client_id")
-                    .as_str()
-                    .filter(|s| vis_codec::id::is_uuid(s))
-                    .ok_or_else(|| argument("The gateway did not return a client ID."))?;
-                endpoint.lease = Some(id.into());
+                endpoint.lease = Some(endpoint.register()?);
             }
             self.endpoint = Some(std::sync::Arc::new(endpoint));
         }
@@ -208,23 +252,18 @@ impl Server<'_> {
     fn tool(&mut self) -> io::Result<&Tool> {
         if self.tool.is_none() {
             let (id, _) = set::selected(self.globals, self.args)?;
-            let list = self
-                .endpoint()?
-                .request(Method::GET, "/v1/runtimes", None)?;
-            let row = at(&list, "runtimes")
-                .as_array()
+            let Runtimes { runtimes } = self.endpoint()?.get("/v1/runtimes")?;
+            let runtime = runtimes
                 .into_iter()
-                .flatten()
-                .find(|row| at(row, "id") == id.as_str())
+                .find(|runtime| runtime.id == id)
                 .ok_or_else(|| argument(&format!("Unknown session runtime: \"{id}\"")))?;
-            let name = at(row, "tool_name").as_str().unwrap_or_default().to_owned();
-            let display = at(row, "display_name").as_str().unwrap_or(&id);
+            let display = runtime.display_name;
             self.tool = Some(Tool {
                 description: format!(
                     "Run code in the {display} session of this folder. The session keeps its variables for the next call."
                 ),
                 runtime: id,
-                name,
+                name: runtime.tool_name,
             });
         }
         self.tool
@@ -245,10 +284,7 @@ impl Server<'_> {
                 failure(&reply)
             )));
         }
-        let sid = serde_json::from_slice::<Value>(&reply.body)
-            .ok()
-            .and_then(|body| at(&body, "id").as_str().map(str::to_owned))
-            .ok_or_else(|| io::Error::other("Vis could not create a session."))?;
+        let Session { id: sid } = read(&reply.body)?;
         self.sid = Some(sid.clone());
         Ok(sid)
     }
@@ -266,23 +302,17 @@ impl Server<'_> {
         if reply.status != hyper::StatusCode::OK {
             return Ok(tool_result(&failure(&reply), true));
         }
-        let body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
-        let result = at(&body, "result");
-        let text = result.as_str().map_or_else(
-            || {
-                if result.is_null() {
-                    String::new()
-                } else {
-                    result.to_string()
-                }
-            },
-            str::to_owned,
-        );
-        Ok(tool_result(&text, at(&body, "is_error") == true))
+        let Ran { result, is_error } = read(&reply.body)?;
+        let text = match result {
+            Value::Null => String::new(),
+            Value::String(text) => text,
+            result => result.to_string(),
+        };
+        Ok(tool_result(&text, is_error))
     }
 
-    fn call(&mut self, params: &Value) -> Result<Value, (i64, String)> {
-        let wanted = at(params, "name").as_str().unwrap_or_default();
+    fn call(&mut self, params: &Params) -> Result<Value, (i64, String)> {
+        let wanted = params.name.as_str();
         let name = self
             .tool()
             .map_err(|e| (-32603, e.to_string()))?
@@ -291,7 +321,7 @@ impl Server<'_> {
         if wanted != name {
             return Err((-32602, format!("Unknown tool: {wanted}")));
         }
-        let Some(code) = at(at(params, "arguments"), "code").as_str() else {
+        let Some(code) = &params.arguments.code else {
             return Err((-32602, "The argument code must be a string".into()));
         };
         Ok(self
@@ -332,16 +362,16 @@ impl Server<'_> {
     fn workspace(&mut self) -> io::Result<(Value, Box<dyn FnMut() -> bool + Send>)> {
         let path = format!("/v1/sessions/{}/vc", self.session()?);
         let endpoint = self.shared_endpoint()?;
-        let mut previous = change_hint(&endpoint, &path)?;
-        let hint = previous.clone();
-        let changed = move || match change_hint(&endpoint, &path) {
+        let hint: Hint = endpoint.get(&path)?;
+        let mut previous = hint;
+        let changed = move || match endpoint.get(&path) {
             Ok(current) if current != previous => {
                 previous = current;
                 true
             }
             _ => false,
         };
-        Ok((hint, Box::new(changed)))
+        Ok((json!(hint), Box::new(changed)))
     }
 
     /// The pings to this session since the last read, and a poll that sees a new ping.
@@ -371,15 +401,12 @@ impl Server<'_> {
         Ok((text, Box::new(changed)))
     }
 
-    fn handle(&mut self, message: &Value) -> Option<Value> {
-        let id = message.get("id").cloned().unwrap_or(Value::Null);
-        let params = at(message, "params");
-        let result = match at(message, "method").as_str().unwrap_or_default() {
+    fn handle(&mut self, method: &str, params: &Params) -> Result<Value, (i64, String)> {
+        match method {
             "initialize" => {
-                let asked = at(params, "protocolVersion").as_str().unwrap_or_default();
                 let version = VERSIONS
                     .into_iter()
-                    .find(|v| *v == asked)
+                    .find(|v| *v == params.protocol_version)
                     .unwrap_or(VERSIONS[0]);
                 Ok(json!({"protocolVersion":version,"capabilities":{"tools":{},"resources":{"subscribe":true}},
                     "serverInfo":{"name":"vis","version":crate::release_version()}}))
@@ -390,7 +417,7 @@ impl Server<'_> {
                 {"uri":COUNCIL,"name":"Council pings","description":"Council entries that ping this session since the last read. Answer with council.publish(reply_to=entry_id) in the tool.","mimeType":"application/json"}]})),
             "resources/templates/list" => Ok(json!({"resourceTemplates":[]})),
             method @ ("resources/read" | "resources/subscribe" | "resources/unsubscribe") => {
-                [CHANGES, COUNCIL].into_iter().find(|uri| at(params,"uri") == *uri).map_or_else(
+                [CHANGES, COUNCIL].into_iter().find(|uri| params.uri == *uri).map_or_else(
                     || Err((-32002,"Unknown resource".into())),
                     |uri| self.resource(uri, method).map_err(|e|(-32603,e.to_string())),
                 )
@@ -404,29 +431,32 @@ impl Server<'_> {
                 .map_err(|e| (-32603, e.to_string())),
             "tools/call" => self.call(params),
             method => Err((-32601, format!("Method not found: {method}"))),
-        };
-        message.get("id")?;
-        Some(match result {
-            Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-            Err((code, text)) => rpc_error(&id, code, &text),
-        })
+        }
     }
 
     /// The answer to one input line, or `None` when no answer is due.
     fn answer(&mut self, line: &str) -> Option<Value> {
-        let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return Some(rpc_error(&Value::Null, -32700, "Parse error"));
+        let invalid = |id: &Value| Some(rpc_error(id, -32600, "Invalid Request"));
+        let message: Message = match serde_json::from_str(line) {
+            Ok(message) => message,
+            Err(error) if error.is_data() => return invalid(&Value::Null),
+            Err(_) => return Some(rpc_error(&Value::Null, -32700, "Parse error")),
         };
-        let valid = at(&message, "jsonrpc") == "2.0" && at(&message, "method").is_string();
-        if !valid {
+        let id = message.id.given().map(Option::unwrap_or_default);
+        let Some(method) = message.method.filter(|_| message.jsonrpc == "2.0") else {
             // A response from the client needs no answer.
-            if message.get("result").is_some() {
-                return None;
-            }
-            let id = message.get("id").cloned().unwrap_or(Value::Null);
-            return Some(rpc_error(&id, -32600, "Invalid Request"));
-        }
-        self.handle(&message)
+            return message
+                .result
+                .is_absent()
+                .then(|| invalid(&id.unwrap_or_default()))
+                .flatten();
+        };
+        let result = self.handle(&method, &message.params);
+        let id = id?;
+        Some(match result {
+            Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+            Err((code, text)) => rpc_error(&id, code, &text),
+        })
     }
 }
 
@@ -570,17 +600,15 @@ mod tests {
 
     #[test]
     fn council_resource_keeps_only_pings_to_this_session() {
-        let page = json!({"entries":[
-            {"entry_id":1,"ping":["a"]},
-            {"entry_id":2,"ping":["b","a"]},
-            {"entry_id":3,"ping":[]},
-            {"entry_id":4}],"after":4,"has_more":false});
-        let ids: Vec<_> = pinged(&page, "a")
-            .iter()
-            .map(|e| e["entry_id"].clone())
-            .collect();
-        assert_eq!(ids, [json!(1), json!(2)]);
-        assert!(pinged(&page, "c").is_empty());
+        let entry = |ping: &[&str]| -> CouncilEntry {
+            serde_json::from_value(json!({
+                "entry_id":1,"thread_id":1,"space_id":"s","content":"","author_session_id":"x",
+                "created_at":1,"source":"sdk","ping":ping,
+            }))
+            .unwrap()
+        };
+        assert!(has_ping(&entry(&["b", "a"]), "a"));
+        assert!(!has_ping(&entry(&[]), "a"));
     }
 
     #[test]

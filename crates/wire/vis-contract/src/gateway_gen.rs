@@ -9,6 +9,12 @@ crate::vocab::vocabulary! {
         User => "user",
         Model => "model",
     }
+    /// `gateway.json` `/$defs/decision_model/properties/residency`.
+    DecisionModelResidency {
+        Cold => "cold",
+        Loading => "loading",
+        Ready => "ready",
+    }
     /// `gateway.json` `/$defs/goal_status`.
     GoalStatus {
         Active => "active",
@@ -60,6 +66,27 @@ crate::vocab::vocabulary! {
     McpCallbackMode {
         Loopback => "loopback",
         App => "app",
+    }
+    /// `gateway.json` `/$defs/mcp_server/properties/status`.
+    McpServerStatus {
+        Connected => "connected",
+        Disconnected => "disconnected",
+        Connecting => "connecting",
+        Unhealthy => "unhealthy",
+        Disabled => "disabled",
+        Killed => "killed",
+    }
+    /// `gateway.json` `/$defs/mcp_server/properties/transport`.
+    McpTransportKind {
+        Stdio => "stdio",
+        Sse => "sse",
+        StreamableHttp => "streamable_http",
+    }
+    /// Why the queue waits: the last turn failed, or the gateway stopped during it.
+    /// `gateway.json` `/$defs/queue_pause_reason`.
+    QueuePauseReason {
+        TurnFailed => "turn_failed",
+        TurnInterrupted => "turn_interrupted",
     }
     /// Who started the turn: the person, or an entry of the Council.
     /// `gateway.json` `/$defs/request_kind`.
@@ -124,6 +151,34 @@ crate::vocab::vocabulary! {
     TranscriptionStatus {
         Silent => "silent",
         Unavailable => "unavailable",
+    }
+    /// `gateway.json` `/$defs/turn_attachment/properties/source`.
+    TurnAttachmentSource {
+        User => "user",
+        Tool => "tool",
+    }
+    /// When a queued message goes to the model: as its own turn after the running one, or in the
+    /// next step of the running one.
+    /// `gateway.json` `/$defs/turn_delivery`.
+    TurnDelivery {
+        TurnEnd => "turn_end",
+        NextIteration => "next_iteration",
+    }
+    /// `gateway.json` `/$defs/turn/properties/role`.
+    TurnRole {
+        Assistant => "assistant",
+    }
+    /// The state of a turn: it waits or runs, or it settled.
+    /// `gateway.json` `/$defs/turn_status`.
+    TurnStatus {
+        Queued => "queued",
+        Streaming => "streaming",
+        Completed => "completed",
+        Failed => "failed",
+        Cancelled => "cancelled",
+        Interrupted => "interrupted",
+        Suspended => "suspended",
+        Sent => "sent",
     }
 }
 
@@ -242,6 +297,73 @@ impl BlockUpdated {
     }
 }
 
+/// `gateway.json` `/$defs/decision_model`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DecisionModel {
+    /// On D3 Edge, whether the optional image projector is installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projector_installed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    /// Bounds: `minLength` 1.
+    pub model_ref: String,
+    /// Bounds: `pattern` `^[0-9a-f]{40}$`.
+    pub revision: String,
+    pub installed: bool,
+    pub residency: DecisionModelResidency,
+    pub variants: DecisionModelVariants,
+}
+
+impl DecisionModel {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        model_ref: String,
+        revision: String,
+        installed: bool,
+        residency: DecisionModelResidency,
+        variants: DecisionModelVariants,
+    ) -> Self {
+        Self {
+            projector_installed: None,
+            license: None,
+            license_url: None,
+            notice: None,
+            model_ref,
+            revision,
+            installed,
+            residency,
+            variants,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/decision_model/properties/variants`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DecisionModelVariants {
+    pub int8: DecisionModelVariantsInt8,
+}
+
+/// `gateway.json` `/$defs/decision_model/properties/variants/properties/int8`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DecisionModelVariantsInt8 {
+    pub installed: bool,
+    pub residency: DecisionModelResidency,
+}
+
+/// `gateway.json` `/$defs/decision_models`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DecisionModels {
+    pub models: Vec<DecisionModel>,
+}
+
 /// `gateway.json` `/$defs/session_fork_turns/properties/turns/items`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -254,9 +376,8 @@ pub struct ForkPoint {
     pub request_kind: Option<RequestKind>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub council: crate::nullable::Nullable<TurnCouncil>,
-    /// Bounds: `minLength` 1.
-    pub status: String,
-    pub created_at: i64,
+    pub status: TurnStatus,
+    pub created_at: u64,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub answer: crate::nullable::Nullable<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -266,7 +387,7 @@ pub struct ForkPoint {
 impl ForkPoint {
     /// The required fields. Each other field is absent.
     #[must_use]
-    pub const fn new(turn_id: crate::ids::TurnId, status: String, created_at: i64) -> Self {
+    pub const fn new(turn_id: crate::ids::TurnId, status: TurnStatus, created_at: u64) -> Self {
         Self {
             turn_id,
             request: crate::nullable::Nullable::Absent,
@@ -347,7 +468,7 @@ pub struct IterationAttachment {
     pub transcription_status: Option<TranscriptionStatus>,
     /// The words of a recording as lines with their times.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub transcription_segments: Option<Vec<TranscriptionSegment>>,
+    pub transcription_segments: Option<Vec<crate::voice::SpeechSegment>>,
     /// Length of an audio file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
@@ -376,6 +497,100 @@ pub struct McpAuthFlow {
     pub status: McpAuthStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// One sanitized MCP inventory row.
+/// `gateway.json` `/$defs/mcp_server`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[expect(clippy::struct_excessive_bools, reason = "The contract has them")]
+pub struct McpServerRow {
+    pub name: String,
+    pub transport: McpTransportKind,
+    pub enabled: bool,
+    pub is_connected: bool,
+    pub status: McpServerStatus,
+    pub is_managed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_killed: Option<bool>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub tools: crate::nullable::Nullable<i64>,
+    /// Small PNG data URL cached by the gateway for this HTTP origin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub favicon: Option<String>,
+    /// The gateway is refreshing this icon in the background.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub favicon_pending: Option<bool>,
+    /// An HTTP server only: this machine has OAuth tokens for the server URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_authorized: Option<bool>,
+    /// An HTTP server only: a connect asked for an OAuth sign-in, and no token is on file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_auth: Option<bool>,
+    /// The names of the stored request headers. Values never leave the gateway.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header_names: Option<Vec<String>>,
+    /// The names of the stored environment variables. Values never leave the gateway.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env_names: Option<Vec<String>>,
+    /// A stdio server only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// A stdio server only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
+    /// A stdio server only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// An HTTP server only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// The scope of the definition. Only a list of a project or a session has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::settings::SettingScope>,
+    /// The scope of the list has this definition. Only a list of a project or a session has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_override: Option<bool>,
+}
+
+impl McpServerRow {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        name: String,
+        transport: McpTransportKind,
+        enabled: bool,
+        is_connected: bool,
+        status: McpServerStatus,
+        is_managed: bool,
+    ) -> Self {
+        Self {
+            name,
+            transport,
+            enabled,
+            is_connected,
+            status,
+            is_managed,
+            is_killed: None,
+            tools: crate::nullable::Nullable::Absent,
+            favicon: None,
+            favicon_pending: None,
+            is_authorized: None,
+            needs_auth: None,
+            header_names: None,
+            env_names: None,
+            command: None,
+            args: None,
+            cwd: None,
+            url: None,
+            timeout_ms: None,
+            source: None,
+            is_override: None,
+        }
+    }
 }
 
 /// The non-secret view of the stored OAuth tokens of one MCP server.
@@ -416,6 +631,24 @@ impl ModelPref {
     }
 }
 
+/// The provider and the model of a call.
+/// `gateway.json` `/$defs/model_route`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ModelRoute {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+}
+
+/// `gateway.json` `/$defs/project_delete_result`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectDeleted {
+    /// Bounds: `minLength` 1.
+    pub project_id: String,
+    pub deleted_session_ids: Vec<crate::ids::SessionId>,
+    pub session_count: u64,
+}
+
 /// `gateway.json` `/$defs/project_overview`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -428,6 +661,15 @@ pub struct ProjectOverview {
     pub stopped_count: i64,
     pub projects: Vec<ProjectSummary>,
     pub server_time_ms: i64,
+}
+
+/// `gateway.json` `/$defs/project_sessions_moved`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectSessionsMoved {
+    /// Bounds: `minLength` 1.
+    pub project_id: String,
+    pub count: u64,
 }
 
 /// `gateway.json` `/$defs/project_overview/properties/projects/items`.
@@ -443,6 +685,31 @@ pub struct ProjectSummary {
     pub session_count: i64,
     pub stopped_count: i64,
     pub unread_count: i64,
+}
+
+/// The live hold of the turn queue: held turns wait for reason.
+/// `gateway.json` `/$defs/queue_paused_marker`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct QueuePaused {
+    pub reason: QueuePauseReason,
+    pub held: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#gen: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
+}
+
+impl QueuePaused {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(reason: QueuePauseReason, held: u64) -> Self {
+        Self {
+            reason,
+            held,
+            r#gen: None,
+            at: None,
+        }
+    }
 }
 
 /// The agent context of the session: a leader, or a subagent with its task.
@@ -964,16 +1231,250 @@ impl TraceRun {
     }
 }
 
-/// One line of the words in a recording, with its place in the recording.
-/// `gateway.json` `/$defs/transcription_segment`.
+/// One turn of a session as the turn routes answer it.
+/// `gateway.json` `/$defs/turn`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TranscriptionSegment {
-    /// Seconds from the start of the recording to the start of the line.
-    pub start: f64,
-    /// Seconds from the start of the recording to the end of the line.
-    pub end: f64,
-    pub text: String,
+pub struct Turn {
+    /// Bounds: `minLength` 1.
+    pub turn_id: crate::ids::TurnId,
+    /// Bounds: `minLength` 1.
+    pub session_id: crate::ids::SessionId,
+    pub status: TurnStatus,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub request: crate::nullable::Nullable<String>,
+    pub request_kind: RequestKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<TurnRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<Vec<crate::content::Block>>,
+    pub created_at: u64,
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u64>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub completed_at: crate::nullable::Nullable<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub into_turn_id: Option<crate::ids::TurnId>,
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iteration: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iteration_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub council: crate::nullable::Nullable<TurnCouncil>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<TurnTokens>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<TurnCost>,
+    /// On submission, replay session events after this cursor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+    /// Paste-folded text to show instead of the request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_request: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<TurnAttachment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+    /// When somebody asked to stop the running turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancelling_at: Option<u64>,
+    /// The Council entry that a live turn answers.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub council_entry_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deliver: Option<TurnDelivery>,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment_previews: Option<Vec<AttachmentPreview>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit: Option<TurnEditHold>,
+    /// The sequence of the first event of the turn, while the gateway still has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_start_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub provider: crate::nullable::Nullable<String>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub model: crate::nullable::Nullable<String>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub llm_selected: crate::nullable::Nullable<ModelRoute>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub llm_actual: crate::nullable::Nullable<ModelRoute>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_llm_fallback: Option<bool>,
+    /// The routing events of a fallback call.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub llm_routing_trace: crate::nullable::Nullable<Vec<crate::open::Object>>,
+    /// The turn ended with a question to the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_needs_input: Option<bool>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub tokens_per_second: crate::nullable::Nullable<f64>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub utilization: crate::nullable::Nullable<TurnUtilization>,
+}
+
+impl Turn {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        turn_id: crate::ids::TurnId,
+        session_id: crate::ids::SessionId,
+        status: TurnStatus,
+        request_kind: RequestKind,
+        created_at: u64,
+    ) -> Self {
+        Self {
+            turn_id,
+            session_id,
+            status,
+            request: crate::nullable::Nullable::Absent,
+            request_kind,
+            role: None,
+            content: None,
+            created_at,
+            position: None,
+            completed_at: crate::nullable::Nullable::Absent,
+            duration_ms: None,
+            into_turn_id: None,
+            iteration: None,
+            sent_at: None,
+            iteration_count: None,
+            council: crate::nullable::Nullable::Absent,
+            tokens: None,
+            cost: None,
+            seq: None,
+            display_request: None,
+            error: None,
+            attachments: None,
+            queued_at: None,
+            started_at: None,
+            cancelling_at: None,
+            council_entry_id: None,
+            deliver: None,
+            idempotency_key: None,
+            request_preview: None,
+            attachment_previews: None,
+            edit: None,
+            event_start_seq: None,
+            provider: crate::nullable::Nullable::Absent,
+            model: crate::nullable::Nullable::Absent,
+            llm_selected: crate::nullable::Nullable::Absent,
+            llm_actual: crate::nullable::Nullable::Absent,
+            is_llm_fallback: None,
+            llm_routing_trace: crate::nullable::Nullable::Absent,
+            is_needs_input: None,
+            tokens_per_second: crate::nullable::Nullable::Absent,
+            utilization: crate::nullable::Nullable::Absent,
+        }
+    }
+}
+
+/// A file of a turn. A large one leaves base64 out: read its bytes from the attachment route.
+/// `gateway.json` `/$defs/turn_attachment`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnAttachment {
+    /// Bounds: `minLength` 1.
+    pub id: String,
+    pub source: TurnAttachmentSource,
+    pub tool_call_id: Option<String>,
+    pub position: u64,
+    pub kind: String,
+    /// Bounds: `minLength` 1.
+    pub media_type: String,
+    pub filename: Option<String>,
+    /// The marker of the file in the request, when it has one.
+    pub reference: Option<String>,
+    /// Bounds: `minimum` 1.
+    pub version: u64,
+    pub audience: AttachmentAudience,
+    pub storage_uri: Option<String>,
+    pub size: u64,
+    /// The queued message that brought the file into a running turn.
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_turn_id: Option<crate::ids::TurnId>,
+    /// The bytes. Null when they are not in the session database.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub base64: crate::nullable::Nullable<String>,
+    /// The words of a recording.
+    pub transcription: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcription_status: Option<TranscriptionStatus>,
+    /// The words of a recording as lines with their times.
+    pub transcription_segments: Option<Vec<crate::voice::SpeechSegment>>,
+    /// Length of an audio file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// Waveform of an audio file as peaks from 0 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peaks: Option<Vec<f64>>,
+    /// The settled live view that this file records.
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<crate::view::LiveOwner>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AttachmentOrigin>,
+}
+
+/// The price of a turn in USD. The parts are there only while the gateway that ran the turn still
+/// knows them.
+/// `gateway.json` `/$defs/turn_cost`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnCost {
+    pub total_cost: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The three input parts together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_cost: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_uncached_cost: Option<f64>,
+    /// Input that the provider read from its cache.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_cached_cost: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_cache_write_cost: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_cost: Option<f64>,
+}
+
+impl TurnCost {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(total_cost: f64) -> Self {
+        Self {
+            total_cost,
+            provider: None,
+            model: None,
+            input_cost: None,
+            input_uncached_cost: None,
+            input_cached_cost: None,
+            input_cache_write_cost: None,
+            output_cost: None,
+        }
+    }
 }
 
 /// The Council entry that started the turn. The note is plain text for display; content is the full
@@ -1092,4 +1593,128 @@ impl TurnCouncilEntry {
             note: None,
         }
     }
+}
+
+/// A client holds this queued turn in its editor. The row does not start while the hold is live,
+/// and the hold names its end, never the token that owns it.
+/// `gateway.json` `/$defs/queued_turn_edit_hold`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnEditHold {
+    pub expires_at: u64,
+}
+
+/// `gateway.json` `/$defs/turn_list`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnList {
+    pub turns: Vec<Turn>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub queue_paused: crate::nullable::Nullable<QueuePaused>,
+}
+
+impl TurnList {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(turns: Vec<Turn>) -> Self {
+        Self {
+            turns,
+            queue_paused: crate::nullable::Nullable::Absent,
+        }
+    }
+}
+
+/// The tokens of all model calls of a turn.
+/// `gateway.json` `/$defs/turn_tokens`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnTokens {
+    pub cache_created: i64,
+    pub cached: i64,
+    pub input: i64,
+    pub input_regular: i64,
+    pub output: i64,
+    pub reasoning: i64,
+    /// Input and output together. Only on a turn that ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
+}
+
+impl TurnTokens {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        cache_created: i64,
+        cached: i64,
+        input: i64,
+        input_regular: i64,
+        output: i64,
+        reasoning: i64,
+    ) -> Self {
+        Self {
+            cache_created,
+            cached,
+            input,
+            input_regular,
+            output,
+            reasoning,
+            total: None,
+        }
+    }
+}
+
+/// The context use after the last model call of a turn.
+/// `gateway.json` `/$defs/turn_utilization`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnUtilization {
+    /// Bounds: `minimum` 1.
+    pub last_request_tokens: u64,
+    /// The input of all model calls together.
+    pub turn_total_tokens: u64,
+    /// Bounds: `minimum` 1.
+    pub model_input_limit: u64,
+    /// The input size at which Vis compresses the session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_compress_above: Option<u64>,
+    /// The last request in percent of the limit.
+    pub saturation: u64,
+    pub headroom_tokens: u64,
+    /// What the provider read from its cache and why. The engine adds fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_cache: Option<crate::open::Object>,
+}
+
+impl TurnUtilization {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        last_request_tokens: u64,
+        turn_total_tokens: u64,
+        model_input_limit: u64,
+        saturation: u64,
+        headroom_tokens: u64,
+    ) -> Self {
+        Self {
+            last_request_tokens,
+            turn_total_tokens,
+            model_input_limit,
+            auto_compress_above: None,
+            saturation,
+            headroom_tokens,
+            prompt_cache: None,
+        }
+    }
+}
+
+/// A one-time code that connects a browser to this gateway. `vis-agent web` puts it in the URL
+/// fragment.
+/// `gateway.json` `/$defs/web_launch`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WebLaunch {
+    /// Bounds: `minLength` 1.
+    pub code: String,
+    pub expires_at: i64,
+    /// Bounds: `minLength` 1.
+    pub gateway_id: String,
 }

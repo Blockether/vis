@@ -7,6 +7,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::sse::{self, Decoder, Item};
+use vis_contract::view::{ViewEvent, ViewEventKind, ViewEvents};
 use vis_events::{Fields, Kind};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
@@ -428,14 +429,16 @@ impl vis_gateway_core::events::ViewReader for TestView {
         after: u64,
         timeout_ms: u64,
         public_only: bool,
-    ) -> vis_gateway_core::ports::BoxFuture<'_, Result<Value, vis_gateway_core::ApiError>> {
+    ) -> vis_gateway_core::ports::BoxFuture<'_, Result<ViewEvents, vis_gateway_core::ApiError>>
+    {
         self.0.lock().push((after, timeout_ms, public_only));
         Box::pin(async move {
-            Ok(json!({
-                "events": [{"type":"submit", "seq":after + 1, "at":10_000}],
-                "cursor":after + 1, "seq":after + 1, "is_open":false,
-                "internal_field":"not public"
-            }))
+            let event = ViewEvent::new(ViewEventKind::Submit, after + 1, 10_000);
+            let mut page = ViewEvents::new(vec![event], after + 1);
+            page.seq = Some(after + 1);
+            page.is_open = Some(false);
+            page.view_id = Some("not public".into());
+            Ok(page)
         })
     }
 }
@@ -494,9 +497,9 @@ impl vis_gateway_core::events::Sources for Producers {
                 }
             }
             Ok(Some(JobWatch {
-                current: Some(json!({"id":id, "is_done":false, "phase":"running"})),
+                current: Some(json!({"id":id, "is_done":false, "phase":"transcribing"})),
                 updates: Box::pin(Updates(Some(
-                    json!({"id":id, "is_done":true, "phase":"completed"}),
+                    json!({"id":id, "is_done":true, "phase":"done"}),
                 ))) as ValueStream,
             }))
         })

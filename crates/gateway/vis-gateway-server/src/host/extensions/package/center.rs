@@ -2,8 +2,24 @@
 
 use super::*;
 use crate::server::Canonical;
+use serde::Deserialize;
 use std::process::{Command, Stdio};
+use vis_contract::open::or_default;
 use vis_llm_providers::ports::HttpPort;
+
+/// One approved release of Extension Center.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub(super) struct Release {
+    pub name: String,
+    pub version: String,
+    pub revision: String,
+    pub repository_url: String,
+    pub subdirectory: Option<String>,
+    pub prerelease: bool,
+    /// Only a native package needs it.
+    #[serde(default, deserialize_with = "or_default")]
+    pub release_tag: Option<String>,
+}
 
 const GITHUB: &str = "https://github.com/";
 const LISTING: &str = "https://vis.blockether.com/extensions/";
@@ -76,7 +92,7 @@ impl Repository {
         }))
     }
 
-    pub(super) async fn releases(&self, http: &dyn HttpPort) -> io::Result<Vec<Value>> {
+    pub(super) async fn releases(&self, http: &dyn HttpPort) -> io::Result<Vec<Release>> {
         let id = vis_codec::etag::sha256_hex(format!("{}\n{}", self.url, self.folder).as_bytes());
         let fetch = super::remote::Download {
             accept: "application/json",
@@ -91,36 +107,32 @@ impl Repository {
         self.validated(&bytes)
     }
 
-    fn validated(&self, bytes: &[u8]) -> io::Result<Vec<Value>> {
+    fn validated(&self, bytes: &[u8]) -> io::Result<Vec<Release>> {
+        #[derive(Deserialize)]
+        struct Answer {
+            releases: Vec<Release>,
+        }
         let invalid = || bad("Extension Center returned invalid release data.");
-        let mut json: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-        let Value::Array(rows) = json["releases"].take() else {
-            return Err(invalid());
-        };
+        let Answer { releases } = serde_json::from_slice(bytes).map_err(|_| invalid())?;
         let mut versions = std::collections::BTreeSet::new();
-        if !rows.iter().all(|row| {
-            row["repository_url"]
-                .as_str()
-                .is_some_and(|url| url.to_lowercase() == self.url)
-                && (row["subdirectory"] == self.folder
-                    || (row["subdirectory"].is_null() && self.folder.is_empty()))
-                && row["revision"].as_str().is_some_and(sha)
-                && row["version"]
-                    .as_str()
-                    .is_some_and(|s| version_ok(s) && versions.insert(s))
-                && row["name"].as_str().is_some_and(name_ok)
-                && row["prerelease"].is_boolean()
+        if !releases.iter().all(|row| {
+            row.repository_url.to_lowercase() == self.url
+                && row.subdirectory.as_deref().unwrap_or_default() == self.folder
+                && sha(&row.revision)
+                && version_ok(&row.version)
+                && versions.insert(&row.version)
+                && name_ok(&row.name)
         }) {
             return Err(invalid());
         }
-        Ok(rows)
+        Ok(releases)
     }
 
     pub(super) async fn review(
         &self,
         http: &dyn HttpPort,
         version: Option<&str>,
-    ) -> io::Result<Value> {
+    ) -> io::Result<Release> {
         select(self.releases(http).await?, version)
     }
 
@@ -198,7 +210,7 @@ pub(super) fn active(
     source: &str,
     remote: Option<&Repository>,
     explicit_folder: bool,
-) -> io::Result<Option<Value>> {
+) -> io::Result<Option<Receipt>> {
     let mut matched = None;
     for (name, version) in installed(store)? {
         let receipt = snapshot_data(&store.join(&name), &name, &version)?;
@@ -206,8 +218,8 @@ pub(super) fn active(
             name == source
         } else {
             remote.is_some_and(|remote| {
-                receipt["repository_url"] == remote.url
-                    && (receipt["subdirectory"] == remote.folder
+                receipt.repository_url.as_ref() == Some(&remote.url)
+                    && (receipt.subdirectory.as_ref() == Some(&remote.folder)
                         || (!explicit_folder && remote.folder.is_empty()))
             })
         };
@@ -235,13 +247,10 @@ fn key(version: &str) -> (u32, u32, u32, u8, u32) {
     (major, minor, number(patch), rank, serial)
 }
 
-fn select(releases: Vec<Value>, version: Option<&str>) -> io::Result<Value> {
+fn select(releases: Vec<Release>, version: Option<&str>) -> io::Result<Release> {
     releases
         .into_iter()
-        .find(|row| match version {
-            Some(version) => row["version"] == version,
-            None => row["prerelease"] == false,
-        })
+        .find(|row| version.map_or(!row.prerelease, |version| row.version == version))
         .ok_or_else(|| {
             if version.is_some() {
                 bad("The requested version is not approved in Extension Center.")
@@ -251,14 +260,14 @@ fn select(releases: Vec<Value>, version: Option<&str>) -> io::Result<Value> {
         })
 }
 
-pub(super) fn version_list(releases: Vec<Value>, active: Option<&Value>) -> String {
+pub(super) fn version_list(releases: &[Release], active: Option<&Receipt>) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     let latest = releases
         .iter()
-        .find(|row| row["prerelease"] == false)
-        .and_then(|row| row["version"].as_str());
-    if let Some(installed) = active.and_then(|row| row["version"].as_str()) {
+        .find(|row| !row.prerelease)
+        .map(|row| row.version.as_str());
+    if let Some(installed) = active.map(|row| &row.version) {
         let state = if latest.is_some_and(|latest| key(latest) > key(installed)) {
             "Update available."
         } else {
@@ -268,31 +277,24 @@ pub(super) fn version_list(releases: Vec<Value>, active: Option<&Value>) -> Stri
     }
     let _ = writeln!(out, "Latest approved stable: {}", latest.unwrap_or("none"));
     for row in releases {
-        let version = row["version"].as_str().unwrap_or_default();
-        let revision = row["revision"].as_str().unwrap_or_default();
-        let tag = if row["prerelease"] == true {
-            "  prerelease"
-        } else {
-            ""
-        };
-        let _ = writeln!(out, "{version}  {revision}{tag}");
+        let tag = if row.prerelease { "  prerelease" } else { "" };
+        let _ = writeln!(out, "{}  {}{tag}", row.version, row.revision);
     }
     out
 }
 
 pub(super) fn change_release(
     version: Option<&str>,
-    active: &Value,
-    releases: Vec<Value>,
-) -> io::Result<Option<Value>> {
+    active: &Receipt,
+    releases: Vec<Release>,
+) -> io::Result<Option<Release>> {
     let release = select(releases, version)?;
-    let order = key(release["version"].as_str().unwrap_or_default())
-        .cmp(&key(active["version"].as_str().unwrap_or_default()));
+    let order = key(&release.version).cmp(&key(&active.version));
     // Only one version stays installed, so --version also selects an older one.
     if version.is_some() && order.is_lt() {
         return Ok(Some(release));
     }
-    if order.is_eq() && release["revision"] != active["revision"] {
+    if order.is_eq() && active.revision.as_ref() != Some(&release.revision) {
         return Err(bad(
             "A published version cannot change its approved commit.",
         ));
@@ -455,31 +457,46 @@ mod tests {
 
     #[test]
     fn update_selects_the_newest_or_the_named_approved_release() {
-        let one = json!({"version":"1.0.0","revision":"a","prerelease":false});
-        let pre = json!({"version":"1.2.0rc1","revision":"b","prerelease":true});
-        let two = json!({"version":"1.10.0","revision":"c","prerelease":false});
+        let release = |version: &str, revision: &str, prerelease| Release {
+            name: "tool".into(),
+            version: version.into(),
+            revision: revision.into(),
+            repository_url: "https://github.com/owner/tool".into(),
+            subdirectory: None,
+            prerelease,
+            release_tag: None,
+        };
+        let installed = |row: &Release| Receipt {
+            version: row.version.clone(),
+            revision: Some(row.revision.clone()),
+            ..Receipt::default()
+        };
+        let one = release("1.0.0", "a", false);
+        let pre = release("1.2.0rc1", "b", true);
+        let two = release("1.10.0", "c", false);
+        let (old, new) = (installed(&one), installed(&two));
         let releases = || vec![two.clone(), pre.clone(), one.clone()];
         assert_eq!(
-            change_release(None, &one, releases()).unwrap(),
+            change_release(None, &old, releases()).unwrap(),
             Some(two.clone())
         );
-        assert_eq!(change_release(None, &two, releases()).unwrap(), None);
+        assert_eq!(change_release(None, &new, releases()).unwrap(), None);
         assert_eq!(
-            change_release(Some("1.0.0"), &two, releases()).unwrap(),
+            change_release(Some("1.0.0"), &new, releases()).unwrap(),
             Some(one.clone())
         );
         assert_eq!(
-            change_release(Some("1.2.0rc1"), &two, releases()).unwrap(),
+            change_release(Some("1.2.0rc1"), &new, releases()).unwrap(),
             Some(pre.clone())
         );
         assert_eq!(
-            change_release(Some("1.10.0"), &two, releases()).unwrap(),
+            change_release(Some("1.10.0"), &new, releases()).unwrap(),
             None
         );
         assert!(
             change_release(
                 None,
-                &json!({"version":"1.10.0","revision":"other"}),
+                &installed(&release("1.10.0", "other", false)),
                 releases()
             )
             .is_err()
@@ -496,8 +513,18 @@ mod tests {
         assert_eq!(
             repo.validated(document(vec![row.clone()]).as_bytes())
                 .unwrap(),
-            std::slice::from_ref(&row)
+            [Release::deserialize(&row).unwrap()]
         );
+        for (key, value) in [
+            ("prerelease", json!("false")),
+            ("revision", json!("main")),
+            ("name", Value::Null),
+            ("subdirectory", json!("other")),
+        ] {
+            let mut wrong = row.clone();
+            wrong[key] = value;
+            assert!(repo.validated(document(vec![wrong]).as_bytes()).is_err());
+        }
         let mut cased = row.clone();
         cased["repository_url"] = json!("https://github.com/Owner/Tool");
         assert!(repo.validated(document(vec![cased]).as_bytes()).is_ok());

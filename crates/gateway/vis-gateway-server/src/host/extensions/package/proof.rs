@@ -8,8 +8,10 @@ fn a_runtime_uses_its_declared_regular_entry_only() {
     let scratch = Scratch(create_dir(&env::temp_dir().canonical().unwrap().join(id)).unwrap());
     let source = &scratch.0;
     fs::write(source.join("default.src"), "not the entry").unwrap();
-    let declaration =
-        json!({"implementations":{"test":"declared.src#handler","other":"default.src"}});
+    let declaration = Declaration::read(
+        json!({"implementations":{"test":"declared.src#handler","other":"default.src"}}),
+    )
+    .unwrap();
     assert!(declared_entry(source, &declaration, "missing").is_err());
     assert!(declared_entry(source, &declaration, "test").is_err());
     symlink("default.src", source.join("declared.src")).unwrap();
@@ -54,6 +56,16 @@ fn prepared_artifact_limits_count_each_file_and_directory() {
         artifact_limit(&Value::Null).unwrap(),
         approval::ARTIFACT_LIMIT
     );
+    let (entries, bytes) = approval::ARTIFACT_LIMIT;
+    let partial = json!({"extension_artifact_limits":{"max_entries":3}});
+    assert_eq!(artifact_limit(&partial).unwrap(), (3, bytes));
+    for limits in [
+        json!([]),
+        json!({"max_bytes":null}),
+        json!({"max_entries":entries + 1}),
+    ] {
+        assert!(artifact_limit(&json!({"extension_artifact_limits":limits})).is_err());
+    }
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use vis_contract::gateway::WebLaunch;
 
 mod pairing;
 
@@ -114,12 +115,9 @@ fn pair_endpoint(
     advertised: Option<&str>,
     strict: bool,
 ) -> io::Result<String> {
-    let status = endpoint.request(Method::GET, "/v1/admin/status", None)?;
-    let host = status["host"].as_str().unwrap_or("localhost");
-    let port = status["port"]
-        .as_u64()
-        .and_then(|n| u16::try_from(n).ok())
-        .unwrap_or(vis_gateway_core::DEFAULT_PORT);
+    let status = endpoint.status()?;
+    let host = status.host.as_deref().unwrap_or("localhost");
+    let port = status.port.unwrap_or(vis_gateway_core::DEFAULT_PORT);
     let target = endpoint.local_pid.is_none().then(|| endpoint.url());
     if strict && target.is_none() && loopback(host) && advertised.is_none() {
         let tailscale = crate::server::tailscale_hosts().into_iter().next();
@@ -128,7 +126,7 @@ fn pair_endpoint(
             tailscale.as_deref(),
         )));
     }
-    let token = if status["require_token"] == true {
+    let token = if status.require_token {
         Some(
             endpoint
                 .token
@@ -230,15 +228,12 @@ pub(super) fn web(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     if !has_web(&endpoint)? {
         return Err(missing());
     }
-    let launch = endpoint.request(Method::POST, "/v1/web/launches", None)?;
-    let bad = || io::Error::other("The gateway did not return a web launch link.");
-    let code = launch["code"].as_str().ok_or_else(bad)?;
-    let id = launch["gateway_id"].as_str().ok_or_else(bad)?;
+    let launch: WebLaunch = endpoint.request(Method::POST, "/v1/web/launches", None)?;
     let base = endpoint.url();
     let link = format!(
         "{base}/#launch={}&gw={}",
-        history::escaped(code),
-        history::escaped(id)
+        escaped(&launch.code),
+        escaped(&launch.gateway_id)
     );
     let mut output = if args.flag("pair") {
         pair_endpoint(&endpoint, address.as_deref(), false)?
@@ -312,7 +307,7 @@ pub(super) fn doctor(globals: &Globals, args: &Arguments) -> io::Result<Output> 
         let get = |path: &str| match &endpoint {
             Some(endpoint) => thread::scope(|scope| {
                 scope
-                    .spawn(|| endpoint.request(Method::GET, path, None))
+                    .spawn(|| endpoint.get(path))
                     .join()
                     .unwrap_or_else(|_| Err(io::Error::other("The gateway request failed.")))
             }),

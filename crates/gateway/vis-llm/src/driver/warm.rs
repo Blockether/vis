@@ -4,8 +4,10 @@ use crate::{
     cache_warmer::{CacheWarmer, Plan, Savings, WarmCost},
     pricing,
 };
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
 use vis_codec::etag::sha256_hex;
+use vis_contract::foreign::{self, filled, maybe, object, rows};
 
 pub(super) struct Binding {
     warmer: CacheWarmer,
@@ -30,7 +32,7 @@ struct Replay {
     style: ApiStyle,
     scope: String,
     timeouts: Timeouts,
-    rates: Value,
+    rates: Pricing,
 }
 
 impl ModelDriver {
@@ -184,15 +186,13 @@ impl Replay {
         } else {
             &mut body
         };
-        let ttl = body_ttl(payload).unwrap_or(default_ttl);
+        let marks: Marks = foreign::view(&*payload);
+        let ttl = marks.ttl().unwrap_or(default_ttl);
         let savings = match ttl {
             CacheTtl::FiveMinutes => short,
             CacheTtl::OneHour => long,
         };
-        let thinking = &payload["thinking"];
-        if !savings.worth_warming()
-            || (thinking["type"] == "enabled" && !thinking["budget_tokens"].is_null())
-        {
+        if !savings.worth_warming() || marks.thinking.has_budget() {
             return None;
         }
         let stream = matches!(style, ApiStyle::Messages | ApiStyle::Chat)
@@ -260,32 +260,79 @@ fn limit_output(
     Some(())
 }
 
-fn body_ttl(body: &Value) -> Option<CacheTtl> {
-    let blocks = |key| body[key].as_array().into_iter().flatten();
-    [body.get("cache_control")]
-        .into_iter()
-        .chain(
-            blocks("system")
-                .chain(blocks("tools"))
-                .chain(
-                    blocks("messages")
-                        .filter_map(|message| message["content"].as_array())
-                        .flatten(),
-                )
-                .map(|part| part.get("cache_control")),
-        )
-        .flatten()
-        .filter(|marker| marker["type"] == "ephemeral")
-        // With mixed tiers, keep the first breakpoint from expiring.
-        .map(|marker| i32::from(marker["ttl"] == "1h"))
-        .min()
-        .map(|tier| {
-            if tier == 1 {
+/// The cache markers and the thinking of a request.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Marks {
+    #[serde(deserialize_with = "maybe")]
+    cache_control: Option<Marker>,
+    #[serde(deserialize_with = "rows")]
+    system: Vec<Marked>,
+    #[serde(deserialize_with = "rows")]
+    tools: Vec<Marked>,
+    #[serde(deserialize_with = "rows")]
+    messages: Vec<MarkedMessage>,
+    #[serde(deserialize_with = "object")]
+    thinking: Thinking,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct MarkedMessage {
+    #[serde(deserialize_with = "rows")]
+    content: Vec<Marked>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Marked {
+    #[serde(deserialize_with = "maybe")]
+    cache_control: Option<Marker>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Marker {
+    #[serde(rename = "type", deserialize_with = "filled")]
+    kind: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    ttl: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Thinking {
+    #[serde(rename = "type", deserialize_with = "filled")]
+    kind: Option<String>,
+    budget_tokens: Option<IgnoredAny>,
+}
+
+impl Thinking {
+    /// A budget must be less than the output limit, and a warm request has a limit of one token.
+    fn has_budget(&self) -> bool {
+        self.kind.as_deref() == Some("enabled") && self.budget_tokens.is_some()
+    }
+}
+
+impl Marks {
+    /// The shortest lifetime of the markers, so that no breakpoint expires.
+    fn ttl(&self) -> Option<CacheTtl> {
+        let messages = self.messages.iter().flat_map(|message| &message.content);
+        let blocks = self.system.iter().chain(&self.tools).chain(messages);
+        let markers = blocks.filter_map(|block| block.cache_control.as_ref());
+        let mut markers = markers
+            .chain(&self.cache_control)
+            .filter(|marker| marker.kind.as_deref() == Some("ephemeral"))
+            .peekable();
+        markers.peek()?;
+        Some(
+            if markers.all(|marker| marker.ttl.as_deref() == Some("1h")) {
                 CacheTtl::OneHour
             } else {
                 CacheTtl::FiveMinutes
-            }
-        })
+            },
+        )
+    }
 }
 
 /// The auth headers of `facts` with lowercase names, to sign a replayed request.

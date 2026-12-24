@@ -47,8 +47,8 @@ use std::{
 use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
-use vis_config::{Config, ConfigSources};
-use vis_contract::{activity::Projection, agents::Agent, calls::Unfinished};
+use vis_config::{Config, ConfigSources, Sandboxes};
+use vis_contract::{activity::Projection, agents::Agent, calls::Unfinished, config::Sandbox};
 use vis_engine::{
     context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
     driver::{Cancel, Invocation, Run, Tools},
@@ -294,17 +294,12 @@ impl Installed {
                         let failures = bound.failed.len();
                         let runtime = &package.descriptor().id;
                         if runtime == &id {
-                            loaded = rows
-                                .iter()
-                                .filter_map(|row| row["name"].as_str().map(str::to_owned))
-                                .collect();
+                            loaded = rows.iter().map(|row| row.name.clone()).collect();
                             failed_count = failures;
                         }
                         complete &= failures == 0;
                         for row in rows {
-                            if let Some(name) = row["name"].as_str() {
-                                catalog.insert(name.to_owned(), (runtime.clone(), row.clone()));
-                            }
+                            catalog.insert(row.name.clone(), (runtime.clone(), row.clone()));
                         }
                     }
                 }
@@ -420,6 +415,10 @@ impl Installed {
         let config = Config::read(self.configuration.files.clone(), paths, sources)
             .await
             .map_err(|error| config_read_error(&error))?;
+        // No worker of the session can start without its sandbox. Say so before there is one.
+        config
+            .sandboxes()
+            .map_err(|error| config_read_error(&error))?;
         let portable = self.session_fallback(&input, sources, &config).await;
         let id = match input.runtime_id.take() {
             Some(id) => id,
@@ -453,10 +452,7 @@ impl Installed {
             .await
             .map_err(|_| config_error())?;
             if input.client_extensions.is_some() {
-                names.extensions = extensions
-                    .iter()
-                    .filter_map(|row| row["name"].as_str().map(str::to_owned))
-                    .collect();
+                names.extensions = extensions.iter().map(|row| row.name.clone()).collect();
                 names
                     .symbols
                     .extend(installed.names().map(|name| name.replace('/', ".")));
@@ -2212,16 +2208,15 @@ impl LazyWorker {
     async fn readmit(
         &self,
         key: &retained::Key,
-        global: &Value,
-        raw: &Value,
+        sandboxes: &Sandboxes,
     ) -> io::Result<Option<(PathBuf, Policy)>> {
         let root = self.facts.root.as_ref().map(PathBuf::from);
         let (saved_root, state) = (key.root.clone(), self.home.clone());
-        let (global, raw) = (global.clone(), raw.clone());
+        let sandboxes = sandboxes.clone();
         let admitted = crate::host::spawn_blocking(move || {
             let (state, home) = host_roots(&state)?;
             let root = root.map_or(Ok(saved_root), canonicalize)?;
-            let policy = filesystem_policy(&state, &home, &root, &global, &raw)?;
+            let policy = filesystem_policy(&state, &home, &root, &sandboxes)?;
             let inode = retained::inode(&root)?;
             Ok::<_, io::Error>((home, root, policy, inode))
         })
@@ -2238,7 +2233,7 @@ impl LazyWorker {
     }
 
     async fn start(&self, config: Config, shell_on: bool) -> io::Result<retained::Worker> {
-        let global = config.global_raw();
+        let sandboxes = config.sandboxes().map_err(io::Error::other)?;
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
         let interpreter = interpreter::worker_identity(&package);
@@ -2266,7 +2261,7 @@ impl LazyWorker {
             && entry.live()
             && let Some(saved) = entry.worker.continuity.as_mut()
             && self.is_same_worker(&saved.key, interpreter.as_ref(), &declarations, shell_on)
-            && let Some((root, policy)) = self.readmit(&saved.key, &global, &raw).await?
+            && let Some((root, policy)) = self.readmit(&saved.key, &sandboxes).await?
         {
             let root_dir = self.facts.root.as_ref().map(|_| root.as_path());
             bindings.mcp_roots = super::mcp::session_roots(root_dir, &policy);
@@ -2284,11 +2279,11 @@ impl LazyWorker {
         let (jail, scope, authority, scratch, named_roots) =
             crate::host::spawn_blocking(move || {
                 let (jail, scope, authority, scratch) =
-                    prepare(&home, root_dir, sid, &resources, &global, &raw)?;
+                    prepare(&home, root_dir, sid, &resources, &sandboxes)?;
                 super::files::search_settings(&home, &scope.root, &raw);
                 vis_tools::native::index::prewarm(scope.root.clone());
                 let named_roots = (
-                    named_roots(&raw, &scope, &authority.policy)?,
+                    named_roots(&sandboxes.session, &scope, &authority.policy)?,
                     policy_settings::builtin_roots(&authority.policy, &scope.home),
                 );
                 Ok::<_, io::Error>((jail, scope, authority, scratch, named_roots))
@@ -2502,14 +2497,13 @@ pub(super) fn prepare(
     root_dir: Option<PathBuf>,
     sid: String,
     resources: &Path,
-    global: &Value,
-    raw: &Value,
+    sandboxes: &Sandboxes,
 ) -> io::Result<Prepared> {
     let (state, home) = host_roots(state)?;
     let (namespace, scratch) = turn_scratch()?;
     let cleanup = ScratchDir(scratch.clone());
     let root_dir = root_dir.map_or_else(|| Ok(scratch.clone()), canonicalize)?;
-    let policy = filesystem_policy(&state, &home, &root_dir, global, raw)?;
+    let policy = filesystem_policy(&state, &home, &root_dir, sandboxes)?;
     let scope = Scope {
         session: sid,
         namespace,
@@ -2655,11 +2649,12 @@ fn worker_access(policy: &Policy) -> WorkerAccess {
 }
 
 /// Search preferences do not change the worker's file grants.
-fn named_roots(raw: &Value, scope: &Scope, policy: &Policy) -> io::Result<Vec<Root>> {
+fn named_roots(config: &Sandbox, scope: &Scope, policy: &Policy) -> io::Result<Vec<Root>> {
     let mut names = vec!["project".to_owned(), "system_tmp".to_owned()];
     let mut rows = Vec::new();
     // With the jail off, each declared root applies, not only the allowed roots.
-    for declared in policy_settings::declared_roots(raw, &scope.root, &scope.home, policy.enabled)?
+    for declared in
+        policy_settings::declared_roots(config, &scope.root, &scope.home, policy.enabled)?
     {
         let mode = if policy.read_write.contains(&declared.path) {
             RootMode::ReadWrite
@@ -2705,8 +2700,7 @@ pub(super) fn filesystem_policy(
     state: &Path,
     home: &Path,
     root_dir: &Path,
-    global: &Value,
-    raw: &Value,
+    sandboxes: &Sandboxes,
 ) -> io::Result<Policy> {
     if !root_dir.is_dir()
         || root_dir.starts_with(state)
@@ -2719,10 +2713,9 @@ pub(super) fn filesystem_policy(
         ));
     }
     // The jail is off unless a configuration sets `jail.enabled` to true.
-    let global = policy_settings::policy(global, root_dir, home, state)?;
-    let mut policy = policy_settings::policy(raw, root_dir, home, state)?;
-    global
-        .require_bounded(&policy, root_dir)
+    let host = policy_settings::policy(&sandboxes.host, root_dir, home, state)?;
+    let mut policy = policy_settings::policy(&sandboxes.session, root_dir, home, state)?;
+    host.require_bounded(&policy, root_dir)
         .map_err(io::Error::other)?;
     for paths in [&mut policy.read_write, &mut policy.read_only] {
         paths.retain(|p| !p.starts_with(state) && !state.starts_with(p));
@@ -3148,17 +3141,20 @@ mod file_gate_tests {
         for path in [&state, &home, &work] {
             fs::create_dir_all(path).unwrap();
         }
-        let on = json!({"jail":{"enabled":true}});
-        let policy = |global: &Value, raw: &Value| {
-            filesystem_policy(&state, &home, &work, global, raw)
-                .unwrap()
-                .enabled
+        let policy = |host: Value, session: Value| {
+            let sandboxes = Sandboxes {
+                host: Sandbox::read(&host).unwrap(),
+                session: Sandbox::read(&session).unwrap(),
+            };
+            let policy = filesystem_policy(&state, &home, &work, &sandboxes);
+            policy.unwrap().enabled
         };
+        let on = json!({"jail":{"enabled":true}});
         let enabled = [
-            policy(&json!({}), &json!({})),
-            policy(&json!({}), &json!({"jail":{"enabled":false}})),
-            policy(&on, &on),
-            policy(&json!({}), &on),
+            policy(json!({}), json!({})),
+            policy(json!({}), json!({"jail":{"enabled":false}})),
+            policy(on.clone(), on.clone()),
+            policy(json!({}), on),
         ];
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(enabled, [false, false, true, true]);
@@ -3187,7 +3183,7 @@ mod file_gate_tests {
         }
         let tmp = canonicalize("/tmp").unwrap();
         let inside = canonicalize(&state).unwrap().starts_with(&tmp);
-        let policy = filesystem_policy(&state, &home, &work, &json!({}), &json!({}));
+        let policy = filesystem_policy(&state, &home, &work, &Sandboxes::default());
         let _ = fs::remove_dir_all(&dir);
         let mut policy = policy.unwrap();
         // Gateway state under /tmp keeps it closed; elsewhere it opens.
@@ -3211,7 +3207,7 @@ mod file_gate_tests {
             fs::create_dir_all(path).unwrap();
         }
         fs::write(state.join("state.yml"), "toggles: {}\n").unwrap();
-        let policy = filesystem_policy(&state, &home, &work, &json!({}), &json!({})).unwrap();
+        let policy = filesystem_policy(&state, &home, &work, &Sandboxes::default()).unwrap();
         let _ = fs::remove_dir_all(&dir);
         assert!(!policy.read_only.iter().any(|p| p.starts_with(&state)));
         assert!(!policy.read_write.iter().any(|p| p.starts_with(&state)));
@@ -3542,7 +3538,8 @@ mod named_roots_tests {
             scratch: None,
             home: home.clone(),
         };
-        let rows = named_roots(&raw, &scope, &policy).unwrap();
+        let config = Sandbox::read(&raw).unwrap();
+        let rows = named_roots(&config, &scope, &policy).unwrap();
         let context = SessionContext::live("s", None, None, worker_access(&policy), rows).unwrap();
         let wire = context.runtime();
         assert_eq!(
@@ -3563,24 +3560,27 @@ mod named_roots_tests {
         for id in ["project", "system_tmp", "cache_0123456789abcdef"] {
             let reserved = json!({"filesystem":{"roots":[{"id":id,"path":"~/npm"}]},
                 "jail":{"filesystem":{"allow":[id]}}});
+            let reserved = Sandbox::read(&reserved).unwrap();
             assert!(named_roots(&reserved, &scope, &policy).is_err());
         }
         let narrowed = Policy {
             read_write: vec![home.join("npm")],
             ..policy
         };
-        let rows = named_roots(&raw, &scope, &narrowed).unwrap();
+        let rows = named_roots(&config, &scope, &narrowed).unwrap();
         assert_eq!(
             rows.len(),
             2,
             "a root the policy does not grant has no name: {rows:?}"
         );
         // With the jail off, a root that the allow list does not name also gets a name.
-        let mut off_raw = raw.clone();
-        off_raw["jail"] = json!({});
+        let unlisted = Sandbox {
+            jail: Default::default(),
+            ..config
+        };
         let off =
-            policy_settings::policy(&off_raw, &scope.root, &home, &dir.join("state")).unwrap();
-        let names: Vec<_> = named_roots(&off_raw, &scope, &off)
+            policy_settings::policy(&unlisted, &scope.root, &home, &dir.join("state")).unwrap();
+        let names: Vec<_> = named_roots(&unlisted, &scope, &off)
             .unwrap()
             .into_iter()
             .map(|row| row.name)

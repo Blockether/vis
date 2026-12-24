@@ -135,6 +135,42 @@ async fn interrupted_turn_replays_request_and_saved_result_before_notice() {
 }
 
 #[tokio::test]
+async fn a_saved_turn_that_ended_with_a_question_needs_input() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    for (prior_outcome, is_needs_input) in
+        [(Some(db::PriorOutcome::Complete), Some(true)), (None, None)]
+    {
+        let (sid, id) = store
+            .call(move |w| {
+                let sid = w.db.session_create(&db::NewSession {
+                    root: "/history-fixture".into(),
+                    ..Default::default()
+                })?;
+                let id = w.db.turn_create(&db::NewTurn {
+                    session_id: sid.clone(),
+                    ..Default::default()
+                })?;
+                let end = db::FinishTurn {
+                    status: Some(db::TurnStatus::Done),
+                    prior_outcome,
+                    ..Default::default()
+                };
+                w.db.turn_finish(&id, &end)?;
+                Ok((sid, id))
+            })
+            .await
+            .unwrap();
+        let turn = store.session_turn(sid, id).await.unwrap().unwrap();
+        assert_eq!(turn.status, vis_contract::gateway::TurnStatus::Completed);
+        assert_eq!(turn.is_needs_input, is_needs_input);
+    }
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn failed_turn_replays_request_and_saved_result_before_notice() {
     assert_replay_before_notice(db::TurnStatus::Error, "The previous turn failed.").await;
 }
@@ -243,13 +279,16 @@ async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
                 &db::FinishTurn {
                     status: Some(db::TurnStatus::Done),
                     iteration_count: Some(1),
-                    content: Some(json!([{"type":"prose","text":"First answer"}])),
+                    content: Some(prose("First answer")),
                     ..Default::default()
                 },
             )?;
             let current = make("Second question")?;
             let wire = |id| -> db::Result<Value> {
-                Ok(turn_wire(&sid, w.db.session_turn(&sid, id)?.unwrap()))
+                Ok(json!(turn_wire(
+                    &sid,
+                    w.db.session_turn(&sid, id)?.unwrap()
+                )))
             };
             assert!(wire(&current)?["completed_at"].is_null());
             assert!(wire(&old)?["completed_at"].is_number());
@@ -360,7 +399,7 @@ async fn keeps_a_long_text_history_warm_past_the_fingerprint_limit() {
                     &id,
                     &db::FinishTurn {
                         status: Some(db::TurnStatus::Done),
-                        content: Some(json!([{"type":"prose","text":"Answer"}])),
+                        content: Some(prose("Answer")),
                         ..Default::default()
                     },
                 )?;
@@ -1834,14 +1873,17 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                     turn_id: turn.clone(),
                     iteration_id: iid.clone(),
                     position: 0,
-                    event: json!({"event/type":"attempt","provider":"p"}),
+                    event: serde_json::Map::from_iter([
+                        ("event/type".into(), json!("attempt")),
+                        ("provider".into(), json!("p")),
+                    ]),
                 }],
             )?;
             w.db.turn_finish(
                 &turn,
                 &db::FinishTurn {
                     status: Some(db::TurnStatus::Done),
-                    content: Some(json!([{"id":"answer","type":"prose","markdown":"The answer."}])),
+                    content: Some(prose("The answer.")),
                     ..Default::default()
                 },
             )?;
@@ -2758,7 +2800,7 @@ async fn view_records_remain_in_their_scope_after_native_store_restart() {
     assert_schema("view", "live_view", &view);
     let row = ViewRecord {
         owner: Owner::Extension("build".into()),
-        view,
+        view: vis_contract::view::LiveView::read(view).unwrap(),
         result: None,
         reload: None,
         logs: BTreeMap::new(),
@@ -3326,6 +3368,7 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
         events::NativeEvents,
         turns::{Execution, Factories, NativeTurns},
     };
+    use vis_contract::provider::Pricing;
     use vis_engine::{
         driver::{Journal as _, Record, Run},
         queue::{Status, Turn},
@@ -3340,8 +3383,12 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
 
     struct Rates;
     impl Factories for Rates {
-        fn pricing(&self, _: &Route) -> Option<Value> {
-            Some(json!({"input":62500,"output":15625,"cache_read":15625,"cache_write":31250}))
+        fn pricing(&self, _: &Route) -> Option<Pricing> {
+            Some(Pricing {
+                cache_read: Some(15625.0),
+                cache_write: Some(31250.0),
+                ..Pricing::new(62500.0, 15625.0)
+            })
         }
         fn build<'a>(
             &'a self,
@@ -3749,7 +3796,7 @@ async fn old_rows_read_as_steps_with_revision_1_and_their_stored_state() {
                     ..Default::default()
                 },
                 db::NewIteration {
-                    error: Some(json!({"message":"Provider stopped."})),
+                    error: Some(vis_contract::gateway::StepError::new("Provider stopped.")),
                     ..Default::default()
                 },
             ] {
@@ -4068,7 +4115,7 @@ async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
         .await
         .unwrap();
     assert_eq!(
-        store.turn_utilization(turn).await.unwrap(),
+        json!(store.turn_utilization(turn).await.unwrap()),
         json!({
             "last_request_tokens":25,"turn_total_tokens":35,"auto_compress_above":90,
             "model_input_limit":100,"saturation":25,"headroom_tokens":75,"prompt_cache":expected_cache,

@@ -1,10 +1,12 @@
 //! Save an approved source without replacing unrelated project YAML.
 
-use super::{bad, expand};
+use super::{bad, expand, record::Declared};
 use crate::discovery;
 use crate::server::Canonical;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
 };
@@ -59,28 +61,30 @@ impl Save {
         })
     }
 
-    pub(super) fn commit(&self, user: &Path, name: &str, mut declaration: Value) -> io::Result<()> {
+    pub(super) fn commit(&self, user: &Path, name: &str, mut row: Declared) -> io::Result<()> {
         let (path, before) = self.snapshots.get(self.selected).ok_or_else(invalid)?;
         let parent = path.parent().ok_or_else(invalid)?;
-        let source = canonical_source(parent, user, &declaration)?;
+        let source = canonical_source(parent, user, &row.source)?;
         if self.project && !source.contains("://") {
-            declaration["source"] = relative(parent, Path::new(&source))?.into();
+            row.source = relative(parent, Path::new(&source))?;
         }
-        let mut canonical = declaration.clone();
-        canonical["source"] = source.into();
-        let existing = self.raw["extensions"].get(name);
-        if let Some(existing) = existing {
+        let canonical = Declared {
+            source,
+            ..row.clone()
+        };
+        let existing = declared(&self.raw, name)?;
+        if let Some(existing) = &existing {
             match_source(parent, user, existing, &canonical, false)?;
         }
         if self.project {
             for (p, value) in self.snapshots.iter().skip(2) {
                 if let Some(value) = value
-                    && let Some(entry) = document(value)?["extensions"].get(name)
+                    && let Some(entry) = declared(&document(value)?, name)?
                 {
                     match_source(
                         p.parent().ok_or_else(invalid)?,
                         user,
-                        entry,
+                        &entry,
                         &canonical,
                         true,
                     )?;
@@ -107,7 +111,7 @@ impl Save {
             reason = "raw passed validate: it is a map, and extensions is a map or missing"
         )]
         {
-            next["extensions"][name] = declaration.clone();
+            next["extensions"][name] = json!(row);
         }
         vis_config::validate(&next).map_err(|_| invalid())?;
         let text = if self.project {
@@ -115,7 +119,7 @@ impl Save {
                 before.as_deref().unwrap_or(""),
                 self.raw.get("extensions").is_some(),
                 name,
-                declaration,
+                &row,
             )?
         } else {
             yaml::write(&next)
@@ -139,6 +143,17 @@ fn document(text: &str) -> io::Result<Value> {
     let value = yaml::read(text).ok_or_else(invalid)?;
     vis_config::validate(&value).map_err(|_| invalid())?;
     Ok(value)
+}
+
+/// The declaration of the package `name` in a checked document.
+fn declared(document: &Value, name: &str) -> io::Result<Option<Declared>> {
+    #[derive(Deserialize)]
+    struct Document {
+        #[serde(default)]
+        extensions: BTreeMap<String, Declared>,
+    }
+    let mut document = Document::deserialize(document).map_err(|_| invalid())?;
+    Ok(document.extensions.remove(name))
 }
 
 fn read(path: &Path) -> io::Result<Option<String>> {
@@ -168,8 +183,7 @@ fn layout() -> io::Error {
     )
 }
 
-fn canonical_source(base: &Path, user: &Path, spec: &Value) -> io::Result<String> {
-    let source = spec["source"].as_str().ok_or_else(invalid)?;
+fn canonical_source(base: &Path, user: &Path, source: &str) -> io::Result<String> {
     if source.contains("://") {
         return Ok(source.to_owned());
     }
@@ -180,12 +194,14 @@ fn canonical_source(base: &Path, user: &Path, spec: &Value) -> io::Result<String
 fn match_source(
     base: &Path,
     user: &Path,
-    existing: &Value,
-    want: &Value,
+    existing: &Declared,
+    want: &Declared,
     overlay: bool,
 ) -> io::Result<()> {
-    let mut existing = existing.clone();
-    existing["source"] = canonical_source(base, user, &existing)?.into();
+    let existing = Declared {
+        source: canonical_source(base, user, &existing.source)?,
+        ..existing.clone()
+    };
     if existing != *want {
         return Err(bad(if overlay {
             "A project overlay overrides this extension declaration"
@@ -243,7 +259,7 @@ fn location(text: &str, has_field: bool) -> io::Result<Option<(usize, usize, Opt
     clippy::indexing_slicing,
     reason = "each offset comes from split_inclusive, lines or find on this text"
 )]
-fn project_text(text: &str, has_field: bool, name: &str, entry: Value) -> io::Result<String> {
+fn project_text(text: &str, has_field: bool, name: &str, entry: &Declared) -> io::Result<String> {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut result = String::new();
     let (offset, pad, content) = if let Some((start, end, empty)) = location(text, has_field)? {
@@ -303,7 +319,11 @@ mod tests {
     #[test]
     fn save_preserves_comments_newlines_and_project_fields() {
         let input = "# Keep this\r\nextensions: {} # Keep this too\r\nruntime: fixture\r\n...\r\n";
-        let saved = project_text(input, true, "fixture", json!({"source":"./fixture"})).unwrap();
+        let entry = Declared {
+            source: "./fixture".into(),
+            ..Declared::default()
+        };
+        let saved = project_text(input, true, "fixture", &entry).unwrap();
         assert_eq!(
             document(&saved).unwrap(),
             json!({"extensions":{"fixture":{"source":"./fixture"}},"runtime":"fixture"})

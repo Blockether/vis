@@ -85,20 +85,9 @@ impl<'a> Pending<'a> {
         // The SDK binds its entire registry. Only a single standalone tool
         // can bind without also exposing a private method or callback.
         let manifest = &snapshot.declaration;
-        if !matches!(manifest["tools"].as_array().map(Vec::as_slice), Some([tool]) if tool["id"] == permit.operation)
-            || super::CALLBACKS
-                .iter()
-                .map(|(key, _)| *key)
-                .chain(["groups"])
-                .any(|key| {
-                    manifest
-                        .get(key)
-                        .is_some_and(|rows| rows.as_array().is_none_or(|rows| !rows.is_empty()))
-                })
-            || manifest.get("prompt").is_some_and(|text| !text.is_string())
-            || ["activation", "context"]
-                .iter()
-                .any(|key| manifest[*key].is_object())
+        let single = manifest.tools.as_deref();
+        if !matches!(single, Some([tool]) if tool.id == permit.operation)
+            || !manifest.has_only_tools()
         {
             return Err(denied());
         }

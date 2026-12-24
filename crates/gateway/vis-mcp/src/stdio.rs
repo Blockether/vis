@@ -1,8 +1,8 @@
 //! MCP newline frames over an admitted, confined child pipe.
 
 use super::{
-    Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initialize_parameters,
-    invalid, limit, read_catalog, stateless, unsolicited,
+    Cause, Features, Info, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline,
+    initialize_parameters, invalid, limit, read_catalog, stateless, unsolicited,
 };
 use serde_json::Value;
 use std::{
@@ -11,9 +11,13 @@ use std::{
     task::{Poll, Waker},
 };
 use vis_codec::lock::Lock;
+use vis_contract::foreign;
 use vis_gateway_core::{
     ApiError,
-    mcp::{CallInput, Connection, Definition, fault, rpc},
+    mcp::{
+        CallInput, Connection, Definition, fault,
+        rpc::{self, Message},
+    },
     ports::{Clock, Spawner},
     services::ApiFuture,
 };
@@ -60,17 +64,14 @@ impl StdioMcp {
     }
 
     pub async fn connect(&self, definition: Definition) -> Result<Arc<dyn Connection>, ApiError> {
-        if definition.spec["transport"] != "stdio" {
+        if definition.spec.stdio().is_none() {
             return Err(fault(
                 400,
                 "mcp/invalid-server",
                 "Expected the MCP stdio transport",
             ));
         }
-        let timeout = definition.spec["timeout_ms"]
-            .as_u64()
-            .unwrap_or(30_000)
-            .max(1);
+        let timeout = definition.spec.timeout_ms.unwrap_or(30_000).max(1);
         let features = Features::new(&definition.spec, self.clock.clone());
         let child = deadline(&*self.clock, timeout, self.jail.open(definition)).await?;
         let mut wire = Wire {
@@ -211,8 +212,8 @@ async fn listen(slot: Arc<Slot>, clock: Arc<dyn Clock>, timeout: u64) {
     })
     .await
     {
-        let frame = {
-            let mut input = std::pin::pin!(wire.frame());
+        let message = {
+            let mut input = std::pin::pin!(wire.message());
             poll_fn(|cx| {
                 let mut state = slot.0.lock();
                 if state.is_calling || state.is_closed() {
@@ -224,8 +225,8 @@ async fn listen(slot: Arc<Slot>, clock: Arc<dyn Clock>, timeout: u64) {
             })
             .await
         };
-        let is_ok = match frame {
-            Some(Ok(frame)) => match unsolicited(&frame, &wire.features) {
+        let is_ok = match message {
+            Some(Ok(message)) => match unsolicited(&message, &wire.features) {
                 Some(reply) => deadline(&*clock, timeout, Box::pin(wire.write(&reply)))
                     .await
                     .is_ok(),
@@ -256,7 +257,7 @@ struct Wire {
 }
 
 impl Wire {
-    async fn negotiate(&mut self, clock: &dyn Clock, ms: u64) -> Result<(bool, Value), ApiError> {
+    async fn negotiate(&mut self, clock: &dyn Clock, ms: u64) -> Result<(bool, Info), ApiError> {
         let discover = rpc::request(
             1,
             stateless::DISCOVER,
@@ -271,7 +272,7 @@ impl Wire {
                 }
                 false
             }
-            Err(e) if e.envelope()["error"]["type"] == "timeout" => true,
+            Err(e) if Cause::of(&e).kind.as_deref() == Some("timeout") => true,
             Err(e) => return Err(e),
             Ok(_) => return Err(invalid()),
         };
@@ -284,7 +285,7 @@ impl Wire {
         &mut self,
         clock: &dyn Clock,
         mut pending: bool,
-    ) -> Result<(bool, Value), ApiError> {
+    ) -> Result<(bool, Info), ApiError> {
         loop {
             match self.response().await? {
                 (1, reply) if pending => {
@@ -300,7 +301,7 @@ impl Wire {
                     {
                         return Ok((true, info));
                     }
-                    return reply.map(|info| (false, info));
+                    return reply.map(|info| (false, foreign::view(info)));
                 }
                 _ => {}
             }
@@ -309,26 +310,23 @@ impl Wire {
 
     async fn response(&mut self) -> Result<(u64, Result<Value, ApiError>), ApiError> {
         loop {
-            let frame = self.frame().await?;
-            if frame.get("method").is_none()
-                && let Some(id) = frame["id"].as_u64()
-                && matches!(id, 1 | 2)
-            {
-                return Ok((id, rpc::response(&frame, id)));
+            let message = self.message().await?;
+            if let Some(id @ (1 | 2)) = message.answers() {
+                return Ok((id, message.result(id)));
             }
-            if let Some(reply) = unsolicited(&frame, &self.features) {
+            if let Some(reply) = unsolicited(&message, &self.features) {
                 self.write(&reply).await?;
             }
         }
     }
 
-    async fn frame(&mut self) -> Result<Value, ApiError> {
+    async fn message(&mut self) -> Result<Message, ApiError> {
         loop {
             if let Some(end) = self.buffered.iter().position(|b| *b == b'\n') {
                 let mut line: Vec<_> = self.buffered.drain(..=end).collect();
                 line.pop();
                 let line = std::str::from_utf8(&line).map_err(|_| invalid())?;
-                return vis_codec::wire::parse_json(line).ok_or_else(invalid);
+                return Message::parse(line).ok_or_else(invalid);
             }
             let chunk = self.child.read().await?.ok_or_else(|| {
                 fault(
@@ -365,18 +363,18 @@ impl Wire {
             return Ok(Value::Null);
         };
         loop {
-            let frame = self.frame().await?;
-            if frame["id"].as_u64() == Some(id) && frame.get("method").is_none() {
-                return rpc::response(&frame, id);
+            let message = self.message().await?;
+            if message.answers() == Some(id) {
+                return message.result(id);
             }
             if modern {
                 continue;
             }
             let reply = match input {
-                Some(input) if self.features.person_input(&frame) => {
-                    Some(crate::features::answer(input, frame).await)
+                Some(input) if self.features.person_input(&message) => {
+                    Some(crate::features::answer(input, message).await)
                 }
-                _ => unsolicited(&frame, &self.features),
+                _ => unsolicited(&message, &self.features),
             };
             if let Some(reply) = reply {
                 self.write(&reply).await?;
@@ -385,8 +383,8 @@ impl Wire {
     }
 }
 
-fn discovery(reply: Result<Value, ApiError>) -> Result<Option<Value>, ApiError> {
-    match reply {
+fn discovery(reply: Result<Value, ApiError>) -> Result<Option<Info>, ApiError> {
+    match reply.map(foreign::view) {
         Ok(info) => Ok(stateless::supported(&info).then_some(info)),
         Err(error) if stateless::probe_fallback(&error) => Ok(None),
         Err(error) => Err(error),
@@ -487,7 +485,7 @@ impl StdioRpc {
                 || result.is_ok()
                 || result
                     .as_ref()
-                    .is_err_and(|e| e.envelope()["error"]["rpc_code"].is_number());
+                    .is_err_and(|e| Cause::of(e).rpc_code.is_some());
             result
         })
     }

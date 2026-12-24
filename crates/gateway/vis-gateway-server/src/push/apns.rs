@@ -6,6 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+use vis_contract::push::ApnsStatus;
 use vis_gateway_core::devices::{Alert, Device, Verdict, usable_relay};
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::ports::{BoxFuture, Headers, HttpRequest, Method};
@@ -47,7 +48,7 @@ impl Config {
         }
     }
 
-    fn missing(&self) -> Vec<&'static str> {
+    fn missing(&self) -> Vec<String> {
         [
             (!self.path.as_ref().is_some_and(|p| p.is_file()), "key"),
             (self.kid.is_none(), "key_id"),
@@ -55,15 +56,22 @@ impl Config {
             (self.topic.is_none(), "topic"),
         ]
         .into_iter()
-        .filter_map(|(absent, key)| absent.then_some(key))
+        .filter(|(absent, _)| *absent)
+        .map(|(_, key)| key.to_owned())
         .collect()
     }
 }
 
-pub(crate) fn status(home: &Path) -> Value {
+pub(crate) fn status(home: &Path) -> ApnsStatus {
     let config = Config::read(home);
     let missing = config.missing();
-    json!({"is_available":missing.is_empty(),"environment":config.environment,"topic":config.topic,"key_source":"file","missing":missing})
+    ApnsStatus {
+        is_available: missing.is_empty(),
+        environment: config.environment.into(),
+        topic: config.topic,
+        missing,
+        key_source: "file".into(),
+    }
 }
 
 fn provider(config: &Config, cache: &mobile::Token) -> Option<String> {
@@ -138,10 +146,7 @@ pub(super) fn send<'a>(
         }) else {
             return failed("invalid-device-token");
         };
-        let mut body = alert.data.clone();
-        if !body.is_object() {
-            body = json!({});
-        }
+        let mut body = json!(alert.data);
         body["aps"] = json!({"alert":{"title":alert.title,"body":alert.body},"sound":"default","interruption-level":"active","mutable-content":1});
         if let Some(thread) = alert.thread_id() {
             body["aps"]["thread-id"] = json!(thread);

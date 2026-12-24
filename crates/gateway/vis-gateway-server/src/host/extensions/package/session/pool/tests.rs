@@ -36,12 +36,14 @@ async def proof():
         scratch: Scratch(run),
         root: frozen.clone(),
         installed: frozen.join("vis-extension.json"),
-        declaration: json!({"contract_version":2, "name":name, "description":"Inspect this worker.",
-        "implementations":{(runtime):"proof.py"},
-        "tools":[
-            {"id":"proof","doc":"Inspect this worker.","parameters":[],"result":{"type":"array"}},
-            {"id":"crash","doc":"Crash this worker once.","parameters":[],"result":{"type":"null"}}
-        ]}),
+        declaration: manifest::declared(
+            json!({"contract_version":2, "name":name, "description":"Inspect this worker.",
+            "implementations":{(runtime):"proof.py"},
+            "tools":[
+                {"id":"proof","doc":"Inspect this worker.","parameters":[],"result":{"type":"array"}},
+                {"id":"crash","doc":"Crash this worker once.","parameters":[],"result":{"type":"null"}}
+            ]}),
+        ),
         implementation: "proof.py".into(),
         native_entry: None,
         built_in: None,

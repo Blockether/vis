@@ -4,12 +4,23 @@ use crate::{
     services::{ApiFuture, SettingTarget},
     store::{SettingChanges, SettingOwner, StoreError},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use vis_config::{
     Config, ConfigError, ConfigSources, Tier,
-    settings::{self, ACCESS, AccessField, Layer, ToggleRow, Values},
+    settings::{self, ACCESS, AccessField, AccessRow, Layer, RevisionInput, ToggleRow, Values},
     validate, validate_setting_value,
+};
+use vis_contract::{
+    config::Sandbox,
+    nullable::Nullable,
+    open::or_default,
+    settings::{
+        ProjectExtensions, Setting, SettingAction, SettingLevel, SettingOverride, SettingPreview,
+        SettingScope, SettingSource, SettingType, Settings, SettingsExtension,
+        SettingsExtensionOrigin, SettingsExtensionStatus, SettingsGroup,
+    },
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -22,18 +33,11 @@ pub(super) const ROUTES: super::Area = &[
 #[derive(Debug)]
 pub(super) struct Target {
     pub(super) root: Option<String>,
-    pub(super) scope: String,
+    pub(super) scope: SettingScope,
     pub(super) id: Option<String>,
     label: String,
     project: Option<(String, String)>,
     provider: Option<String>,
-}
-pub(super) fn owner_scope(owner: &SettingOwner) -> &'static str {
-    match owner {
-        SettingOwner::Global => "global",
-        SettingOwner::Project(_) => "project",
-        SettingOwner::Session(_) => "session",
-    }
 }
 
 impl Target {
@@ -41,7 +45,7 @@ impl Target {
         SettingTarget {
             root: self.root.as_deref(),
             id: self.id.as_deref(),
-            scope: &self.scope,
+            scope: self.scope,
             sources,
         }
     }
@@ -51,7 +55,7 @@ impl Target {
         if let Some((id, _)) = &self.project {
             owners.push(SettingOwner::Project(id.clone()));
         }
-        if self.scope == "session"
+        if self.scope == SettingScope::Session
             && let Some(id) = &self.id
         {
             owners.push(SettingOwner::Session(id.clone()));
@@ -62,22 +66,24 @@ impl Target {
     fn identity(&self) -> Value {
         json!({"scope":self.scope,"target_id":self.id,"label":self.label,"root":self.root,"project_id":self.project.as_ref().map(|p| &p.0)})
     }
-    fn lineage(&self) -> Vec<Value> {
-        let mut lineage = vec![json!({"scope":"global","label":"Machine"})];
+    fn lineage(&self) -> Vec<SettingLevel> {
+        let level = |scope, target_id, label: &str| SettingLevel {
+            scope,
+            target_id,
+            label: Some(label.into()),
+        };
+        let mut lineage = vec![level(SettingScope::Global, None, "Machine")];
         if let Some((id, label)) = &self.project {
-            lineage.push(json!({"scope":"project","target_id":id,"label":label}));
+            lineage.push(level(SettingScope::Project, Some(id.clone()), label));
         }
-        if self.scope == "session" {
-            lineage.push(json!({"scope":"session","target_id":self.id,"label":self.label}));
+        if self.scope == SettingScope::Session {
+            lineage.push(level(self.scope, self.id.clone(), &self.label));
         }
         lineage
     }
     fn owner(&self) -> Option<SettingOwner> {
         let id = self.id.clone()?;
-        match self.scope.as_str() {
-            "session" => Some(SettingOwner::Session(id)),
-            _ => None,
-        }
+        (self.scope == SettingScope::Session).then_some(SettingOwner::Session(id))
     }
 }
 
@@ -118,18 +124,22 @@ fn file_error(error: ConfigError) -> ApiError {
     }
 }
 
-fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<'a, Target> {
+pub(super) fn target<'a>(
+    g: &'a Gateway,
+    scope: SettingScope,
+    id: Option<&'a str>,
+) -> ApiFuture<'a, Target> {
     Box::pin(async move {
         let id = id.map(str::trim).filter(|s| !s.is_empty());
         let mut result = Target {
-            scope: scope.into(),
+            scope,
             id: id.map(str::to_owned),
             label: "Global".into(),
             root: None,
             project: None,
             provider: None,
         };
-        if scope == "global" {
+        if scope == SettingScope::Global {
             return if id.is_none() {
                 Ok(result)
             } else {
@@ -140,19 +150,11 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
                 ))
             };
         }
-        if !settings::SCOPES.contains(&scope) {
-            return Err(setting_error(
-                400,
-                "invalid-scope",
-                "Unknown settings scope",
-                None,
-            ));
-        }
         let id = id.ok_or_else(|| failure(400, "Settings target not found", None))?;
         let absent = || failure(404, "Settings target not found", None);
         let store = &g.services().store;
         let mut project;
-        if scope == "project" {
+        if scope == SettingScope::Project {
             project = if valid_uuid(id) {
                 store.project_get(id.to_ascii_lowercase()).await?
             } else {
@@ -196,21 +198,38 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
     })
 }
 
+/// Where a request points to. The query has what the body leaves out.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Place {
+    #[serde(deserialize_with = "or_default")]
+    pub(super) scope: Option<String>,
+    pub(super) target_id: Value,
+}
+
+impl Place {
+    pub(super) fn read(body: &Value) -> Self {
+        let place = Option::deserialize(body).ok().flatten();
+        place.unwrap_or_default()
+    }
+}
+
 pub(super) fn request_target<'a>(
     g: &'a Gateway,
     req: &'a Request,
     body: &'a Value,
 ) -> ApiFuture<'a, Target> {
     Box::pin(async move {
-        let scope = body["scope"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| req.query_raw("scope"));
-        let id = body["target_id"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| req.query_str("target_id"));
-        target(g, scope.as_deref().unwrap_or("global"), id.as_deref()).await
+        let place = Place::read(body);
+        let scope = place.scope.or_else(|| req.query_raw("scope"));
+        let scope = scope.map_or(Some(SettingScope::Global), |scope| {
+            SettingScope::from_wire(&scope).filter(|scope| settings::SCOPES.contains(scope))
+        });
+        let scope = scope
+            .ok_or_else(|| setting_error(400, "invalid-scope", "Unknown settings scope", None))?;
+        let id = place.target_id.as_str().map(str::to_owned);
+        let id = id.or_else(|| req.query_str("target_id"));
+        target(g, scope, id.as_deref()).await
     })
 }
 
@@ -223,7 +242,11 @@ pub(crate) async fn effective_setting(
     let Some(spec) = settings::builtins().iter().find(|spec| spec.id == key) else {
         return Ok(None);
     };
-    let scope = if sid.is_some() { "session" } else { "global" };
+    let scope = if sid.is_some() {
+        SettingScope::Session
+    } else {
+        SettingScope::Global
+    };
     let target = target(gateway, scope, sid).await?;
     let inputs = SettingInputs::read(gateway, &target).await?;
     Ok(Some(inputs.builtin(&target, spec)))
@@ -240,7 +263,7 @@ impl Gateway {
 pub(super) struct CreationSettings {
     pub routing: Value,
     pub fallback: bool,
-    pub controls: BTreeMap<String, Value>,
+    pub controls: BTreeMap<String, Setting>,
 }
 
 pub(super) async fn creation_settings(
@@ -249,7 +272,7 @@ pub(super) async fn creation_settings(
 ) -> Result<CreationSettings, ApiError> {
     let session = &facts.session;
     let scope = Target {
-        scope: "session".into(),
+        scope: SettingScope::Session,
         id: Some(session.id.clone()),
         root: facts.root.clone(),
         provider: session.model_pref.as_ref().map(|pin| pin.provider.clone()),
@@ -270,7 +293,7 @@ pub(super) async fn creation_settings(
             "simplified_thinking_modes" => if inputs.sources.global {
                 ToggleRow::resolve(spec.clone(), &layers, usize::MAX)
             } else {
-                let global = target(g, "global", None).await?;
+                let global = target(g, SettingScope::Global, None).await?;
                 let global_inputs = SettingInputs::read(g, &global).await?;
                 ToggleRow::resolve(
                     spec.clone(),
@@ -278,7 +301,7 @@ pub(super) async fn creation_settings(
                     usize::MAX,
                 )
             }
-            .wire("global"),
+            .wire(SettingScope::Global),
             "model_routing" | "provider_fallback" => {
                 let resolved = ToggleRow::resolve(spec.clone(), &layers, usize::MAX);
                 if id == "model_routing" {
@@ -294,7 +317,7 @@ pub(super) async fn creation_settings(
                 &layers,
                 layers.len().saturating_sub(1),
             )
-            .wire("session"),
+            .wire(SettingScope::Session),
             _ => continue,
         };
         result.controls.insert(id.into(), row);
@@ -312,7 +335,7 @@ pub(crate) async fn session_spec_values(
     if specs.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let target = target(gateway, "session", Some(sid)).await?;
+    let target = target(gateway, SettingScope::Session, Some(sid)).await?;
     let inputs = SettingInputs::read(gateway, &target).await?;
     let project = inputs.config.project_raw();
     let layers = inputs.layers(&target, &project);
@@ -337,7 +360,7 @@ pub(crate) async fn global_values(
     if specs.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let target = target(gateway, "global", None).await?;
+    let target = target(gateway, SettingScope::Global, None).await?;
     let inputs = SettingInputs::read(gateway, &target).await?;
     let project = inputs.config.project_raw();
     let layers = inputs.layers(&target, &project);
@@ -374,11 +397,11 @@ impl SettingInputs {
     async fn read(g: &Gateway, target: &Target) -> Result<Self, ApiError> {
         let service = &g.services().configuration;
         let mut paths = service.paths.clone();
-        if target.scope != "global" {
+        if target.scope != SettingScope::Global {
             paths.root = target.root.clone();
         }
         let store = &g.services().store;
-        let session = if target.scope == "session" {
+        let session = if target.scope == SettingScope::Session {
             Some(
                 store
                     .settings_read(
@@ -442,7 +465,7 @@ impl SettingInputs {
         };
         let [level, effort] = self.config.reasoning_defaults(target.provider.as_deref());
         let choice = if request_level { level } else { effort };
-        if target.scope == "session"
+        if target.scope == SettingScope::Session
             && let Some(choice) = &choice
             && spec
                 .choices
@@ -470,10 +493,10 @@ pub async fn session_setting(gateway: &Gateway, sid: &str, key: &str) -> Result<
             spec.id == key
                 && !spec.is_secret
                 && !spec.is_external
-                && matches!(spec.kind.as_str(), "boolean" | "string" | "select")
+                && spec.kind != SettingType::Object
         })
         .ok_or_else(missing)?;
-    let target = target(gateway, "session", Some(sid)).await?;
+    let target = target(gateway, SettingScope::Session, Some(sid)).await?;
     let inputs = SettingInputs::read(gateway, &target).await?;
     inputs.refresh_secrets(gateway);
     let value = inputs.builtin(&target, spec);
@@ -490,7 +513,7 @@ pub(crate) async fn session_values(
     sid: &str,
     prefix: &str,
 ) -> Result<BTreeMap<String, Value>, ApiError> {
-    let target = target(gateway, "session", Some(sid)).await?;
+    let target = target(gateway, SettingScope::Session, Some(sid)).await?;
     let settings = Resolved::read(gateway, target).await?;
     Ok(settings
         .toggles
@@ -507,10 +530,10 @@ struct Resolved {
     toggles: Vec<ToggleRow>,
     change_hooks: BTreeSet<String>,
     skill_sources: BTreeMap<String, String>,
-    extension_sections: Vec<Value>,
-    access: Vec<Value>,
-    agent: Value,
-    machine: Value,
+    extension_sections: Vec<SettingsExtension>,
+    access: Vec<AccessRow>,
+    agent: Setting,
+    machine: Setting,
     revision: String,
     own: Values,
 }
@@ -538,6 +561,15 @@ impl Resolved {
                 .iter()
                 .rposition(|l| l.scope == target.scope)
                 .unwrap_or(usize::MAX);
+            // The only project tier that supplies an own value.
+            let overlay = Layer {
+                scope: SettingScope::Project,
+                raw: target
+                    .root
+                    .as_ref()
+                    .map_or(&Value::Null, |_| config.layer(Tier::Overlay)),
+                stored: None,
+            };
             let specs = catalog_specs(g.views().app_settings(), host.specs).into_iter();
             let toggles: Vec<_> = specs
                 .map(|spec| {
@@ -545,70 +577,51 @@ impl Resolved {
                     if spec.is_external {
                         // The owner supplies the only saved value for this setting.
                         let layer = Layer {
-                            scope: "project",
+                            scope: SettingScope::Project,
                             raw: &Value::Null,
                             stored: Some(&host.external),
                         };
-                        let own = if target.scope == "project" {
+                        let own = if target.scope == SettingScope::Project {
                             0
                         } else {
                             usize::MAX
                         };
                         return ToggleRow::resolve(spec, &[layer], own);
                     }
-                    if target.scope == "project" {
+                    if target.scope == SettingScope::Project {
                         // A project without a session root has no project files.
-                        let (inherited, overlay) =
-                            match (access_layers.get(..3), target.root.as_ref()) {
-                                (Some(inherited), Some(_)) => (
-                                    inherited,
-                                    Layer {
-                                        scope: "project",
-                                        raw: config.layer(Tier::Overlay),
-                                        stored: None,
-                                    },
-                                ),
-                                _ => (
-                                    access_layers.as_slice(),
-                                    Layer {
-                                        scope: "project",
-                                        raw: &Value::Null,
-                                        stored: None,
-                                    },
-                                ),
-                            };
+                        let inherited = access_layers.get(..3).filter(|_| target.root.is_some());
+                        let inherited = inherited.unwrap_or(&access_layers);
                         ToggleRow::resolve_project(spec, &access_layers, inherited, overlay)
                     } else {
                         ToggleRow::resolve(spec, &access_layers, own_index)
                     }
                 })
                 .collect();
-            let access: Vec<_> = ACCESS
-                .iter()
-                .map(|f| {
-                    // Merged project definitions supply the effective value. The separate
-                    // overlay is the only project tier that supplies an own value.
-                    let mut row =
-                        settings::access_row(*f, &access_layers, own_index, &target.scope);
-                    if target.scope == "project" {
-                        let own = config.layer(Tier::Overlay)[f.section]
-                            .get(f.key)
-                            .filter(|v| !v.is_null());
-                        row["own_value"] = own.map_or(Value::Null, |v| v.clone());
-                        row["is_override"] = json!(own.is_some());
-                    }
+            let access = ACCESS.map(|field| {
+                let row = AccessRow::resolve(field, &access_layers, own_index);
+                if target.scope == SettingScope::Project {
+                    row.with_overlay(overlay)
+                } else {
                     row
-                })
-                .collect();
+                }
+            });
             let agent = settings::agent_name(config);
             let machine = settings::machine_name(config);
-            let global = target.scope == "global";
+            let global = target.scope == SettingScope::Global;
+            let name = |value: &'_ Nullable<Value>| {
+                let value = value.value().filter(|_| global);
+                value.and_then(Value::as_str).map(str::to_owned)
+            };
             let revision = settings::revision(
-                &target.identity(),
-                &toggles,
-                &access,
-                global.then(|| agent["value"].as_str()).flatten(),
-                global.then(|| machine["own_value"].as_str()).flatten(),
+                RevisionInput {
+                    scope: target.scope,
+                    target: &target.identity(),
+                    toggles: &toggles,
+                    access: &access,
+                    agent: name(&agent.value).as_deref(),
+                    machine: name(&machine.own_value).as_deref(),
+                },
                 &g.settings_secret_key(),
             );
             Ok(Self {
@@ -619,7 +632,7 @@ impl Resolved {
                 change_hooks: host.change_hooks,
                 skill_sources: host.skill_sources,
                 extension_sections: host.sections,
-                access,
+                access: access.into(),
                 agent,
                 machine,
                 revision,
@@ -628,35 +641,29 @@ impl Resolved {
         })
     }
 
-    fn access_wire(&self, g: &Gateway, row: &Value) -> Value {
-        let mut row = row.clone();
-        if row["editor"] == "tools" {
-            row["suggestions"] = json!(
-                g.services()
-                    .configuration
-                    .settings
-                    .tool_names(self.target.root.as_deref())
-            );
+    fn access_wire(&self, g: &Gateway, row: &AccessRow) -> Setting {
+        let mut wire = row.wire(self.target.scope);
+        if row.field.section == "tools" {
+            let host = &g.services().configuration.settings;
+            wire.suggestions = Some(host.tool_names(self.target.root.as_deref()));
         }
-        row
+        wire
     }
 
-    fn get(&self, g: &Gateway, id: &str, context: Option<&Self>) -> Option<Value> {
-        if let Some(row) = self.access.iter().find(|r| r["id"] == id) {
+    fn get(&self, g: &Gateway, id: &str, context: Option<&Self>) -> Option<Setting> {
+        if let Some(row) = self.access.iter().find(|r| r.field.id == id) {
             return Some(self.access_wire(g, row));
         }
-        if self.target.scope == "global" {
-            if id == "agent_name" {
-                return Some(self.agent.clone());
-            }
-            if id == "machine_name" {
-                return Some(self.machine.clone());
+        if self.target.scope == SettingScope::Global {
+            let names = [&self.agent, &self.machine];
+            if let Some(row) = names.into_iter().find(|row| row.id == id) {
+                return Some(row.clone());
             }
         }
         let row = self
             .toggles
             .iter()
-            .find(|r| r.spec.id == id && r.spec.allows(&self.target.scope))?;
+            .find(|r| r.spec.id == id && r.spec.allows(self.target.scope))?;
         Some(self.toggle_wire(row, context))
     }
 
@@ -664,29 +671,30 @@ impl Resolved {
         let same = |a: &Option<(String, String)>, b: &Option<(String, String)>| {
             a.as_ref().map(|p| &p.0) == b.as_ref().map(|p| &p.0)
         };
-        match self.target.scope.as_str() {
-            "global" => true,
-            "project" => same(&self.target.project, &context.target.project),
-            _ => false,
+        match self.target.scope {
+            SettingScope::Global => true,
+            SettingScope::Project => same(&self.target.project, &context.target.project),
+            SettingScope::Group | SettingScope::Session => false,
         }
     }
 
-    fn toggle_wire(&self, row: &ToggleRow, context: Option<&Self>) -> Value {
-        let mut wire = row.wire(&self.target.scope);
+    fn toggle_wire(&self, row: &ToggleRow, context: Option<&Self>) -> Setting {
+        let mut wire = row.wire(self.target.scope);
         if let Some(other) = context
             .filter(|c| self.related(c))
             .and_then(|c| c.toggles.iter().find(|r| r.spec.id == row.spec.id))
         {
-            let rank = |scope: &str| settings::SCOPES.iter().position(|s| *s == scope);
             let v = other.current();
-            if rank(&v.source) > rank(&self.target.scope) {
-                let mut override_by = json!({"scope":v.source});
-                if row.spec.kind == "boolean" {
-                    override_by["enabled"] = json!(v.value != false && !v.value.is_null());
+            let closer = settings::SCOPES.into_iter().rev();
+            let mut closer = closer.take_while(|scope| *scope != self.target.scope);
+            if let Some(scope) = closer.find(|scope| v.source == (*scope).into()) {
+                let mut decided = SettingOverride::new(scope);
+                if row.spec.kind == SettingType::Boolean {
+                    decided.enabled = Some(v.is_on());
                 } else if !row.spec.is_secret {
-                    override_by["value"] = v.value.clone();
+                    decided.value = Nullable::Value(v.value.clone());
                 }
-                wire["overridden_by"] = override_by;
+                wire.overridden_by = Some(decided);
             }
         }
         wire
@@ -698,12 +706,12 @@ impl Resolved {
         channel: Option<&str>,
         context: Option<&Self>,
         errors: &BTreeMap<String, String>,
-    ) -> Value {
-        let scope = &self.target.scope;
-        let global = scope == "global";
+    ) -> Settings {
+        let scope = self.target.scope;
+        let global = scope == SettingScope::Global;
         let lineage = self.target.lineage();
         let mut sections: Vec<_> = self.extension_sections.iter().collect();
-        let is_extension = |row: &ToggleRow| sections.iter().any(|s| s["name"] == row.spec.owner);
+        let is_extension = |row: &ToggleRow| sections.iter().any(|s| s.name == row.spec.owner);
         let simplified = !self
             .toggles
             .iter()
@@ -713,14 +721,14 @@ impl Resolved {
         } else {
             "reasoning_level"
         };
-        let mut by_group: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-        let mut by_source: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-        let mut by_extension: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        let mut by_group: BTreeMap<String, Vec<Setting>> = BTreeMap::new();
+        let mut by_source: BTreeMap<&str, Vec<Setting>> = BTreeMap::new();
+        let mut by_extension: BTreeMap<String, Vec<Setting>> = BTreeMap::new();
         for row in &self.toggles {
             let spec = &row.spec;
             if spec.id == other
                 || spec.group.as_deref() == Some("mcp")
-                || (!spec.is_settings && (global || scope == "session"))
+                || (!spec.is_settings && scope != SettingScope::Project)
             {
                 continue;
             }
@@ -737,22 +745,15 @@ impl Resolved {
                 if global || !extension {
                     continue;
                 }
-                let Some(layer) = lineage.iter().rev().find(|l| {
-                    l["scope"]
-                        .as_str()
-                        .is_some_and(|s| s != scope && spec.allows(s))
-                }) else {
+                let mut wider = lineage.iter().rev().filter(|l| l.scope != scope);
+                let Some(layer) = wider.find(|l| spec.allows(l.scope)) else {
                     continue;
                 };
                 Some(layer)
             };
             let mut wire = self.toggle_wire(row, context);
-            if let Some(decided) = decided {
-                wire["decided_in"] = decided.clone();
-            }
-            if let Some(error) = errors.get(&spec.id) {
-                wire["change_error"] = json!(error);
-            }
+            wire.decided_in = decided.cloned();
+            wire.change_error = errors.get(&spec.id).cloned();
             if !extension && let Some(source) = self.skill_sources.get(&spec.id) {
                 by_source.entry(source).or_default().push(wire);
                 continue;
@@ -790,17 +791,22 @@ impl Resolved {
                 .unwrap_or(title);
             section(&mut groups, &key, &title, rows);
         }
-        sections.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        sections.sort_by_key(|section| &section.name);
         for extension in sections {
-            let Some(name) = extension["name"].as_str() else {
-                continue;
-            };
+            let name = &extension.name;
             let rows = by_extension.remove(name).unwrap_or_default();
-            if !rows.is_empty() || extension["status"] != "loaded" {
-                groups.push(json!({"id":format!("extension:{name}"), "title":name,"extension":extension,"toggles":nest(rows)}));
+            if !rows.is_empty() || extension.status != SettingsExtensionStatus::Loaded {
+                groups.push(SettingsGroup {
+                    extension: Some(extension.clone()),
+                    ..SettingsGroup::new(format!("extension:{name}"), name.clone(), nest(&rows))
+                });
             }
         }
-        let mut out = json!({"scope":scope,"target_id":self.target.id,"label":self.target.label,"revision":self.revision,"lineage":lineage,"groups":groups});
+        let mut out = Settings {
+            label: Some(self.target.label.clone()),
+            lineage: Some(lineage),
+            ..Settings::new(scope, self.target.id.clone(), self.revision.clone(), groups)
+        };
         if global
             && let Some(context) = context
             && let Some((pid, label)) = &context.target.project
@@ -808,27 +814,29 @@ impl Resolved {
             let mut names: Vec<_> = context
                 .extension_sections
                 .iter()
-                .filter(|s| s["origin"] == "project")
-                .filter_map(|s| s["name"].as_str())
+                .filter(|s| s.origin == SettingsExtensionOrigin::Project)
+                .map(|s| s.name.clone())
                 .collect();
             names.sort();
             if !names.is_empty() {
-                out["project_extensions"] =
-                    json!({"target_id":pid,"label":label,"count":names.len(),"names":names});
+                out.project_extensions = Some(ProjectExtensions {
+                    label: Some(label.clone()),
+                    ..ProjectExtensions::new(pid.clone(), names.len() as u64, names)
+                });
             }
         }
         out
     }
 }
 
-fn section(groups: &mut Vec<Value>, id: &str, title: &str, rows: Vec<Value>) {
+fn section(groups: &mut Vec<SettingsGroup>, id: &str, title: &str, rows: Vec<Setting>) {
     if !rows.is_empty() {
-        groups.push(json!({"id":id,"title":title,"toggles":nest(rows)}));
+        groups.push(SettingsGroup::new(id.into(), title.into(), nest(&rows)));
     }
 }
 
-fn nest(rows: Vec<Value>) -> Vec<Value> {
-    fn add(i: usize, rows: &[Value], seen: &mut BTreeSet<usize>) -> Option<Value> {
+fn nest(rows: &[Setting]) -> Vec<Setting> {
+    fn add(i: usize, rows: &[Setting], seen: &mut BTreeSet<usize>) -> Option<Setting> {
         if !seen.insert(i) {
             return None;
         }
@@ -836,22 +844,18 @@ fn nest(rows: Vec<Value>) -> Vec<Value> {
         let children: Vec<_> = rows
             .iter()
             .enumerate()
-            .filter(|(_, r)| r["parent"] == row["id"])
+            .filter(|(_, r)| r.parent.as_ref() == Some(&row.id))
             .filter_map(|(j, _)| add(j, rows, seen))
             .collect();
-        if !children.is_empty() {
-            row["children"] = json!(children);
-        }
+        row.children = Some(children).filter(|children| !children.is_empty());
         Some(row)
     }
     let mut seen = BTreeSet::new();
-    let roots = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| !rows.iter().any(|p| p["id"] == row["parent"]));
+    let is_child = |row: &Setting| rows.iter().any(|p| row.parent.as_ref() == Some(&p.id));
+    let roots = rows.iter().enumerate().filter(|(_, row)| !is_child(row));
     roots
         .chain(rows.iter().enumerate())
-        .filter_map(|(i, _)| add(i, &rows, &mut seen))
+        .filter_map(|(i, _)| add(i, rows, &mut seen))
         .collect()
 }
 
@@ -864,7 +868,7 @@ fn context<'a>(
         if id.is_none() {
             return Ok(None);
         }
-        match target(g, "session", id).await {
+        match target(g, SettingScope::Session, id).await {
             Ok(t) => Ok(Some(Resolved::read(g, t).await?)),
             Err(e) if strict => Err(e),
             Err(_) => Ok(None),
@@ -898,7 +902,7 @@ async fn read_items(
     let global_scope = req.query_str("target_id").is_none()
         && req.query_raw("scope").is_none_or(|scope| scope == "global");
     let global = if global_ids.is_some() || (ids.is_some() && global_scope) {
-        let t = target(g, "global", None).await?;
+        let t = target(g, SettingScope::Global, None).await?;
         Some(Resolved::read(g, t).await?)
     } else {
         None
@@ -955,12 +959,12 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let r = Resolved::read(g, request_target(g, req, &Value::Null).await?).await?;
         answer(
             200,
-            r.catalog(
+            json!(r.catalog(
                 g,
                 req.query_raw("channel").as_deref(),
                 context.as_ref(),
                 &BTreeMap::new(),
-            ),
+            )),
         )
     })
 }
@@ -1011,25 +1015,45 @@ impl Change {
     }
 }
 
-fn explicit_name(
-    r: &Resolved,
-    id: &str,
-    body: &Value,
-    action: &str,
-    batch: bool,
-) -> Result<Vec<Change>, ApiError> {
+/// One change of a setting, from a write or from a batch.
+#[derive(Deserialize)]
+struct Edit {
+    #[serde(default, deserialize_with = "or_default")]
+    id: String,
+    /// `None` for a word that is no action.
+    #[serde(default = "Edit::toggle", deserialize_with = "or_default")]
+    action: Option<SettingAction>,
+    #[serde(default)]
+    value: Value,
+    /// Null is no answer. A value that is no flag gets an error.
+    #[serde(default)]
+    is_locked: Value,
+}
+
+impl Edit {
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "serde takes the default of the whole field"
+    )]
+    const fn toggle() -> Option<SettingAction> {
+        Some(SettingAction::Toggle)
+    }
+}
+
+fn explicit_name(r: &Resolved, edit: &Edit, batch: bool) -> Result<Vec<Change>, ApiError> {
+    let id = edit.id.as_str();
     let agent = id == "agent_name";
     let label = if agent { "Agent name" } else { "Machine name" };
     let bound = if agent { 80 } else { 64 };
-    if r.target.scope != "global" {
+    if r.target.scope != SettingScope::Global {
         return Err(if batch {
             failure(400, format!("{label} belongs to the machine"), Some(id))
         } else {
             ApiError::new(400, "invalid-setting-scope", format!("{label} is global"))
         });
     }
-    let locked = body.get("is_locked").filter(|v| !v.is_null());
-    if !(matches!(action, "value") || action == "inherit" && (!agent || batch)) {
+    let inherits = edit.action == Some(SettingAction::Inherit);
+    if edit.action != Some(SettingAction::Value) && !(inherits && (!agent || batch)) {
         let message = if agent {
             "Agent name takes the value action."
         } else {
@@ -1037,7 +1061,8 @@ fn explicit_name(
         };
         return Err(ApiError::new(400, "invalid-setting-action", message));
     }
-    if agent && !batch && locked.is_some_and(|v| !v.is_boolean()) {
+    let locked = edit.is_locked.as_bool().filter(|_| agent && !batch);
+    if agent && !batch && locked.is_none() && !edit.is_locked.is_null() {
         return Err(ApiError::new(
             400,
             "invalid-setting-value",
@@ -1046,8 +1071,8 @@ fn explicit_name(
         .extra("id", id));
     }
     if agent
-        && let Some(reason) = r.agent["lock_reason"].as_str()
-        && (batch || locked.is_none() || reason == settings::AGENT_ENV_LOCK)
+        && let Some(reason) = &r.agent.lock_reason
+        && (locked.is_none() || reason == settings::AGENT_ENV_LOCK)
     {
         return Err(if batch {
             setting_error(409, "setting-locked", reason, Some(id))
@@ -1055,8 +1080,8 @@ fn explicit_name(
             ApiError::new(409, "setting-locked", reason).extra("id", id)
         });
     }
-    let value = &body["value"];
-    let empty = action == "inherit"
+    let value = &edit.value;
+    let empty = inherits
         || (!agent
             && ((!batch && value.is_null())
                 || value.as_str().is_some_and(|s| s.trim().is_empty())));
@@ -1078,19 +1103,10 @@ fn explicit_name(
             ApiError::new(400, "invalid-setting-value", message).extra("id", id)
         });
     };
-    let mut changes = vec![Change::setting(id, None, id, selected)];
-    if agent
-        && !batch
-        && let Some(locked) = locked
-    {
-        changes.push(Change::setting(
-            id,
-            None,
-            "agent_name_locked",
-            Some(locked.clone()),
-        ));
-    }
-    Ok(changes)
+    let name = Change::setting(id, None, id, selected);
+    let lock =
+        locked.map(|locked| Change::setting(id, None, "agent_name_locked", Some(json!(locked))));
+    Ok([name].into_iter().chain(lock).collect())
 }
 
 fn tool_match(known: &str, given: &str) -> bool {
@@ -1127,33 +1143,34 @@ fn tool_match(known: &str, given: &str) -> bool {
 fn prepare<'a>(
     g: &'a Gateway,
     r: &'a Resolved,
-    body: &'a Value,
+    edit: &'a Edit,
     batch: bool,
 ) -> ApiFuture<'a, Vec<Change>> {
     Box::pin(async move {
-        let id = body["id"].as_str().unwrap_or_default();
-        let action = body
-            .get("action")
-            .map_or("toggle", |v| v.as_str().unwrap_or_default());
+        let Edit {
+            id, action, value, ..
+        } = edit;
+        let id = id.as_str();
         if matches!(id, "agent_name" | "machine_name") {
-            return explicit_name(r, id, body, action, batch);
+            return explicit_name(r, edit, batch);
         }
         let host = &g.services().configuration.settings;
-        let value = &body["value"];
         let selected;
         let mut change;
         if let Some(field) = ACCESS.iter().find(|f| f.id == id) {
             selected = match action {
-                "inherit" => None,
-                "value" if !value.is_null() => Some(value.clone()),
-                "value" => {
+                Some(SettingAction::Inherit) => None,
+                Some(SettingAction::Value) if !value.is_null() => Some(value.clone()),
+                Some(SettingAction::Value) => {
                     return Err(failure(
                         400,
                         "Use inherit instead of null",
                         if batch { Some(id) } else { None },
                     ));
                 }
-                _ => return Err(failure(400, "Access settings take value or inherit", None)),
+                Some(SettingAction::Toggle | SettingAction::Cycle) | None => {
+                    return Err(failure(400, "Access settings take value or inherit", None));
+                }
             };
             if let Some(values) = selected
                 .as_ref()
@@ -1185,7 +1202,7 @@ fn prepare<'a>(
             let get = || r.toggles.iter().find(|r| r.spec.id == id);
             let row = if batch {
                 get()
-                    .filter(|t| t.spec.allows(&r.target.scope))
+                    .filter(|t| t.spec.allows(r.target.scope))
                     .ok_or_else(|| {
                         failure(400, "Setting is not available in this scope", Some(id))
                     })?
@@ -1198,7 +1215,7 @@ fn prepare<'a>(
                     ));
                 }
                 let row = get().ok_or_else(|| failure(404, "Unknown setting", Some(id)))?;
-                if !row.spec.allows(&r.target.scope) {
+                if !row.spec.allows(r.target.scope) {
                     return Err(setting_error(
                         400,
                         "invalid-setting-scope",
@@ -1210,11 +1227,10 @@ fn prepare<'a>(
             };
             let current = &row.current().value;
             selected = match action {
-                "inherit" => None,
-                "toggle" if row.spec.kind == "boolean" => {
-                    Some(json!(current == false || current.is_null()))
+                Some(SettingAction::Toggle) if row.spec.kind == SettingType::Boolean => {
+                    Some(json!(!row.current().is_on()))
                 }
-                "cycle" if row.spec.kind == "enum" => {
+                Some(SettingAction::Cycle) if row.spec.kind == SettingType::Enum => {
                     let choices = row
                         .spec
                         .choices
@@ -1227,8 +1243,8 @@ fn prepare<'a>(
                         .map_or(0, |i| (i + 1) % choices.len());
                     choices.get(index).map(|v| json!(v))
                 }
-                "value" => {
-                    if row.spec.kind == "object"
+                Some(SettingAction::Value) => {
+                    if row.spec.kind == SettingType::Object
                         && let Some(problem) = row.spec.object_problem(value)
                     {
                         return Err(failure(400, problem, Some(id)));
@@ -1239,9 +1255,10 @@ fn prepare<'a>(
                     }
                     chosen
                 }
-                _ => None,
+                Some(SettingAction::Inherit | SettingAction::Toggle | SettingAction::Cycle)
+                | None => None,
             };
-            if action != "inherit" && selected.is_none() {
+            if *action != Some(SettingAction::Inherit) && selected.is_none() {
                 return Err(failure(
                     400,
                     if batch {
@@ -1253,22 +1270,15 @@ fn prepare<'a>(
                 ));
             }
             change = Change::setting(id, Some("toggles"), id, selected);
-            change.external = row.spec.is_external && r.target.scope == "project";
+            change.external = row.spec.is_external && r.target.scope == SettingScope::Project;
         }
         Ok(vec![change])
     })
 }
 
-fn access_value(row: &Value) -> &Value {
-    row.get("value").unwrap_or(&row["enabled"])
-}
-fn field_at<'a>(rows: &'a [Value], field: &AccessField) -> Option<&'a Value> {
-    rows.iter().find(|r| r["id"] == field.id)
-}
-
 /// A config file can hold a section that is not a map, such as `jail: true`. Then
 /// replace it, as `Change::apply` does: validation sees the result.
-fn set_access(desired: &mut Value, field: &AccessField, value: Value) {
+fn set_access(desired: &mut Value, field: AccessField, value: Value) {
     if !desired.is_object() {
         *desired = json!({});
     }
@@ -1287,74 +1297,51 @@ fn validate_access<'a>(
     Box::pin(async move {
         let access: Vec<_> = changes
             .iter()
-            .filter(|c| ACCESS.iter().any(|f| f.id == c.id) && (batch || c.value.is_some()))
+            .filter_map(|c| Some((c, r.access.iter().find(|row| row.field.id == c.id)?)))
+            .filter(|(c, _)| batch || c.value.is_some())
             .collect();
         if access.is_empty() {
             return Ok(());
         }
-        let host = r.config.global_raw();
-        let mut desired = host.clone();
-        for field in &ACCESS {
-            let Some(row) = field_at(&r.access, field) else {
-                continue;
-            };
+        let mut desired = r.config.global_raw();
+        for row in &r.access {
+            let current = row.current();
             // Missing keys stay missing: an empty object is not a valid value of every nested schema.
-            if row["source"] != "default" {
-                set_access(&mut desired, field, access_value(row).clone());
+            if current.source != SettingSource::Default {
+                set_access(&mut desired, row.field, current.value.clone());
             }
         }
-        for change in &access {
-            if change.value.is_some() {
+        for (change, row) in &access {
+            let current = row.current();
+            if change.value.is_some() || current.inherited_source == SettingSource::Default {
                 change.apply(&mut desired);
             } else {
-                let Some((field, row)) = ACCESS
-                    .iter()
-                    .find(|f| f.id == change.id)
-                    .and_then(|field| Some((field, field_at(&r.access, field)?)))
-                else {
-                    continue;
-                };
-                if row["inherited_source"] == "default" {
-                    change.apply(&mut desired);
-                } else {
-                    set_access(&mut desired, field, row["inherited_value"].clone());
-                }
+                set_access(&mut desired, row.field, current.inherited.clone());
             }
         }
-        let checked = if validate(&desired).is_err() {
-            Err(failure(400, "Invalid access configuration", None))
-        } else if r.target.scope == "project" {
-            if let Some(root) = &r.target.root {
-                g.services()
-                    .configuration
-                    .settings
-                    .check_access(root, &host, &desired)
-                    .await
-            } else {
-                Err(file_error(ConfigError::NoRoot))
-            }
-        } else {
-            Ok(())
-        };
-        checked.map_err(|mut error| {
+        checked_access(g, r, &desired).await.map_err(|mut error| {
             if batch {
-                let msg = error.envelope()["error"]["message"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                error = error.extra(
-                    "field_errors",
-                    json!(
-                        access
-                            .into_iter()
-                            .map(|c| (c.id.clone(), msg.clone()))
-                            .collect::<BTreeMap<_, _>>()
-                    ),
-                );
+                let fields = access.iter().map(|(c, _)| (&c.id, error.message()));
+                let fields = json!(fields.collect::<BTreeMap<_, _>>());
+                error = error.extra("field_errors", fields);
             }
             error
         })
     })
+}
+
+async fn checked_access(g: &Gateway, r: &Resolved, desired: &Value) -> Result<(), ApiError> {
+    let invalid = || failure(400, "Invalid access configuration", None);
+    validate(desired).map_err(|_| invalid())?;
+    if r.target.scope != SettingScope::Project {
+        return Ok(());
+    }
+    let root = r.target.root.as_ref();
+    let root = root.ok_or_else(|| file_error(ConfigError::NoRoot))?;
+    let host = r.config.host_sandbox().map_err(file_error)?;
+    let desired = Sandbox::read(desired).map_err(|_| invalid())?;
+    let settings = &g.services().configuration.settings;
+    settings.check_access(root, &host, &desired).await
 }
 
 fn write<'a>(
@@ -1384,7 +1371,7 @@ fn write<'a>(
                         }
                     })?;
             } else {
-                let tier = if r.target.scope == "global" {
+                let tier = if r.target.scope == SettingScope::Global {
                     Tier::State
                 } else {
                     Tier::Overlay
@@ -1413,13 +1400,7 @@ fn write<'a>(
                 if !batch {
                     return Err(e);
                 }
-                errors.insert(
-                    c.id.clone(),
-                    e.envelope()["error"]["message"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                );
+                errors.insert(c.id.clone(), e.message().to_owned());
             }
         }
         let after = Resolved::read(g, r.target).await?;
@@ -1444,9 +1425,7 @@ fn write<'a>(
                         format!(
                             "Saved, but the change hook of {} failed: {}",
                             new.spec.label,
-                            e.envelope()["error"]["message"]
-                                .as_str()
-                                .unwrap_or_default(),
+                            e.message(),
                         )
                     },
                 );
@@ -1469,15 +1448,24 @@ fn set<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Res
             target.extend(fields.clone());
         }
         let r = Resolved::read(g, request_target(g, req, &body).await?).await?;
-        let edits = prepare(g, &r, &body, false).await?;
-        let (after, errors) = write(g, r, &edits, false).await?;
-        let id = body["id"].as_str().unwrap_or_default();
+        let edit = Edit::deserialize(body)
+            .map_err(|_| failure(400, "Invalid setting action or value", None))?;
+        let changes = prepare(g, &r, &edit, false).await?;
+        let (after, mut errors) = write(g, r, &changes, false).await?;
+        let id = edit.id.as_str();
         let mut row = after.get(g, id, None).ok_or_else(|| unknown(id))?;
-        if let Some(error) = errors.get(id) {
-            row["change_error"] = json!(error);
-        }
-        answer(200, row)
+        row.change_error = errors.remove(id);
+        answer(200, json!(row))
     })
+}
+
+/// A batch, without the target that `request_target` reads.
+#[derive(Deserialize)]
+struct Batch {
+    revision: String,
+    changes: Vec<Edit>,
+    channel: Option<String>,
+    context_session_id: Option<String>,
 }
 
 fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -1486,41 +1474,32 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
         if !validate_setting_value("settings_batch", &body) {
             return Err(failure(400, "Supply a valid settings batch", None));
         }
-        let context_id = body["context_session_id"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| req.query_str("context_session_id"));
+        let form = Batch::deserialize(&body)
+            .map_err(|_| failure(400, "Supply a valid settings batch", None))?;
+        let context_id = form.context_session_id;
+        let context_id = context_id.or_else(|| req.query_str("context_session_id"));
         let context = context(g, context_id.as_deref(), true).await?;
         let r = Resolved::read(g, request_target(g, req, &body).await?).await?;
-        let changes = body["changes"]
-            .as_array()
-            .ok_or_else(|| failure(400, "Supply a valid settings batch", None))?;
         let mut ids = BTreeSet::new();
-        if !changes
-            .iter()
-            .all(|c| c["id"].as_str().is_some_and(|id| ids.insert(id)))
-        {
+        if !form.changes.iter().all(|edit| ids.insert(&edit.id)) {
             return Err(failure(
                 400,
                 "Supply a revision and a valid batch of distinct setting edits",
                 None,
             ));
         }
-        if body["revision"] != r.revision {
+        if form.revision != r.revision {
             return Err(stale());
         }
         let mut edits = Vec::new();
-        for change in changes {
-            edits.extend(prepare(g, &r, change, true).await?);
+        for edit in &form.changes {
+            edits.extend(prepare(g, &r, edit, true).await?);
         }
         let (after, errors) = write(g, r, &edits, true).await?;
-        let channel = body["channel"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| req.query_raw("channel"));
+        let channel = form.channel.or_else(|| req.query_raw("channel"));
         answer(
             200,
-            after.catalog(g, channel.as_deref(), context.as_ref(), &errors),
+            json!(after.catalog(g, channel.as_deref(), context.as_ref(), &errors)),
         )
     })
 }
@@ -1528,31 +1507,19 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
 fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let body = req.body_json().await?;
-        if !validate_setting_value("setting_preview", &body) {
-            return Err(ApiError::new(
-                400,
-                "invalid-preview",
-                "Supply a slot and a value",
-            ));
-        }
+        let form = SettingPreview::deserialize(&body).ok();
+        let form = form.filter(|_| validate_setting_value("setting_preview", &body));
+        let SettingPreview { slot, value } =
+            form.ok_or_else(|| ApiError::new(400, "invalid-preview", "Supply a slot and a value"))?;
         let id = path_id(p, "id");
-        let invalid = || ApiError::new(400, "invalid-preview", "Supply a slot and a value");
-        let slot = body["slot"].as_str().ok_or_else(invalid)?;
-        if id == "sound_presets" && !settings::SOUND_SLOTS.contains(&slot) {
+        if id == "sound_presets" && !settings::SOUND_SLOTS.contains(&slot.as_str()) {
             return Err(
                 ApiError::new(400, "invalid-preview", format!("Unknown sound: {slot}"))
                     .extra("id", id),
             );
         }
-        let played = g
-            .services()
-            .sessions
-            .preview_setting(
-                id,
-                slot.into(),
-                body["value"].as_str().ok_or_else(invalid)?.into(),
-            )
-            .await?;
+        let sessions = &g.services().sessions;
+        let played = sessions.preview_setting(id, slot, value).await?;
         answer(200, json!({"is_played":played}))
     })
 }
@@ -1596,7 +1563,7 @@ mod tests {
         );
         let effective = ready(effective_setting(&gateway, None, "provider_fallback")).unwrap();
         assert_eq!(reads.0.load(Ordering::SeqCst), 0);
-        let scope = ready(target(&gateway, "global", None)).unwrap();
+        let scope = ready(target(&gateway, SettingScope::Global, None)).unwrap();
         let full = ready(Resolved::read(&gateway, scope)).unwrap();
         let fallback = full
             .toggles
@@ -1645,7 +1612,7 @@ mod tests {
             },
         );
         for id in ["bad id", "00000000-0000-0000-0000-00000000000A"] {
-            let missing = ready(target(&gateway, "session", Some(id))).unwrap_err();
+            let missing = ready(target(&gateway, SettingScope::Session, Some(id))).unwrap_err();
             assert_eq!(missing.status, 404);
         }
         assert_eq!(store.0.load(Ordering::SeqCst), 1);
@@ -1653,7 +1620,7 @@ mod tests {
 
     #[test]
     fn access_over_a_section_that_is_not_a_map_does_not_panic() {
-        let field = &ACCESS[0];
+        let field = ACCESS[0];
         for mut desired in [
             json!({field.section: true}),
             json!({field.section: []}),

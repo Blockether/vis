@@ -1714,7 +1714,7 @@ mod tests {
         check(&db, 3, "t1/i2");
         db.iteration_append(&db::NewIteration {
             turn_id: run.turn_id.clone(),
-            error: Some(json!({"message":"interrupted"})),
+            error: Some(vis_contract::gateway::StepError::new("interrupted")),
             ..Default::default()
         })
         .unwrap();

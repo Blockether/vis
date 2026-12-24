@@ -1,7 +1,7 @@
 //! Short-lived Messages cursors. This is separate from credentials and replay rows.
-use crate::ThreadCursors;
 use crate::native::credentials::{random_tag, write_at};
-use serde_json::Value;
+use crate::{ThreadCursor, ThreadCursors};
+use serde_json::json;
 use std::{
     fs::{self, File},
     io::Read,
@@ -66,7 +66,7 @@ impl ThreadCursors for ThreadFiles {
         }
     }
 
-    fn take(&self, session: &str) -> Option<Value> {
+    fn take(&self, session: &str) -> Option<ThreadCursor> {
         let file = self.path(session)?;
         if !file.symlink_metadata().ok()?.is_file() {
             return None;
@@ -85,9 +85,9 @@ impl ThreadCursors for ThreadFiles {
             .flatten()
     }
 
-    fn put(&self, session: &str, cursor: Value) {
+    fn put(&self, session: &str, cursor: &ThreadCursor) {
         if let Some(path) = self.path(session) {
-            let bytes = cursor.to_string();
+            let bytes = json!(cursor).to_string();
             if bytes.len() as u64 <= MAX_BYTES {
                 self.prune();
                 let _ = write_at(&path, bytes.as_bytes());
@@ -109,16 +109,14 @@ mod tests {
         let session = "5f1c0a3e-1b2c-4d5e-8f90-0123456789ab";
         let account = "0d9e8f7a-6b5c-4d3e-9f21-0a1b2c3d4e5f";
         let key = format!("{session}@{account}");
-        files.put(session, serde_json::json!({"cursor": "primary"}));
-        files.put(&key, serde_json::json!({"cursor": "fallback"}));
-        assert_eq!(
-            files.take(&key),
-            Some(serde_json::json!({"cursor": "fallback"}))
-        );
-        assert_eq!(
-            files.take(session),
-            Some(serde_json::json!({"cursor": "primary"}))
-        );
+        let cursor = |id: &str| ThreadCursor {
+            id: id.into(),
+            ..ThreadCursor::default()
+        };
+        files.put(session, &cursor("primary"));
+        files.put(&key, &cursor("fallback"));
+        assert_eq!(files.take(&key), Some(cursor("fallback")));
+        assert_eq!(files.take(session), Some(cursor("primary")));
         for bad in [
             format!("{session}@../x"),
             format!("{session}@"),

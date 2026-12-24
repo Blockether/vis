@@ -58,7 +58,7 @@ async fn resolve_owner(
         }
         (runtime, rows.into_iter().find(owns)?)
     };
-    declared(&snapshot.declaration)
+    declared(&snapshot.declaration.json)
         .iter()
         .any(|row| row.key == owner.key)
         .then_some(())?;

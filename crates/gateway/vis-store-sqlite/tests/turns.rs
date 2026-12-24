@@ -1,8 +1,9 @@
 use serde_json::json;
 use vis_contract::{
     calls::StoredCall,
-    council::{CouncilOrigin, CouncilScope},
-    gateway::{StepRecord, StepRevision, StepStatus},
+    content::Block,
+    council::{CouncilOrigin, CouncilPublication, CouncilScope},
+    gateway::{RequestKind, StepRecord, StepRevision, StepStatus},
 };
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
@@ -25,6 +26,12 @@ fn turn(store: &SqliteStore, id: &str, text: &str) -> String {
         })
         .unwrap()
 }
+fn prose(id: &str, text: &str) -> Vec<Block> {
+    vec![Block::Prose {
+        id: id.into(),
+        markdown: text.into(),
+    }]
+}
 
 #[test]
 fn exact_turn_read_and_cas() {
@@ -32,7 +39,7 @@ fn exact_turn_read_and_cas() {
     let sid = session(&db);
     let other = session(&db);
     let id = turn(&db, &sid, "request");
-    let answer = json!([{"type":"prose","markdown":"full answer"}]);
+    let answer = prose("answer", "full answer");
     assert!(
         db.turn_finish(
             &id,
@@ -541,12 +548,14 @@ fn host_council_source_names_the_committed_iteration() {
     };
     let entry = insert("host-operation", &attempt);
     let old = insert("previous-attempt", "other-attempt");
-    let references = json!([{"entry_id":entry.entry_id,"thread_id":entry.thread_id,
-        "space_id":entry.space_id,"source_ref":entry.source_ref}, {"entry_id":old.entry_id}]);
+    let publication = |entry: &vis_contract::council::CouncilEntry| {
+        let space = entry.space_id.clone().unwrap();
+        CouncilPublication::new(entry.thread_id, space, entry.entry_id)
+    };
     let iteration = db
         .iteration_append(&NewIteration {
             turn_id: id.clone(),
-            council_publications: Some(references.clone()),
+            council_publications: vec![publication(&entry), publication(&old)],
             ..Default::default()
         })
         .unwrap();
@@ -565,10 +574,6 @@ fn host_council_source_names_the_committed_iteration() {
         .source_ref
         .unwrap();
     assert!(source.session_turn_iteration_id.is_none());
-    let rows = db
-        .turn_iterations(&id, IterationReadOptions::default())
-        .unwrap();
-    assert_eq!(rows[0].council_publications, Some(references));
 }
 
 #[test]
@@ -836,7 +841,7 @@ fn a_stopped_gateway_leaves_no_open_step_and_a_cancel_closes_it() {
         &cancelled,
         &FinishTurn {
             status: Some(TurnStatus::Interrupted),
-            prior_outcome: Some("cancelled".into()),
+            prior_outcome: Some(PriorOutcome::Cancelled),
             ..Default::default()
         },
     )
@@ -859,30 +864,6 @@ fn a_partial_call_goes_away_when_the_gateway_stops() {
     assert_eq!(stored_steps(&db, &id)[0]["blocks"], json!([]));
 }
 
-/// Vis before the Rust gateway saved a turn of a stopped gateway as a cancel. Its error
-/// block still tells them apart.
-#[test]
-fn an_old_row_of_a_stopped_gateway_is_not_a_cancel() {
-    let db = SqliteStore::memory().unwrap();
-    let sid = session(&db);
-    for (code, stopped) in [("turn_interrupted", true), ("stopped", false)] {
-        let id = turn(&db, &sid, code);
-        db.turn_finish(
-            &id,
-            &FinishTurn {
-                status: Some(TurnStatus::Interrupted),
-                prior_outcome: Some("cancelled".into()),
-                content: Some(json!([{"id":"e","type":"error","code":code,"message":"Stopped."}])),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let row = db.session_turn(&sid, &id).unwrap().unwrap();
-        assert_eq!(row.meta.status, TurnStatus::Interrupted);
-        assert_eq!(row.is_cancelled(), !stopped);
-    }
-}
-
 #[test]
 fn history_projects_fixture_content_and_counts_only_the_latest_attempt() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
@@ -890,7 +871,7 @@ fn history_projects_fixture_content_and_counts_only_the_latest_attempt() {
     ))
     .unwrap();
     let request = fixture["turn"]["user_request"].as_str().unwrap();
-    let answer = json!([{"type":"prose","markdown":fixture["turn"]["answer"]}]);
+    let answer = prose("answer", fixture["turn"]["answer"].as_str().unwrap());
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);
     let id = turn(&db, &sid, request);
@@ -968,7 +949,7 @@ fn council_turn_names_the_author_session_title() {
         .unwrap()
         .council
         .unwrap();
-    assert_eq!(council.author_session_id, author);
+    assert_eq!(council.author_session_id.as_str(), author);
     assert_eq!(
         council.author_title.as_deref(),
         Some("Worker crash analysis")

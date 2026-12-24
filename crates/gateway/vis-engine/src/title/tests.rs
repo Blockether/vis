@@ -110,7 +110,7 @@ fn settings_and_routes_follow_the_titling_block() {
     assert_eq!(Settings::of(&json!({"titling":"x"})).mode(), "llm");
     let model = |name: &str, input: f64| vis_llm_providers::catalog::Model {
         name: name.into(),
-        pricing: Some(json!({"input":input,"output":0.0})),
+        pricing: Some(vis_contract::provider::Pricing::new(input, 0.0)),
         ..Default::default()
     };
     let provider = |id: &str| vis_llm_providers::router::Provider {
@@ -186,7 +186,7 @@ fn the_title_is_the_json_field_of_the_answer() {
 fn the_title_model_is_the_cheapest_then_the_fastest() {
     let model = |name: &str, price: Option<f64>| vis_llm_providers::catalog::Model {
         name: name.into(),
-        pricing: price.map(|p| json!({"input":p,"output":p})),
+        pricing: price.map(|p| vis_contract::provider::Pricing::new(p, p)),
         ..Default::default()
     };
     let titler = |models: Vec<vis_llm_providers::catalog::Model>| Titler {

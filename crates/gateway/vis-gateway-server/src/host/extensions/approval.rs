@@ -5,11 +5,12 @@ use crate::compat::fs::{MetadataExt, OpenOptionsExt};
 #[cfg(windows)]
 use crate::compat::libc;
 use crate::server::Canonical;
-use serde_json::{Value, json};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::json;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     env,
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read},
@@ -27,6 +28,8 @@ pub(super) const SNAPSHOT: (usize, u64) = (
     SOURCE_LIMIT.1 + ARTIFACT_LIMIT.1 + 1024 * 1024,
 );
 const EXECUTABLE_LIMIT: u64 = 256 * 1024 * 1024;
+/// The size of an approval row.
+pub(super) const ROW_LIMIT: u64 = 256 * 1024;
 
 fn invalid() -> io::Error {
     io::Error::new(
@@ -58,14 +61,16 @@ pub(super) fn at(path: &Path) -> impl FnOnce(io::Error) -> io::Error + '_ {
     }
 }
 
-pub(super) fn document(path: &Path, limit: u64) -> io::Result<Value> {
+/// Read a JSON file of Vis. A file of another shape reads as a changed snapshot.
+pub(super) fn document<T: DeserializeOwned>(path: &Path, limit: u64) -> io::Result<T> {
     let mut bytes = Vec::new();
     open_regular(path)
         .map_err(at(path))?
         .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(at(path))?;
-    if bytes.len() as u64 > limit {
+    // Serde also fills a struct from an array.
+    if bytes.len() as u64 > limit || !bytes.trim_ascii_start().starts_with(b"{") {
         return Err(invalid());
     }
     serde_json::from_slice(&bytes).map_err(|_| invalid())
@@ -190,20 +195,8 @@ fn runnable(_path: &Path, meta: &Metadata) -> bool {
     meta.mode() & 0o111 != 0
 }
 
-pub(super) fn identity(
-    path: &Path,
-    runtime: &str,
-    version: &str,
-    runtime_digest: &str,
-) -> io::Result<Value> {
-    Ok(
-        json!({"path":path.to_str().ok_or_else(invalid)?,"runtime_id":runtime,
-              "runtime_version":version,"runtime_digest":runtime_digest}),
-    )
-}
-
-pub(super) fn receipt_path(dir: &Path, identity: &Value) -> PathBuf {
-    let hash = vis_codec::etag::sha256_hex(ordered_json_str(identity).as_bytes());
+pub(super) fn receipt_path(dir: &Path, identity: &impl Serialize) -> PathBuf {
+    let hash = vis_codec::etag::sha256_hex(ordered_json_str(&json!(identity)).as_bytes());
     dir.join(format!("{hash}.json"))
 }
 
@@ -220,7 +213,7 @@ pub(super) fn check_current(snapshot: &Path) -> io::Result<()> {
 /// approval of the same package files for another version of the same runtime
 /// stays valid: the reviewed files, grants and programs did not change. The
 /// returned row then names `identity`.
-pub(super) fn review_row(dir: &Path, identity: &Value) -> io::Result<Value> {
+pub(super) fn review_row(dir: &Path, identity: &Identity) -> io::Result<Approval> {
     match checked_row(dir, &receipt_path(dir, identity), identity) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             carried_row(dir, identity)?.ok_or(error)
@@ -233,7 +226,7 @@ pub(super) fn review_row(dir: &Path, identity: &Value) -> io::Result<Value> {
 /// has no row of its own. Install and sync prepare such a package again: a
 /// new runtime version can need another package environment (an interpreter
 /// ABI, for example).
-pub(super) fn carried(dir: &Path, identity: &Value) -> Option<Value> {
+pub(super) fn carried(dir: &Path, identity: &Identity) -> Option<Approval> {
     if has_row(dir, identity) {
         return None;
     }
@@ -241,7 +234,7 @@ pub(super) fn carried(dir: &Path, identity: &Value) -> Option<Value> {
 }
 
 /// Whether `identity` has an approval row of its own.
-pub(super) fn has_row(dir: &Path, identity: &Value) -> bool {
+pub(super) fn has_row(dir: &Path, identity: &Identity) -> bool {
     receipt_path(dir, identity).symlink_metadata().is_ok()
 }
 
@@ -251,17 +244,13 @@ pub(super) fn has_row(dir: &Path, identity: &Value) -> bool {
 /// replace it. Other changes need a new version.
 pub(super) fn replaced_snapshot(
     is_local: bool,
-    carried: Option<&Value>,
+    carried: Option<&Approval>,
     reviewed_digest: &str,
 ) -> io::Result<&'static str> {
     if is_local {
         return Ok("old-source");
     }
-    if carried
-        .and_then(|row| row.get("reviewed_digest"))
-        .and_then(Value::as_str)
-        == Some(reviewed_digest)
-    {
+    if carried.and_then(|row| row.reviewed_digest.as_deref()) == Some(reviewed_digest) {
         return Ok("old-runtime");
     }
     Err(io::Error::new(
@@ -272,84 +261,63 @@ pub(super) fn replaced_snapshot(
 
 /// An approval of the package at `identity.path` for another runtime version,
 /// with the same snapshot digest.
-fn carried_row(dir: &Path, identity: &Value) -> io::Result<Option<Value>> {
-    let fields = identity.as_object().ok_or_else(invalid)?;
-    let snapshot = Path::new(identity["path"].as_str().ok_or_else(invalid)?);
+fn carried_row(dir: &Path, identity: &Identity) -> io::Result<Option<Approval>> {
     let mut digest = None;
     for entry in fs::read_dir(dir).map_err(at(dir))? {
         let path = entry.map_err(at(dir))?.path();
         if path.extension().is_none_or(|ext| ext != "json") {
             continue;
         }
-        let Ok(row) = document(&path, 256 * 1024) else {
+        let Ok(mut row) = document::<Approval>(&path, ROW_LIMIT) else {
             continue;
         };
-        if row.get("path") != fields.get("path")
-            || row.get("runtime_id") != fields.get("runtime_id")
+        let old = row.identity();
+        if (&old.path, &old.runtime_id) != (&identity.path, &identity.runtime_id)
+            || path != receipt_path(dir, &old)
+            || real_dir(dir).is_err()
+            || !row.permits(&old)
         {
-            continue;
-        }
-        let mut old = identity.clone();
-        for key in ["runtime_version", "runtime_digest"] {
-            if let (Some(slot), Some(value)) = (old.get_mut(key), row.get(key)) {
-                value.clone_into(slot);
-            }
-        }
-        if path != receipt_path(dir, &old) || checked_row(dir, &path, &old).is_err() {
             continue;
         }
         let digest = match &digest {
             Some(digest) => digest,
-            None => digest.insert(tree_digest(snapshot)?),
+            None => digest.insert(tree_digest(Path::new(&identity.path))?),
         };
-        if row.get("snapshot_digest").and_then(Value::as_str) != Some(digest.as_str()) {
+        if row.snapshot_digest != *digest {
             continue;
         }
-        let mut row = row;
-        if let Some(target) = row.as_object_mut() {
-            for (key, value) in fields {
-                target.insert(key.clone(), value.clone());
-            }
-        }
+        row.carry_to(identity);
         return Ok(Some(row));
     }
     Ok(None)
 }
 
-pub(super) fn retired_row(dir: &Path, identity: &Value, snapshot: &Path) -> io::Result<Value> {
+pub(super) fn retired_row(
+    dir: &Path,
+    identity: &Identity,
+    snapshot: &Path,
+) -> io::Result<Approval> {
     let row = checked_row(
         dir,
         &receipt_path(dir, identity).with_extension("json.prepared"),
         identity,
     )?;
-    if row["snapshot_digest"] != tree_digest(snapshot)? {
+    if row.snapshot_digest != tree_digest(snapshot)? {
         return Err(invalid());
     }
     Ok(row)
 }
 
-fn checked_row(dir: &Path, path: &Path, identity: &Value) -> io::Result<Value> {
+fn checked_row(dir: &Path, path: &Path, identity: &Identity) -> io::Result<Approval> {
     real_dir(dir)?;
-    let row = document(path, 256 * 1024)?;
-    let fields = identity.as_object().ok_or_else(invalid)?;
-    if fields
-        .iter()
-        .any(|(key, value)| row.get(key) != Some(value))
-        || row["trust"] != true
-        || row["bind_grants"] != "reviewed_code"
-        || row["approved_by"]
-            .as_str()
-            .is_none_or(|name| name.trim().is_empty())
-    {
-        return Err(invalid());
-    }
-    Ok(row)
+    let row: Approval = document(path, ROW_LIMIT)?;
+    row.permits(identity).then_some(row).ok_or_else(invalid)
 }
 
-pub(super) fn verify(dir: &Path, identity: &Value, snapshot: &Path) -> io::Result<Value> {
+pub(super) fn verify(dir: &Path, identity: &Identity, snapshot: &Path) -> io::Result<Approval> {
     check_current(snapshot)?;
     let row = review_row(dir, identity)?;
-    if row["snapshot_digest"] != tree_digest(snapshot)? {
+    if row.snapshot_digest != tree_digest(snapshot)? {
         return Err(invalid());
     }
     check_current(snapshot)?;
@@ -377,12 +345,14 @@ pub(super) fn executable_pin(path: &Path) -> io::Result<(PathBuf, String, u64)> 
     Ok((path, hash.finish(), meta.len()))
 }
 
-pub(super) fn review_programs(names: BTreeMap<&str, &str>) -> io::Result<Vec<Value>> {
+/// The host programs with these names, as the gateway `PATH` finds them now.
+pub(super) fn find_programs<'a>(
+    names: impl Iterator<Item = &'a str>,
+) -> io::Result<BTreeMap<String, PathBuf>> {
     let path = env::join_paths(crate::shell_profile::paths()).map_err(io::Error::other)?;
-    names.into_iter().map(|(name, reason)| {
-        let (path, digest) = resolve_program(name, &path)?;
-        Ok(json!({"name":name, "reason":reason, "path":path.to_str().ok_or_else(invalid)?, "sha256":digest}))
-    }).collect()
+    names
+        .map(|name| Ok((name.to_owned(), resolve_program(name, &path)?.0)))
+        .collect()
 }
 
 pub(super) fn resolve_program(name: &str, path: &std::ffi::OsStr) -> io::Result<(PathBuf, String)> {
@@ -393,11 +363,15 @@ pub(super) fn resolve_program(name: &str, path: &std::ffi::OsStr) -> io::Result<
 }
 
 mod programs;
+mod row;
 #[cfg(unix)]
 pub(super) use programs::{HomeMode, allowed_host_env};
 pub(super) use programs::{
-    Program, check_moved, describe, review_executables, verify_executables, worker_programs,
+    Pins, Program, Programs, no_pins, read_pins, review_executables, verify_executables,
+    worker_programs,
 };
+use row::Owner;
+pub(super) use row::{Approval, BindGrants, Identity};
 
 /// The package asks for a program that no `PATH` folder of the gateway has. A
 /// gateway that a service manager started can have a shorter `PATH` than a shell.
@@ -409,36 +383,6 @@ fn missing_program(name: &str, path: &std::ffi::OsStr) -> io::Error {
             path.to_string_lossy()
         ),
     )
-}
-
-pub(super) fn verify_programs(
-    names: BTreeMap<&str, &str>,
-    receipt: &Value,
-) -> io::Result<BTreeMap<String, PathBuf>> {
-    let empty = Vec::new();
-    let rows = receipt["executables"].as_array().unwrap_or(&empty);
-    if names.len() != rows.len() {
-        return Err(invalid());
-    }
-    let mut seen = BTreeSet::new();
-    let mut verified = BTreeMap::new();
-    for row in rows {
-        let name = row["name"].as_str().ok_or_else(invalid)?;
-        if !names
-            .get(name)
-            .is_some_and(|reason| Some(*reason) == row["reason"].as_str())
-            || !seen.insert(name)
-        {
-            return Err(invalid());
-        }
-        let path = Path::new(row["path"].as_str().ok_or_else(invalid)?);
-        let (real, digest) = executable(path)?;
-        if path != real || row["sha256"] != digest {
-            return Err(invalid());
-        }
-        verified.insert(name.into(), real);
-    }
-    Ok(verified)
 }
 
 pub(super) fn copy_regular(source: &Path, target: &Path, before: &Metadata) -> io::Result<()> {
@@ -475,12 +419,7 @@ pub(super) fn forget(dir: &Path, runtime: &str, snapshot: &Path) -> io::Result<(
         if !(name.ends_with(".json") || name.ends_with(".json.prepared")) {
             continue;
         }
-        let Ok(row) = document(&path, 256 * 1024) else {
-            continue;
-        };
-        if row.get("runtime_id").and_then(Value::as_str) == Some(runtime)
-            && row.get("path").and_then(Value::as_str).map(Path::new) == Some(snapshot)
-        {
+        if document::<Owner>(&path, ROW_LIMIT).is_ok_and(|row| row.is(runtime, snapshot)) {
             fs::remove_file(&path)?;
         }
     }
@@ -498,19 +437,13 @@ pub(super) fn retire(dir: &Path, runtime: &str, snapshot: &Path) -> io::Result<(
         if path.extension().is_none_or(|p| p != "json") {
             continue;
         }
-        let Ok(row) = document(&path, 256 * 1024) else {
+        let Ok(row) = document::<Identity>(&path, ROW_LIMIT) else {
             continue;
         };
-        if row["runtime_id"] != runtime || row["path"].as_str().map(Path::new) != Some(snapshot) {
-            continue;
-        }
-        let (Some(version), Some(digest)) = (
-            row["runtime_version"].as_str(),
-            row["runtime_digest"].as_str(),
-        ) else {
-            continue;
-        };
-        if path != receipt_path(dir, &identity(snapshot, runtime, version, digest)?) {
+        if row.runtime_id != runtime
+            || Path::new(&row.path) != snapshot
+            || path != receipt_path(dir, &row)
+        {
             continue;
         }
         let mut dest = path.clone().into_os_string();
@@ -530,13 +463,13 @@ pub(super) fn retire(dir: &Path, runtime: &str, snapshot: &Path) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[test]
     fn a_missing_program_error_names_the_program() {
         // User report: a gateway with a short PATH said only "The extension
         // snapshot changed or exceeds its limits." for `node`.
-        let names = BTreeMap::from([("vis-no-such-program", "Needed by the test.")]);
-        let error = review_programs(names).unwrap_err();
+        let error = find_programs(["vis-no-such-program"].into_iter()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(
             error.to_string().contains("\"vis-no-such-program\""),
@@ -549,12 +482,32 @@ mod tests {
     fn a_missing_file_error_names_the_path() {
         // User report: sync said only "No such file or directory (os error 2)".
         let path = env::temp_dir().join("vis-no-such-approval.json");
-        let error = document(&path, 1024).unwrap_err();
+        let error = document::<Value>(&path, 1024).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(
             error.to_string().starts_with(&path.display().to_string()),
             "{error}"
         );
+    }
+
+    #[cfg(unix)]
+    fn approved(identity: Identity, snapshot: &Path) -> Approval {
+        Approval {
+            path: identity.path,
+            runtime_id: identity.runtime_id,
+            runtime_version: identity.runtime_version,
+            runtime_digest: identity.runtime_digest,
+            trust: true,
+            bind_grants: BindGrants::ReviewedCode,
+            approved_by: "user".into(),
+            revision: None,
+            reviewed_digest: Some("files".into()),
+            snapshot_digest: tree_digest(snapshot).unwrap(),
+            grants: Vec::new(),
+            executables: Some(Vec::new()),
+            prepared_artifact: None,
+            legacy_migration: false,
+        }
     }
 
     #[cfg(unix)]
@@ -573,19 +526,15 @@ mod tests {
         fs::create_dir_all(&snapshot).unwrap();
         fs::create_dir_all(&catalog).unwrap();
         fs::write(snapshot.join("extension.py"), "x = 1\n").unwrap();
-        let old = identity(&snapshot, "rt-test", "0.5.71", "old").unwrap();
-        let mut row = old.clone();
-        row["trust"] = json!(true);
-        row["bind_grants"] = json!("reviewed_code");
-        row["approved_by"] = json!("user");
-        row["snapshot_digest"] = json!(tree_digest(&snapshot).unwrap());
-        fs::write(receipt_path(&catalog, &old), row.to_string()).unwrap();
-        let new = identity(&snapshot, "rt-test", "0.5.73", "new").unwrap();
+        let old = Identity::new(&snapshot, "rt-test", "0.5.71", "old").unwrap();
+        let row = approved(old.clone(), &snapshot);
+        fs::write(receipt_path(&catalog, &old), json!(row).to_string()).unwrap();
+        let new = Identity::new(&snapshot, "rt-test", "0.5.73", "new").unwrap();
         let carried = review_row(&catalog, &new).unwrap();
-        assert_eq!(carried["runtime_version"], "0.5.73");
-        assert_eq!(carried["snapshot_digest"], row["snapshot_digest"]);
+        assert_eq!(carried.identity(), new);
+        assert_eq!(carried.snapshot_digest, row.snapshot_digest);
         // Another runtime or changed files need a new review.
-        let other = identity(&snapshot, "rt-other", "0.5.73", "new").unwrap();
+        let other = Identity::new(&snapshot, "rt-other", "0.5.73", "new").unwrap();
         let other = review_row(&catalog, &other).unwrap_err().kind();
         fs::write(snapshot.join("extension.py"), "x = 2\n").unwrap();
         let changed = review_row(&catalog, &new).unwrap_err().kind();
@@ -610,19 +559,10 @@ mod tests {
         fs::create_dir_all(snapshot.join("deps")).unwrap();
         fs::create_dir_all(&catalog).unwrap();
         fs::write(snapshot.join("deps/native.abi-1"), "old\n").unwrap();
-        let old = identity(&snapshot, "rt-test", "1.0.0", "old").unwrap();
-        let mut row = old.clone();
-        for (key, value) in [
-            ("trust", json!(true)),
-            ("bind_grants", json!("reviewed_code")),
-            ("approved_by", json!("user")),
-            ("reviewed_digest", json!("files")),
-            ("snapshot_digest", json!(tree_digest(&snapshot).unwrap())),
-        ] {
-            row[key] = value;
-        }
-        fs::write(receipt_path(&catalog, &old), row.to_string()).unwrap();
-        let new = identity(&snapshot, "rt-test", "2.0.0", "new").unwrap();
+        let old = Identity::new(&snapshot, "rt-test", "1.0.0", "old").unwrap();
+        let row = json!(approved(old.clone(), &snapshot)).to_string();
+        fs::write(receipt_path(&catalog, &old), &row).unwrap();
+        let new = Identity::new(&snapshot, "rt-test", "2.0.0", "new").unwrap();
         let carried = carried(&catalog, &new);
         // The reviewed files are the same: the rebuilt snapshot keeps the approval.
         let kept = replaced_snapshot(false, carried.as_ref(), "files").unwrap();
@@ -630,7 +570,7 @@ mod tests {
         let changed = replaced_snapshot(false, carried.as_ref(), "other").is_err();
         let unapproved = replaced_snapshot(false, None, "files").is_err();
         // Once the new runtime version has its own row, nothing is carried.
-        fs::write(receipt_path(&catalog, &new), row.to_string()).unwrap();
+        fs::write(receipt_path(&catalog, &new), row).unwrap();
         let own = super::carried(&catalog, &new);
         fs::remove_dir_all(&base).unwrap();
         assert!(carried.is_some());
@@ -650,20 +590,6 @@ mod tests {
                 0, 9, 0x61, 0xc0, 0x80, 0xed, 0xa0, 0xbd, 0xed, 0xb9, 0x82,
             ])
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cannot_replace_an_approved_executable_with_an_unknown_name() {
-        let names = BTreeMap::from([("true", "Check review.")]);
-        let (path, hash) = executable(Path::new("/usr/bin/true")).unwrap();
-        let mut receipt = json!({"executables": [{"name":"true", "reason":"Check review.",
-            "path":path,"sha256":hash}]});
-        assert!(verify_programs(names.clone(), &receipt).is_ok());
-        receipt["executables"][0]["sha256"] = "changed".into();
-        assert!(verify_programs(names.clone(), &receipt).is_err());
-        receipt["executables"][0] = json!({"name":"false","path":path,"sha256":hash});
-        assert!(verify_programs(names, &receipt).is_err());
     }
 
     #[cfg(unix)]

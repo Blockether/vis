@@ -30,6 +30,11 @@
           "type": "integer",
           "minimum": 1
         },
+        "duration_ms": {
+          "description": "The length of a window that is no whole number of minutes. It has no unit and no size.",
+          "type": "integer",
+          "minimum": 1
+        },
         "resets_at": {
           "type": "integer"
         }
@@ -264,7 +269,16 @@
               "$ref": "common.json#/$defs/non_blank_string"
             },
             "data": {
-              "type": "object"
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "status": {
+                  "description": "The HTTP status of the provider.",
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 599
+                }
+              }
             }
           },
           "required": [
@@ -302,6 +316,16 @@
           "type": "number",
           "minimum": 0
         },
+        "cache_write_5m": {
+          "description": "Cache writes that stay five minutes. Without it, cache_write applies.",
+          "type": "number",
+          "minimum": 0
+        },
+        "cache_write_1h": {
+          "description": "Cache writes that stay one hour. Without it, twice the input rate applies.",
+          "type": "number",
+          "minimum": 0
+        },
         "above_tokens": {
           "type": "integer",
           "minimum": 1
@@ -329,6 +353,16 @@
           "minimum": 0
         },
         "cache_write": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cache_write_5m": {
+          "description": "Cache writes that stay five minutes. Without it, cache_write applies.",
+          "type": "number",
+          "minimum": 0
+        },
+        "cache_write_1h": {
+          "description": "Cache writes that stay one hour. Without it, twice the input rate applies.",
           "type": "number",
           "minimum": 0
         },

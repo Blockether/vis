@@ -143,7 +143,11 @@ impl HistorySpan {
     }
 }
 
-fn write_values(out: &mut Vec<u8>, comma: &mut bool, values: &[Value]) -> serde_json::Result<()> {
+fn write_values(
+    out: &mut Vec<u8>,
+    comma: &mut bool,
+    values: &[WireMessage<'_>],
+) -> serde_json::Result<()> {
     for value in values {
         if *comma {
             out.push(b',');
@@ -155,9 +159,22 @@ fn write_values(out: &mut Vec<u8>, comma: &mut bool, values: &[Value]) -> serde_
 }
 
 impl Split<'_> {
+    /// Add live messages to `out`.
+    fn live(
+        &self,
+        messages: &[Message],
+        facts: &ProviderFacts,
+        out: &mut Vec<u8>,
+        comma: &mut bool,
+    ) -> serde_json::Result<()> {
+        let messages = replay_slice(messages, &self.request.model, facts, Style::Chat);
+        let wire = render(&messages, facts.disable_reasoning_echo, &facts.provider);
+        write_values(out, comma, &wire)
+    }
+
     pub(super) fn encode(
         &self,
-        body: &Map<String, Value>,
+        body: &Object,
         facts: &ProviderFacts,
     ) -> serde_json::Result<Vec<u8>> {
         let mut out = Vec::with_capacity(self.bytes.len().saturating_add(1024));
@@ -174,20 +191,13 @@ impl Split<'_> {
             }
             out.push(b'[');
             let mut comma = false;
-            let live = |messages: &[Message]| {
-                render(
-                    &replay_slice(messages, &self.request.model, facts, Style::Chat),
-                    facts.disable_reasoning_echo,
-                    &facts.provider,
-                )
-            };
-            write_values(&mut out, &mut comma, &live(self.head))?;
+            self.live(self.head, facts, &mut out, &mut comma)?;
             if comma {
                 out.push(b',');
             }
             out.extend_from_slice(self.bytes);
             comma = true;
-            write_values(&mut out, &mut comma, &live(self.tail))?;
+            self.live(self.tail, facts, &mut out, &mut comma)?;
             out.push(b']');
         }
         out.push(b'}');

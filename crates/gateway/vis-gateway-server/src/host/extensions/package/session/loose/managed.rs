@@ -21,6 +21,7 @@ pub(in super::super) struct WorkerLaunch {
     pub policy: Policy,
     pub boot: Vec<PathBuf>,
     pub bind: Bind,
+    pub declaration: Declaration,
     pub hello_limits: Object,
     pub session: String,
     pub namespace: Namespace,
@@ -74,23 +75,19 @@ impl WorkerLaunch {
             self.home.clone(),
             self.user.clone(),
             self.identity.clone(),
-            Value::Object(self.bind.declaration.clone()),
+            self.declaration.clone(),
             self.runtime.clone(),
             self.policy.clone(),
         );
-        let environment = if declaration
-            .pointer("/permissions/env")
-            .unwrap_or(&Value::Null)
-            .as_array()
-            .is_some_and(|names| !names.is_empty())
-        {
+        let env = &declaration.permissions.env;
+        let environment = if env.as_ref().is_some_and(|names| !names.is_empty()) {
             Environment::load(&home, self.root.as_deref(), self.sources).await
         } else {
             None
         };
         #[cfg(unix)]
         if let JailMode::On(network) =
-            jail_mode(&self.home, self.root.as_deref(), self.sources).await
+            jail_mode(&self.home, self.root.as_deref(), self.sources).await?
         {
             policy.network = network;
         }
@@ -100,7 +97,7 @@ impl WorkerLaunch {
             let declaration = if identity.source_current() {
                 declaration
             } else {
-                Value::Null
+                Declaration::default()
             };
             let files = grants::policy(
                 grants::rows(&declaration)?,
@@ -115,7 +112,7 @@ impl WorkerLaunch {
                 home,
                 user,
                 identity,
-                &declaration,
+                &declaration.permissions,
                 &policy,
                 &runtime,
                 environment,
@@ -189,7 +186,7 @@ impl WorkerLaunch {
                 Err(error) if error.code == "unsupported" => wire.abort(),
                 bound => {
                     let bound = bound.map_err(fault_io)?;
-                    check_bind(&Value::Object(self.bind.declaration.clone()), &bound)?;
+                    check_bind(&self.declaration, &bound)?;
                     if let Some(proxy) = proxy {
                         proxy.bind();
                     }
@@ -232,7 +229,7 @@ impl WorkerLaunch {
             .await
             .map_err(fault_io)?;
         let bound = wire.bind(self.bind.clone()).await.map_err(fault_io)?;
-        check_bind(&Value::Object(self.bind.declaration.clone()), &bound)?;
+        check_bind(&self.declaration, &bound)?;
         if let Some(proxy) = proxy {
             proxy.bind();
         }

@@ -1,159 +1,220 @@
 //! Validate worker media declarations without reading a file or fetching a URL.
 
-use super::contracts;
-use serde_json::{Value, json};
+use super::contracts::{self, render};
+use crate::host::extensions::package::gateway_call::given;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::{collections::BTreeMap, sync::LazyLock};
 use vis_codec::base64::{base64_decode, base64_encode};
+use vis_contract::open::or_default;
 
-const VIEW: &str = "view";
-const PICTURE: &str = "picture";
-const MEDIA: &str = "media";
-
-struct Rule<'a> {
-    name: &'a str,
-    view: &'a Value,
-    definition: &'a Value,
-    types: Vec<&'a str>,
+/// The parts of `view.json` that describe pictures and media.
+#[derive(Deserialize)]
+struct Contract {
+    #[serde(rename = "$defs")]
+    rules: Rules,
+    #[serde(rename = "x-vis-media-errors")]
+    media_errors: MediaErrors,
+    #[serde(rename = "x-vis-picture-errors")]
+    picture_errors: PictureErrors,
 }
 
-impl<'a> Rule<'a> {
-    fn new(name: &'a str) -> Option<Self> {
-        let view = contracts::document(VIEW)?;
-        let definition = view.pointer("/$defs")?.get(name)?;
-        let types = definition
-            .pointer("/properties/media_type/enum")?
-            .as_array()?
-            .iter()
-            .filter_map(Value::as_str)
-            .collect();
-        Some(Self {
-            name,
-            view,
-            definition,
-            types,
-        })
+#[derive(Deserialize)]
+struct Rules {
+    picture: Rule,
+    media: Rule,
+}
+
+#[derive(Deserialize)]
+struct Rule {
+    properties: Properties,
+    #[serde(rename = "x-vis-source")]
+    source: Source,
+    /// The first bytes of each media type. The data matches one of the lists.
+    #[serde(rename = "x-vis-magic")]
+    magic: BTreeMap<String, Vec<Vec<MagicPart>>>,
+    #[serde(rename = "x-vis-max-pixels", default)]
+    max_pixels: u64,
+}
+
+#[derive(Deserialize)]
+struct Properties {
+    media_type: MediaTypes,
+    data: DataBounds,
+}
+
+#[derive(Deserialize)]
+struct MediaTypes {
+    #[serde(rename = "enum")]
+    names: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct DataBounds {
+    #[serde(rename = "maxLength")]
+    max_length: usize,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    input_type: String,
+    error_name: String,
+    bytes_limit: String,
+}
+
+#[derive(Deserialize)]
+struct MagicPart {
+    offset: usize,
+    hex: String,
+}
+
+#[derive(Deserialize)]
+struct MediaErrors {
+    r#type: String,
+    media_magic: String,
+    unknown_magic: String,
+    picture_type: String,
+    url_kind: String,
+    ambiguous: String,
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct PictureErrors {
+    r#type: String,
+    data_limit: String,
+    base64: String,
+    magic: String,
+    size_missing: String,
+    pixel_limit: String,
+    declared_size: String,
+}
+
+static CONTRACT: LazyLock<Contract> = LazyLock::new(|| contracts::document("view"));
+
+/// What a worker asks about a picture or a medium.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Request {
+    #[serde(deserialize_with = "given")]
+    path: Option<Value>,
+    #[serde(deserialize_with = "or_default")]
+    data: Option<Tagged>,
+    #[serde(deserialize_with = "or_default")]
+    url: Option<String>,
+    kind: Option<Value>,
+    media_type: Option<Value>,
+    type_only: Option<Value>,
+    picture: Option<Value>,
+    canvas: Option<Value>,
+}
+
+/// Bytes in the JSON of a worker.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Tagged {
+    #[serde(rename = "__vis_bytes__")]
+    base64: String,
+}
+
+/// A picture that a worker declares. The checks tell what is wrong.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Declared {
+    #[serde(deserialize_with = "or_default")]
+    media_type: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    data: Option<String>,
+    width: Option<Value>,
+    height: Option<Value>,
+}
+
+/// The words of a canvas that go to its picture.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Canvas {
+    #[serde(deserialize_with = "given")]
+    alt: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    fit: Option<Value>,
+}
+
+impl Rule {
+    fn types(&self) -> &[String] {
+        &self.properties.media_type.names
     }
 
-    fn fault(&self, table: &str, code: &str, fields: &Value) -> String {
-        let template = self
-            .view
-            .get(table)
-            .and_then(|v| v.get(code))
-            .and_then(Value::as_str);
-        match (template, fields.as_object()) {
-            (Some(template), Some(fields)) => contracts::render(template, fields),
-            _ => "Invalid media declaration.".into(),
-        }
+    /// The media type of this rule with this name.
+    fn named(&self, name: &str) -> Option<&str> {
+        let mut types = self.types().iter().map(String::as_str);
+        types.find(|kind| *kind == name)
     }
 
-    fn error(&self, code: &str, fields: &Value) -> String {
-        self.fault("x-vis-media-errors", code, fields)
+    fn matches(&self, bytes: &[u8], media_type: &str) -> bool {
+        let mut lists = self.magic.get(media_type).into_iter().flatten();
+        lists.any(|parts| !parts.is_empty() && parts.iter().all(|part| part.matches(bytes)))
     }
 
-    fn picture_error(&self, code: &str, fields: &Value) -> String {
-        self.fault("x-vis-picture-errors", code, fields)
-    }
-
-    fn source(&self, field: &str) -> &str {
-        self.definition
-            .get("x-vis-source")
-            .and_then(|v| v.get(field))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-    }
-
-    fn char_limit(&self) -> usize {
-        self.definition
-            .pointer("/properties/data/maxLength")
-            .and_then(Value::as_u64)
-            .and_then(|n| usize::try_from(n).ok())
-            .unwrap_or_default()
-    }
-
-    fn magic(&self, bytes: &[u8], media_type: &str) -> bool {
-        self.definition
-            .get("x-vis-magic")
-            .and_then(|v| v.get(media_type))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_array)
-            .any(|parts| !parts.is_empty() && parts.iter().all(|part| magic_part(part, bytes)))
-    }
-
-    fn raw<'b>(&self, request: &'b Value) -> Result<(&'b str, Vec<u8>), String> {
-        let wrong = || self.source("input_type").to_owned();
+    fn raw<'a>(&self, request: &'a Request) -> Result<(&'a str, Vec<u8>), String> {
+        let wrong = || self.source.input_type.clone();
         // The worker has no authorized path reader. Only accept explicitly tagged bytes.
-        if request.get("path").is_some() {
+        if request.path.is_some() {
             return Err(wrong());
         }
-        let data = request
-            .get("data")
-            .and_then(Value::as_object)
-            .filter(|map| map.len() == 1)
-            .and_then(|map| map.get("__vis_bytes__"))
-            .and_then(Value::as_str)
-            .ok_or_else(wrong)?;
-        let limit = self.char_limit().saturating_div(4).saturating_mul(3);
+        let data = &request.data.as_ref().ok_or_else(wrong)?.base64;
+        let limit = (self.properties.data.max_length / 4).saturating_mul(3);
         let digits = data.trim_end_matches('=').len();
         let size = digits.saturating_mul(3).saturating_div(4);
         if size > limit {
-            return Err(contracts::render(
-                self.source("bytes_limit"),
-                &serde_json::Map::from_iter([
-                    ("size".into(), json!(size)),
-                    ("limit".into(), json!(limit)),
-                ]),
+            return Err(render(
+                &self.source.bytes_limit,
+                &[("size", size.to_string()), ("limit", limit.to_string())],
             ));
         }
         Ok((data, base64_decode(data).ok_or_else(wrong)?))
     }
 
-    fn requested<'b>(&self, request: &'b Value) -> Result<Option<&'b str>, String> {
-        let given = request.get("media_type").filter(|v| !v.is_null());
-        given
-            .map(|given| {
-                given
-                    .as_str()
-                    .filter(|kind| self.types.contains(kind))
-                    .ok_or_else(|| self.error("type", &json!({"types": self.types.join(", ")})))
-            })
-            .transpose()
+    fn requested(&self, request: &Request) -> Result<Option<&str>, String> {
+        let Some(given) = &request.media_type else {
+            return Ok(None);
+        };
+        let found = given.as_str().and_then(|name| self.named(name));
+        found.map(Some).ok_or_else(|| {
+            render(
+                &CONTRACT.media_errors.r#type,
+                &[("types", self.types().join(", "))],
+            )
+        })
     }
 
     fn unknown(&self) -> String {
-        self.error(
-            "unknown_magic",
-            &json!({"rule": self.source("error_name"), "types": self.types.join(", ")}),
+        render(
+            &CONTRACT.media_errors.unknown_magic,
+            &[
+                ("rule", self.source.error_name.clone()),
+                ("types", self.types().join(", ")),
+            ],
         )
     }
 }
 
-/// One `{offset, hex}` part of a magic number rule matches the bytes.
-fn magic_part(part: &Value, bytes: &[u8]) -> bool {
-    let Some(offset) = part
-        .get("offset")
-        .and_then(Value::as_u64)
-        .and_then(|n| usize::try_from(n).ok())
-    else {
-        return false;
-    };
-    let Some(hex) = part.get("hex").and_then(Value::as_str) else {
-        return false;
-    };
-    let Some(bytes) = bytes.get(offset..) else {
-        return false;
-    };
-    let (pairs, rest) = hex.as_bytes().as_chunks::<2>();
-    let same = |(pair, byte): (&[u8; 2], &u8)| {
-        std::str::from_utf8(pair)
-            .ok()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-            == Some(*byte)
-    };
-    !pairs.is_empty()
-        && rest.is_empty()
-        && bytes.len() >= pairs.len()
-        && pairs.iter().zip(bytes).all(same)
+impl MagicPart {
+    fn matches(&self, bytes: &[u8]) -> bool {
+        let Some(bytes) = bytes.get(self.offset..) else {
+            return false;
+        };
+        let (pairs, rest) = self.hex.as_bytes().as_chunks::<2>();
+        let same = |(pair, byte): (&[u8; 2], &u8)| {
+            std::str::from_utf8(pair)
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                == Some(*byte)
+        };
+        !pairs.is_empty()
+            && rest.is_empty()
+            && bytes.len() >= pairs.len()
+            && pairs.iter().zip(bytes).all(same)
+    }
 }
 
 fn integer(data: &[u8], offset: usize, len: usize, big: bool) -> Option<u32> {
@@ -245,98 +306,96 @@ fn canonical_data(encoded: &str, bytes: &[u8]) -> String {
 }
 
 /// A picture object: check its type, data size and declared dimensions.
-fn declared_picture(rule: &Rule<'_>, value: &Value) -> Result<Value, String> {
+fn declared_picture(rule: &Rule, mut value: Value) -> Result<Value, String> {
+    let errors = &CONTRACT.picture_errors;
+    let declared = Declared::deserialize(&value).unwrap_or_default();
     let fields = value
-        .as_object()
+        .as_object_mut()
         .ok_or_else(|| "Give a picture object.".to_owned())?;
-    let Some(kind) = value
-        .get("media_type")
-        .and_then(Value::as_str)
-        .filter(|kind| rule.types.contains(kind))
-    else {
-        let mut types = rule.types.clone();
-        types.sort_unstable();
-        return Err(rule.picture_error(
-            "type",
-            &json!({"subject":"a picture ", "types":types.join(", ")}),
-        ));
-    };
-    let encoded = value
-        .get("data")
-        .and_then(Value::as_str)
-        .ok_or_else(|| rule.picture_error("base64", &json!({"subject":"picture "})))?;
-    let limit = rule.char_limit();
+    let subject = ("subject", "picture ".to_owned());
+    let media_type = declared.media_type.as_deref();
+    let kind = media_type
+        .and_then(|name| rule.named(name))
+        .ok_or_else(|| {
+            let mut types = rule.types().to_vec();
+            types.sort_unstable();
+            let types = ("types", types.join(", "));
+            render(&errors.r#type, &[("subject", "a picture ".into()), types])
+        })?;
+    let wrong_data = || render(&errors.base64, std::slice::from_ref(&subject));
+    let encoded = declared.data.as_deref().ok_or_else(wrong_data)?;
+    let limit = rule.properties.data.max_length;
     let count = encoded.encode_utf16().count();
     if count > limit {
-        return Err(rule.picture_error(
-            "data_limit",
-            &json!({"subject":"picture ", "count":count, "limit":limit}),
+        let (count, limit) = (("count", count.to_string()), ("limit", limit.to_string()));
+        return Err(render(&errors.data_limit, &[subject, count, limit]));
+    }
+    let bytes = base64_decode(encoded).ok_or_else(wrong_data)?;
+    let (width, height) = checked_dimensions(rule, &bytes, kind)?;
+    let same = |given: &Option<Value>, size: u32| {
+        given
+            .as_ref()
+            .is_none_or(|given| given.as_f64() == Some(f64::from(size)))
+    };
+    if !same(&declared.width, width) || !same(&declared.height, height) {
+        let shown = |given: &Option<Value>| {
+            let given = given.as_ref();
+            given.map_or_else(|| "None".into(), |given| contracts::text(given, ""))
+        };
+        return Err(render(
+            &errors.declared_size,
+            &[
+                ("given_width", shown(&declared.width)),
+                ("given_height", shown(&declared.height)),
+                ("width", width.to_string()),
+                ("height", height.to_string()),
+            ],
         ));
     }
-    let bytes = base64_decode(encoded)
-        .ok_or_else(|| rule.picture_error("base64", &json!({"subject":"picture "})))?;
-    let (width, height) = checked_dimensions(rule, &bytes, kind)?;
-    let declared = |name| value.get(name).filter(|v| !v.is_null());
-    let (given_width, given_height) = (declared("width"), declared("height"));
-    if given_width.is_some_and(|v| v.as_f64() != Some(f64::from(width)))
-        || given_height.is_some_and(|v| v.as_f64() != Some(f64::from(height)))
-    {
-        let none = json!("None");
-        return Err(rule.picture_error("declared_size", &json!({
-            "given_width":given_width.unwrap_or(&none), "given_height":given_height.unwrap_or(&none), "width":width, "height":height,
-        })));
-    }
-    let mut fields = fields.clone();
     fields.insert("width".into(), json!(width));
     fields.insert("height".into(), json!(height));
-    Ok(Value::Object(fields))
+    Ok(value)
 }
 
 /// Tagged bytes: find the type from the magic number and read the dimensions.
-fn raw_picture(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
+fn raw_picture(rule: &Rule, request: &Request) -> Result<Value, String> {
     let (encoded, bytes) = rule.raw(request)?;
-    let found = rule
-        .types
-        .iter()
-        .copied()
-        .find(|kind| rule.magic(&bytes, kind));
-    if truthy(request.get("type_only")) {
+    let mut types = rule.types().iter().map(String::as_str);
+    let found = types.find(|kind| rule.matches(&bytes, kind));
+    if !matches!(request.type_only, None | Some(Value::Bool(false))) {
         return Ok(found.map_or(Value::Null, |kind| json!({"media_type":kind})));
     }
     let requested = rule.requested(request)?;
     let kind = found.ok_or_else(|| rule.unknown())?;
     if let Some(requested) = requested.filter(|requested| *requested != kind) {
-        return Err(rule.error(
-            "picture_type",
-            &json!({"found":kind, "media_type":requested}),
+        return Err(render(
+            &CONTRACT.media_errors.picture_type,
+            &[("found", kind.into()), ("media_type", requested.into())],
         ));
     }
     let (width, height) = checked_dimensions(rule, &bytes, kind)?;
-    Ok(Value::Object(serde_json::Map::from_iter([
-        ("media_type".into(), kind.into()),
-        ("width".into(), width.into()),
-        ("height".into(), height.into()),
-        ("data".into(), canonical_data(encoded, &bytes).into()),
-    ])))
+    let data = canonical_data(encoded, &bytes);
+    Ok(json!({"media_type":kind,"width":width,"height":height,"data":data}))
 }
 
-fn picture(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
-    let mut result = match request.get("picture").filter(|v| !v.is_null()) {
+fn picture(rule: &Rule, mut request: Request) -> Result<Value, String> {
+    let mut result = match request.picture.take() {
         Some(value) => declared_picture(rule, value)?,
-        None => raw_picture(rule, request)?,
+        None => raw_picture(rule, &request)?,
     };
-    let Some(canvas) = request.get("canvas").filter(|v| !v.is_null()) else {
+    let Some(canvas) = &request.canvas else {
         return Ok(result);
     };
     let fields = result
         .as_object_mut()
         .ok_or_else(|| "Give a canvas picture.".to_owned())?;
-    for key in ["alt", "fit"] {
-        if let Some(value) = canvas.get(key) {
-            fields.insert(key.into(), value.clone());
+    let Canvas { alt, fit } = Canvas::deserialize(canvas).unwrap_or_default();
+    for (key, value) in [("alt", alt), ("fit", fit)] {
+        if let Some(value) = value {
+            fields.insert(key.into(), value);
         }
     }
-    let issues = contracts::problems(VIEW, "canvas_picture_declaration", &result)?;
+    let issues = contracts::problems("view", "canvas_picture_declaration", &result)?;
     if !issues.is_empty() {
         return Err(format!(
             "invalid view.canvas_picture_declaration contract: {}",
@@ -346,26 +405,26 @@ fn picture(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
     Ok(result)
 }
 
-fn truthy(value: Option<&Value>) -> bool {
-    !matches!(value, None | Some(Value::Null | Value::Bool(false)))
-}
-
-fn checked_dimensions(rule: &Rule<'_>, bytes: &[u8], kind: &str) -> Result<(u32, u32), String> {
-    if !rule.magic(bytes, kind) {
-        return Err(rule.picture_error("magic", &json!({"subject":"picture ", "media_type":kind})));
+fn checked_dimensions(rule: &Rule, bytes: &[u8], kind: &str) -> Result<(u32, u32), String> {
+    let errors = &CONTRACT.picture_errors;
+    if !rule.matches(bytes, kind) {
+        let subject = ("subject", "picture ".into());
+        return Err(render(
+            &errors.magic,
+            &[subject, ("media_type", kind.into())],
+        ));
     }
     let (width, height) = dimensions(bytes, kind)
         .filter(|(w, h)| *w != 0 && *h != 0)
-        .ok_or_else(|| rule.picture_error("size_missing", &json!({})))?;
-    let limit = rule
-        .definition
-        .get("x-vis-max-pixels")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    if u64::from(width).saturating_mul(u64::from(height)) > limit {
-        return Err(rule.picture_error(
-            "pixel_limit",
-            &json!({"width":width,"height":height,"limit":limit}),
+        .ok_or_else(|| render(&errors.size_missing, &[]))?;
+    if u64::from(width).saturating_mul(u64::from(height)) > rule.max_pixels {
+        return Err(render(
+            &errors.pixel_limit,
+            &[
+                ("width", width.to_string()),
+                ("height", height.to_string()),
+                ("limit", rule.max_pixels.to_string()),
+            ],
         ));
     }
     Ok((width, height))
@@ -375,27 +434,17 @@ fn kind_of(media_type: &str) -> &str {
     media_type.split_once('/').map_or("", |(kind, _)| kind)
 }
 
-fn media(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
+fn media(rule: &Rule, request: &Request) -> Result<Value, String> {
+    let errors = &CONTRACT.media_errors;
     let requested = rule.requested(request)?;
-    let explicit = request.get("kind").filter(|v| !v.is_null());
-    let kind = explicit.and_then(Value::as_str).or_else(|| {
-        if explicit.is_none() {
-            requested.map(kind_of)
-        } else {
-            None
-        }
-    });
-    if let Some(url) = request
-        .get("url")
-        .and_then(Value::as_str)
-        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
-    {
-        let kind = explicit
-            .cloned()
-            .or_else(|| kind.map(|kind| json!(kind)))
-            .ok_or_else(|| rule.error("url_kind", &json!({})))?;
-        let mut value =
-            serde_json::Map::from_iter([("kind".into(), kind), ("url".into(), json!(url))]);
+    let kind = match &request.kind {
+        Some(kind) => Some(kind.clone()),
+        None => requested.map(|name| json!(kind_of(name))),
+    };
+    let url = request.url.as_deref();
+    if let Some(url) = url.filter(|url| url.starts_with("https://") || url.starts_with("http://")) {
+        let kind = kind.ok_or_else(|| render(&errors.url_kind, &[]))?;
+        let mut value = Map::from_iter([("kind".into(), kind), ("url".into(), json!(url))]);
         if let Some(requested) = requested {
             value.insert("media_type".into(), json!(requested));
         }
@@ -403,49 +452,48 @@ fn media(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
     }
     let (encoded, bytes) = rule.raw(request)?;
     let found = if let Some(requested) = requested {
-        if !rule.magic(&bytes, requested) {
-            return Err(rule.error("media_magic", &json!({"media_type":requested})));
+        if !rule.matches(&bytes, requested) {
+            let media_type = ("media_type", requested.into());
+            return Err(render(&errors.media_magic, &[media_type]));
         }
         requested
     } else {
-        let mut matches = Vec::new();
-        for group in ["audio", "video"] {
-            if (explicit.is_none() || kind == Some(group))
-                && let Some(found) = rule
-                    .types
-                    .iter()
-                    .copied()
-                    .find(|ty| kind_of(ty) == group && rule.magic(&bytes, ty))
-            {
-                matches.push(found);
-            }
-        }
-        match matches.as_slice() {
-            [found] => *found,
-            [] => return Err(rule.unknown()),
-            _ => return Err(rule.error("ambiguous", &json!({"matches":matches.join(" or ")}))),
-        }
+        media_type(rule, request.kind.as_ref(), &bytes)?
     };
     let found_kind = kind_of(found);
-    if kind.is_some_and(|kind| kind != found_kind) || (explicit.is_some() && kind.is_none()) {
-        let kind = explicit.cloned().or_else(|| kind.map(|v| json!(v)));
-        return Err(rule.error("kind", &json!({"media_type":found,"kind":kind})));
+    if let Some(kind) = kind.filter(|kind| kind != found_kind) {
+        let kind = ("kind", contracts::text(&kind, ""));
+        return Err(render(&errors.kind, &[("media_type", found.into()), kind]));
     }
-    Ok(Value::Object(serde_json::Map::from_iter([
-        ("kind".into(), found_kind.into()),
-        ("media_type".into(), found.into()),
-        ("data".into(), canonical_data(encoded, &bytes).into()),
-    ])))
+    Ok(json!({"kind":found_kind,"media_type":found,"data":canonical_data(encoded, &bytes)}))
+}
+
+/// The media type of the bytes. Sound and video can start with the same bytes.
+fn media_type<'a>(rule: &'a Rule, kind: Option<&Value>, bytes: &[u8]) -> Result<&'a str, String> {
+    let groups = ["audio", "video"].into_iter();
+    let matches: Vec<_> = groups
+        .filter(|group| kind.is_none_or(|kind| kind == group))
+        .filter_map(|group| {
+            let mut types = rule.types().iter().map(String::as_str);
+            types.find(|name| kind_of(name) == group && rule.matches(bytes, name))
+        })
+        .collect();
+    match matches.as_slice() {
+        [found] => Ok(found),
+        [] => Err(rule.unknown()),
+        _ => Err(render(
+            &CONTRACT.media_errors.ambiguous,
+            &[("matches", matches.join(" or "))],
+        )),
+    }
 }
 
 pub(in crate::host) fn reply(rule: &str, request: &Value) -> Result<Value, String> {
-    if !matches!(rule, PICTURE | MEDIA) {
-        return Err("Give the picture or media rule.".into());
-    }
-    let rule = Rule::new(rule).ok_or_else(|| "The media contract is not available.".to_owned())?;
-    match rule.name {
-        PICTURE => picture(&rule, request),
-        _ => media(&rule, request),
+    let request = Request::deserialize(request).unwrap_or_default();
+    match rule {
+        "picture" => picture(&CONTRACT.rules.picture, request),
+        "media" => media(&CONTRACT.rules.media, &request),
+        _ => Err("Give the picture or media rule.".into()),
     }
 }
 

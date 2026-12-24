@@ -5,26 +5,25 @@ use crate::{
     turns::{latest_run, latest_turn},
 };
 use rusqlite::{Connection, Row, params};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::etag::sha256_hex;
-use vis_contract::{calls::StoredCall, gateway::StepUserInput};
+use vis_contract::{
+    calls::StoredCall,
+    council::{CouncilOrigin, CouncilPublication},
+    gateway::StepUserInput,
+};
 
 fn link_council_source(
     db: &Connection,
-    publications: &Value,
+    publications: &[CouncilPublication],
     turn: &str,
     state: &str,
     iteration: &str,
 ) -> Result<()> {
-    let ids: BTreeSet<_> = publications
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| row["entry_id"].as_i64())
-        .collect();
+    let ids: BTreeSet<_> = publications.iter().map(|entry| entry.entry_id).collect();
     for id in ids {
-        let source = one(
+        let source: Option<CouncilOrigin> = one(
             db,
             "SELECT source_ref FROM council_entry WHERE id=?1 AND source='host'",
             [id],
@@ -32,10 +31,10 @@ fn link_council_source(
         )?
         .flatten();
         if let Some(mut source) = source
-            && source["session_turn_soul_id"] == turn
-            && source["session_turn_state_id"] == state
+            && source.session_turn_soul_id.as_deref() == Some(turn)
+            && source.session_turn_state_id.as_deref() == Some(state)
         {
-            source["session_turn_iteration_id"] = iteration.into();
+            source.session_turn_iteration_id = Some(iteration.into());
             db.execute(
                 "UPDATE council_entry SET source_ref=?1 WHERE id=?2",
                 params![payload::pack(&source)?, id],
@@ -46,7 +45,7 @@ fn link_council_source(
 }
 
 const DISPLAY:&str="i.id,i.session_turn_state_id,i.position,i.status,i.created_at,i.finished_at,i.code,i.tool_calls,i.user_input,
-    i.council_publications,i.llm_thinking,i.llm_assistant_prose,i.eval_duration_ms,i.llm_full_duration_ms,
+    i.llm_thinking,i.llm_assistant_prose,i.eval_duration_ms,i.llm_full_duration_ms,
     i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback,i.is_llm_returned_empty_code,
     i.input_tokens,i.input_regular_tokens,i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
     i.prompt_cache_reusable_tokens,i.prompt_cache_continuity";
@@ -89,7 +88,6 @@ fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
         llm_full_duration_ms: r.get("llm_full_duration_ms")?,
         finished_at: r.get("finished_at")?,
         user_input: user_input(r)?,
-        council_publications: json_col(r, "council_publications")?,
         request_health: json_col(r, "request_health")?,
         llm_actual_provider: provider.clone(),
         llm_actual_model: model.clone(),
@@ -306,6 +304,8 @@ impl SqliteStore {
             let Some(run)=latest_run(db,&input.turn_id)?.filter(|run|run.accepts(expected)) else{return Ok((None,None))};
             let state=run.state;
             let health=request_health(db,input)?;
+            let published = &input.council_publications;
+            let publications = (!published.is_empty()).then(|| payload::pack(published)).transpose()?;
             // The first routed step names the turn's route at once, so a restart keeps its account.
             if let Some(actual)=actual.filter(|r|r.provider.is_some()) {
                 crate::execute_cached(db, "UPDATE session_turn_state SET llm_root_provider=?2,llm_root_model=?3,llm_root_account=?4
@@ -323,7 +323,7 @@ impl SqliteStore {
                 params![id,state,status,packed.code,packed.forms.as_ref().map(packed_json::column),thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
                     tokens.input,tokens.regular(),tokens.cache_created,tokens.cached,tokens.output,tokens.reasoning,input.cost_usd,
                     selected.and_then(|r|r.provider.as_ref()),selected.and_then(|r|r.model.as_ref()),actual.and_then(|r|r.provider.as_ref()),actual.and_then(|r|r.model.as_ref()),
-                    routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(|rows|payload::pack(&json!(rows))).transpose()?,input.council_publications.as_ref().map(payload::pack).transpose()?,health,
+                    routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(payload::pack).transpose()?,publications,health,
                     input.prompt_cache_reusable_tokens,input.prompt_cache_continuity,packed.calls,packed.failures,packed.folds,
                     position])?;
             // A running turn sums its steps as they land, so readers see live totals.
@@ -340,9 +340,7 @@ impl SqliteStore {
             if let Some(position) = input.step_position {
                 crate::steps::link(db, &state, position, Some(&id))?;
             }
-            if let Some(publications) = &input.council_publications {
-                link_council_source(db, publications, &input.turn_id, &state, &id)?;
-            }
+            link_council_source(db, published, &input.turn_id, &state, &id)?;
             if let Some(replay) = replay { crate::aggregates::put_replay(db, replay)?; }
             Ok((Some(id), Some(run.owner.into())))
         })

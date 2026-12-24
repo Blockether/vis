@@ -45,6 +45,7 @@ use crate::{
     turns::{Execution, Factories, NativeTurns},
 };
 use std::{io, path::PathBuf, sync::Arc};
+use vis_contract::provider::Pricing;
 use vis_engine::{
     driver::{Invocation, Tools},
     queue::Turn,
@@ -298,8 +299,8 @@ struct NativeExecution {
     runtime: Arc<runtime::Installed>,
 }
 
-fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> serde_json::Value {
-    let mut fallback = None::<(f64, serde_json::Value)>;
+fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> Pricing {
+    let mut fallback = None::<(f64, Pricing)>;
     for provider in fleet {
         for model in provider
             .models
@@ -312,8 +313,7 @@ fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> se
             if provider.id == route.provider {
                 return pricing;
             }
-            let total = pricing["input"].as_f64().unwrap_or_default()
-                + pricing["output"].as_f64().unwrap_or_default();
+            let total = pricing.input + pricing.output;
             if total > 0.0 && fallback.as_ref().is_none_or(|(best, _)| total < *best) {
                 fallback = Some((total, pricing));
             }
@@ -331,10 +331,7 @@ fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> se
         return rate;
     }
     // Use the cheapest paid catalog rate when the route has no rate.
-    fallback.map_or_else(
-        || serde_json::json!({"input":5.0,"output":15.0}),
-        |(_, rate)| rate,
-    )
+    fallback.map_or_else(|| Pricing::new(5.0, 15.0), |(_, rate)| rate)
 }
 
 /// The `turn_limits` of the configuration of the session root. A configuration
@@ -402,7 +399,7 @@ impl Factories for NativeExecution {
         i64::try_from(model.input_budget(reserve)).ok()
     }
 
-    fn pricing(&self, route: &Route) -> Option<serde_json::Value> {
+    fn pricing(&self, route: &Route) -> Option<Pricing> {
         Some(pricing(self.provider.fleet(), route))
     }
 
@@ -618,9 +615,8 @@ mod tests {
                     model: model.into(),
                 };
                 let rates = pricing(Vec::new(), &route);
-                assert_eq!(rates["input"].as_f64(), Some(input));
-                assert_eq!(rates["output"].as_f64(), Some(output));
-                assert_eq!(rates["cache_read"].as_f64(), Some(cached));
+                assert_eq!((rates.input, rates.output), (input, output));
+                assert_eq!(rates.cache_read, Some(cached));
             }
         }
     }
@@ -641,8 +637,8 @@ mod tests {
             }],
             ..Default::default()
         };
-        let rate = serde_json::json!({"input":2.0,"output":3.0});
-        let free = serde_json::json!({"input":0.0,"output":0.0});
+        let rate = Pricing::new(2.0, 3.0);
+        let free = Pricing::new(0.0, 0.0);
         assert_eq!(
             pricing(
                 vec![
@@ -666,7 +662,7 @@ mod tests {
         );
         assert_eq!(
             pricing(vec![offer("local", None)], &route),
-            serde_json::json!({"input":5.0,"output":15.0})
+            Pricing::new(5.0, 15.0)
         );
     }
 }

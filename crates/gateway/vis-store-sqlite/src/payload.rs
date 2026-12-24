@@ -2,7 +2,7 @@
 use crate::Result;
 use serde_json::Value;
 
-pub(crate) fn pack(value: &Value) -> Result<String> {
+pub(crate) fn pack<T: serde::Serialize + ?Sized>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?)
 }
 

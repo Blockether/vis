@@ -1,16 +1,17 @@
 //! The host programs of `permissions.executables`: what each may do, and its pin.
 
 use super::*;
-use serde::{Deserialize, Serialize};
+use crate::host::extensions::package::{manifest::Declaration, session::grants::Grant};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde_json::Value;
+use std::collections::BTreeSet;
 
-/// Top-level keys that moved into `permissions`.
-const MOVED: [&str; 4] = ["grants", "env", "executables", "unjailed"];
 const MAX_PROGRAMS: usize = 64;
 const MAX_HOSTS: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(in super::super) enum HomeMode {
+pub enum HomeMode {
     #[default]
     Private,
     User,
@@ -23,7 +24,7 @@ pub(in super::super) enum HomeMode {
     clippy::struct_excessive_bools,
     reason = "each flag is one permission that the install review shows"
 )]
-pub(in super::super) struct Permission {
+pub(in crate::host) struct Permission {
     pub reason: String,
     #[serde(default = "jailed")]
     pub jail: bool,
@@ -32,7 +33,7 @@ pub(in super::super) struct Permission {
     #[serde(default)]
     pub env: BTreeSet<String>,
     #[serde(default)]
-    pub files: Vec<Value>,
+    pub files: Vec<Grant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<Vec<String>>,
     #[serde(default)]
@@ -52,7 +53,7 @@ fn jailed() -> bool {
     clippy::struct_excessive_bools,
     reason = "each flag is one permission that the install review shows"
 )]
-pub(in super::super) struct Program {
+pub struct Program {
     pub name: String,
     pub path: PathBuf,
     pub sha256: String,
@@ -61,7 +62,7 @@ pub(in super::super) struct Program {
     pub jail: bool,
     pub home: HomeMode,
     pub env: BTreeSet<String>,
-    pub files: Vec<Value>,
+    pub files: Vec<Grant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<Vec<String>>,
     pub display: bool,
@@ -100,7 +101,7 @@ impl Program {
         }
     }
 
-    pub(crate) fn permission(&self) -> Permission {
+    fn permission(&self) -> Permission {
         Permission {
             reason: self.reason.clone(),
             jail: self.jail,
@@ -160,17 +161,6 @@ pub(in super::super) fn allowed_host_env(key: &str) -> bool {
         )
 }
 
-/// Refuse a manifest that still uses the top-level permission keys.
-pub(in super::super) fn check_moved(declaration: &Value) -> io::Result<()> {
-    if MOVED.iter().any(|key| declaration.get(key).is_some()) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "grants/env/executables/unjailed moved into permissions (files/env/executables). Update vis-extension.json.",
-        ));
-    }
-    Ok(())
-}
-
 fn refused(name: &str, why: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -200,31 +190,36 @@ fn valid_host(host: &str) -> bool {
         })
 }
 
-/// The program permissions that the manifest declares, by name.
-pub(in super::super) fn permissions(
-    declaration: &Value,
-) -> io::Result<BTreeMap<String, Permission>> {
-    check_moved(declaration)?;
-    let Some(rows) = declaration.pointer("/permissions/executables") else {
-        return Ok(BTreeMap::new());
-    };
-    let rows = rows
-        .as_object()
-        .filter(|rows| rows.len() <= MAX_PROGRAMS)
-        .ok_or_else(|| {
-            bad_data("Use an object of at most 64 programs in permissions.executables.")
-        })?;
-    let mut programs = BTreeMap::new();
-    for (name, row) in rows {
-        if !valid_name(name) {
-            return Err(refused(name, "use a plain program name."));
-        }
-        let permission: Permission = serde_json::from_value(row.clone())
-            .map_err(|error| refused(name, &error.to_string()))?;
-        check(name, &permission)?;
-        programs.insert(name.clone(), permission);
+/// The checked program permissions that a manifest declares, by name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::host) struct Programs(pub BTreeMap<String, Permission>);
+
+impl<'de> Deserialize<'de> for Programs {
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        Self::read(&Value::deserialize(source)?).map_err(D::Error::custom)
     }
-    Ok(programs)
+}
+
+impl Programs {
+    fn read(rows: &Value) -> io::Result<Self> {
+        let rows = rows
+            .as_object()
+            .filter(|rows| rows.len() <= MAX_PROGRAMS)
+            .ok_or_else(|| {
+                bad_data("Use an object of at most 64 programs in permissions.executables.")
+            })?;
+        let mut programs = BTreeMap::new();
+        for (name, row) in rows {
+            if !valid_name(name) {
+                return Err(refused(name, "use a plain program name."));
+            }
+            let permission =
+                Permission::deserialize(row).map_err(|error| refused(name, &error.to_string()))?;
+            check(name, &permission)?;
+            programs.insert(name.clone(), permission);
+        }
+        Ok(Self(programs))
+    }
 }
 
 fn bad_data(message: &str) -> io::Error {
@@ -244,7 +239,6 @@ fn check(name: &str, permission: &Permission) -> io::Result<()> {
     if permission.env.len() > 32 {
         return Err(refused(name, "ask for at most 32 environment names."));
     }
-    crate::host::extensions::package::session::grants::list(Some(&json!(permission.files)))?;
     if let Some(hosts) = &permission.network {
         let all = hosts.iter().any(|host| host == "*");
         if hosts.is_empty()
@@ -274,8 +268,8 @@ fn check(name: &str, permission: &Permission) -> io::Result<()> {
 }
 
 /// Find and pin each declared program on the shell `PATH`.
-pub(in super::super) fn review_executables(declaration: &Value) -> io::Result<Vec<Value>> {
-    let programs = permissions(declaration)?;
+pub(in super::super) fn review_executables(declaration: &Declaration) -> io::Result<Vec<Program>> {
+    let programs = &declaration.permissions.executables.0;
     if !cfg!(unix) && !programs.is_empty() {
         return Err(io::Error::other(
             "Extension host programs are not supported on this platform.",
@@ -283,29 +277,41 @@ pub(in super::super) fn review_executables(declaration: &Value) -> io::Result<Ve
     }
     let path_env = env::join_paths(crate::shell_profile::paths()).map_err(io::Error::other)?;
     programs
-        .into_iter()
+        .iter()
         .map(|(name, permission)| {
             let pin = env::split_paths(&path_env)
                 .filter(|dir| dir.is_absolute())
-                .find_map(|dir| executable_pin(&dir.join(&name)).ok())
-                .ok_or_else(|| missing_program(&name, &path_env))?;
-            serde_json::to_value(Program::new(&name, pin, permission)).map_err(io::Error::other)
+                .find_map(|dir| executable_pin(&dir.join(name)).ok())
+                .ok_or_else(|| missing_program(name, &path_env))?;
+            Ok(Program::new(name, pin, permission.clone()))
         })
         .collect()
 }
 
-/// The approved programs of `receipt`, when they match the manifest. The
-/// worker can run a jailed program directly, so its file is checked now too.
-/// Each host call checks the file again before it starts it.
+/// The programs of an approval. `None` when its rows have another shape, as those of an older Vis.
+pub(in super::super) type Pins = Option<Vec<Program>>;
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "serde fills an absent field of the type `Pins` with it"
+)]
+pub(in super::super) fn no_pins() -> Pins {
+    Some(Vec::new())
+}
+
+pub(in super::super) fn read_pins<'de, D: Deserializer<'de>>(source: D) -> Result<Pins, D::Error> {
+    Ok(Vec::deserialize(Value::deserialize(source)?).ok())
+}
+
+/// The approved programs, when they match the manifest. The worker can run a
+/// jailed program directly, so its file is checked now too. Each host call
+/// checks the file again before it starts it.
 pub(in super::super) fn verify_executables(
-    declaration: &Value,
-    receipt: &Value,
+    declaration: &Declaration,
+    pins: &Pins,
 ) -> io::Result<BTreeMap<String, Program>> {
-    let mut declared = permissions(declaration)?;
-    let rows: Vec<Program> = receipt.get("executables").map_or_else(
-        || Ok(Vec::new()),
-        |rows| serde_json::from_value(rows.clone()),
-    ).map_err(|_| io::Error::other("The host program approval is outdated or invalid. Reinstall the extension to review it again."))?;
+    let mut declared = declaration.permissions.executables.0.clone();
+    let rows = pins.clone().ok_or_else(|| io::Error::other("The host program approval is outdated or invalid. Reinstall the extension to review it again."))?;
     if declared.len() != rows.len() {
         return Err(invalid());
     }
@@ -359,49 +365,41 @@ fn listed(items: &[String], empty: &str) -> String {
     }
 }
 
-/// The install review of one program row: every permission, one per line.
-/// A program outside the jail and the real user home are warnings.
-pub(crate) fn describe(row: &Value) -> String {
-    let at = |key: &str| row.get(key).unwrap_or(&Value::Null);
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let flag = |key: &str| if at(key) == true { "yes" } else { "no" };
-    let strings =
-        |key: &str| -> Vec<String> { at(key).as_array().into_iter().flatten().map(text).collect() };
-    let jail = if at("jail") == false {
-        "  WARNING: runs outside the jail. It is not sandboxed: it can read and change every file of your user and reach any host."
-    } else {
-        "  jail: yes"
-    };
-    let home = if at("home") == "user" {
-        "  WARNING: home is your real home folder, not a private one."
-    } else {
-        "  home: private"
-    };
-    let files = at("files").as_array().into_iter().flatten().map(|file| {
-        format!(
-            "{} {} ({})",
-            text(file.get("mode").unwrap_or(&Value::Null)),
-            text(file.get("path").unwrap_or(&Value::Null)),
-            text(file.get("reason").unwrap_or(&Value::Null))
+impl std::fmt::Display for Program {
+    /// The install review of the program: every permission, one per line.
+    /// A program outside the jail and the real user home are warnings.
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let flag = |is_on: bool| if is_on { "yes" } else { "no" };
+        let jail = if self.jail {
+            "  jail: yes"
+        } else {
+            "  WARNING: runs outside the jail. It is not sandboxed: it can read and change every file of your user and reach any host."
+        };
+        let home = match self.home {
+            HomeMode::Private => "  home: private",
+            HomeMode::User => "  WARNING: home is your real home folder, not a private one.",
+        };
+        let env: Vec<_> = self.env.iter().cloned().collect();
+        let files: Vec<_> = self.files.iter().map(ToString::to_string).collect();
+        let network = match self.network.as_deref() {
+            None => "none".to_owned(),
+            Some([all]) if all == "*" => "every host".to_owned(),
+            Some(hosts) => hosts.join(", "),
+        };
+        writeln!(
+            out,
+            "Host program {}: {} (sha256 {}, {} bytes)\n  reason: {}\n{jail}\n{home}\n  env: {}\n  files: {}\n  network: {network}\n  display: {}, background: {}",
+            self.name,
+            self.path.display(),
+            self.sha256,
+            self.size,
+            self.reason,
+            listed(&env, "none"),
+            listed(&files, "private home and temp only"),
+            flag(self.display),
+            flag(self.background),
         )
-    });
-    let network = match at("network").as_array().map(Vec::as_slice) {
-        None => "none".to_owned(),
-        Some([all]) if all == "*" => "every host".to_owned(),
-        Some(_) => strings("network").join(", "),
-    };
-    format!(
-        "Host program {}: {} (sha256 {}, {} bytes)\n  reason: {}\n{jail}\n{home}\n  env: {}\n  files: {}\n  network: {network}\n  display: {}, background: {}\n",
-        text(at("name")),
-        text(at("path")),
-        text(at("sha256")),
-        at("size"),
-        text(at("reason")),
-        listed(&strings("env"), "none"),
-        listed(&files.collect::<Vec<_>>(), "private home and temp only"),
-        flag("display"),
-        flag("background"),
-    )
+    }
 }
 
 fn valid_pin(row: &Program) -> bool {
@@ -417,11 +415,16 @@ fn valid_pin(row: &Program) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::extensions::package::manifest::MOVED;
+
+    fn read(json: Value) -> Declaration {
+        Declaration::read(json).unwrap()
+    }
 
     #[test]
     fn old_top_level_keys_are_refused_with_the_new_place() {
         for key in MOVED {
-            let error = permissions(&json!({ key: [] })).unwrap_err();
+            let error = Declaration::read(json!({ key: [] })).unwrap_err();
             assert!(
                 error.to_string().contains("moved into permissions"),
                 "{error}"
@@ -431,10 +434,9 @@ mod tests {
 
     #[test]
     fn absent_fields_grant_nothing() {
-        let programs = permissions(&json!({"permissions":{"executables":{
-            "tool":{"reason":"Run the tool."}}}}))
-        .unwrap();
-        let tool = &programs["tool"];
+        let declaration = read(json!({"permissions":{"executables":{
+            "tool":{"reason":"Run the tool."}}}}));
+        let tool = &declaration.permissions.executables.0["tool"];
         assert!(tool.jail && tool.env.is_empty() && tool.files.is_empty());
         assert!(tool.network.is_none() && !tool.display && !tool.background);
         assert_eq!(tool.home, HomeMode::Private);
@@ -454,30 +456,34 @@ mod tests {
             json!({"reason":"x","unknown":true}),
         ] {
             let declaration = json!({"permissions":{"executables":{"tool":row}}});
-            assert!(permissions(&declaration).is_err(), "{row}");
+            let error = Declaration::read(declaration).unwrap_err().to_string();
+            assert!(error.contains("Host program \"tool\": "), "{error}");
         }
         let ok = json!({"permissions":{"executables":{"tool":{"reason":"x",
             "network":["api.github.com","*.example.com"]}}}});
-        assert!(permissions(&ok).is_ok());
+        read(ok);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_receipt_pins_the_file_and_every_permission() {
-        let declaration = json!({"permissions":{"executables":{
-            "true":{"reason":"Check review.","network":["*"],"display":true}}}});
-        let mut receipt = json!({"executables": review_executables_at(&declaration, "/usr/bin")});
-        let programs = verify_executables(&declaration, &receipt).unwrap();
+        let declaration = read(json!({"permissions":{"executables":{
+            "true":{"reason":"Check review.","network":["*"],"display":true}}}}));
+        let approved = review_executables_at(&declaration, "/usr/bin");
+        let verify = |change: fn(&mut Program)| {
+            let mut rows = approved.clone();
+            change(&mut rows[0]);
+            verify_executables(&declaration, &Some(rows))
+        };
+        let programs = verify(|_| ()).unwrap();
         assert_eq!(programs["true"].hosts(), None);
         assert_eq!(worker_programs(&programs)["true"], programs["true"].path);
-        receipt["executables"][0]["display"] = json!(false);
-        assert!(verify_executables(&declaration, &receipt).is_err());
-        receipt["executables"][0]["display"] = json!(true);
-        receipt["executables"][0]["sha256"] = json!("0".repeat(64));
-        assert!(verify_executables(&declaration, &receipt).is_err());
-        let mut renamed = json!({"executables": review_executables_at(&declaration, "/usr/bin")});
-        renamed["executables"][0]["name"] = json!("false");
-        assert!(verify_executables(&declaration, &renamed).is_err());
+        assert!(verify(|row| row.display = false).is_err());
+        assert!(verify(|row| row.sha256 = "0".repeat(64)).is_err());
+        assert!(verify(|row| row.name = "false".into()).is_err());
+        assert!(verify_executables(&declaration, &no_pins()).is_err());
+        let error = verify_executables(&declaration, &None).unwrap_err();
+        assert!(error.to_string().contains("Reinstall the extension"));
     }
 
     // User report: after a Spel CLI update, vis-spel did not load and the doctor only said
@@ -486,10 +492,10 @@ mod tests {
     #[test]
     fn a_changed_program_names_itself_and_the_review_step() {
         let declaration =
-            json!({"permissions":{"executables":{"true":{"reason":"Check review."}}}});
-        let mut receipt = json!({"executables": review_executables_at(&declaration, "/usr/bin")});
-        receipt["executables"][0]["sha256"] = json!("0".repeat(64));
-        let error = verify_executables(&declaration, &receipt)
+            read(json!({"permissions":{"executables":{"true":{"reason":"Check review."}}}}));
+        let mut rows = review_executables_at(&declaration, "/usr/bin");
+        rows[0].sha256 = "0".repeat(64);
+        let error = verify_executables(&declaration, &Some(rows))
             .unwrap_err()
             .to_string();
         assert!(error.contains("Host program \"true\" changed"), "{error}");
@@ -499,9 +505,10 @@ mod tests {
 
     #[test]
     fn the_review_warns_about_programs_outside_the_jail_and_the_user_home() {
+        let describe = |row: Value| Program::deserialize(row).unwrap().to_string();
         let row = json!({"name":"spel","path":"/bin/spel","sha256":"ab","size":3,"reason":"Drive a browser.",
             "jail":false,"home":"user","env":["SPEL_X"],"files":[],"display":true,"background":true});
-        let text = describe(&row);
+        let text = describe(row);
         assert!(
             text.contains("WARNING: runs outside the jail") && text.contains("not sandboxed"),
             "{text}"
@@ -515,7 +522,7 @@ mod tests {
         let jailed = json!({"name":"t","path":"/t","sha256":"ab","size":1,"reason":"r","jail":true,
             "home":"private","env":[],"files":[{"path":"${root}","mode":"read","reason":"Read code."}],
             "network":["*"],"display":false,"background":false});
-        let text = describe(&jailed);
+        let text = describe(jailed);
         assert!(
             !text.contains("WARNING") && text.contains("network: every host"),
             "{text}"
@@ -524,13 +531,12 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn review_executables_at(declaration: &Value, dir: &str) -> Vec<Value> {
-        permissions(declaration)
-            .unwrap()
-            .into_iter()
+    fn review_executables_at(declaration: &Declaration, dir: &str) -> Vec<Program> {
+        let programs = declaration.permissions.executables.0.iter();
+        programs
             .map(|(name, permission)| {
-                let pin = executable_pin(&Path::new(dir).join(&name)).unwrap();
-                serde_json::to_value(Program::new(&name, pin, permission)).unwrap()
+                let pin = executable_pin(&Path::new(dir).join(name)).unwrap();
+                Program::new(name, pin, permission.clone())
             })
             .collect()
     }

@@ -1,12 +1,14 @@
 //! Request facts shared by stateless transports.
 
 use super::{
-    Rpc,
-    features::{self, Features},
+    Cause, Info, Rpc,
+    features::{self, Features, FormAnswer},
     invalid, limit,
 };
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, sync::Arc};
+use vis_contract::foreign::{self, fields, filled, given, integer, number, object};
 use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, fault},
@@ -16,41 +18,93 @@ use vis_gateway_core::{
 pub(super) const VERSION: &str = "2026-07-28";
 pub(super) const DISCOVER: &str = "server/discover";
 
-pub(super) fn supported(info: &Value) -> bool {
-    info["supportedVersions"]
-        .as_array()
-        .is_some_and(|versions| versions.iter().any(|v| v == VERSION))
+pub(super) fn supported(info: &Info) -> bool {
+    info.supported_versions.iter().any(|v| v == VERSION)
 }
 
-pub(super) fn annotate(mut params: Value, features: &Features) -> Result<Value, ApiError> {
+/// The parameters of a call. Null is a call without parameters.
+fn parameters(params: Value) -> Result<Map<String, Value>, ApiError> {
     if params.is_null() {
-        params = json!({});
+        return Ok(Map::new());
     }
-    let mut meta = params["_meta"].as_object().cloned().unwrap_or_default();
+    let Value::Object(fields) = params else {
+        return Err(invalid());
+    };
+    Ok(fields)
+}
+
+pub(super) fn annotate(params: Value, features: &Features) -> Result<Value, ApiError> {
+    let mut params = parameters(params)?;
+    let meta = params.get("_meta").and_then(Value::as_object);
+    let mut meta = meta.cloned().unwrap_or_default();
     meta.insert(
         "io.modelcontextprotocol/protocolVersion".into(),
         VERSION.into(),
     );
     let mut capabilities = features.capabilities();
-    if let Some(fields) = capabilities.as_object_mut() {
-        fields.insert(
-            "extensions".into(),
-            json!({"io.modelcontextprotocol/tasks":{}}),
-        );
-    }
+    capabilities.extensions = Some(json!({"io.modelcontextprotocol/tasks":{}}));
     meta.insert(
         "io.modelcontextprotocol/clientCapabilities".into(),
-        capabilities,
+        json!(capabilities),
     );
     meta.insert(
         "io.modelcontextprotocol/clientInfo".into(),
         json!({"name":"vis","version":"0.1.0"}),
     );
-    params
-        .as_object_mut()
-        .ok_or_else(invalid)?
-        .insert("_meta".into(), Value::Object(meta));
-    Ok(params)
+    params.insert("_meta".into(), Value::Object(meta));
+    Ok(Value::Object(params))
+}
+
+/// The parts of a result that say how the call goes on.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Step {
+    result_type: Option<Value>,
+    #[serde(deserialize_with = "fields")]
+    input_requests: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "given")]
+    request_state: Option<Value>,
+}
+
+/// A call that the server runs as a task.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Task {
+    #[serde(deserialize_with = "filled")]
+    task_id: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    status: Option<String>,
+    #[serde(deserialize_with = "fields")]
+    result: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "object")]
+    error: TaskError,
+    #[serde(deserialize_with = "number")]
+    poll_interval_ms: Option<f64>,
+    #[serde(deserialize_with = "fields")]
+    input_requests: Option<Map<String, Value>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TaskError {
+    #[serde(deserialize_with = "integer")]
+    code: Option<i64>,
+}
+
+/// One input that a server asks for.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct InputRequest {
+    #[serde(deserialize_with = "filled")]
+    method: Option<String>,
+    params: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Form {
+    #[serde(deserialize_with = "filled")]
+    mode: Option<String>,
 }
 
 pub(super) struct Client {
@@ -78,22 +132,29 @@ impl Client {
         };
         let task = loop {
             let result = rpc.send(method, sent, true).await?;
-            if result["resultType"] != "input_required" {
-                break result;
+            let step: Step = foreign::view(&result);
+            match step.result_type.as_ref().map(Value::as_str) {
+                None | Some(Some("complete")) => return Ok(result),
+                Some(Some("task")) => break foreign::view(result),
+                Some(Some("input_required")) => (),
+                Some(_) => {
+                    return Err(fault(
+                        400,
+                        "mcp/protocol",
+                        "MCP result needs an unsupported input or result type.",
+                    ));
+                }
             }
-            let responses = input.answers(&result, &BTreeSet::new()).await?;
+            let responses = input.answers(step.input_requests, &BTreeSet::new()).await?;
             if responses.is_empty() {
                 return Err(invalid());
             }
-            sent = params.clone();
-            if sent.is_null() {
-                sent = json!({});
-            }
-            let fields = sent.as_object_mut().ok_or_else(invalid)?;
+            let mut fields = parameters(params.clone())?;
             fields.insert("inputResponses".into(), Value::Object(responses));
-            if let Some(state) = result.get("requestState") {
-                fields.insert("requestState".into(), state.clone());
+            if let Some(state) = step.request_state {
+                fields.insert("requestState".into(), state);
             }
+            sent = Value::Object(fields);
         };
         let mut cancel = Cancel {
             rpc,
@@ -110,39 +171,22 @@ impl Client {
     async fn complete(
         &self,
         rpc: &dyn Rpc,
-        mut task: Value,
+        mut task: Task,
         cancel: &mut Cancel<'_>,
         input: &mut Input<'_>,
     ) -> Result<Value, ApiError> {
-        match task["resultType"].as_str() {
-            None if task["resultType"].is_null() => return Ok(task),
-            Some("complete") => return Ok(task),
-            Some("task") => (),
-            _ => {
-                return Err(fault(
-                    400,
-                    "mcp/protocol",
-                    "MCP result needs an unsupported input or result type.",
-                ));
-            }
-        }
-        let id = task["taskId"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(invalid)?
-            .to_owned();
+        let id = task.task_id.clone().ok_or_else(invalid)?;
         cancel.task_id = Some(id.clone());
         let mut answered = BTreeSet::new();
         for count in 0..=1024 {
             let mut wait = true;
-            match task["status"].as_str() {
+            match task.status.as_deref() {
                 Some("completed") => {
-                    let result = task["result"].take();
-                    return result.is_object().then_some(result).ok_or_else(invalid);
+                    return task.result.map(Value::Object).ok_or_else(invalid);
                 }
                 Some("failed") => {
                     let error = fault(400, "mcp/rpc-error", "MCP server refused the request");
-                    return Err(match task["error"]["code"].as_i64() {
+                    return Err(match task.error.code {
                         Some(code) => error.extra("rpc_code", code),
                         None => error,
                     });
@@ -151,7 +195,7 @@ impl Client {
                     return Err(fault(400, "mcp/task-cancelled", "MCP task was cancelled."));
                 }
                 Some("input_required") if count < 1024 => {
-                    let responses = input.answers(&task, &answered).await?;
+                    let responses = input.answers(task.input_requests, &answered).await?;
                     if !responses.is_empty() {
                         answered.extend(responses.keys().cloned());
                         rpc.send(
@@ -169,14 +213,14 @@ impl Client {
             if count == 1024 {
                 break;
             }
-            let interval = task["pollIntervalMs"]
-                .as_f64()
-                .map_or(1000, |ms| ms.clamp(100.0, 60_000.0) as u64);
+            let interval = task.poll_interval_ms;
+            let interval = interval.map_or(1000, |ms| ms.clamp(100.0, 60_000.0) as u64);
             if wait {
                 self.clock.sleep(interval).await;
             }
-            task = rpc.send("tasks/get", json!({"taskId":id}), true).await?;
-            if task["taskId"] != id {
+            let result = rpc.send("tasks/get", json!({"taskId":id}), true).await?;
+            task = foreign::view(result);
+            if task.task_id.as_ref() != Some(&id) {
                 return Err(invalid());
             }
         }
@@ -193,24 +237,20 @@ struct Input<'a> {
 impl Input<'_> {
     async fn answers(
         &mut self,
-        result: &Value,
+        requests: Option<Map<String, Value>>,
         answered: &BTreeSet<String>,
     ) -> Result<Map<String, Value>, ApiError> {
         let mut responses = Map::new();
-        let Some(requests) = result["inputRequests"].as_object() else {
-            return Ok(responses);
-        };
         // Check the whole batch before opening any form.
-        let requests: Vec<_> = requests
-            .iter()
-            .filter(|(id, _)| !answered.contains(*id))
+        let requests = requests.into_iter().flatten();
+        let requests: Vec<(String, InputRequest)> = requests
+            .filter(|(id, _)| !answered.contains(id))
+            .map(|(id, request)| (id, foreign::view(request)))
             .collect();
         self.left = self.left.checked_sub(requests.len()).ok_or_else(limit)?;
-        if requests.iter().any(|(_, request)| {
-            !request
-                .get("method")
-                .and_then(Value::as_str)
-                .is_some_and(|method| self.features.declares(method))
+        if !requests.iter().all(|(_, request)| {
+            let method = request.method.as_deref();
+            method.is_some_and(|method| self.features.declares(method))
         }) {
             return Err(fault(
                 400,
@@ -218,48 +258,39 @@ impl Input<'_> {
                 "MCP server requested an undeclared input.",
             ));
         }
-        for (id, request) in requests {
-            let params = &request["params"];
-            match request.get("method").and_then(Value::as_str) {
-                Some(features::ROOTS) => {
-                    let roots = self.features.read_roots().ok_or_else(invalid)?;
-                    responses.insert(id.clone(), roots);
-                    continue;
-                }
-                Some(features::SAMPLING) => {
-                    responses.insert(id.clone(), self.sample(params).await?);
-                    continue;
-                }
-                _ => (),
-            }
-            let answer = match self.port {
-                Some(port)
-                    if params.is_object()
-                        && matches!(params["mode"].as_str(), None | Some("form")) =>
-                {
-                    port.form(params.clone()).await?
-                }
-                _ => Value::Null,
+        for (id, InputRequest { method, params }) in requests {
+            let reply = match method.as_deref() {
+                Some(features::ROOTS) => self.features.read_roots().ok_or_else(invalid)?,
+                Some(features::SAMPLING) => self.sample(params).await?,
+                _ => self.form(params).await?,
             };
-            let reply = match answer["action"].as_str() {
-                Some("accept") if answer["content"].is_object() => {
-                    json!({"action":"accept","content":answer["content"]})
-                }
-                Some("decline") => json!({"action":"decline"}),
-                _ => json!({"action":"cancel"}),
-            };
-            responses.insert(id.clone(), reply);
+            responses.insert(id, reply);
         }
         Ok(responses)
+    }
+
+    /// The answer of the person to a form. An input of another mode is not possible here.
+    async fn form(&self, params: Value) -> Result<Value, ApiError> {
+        let mode = foreign::view::<Form>(&params).mode;
+        let is_form = params.is_object() && mode.is_none_or(|mode| mode == "form");
+        let answer: FormAnswer = match self.port {
+            Some(port) if is_form => foreign::view(port.form(params).await?),
+            _ => FormAnswer::default(),
+        };
+        Ok(match (answer.action.as_deref(), answer.content) {
+            (Some("accept"), Some(content)) => json!({"action":"accept","content":content}),
+            (Some("decline"), _) => json!({"action":"decline"}),
+            _ => json!({"action":"cancel"}),
+        })
     }
 }
 
 impl Input<'_> {
     /// A refused sampling request has no result in this protocol, so it ends
     /// the call.
-    async fn sample(&self, params: &Value) -> Result<Value, ApiError> {
+    async fn sample(&self, params: Value) -> Result<Value, ApiError> {
         let result = match self.port {
-            Some(port) if params.is_object() => port.sample(params.clone()).await?,
+            Some(port) if params.is_object() => port.sample(params).await?,
             _ => Value::Null,
         };
         if result.is_object() {
@@ -292,18 +323,17 @@ impl Drop for Cancel<'_> {
 }
 
 pub(super) fn probe_fallback(error: &ApiError) -> bool {
-    let envelope = error.envelope();
-    let error = &envelope["error"];
-    match error["upstream_status"].as_u64() {
+    let cause = Cause::of(error);
+    match cause.upstream_status {
         Some(401 | 403 | 407 | 429) => return false,
         Some(400..=499) => return true,
         _ => (),
     }
-    match error["rpc_code"].as_i64() {
+    match cause.rpc_code {
         Some(-32022..=-32020) => false,
         Some(_) => true,
         None => matches!(
-            error["type"].as_str(),
+            cause.kind.as_deref(),
             Some("timeout" | "rpc-invalid-response")
         ),
     }

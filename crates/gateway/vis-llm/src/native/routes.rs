@@ -2,17 +2,27 @@ use crate::native::{
     accounts::AccountEntry,
     credentials::{NativeCredentials, adapter, random_tag},
     host::{
-        BindCallback, ConfigChange, ConfiguredProvider, HostHooks, NativeTime, ProjectProviderRow,
-        ProviderConfig, sdk_error,
+        BindCallback, ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeTime,
+        ProjectProviderRow, ProviderConfig, sdk_error,
     },
 };
 use crate::{Credentials, Definition, ModelDriver, Resolved, json_request};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Weak},
 };
 use vis_codec::lock::Lock;
+use vis_contract::{
+    foreign,
+    nullable::Nullable,
+    provider::{
+        AuthState, AuthStatus, CatalogModel, LimitsReport, ProviderAccount, ProviderModels,
+        ReportStatus, ResetOutcome, ResetResult,
+    },
+};
 use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, RouteRow, Routing},
@@ -22,17 +32,19 @@ use vis_llm_providers::{
     alibaba_console::{AccessKey, ConsoleToken},
     catalog::{self, Model},
     limits::{self, empty_report, present_report},
-    ports::{ClockPort, HttpPort, HttpRequest},
+    ports::{ClockPort, HttpPort, HttpRequest, PortError},
     presets::{self, AuthKind, preset},
-    router::{self, Pick},
+    router::{self, FleetRow, Pick, ProbeKey},
 };
 
 mod alibaba;
 pub(crate) mod context;
 pub(crate) use context::bound_provider;
 mod flows;
+mod input;
 mod openrouter;
 mod speech;
+use input::{NewAccount, NewProvider, ResetAsk, Target, ThinkingEdit};
 
 /// The usage reports and the requests for them, by health key.
 #[derive(Default)]
@@ -64,9 +76,6 @@ pub(crate) struct Routes {
     openrouter: openrouter::Cache,
 }
 
-fn text(value: &Value) -> Option<&str> {
-    value.as_str().map(str::trim).filter(|s| !s.is_empty())
-}
 fn unknown(id: &str) -> ApiError {
     ApiError::new(
         404,
@@ -83,17 +92,17 @@ fn pin(p: Pick) -> ModelPin {
         model: p.model,
     }
 }
-fn reauthentication_status() -> Value {
-    json!({
-        "auth_state":"rejected","is_authenticated":false,
-        "error":crate::CredentialError::REAUTHENTICATION_MESSAGE,
-    })
+fn reauthentication_status() -> AuthStatus {
+    AuthStatus {
+        error: Some(crate::CredentialError::REAUTHENTICATION_MESSAGE.into()),
+        ..AuthStatus::new(AuthState::Rejected, false)
+    }
 }
-fn signed_out_status() -> Value {
-    json!({"auth_state":"signed_out","is_authenticated":false})
+fn signed_out_status() -> AuthStatus {
+    AuthStatus::new(AuthState::SignedOut, false)
 }
-fn unknown_status() -> Value {
-    json!({"auth_state":"unverified","is_authenticated":false})
+fn unknown_status() -> AuthStatus {
+    AuthStatus::new(AuthState::Unverified, false)
 }
 
 impl Routes {
@@ -171,10 +180,10 @@ impl Routes {
         &self,
         request: HttpRequest,
         timeout: u64,
-    ) -> Result<(u16, Value), vis_llm_providers::ports::PortError> {
+    ) -> Result<(u16, String), PortError> {
         json_request(self.http.as_ref(), self.time.as_ref(), timeout, request).await
     }
-    fn cache_status(&self, def: &Definition, status: Value) -> Value {
+    fn cache_status(&self, def: &Definition, status: AuthStatus) -> AuthStatus {
         self.driver
             .record_probe(def.id.clone(), definition_key(def), status.clone());
         status
@@ -186,12 +195,12 @@ impl Routes {
         let (code, body) = self.exchange(request, 4000).await.ok()?;
         catalog::parse_models(preset.catalog, code, &body).ok()
     }
-    async fn status(&self, def: &Definition) -> Value {
+    async fn status(&self, def: &Definition) -> AuthStatus {
         self.status_of(def, None).await
     }
     /// The sign-in status of one account (`None`: the primary), cached under
     /// its health key.
-    async fn status_of(&self, def: &Definition, account: Option<&str>) -> Value {
+    async fn status_of(&self, def: &Definition, account: Option<&str>) -> AuthStatus {
         if account.is_none() && openrouter::stock(def) {
             self.openrouter_models().await;
             return self.openrouter_status(def).await;
@@ -230,7 +239,7 @@ impl Routes {
         status
     }
     /// Ask the provider for its models with `resolved` and read the sign-in state from the answer.
-    async fn probe_status(&self, def: &Definition, resolved: &Resolved) -> Value {
+    async fn probe_status(&self, def: &Definition, resolved: &Resolved) -> AuthStatus {
         let preset = def.preset_or_custom();
         let facts = def.facts(preset.style, resolved);
         let checked = if let Some(req) =
@@ -240,18 +249,17 @@ impl Routes {
         } else {
             None
         };
+        let degraded = AuthStatus::new(AuthState::Degraded, resolved.credential.is_some());
         let Some((code, body)) = checked else {
-            return json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()});
+            return degraded;
         };
         if let Ok(rows) = catalog::parse_models(preset.catalog, code, &body) {
             self.keep_models(&def.id, rows);
         }
-        if matches!(code, 401 | 403) {
-            json!({"auth_state":"rejected","is_authenticated":false})
-        } else if (200..300).contains(&code) {
-            json!({"auth_state":"verified","is_authenticated":true})
-        } else {
-            json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()})
+        match code {
+            401 | 403 => AuthStatus::new(AuthState::Rejected, false),
+            200..=299 => AuthStatus::new(AuthState::Verified, true),
+            _ => degraded,
         }
     }
     /// Keep the models that a provider lists now. A flush removes both or none.
@@ -260,7 +268,7 @@ impl Routes {
         self.driver.live_models(id, models);
         catalog_at.insert(id.into(), self.time.monotonic_ms());
     }
-    async fn models(&self, def: &Definition, all: bool) -> Value {
+    async fn models(&self, def: &Definition, all: bool) -> ProviderModels {
         let fresh = self.catalog_at.lock().get(&def.id).is_some_and(|at| {
             self.time.monotonic_ms().saturating_sub(*at) < catalog::LIVE_FRESH_MS
         });
@@ -282,20 +290,22 @@ impl Routes {
         let preset = def.preset_or_custom();
         catalog::model_names(preset, &all_models, all)
     }
-    fn unregistered_report(&self, id: &str) -> Value {
-        let mut report = empty_report(id, "unknown-provider", self.time.wall_ms());
-        report["dynamic"]["note"] = json!("Provider is not registered.");
+    /// A report without limits that says why.
+    fn note_report(&self, id: &str, status: ReportStatus, note: &str) -> LimitsReport {
+        let mut report = empty_report(id, status, self.time.wall_ms());
+        report.dynamic.note = Some(note.into());
         report
     }
-    fn local_limits(&self, id: &str) -> Option<Value> {
-        if !matches!(id, "ollama" | "lmstudio") {
-            return None;
-        }
-        let mut report = empty_report(id, "unsupported", self.time.wall_ms());
-        report["dynamic"]["note"] = json!("Provider does not expose limit metadata.");
-        Some(report)
+    fn unregistered_report(&self, id: &str) -> LimitsReport {
+        let note = "Provider is not registered.";
+        self.note_report(id, ReportStatus::UnknownProvider, note)
     }
-    fn cached(&self, def: &Definition) -> Value {
+    fn local_limits(&self, id: &str) -> Option<LimitsReport> {
+        let note = "Provider does not expose limit metadata.";
+        matches!(id, "ollama" | "lmstudio")
+            .then(|| self.note_report(id, ReportStatus::Unsupported, note))
+    }
+    fn cached(&self, def: &Definition) -> LimitsReport {
         if let Some(report) = self.local_limits(&def.id) {
             return report;
         }
@@ -305,16 +315,16 @@ impl Routes {
         self.report(&def.id).unwrap_or_else(|| {
             present_report(
                 def.preset_or_custom().label,
-                empty_report(&def.id, "unsupported", self.time.wall_ms()),
+                empty_report(&def.id, ReportStatus::Unsupported, self.time.wall_ms()),
             )
         })
     }
-    async fn usage(&self, def: &Definition, budget: u64) -> Value {
+    async fn usage(&self, def: &Definition, budget: u64) -> LimitsReport {
         self.usage_of(def, None, budget).await
     }
     /// The limits report of one account (`None`: the primary). Reports,
     /// fetches and quota blocks key on the account's health key.
-    async fn usage_of(&self, def: &Definition, account: Option<&str>, budget: u64) -> Value {
+    async fn usage_of(&self, def: &Definition, account: Option<&str>, budget: u64) -> LimitsReport {
         let key = router::account_key(&def.id, account);
         if let Some(report) = self.local_limits(&def.id) {
             return report;
@@ -350,29 +360,19 @@ impl Routes {
         entry.report.clone()
     }
     fn report_quota(&self, id: &str, entry: &limits::CachedReport) {
-        if entry.report.get("status").and_then(Value::as_str) != Some("ok") {
+        if entry.report.status != ReportStatus::Ok {
             return;
         }
         let now = self.time.monotonic_ms();
         let wall = self.time.wall_ms();
         let fallback = entry.expires_at_ms.max(now.saturating_add(60_000));
-        let until = entry
-            .report
-            .pointer("/dynamic/limits")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|row| {
-                row.pointer("/presentation/is_exhausted")
-                    .and_then(Value::as_bool)
-                    == Some(true)
-            })
+        let rows = entry.report.dynamic.limits.iter();
+        let until = rows
+            .filter(|row| row.presentation.as_ref().is_some_and(|p| p.is_exhausted))
             .map(|row| {
-                row.pointer("/window/resets_at")
-                    .and_then(Value::as_i64)
-                    .map_or(fallback, |reset| {
-                        now.saturating_add(reset.saturating_sub(wall).max(0).cast_unsigned())
-                    })
+                limits::resets_at(row).map_or(fallback, |reset| {
+                    now.saturating_add(reset.saturating_sub(wall).max(0).cast_unsigned())
+                })
             })
             .max()
             .unwrap_or_default();
@@ -416,11 +416,11 @@ impl Routes {
         mut resolved: Resolved,
         budget: u64,
         wall: i64,
-    ) -> Value {
+    ) -> LimitsReport {
         let preset = def.preset_or_custom();
         let unsupported = || {
             limits::key_plan_report(&def.id, true, None, wall)
-                .unwrap_or_else(|| empty_report(&def.id, "unsupported", wall))
+                .unwrap_or_else(|| empty_report(&def.id, ReportStatus::Unsupported, wall))
         };
         // Fixed vendor quota endpoints must never receive an override's credential.
         if def
@@ -444,7 +444,7 @@ impl Routes {
                 return unsupported();
             };
             let Ok((code, body)) = self.exchange(request, timeout.min(budget)).await else {
-                return empty_report(&def.id, "error", wall);
+                return empty_report(&def.id, ReportStatus::Error, wall);
             };
             if retry
                 && matches!(code, 401 | 403)
@@ -492,7 +492,7 @@ impl Routes {
                 .await
         } else {
             limits::key_plan_report(&def.id, false, None, wall)
-                .unwrap_or_else(|| empty_report(&def.id, "unauthenticated", wall))
+                .unwrap_or_else(|| empty_report(&def.id, ReportStatus::Unauthenticated, wall))
         };
         let last_good = self
             .usage
@@ -511,7 +511,7 @@ impl Routes {
         usage.fetches.remove(id);
     }
     /// The last usage report of a health key.
-    fn report(&self, key: &str) -> Option<Value> {
+    fn report(&self, key: &str) -> Option<LimitsReport> {
         let usage = self.usage.lock();
         usage.reports.get(key).map(|entry| entry.report.clone())
     }
@@ -575,45 +575,30 @@ impl Routes {
     fn fleet_rows(&self, fleet: &[router::Provider], project: &[ProjectProviderRow]) -> Value {
         let config = self.driver.config();
         let (primary, fallback) = router::selections(fleet, config.tags.view());
-        let rows = fleet
-            .iter()
-            .map(|row| {
-                if let Some(project) = project.iter().find(|p| p.provider.id == row.id) {
-                    let mut wire = router::fleet_row(
-                        row,
-                        primary.as_ref(),
-                        fallback.as_ref(),
-                        &project.status,
-                        &project.limits,
-                    );
-                    if row.shared.is_none()
-                        && let Some(auth) = project.auth
-                    {
-                        wire["auth_kind"] = json!(auth.wire());
-                    }
-                    return wire;
+        let row_of = |row, status, limits| {
+            router::fleet_row(row, primary.as_ref(), fallback.as_ref(), status, limits)
+        };
+        let rows = fleet.iter().map(|row| {
+            if let Some(project) = project.iter().find(|p| p.provider.id == row.id) {
+                let (status, limits) = (&project.status, &project.limits);
+                let mut wire = row_of(row, Cow::Borrowed(status), Cow::Borrowed(limits));
+                if row.shared.is_none()
+                    && let Some(auth) = project.auth
+                {
+                    wire.auth_kind = auth.wire();
                 }
-                let status = self
-                    .driver
-                    .probe_status(&row.id)
-                    .unwrap_or_else(unknown_status);
-                let mut wire = router::fleet_row(
-                    row,
-                    primary.as_ref(),
-                    fallback.as_ref(),
-                    &status,
-                    &self.cached(&self.definition(&row.id)),
-                );
-                if let Some(fields) = wire.as_object_mut() {
-                    fields.insert("accounts".into(), self.account_rows(&row.id, &status));
-                }
-                wire
-            })
-            .collect();
-        // Move the rows: `json!` copies them.
-        let mut wire = json!({"providers":null});
-        wire["providers"] = Value::Array(rows);
-        wire
+                return wire;
+            }
+            let status = self.driver.probe_status(&row.id);
+            let status = status.unwrap_or_else(unknown_status);
+            let accounts = self.account_rows(&row.id, &status);
+            let limits = self.cached(&self.definition(&row.id));
+            FleetRow {
+                accounts: Some(accounts),
+                ..row_of(row, Cow::Owned(status), Cow::Owned(limits))
+            }
+        });
+        json!({"providers":rows.collect::<Vec<_>>()})
     }
     fn catalog(&self) -> Value {
         // Built-in provider registrations have no :provider/doc.
@@ -627,10 +612,8 @@ impl Routes {
             let def = self.definition(&provider.id);
             let preset = def.preset_or_custom();
             let report = self.cached(&def);
-            let authenticated = self
-                .driver
-                .probe_status(&provider.id)
-                .is_some_and(|s| s["is_authenticated"] == true);
+            let status = self.driver.probe_status(&provider.id);
+            let authenticated = status.is_some_and(|status| status.is_authenticated);
             for model in provider
                 .models
                 .iter()
@@ -639,20 +622,19 @@ impl Routes {
                 let is_default = primary
                     .as_ref()
                     .is_some_and(|p| p.provider == provider.id && p.model == model.name);
-                let mut row = model.wire(preset, authenticated, is_default, &report);
-                row["provider"] = json!(provider.id);
-                rows.push(row);
+                rows.push(CatalogModel {
+                    provider: provider.id.clone(),
+                    ..model.wire(preset, authenticated, is_default, &report)
+                });
             }
         }
-        // Move the rows: `json!` copies them.
-        let mut wire = json!({"providers":all,"models":null});
-        wire["models"] = Value::Array(rows);
-        wire
+        json!({"providers":all,"models":rows})
     }
-    async fn add(&self, input: &Value) -> Result<Value, ApiError> {
-        let id = text(&input["id"])
-            .ok_or_else(|| sdk_error("invalid-request", "id must be a non-blank provider id"))?;
-        let entry = provider_entry(id, input)?;
+    async fn add(&self, input: NewProvider) -> Result<Value, ApiError> {
+        let id = input.id.as_deref();
+        let id =
+            id.ok_or_else(|| sdk_error("invalid-request", "id must be a non-blank provider id"))?;
+        let entry = provider_entry(id, &input)?;
         let _guard = self.mutation.lock().await;
         let mut config = self.current();
         if config.providers.iter().any(|p| p.id == id) {
@@ -662,7 +644,9 @@ impl Routes {
                 format!("{id} is already configured"),
             ));
         }
-        self.hooks.change(ConfigChange::Add(entry.clone())).await?;
+        self.hooks
+            .change(ConfigChange::Add(Box::new(entry.clone())))
+            .await?;
         config.suppressed.retain(|p| p != id);
         config.providers.push(entry);
         self.configure(self.hooks.configured_fleet().await?.unwrap_or(config));
@@ -687,40 +671,35 @@ impl Routes {
         fleet["is_removed"] = json!(true);
         Ok(fleet)
     }
-    async fn select(&self, input: &Value) -> Result<Value, ApiError> {
+    async fn select(&self, input: ThinkingEdit) -> Result<Value, ApiError> {
         let _guard = self.mutation.lock().await;
         let mut config = self.current();
-        if input["role"] != "thinking" {
+        if input.role.as_deref() != Some("thinking") {
             return Err(sdk_error("invalid-request", "Expected the thinking role."));
         }
-        let id = text(&input["provider"]);
-        let provider =
-            id.ok_or_else(|| sdk_error("invalid-request", "provider must be a non-blank string"))?;
+        let provider = input
+            .provider
+            .ok_or_else(|| sdk_error("invalid-request", "provider must be a non-blank string"))?;
         let entry = config
             .providers
             .iter_mut()
             .find(|p| p.id == provider)
             .ok_or_else(|| sdk_error("invalid-request", "Unknown configured provider."))?;
-        let value = text(&input["value"]).map(str::to_owned);
-        let field = text(&input["setting"])
-            .ok_or_else(|| sdk_error("invalid-request", "Unknown thinking setting."))?;
-        let target = match field {
+        let unknown = || sdk_error("invalid-request", "Unknown thinking setting.");
+        let field = input.setting.ok_or_else(unknown)?;
+        let target = match field.as_str() {
             "reasoning_level" | "reasoning-level" => &mut entry.reasoning_level,
             "reasoning_effort" | "reasoning-effort" => &mut entry.reasoning_effort,
-            _ => return Err(sdk_error("invalid-request", "Unknown thinking setting.")),
+            _ => return Err(unknown()),
         };
-        target.clone_from(&value);
+        target.clone_from(&input.value);
         self.hooks
-            .change(ConfigChange::Reasoning(
-                provider.into(),
-                field.into(),
-                value,
-            ))
+            .change(ConfigChange::Reasoning(provider, field, input.value))
             .await?;
         self.configure(config);
         Ok(self.fleet(Probe::None).await)
     }
-    async fn reset(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
+    async fn reset(&self, id: &str, input: ResetAsk) -> Result<Value, ApiError> {
         if preset(id).is_none() && self.lookup(id).is_none() {
             return Err(ApiError::new(
                 404,
@@ -740,10 +719,9 @@ impl Routes {
                 "An account ID and an idempotency key are required.",
             )
         };
-        let account = text(&input["account_id"]).ok_or_else(invalid)?;
-        let key = text(&input["idempotency_key"])
-            .filter(|s| s.len() <= 256)
-            .ok_or_else(invalid)?;
+        let account = &input.account_id.ok_or_else(invalid)?;
+        let key = input.idempotency_key.filter(|s| s.len() <= 256);
+        let key = &key.ok_or_else(invalid)?;
         let definition = self.definition(id);
         let preset = definition.preset_or_custom();
         if definition
@@ -768,7 +746,7 @@ impl Routes {
             .await
             .map_err(|_| fail())?;
         for attempt in 0..=1 {
-            if resolve.account.as_deref() != Some(account) {
+            if resolve.account.as_ref() != Some(account) {
                 return Err(ApiError::new(
                     409,
                     "account-changed",
@@ -778,7 +756,7 @@ impl Routes {
             let facts = definition.facts(preset.style, &resolve);
             let (req, ttl) =
                 limits::reset_credit_request(&facts, account, Some(key)).ok_or_else(invalid)?;
-            let (code, result) = self.exchange(req, ttl).await.map_err(|_| fail())?;
+            let (code, body) = self.exchange(req, ttl).await.map_err(|_| fail())?;
             if attempt == 0 && matches!(code, 401 | 403) {
                 let rejected = resolve.credential.as_deref();
                 resolve = self
@@ -788,18 +766,25 @@ impl Routes {
                     .map_err(|_| fail())?;
                 continue;
             }
+            let reply: ResetReply = foreign::read(&body).unwrap_or_default();
             if code == 200
-                && let Some(
-                    outcome @ ("reset" | "nothing_to_reset" | "no_credit" | "already_redeemed"),
-                ) = result["code"].as_str()
+                && let Some(outcome) = ResetOutcome::from_wire(&reply.code)
             {
                 self.forget_usage(id);
-                return Ok(json!({"outcome":outcome}));
+                return Ok(json!(ResetResult { outcome }));
             }
             break;
         }
         Err(fail())
     }
+}
+
+/// The answer to the use of a Codex reset credit.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ResetReply<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    code: Cow<'a, str>,
 }
 
 fn unknown_account() -> ApiError {
@@ -811,17 +796,16 @@ fn unknown_account() -> ApiError {
 }
 
 impl Routes {
-    /// The account that `input` names. `None` is the primary, so a path with
+    /// The account of a path. `None` is the primary, so a path with
     /// the primary's id acts exactly like the path without an account.
-    fn account(&self, id: &str, input: &Value) -> Result<Option<String>, ApiError> {
-        let account = input["account"].as_str().ok_or_else(unknown_account)?;
+    fn account(&self, id: &str, account: String) -> Result<Option<String>, ApiError> {
         if self.lookup(id).is_none() {
             return Err(unknown(id));
         }
         let accounts = self.credentials.ordered_accounts(id);
         match accounts.iter().position(|a| a.id == account) {
             Some(0) => Ok(None),
-            Some(_) => Ok(Some(account.to_owned())),
+            Some(_) => Ok(Some(account)),
             None => Err(unknown_account()),
         }
     }
@@ -839,16 +823,24 @@ impl Routes {
             ProviderOp::Limits => {
                 Ok(json!({"report":self.usage_of(&def, Some(account), 30_000).await}))
             }
-            ProviderOp::AuthStart => self.start_account(id, Some(account), input).await,
-            ProviderOp::AuthComplete | ProviderOp::AuthPoll | ProviderOp::AuthCancel => {
-                self.account_flow(op, id, Some(account), input).await
+            ProviderOp::AuthStart => {
+                self.start_account(id, Some(account), &foreign::view(input))
+                    .await
             }
-            ProviderOp::Logout => self.logout_account(id, account, input).await,
+            ProviderOp::AuthComplete | ProviderOp::AuthPoll | ProviderOp::AuthCancel => {
+                self.account_flow(op, id, Some(account), &foreign::view(input))
+                    .await
+            }
+            ProviderOp::Logout => {
+                self.logout_account(id, account, &foreign::view(input))
+                    .await
+            }
             _ => Err(unknown_account()),
         }
     }
-    async fn add_account(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
-        let label = text(&input["label"])
+    async fn add_account(&self, id: &str, input: NewAccount) -> Result<Value, ApiError> {
+        let label = input
+            .label
             .filter(|l| l.chars().count() <= 64 && !l.contains(['/', '@']))
             .ok_or_else(|| {
                 sdk_error(
@@ -878,7 +870,7 @@ impl Routes {
         let account = random_tag().map_err(|_| failed_account())?;
         rows.push(AccountEntry {
             account: account.clone(),
-            label: label.into(),
+            label: label.clone(),
         });
         self.hooks
             .change(ConfigChange::Accounts(id.into(), rows.clone()))
@@ -886,17 +878,15 @@ impl Routes {
         let mut config = self.current();
         config.accounts.insert(id.into(), rows);
         self.configure(config);
-        Ok(json!({
-            "account":account,"label":label,"provider_account":null,"is_primary":false,
-            "status":signed_out_status(),"limits":null,
+        Ok(json!(ProviderAccount {
+            limits: Nullable::Null,
+            ..ProviderAccount::new(account, label, None, false, signed_out_status())
         }))
     }
     /// The accounts of a machine row, primary first, with cached status and limits.
-    fn account_rows(&self, id: &str, primary_status: &Value) -> Value {
-        let rows: Vec<Value> = self
-            .credentials
-            .ordered_accounts(id)
-            .into_iter()
+    fn account_rows(&self, id: &str, primary_status: &AuthStatus) -> Vec<ProviderAccount> {
+        let accounts = self.credentials.ordered_accounts(id).into_iter();
+        accounts
             .map(|a| {
                 let key = router::account_key(id, (!a.is_primary).then_some(a.id.as_str()));
                 let status = if a.is_primary {
@@ -906,14 +896,12 @@ impl Routes {
                         .probe_status(&key)
                         .unwrap_or_else(signed_out_status)
                 };
-                json!({
-                    "account":a.id,"label":a.label,"provider_account":a.provider_account,
-                    "is_primary":a.is_primary,"status":status,
-                    "limits":self.report(&key),
-                })
+                ProviderAccount {
+                    limits: self.report(&key).into(),
+                    ..ProviderAccount::new(a.id, a.label, a.provider_account, a.is_primary, status)
+                }
             })
-            .collect();
-        json!(rows)
+            .collect()
     }
     /// The fallback account ids of `id`, in order.
     /// The accounts of `id`: the primary (`None`) first, then the fallbacks in order.
@@ -943,8 +931,12 @@ fn failed_account() -> ApiError {
     ApiError::new(503, "accounts-unavailable", "Could not add the account.")
 }
 
-fn definition_key(def: &Definition) -> Value {
-    json!({"base":def.base_url,"style":def.style.map(|s|s.wire()),"models":def.models.iter().map(|m|&m.name).collect::<Vec<_>>()})
+fn definition_key(def: &Definition) -> ProbeKey {
+    ProbeKey {
+        base_url: def.base_url.clone(),
+        style: def.style,
+        models: def.models.iter().map(|m| m.name.clone()).collect(),
+    }
 }
 
 impl ProviderRoutes for Routes {
@@ -958,11 +950,11 @@ impl ProviderRoutes for Routes {
         Box::pin(async move {
             let id = provider.as_deref().unwrap_or_default();
             // Accounts belong to machine providers; a project provider has none.
-            let account = if input.get("account").is_some() {
-                Some(self.account(id, &input)?)
-            } else {
-                None
-            };
+            let target: Target = foreign::view(&input);
+            let account = target.account;
+            let account = account
+                .map(|account| self.account(id, account))
+                .transpose()?;
             if account.is_none()
                 && let Some(result) = self
                     .project_operation(op, id, context.as_deref(), &input)
@@ -975,30 +967,29 @@ impl ProviderRoutes for Routes {
             }
             match op {
                 ProviderOp::Presets => {
-                    let ids = self.definitions();
-                    Ok(presets::picker(
-                        &ids.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-                        &[],
-                    ))
+                    let known = self.definitions();
+                    let ids: Vec<_> = known.iter().map(|p| p.id.as_str()).collect();
+                    Ok(json!(presets::picker(&ids)))
                 }
-                ProviderOp::Add => self.add(&input).await,
+                ProviderOp::Add => self.add(foreign::view(&input)).await,
                 ProviderOp::Remove => self.remove(id).await,
-                ProviderOp::AuthStart => self.start(id, &input).await,
-                ProviderOp::AuthComplete => self.complete_manual(&input).await,
-                ProviderOp::AuthPoll => self.poll(&input),
-                ProviderOp::AuthCancel => Ok(self.cancel(&input)),
-                ProviderOp::Logout => self.logout(id, &input).await,
+                ProviderOp::AuthStart => self.start_account(id, None, &foreign::view(&input)).await,
+                ProviderOp::AuthComplete => self.complete_manual(&foreign::view(&input)).await,
+                ProviderOp::AuthPoll => self.poll(&foreign::view(&input)),
+                ProviderOp::AuthCancel => Ok(self.cancel(&foreign::view(&input))),
+                ProviderOp::Logout => self.logout(id, &foreign::view(&input)).await,
                 ProviderOp::Limits => {
                     Ok(json!({"report":self.usage(&self.definition(id),30_000).await}))
                 }
-                ProviderOp::Models => Ok(self
-                    .models(&self.definition(id), input["show_all"] == true)
-                    .await),
+                ProviderOp::Models => {
+                    let show_all = target.show_all == Some(true);
+                    Ok(json!(self.models(&self.definition(id), show_all).await))
+                }
                 ProviderOp::Status => Ok(json!({"status":self.status(&self.definition(id)).await})),
-                ProviderOp::ResetCredits => self.reset(id, &input).await,
+                ProviderOp::ResetCredits => self.reset(id, foreign::view(&input)).await,
                 ProviderOp::Catalog => Ok(self.catalog()),
-                ProviderOp::Select => self.select(&input).await,
-                ProviderOp::AddAccount => self.add_account(id, &input).await,
+                ProviderOp::Select => self.select(foreign::view(&input)).await,
+                ProviderOp::AddAccount => self.add_account(id, foreign::view(&input)).await,
             }
         })
     }
@@ -1109,9 +1100,9 @@ impl Routing for Routes {
         Box::pin(async move {
             let mut project = self.hooks.project_fleet(session, Probe::None).await?;
             self.check_fleet(Probe::None, &mut project).await;
-            let row = |provider: &router::Provider, status: Option<&Value>| RouteRow {
+            let row = |provider: &router::Provider, status: Option<&AuthStatus>| RouteRow {
                 provider: provider.id.clone(),
-                is_usable: provider.shared.is_some() || status.is_none_or(RouteRow::is_usable),
+                is_usable: provider.shared.is_some() || status.is_none_or(AuthStatus::is_usable),
                 models: wanted
                     .iter()
                     .filter(|pin| pin.provider == provider.id)
@@ -1213,10 +1204,10 @@ fn is_endpoint(url: &str) -> bool {
     })
 }
 
-fn provider_entry(id: &str, input: &Value) -> Result<ConfiguredProvider, ApiError> {
+fn provider_entry(id: &str, input: &NewProvider) -> Result<ConfiguredProvider, ApiError> {
     let mut entry = ConfiguredProvider {
         id: id.into(),
-        base_url: text(&input["base_url"]).map(str::to_owned),
+        base_url: input.base_url.clone(),
         ..ConfiguredProvider::default()
     };
     if let Some(p) = preset(id) {
@@ -1231,7 +1222,7 @@ fn provider_entry(id: &str, input: &Value) -> Result<ConfiguredProvider, ApiErro
         entry.base_url.get_or_insert_with(|| p.base_url.into());
         return Ok(entry);
     }
-    let Some(style) = text(&input["api_style"]) else {
+    let Some(style) = input.api_style.as_deref() else {
         return Err(ApiError::new(
             404,
             "unknown-provider",
@@ -1256,20 +1247,14 @@ fn provider_entry(id: &str, input: &Value) -> Result<ConfiguredProvider, ApiErro
         ));
     }
     entry.api_style = Some(style.into());
-    let invalid = || sdk_error("invalid-request", "Enter at least one model ID.");
-    for model in input["models"]
-        .as_array()
-        .filter(|a| !a.is_empty())
-        .ok_or_else(invalid)?
-    {
-        let name = text(model)
-            .filter(|s| !s.contains(char::is_whitespace))
-            .ok_or_else(invalid)?;
-        entry.models.push(super::host::ConfiguredModel {
-            name: name.into(),
-            ..Default::default()
-        });
-    }
+    let models = input.models();
+    let models =
+        models.ok_or_else(|| sdk_error("invalid-request", "Enter at least one model ID."))?;
+    let models = models.into_iter().map(|name| ConfiguredModel {
+        name: name.into(),
+        ..ConfiguredModel::default()
+    });
+    entry.models = models.collect();
     Ok(entry)
 }
 
@@ -1277,11 +1262,14 @@ fn provider_entry(id: &str, input: &Value) -> Result<ConfiguredProvider, ApiErro
 fn custom_provider_requires_an_endpoint_and_explicit_models() {
     let mut input =
         json!({"api_style":"anthropic","models":["org/model"],"base_url":"https://example.org/v1"});
-    let entry = provider_entry("my-host", &input).unwrap();
-    assert_eq!(entry.models[0].name, "org/model");
-    assert_eq!(entry.definition().style, Some(presets::ApiStyle::Messages));
-    assert!(provider_entry("../bad", &input).is_err());
-    assert!(provider_entry("cloudflare-ai-gateway", &input).is_err());
-    input["models"] = json!([]);
-    assert!(provider_entry("my-host", &input).is_err());
+    let entry = |id: &str, input: &Value| provider_entry(id, &foreign::view(input));
+    let added = entry("my-host", &input).unwrap();
+    assert_eq!(added.models[0].name, "org/model");
+    assert_eq!(added.definition().style, Some(presets::ApiStyle::Messages));
+    assert!(entry("../bad", &input).is_err());
+    assert!(entry("cloudflare-ai-gateway", &input).is_err());
+    for models in [json!([]), json!(["a", " "]), json!(["a b"]), json!([1])] {
+        input["models"] = models;
+        assert!(entry("my-host", &input).is_err());
+    }
 }

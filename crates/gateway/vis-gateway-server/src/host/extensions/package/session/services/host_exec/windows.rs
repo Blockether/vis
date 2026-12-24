@@ -1,6 +1,9 @@
 //! Windows has no host program backend, even for an otherwise valid receipt.
 use super::*;
-use crate::host::extensions::{approval, package::Scratch};
+use crate::host::extensions::{
+    approval,
+    package::{Scratch, manifest::declared},
+};
 use serde_json::json;
 
 fn check_refusal(background: bool) {
@@ -21,9 +24,9 @@ fn check_refusal(background: bool) {
     let cancel = CallbackCancel::default();
     for jail in [true, false] {
         let reason = "Create the test marker.";
-        let declaration = json!({"permissions":{"executables":{
+        let declaration = declared(json!({"permissions":{"executables":{
             "cmd.exe":{"reason":reason,"jail":jail,"background":background}
-        }}});
+        }}}));
         let error = approval::review_executables(&declaration).unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -31,12 +34,13 @@ fn check_refusal(background: bool) {
         );
 
         // A pre-existing pin must not enable execution if review was skipped.
-        let receipt = json!({"executables":[{
+        let pins = serde_json::from_value(json!([{
             "name":"cmd.exe","path":path,"sha256":sha256,"size":size,
             "reason":reason,"jail":jail,"background":background,
             "home":"private","env":[],"files":[],"display":false
-        }]});
-        let programs = approval::verify_executables(&declaration, &receipt).unwrap();
+        }]))
+        .unwrap();
+        let programs = approval::verify_executables(&declaration, &pins).unwrap();
         assert_eq!(programs.len(), 1);
         let approved = Approved::new(
             programs,

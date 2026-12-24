@@ -6,9 +6,17 @@ use crate::{
     ports::{BoxFuture, Inference, LiveReadiness},
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc};
 pub use vis_contract::shell::ShellStart;
+use vis_contract::{
+    config::Sandbox,
+    gateway::{QueuePaused, Turn},
+    open::or_default,
+    provider::AuthStatus,
+    settings::{SettingScope, SettingsExtension},
+};
 
 pub type ApiFuture<'a, T> = BoxFuture<'a, Result<T, ApiError>>;
 
@@ -46,11 +54,6 @@ pub struct RouteRow {
 }
 
 impl RouteRow {
-    /// False only when `status` says that a check found nobody signed in.
-    pub fn is_usable(status: &Value) -> bool {
-        status["is_authenticated"] != false || status["auth_state"] == "unverified"
-    }
-
     /// The rows of a whole catalog snapshot, with the models that `wanted` names.
     pub fn from_snapshot(snapshot: &Value, wanted: &[ModelPin]) -> Vec<Self> {
         let rows = snapshot["providers"].as_array().into_iter().flatten();
@@ -59,7 +62,8 @@ impl RouteRow {
             let offered = row["models"].as_array().into_iter().flatten();
             Some(Self {
                 provider: provider.to_owned(),
-                is_usable: Self::is_usable(&row["status"]),
+                is_usable: AuthStatus::deserialize(&row["status"])
+                    .map_or(true, |status| status.is_usable()),
                 models: wanted
                     .iter()
                     .filter(|pin| pin.provider == provider)
@@ -243,7 +247,7 @@ pub trait Events: Send + Sync {
     fn current_turn(&self, session: &str) -> Option<String> {
         self.hub().current_turn(session)
     }
-    fn running_turn(&self, _session: &str, _turn: &str) -> Option<Value> {
+    fn running_turn(&self, _session: &str, _turn: &str) -> Option<Turn> {
         None
     }
     fn awaiting_count(&self, _session: &str) -> usize {
@@ -252,14 +256,14 @@ pub trait Events: Send + Sync {
     fn awaiting(&self, session: &str) -> bool {
         self.awaiting_count(session) != 0
     }
-    fn queue_paused(&self, _session: &str) -> Value {
-        Value::Null
+    fn queue_paused(&self, _session: &str) -> Option<QueuePaused> {
+        None
     }
     fn running_client(&self, _session: &str) -> Option<String> {
         None
     }
-    fn queued(&self, _session: &str) -> Value {
-        json!([])
+    fn queued(&self, _session: &str) -> Vec<Turn> {
+        Vec::new()
     }
     fn deleted<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
@@ -309,11 +313,40 @@ pub(crate) fn verified_blocks_unavailable() -> ApiError {
     )
 }
 
+/// What a log is, and what is known besides its text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum HistoryLogKind {
+    Routing(RoutingFailure),
+    Shell(ShellEnd),
+    /// The output of a block.
+    #[default]
+    Runtime,
+}
+
+/// A model that failed, and the one that took its place.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct RoutingFailure {
+    pub kind: String,
+    pub from_model: Option<String>,
+    pub to_model: Option<String>,
+    pub reason: Option<String>,
+    pub error: Option<String>,
+}
+
+/// How a shell process ended. Without a field, nothing kept it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ShellEnd {
+    #[serde(deserialize_with = "or_default")]
+    pub state: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    pub exit: Option<i64>,
+}
+
 /// One routing failure, runtime output or shell log of a turn, for `read_session`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HistoryLog {
-    /// `routing`, `shell` or `runtime`.
-    pub kind: String,
+    pub kind: HistoryLogKind,
     /// The address that `history_log_text` reads; empty for routing.
     pub name: String,
     /// The shell alias; empty otherwise.
@@ -330,8 +363,6 @@ pub struct HistoryLog {
     pub lines: u64,
     /// The first characters of the text.
     pub preview: String,
-    /// Routing: kind, from_model, to_model, reason, error. Shell: state, exit.
-    pub facts: Value,
 }
 
 /// Runtime-independent hooks. The default does not bind or inspect guest code.
@@ -1034,7 +1065,7 @@ impl std::fmt::Debug for Configuration {
 #[derive(Clone, Copy, Debug)]
 pub struct SettingTarget<'a> {
     pub root: Option<&'a str>,
-    pub scope: &'a str,
+    pub scope: SettingScope,
     pub id: Option<&'a str>,
     pub sources: vis_config::ConfigSources,
 }
@@ -1048,7 +1079,7 @@ pub struct HostSettings {
     /// Standalone skill switch IDs and their installation names.
     pub skill_sources: std::collections::BTreeMap<String, String>,
     /// Extension states that own settings in this scope.
-    pub sections: Vec<Value>,
+    pub sections: Vec<SettingsExtension>,
 }
 
 /// Additional settings come from the extensions and tools that the host loads.
@@ -1088,23 +1119,19 @@ pub trait SettingHost: Send + Sync {
     fn check_access<'a>(
         &'a self,
         _root: &'a str,
-        host: &'a Value,
-        desired: &'a Value,
+        host: &'a Sandbox,
+        desired: &'a Sandbox,
     ) -> ApiFuture<'a, ()> {
         Box::pin(async move {
             // Without a canonical path adapter, refuse a changed project grant.
-            if ["filesystem", "jail"]
-                .iter()
-                .any(|key| host[*key] != desired[*key])
-            {
-                Err(ApiError::new(
-                    400,
-                    "settings/host-policy",
-                    "Project access settings cannot expand the host policy; change the global policy first",
-                ))
-            } else {
-                Ok(())
+            if host == desired {
+                return Ok(());
             }
+            Err(ApiError::new(
+                400,
+                "settings/host-policy",
+                "Project access settings cannot expand the host policy; change the global policy first",
+            ))
         })
     }
     fn reload_extensions(&self, _root: Option<String>) -> ApiFuture<'_, Value> {

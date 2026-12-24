@@ -31,12 +31,12 @@ impl SessionFiles {
         )
         .await
         .map_err(|_| denied())?;
-        let global = config.global_raw();
+        let host = config.host_sandbox().map_err(|_| denied())?;
         crate::host::spawn_blocking(move || {
             let (state, home) = runtime::host_roots(&state)?;
             let root = root.map(PathBuf::from).unwrap_or_else(|| home.clone());
             let root_dir = crate::server::canonical(&root)?;
-            let mut policy = crate::policy_settings::policy(&global, &root_dir, &home, &state)?;
+            let mut policy = crate::policy_settings::policy(&host, &root_dir, &home, &state)?;
             policy.enabled = true;
             policy.read_write.push(home.clone());
             file_grant(String::new(), root_dir, home, state, policy)
@@ -67,7 +67,7 @@ pub(super) async fn grant(
         .await
         .map_err(|_| denied())?;
     let state = PathBuf::from(&configuration.paths.home);
-    let global = config.global_raw();
+    let sandboxes = config.sandboxes().map_err(|_| denied())?;
     let raw = config.raw();
     crate::host::spawn_blocking(move || {
         let (state, home) = runtime::host_roots(&state)?;
@@ -76,7 +76,7 @@ pub(super) async fn grant(
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         search_settings(&state, &root_dir, &raw);
-        let policy = runtime::filesystem_policy(&state, &home, &root_dir, &global, &raw)?;
+        let policy = runtime::filesystem_policy(&state, &home, &root_dir, &sandboxes)?;
         file_grant(sid, root_dir, home, state, policy)
     })
     .await

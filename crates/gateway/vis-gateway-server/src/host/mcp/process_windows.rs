@@ -1,9 +1,6 @@
 //! Run newline frames on an owned child. A hardened server runs in the
 //! Windows LPAC jail with the session root read-only and a private scratch root.
 
-use super::Stdio;
-use serde::Deserialize as _;
-use serde_json::Value;
 use std::{
     env, fs,
     io::{self, Read, Write},
@@ -12,6 +9,8 @@ use std::{
     thread,
 };
 use tokio::sync::mpsc;
+use vis_config::Sandboxes;
+use vis_contract::config::McpStdio;
 use vis_gateway_core::{
     ApiError,
     mcp::{Definition, fault},
@@ -25,10 +24,8 @@ use vis_policy::Egress;
 pub(super) struct Jail {
     pub home: PathBuf,
     pub root: Option<PathBuf>,
-    /// Run the server in the jail of the operating system.
-    pub is_confined: bool,
-    pub global: Value,
-    pub raw: Value,
+    /// With `jail.mcp_stdio` of the host, the server runs in the jail of the operating system.
+    pub sandboxes: Sandboxes,
 }
 
 struct Scratch(PathBuf);
@@ -135,13 +132,12 @@ impl stdio::Jail for Jail {
         Box::pin(async move {
             let home = self.home.clone();
             let root = self.root.clone();
-            let global = self.global.clone();
-            let raw = self.raw.clone();
-            let confined = self.is_confined;
+            let confined = self.sandboxes.host.jail.mcp_stdio;
+            let policy = confined.then(|| self.sandboxes.clone());
             let start = crate::host::spawn_blocking(move || {
-                let spec = Stdio::deserialize(&definition.spec)?;
-                let policy = confined.then_some((&global, &raw));
-                spawn(&home, root, policy, &spec)
+                let spec = definition.spec.stdio();
+                let spec = spec.ok_or(io::ErrorKind::InvalidInput)?;
+                spawn(&home, root, policy.as_ref(), spec)
             })
             .await;
             let started = match start {
@@ -203,13 +199,12 @@ fn resolve(name: &Path) -> Option<PathBuf> {
     })
 }
 
-/// Start the server of `spec`. With `policy`, the global and the effective configuration,
-/// it runs in the jail.
+/// Start the server of `spec`. With `policy`, it runs in the jail.
 fn spawn(
     state: &Path,
     root: Option<PathBuf>,
-    policy: Option<(&Value, &Value)>,
-    spec: &Stdio,
+    policy: Option<&Sandboxes>,
+    spec: &McpStdio,
 ) -> io::Result<Started> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
     let resources = env::var_os("VIS_GATEWAY_RESOURCES")
@@ -228,7 +223,7 @@ fn spawn(
     } else {
         return Err(bad());
     };
-    let Some((global, raw)) = policy else {
+    let Some(sandboxes) = policy else {
         let temp = crate::compat::fs::canonicalize(env::temp_dir())?;
         let home = env::var_os("USERPROFILE")
             .map(PathBuf::from)
@@ -271,7 +266,7 @@ fn spawn(
         });
     };
     let (resources, scope, authority, scratch) =
-        super::super::runtime::prepare(state, root, "mcp".into(), &resources, global, raw)?;
+        super::super::runtime::prepare(state, root, "mcp".into(), &resources, sandboxes)?;
     let scratch = Scratch(scratch);
     let mut profile = authority
         .policy()
@@ -311,7 +306,13 @@ fn spawn(
 }
 
 /// The provider sets SystemRoot, TEMP, TMP and LOCALAPPDATA inside the jail.
-fn command(executable: PathBuf, cwd: PathBuf, home: &Path, temp: &Path, spec: &Stdio) -> Command {
+fn command(
+    executable: PathBuf,
+    cwd: PathBuf,
+    home: &Path,
+    temp: &Path,
+    spec: &McpStdio,
+) -> Command {
     let mut command = Command::new(executable);
     command
         .env_clear()
@@ -319,8 +320,8 @@ fn command(executable: PathBuf, cwd: PathBuf, home: &Path, temp: &Path, spec: &S
         .env("USERPROFILE", home)
         .env("TEMP", temp)
         .env("TMP", temp)
-        .args(&spec.args);
-    for (name, value) in &spec.env {
+        .args(spec.args.iter().flatten());
+    for (name, value) in spec.env.iter().flatten() {
         let reserved = ["USERPROFILE", "TEMP", "TMP", "PATH"]
             .iter()
             .any(|key| key.eq_ignore_ascii_case(name));

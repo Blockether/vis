@@ -13,6 +13,13 @@ pub fn stored<'de, D: Deserializer<'de>>(content: D) -> Result<Vec<Block>, D::Er
     Ok(Block::read_all(content).unwrap_or_default())
 }
 
+/// The text of an answer for search, alerts and run receipts.
+#[must_use]
+pub fn text(blocks: &[Block]) -> String {
+    let parts: Vec<_> = blocks.iter().filter_map(Block::text).collect();
+    parts.join("\n\n")
+}
+
 impl Block {
     /// Read the blocks of a stored reply. `None` for a turn that stored no reply. A block of
     /// another shape goes away, never the reply.
@@ -40,6 +47,28 @@ impl Block {
         } else {
             None
         }
+    }
+
+    /// The text of the block. The output of a tool that is not text shows as JSON.
+    fn text(&self) -> Option<std::borrow::Cow<'_, str>> {
+        let text = match self {
+            Self::Prose { markdown, .. } | Self::Visual { markdown, .. } => markdown,
+            Self::Speech { text, .. } | Self::Conversation { text, .. } => text,
+            Self::Code(code) => &code.text,
+            Self::Reasoning(reasoning) => &reasoning.text,
+            Self::Error(error) => &error.message,
+            Self::Notice { message, .. } => message,
+            Self::Tool(tool) => {
+                let output = tool.output.value()?;
+                return Some(
+                    output
+                        .as_str()
+                        .map_or_else(|| output.to_string().into(), Into::into),
+                );
+            }
+            Self::Silence { .. } | Self::Attachment { .. } => return None,
+        };
+        Some(text.into())
     }
 
     /// The words of the answer that this block shows or speaks.

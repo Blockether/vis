@@ -4,21 +4,31 @@ pub use banner::{answer_banner, question_banner};
 
 use crate::services::ApiFuture;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::borrow::Cow;
+use vis_contract::{
+    automations::RunStatus,
+    ids::SessionId,
+    open::or_default,
+    push::{ApnsStatus, DeviceView, FcmStatus, PushStatus, RelayStatus, WebPushStatus},
+};
 
-#[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Device {
     pub id: String,
     pub token: Option<String>,
     pub grant: Option<String>,
     pub relay_url: Option<String>,
-    pub platform: Value,
+    #[serde(default, deserialize_with = "or_default")]
+    pub platform: String,
     pub environment: String,
-    pub client: Value,
-    pub client_version: Value,
-    pub label: Value,
-    pub bundle_id: Value,
+    #[serde(default, deserialize_with = "or_default")]
+    pub client: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub client_version: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub label: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub bundle_id: Option<String>,
     pub registered_at: u64,
     pub last_seen: u64,
 }
@@ -46,10 +56,7 @@ impl Device {
     pub fn unavailable(&self) -> Verdict {
         let reason = if self.token.is_none() {
             "relay-not-configured"
-        } else if !matches!(
-            self.platform.as_str(),
-            Some("ios" | "ipados" | "android" | "web")
-        ) {
+        } else if !matches!(self.platform.as_str(), "ios" | "ipados" | "android" | "web") {
             "unsupported-platform"
         } else {
             "not-configured"
@@ -60,16 +67,22 @@ impl Device {
         }
     }
 
-    pub fn wire(&self) -> Value {
-        let preview = mask(
-            self.token
-                .as_deref()
-                .or(self.grant.as_deref())
-                .unwrap_or_default(),
-        );
-        json!({"token_preview":preview,"is_relayed":self.grant.is_some(), "relay_url":self.relay_url,
-            "platform":self.platform,"environment":self.environment,"client":self.client,"client_version":self.client_version,
-            "label":self.label,"bundle_id":self.bundle_id,"registered_at":self.registered_at,"last_seen":self.last_seen})
+    /// The device without its token and grant.
+    pub fn view(&self) -> DeviceView {
+        let secret = self.token.as_deref().or(self.grant.as_deref());
+        DeviceView {
+            token_preview: mask(secret.unwrap_or_default()),
+            is_relayed: self.grant.is_some(),
+            relay_url: self.relay_url.clone(),
+            platform: self.platform.clone(),
+            environment: self.environment.clone(),
+            client: self.client.clone(),
+            client_version: self.client_version.clone(),
+            label: self.label.clone(),
+            bundle_id: self.bundle_id.clone(),
+            registered_at: self.registered_at,
+            last_seen: self.last_seen,
+        }
     }
 }
 
@@ -77,28 +90,60 @@ impl Device {
 pub struct Alert {
     pub title: String,
     pub body: String,
-    pub data: Value,
+    pub data: AlertData,
+}
+
+/// What a device needs to open the right place for an alert.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type")]
+pub enum AlertData {
+    #[serde(rename = "turn.end")]
+    TurnEnd {
+        session_id: String,
+        turn_id: Option<String>,
+        status: &'static str,
+        gateway_id: String,
+    },
+    #[serde(rename = "view.open")]
+    ViewOpen {
+        session_id: String,
+        view_id: Option<String>,
+        gateway_id: String,
+    },
+    #[serde(rename = "automation.run")]
+    AutomationRun {
+        automation_id: String,
+        run_id: String,
+        status: RunStatus,
+        gateway_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<SessionId>,
+    },
+    #[serde(rename = "test")]
+    Test,
 }
 
 impl Alert {
     pub fn thread_id(&self) -> Option<Cow<'_, str>> {
-        match self.data["type"].as_str()? {
-            "turn.end" | "view.open" => self.data["session_id"].as_str().map(Cow::Borrowed),
-            "automation.run" => self.automation_key("automation_id"),
-            _ => None,
+        match &self.data {
+            AlertData::TurnEnd { session_id, .. } | AlertData::ViewOpen { session_id, .. } => {
+                Some(session_id.into())
+            }
+            AlertData::AutomationRun { automation_id, .. } => {
+                Some(format!("automation:{automation_id}").into())
+            }
+            AlertData::Test => None,
         }
     }
 
     pub fn collapse_id(&self) -> Option<Cow<'_, str>> {
-        match self.data["type"].as_str()? {
-            "view.open" => Some(format!("{}:input-view", self.data["session_id"].as_str()?).into()),
-            "automation.run" => self.automation_key("run_id"),
-            _ => self.thread_id(),
+        match &self.data {
+            AlertData::ViewOpen { session_id, .. } => {
+                Some(format!("{session_id}:input-view").into())
+            }
+            AlertData::AutomationRun { run_id, .. } => Some(format!("automation:{run_id}").into()),
+            AlertData::TurnEnd { .. } | AlertData::Test => self.thread_id(),
         }
-    }
-
-    fn automation_key(&self, key: &str) -> Option<Cow<'_, str>> {
-        Some(format!("automation:{}", self.data[key].as_str()?).into())
     }
 }
 
@@ -119,7 +164,7 @@ pub trait Devices: Send + Sync {
     fn register(&self, device: Device) -> ApiFuture<'_, Device>;
     fn remove(&self, id: String) -> ApiFuture<'_, bool>;
     fn machine_order(&self, leading: String, incoming: Vec<String>) -> ApiFuture<'_, Vec<String>>;
-    fn status(&self) -> ApiFuture<'_, Value>;
+    fn status(&self) -> ApiFuture<'_, PushStatus>;
     fn sender(&self) -> Option<&dyn PushSender> {
         None
     }
@@ -172,13 +217,44 @@ pub fn usable_relay(url: &str) -> Option<&str> {
     }
 }
 
-pub fn unavailable() -> Value {
-    json!({"is_available":false,"provider":"apns","environment":"production","topic":null,
-        "missing":["key","key_id","team_id","topic"],
-        "apns":{"is_available":false,"environment":"production","topic":null,"missing":["key","key_id","team_id","topic"],"key_source":"file"},
-        "fcm":{"is_available":false,"project_id":null,"source":null,"missing":["service_account","client_email","project_id"]},
-        "web_push":{"is_available":false,"application_server_key":null,"subject":"mailto:vis@localhost","source":null,"missing":[]},
-        "relay":{"is_available":false,"url":null,"source":"none","is_insecure":false},"devices":0})
+/// The status of a host without push services.
+pub fn unavailable() -> PushStatus {
+    let names = |missing: &[&str]| missing.iter().map(|&name| name.to_owned()).collect();
+    let apns = ApnsStatus {
+        is_available: false,
+        environment: "production".into(),
+        topic: None,
+        missing: names(&["key", "key_id", "team_id", "topic"]),
+        key_source: "file".into(),
+    };
+    PushStatus {
+        is_available: false,
+        provider: "apns".into(),
+        environment: apns.environment.clone(),
+        topic: None,
+        missing: apns.missing.clone(),
+        apns,
+        fcm: FcmStatus {
+            is_available: false,
+            project_id: None,
+            source: None,
+            missing: names(&["service_account", "client_email", "project_id"]),
+        },
+        web_push: WebPushStatus {
+            is_available: false,
+            application_server_key: None,
+            subject: "mailto:vis@localhost".into(),
+            source: None,
+            missing: Vec::new(),
+        },
+        relay: RelayStatus {
+            is_available: false,
+            url: None,
+            source: "none".into(),
+            is_insecure: false,
+        },
+        devices: 0,
+    }
 }
 
 #[cfg(test)]
@@ -211,9 +287,10 @@ mod tests {
             grant: Some("hidden grant".into()),
             ..Device::default()
         };
-        assert_eq!(d.wire()["token_preview"], "token1…ffix");
+        let sent = serde_json::json!(d.view());
+        assert_eq!(sent["token_preview"], "token1…ffix");
         for key in ["id", "grant", "token"] {
-            assert!(d.wire().get(key).is_none());
+            assert!(sent.get(key).is_none());
         }
     }
 }

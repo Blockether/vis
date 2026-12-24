@@ -11,11 +11,19 @@ fn decode(stream: &mut impl StreamCodec, wire: &[u8], chunk: usize) -> Vec<Strea
     let mut events = Vec::new();
     for bytes in wire.chunks(chunk) {
         reader
-            .feed(bytes, |event| events.extend(stream.feed(event)))
+            .feed(bytes, |event| {
+                events.extend(stream.feed(event)?);
+                Ok(())
+            })
             .unwrap();
     }
     events.extend(stream.eof());
     events
+}
+
+fn feed(stream: &mut (impl StreamCodec + ?Sized), data: Value) -> Vec<StreamEvent> {
+    let data = &data.to_string();
+    stream.feed(Event::Json { name: None, data }).unwrap()
 }
 
 fn body(request: HttpRequest) -> Value {
@@ -152,9 +160,6 @@ fn chat_preserves_content_and_emits_verbatim_fragments() {
 #[test]
 fn provider_images_accept_only_complete_inline_raster_output() {
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBr8AAAAASUVORK5CYII=";
-    let feed = |stream: &mut dyn StreamCodec, data| {
-        stream.feed(Event::Json { name: None, data });
-    };
     let expected = vec![GeneratedImage {
         media_type: "image/png".into(),
         data: PNG.into(),
@@ -257,7 +262,7 @@ fn responses_separate_summary_parts_and_fill_missing_deltas_once() {
         json!({"type":"response.output_item.done","output_index":1,"item":second}),
         json!({"type":"response.completed","response":{"output":[first,second]}}),
     ] {
-        for event in stream.feed(Event::Json { name: None, data }) {
+        for event in feed(&mut stream, data) {
             if let StreamEvent::ThinkingDelta { text, .. } = event {
                 emitted.push_str(&text);
             }
@@ -272,10 +277,10 @@ fn responses_separate_summary_parts_and_fill_missing_deltas_once() {
         ],
     );
     let mut snapshot = responses::Stream::default();
-    snapshot.feed(Event::Json {
-        name: None,
-        data: json!({"type":"response.done","response":{"output":[first,second]}}),
-    });
+    feed(
+        &mut snapshot,
+        json!({"type":"response.done","response":{"output":[first,second]}}),
+    );
     assert_eq!(snapshot.response().parts, stream.response().parts);
 }
 
@@ -290,7 +295,7 @@ fn responses_summary_after_a_tool_in_the_same_slot_does_not_panic() {
         json!({"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"c","name":"f","arguments":"{}"}}),
         json!({"type":"response.reasoning_summary_text.done","output_index":0,"text":"x"}),
     ] {
-        stream.feed(Event::Json { name: None, data });
+        feed(&mut stream, data);
     }
 }
 
@@ -508,7 +513,10 @@ fn messages_merges_usage_deltas_and_keeps_signature_and_order() {
 #[test]
 fn incomplete_is_not_truncated_and_broken_tools_carry_their_error() {
     let mut stream = responses::Stream::default();
-    stream.feed(Event::Json { name:None, data:json!({"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}) });
+    feed(
+        &mut stream,
+        json!({"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}),
+    );
     assert!(stream.eof().is_empty());
     assert_eq!(stream.response().finish, Some(FinishReason::MaxTokens));
     assert_eq!(
@@ -516,7 +524,10 @@ fn incomplete_is_not_truncated_and_broken_tools_carry_their_error() {
         Some(TerminalKind::Incomplete)
     );
     let mut stream = chat::Stream::default();
-    let events = stream.feed(Event::Json{ name:None, data:json!({"choices":[{"delta":{"tool_calls":[{"id":"bad","function":{"name":"py3","arguments":"{broken"}}]},"finish_reason":"tool_calls"}]}) });
+    let events = feed(
+        &mut stream,
+        json!({"choices":[{"delta":{"tool_calls":[{"id":"bad","function":{"name":"py3","arguments":"{broken"}}]},"finish_reason":"tool_calls"}]}),
+    );
     assert!(
         matches!(&events[..], [.., StreamEvent::ToolCallEnd { call, .. }, StreamEvent::Finish { .. }]
             if call.input == json!({}))
@@ -541,7 +552,7 @@ fn bad_tool_arguments_are_repaired_or_reported_with_the_call() {
     let run = |mut stream: Box<dyn StreamCodec>, frames: Vec<Value>| {
         let mut events = Vec::new();
         for data in frames {
-            events.extend(stream.feed(Event::Json { name: None, data }));
+            events.extend(feed(&mut *stream, data));
         }
         assert!(
             !events
@@ -618,7 +629,7 @@ fn a_cut_reply_keeps_its_calls_without_a_stream_error() {
     let run = |mut stream: Box<dyn StreamCodec>, frames: Vec<Value>, code: Option<&str>| {
         let mut events = Vec::new();
         for data in frames {
-            events.extend(stream.feed(Event::Json { name: None, data }));
+            events.extend(feed(&mut *stream, data));
         }
         events.extend(stream.eof());
         assert!(
@@ -794,11 +805,14 @@ fn cache_marks_the_shared_system_and_three_transcript_tails() {
 fn overload_after_answer_is_retryable() {
     use vis_llm_providers::error::{Category, Evidence, classify};
     let mut stream = messages::Stream::default();
-    stream.feed(Event::Json { name:None, data:json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}) });
-    let error = stream.feed(Event::Json {
-        name: None,
-        data: json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
-    });
+    feed(
+        &mut stream,
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}),
+    );
+    let error = feed(
+        &mut stream,
+        json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
+    );
     let StreamEvent::Error { failure } = &error[0] else {
         panic!("expected stream error")
     };
@@ -811,7 +825,10 @@ fn overload_after_answer_is_retryable() {
 #[test]
 fn array_chat_delta_keeps_spaces_between_tokens() {
     let mut stream = chat::Stream::default();
-    let events = stream.feed(Event::Json { name:None,data:json!({"choices":[{"delta":{"content":[{"type":"text","text":"foo = "},{"type":"text","text":"bar(baz)"}]}}]}) });
+    let events = feed(
+        &mut stream,
+        json!({"choices":[{"delta":{"content":[{"type":"text","text":"foo = "},{"type":"text","text":"bar(baz)"}]}}]}),
+    );
     assert_eq!(
         events,
         vec![StreamEvent::TextDelta {
@@ -903,11 +920,8 @@ fn oversized_tool_arguments_are_reported_not_dropped() {
     };
     let mut stream = chat::Stream::new(&request, &ProviderFacts::default());
     let fragment = "x".repeat(limit / 2 + 1);
-    let frame = |arguments: &str| Event::Json {
-        name: None,
-        data: json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"py3","arguments":arguments}}]}}]}),
-    };
-    let started = stream.feed(frame(&fragment));
+    let frame = |arguments: &str| json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"py3","arguments":arguments}}]}}]});
+    let started = feed(&mut stream, frame(&fragment));
     assert!(matches!(
         started.as_slice(),
         [
@@ -916,7 +930,7 @@ fn oversized_tool_arguments_are_reported_not_dropped() {
         ]
     ));
     assert_eq!(
-        stream.feed(frame(&fragment)),
+        feed(&mut stream, frame(&fragment)),
         vec![StreamEvent::Error {
             failure: StreamFailure {
                 code: Some("tool_arguments_too_large".into()),
@@ -1054,7 +1068,7 @@ fn commentary_messages_are_paragraphs_across_deltas_and_snapshots() {
         }
         frames.push(json!({"type":"response.output_item.done","output_index":n,"item":item}));
         for data in frames {
-            for event in stream.feed(Event::Json { name: None, data }) {
+            for event in feed(&mut stream, data) {
                 if let StreamEvent::TextDelta { text, .. } = event {
                     live.push_str(&text);
                 }
@@ -1071,7 +1085,7 @@ fn commentary_messages_are_paragraphs_across_deltas_and_snapshots() {
 #[test]
 fn claude_estimated_tokens_keep_a_silent_stream_alive() {
     let mut stream = messages::Stream::new(&CanonicalRequest::default(), &ProviderFacts::default());
-    let mut feed = |data| stream.feed(Event::Json { name: None, data });
+    let mut feed = |data| feed(&mut stream, data);
     feed(
         json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
     );
@@ -1127,12 +1141,18 @@ fn claude_56_thread_history_matches_signed_replay() {
 #[test]
 fn claude_counts_dropped_thinking_only() {
     let mut stream = messages::Stream::new(&CanonicalRequest::default(), &ProviderFacts::default());
-    stream.feed(Event::Json { name: None, data: json!({"type":"message_start","message":{"input_transformations":[{"type":"thinking_dropped"},{"type":"other"}]}}) });
+    feed(
+        &mut stream,
+        json!({"type":"message_start","message":{"input_transformations":[{"type":"thinking_dropped"},{"type":"other"}]}}),
+    );
     assert_eq!(
         stream.response().continuation.dropped_thinking_blocks["other"].0,
         1
     );
-    stream.feed(Event::Json { name: None, data: json!({"type":"message_delta","input_transformations":[{"type":"thinking_dropped","reason":"prefix_binding_mismatch","path":"messages.3.content.2"},{"type":"thinking_dropped","reason":"prefix_binding_mismatch"}]}) });
+    feed(
+        &mut stream,
+        json!({"type":"message_delta","input_transformations":[{"type":"thinking_dropped","reason":"prefix_binding_mismatch","path":"messages.3.content.2"},{"type":"thinking_dropped","reason":"prefix_binding_mismatch"}]}),
+    );
     assert_eq!(
         stream.response().continuation.dropped_thinking_blocks["prefix"],
         (2, Some("messages.3.content.2".into()))

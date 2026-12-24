@@ -14,7 +14,32 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::{etag::sha256_hex, wire::ordered_json_str};
 
-type Map = serde_json::Map<String, Value>;
+/// The records of the old sync, by package name.
+type Records = serde_json::Map<String, Value>;
+
+/// What the old sync installed for one name.
+#[derive(Deserialize)]
+struct Record {
+    spec: Declared,
+    target: String,
+    result: Outcome,
+}
+
+#[derive(Deserialize)]
+struct Outcome {
+    mode: String,
+    version: String,
+    revision: Option<String>,
+    subdirectory: Option<String>,
+    repository: Option<String>,
+}
+
+/// The host record of a completed cutover.
+#[derive(Deserialize, Serialize)]
+pub(super) struct Marker {
+    project_path: Option<String>,
+    runtime_id: String,
+}
 
 const CONFLICT: &str =
     "A package install already uses this name or version. Remove the conflict before migration.";
@@ -29,14 +54,7 @@ pub(super) struct Link {
     /// The stored target of a version link to a local source.
     pub target: Option<PathBuf>,
     /// The receipt of a copied version directory.
-    pub receipt: Option<Value>,
-}
-
-fn object(path: &Path, limit: u64) -> Option<Map> {
-    match document(path, limit) {
-        Ok(Value::Object(map)) => Some(map),
-        _ => None,
-    }
+    pub receipt: Option<Receipt>,
 }
 
 fn is_link(path: &Path) -> bool {
@@ -57,28 +75,25 @@ fn marker(catalog: &Path, directory: &Path, name: &str) -> io::Result<PathBuf> {
 }
 
 /// The host record of a completed cutover, also after the package is removed.
-pub(super) fn migration(catalog: &Path, directory: &Path, name: &str) -> Option<Map> {
+pub(super) fn migration(catalog: &Path, directory: &Path, name: &str) -> Option<Marker> {
     real_dir(catalog).ok()?;
-    object(&marker(catalog, directory, name).ok()?, 4096)
+    document(&marker(catalog, directory, name).ok()?, 4096).ok()
 }
 
 /// True when the cutover record names this runtime. A migrated receipt needs it.
 pub(super) fn recorded(catalog: &Path, directory: &Path, name: &str, id: &str) -> bool {
-    migration(catalog, directory, name)
-        .is_some_and(|row| row.get("runtime_id").and_then(Value::as_str) == Some(id))
+    migration(catalog, directory, name).is_some_and(|row| row.runtime_id == id)
 }
 
 /// Refuse a migrated approval when its cutover record is missing or names another runtime.
 pub(super) fn check_receipt(
-    receipt: &Value,
+    receipt: &Approval,
     catalog: &Path,
     directory: &Path,
     name: &str,
     id: &str,
 ) -> io::Result<()> {
-    if receipt.get("legacy_migration") == Some(&Value::Bool(true))
-        && !recorded(catalog, directory, name, id)
-    {
+    if receipt.legacy_migration && !recorded(catalog, directory, name, id) {
         return Err(bad("The package migration record is missing."));
     }
     Ok(())
@@ -98,16 +113,23 @@ fn mark(
             "A cutover record already exists. Review the extension approval store.",
         ));
     }
-    let row = json!({"runtime_id": id, "project_path": project_path});
-    discovery::write_atomic(&target, ordered_json_str(&row).as_bytes())
+    write(
+        &target,
+        &Marker {
+            project_path: project_path.map(str::to_owned),
+            runtime_id: id.to_owned(),
+        },
+    )
 }
 
 /// The old sync ownership. `None` means that the record exists and is not valid.
-pub(super) fn records(directory: &Path) -> Option<Map> {
+fn records(directory: &Path) -> Option<Records> {
     let path = directory.join(".sync.json");
     match path.symlink_metadata() {
-        Err(e) if e.kind() == ErrorKind::NotFound => Some(Map::new()),
-        _ => object(&path, 1024 * 1024).filter(|map| map.len() <= 128),
+        Err(e) if e.kind() == ErrorKind::NotFound => Some(Records::new()),
+        _ => document(&path, 1024 * 1024)
+            .ok()
+            .filter(|map: &Records| map.len() <= 128),
     }
 }
 
@@ -165,15 +187,13 @@ pub(super) fn link(directory: &Path, name: &str) -> Option<Link> {
     if snapshot != target {
         return None;
     }
-    let receipt = Value::Object(object(&snapshot.join("receipt.json"), 16384)?);
-    (field(&receipt, "name") == name && field(&receipt, "version") == version.as_str()).then_some(
-        Link {
-            version,
-            snapshot,
-            target: None,
-            receipt: Some(receipt),
-        },
-    )
+    let receipt: Receipt = document(&snapshot.join("receipt.json"), 16384).ok()?;
+    (receipt.name == name && receipt.version == version).then_some(Link {
+        version,
+        snapshot,
+        target: None,
+        receipt: Some(receipt),
+    })
 }
 
 /// The real source roots of migrated links. The loose scanner does not load them again.
@@ -188,25 +208,23 @@ pub(super) fn moved_roots(catalog: &Path, directory: &Path) -> BTreeSet<PathBuf>
         .collect()
 }
 
-fn same_source(link: &Link, spec: Option<&Value>, user: &Path) -> io::Result<bool> {
-    let Some(spec) = spec else {
-        return Ok(true);
-    };
-    let text = |key| field(spec, key).as_str();
-    let (declared, folder) = (text("source").unwrap_or_default(), text("subdirectory"));
-    let (pin, release) = (text("revision"), text("version"));
+fn same_source(link: &Link, spec: &Declared, user: &Path) -> io::Result<bool> {
+    let folder = spec.subdirectory.as_deref();
+    let (pin, release) = (&spec.revision, &spec.version);
     let Some(receipt) = &link.receipt else {
         return Ok(pin.is_none()
             && release.is_none()
-            && local_source(declared, folder, user).is_ok_and(|root| root == link.snapshot));
+            && local_source(&spec.source, folder, user).is_ok_and(|root| root == link.snapshot));
     };
-    let Some(repository) = center::Repository::from_source(declared, folder)? else {
+    let Some(repository) = center::Repository::from_source(&spec.source, folder)? else {
         return Ok(false);
     };
-    Ok(field(receipt, "repository_url") == repository.url.as_str()
-        && field(receipt, "subdirectory") == repository.folder.as_str()
-        && pin.is_none_or(|pin| field(receipt, "revision") == pin)
-        && release.is_none_or(|release| release == "latest" || release == link.version))
+    Ok(receipt.repository_url.as_ref() == Some(&repository.url)
+        && receipt.subdirectory.as_ref() == Some(&repository.folder)
+        && (pin.is_none() || *pin == receipt.revision)
+        && release
+            .as_ref()
+            .is_none_or(|release| release == "latest" || *release == link.version))
 }
 
 /// True when the old sync owns the link. A record that disagrees stops the cutover.
@@ -214,36 +232,31 @@ fn managed(link: &Link, record: Option<&Value>, user: &Path) -> io::Result<bool>
     let Some(record) = record else {
         return Ok(false);
     };
-    let result = field(record, "result");
-    let spec = field(record, "spec");
-    let mode = field(result, "mode").as_str();
-    let agrees = spec.is_object()
-        && same_source(link, Some(spec), user)?
-        && field(result, "version") == link.version.as_str()
-        && match (field(record, "target").as_str(), &link.receipt) {
-            (None, _) => false,
-            (Some(target), Some(receipt)) => {
-                let recorded = Path::new(target);
+    let disagree = || bad("The legacy sync record and active link disagree.");
+    let Record {
+        spec,
+        target,
+        result,
+    } = Record::deserialize(record).map_err(|_| disagree())?;
+    let recorded = Path::new(&target);
+    let agrees = same_source(link, &spec, user)?
+        && result.version == link.version
+        && match &link.receipt {
+            Some(receipt) => {
                 let parent = recorded.parent().and_then(Path::file_name);
-                mode == Some("github")
+                let url = result.repository.map(|r| format!("https://github.com/{r}"));
+                result.mode == "github"
                     && recorded.is_absolute()
                     && recorded.file_name().and_then(|n| n.to_str()) == Some(&link.version)
-                    && parent
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| field(receipt, "name") == n)
-                    && field(result, "revision") == field(receipt, "revision")
-                    && field(result, "subdirectory") == field(receipt, "subdirectory")
-                    && field(result, "repository").as_str().is_some_and(|r| {
-                        field(receipt, "repository_url")
-                            == format!("https://github.com/{r}").as_str()
-                    })
+                    && parent.and_then(|n| n.to_str()) == Some(&receipt.name)
+                    && result.revision == receipt.revision
+                    && result.subdirectory == receipt.subdirectory
+                    && url.is_some()
+                    && url == receipt.repository_url
             }
-            (Some(target), None) => mode == Some("source") && Path::new(target) == link.snapshot,
+            None => result.mode == "source" && recorded == link.snapshot,
         };
-    if !agrees {
-        return Err(bad("The legacy sync record and active link disagree."));
-    }
-    Ok(true)
+    agrees.then_some(true).ok_or_else(disagree)
 }
 
 fn repository(link: &Link) -> io::Result<Option<(center::Repository, String)>> {
@@ -251,17 +264,18 @@ fn repository(link: &Link) -> io::Result<Option<(center::Repository, String)>> {
         return Ok(None);
     };
     let fail = || bad("The legacy receipt does not identify an exact Git commit.");
-    let url = field(receipt, "repository_url").as_str().ok_or_else(fail)?;
-    let folder = field(receipt, "subdirectory").as_str();
+    let url = receipt.repository_url.as_ref().ok_or_else(fail)?;
+    let folder = receipt.subdirectory.as_deref();
     let repository = center::Repository::from_source(url, folder)?.ok_or_else(fail)?;
-    let revision = field(receipt, "revision")
-        .as_str()
+    let revision = receipt
+        .revision
+        .clone()
         .filter(|r| center::sha(r))
         .ok_or_else(fail)?;
-    if repository.url != url || Some(repository.folder.as_str()) != folder {
+    if repository.url != *url || Some(repository.folder.as_str()) != folder {
         return Err(fail());
     }
-    Ok(Some((repository, revision.to_owned())))
+    Ok(Some((repository, revision)))
 }
 
 /// The project of one entry inside `root`: the nearest directory with a `.vis` directory.
@@ -330,40 +344,17 @@ pub(super) fn check_stage(cutover: Option<&Cutover<'_>>, stage: &Path) -> io::Re
     cutover.map_or(Ok(()), |cutover| check_files(stage, cutover.snapshot()))
 }
 
-/// Mark the approval of a cutover. Only a cutover record makes it valid.
-pub(super) fn flag_receipt(cutover: Option<&Cutover<'_>>, receipt: &mut Value) {
-    if let (Some(_), Some(fields)) = (cutover, receipt.as_object_mut()) {
-        fields.insert("legacy_migration".into(), json!(true));
-    }
-}
-
 /// Publish the cutover record after the switch.
 pub(super) fn commit(cutover: Option<&Cutover<'_>>, id: &str) -> io::Result<()> {
     cutover.map_or(Ok(()), |cutover| cutover.commit(id))
 }
 
-/// Add the migration flag to a new package transaction journal of a cutover.
-pub(super) fn flag_journal(cutover: Option<&Cutover<'_>>, txn: &Path) -> io::Result<()> {
-    if cutover.is_none() {
-        return Ok(());
-    }
-    let path = txn.join("journal.json");
-    let mut row = document(&path, 4096)?;
-    if let Some(fields) = row.as_object_mut() {
-        fields.insert("migration".into(), json!(true));
-    }
-    write(&path, &row)
-}
-
 /// True when a migration journal has lost its cutover: recovery then removes the install.
-pub(super) fn abandoned(container: &Path, catalog: &Path, row: &Value) -> io::Result<bool> {
-    if row.get("migration") != Some(&Value::Bool(true)) {
+pub(super) fn abandoned(container: &Path, catalog: &Path, row: &Journal) -> io::Result<bool> {
+    if !row.migration {
         return Ok(false);
     }
-    if !field(row, "previous").is_null()
-        || field(row, "created") != &Value::Bool(true)
-        || field(row, "next").is_null()
-    {
+    if row.previous.is_some() || !row.created || row.next.is_none() {
         return Err(bad("The package migration journal is invalid."));
     }
     let name = container
@@ -459,7 +450,7 @@ impl Scope<'_> {
     /// Migrate each pending name. A failure keeps the old package and its files.
     pub(super) fn migrate_all(
         &self,
-        specs: &BTreeMap<String, Value>,
+        specs: &BTreeMap<String, Option<Declared>>,
         installer: &dyn Installer,
     ) -> Vec<Row> {
         let pending = self.pending();
@@ -503,15 +494,18 @@ impl Scope<'_> {
     fn migrate(
         &self,
         name: &str,
-        spec: Option<&Value>,
-        records: Option<&Map>,
+        spec: Option<&Option<Declared>>,
+        records: Option<&Records>,
         installer: &dyn Installer,
     ) -> io::Result<(&'static str, String)> {
         let link = link(self.directory, name)
             .ok_or_else(|| bad("The legacy active link or receipt is not valid."))?;
         let records = records.ok_or_else(|| bad(MISMATCH))?;
-        if !same_source(&link, spec, self.user)? {
-            return Err(bad(MISMATCH));
+        if let Some(spec) = spec {
+            let spec = spec.as_ref().ok_or_else(|| bad(MISMATCH))?;
+            if !same_source(&link, spec, self.user)? {
+                return Err(bad(MISMATCH));
+            }
         }
         let managed = managed(&link, records.get(name), self.user)?;
         let version = link.version.clone();
@@ -530,7 +524,8 @@ impl Scope<'_> {
 
     /// Check the declaration of `project` against the old link. Return the entry path.
     fn check_source(&self, name: &str, link: &Link, project: &Path) -> io::Result<String> {
-        let declaration = document(&project.join("vis-extension.json"), 128 * 1024)?;
+        let declaration =
+            Declaration::read(document(&project.join("vis-extension.json"), 128 * 1024)?)?;
         let (_, entry) = declared_entry(project, &declaration, self.id)?;
         let current = self.directory.join(name).join("current");
         let legacy = self
@@ -545,17 +540,14 @@ impl Scope<'_> {
             ));
         }
         if !version_ok(&link.version)
-            || field(&declaration, "name") != name
-            || field(&declaration, "version") != link.version.as_str()
+            || declaration.name != name
+            || declaration.version.as_ref() != Some(&link.version)
         {
             return Err(bad(
                 "The legacy name or version does not match the declaration.",
             ));
         }
-        if field(field(&declaration, "permissions"), "executables")
-            .as_object()
-            .is_some_and(|programs| !programs.is_empty())
-        {
+        if !declaration.permissions.executables.0.is_empty() {
             return Err(bad(
                 "Review executables with an explicit package install before switching.",
             ));

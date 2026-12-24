@@ -4,10 +4,18 @@ use crate::{
     ports::{HttpRequest, Method},
     presets::{ApiStyle, CatalogSource, Preset},
 };
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
+};
+use vis_contract::{
+    foreign::{count, fields, filled, flag, given, number, object, read, rows, view, word, words},
+    provider::{
+        CatalogModel, LimitsReport, Modalities, Pricing, PricingSource, PricingTier, ProviderModels,
+    },
 };
 
 pub const LIVE_FRESH_MS: u64 = 60_000;
@@ -78,29 +86,24 @@ pub struct Model {
     pub vision: Option<bool>,
     pub loaded: Option<bool>,
     pub tokenizer: Option<String>,
-    pub pricing: Option<Value>,
-    pub pricing_source: Option<&'static str>,
+    pub pricing: Option<Pricing>,
+    pub pricing_source: Option<PricingSource>,
     pub knowledge_cutoff: Option<String>,
     pub release_date: Option<String>,
     pub deprecated: bool,
 }
 
-fn text(v: &Value) -> Option<String> {
-    v.as_str()
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_owned)
-}
-fn positive(v: &Value) -> Option<u64> {
-    v.as_u64().filter(|n| *n > 0)
-}
-fn numbers<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Option<u64> {
-    vs.into_iter().find_map(positive)
-}
-fn strings(v: &Value) -> impl Iterator<Item = String> + '_ {
-    v.as_array().into_iter().flatten().filter_map(text)
-}
-fn flag(value: &Value, key: &str, fallback: &Value) -> Option<bool> {
-    value[key].as_bool().or_else(|| fallback.as_bool())
+/// What a picker needs to offer the options of one model.
+#[derive(Debug, Serialize)]
+pub struct ModelDetail<'a> {
+    pub name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_inputs: Option<Vec<&'static str>>,
+    pub is_reasoning_effort_configurable: bool,
+    pub reasoning_effort_options: Vec<&'a str>,
+    pub verbosity_style: Option<&'static str>,
+    pub thinking_display_style: Option<&'static str>,
+    pub modalities: Modalities,
 }
 
 impl Model {
@@ -258,21 +261,41 @@ impl Model {
             && preset.model_style(&self.name, self.style, &self.endpoints) == ApiStyle::Chat)
     }
 
-    pub fn detail(&self, preset: Preset) -> Value {
+    /// Without a `preset`, only what the configuration of the model says.
+    pub fn detail(&self, preset: Option<Preset>) -> ModelDetail<'_> {
+        let mut detail = ModelDetail {
+            name: &self.name,
+            recording_inputs: None,
+            is_reasoning_effort_configurable: self.effort_configurable.unwrap_or_default(),
+            reasoning_effort_options: self.effort_options.iter().map(String::as_str).collect(),
+            verbosity_style: None,
+            thinking_display_style: None,
+            modalities: self.modalities(),
+        };
+        let Some(preset) = preset else {
+            return detail;
+        };
         let style = preset.model_style(&self.name, self.style, &self.endpoints);
-        let options = crate::reasoning::options(preset.id, style, self);
-        let configurable = crate::reasoning::configurable(preset.id, style, self);
-        let display =
+        detail.reasoning_effort_options = crate::reasoning::options(preset.id, style, self);
+        detail.is_reasoning_effort_configurable =
+            crate::reasoning::configurable(preset.id, style, self);
+        detail.thinking_display_style =
             crate::reasoning::adaptive(preset.id, style, self).then_some("anthropic-display");
-        let recording_inputs: Vec<_> = [("audio", "audio/wav"), ("video", "video/mp4")]
-            .into_iter()
-            .filter_map(|(kind, mime)| {
-                (self.input_modalities.contains(kind)
-                    && crate::codec::accepts_recording(style, preset.id, mime))
-                .then_some(kind)
-            })
-            .collect();
-        json!({"name":self.name,"recording_inputs":recording_inputs,"is_reasoning_effort_configurable":configurable,"reasoning_effort_options":options,"verbosity_style":(style==ApiStyle::Responses).then_some("openai-text"),"thinking_display_style":display,"modalities":{"input":self.inputs(),"output":self.output_modalities}})
+        detail.verbosity_style = (style == ApiStyle::Responses).then_some("openai-text");
+        let recordings = [("audio", "audio/wav"), ("video", "video/mp4")].into_iter();
+        let recordings = recordings.filter(|(kind, mime)| {
+            self.input_modalities.contains(*kind)
+                && crate::codec::accepts_recording(style, preset.id, mime)
+        });
+        detail.recording_inputs = Some(recordings.map(|(kind, _)| kind).collect());
+        detail
+    }
+
+    fn modalities(&self) -> Modalities {
+        Modalities {
+            input: self.inputs().into_iter().collect(),
+            output: self.output_modalities.iter().cloned().collect(),
+        }
     }
 
     /// The inputs the model reads. A known `vision` settles the image input.
@@ -287,12 +310,36 @@ impl Model {
         input
     }
 
-    pub fn wire(&self, preset: Preset, available: bool, is_default: bool, limits: &Value) -> Value {
-        let input = self.inputs();
-        json!({"provider":preset.id,"name":self.name,"label":self.label.as_deref().unwrap_or(&self.name),"family":self.family,
-            "pricing":self.pricing,"pricing_source":self.pricing_source,"billing":preset.auth.billing(),"context":self.context,"input_limit":self.input_limit,"output_limit":self.output_limit,
-            "is_reasoning_supported":self.reasoning.unwrap_or_default(),"reasoning_options":self.effort_options,"is_tools_supported":self.tool_call.unwrap_or_default(),"is_vision_supported":input.contains("image"),
-            "modalities":{"input":input,"output":self.output_modalities},"knowledge_cutoff":self.knowledge_cutoff,"release_date":self.release_date,"is_available":available,"is_default":is_default,"limits":limits})
+    pub fn wire(
+        &self,
+        preset: Preset,
+        is_available: bool,
+        is_default: bool,
+        limits: &LimitsReport,
+    ) -> CatalogModel {
+        let modalities = self.modalities();
+        CatalogModel {
+            provider: preset.id.into(),
+            name: self.name.clone(),
+            label: self.label.as_ref().unwrap_or(&self.name).clone(),
+            family: self.family.clone().into(),
+            pricing: self.pricing.clone(),
+            pricing_source: self.pricing_source.into(),
+            billing: preset.auth.billing(),
+            context: self.context.into(),
+            input_limit: self.input_limit.into(),
+            output_limit: self.output_limit.into(),
+            is_reasoning_supported: self.reasoning.unwrap_or_default(),
+            reasoning_options: self.effort_options.clone(),
+            is_tools_supported: self.tool_call.unwrap_or_default(),
+            is_vision_supported: modalities.input.iter().any(|kind| kind == "image"),
+            modalities,
+            knowledge_cutoff: self.knowledge_cutoff.clone().into(),
+            release_date: self.release_date.clone().into(),
+            is_available,
+            is_default,
+            limits: limits.clone(),
+        }
     }
 }
 
@@ -323,8 +370,8 @@ pub fn offered(preset: Option<Preset>, model: &Model) -> bool {
     }
 }
 
-/// Return the visible model names and the count excluded from the picker.
-pub fn model_names(preset: Preset, models: &[Model], show_all: bool) -> Value {
+/// The visible model names and the count of the other ones.
+pub fn model_names(preset: Preset, models: &[Model], show_all: bool) -> ProviderModels {
     let mut shown: Vec<_> = models
         .iter()
         .filter(|model| show_all || model.visible(preset))
@@ -338,8 +385,10 @@ pub fn model_names(preset: Preset, models: &[Model], show_all: bool) -> Value {
                 .unwrap_or(usize::MAX)
         });
     }
-    let names = shown.iter().map(|model| &model.name).collect::<Vec<_>>();
-    json!({"hidden_count":models.len()-names.len(),"models":names})
+    ProviderModels {
+        hidden_count: Some(models.len().saturating_sub(shown.len()) as u64),
+        ..ProviderModels::new(shown.iter().map(|model| model.name.clone()).collect())
+    }
 }
 
 fn gpt_version(id: &str) -> Option<(u32, u32)> {
@@ -359,163 +408,514 @@ pub enum CatalogError {
     InvalidBody,
 }
 
-pub fn cloud_model_enabled(id: &str, v: &Value) -> bool {
+pub(crate) fn cloud_model_enabled(id: &str, disabled: Option<bool>) -> bool {
     !id.trim().is_empty()
         && !id.ends_with("-disabled")
         && !id.starts_with("tab_")
-        && v["disabled"] != true
+        && disabled != Some(true)
+}
+
+/// An object that has the list of models.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Listing {
+    data: Value,
+    models: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CloudListing {
+    #[serde(deserialize_with = "fields")]
+    models: Option<Map<String, Value>>,
 }
 
 pub fn parse_models(
     source: CatalogSource,
     status: u16,
-    v: &Value,
+    body: &str,
 ) -> Result<Vec<Model>, CatalogError> {
     if !(200..300).contains(&status) {
         return Err(CatalogError::Http(status));
     }
     if source == CatalogSource::CloudCode {
-        return Ok(v["models"]
-            .as_object()
-            .ok_or(CatalogError::InvalidBody)?
-            .iter()
-            .filter(|(id, v)| cloud_model_enabled(id, v))
-            .map(|(id, v)| live_model(source, id, v))
-            .collect());
+        let listing: CloudListing = read(body).unwrap_or_default();
+        let rows = listing.models.ok_or(CatalogError::InvalidBody)?;
+        let rows = rows.iter().filter_map(|(id, row)| {
+            let live: LiveModel<'_> = view(row);
+            let is_enabled = cloud_model_enabled(id, live.disabled);
+            is_enabled.then(|| live.model(source, id.clone(), &view(row)))
+        });
+        return Ok(rows.collect());
     }
-    let rows = v
-        .as_array()
-        .or_else(|| v["data"].as_array())
-        .or_else(|| v["models"].as_array())
-        .ok_or(CatalogError::InvalidBody)?;
+    let listing: Listing = read(body).unwrap_or_default();
+    let rows = match (listing.data, listing.models) {
+        (Value::Array(rows), _) | (_, Value::Array(rows)) => rows,
+        // The answer is the list.
+        _ => serde_json::from_str(body).map_err(|_| CatalogError::InvalidBody)?,
+    };
     Ok(rows
         .iter()
         .filter_map(|row| {
-            let id = text(&row["id"])
-                .or_else(|| text(&row["slug"]))
-                .or_else(|| {
-                    (source == CatalogSource::LmStudio)
-                        .then(|| text(&row["key"]))
-                        .flatten()
-                })
-                .or_else(|| text(row))?;
-            Some(live_model(source, &id, row))
+            let live: LiveModel<'_> = view(row);
+            let id = live.id(source).or_else(|| nonblank(row.as_str()?))?;
+            Some(live.model(source, id, &view(row)))
         })
         .collect())
 }
 
-fn live_model(source: CatalogSource, id: &str, v: &Value) -> Model {
-    let info = |field: &str| v["model_info"].get(field).unwrap_or(&v[field]);
-    let limits = &v["capabilities"]["limits"];
-    let supports = &v["capabilities"]["supports"];
-    let mut model = Model {
-        name: id.into(),
-        label: text(&v["display_name"])
-            .or_else(|| text(&v["displayName"]))
-            .or_else(|| text(&v["name"])),
-        context: numbers([
-            info("context_window"),
-            info("context_length"),
-            &limits["max_context_window_tokens"],
-        ]),
-        input_limit: numbers([
-            info("max_input_tokens"),
-            info("inputTokenLimit"),
-            &limits["max_prompt_tokens"],
-        ]),
-        output_limit: numbers([
-            info("max_output_tokens"),
-            info("outputTokenLimit"),
-            &limits["max_output_tokens"],
-            &v["top_provider"]["max_completion_tokens"],
-            info("max_tokens"),
-        ]),
-        tool_call: flag(supports, "tool_calls", info("supports_function_calling")),
-        parallel_tools: flag(
+fn nonblank(text: &str) -> Option<String> {
+    (!text.trim().is_empty()).then(|| text.to_owned())
+}
+
+/// The texts of a list that are more than spaces.
+fn names<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    let mut names = words(from)?;
+    names.retain(|name| !name.trim().is_empty());
+    Ok(names)
+}
+
+/// A count that is more than zero.
+fn positive<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u64>, D::Error> {
+    Ok(count(from)?.filter(|n| *n > 0))
+}
+
+/// One model of a live catalog. Each provider fills other keys.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LiveModel<'a> {
+    #[serde(deserialize_with = "filled")]
+    id: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    slug: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    key: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    display_name: Option<String>,
+    #[serde(rename = "displayName", deserialize_with = "filled")]
+    camel_display_name: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    name: Option<String>,
+    #[serde(deserialize_with = "object")]
+    model_info: Facts,
+    /// Copilot writes an object here, LM Studio a list of words.
+    capabilities: Value,
+    #[serde(deserialize_with = "names")]
+    supported_endpoints: Vec<String>,
+    #[serde(deserialize_with = "names")]
+    supported_parameters: Vec<String>,
+    #[serde(deserialize_with = "names")]
+    input_modalities: Vec<String>,
+    #[serde(deserialize_with = "object")]
+    architecture: Architecture,
+    #[serde(deserialize_with = "object")]
+    top_provider: TopProvider,
+    #[serde(deserialize_with = "object")]
+    pricing: TokenPrices,
+    #[serde(deserialize_with = "positive")]
+    loaded_context_length: Option<u64>,
+    #[serde(deserialize_with = "positive")]
+    max_context_length: Option<u64>,
+    #[serde(borrow, deserialize_with = "word")]
+    state: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "flag")]
+    disabled: Option<bool>,
+    #[serde(rename = "maxTokens", deserialize_with = "positive")]
+    max_tokens: Option<u64>,
+    #[serde(rename = "maxOutputTokens", deserialize_with = "positive")]
+    max_output_tokens: Option<u64>,
+    #[serde(rename = "supportsImages", deserialize_with = "flag")]
+    supports_images: Option<bool>,
+    #[serde(rename = "supportsThinking", deserialize_with = "flag")]
+    supports_thinking: Option<bool>,
+}
+
+/// The facts of a model, in its row or in the `model_info` of the row.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Facts {
+    #[serde(deserialize_with = "given")]
+    context_window: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    context_length: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    max_input_tokens: Option<Value>,
+    #[serde(rename = "inputTokenLimit", deserialize_with = "given")]
+    input_token_limit: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    max_output_tokens: Option<Value>,
+    #[serde(rename = "outputTokenLimit", deserialize_with = "given")]
+    output_token_limit: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    max_tokens: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    supports_function_calling: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    supports_parallel_function_calling: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    supports_vision: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    supports_reasoning: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    tokenizer: Option<Value>,
+}
+
+/// The `capabilities` of Copilot.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Capabilities {
+    #[serde(deserialize_with = "object")]
+    limits: CapabilityLimits,
+    #[serde(deserialize_with = "object")]
+    supports: Supports,
+    #[serde(deserialize_with = "filled")]
+    tokenizer: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CapabilityLimits {
+    #[serde(deserialize_with = "positive")]
+    max_context_window_tokens: Option<u64>,
+    #[serde(deserialize_with = "positive")]
+    max_prompt_tokens: Option<u64>,
+    #[serde(deserialize_with = "positive")]
+    max_output_tokens: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Supports {
+    #[serde(deserialize_with = "flag")]
+    tool_calls: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    parallel_tool_calls: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    vision: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    reasoning: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Architecture {
+    #[serde(deserialize_with = "names")]
+    input_modalities: Vec<String>,
+    #[serde(deserialize_with = "names")]
+    output_modalities: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TopProvider {
+    #[serde(deserialize_with = "positive")]
+    max_completion_tokens: Option<u64>,
+    #[serde(deserialize_with = "positive")]
+    context_length: Option<u64>,
+}
+
+/// USD for one token. OpenRouter writes each price as a text.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TokenPrices {
+    #[serde(deserialize_with = "price")]
+    prompt: Option<f64>,
+    #[serde(deserialize_with = "price")]
+    completion: Option<f64>,
+    #[serde(deserialize_with = "price")]
+    input_cache_read: Option<f64>,
+    #[serde(deserialize_with = "price")]
+    input_cache_write: Option<f64>,
+}
+
+fn price<'de, D: Deserializer<'de>>(from: D) -> Result<Option<f64>, D::Error> {
+    let value = Value::deserialize(from)?;
+    let price = value.as_f64().or_else(|| value.as_str()?.parse().ok());
+    Ok(price.filter(|n| *n >= 0.0))
+}
+
+impl TokenPrices {
+    fn per_million(&self) -> Option<Pricing> {
+        let rate = |price: Option<f64>| price.map(|n| n * 1_000_000.0).filter(|n| n.is_finite());
+        Some(Pricing {
+            cache_read: rate(self.input_cache_read),
+            cache_write: rate(self.input_cache_write),
+            tiers: Some(Vec::new()),
+            ..Pricing::new(rate(self.prompt)?, rate(self.completion)?)
+        })
+    }
+}
+
+impl LiveModel<'_> {
+    fn id(&self, source: CatalogSource) -> Option<String> {
+        let key = self.key.as_ref();
+        let key = key.filter(|_| source == CatalogSource::LmStudio);
+        self.id.as_ref().or(self.slug.as_ref()).or(key).cloned()
+    }
+
+    /// `row` has the facts that the row itself gives. A fact in `model_info` comes first.
+    fn model(self, source: CatalogSource, name: String, row: &Facts) -> Model {
+        let info = |fact: fn(&Facts) -> &Option<Value>| {
+            let found = fact(&self.model_info).as_ref();
+            found.or_else(|| fact(row).as_ref())
+        };
+        let size = |fact| info(fact).and_then(Value::as_u64).filter(|n| *n > 0);
+        let is_so = |fact| info(fact).and_then(Value::as_bool);
+        let Capabilities {
+            limits,
             supports,
-            "parallel_tool_calls",
-            info("supports_parallel_function_calling"),
-        ),
-        vision: flag(supports, "vision", info("supports_vision")),
-        reasoning: flag(supports, "reasoning", info("supports_reasoning")),
-        endpoints: strings(&v["supported_endpoints"]).collect(),
-        tokenizer: text(&v["capabilities"]["tokenizer"]).or_else(|| text(info("tokenizer"))),
-        ..Model::default()
-    };
-    match source {
-        CatalogSource::Codex => {
-            model.input_modalities = strings(&v["input_modalities"]).collect();
-        }
-        CatalogSource::LmStudio => {
-            let caps: BTreeSet<_> = strings(&v["capabilities"]).collect();
-            model.context =
-                numbers([&v["loaded_context_length"], &v["max_context_length"]]).or(model.context);
-            model.tool_call = caps
-                .contains("tool_use")
-                .then_some(true)
-                .or(model.tool_call);
-            model.vision = caps.contains("vision").then_some(true).or(model.vision);
-            model.loaded = v["state"].as_str().map(|s| s == "loaded");
-        }
-        CatalogSource::CloudCode => {
-            model.context = positive(&v["maxTokens"]).or(model.context);
-            model.output_limit = positive(&v["maxOutputTokens"]).or(model.output_limit);
-            model.vision = v["supportsImages"].as_bool().or(model.vision);
-            model.reasoning = v["supportsThinking"].as_bool().or(model.reasoning);
-        }
-        CatalogSource::OpenRouter => {
-            model.input_modalities = strings(&v["architecture"]["input_modalities"]).collect();
-            model.output_modalities = strings(&v["architecture"]["output_modalities"]).collect();
-            let parameters: BTreeSet<_> = strings(&v["supported_parameters"]).collect();
-            if !parameters.is_empty() {
-                model.tool_call = Some(parameters.contains("tools"));
-                model.reasoning = Some(parameters.contains("reasoning"));
+            tokenizer,
+        } = view(&self.capabilities);
+        let mut model = Model {
+            name,
+            label: self.display_name.or(self.camel_display_name).or(self.name),
+            context: size(|f| &f.context_window)
+                .or_else(|| size(|f| &f.context_length))
+                .or(limits.max_context_window_tokens),
+            input_limit: size(|f| &f.max_input_tokens)
+                .or_else(|| size(|f| &f.input_token_limit))
+                .or(limits.max_prompt_tokens),
+            output_limit: size(|f| &f.max_output_tokens)
+                .or_else(|| size(|f| &f.output_token_limit))
+                .or(limits.max_output_tokens)
+                .or(self.top_provider.max_completion_tokens)
+                .or_else(|| size(|f| &f.max_tokens)),
+            tool_call: supports
+                .tool_calls
+                .or_else(|| is_so(|f| &f.supports_function_calling)),
+            parallel_tools: supports
+                .parallel_tool_calls
+                .or_else(|| is_so(|f| &f.supports_parallel_function_calling)),
+            vision: supports.vision.or_else(|| is_so(|f| &f.supports_vision)),
+            reasoning: supports
+                .reasoning
+                .or_else(|| is_so(|f| &f.supports_reasoning)),
+            endpoints: self.supported_endpoints,
+            tokenizer: tokenizer
+                .or_else(|| nonblank(info(|f| &f.tokenizer).and_then(Value::as_str)?)),
+            ..Model::default()
+        };
+        match source {
+            CatalogSource::Codex => {
+                model.input_modalities = self.input_modalities.into_iter().collect();
             }
-            model.context = positive(&v["top_provider"]["context_length"]).or(model.context);
-            if parameters.contains("reasoning") || parameters.contains("reasoning_effort") {
-                model.effort_configurable = Some(true);
+            CatalogSource::LmStudio => {
+                let has = |word: &str| {
+                    let words = self.capabilities.as_array();
+                    let is_there = words.is_some_and(|words| words.iter().any(|w| w == word));
+                    is_there.then_some(true)
+                };
+                model.context = self
+                    .loaded_context_length
+                    .or(self.max_context_length)
+                    .or(model.context);
+                model.tool_call = has("tool_use").or(model.tool_call);
+                model.vision = has("vision").or(model.vision);
+                model.loaded = self.state.map(|state| state == "loaded");
             }
-            model.pricing = price(
-                &v["pricing"],
-                [
-                    "prompt",
-                    "completion",
-                    "input_cache_read",
-                    "input_cache_write",
-                ],
-                1_000_000.0,
-            );
-            model.pricing_source = model.pricing.as_ref().map(|_| "provider");
+            CatalogSource::CloudCode => {
+                model.context = self.max_tokens.or(model.context);
+                model.output_limit = self.max_output_tokens.or(model.output_limit);
+                model.vision = self.supports_images.or(model.vision);
+                model.reasoning = self.supports_thinking.or(model.reasoning);
+            }
+            CatalogSource::OpenRouter => {
+                model.input_modalities = self.architecture.input_modalities.into_iter().collect();
+                model.output_modalities = self.architecture.output_modalities.into_iter().collect();
+                let has = |word: &str| self.supported_parameters.iter().any(|w| w == word);
+                if !self.supported_parameters.is_empty() {
+                    model.tool_call = Some(has("tools"));
+                    model.reasoning = Some(has("reasoning"));
+                }
+                model.context = self.top_provider.context_length.or(model.context);
+                if has("reasoning") || has("reasoning_effort") {
+                    model.effort_configurable = Some(true);
+                }
+                model.pricing = self.pricing.per_million();
+                model.pricing_source = model.pricing.as_ref().map(|_| PricingSource::Provider);
+            }
+            CatalogSource::ModelsDev(_) | CatalogSource::Copilot | CatalogSource::Ollama => {}
         }
-        _ => {}
+        model
     }
-    model
 }
 
-fn price(v: &Value, fields: [&str; 4], scale: f64) -> Option<Value> {
-    let mut out = rates(v, fields, scale)?;
-    out["tiers"] = json!([]);
-    Some(out)
+/// The rates that a person wrote for a model, or one tier of them.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Rates {
+    #[serde(deserialize_with = "rate")]
+    input: Option<f64>,
+    #[serde(deserialize_with = "rate")]
+    output: Option<f64>,
+    #[serde(deserialize_with = "rate")]
+    cache_read: Option<f64>,
+    #[serde(deserialize_with = "rate")]
+    cache_write: Option<f64>,
+    #[serde(deserialize_with = "rate")]
+    cache_write_5m: Option<f64>,
+    #[serde(deserialize_with = "rate")]
+    cache_write_1h: Option<f64>,
+    #[serde(deserialize_with = "rows")]
+    tiers: Vec<Self>,
+    #[serde(deserialize_with = "count")]
+    above_tokens: Option<u64>,
 }
 
-fn rates(v: &Value, fields: [&str; 4], scale: f64) -> Option<Value> {
-    let read = |key| {
-        v[key]
-            .as_f64()
-            .or_else(|| v[key].as_str().and_then(|s| s.parse().ok()))
-            .filter(|n| n.is_finite() && *n >= 0.0)
-            .map(|n| n * scale)
-            .filter(|n| n.is_finite())
-    };
-    let mut out = json!({"input":read(fields[0])?,"output":read(fields[1])?});
-    for (wire, key) in fields[2..].iter().zip(["cache_read", "cache_write"]) {
-        if let Some(rate) = read(*wire)
-            && let Some(out) = out.as_object_mut()
-        {
-            out.insert(key.into(), json!(rate));
+fn rate<'de, D: Deserializer<'de>>(from: D) -> Result<Option<f64>, D::Error> {
+    Ok(number(from)?.filter(|n| *n >= 0.0))
+}
+
+/// The rates in a configuration. `None` without an input and an output rate.
+pub fn configured_rates<'de, D>(from: D) -> Result<Option<Pricing>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    object(from).map(Rates::pricing)
+}
+
+impl Rates {
+    fn pricing(self) -> Option<Pricing> {
+        let rates = self;
+        let tiers = rates.tiers.into_iter().filter_map(|tier| {
+            Some(PricingTier {
+                input: tier.input,
+                output: tier.output,
+                cache_read: tier.cache_read,
+                cache_write: tier.cache_write,
+                cache_write_5m: tier.cache_write_5m,
+                cache_write_1h: tier.cache_write_1h,
+                above_tokens: tier.above_tokens?,
+            })
+        });
+        let tiers: Vec<_> = tiers.collect();
+        Some(Pricing {
+            cache_read: rates.cache_read,
+            cache_write: rates.cache_write,
+            cache_write_5m: rates.cache_write_5m,
+            cache_write_1h: rates.cache_write_1h,
+            tiers: (!tiers.is_empty()).then_some(tiers),
+            ..Pricing::new(rates.input?, rates.output?)
+        })
+    }
+}
+
+/// The models of the models.dev subset, by provider and by id.
+type KnownModels = BTreeMap<String, BTreeMap<String, KnownModel>>;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct KnownModel {
+    name: Option<String>,
+    family: Option<String>,
+    limit: KnownLimit,
+    tool_call: Option<bool>,
+    reasoning: Option<bool>,
+    reasoning_options: Vec<ReasoningOption>,
+    modalities: KnownModalities,
+    knowledge: Option<String>,
+    release_date: Option<String>,
+    status: Option<String>,
+    cost: Option<Cost>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct KnownLimit {
+    context: u64,
+    input: u64,
+    output: u64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct KnownModalities {
+    input: Vec<String>,
+    output: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReasoningOption {
+    r#type: String,
+    #[serde(default)]
+    values: Vec<String>,
+}
+
+/// USD for a million tokens.
+#[derive(Debug, Deserialize)]
+struct Cost {
+    input: f64,
+    output: f64,
+    cache_read: Option<f64>,
+    cache_write: Option<f64>,
+    #[serde(default)]
+    tiers: Vec<CostTier>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CostTier {
+    input: f64,
+    output: f64,
+    cache_read: Option<f64>,
+    cache_write: Option<f64>,
+    tier: TierStart,
+}
+
+#[derive(Debug, Deserialize)]
+struct TierStart {
+    r#type: String,
+    size: u64,
+}
+
+impl KnownModel {
+    fn model(&self, id: &str) -> Model {
+        let options = |kind: &'static str| {
+            let options = self.reasoning_options.iter();
+            options.filter(move |option| option.r#type == kind)
+        };
+        let known = |count: u64| (count > 0).then_some(count);
+        Model {
+            name: id.into(),
+            label: self.name.clone(),
+            family: self.family.clone(),
+            context: known(self.limit.context),
+            input_limit: known(self.limit.input),
+            output_limit: known(self.limit.output),
+            tool_call: self.tool_call,
+            reasoning: self.reasoning,
+            effort_options: options("effort").flat_map(|o| o.values.clone()).collect(),
+            budget_tokens: options("budget_tokens").next().is_some(),
+            input_modalities: self.modalities.input.iter().cloned().collect(),
+            output_modalities: self.modalities.output.iter().cloned().collect(),
+            pricing: self.cost.as_ref().map(|cost| cost.pricing(id)),
+            knowledge_cutoff: self.knowledge.clone(),
+            release_date: self.release_date.clone(),
+            deprecated: self.status.as_deref() == Some("deprecated"),
+            ..Model::default()
         }
     }
-    Some(out)
+}
+
+impl Cost {
+    /// Only a Claude model gets the tiers.
+    fn pricing(&self, id: &str) -> Pricing {
+        let tiers = self.tiers.iter().filter(|cost| {
+            id.starts_with("claude-") && cost.tier.r#type == "context" && cost.tier.size > 0
+        });
+        let tiers = tiers.map(|cost| PricingTier {
+            input: Some(cost.input),
+            output: Some(cost.output),
+            cache_read: cost.cache_read,
+            cache_write: cost.cache_write,
+            ..PricingTier::new(cost.tier.size)
+        });
+        Pricing {
+            cache_read: self.cache_read,
+            cache_write: self.cache_write,
+            tiers: Some(tiers.collect()),
+            ..Pricing::new(self.input, self.output)
+        }
+    }
 }
 
 const MODEL_FRAME: &[u8] = include_bytes!("models.dev.gen.json.zst");
@@ -524,14 +924,14 @@ const MODEL_BYTES: usize = include_bytes!("models.dev.json").len();
     clippy::expect_used,
     reason = "the models.dev subset is embedded at compile time and a test reads it"
 )]
-static MODELS: LazyLock<Value> = LazyLock::new(|| {
+static MODELS: LazyLock<KnownModels> = LazyLock::new(|| {
     let decoded = vis_codec::compression::decompress(MODEL_FRAME, MODEL_BYTES)
         .expect("compressed models.dev subset");
     serde_json::from_slice(&decoded).expect("pinned models.dev subset")
 });
 
 #[derive(Clone, Debug)]
-pub struct Catalog(&'static LazyLock<Value>);
+pub struct Catalog(&'static LazyLock<KnownModels>);
 impl Default for Catalog {
     fn default() -> Self {
         Self(&MODELS)
@@ -547,61 +947,11 @@ impl Catalog {
             CatalogSource::CloudCode => "google",
             _ => "",
         };
-        let rows = &self.0[source];
-        let normalized = id.replace('.', "-");
-        let v = rows
-            .get(id)
-            .or_else(|| rows.get(&normalized))
-            .unwrap_or(&Value::Null);
-        let mut model = Model {
-            name: id.into(),
-            label: text(&v["name"]),
-            family: text(&v["family"]),
-            context: positive(&v["limit"]["context"]),
-            input_limit: positive(&v["limit"]["input"]),
-            output_limit: positive(&v["limit"]["output"]),
-            tool_call: v["tool_call"].as_bool(),
-            reasoning: v["reasoning"].as_bool(),
-            input_modalities: strings(&v["modalities"]["input"]).collect(),
-            output_modalities: strings(&v["modalities"]["output"]).collect(),
-            knowledge_cutoff: text(&v["knowledge"]),
-            release_date: text(&v["release_date"]),
-            deprecated: v["status"] == "deprecated",
-            ..Model::default()
-        };
-        let keys = ["input", "output", "cache_read", "cache_write"];
-        let cost = &v["cost"];
-        model.pricing = price(cost, keys, 1.0).map(|mut pricing| {
-            if id.starts_with("claude-") {
-                pricing["tiers"] = cost["tiers"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|row| row["tier"]["type"] == "context")
-                    .filter_map(|row| {
-                        let above = positive(&row["tier"]["size"])?;
-                        let mut tier = rates(row, keys, 1.0)?;
-                        tier["above_tokens"] = json!(above);
-                        Some(tier)
-                    })
-                    .collect();
-            }
-            pricing
-        });
-        model.effort_options = v["reasoning_options"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|v| v["type"] == "effort")
-            .flat_map(|v| strings(&v["values"]))
-            .collect();
-        model.budget_tokens = v["reasoning_options"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|v| v["type"] == "budget_tokens");
+        let known = self.0.get(source);
+        let known = known.and_then(|rows| rows.get(id).or_else(|| rows.get(&id.replace('.', "-"))));
+        let mut model = known.map_or_else(|| Model::from_name(id), |known| known.model(id));
         seed(preset, &mut model);
-        model.pricing_source = model.pricing.as_ref().map(|_| "catalog");
+        model.pricing_source = model.pricing.as_ref().map(|_| PricingSource::Catalog);
         model
     }
 
@@ -680,8 +1030,19 @@ fn seed(p: Preset, m: &mut Model) {
         if m.name == "gpt-6-luna" {
             m.effort_options.insert(0, "none".into());
         }
-        m.pricing = Some(
-            json!({"input":rates[0],"output":rates[1],"cache_read":rates[2],"cache_write":rates[3],"tiers":[{"above_tokens":272_000,"input":wide[0],"output":wide[1],"cache_read":wide[2],"cache_write":wide[3]}]}),
-        );
+        let [input, output, cache_read, cache_write] = rates;
+        let [wide_input, wide_output, wide_read, wide_write] = wide;
+        m.pricing = Some(Pricing {
+            cache_read: Some(cache_read),
+            cache_write: Some(cache_write),
+            tiers: Some(vec![PricingTier {
+                input: Some(wide_input),
+                output: Some(wide_output),
+                cache_read: Some(wide_read),
+                cache_write: Some(wide_write),
+                ..PricingTier::new(272_000)
+            }]),
+            ..Pricing::new(input, output)
+        });
     }
 }

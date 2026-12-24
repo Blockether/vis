@@ -5,9 +5,8 @@
 //! reads. A file that does not match the pin is never replaced, so a model
 //! someone built by hand or from another checkout stays where it is.
 
-use crate::assets::{Transfer, field, pinned};
-use crate::catalog;
-use serde_json::Value;
+use crate::assets::{Transfer, pinned};
+use crate::catalog::{self, Classifier, Pin};
 use std::{
     fs::{self, OpenOptions},
     io,
@@ -16,8 +15,7 @@ use std::{
 
 /// The model file, relative to `<home>/models`.
 fn destination(home: &Path) -> PathBuf {
-    home.join("models")
-        .join(field(catalog::injection(), "file"))
+    home.join("models").join(&catalog::injection().file)
 }
 
 /// Download the pinned classifier into the model tree. Returns its path and the
@@ -26,13 +24,14 @@ fn destination(home: &Path) -> PathBuf {
 /// The visible file appears only after the size and digest match, and a cached
 /// copy under `.vis-downloads` is reused instead of a second transfer.
 pub fn install(home: &Path) -> io::Result<(PathBuf, String)> {
-    let pin = catalog::injection();
+    let model = catalog::injection();
     let destination = destination(home);
-    install_pin(pin, &destination, Transfer::default())?;
-    Ok((destination, field(pin, "sha256").to_owned()))
+    install_pin(model, &destination, Transfer::default())?;
+    Ok((destination, model.sha256.clone()))
 }
 
-fn install_pin(pin: &Value, destination: &Path, http: Transfer<'_>) -> io::Result<()> {
+fn install_pin(model: &Classifier, destination: &Path, http: Transfer<'_>) -> io::Result<()> {
+    let pin = &model.pin();
     if destination.exists() {
         return ensure_pinned(destination, pin);
     }
@@ -40,7 +39,7 @@ fn install_pin(pin: &Value, destination: &Path, http: Transfer<'_>) -> io::Resul
         .parent()
         .ok_or_else(|| io::Error::other("Invalid model directory"))?;
     fs::create_dir_all(parent)?;
-    let partials = parent.join(".vis-downloads").join(field(pin, "id"));
+    let partials = parent.join(".vis-downloads").join(&model.id);
     fs::create_dir_all(&partials)?;
     // Keep the lock file so two gateways always lock the same file.
     let lock = OpenOptions::new()
@@ -70,7 +69,7 @@ fn install_pin(pin: &Value, destination: &Path, http: Transfer<'_>) -> io::Resul
     }
 }
 
-fn ensure_pinned(path: &Path, pin: &Value) -> io::Result<()> {
+fn ensure_pinned(path: &Path, pin: &Pin) -> io::Result<()> {
     if pinned(path, pin)? {
         return Ok(());
     }
@@ -85,7 +84,6 @@ mod tests {
     use super::*;
     use crate::assets::loopback;
     use crate::nonce;
-    use serde_json::json;
     use std::{
         io::{BufRead, Write},
         net::TcpListener,
@@ -101,9 +99,14 @@ mod tests {
         home
     }
 
-    fn pin(url: &str) -> Value {
-        json!({"id":"fixture", "file":"injection.vbrt", "bytes":BODY.len(),
-            "sha256":sha256_hex(BODY), "url":url})
+    fn pin(url: &str) -> Classifier {
+        Classifier {
+            id: "fixture".into(),
+            file: "injection.vbrt".into(),
+            url: url.into(),
+            bytes: Some(BODY.len() as u64),
+            sha256: sha256_hex(BODY),
+        }
     }
 
     /// Answer one plain HTTP request on loopback and record what arrived.

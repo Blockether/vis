@@ -711,7 +711,7 @@ async fn a_revoked_package_never_comes_back() {
                 .unwrap()
                 .declarations
                 .clone();
-            assert!(rows.iter().all(|row| row["name"] != "sealed"), "{rows:?}");
+            assert!(rows.iter().all(|row| row.name != "sealed"), "{rows:?}");
         }
     }))
     .await;

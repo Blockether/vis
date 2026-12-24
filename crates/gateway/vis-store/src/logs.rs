@@ -5,11 +5,11 @@
 //! Log maintenance deletes old files, so a reader must accept a missing file.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use vis_contract::open::Object;
 
 /// The folder of the routing trace files in a dated log folder.
 pub const ROUTING: &str = "routing";
@@ -22,7 +22,7 @@ pub struct RoutingLine {
     pub turn_id: String,
     pub iteration_id: String,
     pub position: i64,
-    pub event: Value,
+    pub event: Object,
 }
 
 /// The UTC date `YYYY-MM-DD` of a Unix time in milliseconds.
@@ -134,8 +134,8 @@ pub fn read_routing(
     root: &Path,
     session: &str,
     iterations: &BTreeSet<String>,
-) -> BTreeMap<String, Vec<Value>> {
-    let mut found = BTreeMap::<String, Vec<(i64, Value)>>::new();
+) -> BTreeMap<String, Vec<Object>> {
+    let mut found = BTreeMap::<String, Vec<(i64, Object)>>::new();
     if iterations.is_empty() {
         return BTreeMap::new();
     }
@@ -198,7 +198,10 @@ mod tests {
             turn_id: "t1".into(),
             iteration_id: iteration.into(),
             position,
-            event: json!({"event/type":"llm.routing/provider-retry","n":position}),
+            event: Object::from_iter([
+                ("event/type".into(), json!("llm.routing/provider-retry")),
+                ("n".into(), json!(position)),
+            ]),
         };
         append_routing(&root, &[line("i1", 1, 1_796_601_600_000), line("i2", 0, 0)]).unwrap();
         append_routing(&root, &[line("i1", 0, 1_796_601_599_000)]).unwrap();

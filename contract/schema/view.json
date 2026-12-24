@@ -749,6 +749,16 @@
         "channel_ids"
       ]
     },
+    "input_reason": {
+      "description": "How a form closed: a person sent it or cancelled it, its owner stopped, or its time ended.",
+      "type": "string",
+      "enum": [
+        "submitted",
+        "cancelled",
+        "interrupted",
+        "timeout"
+      ]
+    },
     "answer": {
       "type": "object",
       "additionalProperties": false,
@@ -757,7 +767,7 @@
           "type": "boolean"
         },
         "reason": {
-          "$ref": "common.json#/$defs/non_blank_string"
+          "$ref": "#/$defs/input_reason"
         },
         "request_id": {
           "$ref": "common.json#/$defs/non_blank_string"
@@ -768,26 +778,7 @@
             "minLength": 1
           },
           "additionalProperties": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            ]
+            "$ref": "#/$defs/input_value"
           }
         }
       },
@@ -1105,6 +1096,13 @@
         "target"
       ]
     },
+    "diff_side": {
+      "description": "The old or the new side of a diff.",
+      "enum": [
+        "old",
+        "new"
+      ]
+    },
     "anchor": {
       "description": "The diff lines that a thread belongs to: the file path, the old or new side and the 1-based line on that side. For a range of lines, start_line is the first line and line is the last line. start_side is the side of the first line when it is not side. The thread shows below the last line.",
       "type": "object",
@@ -1114,17 +1112,11 @@
           "$ref": "common.json#/$defs/non_blank_string"
         },
         "side": {
-          "enum": [
-            "old",
-            "new"
-          ]
+          "$ref": "#/$defs/diff_side"
         },
         "start_side": {
           "description": "The side of start_line when the range starts on the other side, as in a change from a removed line to an added line.",
-          "enum": [
-            "old",
-            "new"
-          ]
+          "$ref": "#/$defs/diff_side"
         },
         "start_line": {
           "description": "The first line of a range. On the same side, it is not after line.",

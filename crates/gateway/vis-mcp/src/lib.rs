@@ -19,7 +19,8 @@ pub use http::{HttpMcp, Prover};
 pub mod stdio;
 
 use features::Features;
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use std::{
     future::poll_fn,
     sync::{
@@ -28,7 +29,8 @@ use std::{
     },
     task::Poll,
 };
-use vis_gateway_core::mcp::rpc::invalid_response as invalid;
+use vis_contract::foreign::{self, count, fields, filled, integer, words};
+use vis_gateway_core::mcp::rpc::{Message, invalid_response as invalid};
 use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, Catalog, Connection, fault},
@@ -193,16 +195,42 @@ fn initialize_parameters(features: &Features) -> Value {
     json!({"protocolVersion":PROTOCOL,"capabilities":features.capabilities(),"clientInfo":{"name":"vis","version":"0.1.0"}})
 }
 
+/// What a server says about itself, in the answer to `initialize` or `server/discover`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Info {
+    #[serde(deserialize_with = "filled")]
+    protocol_version: Option<String>,
+    #[serde(deserialize_with = "words")]
+    supported_versions: Vec<String>,
+    #[serde(deserialize_with = "fields")]
+    capabilities: Option<Map<String, Value>>,
+}
+
+/// Why a request to a server failed.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Cause {
+    #[serde(rename = "type", deserialize_with = "filled")]
+    kind: Option<String>,
+    /// The HTTP status of the server.
+    #[serde(deserialize_with = "count")]
+    upstream_status: Option<u64>,
+    /// The JSON-RPC error of the server.
+    #[serde(deserialize_with = "integer")]
+    rpc_code: Option<i64>,
+}
+
+impl Cause {
+    fn of(error: &ApiError) -> Self {
+        foreign::view(error.fields())
+    }
+}
+
 /// An unsolicited request has no person who can answer it. The roots of the
 /// connection answer `roots/list` when the client declared roots.
-fn unsolicited(frame: &Value, features: &Features) -> Option<Value> {
-    let method = frame.get("method")?.as_str()?;
-    let id = frame.get("id")?;
-    if !(id.is_string() || id.is_number())
-        || frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
-    {
-        return None;
-    }
+fn unsolicited(message: &Message, features: &Features) -> Option<Value> {
+    let (method, id) = message.request()?;
     let result = match method {
         features::ELICITATION => Some(json!({"action":"cancel"})),
         features::SAMPLING if features.declares(method) => {
@@ -218,14 +246,16 @@ fn unsolicited(frame: &Value, features: &Features) -> Option<Value> {
     ))
 }
 
-async fn initial_request(rpc: &dyn Rpc) -> Result<Value, ApiError> {
-    rpc.send("initialize", initialize_parameters(rpc.features()), true)
+async fn initial_request(rpc: &dyn Rpc) -> Result<Info, ApiError> {
+    let params = initialize_parameters(rpc.features());
+    rpc.send("initialize", params, true)
         .await
+        .map(foreign::view)
 }
 
 async fn connect_initialized(
     rpc: Arc<dyn Rpc>,
-    info: Result<Value, ApiError>,
+    info: Result<Info, ApiError>,
 ) -> Result<Arc<dyn Connection>, ApiError> {
     let catalog = handshake(&*rpc, info).await;
     connected(rpc, catalog)
@@ -246,9 +276,9 @@ fn connected(
     Ok(Arc::new(Connected { rpc, catalog }))
 }
 
-async fn handshake(rpc: &dyn Rpc, info: Result<Value, ApiError>) -> Result<Catalog, ApiError> {
+async fn handshake(rpc: &dyn Rpc, info: Result<Info, ApiError>) -> Result<Catalog, ApiError> {
     let info = info?;
-    let version = info["protocolVersion"].as_str().unwrap_or(PROTOCOL);
+    let version = info.protocol_version.as_deref().unwrap_or(PROTOCOL);
     if !matches!(
         version,
         "2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05"
@@ -265,44 +295,54 @@ async fn handshake(rpc: &dyn Rpc, info: Result<Value, ApiError>) -> Result<Catal
     read_catalog(rpc, &info).await
 }
 
-async fn read_catalog(rpc: &dyn Rpc, info: &Value) -> Result<Catalog, ApiError> {
+async fn read_catalog(rpc: &dyn Rpc, info: &Info) -> Result<Catalog, ApiError> {
     let mut catalog = Catalog::default();
     for (capability, target) in [
         ("tools", &mut catalog.tools),
         ("resources", &mut catalog.resources),
         ("prompts", &mut catalog.prompts),
     ] {
-        if info["capabilities"].get(capability).is_some() {
-            let method = format!("{capability}/list");
-            let mut cursor = None;
-            for _ in 0..64 {
-                let params = cursor
-                    .as_ref()
-                    .map_or_else(|| json!({}), |cursor| json!({"cursor":cursor}));
-                let page = rpc.send(&method, params, true).await?;
-                let rows = page
-                    .get(capability)
-                    .and_then(Value::as_array)
-                    .ok_or_else(invalid)?;
-                if target.len() + rows.len() > 4096 {
-                    return Err(limit());
-                }
-                target.extend(rows.iter().cloned());
-                match page["nextCursor"].as_str().filter(|s| !s.is_empty()) {
-                    None => {
-                        cursor = None;
-                        break;
-                    }
-                    Some(next) if cursor.as_deref() != Some(next) => cursor = Some(next.to_owned()),
-                    _ => return Err(invalid()),
-                }
-            }
-            if cursor.is_some() {
-                return Err(limit());
-            }
+        let mut offered = info.capabilities.iter();
+        if offered.any(|names| names.contains_key(capability)) {
+            *target = read_pages(rpc, capability).await?;
         }
     }
     Ok(catalog)
+}
+
+/// All rows of one list of the server.
+async fn read_pages(rpc: &dyn Rpc, capability: &str) -> Result<Vec<Value>, ApiError> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Next {
+        #[serde(rename = "nextCursor", deserialize_with = "filled")]
+        cursor: Option<String>,
+    }
+    let method = format!("{capability}/list");
+    let mut rows = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..64 {
+        let params = cursor
+            .as_ref()
+            .map_or_else(|| json!({}), |cursor| json!({"cursor":cursor}));
+        let mut page = rpc.send(&method, params, true).await?;
+        let Some(Value::Array(more)) = page.get_mut(capability).map(Value::take) else {
+            return Err(invalid());
+        };
+        if rows.len() + more.len() > 4096 {
+            return Err(limit());
+        }
+        rows.extend(more);
+        let next = foreign::view::<Next>(&page).cursor;
+        if next.is_none() {
+            return Ok(rows);
+        }
+        if next == cursor {
+            return Err(invalid());
+        }
+        cursor = next;
+    }
+    Err(limit())
 }
 
 fn limit() -> ApiError {

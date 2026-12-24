@@ -7,21 +7,33 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
 };
+use vis_contract::{
+    nullable::Nullable,
+    open::Object,
+    settings::{
+        Setting, SettingApplies, SettingEditor, SettingInheritance, SettingScope, SettingSource,
+        SettingType, SoundPresets,
+    },
+};
 
 pub type Values = BTreeMap<String, Value>;
-pub const SCOPES: [&str; 3] = ["global", "project", "session"];
+pub const SCOPES: [SettingScope; 3] = [
+    SettingScope::Global,
+    SettingScope::Project,
+    SettingScope::Session,
+];
 
 fn yes() -> bool {
     true
 }
-fn global() -> Vec<String> {
-    vec!["global".into()]
+fn global() -> Vec<SettingScope> {
+    vec![SettingScope::Global]
 }
 fn vis() -> String {
     "vis".into()
 }
-fn overridable() -> String {
-    "override".into()
+const fn overridable() -> SettingInheritance {
+    SettingInheritance::Override
 }
 
 /// The serializable part of a setting registration. The host owns its callbacks.
@@ -31,20 +43,20 @@ pub struct SettingSpec {
     pub label: String,
     pub description: Option<String>,
     #[serde(rename = "type")]
-    pub kind: String,
+    pub kind: SettingType,
     pub default: Value,
     #[serde(default = "global")]
-    pub scopes: Vec<String>,
+    pub scopes: Vec<SettingScope>,
     #[serde(default = "vis")]
     pub owner: String,
     #[serde(default = "overridable")]
-    pub inheritance: String,
+    pub inheritance: SettingInheritance,
     pub group: Option<String>,
     pub parent: Option<String>,
     pub choices: Option<Vec<String>>,
     pub channels: Option<Vec<String>>,
-    pub editor: Option<String>,
-    pub editor_options: Option<Value>,
+    pub editor: Option<SettingEditor>,
+    pub editor_options: Option<Object>,
     #[serde(default)]
     pub is_experimental: bool,
     #[serde(default)]
@@ -55,24 +67,6 @@ pub struct SettingSpec {
     pub is_settings: bool,
 }
 
-fn list(value: &Value) -> Option<Vec<String>> {
-    value
-        .as_array()?
-        .iter()
-        .map(|s| Some(s.as_str()?.to_owned()))
-        .collect()
-}
-
-fn text(value: &Value, key: &str) -> Option<Option<String>> {
-    crate::providers::field(value.get(key).unwrap_or(&Value::Null), |v| {
-        v.as_str().map(str::to_owned)
-    })
-}
-
-fn optional_list(value: &Value, key: &str) -> Option<Option<Vec<String>>> {
-    crate::providers::field(value.get(key).unwrap_or(&Value::Null), list)
-}
-
 /// Built-in declarations, in registry traversal order.
 pub fn builtins() -> &'static [SettingSpec] {
     #[expect(
@@ -80,13 +74,9 @@ pub fn builtins() -> &'static [SettingSpec] {
         reason = "the build embeds these declarations and the tests read them"
     )]
     static SPECS: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| {
-        let raw: Value = super::read_generated(include_bytes!("builtins.gen.json.zst"));
-        raw.as_array()
-            .expect("Setting declarations")
-            .iter()
-            .map(|row| SettingSpec::parse(row, None).expect("Setting declaration"))
-            .map(windows_shell)
-            .collect()
+        let raw = super::read_generated(include_bytes!("builtins.gen.json.zst"));
+        let specs: Vec<SettingSpec> = serde_json::from_value(raw).expect("Setting declarations");
+        specs.into_iter().map(windows_shell).collect()
     });
     &SPECS
 }
@@ -116,68 +106,20 @@ impl SettingSpec {
     /// Read one row from a reviewed package. The package owns the setting;
     /// only its bound read and write callbacks can make it external.
     pub fn extension(row: &Value, owner: &str, external: bool) -> Option<Self> {
-        Self::parse(row, Some((owner, external)))
+        let mut fields = row.as_object()?.clone();
+        fields.entry("type").or_insert_with(|| "boolean".into());
+        fields.insert("owner".into(), owner.into());
+        fields.insert("is_external".into(), external.into());
+        serde_json::from_value(Value::Object(fields)).ok()
     }
 
-    fn parse(value: &Value, package: Option<(&str, bool)>) -> Option<Self> {
-        let fields = value.as_object()?;
-        let required = |key| fields.get(key)?.as_str().map(str::to_owned);
-        let flag = |key, absent| match fields.get(key) {
-            Some(v) => v.as_bool(),
-            None => Some(absent),
-        };
-        let kind = match fields.get("type") {
-            None if package.is_some() => "boolean".into(),
-            _ => required("type")?,
-        };
-        let (owner, is_external) = match package {
-            Some((owner, external)) => (owner.to_owned(), external),
-            None => (
-                match fields.get("owner") {
-                    Some(v) => v.as_str()?.to_owned(),
-                    None => vis(),
-                },
-                flag("is_external", false)?,
-            ),
-        };
-        Some(Self {
-            id: required("id")?,
-            label: required("label")?,
-            description: text(value, "description")?,
-            kind,
-            default: fields.get("default")?.clone(),
-            scopes: match fields.get("scopes") {
-                Some(v) => list(v)?,
-                None => global(),
-            },
-            owner,
-            inheritance: match fields.get("inheritance") {
-                Some(v) => v.as_str()?.to_owned(),
-                None => overridable(),
-            },
-            group: text(value, "group")?,
-            parent: text(value, "parent")?,
-            choices: optional_list(value, "choices")?,
-            channels: optional_list(value, "channels")?,
-            editor: text(value, "editor")?,
-            editor_options: fields
-                .get("editor_options")
-                .filter(|v| !v.is_null())
-                .cloned(),
-            is_experimental: flag("is_experimental", false)?,
-            is_secret: flag("is_secret", false)?,
-            is_external,
-            is_settings: flag("is_settings", true)?,
-        })
-    }
-
-    pub fn allows(&self, scope: &str) -> bool {
-        self.scopes.iter().any(|s| s == scope)
+    pub fn allows(&self, scope: SettingScope) -> bool {
+        self.scopes.contains(&scope)
     }
     pub fn coerce(&self, v: &Value) -> Option<Value> {
         let token = v.as_str().map(|s| s.trim().to_ascii_lowercase());
-        match self.kind.as_str() {
-            "boolean" => v
+        match self.kind {
+            SettingType::Boolean => v
                 .as_bool()
                 .or(match token.as_deref() {
                     Some("1" | "true" | "yes" | "on") => Some(true),
@@ -185,7 +127,7 @@ impl SettingSpec {
                     _ => None,
                 })
                 .map(Value::from),
-            "enum" => {
+            SettingType::Enum => {
                 let choices = self.choices.as_deref().unwrap_or_default();
                 let token = token.or_else(|| {
                     if choices.iter().any(|c| c == "fast") && choices.iter().any(|c| c == "normal")
@@ -201,7 +143,7 @@ impl SettingSpec {
                     .find(|c| c.eq_ignore_ascii_case(&token))
                     .map(|c| Value::from(c.clone()))
             }
-            "string" => {
+            SettingType::String => {
                 let s = v
                     .as_str()
                     .map(|s| s.trim().to_owned())
@@ -210,26 +152,27 @@ impl SettingSpec {
                     && !s.chars().any(|c| c <= '\u{001f}' || c == '\u{007f}'))
                 .then(|| Value::from(s))
             }
-            "object" if self.object_problem(v).is_none() => Some(v.clone()),
-            _ => None,
+            SettingType::Object => self.object_problem(v).is_none().then(|| v.clone()),
+            // No declaration can have these types.
+            SettingType::Number | SettingType::Array => None,
         }
     }
 
     pub fn object_problem(&self, v: &Value) -> Option<String> {
-        match self.editor.as_deref() {
-            Some("models") if !validate_setting_value("models_value", v) => Some(
+        match self.editor {
+            Some(SettingEditor::Models) if !validate_setting_value("models_value", v) => Some(
                 "Choose a preset and a mode. Custom models must have distinct provider and model pairs.".into(),
             ),
-            Some("presets") => presets_problem(v),
+            Some(SettingEditor::Presets) => presets_problem(v),
             _ if !v.is_object() && !v.is_array() => Some("Choose a valid setting value".into()),
             _ => None,
         }
     }
 
     fn denial(&self, v: &Value) -> bool {
-        self.inheritance == "restrict"
+        self.inheritance == SettingInheritance::Restrict
             && (v == false
-                || (self.kind == "enum"
+                || (self.kind == SettingType::Enum
                     && self
                         .choices
                         .as_ref()
@@ -242,41 +185,33 @@ pub const SOUND_SLOTS: [&str; 3] = ["finish", "input", "error"];
 pub const SOUND_BUILTINS: [&str; 5] = ["classic", "glass", "soft", "minimal", "bright"];
 fn presets_problem(v: &Value) -> Option<String> {
     const INVALID: &str = "A preset needs a name of 1 to 60 characters and text for each sound.";
-    let Some(presets) = v["custom"]
-        .as_array()
-        .filter(|_| validate_setting_value("presets_value", v))
-    else {
+    let presets = SoundPresets::deserialize(v)
+        .ok()
+        .filter(|_| validate_setting_value("presets_value", v));
+    let Some(SoundPresets { active, custom }) = presets else {
         return Some(INVALID.into());
     };
     let mut names = BTreeSet::new();
-    for preset in presets {
-        let Some(name) = preset["name"].as_str() else {
-            return Some(INVALID.into());
-        };
+    for preset in &custom {
+        let name = &preset.name;
         let folded = name.trim().to_lowercase();
         if SOUND_BUILTINS.contains(&folded.as_str()) {
             return Some(format!("A built-in preset is already called {name}."));
         }
-        if !names.insert(folded.clone()) {
+        if let Some(folded) = names.replace(folded) {
             return Some(format!("Two presets are called {folded}."));
         }
-        for slot in preset["slots"]
-            .as_object()
-            .into_iter()
-            .flat_map(serde_json::Map::keys)
+        if let Some(slot) = preset
+            .slots
+            .keys()
+            .find(|slot| !SOUND_SLOTS.contains(&slot.as_str()))
         {
-            if !SOUND_SLOTS.contains(&slot.as_str()) {
-                return Some(format!("Preset {name} has an unknown sound: {slot}."));
-            }
+            return Some(format!("Preset {name} has an unknown sound: {slot}."));
         }
     }
-    let Some(active) = v["active"].as_str() else {
-        return Some(INVALID.into());
-    };
-    if !SOUND_BUILTINS.contains(&active) && !presets.iter().any(|preset| preset["name"] == active) {
-        return Some(format!("No preset is called {active}."));
-    }
-    None
+    let is_known = SOUND_BUILTINS.contains(&active.as_str())
+        || custom.iter().any(|preset| preset.name == active);
+    (!is_known).then(|| format!("No preset is called {active}."))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -285,20 +220,20 @@ pub struct AccessField {
     pub section: &'static str,
     pub key: &'static str,
     label: &'static str,
-    kind: &'static str,
-    editor: &'static str,
+    kind: SettingType,
+    editor: SettingEditor,
     description: Option<&'static str>,
     parent: bool,
 }
 macro_rules! access {
-    ($id:literal, $sec:literal, $key:literal, $label:literal, $kind:literal, $editor:literal, $desc:expr, $parent:literal) => {
+    ($id:literal, $sec:literal, $key:literal, $label:literal, $kind:ident, $editor:ident, $desc:expr, $parent:literal) => {
         AccessField {
             id: $id,
             section: $sec,
             key: $key,
             label: $label,
-            kind: $kind,
-            editor: $editor,
+            kind: SettingType::$kind,
+            editor: SettingEditor::$editor,
             description: $desc,
             parent: $parent,
         }
@@ -310,8 +245,8 @@ pub const ACCESS: [AccessField; 8] = [
         "filesystem",
         "roots",
         "Filesystem roots",
-        "array",
-        "paths",
+        Array,
+        Paths,
         Some("Folders that Vis can use besides the current project."),
         false
     ),
@@ -320,8 +255,8 @@ pub const ACCESS: [AccessField; 8] = [
         "jail",
         "enabled",
         "Process jail",
-        "boolean",
-        "switch",
+        Boolean,
+        Switch,
         None,
         false
     ),
@@ -330,8 +265,8 @@ pub const ACCESS: [AccessField; 8] = [
         "jail",
         "filesystem",
         "Filesystem access",
-        "object",
-        "filesystem",
+        Object,
+        Filesystem,
         None,
         true
     ),
@@ -340,8 +275,8 @@ pub const ACCESS: [AccessField; 8] = [
         "jail",
         "network",
         "Network access",
-        "object",
-        "network",
+        Object,
+        Network,
         None,
         true
     ),
@@ -350,8 +285,8 @@ pub const ACCESS: [AccessField; 8] = [
         "jail",
         "deny_exec",
         "Denied executables",
-        "array",
-        "list",
+        Array,
+        List,
         None,
         true
     ),
@@ -360,8 +295,8 @@ pub const ACCESS: [AccessField; 8] = [
         "jail",
         "keychain",
         "Keychain access",
-        "boolean",
-        "switch",
+        Boolean,
+        Switch,
         None,
         true
     ),
@@ -370,8 +305,8 @@ pub const ACCESS: [AccessField; 8] = [
         "tools",
         "allow",
         "Allowed tools",
-        "array",
-        "tools",
+        Array,
+        Tools,
         Some(
             "Only these tools of each extension in the list stay on. Lists of wider scopes also apply."
         ),
@@ -382,8 +317,8 @@ pub const ACCESS: [AccessField; 8] = [
         "tools",
         "deny",
         "Turned-off tools",
-        "array",
-        "tools",
+        Array,
+        Tools,
         Some("These tools are off. Lists of wider scopes also apply."),
         false
     ),
@@ -394,16 +329,18 @@ impl AccessField {
     }
     fn default(self) -> Value {
         match self.kind {
-            "boolean" => Value::Bool(false),
-            "array" => json!([]),
-            _ => json!({}),
+            SettingType::Boolean => Value::Bool(false),
+            SettingType::Array => json!([]),
+            SettingType::Enum | SettingType::Number | SettingType::Object | SettingType::String => {
+                json!({})
+            }
         }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Layer<'a> {
-    pub scope: &'a str,
+    pub scope: SettingScope,
     pub raw: &'a Value,
     pub stored: Option<&'a Values>,
 }
@@ -415,12 +352,12 @@ pub fn layers<'a>(
 ) -> Vec<Layer<'a>> {
     let mut layers = vec![
         Layer {
-            scope: "global",
+            scope: SettingScope::Global,
             raw: config.layer(Tier::GlobalYaml),
             stored: None,
         },
         Layer {
-            scope: "global",
+            scope: SettingScope::Global,
             raw: config.layer(Tier::State),
             stored: None,
         },
@@ -428,12 +365,12 @@ pub fn layers<'a>(
     if let Some(project) = project {
         layers.extend([
             Layer {
-                scope: "project",
+                scope: SettingScope::Project,
                 raw: config.layer(Tier::ProjectYaml),
                 stored: None,
             },
             Layer {
-                scope: "project",
+                scope: SettingScope::Project,
                 raw: project,
                 stored: None,
             },
@@ -441,7 +378,7 @@ pub fn layers<'a>(
     }
     if let Some(stored) = session {
         layers.push(Layer {
-            scope: "session",
+            scope: SettingScope::Session,
             raw: &Value::Null,
             stored: Some(stored),
         });
@@ -506,10 +443,10 @@ impl ShellSwitch {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedValue {
     pub value: Value,
-    pub source: String,
+    pub source: SettingSource,
     pub own: Option<Value>,
     pub inherited: Value,
-    pub inherited_source: String,
+    pub inherited_source: SettingSource,
 }
 
 fn resolve<'a>(
@@ -520,7 +457,7 @@ fn resolve<'a>(
     denies: impl Fn(&Value) -> bool,
 ) -> ResolvedValue {
     let mut value = default.clone();
-    let mut source = "default";
+    let mut source = SettingSource::Default;
     let mut inherited = value.clone();
     let mut inherited_source = source;
     let mut owned = None;
@@ -530,26 +467,42 @@ fn resolve<'a>(
             owned = picked.clone();
         }
         if let Some(next) = picked {
-            if source == "default" || source == layer.scope || !denies(&value) {
+            let scope = layer.scope.into();
+            let is_open = |source| source == SettingSource::Default || source == scope;
+            if is_open(source) || !denies(&value) {
                 value = next.clone();
-                source = layer.scope;
+                source = scope;
             }
-            if i != own
-                && (inherited_source == "default"
-                    || inherited_source == layer.scope
-                    || !denies(&inherited))
-            {
+            if i != own && (is_open(inherited_source) || !denies(&inherited)) {
                 inherited = next;
-                inherited_source = layer.scope;
+                inherited_source = scope;
             }
         }
     }
     ResolvedValue {
         value,
-        source: source.into(),
+        source,
         own: owned,
         inherited,
-        inherited_source: inherited_source.into(),
+        inherited_source,
+    }
+}
+
+impl ResolvedValue {
+    pub fn is_on(&self) -> bool {
+        self.value != false && !self.value.is_null()
+    }
+
+    /// The fields that a value gives to each row.
+    fn wire(&self, id: &str, label: &str, kind: SettingType, scope: SettingScope) -> Setting {
+        Setting {
+            scope: Some(scope),
+            source: Some(self.source),
+            is_override: Some(self.own.is_some()),
+            own_value: self.own.clone().into(),
+            inherited_source: Some(self.inherited_source),
+            ..Setting::new(id.into(), label.into(), kind)
+        }
     }
 }
 
@@ -584,7 +537,7 @@ impl ToggleRow {
         row.resolved.inherited_source = parent.source;
         row.resolved.own = row
             .spec
-            .allows("project")
+            .allows(SettingScope::Project)
             .then(|| overlay.toggle(&row.spec))
             .flatten();
         row
@@ -593,46 +546,46 @@ impl ToggleRow {
     pub fn current(&self) -> &ResolvedValue {
         &self.resolved
     }
-    pub fn wire(&self, scope: &str) -> Value {
+    pub fn wire(&self, scope: SettingScope) -> Setting {
         let spec = &self.spec;
         let v = &self.resolved;
-        let mut row = json!({"id":spec.id,"label":spec.label,"type":spec.kind,"scopes":spec.scopes,"scope":scope,"source":v.source,"is_override":v.own.is_some(),"is_experimental":spec.is_experimental,"own_value":if spec.is_secret { None } else { v.own.as_ref() }, "inherited_source":v.inherited_source, "applies":match spec.group.as_deref() { Some("skills"|"mcp"|"engines") => "next_call", Some("sounds") => "immediate", _ => "next_turn" },"editor":match spec.kind.as_str() { "boolean" => "switch", "string" if spec.is_secret => "secret", "string" => "text", "object" => spec.editor.as_deref().unwrap_or("models"), _ => "select" }});
-        for (k, value) in [
-            ("description", spec.description.as_ref()),
-            ("parent", spec.parent.as_ref()),
-        ] {
-            if let Some(value) = value
-                && let Some(row) = row.as_object_mut()
-            {
-                row.insert(k.into(), json!(value));
-            }
+        let mut row = v.wire(&spec.id, &spec.label, spec.kind, scope);
+        row.description.clone_from(&spec.description);
+        row.scopes = Some(spec.scopes.clone());
+        row.is_experimental = Some(spec.is_experimental);
+        row.applies = Some(match spec.group.as_deref() {
+            Some("skills" | "mcp" | "engines") => SettingApplies::NextCall,
+            Some("sounds") => SettingApplies::Immediate,
+            _ => SettingApplies::NextTurn,
+        });
+        row.editor = Some(match spec.kind {
+            SettingType::Boolean => SettingEditor::Switch,
+            SettingType::String if spec.is_secret => SettingEditor::Secret,
+            SettingType::String => SettingEditor::Text,
+            SettingType::Object => spec.editor.unwrap_or(SettingEditor::Models),
+            SettingType::Enum | SettingType::Number | SettingType::Array => SettingEditor::Select,
+        });
+        row.parent.clone_from(&spec.parent);
+        row.choices.clone_from(&spec.choices);
+        row.editor_options.clone_from(&spec.editor_options);
+        row.inheritance = Some(spec.inheritance).filter(|v| *v == SettingInheritance::Restrict);
+        row.max_length = (spec.kind == SettingType::String).then_some(4096);
+        if spec.is_secret {
+            row.own_value = Nullable::Null;
+        } else if !v.inherited.is_null() {
+            row.inherited_value = Nullable::Value(v.inherited.clone());
         }
-        if let Some(choices) = &spec.choices {
-            row["choices"] = json!(choices);
-        }
-        if let Some(options) = &spec.editor_options {
-            row["editor_options"] = options.clone();
-        }
-        if spec.inheritance == "restrict" {
-            row["inheritance"] = json!(spec.inheritance);
-        }
-        if spec.kind == "string" {
-            row["max_length"] = json!(4096);
-        }
-        if !spec.is_secret && !v.inherited.is_null() {
-            row["inherited_value"] = v.inherited.clone();
-        }
-        if spec.kind == "boolean" {
-            row["enabled"] = json!(v.value != false && !v.value.is_null());
+        if spec.kind == SettingType::Boolean {
+            row.enabled = Some(v.is_on());
         } else if spec.is_secret {
-            row["is_set"] = json!(v.value.as_str().is_some_and(|s| !s.is_empty()));
+            row.is_set = Some(v.value.as_str().is_some_and(|s| !s.is_empty()));
         } else {
-            row["value"] = v.value.clone();
+            row.value = Nullable::Value(v.value.clone());
         }
         row
     }
 
-    fn revision_data(&self, scope: &str, key: &[u8; 32]) -> Value {
+    fn revision_data(&self, scope: SettingScope, key: &[u8; 32]) -> Value {
         let s = &self.spec;
         let v = &self.resolved;
         let digest = |v: &Value| {
@@ -647,10 +600,10 @@ impl ToggleRow {
         };
         let mut row = json!({"id":s.id,"label":s.label,"type":s.kind,"scopes":s.scopes,"owner":s.owner,"inheritance":s.inheritance,"is_persist":true,"is_experimental":s.is_experimental,"is_settings":s.is_settings,"default":s.default,"scope":scope,"source":v.source,"is_override":v.own.is_some(),"value":digest(&v.value),"inherited_value":digest(&v.inherited),"inherited_source":v.inherited_source,"own_value":v.own.as_ref().map(digest)});
         for (k, value) in [
-            ("description", s.description.as_ref()),
-            ("parent", s.parent.as_ref()),
-            ("group", s.group.as_ref()),
-            ("editor", s.editor.as_ref()),
+            ("description", s.description.as_deref()),
+            ("parent", s.parent.as_deref()),
+            ("group", s.group.as_deref()),
+            ("editor", s.editor.map(SettingEditor::wire)),
         ] {
             if let Some(value) = value
                 && let Some(row) = row.as_object_mut()
@@ -662,7 +615,7 @@ impl ToggleRow {
             row["choices"] = json!(choices);
         }
         if let Some(options) = &s.editor_options {
-            row["editor_options"] = options.clone();
+            row["editor_options"] = json!(options);
         }
         if let Some(channels) = &s.channels {
             let mut channels = channels.clone();
@@ -676,50 +629,78 @@ impl ToggleRow {
     }
 }
 
-pub fn access_row(field: AccessField, layers: &[Layer], own: usize, scope: &str) -> Value {
-    let v = resolve(
-        &field.default(),
-        layers,
-        own,
-        |l| l.access(field),
-        |_| false,
-    );
-    let mut row = json!({"id":field.id,"label":field.label,"type":field.kind,"editor":field.editor,"schema":format!("config.json#/$defs/{}/properties/{}",field.section,field.key),"scopes":SCOPES,"scope":scope,"source":v.source,"is_override":v.own.is_some(),"inherited_value":v.inherited,"inherited_source":v.inherited_source,"own_value":v.own,"applies":if field.section == "tools" {"next_call"} else {"next_turn"}});
-    if let Some(d) = field
-        .description
-        .or((scope == "project").then_some("Project access cannot exceed host permissions."))
-    {
-        row["description"] = json!(d);
-    }
-    if field.parent {
-        row["parent"] = json!("jail_enabled");
-    }
-    let value_key = if field.kind == "boolean" {
-        "enabled"
-    } else {
-        "value"
-    };
-    if let Some(row) = row.as_object_mut() {
-        row.insert(value_key.into(), v.value);
-    }
-    row
+/// The resolved value of one access field.
+#[derive(Clone, Debug)]
+pub struct AccessRow {
+    pub field: AccessField,
+    resolved: ResolvedValue,
 }
 
-pub fn revision(
-    target: &Value,
-    toggles: &[ToggleRow],
-    access: &[Value],
-    agent: Option<&str>,
-    machine: Option<&str>,
-    key: &[u8; 32],
-) -> String {
-    let scope = target["scope"].as_str().unwrap_or_default();
-    let rows = toggles
-        .iter()
-        .map(|r| r.revision_data(scope, key))
-        .collect::<Vec<_>>();
-    let input =
-        json!({"target":target,"toggles":rows,"access":access,"agent":agent,"machine":machine});
+impl AccessRow {
+    pub fn resolve(field: AccessField, layers: &[Layer], own: usize) -> Self {
+        let default = field.default();
+        let resolved = resolve(&default, layers, own, |l| l.access(field), |_| false);
+        Self { field, resolved }
+    }
+
+    /// The merged project definitions supply the effective value. The separate overlay is the
+    /// only project tier that supplies an own value.
+    #[must_use]
+    pub fn with_overlay(mut self, overlay: Layer) -> Self {
+        self.resolved.own = overlay.access(self.field).filter(|value| !value.is_null());
+        self
+    }
+
+    pub const fn current(&self) -> &ResolvedValue {
+        &self.resolved
+    }
+
+    pub fn wire(&self, scope: SettingScope) -> Setting {
+        let field = self.field;
+        let v = &self.resolved;
+        let mut row = v.wire(field.id, field.label, field.kind, scope);
+        let bound = "Project access cannot exceed host permissions.";
+        let bound = (scope == SettingScope::Project).then_some(bound);
+        row.description = field.description.or(bound).map(str::to_owned);
+        row.scopes = Some(SCOPES.into());
+        row.editor = Some(field.editor);
+        let schema = format!(
+            "config.json#/$defs/{}/properties/{}",
+            field.section, field.key
+        );
+        row.schema = Some(schema);
+        row.applies = Some(if field.section == "tools" {
+            SettingApplies::NextCall
+        } else {
+            SettingApplies::NextTurn
+        });
+        row.inherited_value = Nullable::Value(v.inherited.clone());
+        row.parent = field.parent.then(|| "jail_enabled".into());
+        if field.kind == SettingType::Boolean {
+            row.enabled = Some(v.is_on());
+        } else {
+            row.value = Nullable::Value(v.value.clone());
+        }
+        row
+    }
+}
+
+/// What a revision covers.
+#[derive(Clone, Copy, Debug)]
+pub struct RevisionInput<'a> {
+    pub scope: SettingScope,
+    pub target: &'a Value,
+    pub toggles: &'a [ToggleRow],
+    pub access: &'a [AccessRow],
+    pub agent: Option<&'a str>,
+    pub machine: Option<&'a str>,
+}
+
+pub fn revision(input: RevisionInput<'_>, key: &[u8; 32]) -> String {
+    let RevisionInput { scope, agent, .. } = input;
+    let toggles = input.toggles.iter().map(|r| r.revision_data(scope, key));
+    let access = input.access.iter().map(|r| r.wire(scope));
+    let input = json!({"target":input.target,"toggles":toggles.collect::<Vec<_>>(),"access":access.collect::<Vec<_>>(),"agent":agent,"machine":input.machine});
     vis_codec::etag::sha256_hex(vis_codec::wire::ordered_json_str(&input).as_bytes())
 }
 
@@ -734,7 +715,7 @@ pub const AGENT_ENV_LOCK: &str =
 pub const AGENT_CONFIG_LOCK: &str =
     "The operator of this gateway locked the agent name. You cannot change it here.";
 
-pub fn agent_name(config: &Config) -> Value {
+pub fn agent_name(config: &Config) -> Setting {
     let state = config.layer(Tier::State);
     let yaml = config.layer(Tier::GlobalYaml);
     let own = state.get("agent_name");
@@ -760,15 +741,29 @@ pub fn agent_name(config: &Config) -> Value {
         .clone()
         .or_else(|| checked_name("agent_name", raw))
         .unwrap_or_else(|| "Vis".into());
-    let mut row = json!({"id":"agent_name","label":"Agent name","description":"Shared by all clients of this gateway. Overrides project names.","type":"string","value":name,"max_length":80,"editor":"text","own_value":own,"is_override":own.is_some(),"inherited_value":inherited,"inherited_source":"default","applies":"next_turn"});
-    if let Some(reason) = if env.is_some() {
+    let lock = if env.is_some() {
         Some(AGENT_ENV_LOCK)
     } else {
         locked.then_some(AGENT_CONFIG_LOCK)
-    } {
-        row["lock_reason"] = json!(reason);
+    };
+    let own = own.cloned();
+    Setting {
+        description: Some("Shared by all clients of this gateway. Overrides project names.".into()),
+        value: Nullable::Value(name.into()),
+        max_length: Some(80),
+        editor: Some(SettingEditor::Text),
+        is_override: Some(own.is_some()),
+        own_value: own.into(),
+        inherited_value: Nullable::Value(inherited),
+        inherited_source: Some(SettingSource::Default),
+        applies: Some(SettingApplies::NextTurn),
+        lock_reason: lock.map(str::to_owned),
+        ..Setting::new(
+            "agent_name".into(),
+            "Agent name".into(),
+            SettingType::String,
+        )
     }
-    row
 }
 
 /// The global value of a built-in setting: `state.yml`, then `config.yml`,
@@ -803,7 +798,7 @@ fn machine_environment(config: &Config) -> Option<String> {
         .and_then(|v| checked_name("machine_name", &Value::from(v.trim())))
 }
 
-pub fn machine_name(config: &Config) -> Value {
+pub fn machine_name(config: &Config) -> Setting {
     let saved = saved_machine_name(config);
     let env = machine_environment(config);
     let description = if env.is_some() {
@@ -811,7 +806,24 @@ pub fn machine_name(config: &Config) -> Value {
     } else {
         "Clients show this name for this machine. Without a name, they show the host of its address."
     };
-    json!({"id":"machine_name","label":"Machine name","description":description,"type":"string","value":env.or_else(|| saved.clone()).unwrap_or_default(),"max_length":64,"editor":"text","is_optional":true,"own_value":saved,"is_override":saved.is_some(),"inherited_value":"","inherited_source":"default","applies":"immediate"})
+    let name = env.or_else(|| saved.clone()).unwrap_or_default();
+    Setting {
+        description: Some(description.into()),
+        value: Nullable::Value(name.into()),
+        max_length: Some(64),
+        editor: Some(SettingEditor::Text),
+        is_optional: Some(true),
+        is_override: Some(saved.is_some()),
+        own_value: saved.map(Value::from).into(),
+        inherited_value: Nullable::Value("".into()),
+        inherited_source: Some(SettingSource::Default),
+        applies: Some(SettingApplies::Immediate),
+        ..Setting::new(
+            "machine_name".into(),
+            "Machine name".into(),
+            SettingType::String,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -819,35 +831,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reviewed_rows_match_the_typed_declarations() {
-        let base = json!({"id":"mode", "label":"Mode"});
-        for extra in [
-            json!({}),
-            json!({"default":null,"choices":null,"description":null}),
-            json!({"default":false,"scopes":["session"],"is_settings":false}),
-            json!({"type":"enum","default":"low","choices":["low","high"]}),
-            json!({"default":false,"description":42}),
-            json!({"default":false,"scopes":null}),
-            json!({"default":false,"channels":["stable",42]}),
-            json!({"default":false,"is_secret":null}),
-            json!({"default":false,"inheritance":null}),
-            json!({"default":false,"type":null}),
-            json!({"default":false,"owner":false,"is_external":null}),
+    fn a_package_row_that_the_contract_refuses_is_no_setting() {
+        for (extra, is_setting) in [
+            (json!({}), false),
+            (
+                json!({"default":null,"choices":null,"description":null}),
+                true,
+            ),
+            (
+                json!({"default":false,"scopes":["session"],"is_settings":false}),
+                true,
+            ),
+            (
+                json!({"type":"enum","default":"low","choices":["low","high"]}),
+                true,
+            ),
+            // The gateway sets these two keys itself.
+            (
+                json!({"default":false,"owner":false,"is_external":null}),
+                true,
+            ),
+            (json!({"default":false,"description":42}), false),
+            (json!({"default":false,"scopes":null}), false),
+            (json!({"default":false,"scopes":["machine"]}), false),
+            (json!({"default":false,"channels":["stable",42]}), false),
+            (json!({"default":false,"is_secret":null}), false),
+            (json!({"default":false,"inheritance":null}), false),
+            (json!({"default":false,"type":null}), false),
+            (
+                json!({"default":{},"type":"object","editor":"color"}),
+                false,
+            ),
         ] {
-            let mut row = base.clone();
-            row.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            let mut old = row.as_object().unwrap().clone();
-            old.entry("type").or_insert_with(|| "boolean".into());
-            old.insert("owner".into(), "fixture".into());
-            old.insert("is_external".into(), true.into());
-            let expected = serde_json::from_value::<SettingSpec>(Value::Object(old)).ok();
-            assert_eq!(
-                SettingSpec::extension(&row, "fixture", true),
-                expected,
-                "{row}"
-            );
+            let mut row = json!({"id":"mode", "label":"Mode"});
+            let fields = row.as_object_mut().unwrap();
+            fields.extend(extra.as_object().unwrap().clone());
+            let spec = SettingSpec::extension(&row, "fixture", true);
+            assert_eq!(spec.is_some(), is_setting, "{row}");
+            assert!(spec.is_none_or(|spec| spec.owner == "fixture" && spec.is_external));
         }
     }
 

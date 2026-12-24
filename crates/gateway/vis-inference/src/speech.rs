@@ -7,25 +7,40 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+use vis_contract::voice::{SpeechJobSpeechSpans, SpeechSegment, SpeechVoice};
 use vis_gateway_core::ports::{Audio, SpeechWork};
 
-impl AsrResult {
-    pub(crate) fn into_gateway(self) -> Value {
-        let segments: Vec<_> = self
-            .segments()
-            .into_iter()
-            .map(
-                |segment| json!({"start": segment.start_seconds, "end": segment.end_seconds, "text": segment.text}),
-            )
-            .collect();
-        let mut row = json!({"text": self.text, "segments": segments});
-        if let Some(spans) = self.speech_spans_ms {
-            row["speech_spans"] = spans
-                .into_iter()
-                .map(|span| json!({"start_ms": span.start, "end_ms": span.end}))
-                .collect();
+/// The words of a recording, as a job answers them.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct Transcribed {
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segments: Option<Vec<SpeechSegment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech_spans: Option<Vec<SpeechJobSpeechSpans>>,
+}
+
+impl From<AsrResult> for Transcribed {
+    fn from(result: AsrResult) -> Self {
+        let segments = result.segments().into_iter();
+        let segments = segments.map(|segment| SpeechSegment {
+            start: segment.start_seconds,
+            end: segment.end_seconds,
+            text: segment.text,
+        });
+        let segments = Some(segments.collect());
+        let spans = result.speech_spans_ms.map(|spans| {
+            let spans = spans.into_iter().map(|span| SpeechJobSpeechSpans {
+                start_ms: span.start,
+                end_ms: span.end,
+            });
+            spans.collect()
+        });
+        Self {
+            text: result.text,
+            segments,
+            speech_spans: spans,
         }
-        row
     }
 }
 
@@ -225,7 +240,7 @@ impl Worker {
             .transpose()
     }
 
-    pub(crate) fn voices(&self, engine: &str) -> Vec<Value> {
+    pub(crate) fn voices(&self, engine: &str) -> Vec<SpeechVoice> {
         match engine {
             crate::zonos::ENGINE => self.zonos_voices(),
             _ => Vec::new(),
@@ -420,7 +435,7 @@ mod tests {
     fn text_only_recognition_has_no_synthetic_segments_or_speech_spans() {
         let result = AsrResult::text_only("Dzień dobry.".into());
         assert_eq!(
-            result.into_gateway(),
+            json!(Transcribed::from(result)),
             json!({"text":"Dzień dobry.", "segments":[]})
         );
     }

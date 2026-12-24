@@ -3,7 +3,9 @@
 //! The gateway compiles every expression once, so a client never meets an unknown
 //! operator, an unbounded expression or a path that the view state does not declare.
 
+use super::node::{Kind, Node, Sort, find};
 use serde_json::{Map, Value};
+use vis_contract::view::{EachCopy, ViewEvent, ViewEventKind, ViewRefusal};
 use vis_expr::{
     Action, Path, Root, Scope, compile, compile_actions, declared, depth, limits, text,
 };
@@ -28,11 +30,11 @@ const BINDABLE: [&str; 15] = [
 ];
 
 /// Check the view state and every expression of `nodes` against it.
-pub(super) fn check(state: &Value, nodes: &Value) -> Result<(), String> {
+pub(super) fn check(state: Option<&Value>, nodes: &[Value]) -> Result<(), String> {
     let empty = Value::Object(Map::new());
     let state = match state {
-        Value::Null => &empty,
-        Value::Object(_) => {
+        None | Some(Value::Null) => &empty,
+        Some(state @ Value::Object(_)) => {
             let size = serde_json::to_vec(state).map_or(usize::MAX, |b| b.len());
             if size > limits::STATE_BYTES {
                 return Err(format!(
@@ -48,16 +50,16 @@ pub(super) fn check(state: &Value, nodes: &Value) -> Result<(), String> {
             }
             state
         }
-        Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+        Some(Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_)) => {
             return Err("the view state must be a map".into());
         }
     };
     walk(nodes, state, Scope { has_item: false }, "/nodes")
 }
 
-fn walk(nodes: &Value, state: &Value, scope: Scope, at: &str) -> Result<(), String> {
-    for (i, n) in nodes.as_array().into_iter().flatten().enumerate() {
-        node(n, state, scope, &format!("{at}/{i}"))?;
+fn walk(nodes: &[Value], state: &Value, scope: Scope, at: &str) -> Result<(), String> {
+    for (i, node) in nodes.iter().enumerate() {
+        check_node(Node::new(node), state, scope, &format!("{at}/{i}"))?;
     }
     Ok(())
 }
@@ -88,39 +90,35 @@ fn bindable(kind: &str, key: &str) -> bool {
         })
 }
 
-fn node(n: &Value, state: &Value, scope: Scope, at: &str) -> Result<(), String> {
-    let id = n.get("id").and_then(Value::as_str).unwrap_or_default();
-    let kind = n.get("type").and_then(Value::as_str).unwrap_or_default();
+fn check_node(node: Node<'_>, state: &Value, scope: Scope, at: &str) -> Result<(), String> {
+    let id = node.id().unwrap_or_default();
+    let kind = node.type_name();
     let wrap = |e: String| format!("node {id}: {e}");
-    if scope.has_item && (NOT_IN_COPY.contains(&kind) || get(n, "is_selectable") == true) {
+    if scope.has_item && takes_input(node) {
         return Err(wrap(format!(
             "a {kind} that takes input cannot sit in an each; only buttons and cards act in a copy"
         )));
     }
-    if let Some(when) = n.get("when") {
+    if let Some(when) = node.when() {
         expr(when, state, scope, &format!("{at}/when")).map_err(wrap)?;
     }
-    for (key, value) in n
-        .get("bind")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
+    for (key, value) in node.bind().into_iter().flatten() {
         if !bindable(kind, key) {
             return Err(wrap(format!("bind cannot set {key} of a {kind}")));
         }
         expr(value, state, scope, &format!("{at}/bind/{key}")).map_err(wrap)?;
     }
-    if let Some(on) = n.get("on") {
+    if let Some(on) = node.on() {
         actions(on, state, scope, &format!("{at}/on")).map_err(wrap)?;
     }
-    let inner = container(n, kind, state, scope, at).map_err(wrap)?;
-    walk(
-        n.get("children").unwrap_or(&Value::Null),
-        state,
-        inner,
-        &format!("{at}/children"),
-    )
+    let inner = container(node, state, scope, at).map_err(wrap)?;
+    walk(node.children(), state, inner, &format!("{at}/children"))
+}
+
+/// A node that takes input or selection cannot sit in an `each` template: a copy has no stable
+/// node of its own, so only buttons and cards act in a copy.
+fn takes_input(node: Node<'_>) -> bool {
+    node.kind().is_field() || node.kind() == Kind::Menu || node.is_selectable()
 }
 
 fn actions(on: &Value, state: &Value, scope: Scope, at: &str) -> Result<(), String> {
@@ -138,172 +136,114 @@ fn actions(on: &Value, state: &Value, scope: Scope, at: &str) -> Result<(), Stri
 }
 
 /// Check the fields of an `each` or `tabs` node and give the scope of its children.
-fn container(
-    n: &Value,
-    kind: &str,
-    state: &Value,
-    scope: Scope,
-    at: &str,
-) -> Result<Scope, String> {
-    let field = |key: &str| n.get(key).unwrap_or(&Value::Null);
-    match kind {
-        "each" => {
-            if scope.has_item {
-                return Err("an each cannot sit inside another each".into());
-            }
-            expr(field("items"), state, scope, &format!("{at}/items"))?;
-            let key = field("key").as_str().unwrap_or_default();
-            Path::parse(Root::Item, key, &format!("{at}/key")).map_err(|e| e.to_string())?;
-            sort(field("sort"), state, &format!("{at}/sort"))?;
-            if get(n, "is_reorderable") == true {
-                let Some(ids) = order_ids(n) else {
-                    return Err("a reorderable each needs literal items: {\"$lit\": [...]}".into());
-                };
-                let mut seen = std::collections::HashSet::new();
-                if let Some(twice) = ids.iter().find(|id| id.is_empty() || !seen.insert(*id)) {
-                    return Err(format!("item key {twice:?} is empty or not unique"));
-                }
-            }
-            Ok(Scope { has_item: true })
-        }
-        "tabs" => {
-            if let Some(text) = field("state").as_str() {
-                let at = format!("{at}/state");
-                let path = Path::parse(Root::State, text, &at).map_err(|e| e.to_string())?;
-                if path.segments.is_empty() {
-                    return Err("tabs cannot store into the whole state".into());
-                }
-                declared(state, &path, &at).map_err(|e| e.to_string())?;
-            }
-            if let Some(default) = field("default").as_str()
-                && !field("children").as_array().is_some_and(|c| {
-                    c.iter()
-                        .any(|child| child.get("id").is_some_and(|i| i == default))
-                })
-            {
-                return Err(format!("default {default} names no child"));
-            }
-            Ok(scope)
-        }
-        _ => Ok(scope),
+fn container(node: Node<'_>, state: &Value, scope: Scope, at: &str) -> Result<Scope, String> {
+    if node.kind() == Kind::Each {
+        each(node, state, scope, at)?;
+        return Ok(Scope { has_item: true });
     }
+    if node.kind() == Kind::Tabs {
+        tabs(node, state, at)?;
+    }
+    Ok(scope)
+}
+
+fn each(node: Node<'_>, state: &Value, scope: Scope, at: &str) -> Result<(), String> {
+    if scope.has_item {
+        return Err("an each cannot sit inside another each".into());
+    }
+    let items = node.items().unwrap_or(&Value::Null);
+    expr(items, state, scope, &format!("{at}/items"))?;
+    let key = node.item_key().unwrap_or_default();
+    Path::parse(Root::Item, key, &format!("{at}/key")).map_err(|e| e.to_string())?;
+    if let Some(sort) = node.sort() {
+        check_sort(sort, state, &format!("{at}/sort"))?;
+    }
+    if node.is_reorderable() {
+        let Some(ids) = order_ids(node) else {
+            return Err("a reorderable each needs literal items: {\"$lit\": [...]}".into());
+        };
+        let mut seen = std::collections::HashSet::new();
+        if let Some(twice) = ids.iter().find(|id| id.is_empty() || !seen.insert(*id)) {
+            return Err(format!("item key {twice:?} is empty or not unique"));
+        }
+    }
+    Ok(())
+}
+
+fn tabs(node: Node<'_>, state: &Value, at: &str) -> Result<(), String> {
+    if let Some(slot) = node.slot() {
+        let at = format!("{at}/state");
+        let path = Path::parse(Root::State, slot, &at).map_err(|e| e.to_string())?;
+        if path.segments.is_empty() {
+            return Err("tabs cannot store into the whole state".into());
+        }
+        declared(state, &path, &at).map_err(|e| e.to_string())?;
+    }
+    let mut children = node.children().iter().map(Node::new);
+    if let Some(default) = node.default().and_then(Value::as_str)
+        && !children.any(|child| child.id() == Some(default))
+    {
+        return Err(format!("default {default} names no child"));
+    }
+    Ok(())
 }
 
 /// Check the `sort` of an `each`: a declared state slot and item paths for its keys.
-fn sort(spec: &Value, state: &Value, at: &str) -> Result<(), String> {
-    if spec.is_null() {
-        return Ok(());
-    }
-    let slot = get(spec, "state").as_str().unwrap_or_default();
+fn check_sort(sort: Sort<'_>, state: &Value, at: &str) -> Result<(), String> {
+    let slot = sort.slot().unwrap_or_default();
     let path = Path::parse(Root::State, slot, &format!("{at}/state")).map_err(|e| e.to_string())?;
     if path.segments.is_empty() {
         return Err("a sort cannot store into the whole state".into());
     }
     declared(state, &path, at).map_err(|e| e.to_string())?;
-    for (name, key) in get(spec, "keys").as_object().into_iter().flatten() {
-        let text = get(key, "path").as_str().unwrap_or_default();
-        Path::parse(Root::Item, text, &format!("{at}/keys/{name}/path"))
+    for (name, path) in sort.paths() {
+        Path::parse(Root::Item, path, &format!("{at}/keys/{name}/path"))
             .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-/// The field `key` of `v`, or null.
-fn get<'a>(v: &'a Value, key: &str) -> &'a Value {
-    v.get(key).unwrap_or(&Value::Null)
+/// The template that `copy` shows: the node `id` in the subtree of its `each`.
+pub(super) fn copy_template<'a>(nodes: &'a [Value], copy: &EachCopy, id: &str) -> Option<Node<'a>> {
+    let each = find(nodes, &copy.each_id).filter(|node| node.kind() == Kind::Each)?;
+    find(each.children(), id)
 }
 
-/// Node types that take input or selection. They cannot sit in an `each` template: a copy
-/// has no stable node of its own, so only buttons and cards act in a copy.
-const NOT_IN_COPY: [&str; 10] = [
-    "checkbox",
-    "datetime",
-    "multiline",
-    "otp",
-    "password",
-    "plaintext",
-    "range",
-    "select",
-    "toggle",
-    "menu",
-];
-
-/// The node `template_id` in the subtree of the `each` node `each_id`.
-pub(super) fn copy_template<'a>(
-    nodes: &'a Value,
-    each_id: &str,
-    template_id: &str,
-) -> Option<&'a Value> {
-    let each = super::materialize::node(nodes, each_id).filter(|n| get(n, "type") == "each")?;
-    super::materialize::node(get(each, "children"), template_id)
-}
-
-/// True when a press on `target` reaches the owner: a button, card or menu that is not local.
-pub(super) fn sends_press(target: &Value) -> bool {
-    matches!(
-        get(target, "type").as_str(),
-        Some("button" | "card" | "menu")
-    ) && get(target, "is_local") != true
-}
-
-/// The `activate` event: the node id, and the `each` copy when the press was in one.
-pub(super) fn press_event(id: &str, copy: Option<&Value>) -> Value {
-    let mut event = Map::new();
-    event.insert("node_id".into(), Value::from(id));
-    if let Some(copy) = copy {
-        event.insert("copy".into(), copy.clone());
-    }
-    Value::Object(event)
-}
-
-/// The `reorder` event for `body`, or the reason to refuse it.
+/// The `reorder` event, or the reason to refuse it. An item without one after it goes to the end.
 pub(super) fn reorder(
-    target: Option<&Value>,
-    node_id: Option<&str>,
-    body: &Value,
-) -> Result<Value, &'static str> {
-    let (Some(target), Some(id)) = (target, node_id) else {
-        return Err("unknown_node");
-    };
-    let ids = order_ids(target).ok_or("not_reorderable")?;
-    let known = |v: &Value| v.as_str().is_some_and(|s| ids.iter().any(|i| i == s));
-    let item = get(body, "item_id");
-    let before = get(body, "before_id");
-    if !known(item) || !(before.is_null() || known(before)) || item == before {
-        return Err("unknown_item");
+    target: Option<Node<'_>>,
+    node_id: &str,
+    item: &str,
+    before: Option<&str>,
+) -> Result<ViewEvent, ViewRefusal> {
+    let target = target.ok_or(ViewRefusal::UnknownNode)?;
+    let ids = order_ids(target).ok_or(ViewRefusal::NotReorderable)?;
+    let is_known = |id: &str| ids.iter().any(|known| known == id);
+    if !is_known(item) || before.is_some_and(|id| id == item || !is_known(id)) {
+        return Err(ViewRefusal::UnknownItem);
     }
-    let mut event = Map::new();
-    event.insert("node_id".into(), Value::from(id));
-    event.insert("item_id".into(), item.clone());
-    event.insert("before_id".into(), before.clone());
-    Ok(Value::Object(event))
+    let mut event = ViewEvent::of(ViewEventKind::Reorder);
+    event.node_id = Some(node_id.to_owned());
+    event.item_id = Some(item.to_owned());
+    event.before_id = before.map(str::to_owned).into();
+    Ok(event)
 }
 
 /// The item ids of a reorderable table or `each`, in the owner's order.
-pub(super) fn order_ids(n: &Value) -> Option<Vec<String>> {
-    if get(n, "is_reorderable") != true {
+fn order_ids(node: Node<'_>) -> Option<Vec<String>> {
+    if !node.is_reorderable() {
         return None;
     }
-    match get(n, "type").as_str()? {
-        "table" => Some(
-            get(n, "rows")
-                .as_array()?
-                .iter()
-                .filter_map(|row| get(row, "id").as_str().map(str::to_owned))
-                .collect(),
-        ),
-        "each" => {
-            let key = Path::parse(Root::Item, get(n, "key").as_str()?, "").ok()?;
-            Some(
-                get(get(n, "items"), "$lit")
-                    .as_array()?
-                    .iter()
-                    .map(|item| text(key.read(item)))
-                    .collect(),
-            )
-        }
-        _ => None,
+    if node.kind() == Kind::Table {
+        let rows = node.table_rows()?.iter().map(Node::new);
+        return Some(rows.filter_map(|row| row.id().map(str::to_owned)).collect());
     }
+    if node.kind() != Kind::Each {
+        return None;
+    }
+    let key = Path::parse(Root::Item, node.item_key()?, "").ok()?;
+    let items = node.literal_items()?.iter();
+    Some(items.map(|item| text(key.read(item))).collect())
 }
 
 #[cfg(test)]

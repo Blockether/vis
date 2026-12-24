@@ -1,10 +1,15 @@
 //! Commands that manage an MCP server through the selected gateway.
-use super::{Endpoint, attached, history::escaped};
+use super::{Endpoint, SLOW, attached, escaped};
 use crate::argument;
-use hyper::{Method, body::Bytes};
-use serde_json::{Value, json};
-use std::{io, time::Duration};
+use hyper::Method;
+use serde::{
+    Deserialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
+use serde_json::{Map, Value, json};
+use std::io;
 use vis_cli::{Arguments, Globals, Output};
+use vis_contract::gateway::{McpAuthFlow, McpAuthStatus};
 
 mod desktop;
 mod files;
@@ -13,6 +18,90 @@ mod words;
 use words::Words;
 
 const SERVERS: &str = "/v1/mcp/servers";
+
+#[derive(Clone, Copy, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Transport {
+    Stdio,
+    Sse,
+    StreamableHttp,
+}
+
+impl Transport {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Stdio => "stdio",
+            Self::Sse => "SSE",
+            Self::StreamableHttp => "HTTP",
+        }
+    }
+}
+
+/// The part of a server definition that the commands read. It can hold secrets, so it has no
+/// `Debug`.
+#[derive(Deserialize)]
+struct Server {
+    transport: Transport,
+    #[serde(default)]
+    command: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: Map<String, Value>,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    headers: Map<String, Value>,
+    #[serde(default)]
+    auth: Auth,
+}
+
+#[derive(Default, Deserialize)]
+struct Auth {
+    client_id: Option<String>,
+    callback_port: Option<u16>,
+}
+
+impl Server {
+    fn read(spec: &Value) -> io::Result<Self> {
+        Self::deserialize(spec)
+            .map_err(|error| argument(&format!("Invalid MCP server configuration: {error}")))
+    }
+}
+
+/// The servers that the gateway knows.
+#[derive(Deserialize)]
+struct Inventory {
+    servers: Vec<Row>,
+}
+
+/// The part of an inventory row that the commands show.
+#[expect(clippy::struct_excessive_bools, reason = "The contract has them")]
+#[derive(Deserialize)]
+struct Row {
+    name: String,
+    transport: Transport,
+    enabled: bool,
+    is_connected: bool,
+    #[serde(default)]
+    needs_auth: bool,
+    /// The scope that defines the server.
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    command: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    url: String,
+}
+
+/// The part of a connection test that the command shows.
+#[derive(Deserialize)]
+struct Tested {
+    is_connected: bool,
+    tools: Vec<IgnoredAny>,
+}
 
 pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
     if op == "serve" {
@@ -26,12 +115,16 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
     }
     let (path, body) = action(op, args)?;
     let endpoint = attached(globals, args)?;
-    let result = post(&endpoint, &path, body)?;
-    Ok(Output::stdout(receipt(
-        op,
-        text_arg(args, "name")?,
-        &result,
-    )))
+    let name = text_arg(args, "name")?;
+    let text = match op {
+        "auth-start" => sign_in_steps(name, &post(&endpoint, &path, body)?),
+        "auth-complete" | "auth-poll" => sign_in_state(&post(&endpoint, &path, body)?),
+        _ => {
+            post::<IgnoredAny>(&endpoint, &path, body)?;
+            receipt(op, name)
+        }
+    };
+    Ok(Output::stdout(text))
 }
 
 fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
@@ -91,28 +184,27 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
     }
     let endpoint = attached(globals, &resolved)?;
     if op == "test" {
-        let result = post(
+        let Tested {
+            is_connected,
+            tools,
+        } = post(
             &endpoint,
             &format!("{SERVERS}/actions/test"),
             json!({"name":name,"server":spec}),
         )?;
-        let connected = result["is_connected"] == true;
-        let tools = result["tools"].as_array().map_or(0, Vec::len);
         return Ok(Output::stdout(format!(
-            "connected={connected}  tools={tools}\n"
+            "connected={is_connected}  tools={}\n",
+            tools.len()
         )));
     }
-    let inventory = endpoint.request(Method::GET, &list_path, None)?;
-    let rows = inventory["servers"]
-        .as_array()
-        .ok_or_else(|| argument("The gateway did not return an MCP server list."))?;
+    let Inventory { servers: rows } = endpoint.get(&list_path)?;
     let canonical = vis_gateway_core::mcp::canonical_name(name);
     let found = rows
         .iter()
-        .find(|row| row["name"].as_str() == canonical.as_deref());
-    let own = found.filter(|row| target.is_none() || row["source"] == scope);
+        .find(|row| Some(row.name.as_str()) == canonical.as_deref());
+    let own = found.filter(|row| target.is_none() || row.source == scope);
     let text = match op {
-        "list" => inventory_text(rows, target.is_some()),
+        "list" => inventory_text(&rows, target.is_some()),
         "get" => describe(
             name,
             found.ok_or_else(|| argument(&format!("No MCP server found with name: {name}")))?,
@@ -125,11 +217,8 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
                     format!("No MCP server found with name: \"{name}\"")
                 }));
             }
-            endpoint.request(
-                Method::DELETE,
-                &format!("{SERVERS}/{}{query}", escaped(name)),
-                None,
-            )?;
+            let path = format!("{SERVERS}/{}{query}", escaped(name));
+            endpoint.request::<IgnoredAny>(Method::DELETE, &path, None)?;
             format!("Removed MCP server {name} from {scope} config\n")
         }
         _ => {
@@ -139,40 +228,36 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
                 )));
             }
             let spec = spec.ok_or_else(|| argument("Missing required argument 'commandOrUrl'."))?;
-            post(
-                &endpoint,
-                SERVERS,
-                json!({"name":name,"server":spec,"scope":gateway_scope,"target_id":target}),
-            )?;
-            added(op, name, scope, &spec)
+            let server = Server::read(&spec)?;
+            let body = json!({"name":name,"server":spec,"scope":gateway_scope,"target_id":target});
+            post::<IgnoredAny>(&endpoint, SERVERS, body)?;
+            added(op, name, scope, &server)
         }
     };
     Ok(Output::stdout(text))
 }
 
-fn added(op: &str, name: &str, scope: &str, spec: &Value) -> String {
-    let transport = transport_label(spec);
+fn added(op: &str, name: &str, scope: &str, server: &Server) -> String {
+    let transport = server.transport.label();
     if op == "add-json" {
         format!(
             "Added {} MCP server {name} to {scope} config\n",
             transport.to_lowercase()
         )
-    } else if transport == "stdio" {
+    } else if server.transport == Transport::Stdio {
         format!(
             "Added stdio MCP server {name} with command: {} to {scope} config\n",
-            command_text(spec)
+            command_text(&server.command, &server.args)
         )
     } else {
         let mut out = format!(
             "Added {transport} MCP server {name} with URL: {} to {scope} config\n",
-            field(spec, "url")
+            server.url
         );
         // Header values can contain credentials. Do not copy them into command output.
-        if let Some(headers) = spec["headers"].as_object() {
-            out.push_str(&format!(
-                "Header names: {}\n",
-                headers.keys().cloned().collect::<Vec<_>>().join(", ")
-            ));
+        if !server.headers.is_empty() {
+            let names: Vec<_> = server.headers.keys().map(String::as_str).collect();
+            out.push_str(&format!("Header names: {}\n", names.join(", ")));
         }
         out
     }
@@ -256,7 +341,8 @@ fn file_scope(
         }
         let spec = spec.ok_or_else(|| argument("Missing required argument 'commandOrUrl'."))?;
         let file = files.write(scope, name, Some(spec))?;
-        return Ok(modified(added(op, name, scope, spec), file));
+        let text = added(op, name, scope, &Server::read(spec)?);
+        return Ok(modified(text, file));
     }
     let scope = if explicit {
         if scope == "project" && !files.defines(scope, name)? && files.in_project_yaml(name)? {
@@ -330,46 +416,28 @@ fn json_spec(parsed: &Words<'_>) -> io::Result<Value> {
     Ok(spec)
 }
 
-fn transport_label(spec: &Value) -> &'static str {
-    match spec["transport"].as_str() {
-        Some("stdio") => "stdio",
-        Some("sse") => "SSE",
-        _ => "HTTP",
-    }
+fn command_text(command: &str, args: &[String]) -> String {
+    let words: Vec<_> = std::iter::once(command)
+        .chain(args.iter().map(String::as_str))
+        .collect();
+    words.join(" ")
 }
 
-fn field<'a>(row: &'a Value, key: &str) -> &'a str {
-    row[key].as_str().unwrap_or_default()
-}
-
-fn command_text(row: &Value) -> String {
-    std::iter::once(field(row, "command"))
-        .chain(
-            row["args"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str),
-        )
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn connected(row: &Value, scoped: bool) -> &'static str {
-    if row["is_connected"] == true {
+const fn connected(row: &Row, scoped: bool) -> &'static str {
+    if row.is_connected {
         "✓ Connected"
     } else if scoped {
         "✗ Not connected"
-    } else if row["enabled"] == false {
+    } else if !row.enabled {
         "✗ Disabled"
-    } else if row["needs_auth"] == true {
+    } else if row.needs_auth {
         "! Needs authentication"
     } else {
         "✗ Failed to connect"
     }
 }
 
-fn inventory_text(rows: &[Value], scoped: bool) -> String {
+fn inventory_text(rows: &[Row], scoped: bool) -> String {
     use std::fmt::Write as _;
     if rows.is_empty() && !scoped {
         return "No MCP servers configured. Use `vis-agent mcp add` to add a server.\n".into();
@@ -380,46 +448,34 @@ fn inventory_text(rows: &[Value], scoped: bool) -> String {
         "Checking MCP server health...\n\n".into()
     };
     for row in rows {
-        let transport = transport_label(row);
-        let target = if transport == "stdio" {
-            command_text(row)
+        let target = if row.transport == Transport::Stdio {
+            command_text(&row.command, &row.args)
         } else {
-            format!("{} ({transport})", field(row, "url"))
+            format!("{} ({})", row.url, row.transport.label())
         };
-        let _ = write!(
-            out,
-            "{}: {target} - {}",
-            field(row, "name"),
-            connected(row, scoped)
-        );
+        let _ = write!(out, "{}: {target} - {}", row.name, connected(row, scoped));
         if scoped {
-            let _ = write!(out, " ({})", field(row, "source"));
+            let _ = write!(out, " ({})", row.source);
         }
         out.push('\n');
     }
     out
 }
 
-fn describe(name: &str, row: &Value) -> String {
+fn describe(name: &str, row: &Row) -> String {
     use std::fmt::Write as _;
-    let transport = transport_label(row).to_lowercase();
+    let transport = row.transport.label().to_lowercase();
     let mut out = format!(
         "{name}:\n  Scope: User config (available in all your projects)\n  Status: {}\n  Type: {transport}\n",
         connected(row, false)
     );
-    if transport == "stdio" {
-        let args = row["args"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let _ = writeln!(out, "  Command: {}\n  Args: {args}", field(row, "command"));
+    if row.transport == Transport::Stdio {
+        let args = row.args.join(" ");
+        let _ = writeln!(out, "  Command: {}\n  Args: {args}", row.command);
     } else {
-        let _ = writeln!(out, "  URL: {}", field(row, "url"));
+        let _ = writeln!(out, "  URL: {}", row.url);
     }
-    if row["needs_auth"] == true {
+    if row.needs_auth {
         let _ = writeln!(out, "\nTo sign in, run: vis-agent mcp auth-start {name}");
     }
     let _ = writeln!(
@@ -468,46 +524,45 @@ fn action(op: &str, args: &Arguments) -> io::Result<(String, Value)> {
     Ok((format!("{root}/auth/{operation}"), body))
 }
 
-fn post(endpoint: &Endpoint, path: &str, body: Value) -> io::Result<Value> {
-    let reply = endpoint.raw_request(
-        Method::POST,
-        path,
-        Some(("application/json", Bytes::from(body.to_string()))),
-        Duration::from_secs(30),
-        2_000_000,
-    )?;
-    serde_json::from_slice(&reply).map_err(|_| io::Error::other("The gateway did not return JSON."))
+fn post<T: DeserializeOwned>(endpoint: &Endpoint, path: &str, body: Value) -> io::Result<T> {
+    endpoint.request_for(SLOW, Method::POST, path, Some(body))
 }
 
-fn receipt(op: &str, name: &str, reply: &Value) -> String {
+/// What the person does to sign in.
+fn sign_in_steps(name: &str, flow: &McpAuthFlow) -> String {
+    let McpAuthFlow {
+        url,
+        redirect_uri: callback,
+        flow_id: flow,
+        ..
+    } = flow;
+    format!(
+        "Step 1. Open this URL in a browser and approve access for \"{name}\":\n  {url}\n\n\
+         Step 2. The provider redirects to a loopback URL ({callback}?code=...).\n\
+         \x20       Copy that FULL redirect URL (it works even if the page shows an error --\n\
+         \x20       the code is in the URL bar) and run:\n\
+         \x20 vis-agent mcp auth-complete {name} --flow-id {flow} --input \"<PASTED_URL>\"\n\n\
+         flow_id={flow}\n"
+    )
+}
+
+fn sign_in_state(flow: &McpAuthFlow) -> String {
+    let status = format!("auth status: {}\n", flow.status.wire());
+    if flow.status != McpAuthStatus::Error {
+        return status;
+    }
+    let error = flow.error.as_deref().unwrap_or("Authorization failed.");
+    format!("{status}  {error}\n")
+}
+
+fn receipt(op: &str, name: &str) -> String {
     match op {
         "enable" => format!("Enabled MCP server \"{name}\".\n"),
         "disable" => format!("Disabled MCP server \"{name}\".\n"),
         "start" => format!("Started MCP server \"{name}\".\n"),
         "kill" => format!("Killed MCP server \"{name}\" (held down until started again).\n"),
         "auth-cancel" => format!("Cancelled auth flow for \"{name}\".\n"),
-        "auth-logout" => format!("Signed out of MCP server \"{name}\" (tokens forgotten).\n"),
-        "auth-start" => {
-            let get = |key| reply[key].as_str().unwrap_or_default();
-            let [url, callback, flow] = [get("url"), get("redirect_uri"), get("flow_id")];
-            format!(
-                "Step 1. Open this URL in a browser and approve access for \"{name}\":\n  {url}\n\n\
-                 Step 2. The provider redirects to a loopback URL ({callback}?code=...).\n\
-                 \x20       Copy that FULL redirect URL (it works even if the page shows an error --\n\
-                 \x20       the code is in the URL bar) and run:\n\
-                 \x20 vis-agent mcp auth-complete {name} --flow-id {flow} --input \"<PASTED_URL>\"\n\n\
-                 flow_id={flow}\n"
-            )
-        }
-        _ => {
-            let status = reply["status"].as_str().unwrap_or("unknown");
-            if status == "error" {
-                let message = reply["message"].as_str().unwrap_or("Authorization failed.");
-                format!("auth status: {status}\n  {message}\n")
-            } else {
-                format!("auth status: {status}\n")
-            }
-        }
+        _ => format!("Signed out of MCP server \"{name}\" (tokens forgotten).\n"),
     }
 }
 
@@ -542,9 +597,12 @@ mod tests {
                 json!({"flow_id":"flow","input":"local-code"}),
             )
         );
+        let flow = json!({"flow_id":"f","server":"demo","kind":"pkce","url":"https://a.test",
+            "redirect_uri":"http://127.0.0.1/cb","callback_mode":"loopback","expires_at":1,
+            "status":"error","error":"The server refused the code."});
         assert_eq!(
-            receipt("auth-poll", "demo", &json!({"status":"error"})),
-            "auth status: error\n  Authorization failed.\n"
+            sign_in_state(&serde_json::from_value(flow).unwrap()),
+            "auth status: error\n  The server refused the code.\n"
         );
     }
 }

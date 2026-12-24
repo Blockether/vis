@@ -18,11 +18,8 @@ fn pinned_package(home: &Path) -> Package {
     interpreter::bind(package, &Value::Null).unwrap()
 }
 
-fn names(declarations: &[Value]) -> Vec<&str> {
-    declarations
-        .iter()
-        .map(|declaration| declaration["name"].as_str().expect("extension name"))
-        .collect()
+fn names(declarations: &[Declaration]) -> Vec<&str> {
+    declarations.iter().map(|row| row.name.as_str()).collect()
 }
 
 fn source(directory: &Path, name: &str, data: impl AsRef<[u8]>) {
@@ -110,12 +107,12 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
     let (rows, failures) = scan().await.unwrap();
     assert_eq!((rows.len(), failures.len()), (1, 1), "{failures:?}");
     let frozen = rows.into_iter().next().unwrap();
-    let assert_declaration = |decl: &Value| {
-        vis_testkit::validate_root_schema("extension", decl).unwrap();
+    let assert_declaration = |decl: &Declaration| {
+        vis_testkit::validate_root_schema("extension", &decl.json).unwrap();
     };
     assert_declaration(&frozen.declaration);
     assert_eq!(
-        frozen.declaration["implementations"],
+        frozen.declaration.json["implementations"],
         json!({(runtime.descriptor().id.clone()):"good.py"})
     );
     source(&local, "good.py", fixture("hello", "new-"));
@@ -139,7 +136,8 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
     let extensions = Extensions::with_worker(worker, bound, &decl);
     assert!(
         extensions.contains("greet"),
-        "{decl}; {:?}",
+        "{}; {:?}",
+        decl.json,
         extensions.names().collect::<Vec<_>>()
     );
     assert!(!extensions.contains("hello/greet"));
@@ -257,21 +255,21 @@ fn native_declaration_rules_match_the_shared_contract_fixtures() {
     }
     let mut value = json!({"contract_version":2,"name":"fixture","description":"Fixture test.","tools":[],"version":"1","category":"tools",
         "implementations":{"toy":"example.toy"}});
-    assert!(validate("toy", "example.toy", &value).is_ok());
-    assert!(validate("other", "example.toy", &value).is_err());
-    assert!(validate("toy", "wrong.toy", &value).is_err());
+    assert!(validate("toy", "example.toy", value.clone()).is_ok());
+    assert!(validate("other", "example.toy", value.clone()).is_err());
+    assert!(validate("toy", "wrong.toy", value.clone()).is_err());
     value["runtime"] = "different-runtime".into();
-    assert!(validate("toy", "example.toy", &value).is_err());
+    assert!(validate("toy", "example.toy", value.clone()).is_err());
     value["runtime"] = "toy".into();
-    assert!(validate("toy", "example.toy", &value).is_ok());
+    assert!(validate("toy", "example.toy", value.clone()).is_ok());
     let every = |seconds| {
         json!([{"key":"tick", "name":"Tick", "handler":"tick",
             "triggers":[{"kind":"every", "seconds":seconds}]}])
     };
     value["automations"] = every(3600);
-    assert!(validate("toy", "example.toy", &value).is_ok());
+    assert!(validate("toy", "example.toy", value.clone()).is_ok());
     value["automations"] = every(5);
-    let error = validate("toy", "example.toy", &value).unwrap_err();
+    let error = validate("toy", "example.toy", value.clone()).unwrap_err();
     assert_eq!(
         error.to_string(),
         "Entry 1 of \"automations\" does not follow the extension contract."
@@ -279,7 +277,7 @@ fn native_declaration_rules_match_the_shared_contract_fixtures() {
     value["automations"] = json!([]);
     value["tools"] =
         json!([{"id":"tool","doc":"Explain.","parameters":[],"result":{"type":"unknown"}}]);
-    assert!(validate("toy", "example.toy", &value).is_err());
+    assert!(validate("toy", "example.toy", value.clone()).is_err());
 }
 
 #[tokio::test]
@@ -325,7 +323,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     // The cache belongs to the process: a reload in another test clears it.
     let cached = || {
         let cache = CACHE.lock();
-        let own = |row: &&(Identity, Value, usize)| row.0.file.starts_with(&scratch.0);
+        let own = |row: &&(Identity, Declaration, usize)| row.0.file.starts_with(&scratch.0);
         (cache.epoch, cache.declarations.iter().filter(own).count())
     };
     let scan = async || loop {
@@ -339,13 +337,13 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     let ((rows, failures), count) = scan().await;
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].declaration["description"], "explicit");
+    assert_eq!(rows[0].declaration.description.as_deref(), Some("explicit"));
     assert_eq!(rows[0].source_dir.as_ref(), Some(&explicit));
     assert!(rows[0].project);
     assert_eq!(count, 3);
     let ((rows, failures), count) = scan().await;
     assert_eq!(failures.len(), 0);
-    assert_eq!(rows[0].declaration["description"], "explicit");
+    assert_eq!(rows[0].declaration.description.as_deref(), Some("explicit"));
     assert_eq!(count, 3);
     clear();
     assert_eq!(cached().1, 0);
@@ -566,7 +564,7 @@ async def proof() -> str:
             scratch: Scratch(work_dir.clone()),
             root: snapshot_dir.clone(),
             installed: snapshot_dir.join(file),
-            declaration: json!({"contract_version":2, "implementations":{(id):entry}, "name":"metadata", "description":"Test metadata services.", "env":["PATH"], "tools":[{"id":"proof", "doc":"Call a metadata service.", "parameters":[], "result":{"type":result}}]}),
+            declaration: manifest::declared(json!({"contract_version":2, "implementations":{(id):entry}, "name":"metadata", "description":"Test metadata services.", "permissions":{"env":["PATH"]}, "tools":[{"id":"proof", "doc":"Call a metadata service.", "parameters":[], "result":{"type":result}}]})),
             implementation: entry.into(),
             native_entry: None,
             built_in: None,

@@ -166,14 +166,6 @@ fn images(request: &mut CanonicalRequest) -> impl Iterator<Item = &mut Content> 
         .filter(|c| matches!(c, Content::Image { .. }))
 }
 
-fn enabled(call: &CallRequest, key: &str) -> bool {
-    call.turn_features
-        .as_ref()
-        .and_then(|f| f.get(key))
-        .and_then(Value::as_bool)
-        != Some(false)
-}
-
 fn image_note(reply: FinalResponse, pick: &Pick) -> Option<String> {
     let mut message = Message::new(Role::Assistant, reply.parts);
     message.finish = reply.finish;
@@ -194,7 +186,8 @@ impl ModelDriver {
         pin: Option<&Pick>,
         allowed: &[Pick],
     ) -> Option<CallRequest> {
-        if !enabled(call, "vision_fallback_describe")
+        let features = Features::of(call);
+        if features.vision_fallback_describe == Some(false)
             || (call.request.evicted_image.is_none()
                 && !call
                     .request
@@ -220,7 +213,7 @@ impl ModelDriver {
             fleet,
             &primary,
             allowed,
-            enabled(call, "provider_fallback"),
+            features.provider_fallback != Some(false),
         );
         let mut projected = CallRequest {
             cache: None,
@@ -260,12 +253,7 @@ impl ModelDriver {
         primary: &Pick,
     ) -> Option<CallRequest> {
         let job = call.request.evicted_image.as_ref()?;
-        if call
-            .turn_features
-            .as_ref()?
-            .get("vision_fallback_describe")?
-            .as_bool()
-            != Some(true)
+        if Features::of(call).vision_fallback_describe != Some(true)
             || !job.url.starts_with("data:image/")
         {
             return None;
@@ -384,13 +372,7 @@ impl ModelDriver {
             if let Some(parent) = parent
                 && self.0.observer.traffic_detail().is_some()
             {
-                let rates = self
-                    .0
-                    .retry
-                    .pricing
-                    .as_ref()
-                    .and_then(|p| p.get(&model.name))
-                    .or(model.pricing.as_ref());
+                let rates = self.0.retry.rates(model);
                 let cost = rates
                     .zip(reply.usage.as_ref())
                     .and_then(|(rates, usage)| crate::pricing::price(rates, usage))

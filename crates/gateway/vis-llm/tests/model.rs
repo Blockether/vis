@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 use vis_codec::lock::Lock;
+use vis_contract::provider::{AuthState, AuthStatus};
 use vis_engine::{
     driver::{
         CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Ports, Provider,
@@ -20,14 +21,15 @@ use vis_engine::{
 use vis_gateway_core::services::{ApiFuture, Probe, ProviderOp};
 use vis_llm::TagsOwned;
 use vis_llm::native::{
-    ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, ProviderConfig,
-    native_providers,
+    ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, ModelOptions, NativeOptions,
+    ProviderConfig, ProviderOptions, native_providers,
 };
 use vis_llm_providers::{
     canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
     error::Category,
     ports::BoxFuture,
     presets::PRESETS,
+    router::ProbeKey,
 };
 use vis_testkit::assert_schema;
 
@@ -92,10 +94,16 @@ impl Script {
             api_key: Some("example-key".into()),
             models: vec![ConfiguredModel {
                 name: "script-chat".into(),
-                options: [("is_tools_supported".into(), json!(true))].into(),
+                options: ModelOptions {
+                    is_tools_supported: Some(true),
+                    ..ModelOptions::default()
+                },
                 ..ConfiguredModel::default()
             }],
-            options: [("cloud_project".into(), json!("scripted-project"))].into(),
+            options: ProviderOptions {
+                cloud_project: Some("scripted-project".into()),
+                ..ProviderOptions::default()
+            },
             ..ConfiguredProvider::default()
         };
         let root = self.base.strip_suffix("/v1").unwrap();
@@ -292,7 +300,10 @@ async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
                 api_key: Some("fixture-key".into()),
                 models: vec![ConfiguredModel {
                     name: "script-chat".into(),
-                    options: [("is_tools_supported".into(), json!(true))].into(),
+                    options: ModelOptions {
+                        is_tools_supported: Some(true),
+                        ..ModelOptions::default()
+                    },
                     ..ConfiguredModel::default()
                 }],
                 ..ConfiguredProvider::default()
@@ -450,12 +461,13 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
 async fn session_preview_skips_rejected_credentials_until_reconnected() {
     let script = Script::start();
     let hub = script.hub("openai-compatible-chat", Some("limited"));
-    let status = |id: &str, state: &str| {
+    let status = |id: &str, state| {
+        let status = AuthStatus::new(state, state != AuthState::Rejected);
         hub.driver
-            .record_probe(id.into(), Value::Null, json!({"auth_state":state}));
+            .record_probe(id.into(), ProbeKey::default(), status);
     };
-    status("unavailable", "rejected");
-    status("scripted", "degraded");
+    status("unavailable", AuthState::Rejected);
+    status("scripted", AuthState::Degraded);
     assert_eq!(
         hub.routing.preview_fallback(None).unwrap().provider,
         "scripted"
@@ -464,10 +476,10 @@ async fn session_preview_skips_rejected_credentials_until_reconnected() {
     let result = run(&trace, &hub, "Script text turn.", &Cancel::default()).await;
     assert!(matches!(result, RunResult::Terminal(out) if out.status == Status::Completed));
     assert!(trace.retries().is_empty());
-    status("scripted", "rejected");
+    status("scripted", AuthState::Rejected);
     assert!(hub.routing.preview_fallback(None).is_none());
-    status("scripted", "verified");
-    status("unavailable", "verified");
+    status("scripted", AuthState::Verified);
+    status("unavailable", AuthState::Verified);
     assert!(hub.routing.preview_fallback(None).is_none());
 }
 
@@ -595,7 +607,10 @@ async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
                 id: id.into(),
                 models: vec![ConfiguredModel {
                     name: model.into(),
-                    options: [("is_tools_supported".into(), json!(true))].into(),
+                    options: ModelOptions {
+                        is_tools_supported: Some(true),
+                        ..ModelOptions::default()
+                    },
                     ..ConfiguredModel::default()
                 }],
                 ..ConfiguredProvider::default()
@@ -847,12 +862,11 @@ async fn alibaba_retries_a_transient_quota_read_once() {
         ProviderConfig {
             providers: vec![ConfiguredProvider {
                 id: id.into(),
-                options: [
-                    ("access_key_id".into(), json!("test")),
-                    ("access_key_secret".into(), json!("secret")),
-                ]
-                .into_iter()
-                .collect(),
+                options: ProviderOptions {
+                    access_key_id: Some("test".into()),
+                    access_key_secret: Some("secret".into()),
+                    ..ProviderOptions::default()
+                },
                 ..ConfiguredProvider::default()
             }],
             ..ProviderConfig::default()
@@ -898,7 +912,11 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
         ProviderConfig {
             providers: vec![ConfiguredProvider {
                 id: id.into(),
-                options: pair.iter().map(|(k, v)| ((*k).into(), json!(v))).collect(),
+                options: ProviderOptions {
+                    access_key_id: Some(pair[0].1.into()),
+                    access_key_secret: Some(pair[1].1.into()),
+                    ..ProviderOptions::default()
+                },
                 ..ConfiguredProvider::default()
             }],
             suppressed: PRESETS

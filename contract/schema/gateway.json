@@ -10179,14 +10179,7 @@
           "$ref": "view.json#/$defs/live_view"
         },
         "result": {
-          "anyOf": [
-            {
-              "$ref": "view.json#/$defs/live_result"
-            },
-            {
-              "type": "string"
-            }
-          ]
+          "$ref": "#/$defs/view_ending"
         }
       },
       "required": [
@@ -10283,14 +10276,7 @@
           "minimum": 0
         },
         "result": {
-          "anyOf": [
-            {
-              "$ref": "view.json#/$defs/live_result"
-            },
-            {
-              "type": "string"
-            }
-          ]
+          "$ref": "#/$defs/view_ending"
         }
       },
       "additionalProperties": false,
@@ -11593,15 +11579,27 @@
       "type": "object",
       "properties": {
         "name": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "text": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "language": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         }
-      }
+      },
+      "description": "Changes of an imported voice. A blank or null value removes the field.",
+      "additionalProperties": false,
+      "minProperties": 1
     },
     "turn_request": {
       "type": "object",
@@ -11684,11 +11682,7 @@
           "$ref": "#/$defs/turn_started_payload/properties/attachments"
         },
         "deliver": {
-          "type": "string",
-          "enum": [
-            "turn_end",
-            "next_iteration"
-          ]
+          "$ref": "#/$defs/turn_delivery"
         },
         "queue_position": {
           "type": "integer",
@@ -15076,6 +15070,33 @@
         }
       ]
     },
+    "setting_source": {
+      "enum": [
+        "default",
+        "global",
+        "project",
+        "group",
+        "session"
+      ]
+    },
+    "setting_level": {
+      "type": "object",
+      "description": "One scope on the way from the machine to the target of the settings.",
+      "required": [
+        "scope"
+      ],
+      "properties": {
+        "scope": {
+          "$ref": "toggle.json#/$defs/scope"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    },
     "setting": {
       "type": "object",
       "required": [
@@ -15115,34 +15136,14 @@
           "$ref": "toggle.json#/$defs/scope"
         },
         "source": {
-          "enum": [
-            "default",
-            "global",
-            "project",
-            "group",
-            "session"
-          ]
+          "$ref": "#/$defs/setting_source"
         },
         "is_override": {
           "type": "boolean"
         },
         "decided_in": {
-          "type": "object",
-          "description": "The closest wider scope that decides this inherited row. The row is read-only here.",
-          "required": [
-            "scope"
-          ],
-          "properties": {
-            "scope": {
-              "$ref": "toggle.json#/$defs/scope"
-            },
-            "target_id": {
-              "type": "string"
-            },
-            "label": {
-              "type": "string"
-            }
-          }
+          "$ref": "#/$defs/setting_level",
+          "description": "The closest wider scope that decides this inherited row. The row is read-only here."
         },
         "overridden_by": {
           "type": "object",
@@ -15224,13 +15225,7 @@
           "$ref": "#/$defs/setting_value"
         },
         "inherited_source": {
-          "enum": [
-            "default",
-            "global",
-            "project",
-            "group",
-            "session"
-          ]
+          "$ref": "#/$defs/setting_source"
         },
         "max_length": {
           "type": "integer",
@@ -15302,7 +15297,7 @@
         "lineage": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/setting_level"
           }
         },
         "project_extensions": {
@@ -16694,7 +16689,6 @@
     "turn_open_status": {
       "description": "A turn record that still waits for settlement.",
       "enum": [
-        "pending",
         "queued",
         "streaming"
       ]
@@ -16825,7 +16819,6 @@
         {
           "enum": [
             "suspended",
-            "error",
             "sent"
           ]
         }
@@ -16956,9 +16949,142 @@
         "$ref": "#/$defs/turn_start_data"
       }
     },
+    "turn_delivery": {
+      "description": "When a queued message goes to the model: as its own turn after the running one, or in the next step of the running one.",
+      "enum": [
+        "turn_end",
+        "next_iteration"
+      ]
+    },
+    "turn_tokens": {
+      "type": "object",
+      "description": "The tokens of all model calls of a turn.",
+      "properties": {
+        "cache_created": {
+          "type": "integer"
+        },
+        "cached": {
+          "type": "integer"
+        },
+        "input": {
+          "type": "integer"
+        },
+        "input_regular": {
+          "type": "integer"
+        },
+        "output": {
+          "type": "integer"
+        },
+        "reasoning": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer",
+          "description": "Input and output together. Only on a turn that ended."
+        }
+      },
+      "required": [
+        "cache_created",
+        "cached",
+        "input",
+        "input_regular",
+        "output",
+        "reasoning"
+      ]
+    },
+    "turn_cost": {
+      "type": "object",
+      "description": "The price of a turn in USD. The parts are there only while the gateway that ran the turn still knows them.",
+      "properties": {
+        "total_cost": {
+          "type": "number"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "input_cost": {
+          "type": "number",
+          "description": "The three input parts together."
+        },
+        "input_uncached_cost": {
+          "type": "number"
+        },
+        "input_cached_cost": {
+          "type": "number",
+          "description": "Input that the provider read from its cache."
+        },
+        "input_cache_write_cost": {
+          "type": "number"
+        },
+        "output_cost": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "total_cost"
+      ]
+    },
+    "turn_status": {
+      "description": "The state of a turn: it waits or runs, or it settled.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/turn_open_status"
+        },
+        {
+          "$ref": "#/$defs/turn_settled_status"
+        }
+      ]
+    },
+    "turn_utilization": {
+      "type": "object",
+      "description": "The context use after the last model call of a turn.",
+      "properties": {
+        "last_request_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "turn_total_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The input of all model calls together."
+        },
+        "model_input_limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "auto_compress_above": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The input size at which Vis compresses the session."
+        },
+        "saturation": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The last request in percent of the limit."
+        },
+        "headroom_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "prompt_cache": {
+          "type": "object",
+          "description": "What the provider read from its cache and why. The engine adds fields."
+        }
+      },
+      "required": [
+        "last_request_tokens",
+        "turn_total_tokens",
+        "model_input_limit",
+        "saturation",
+        "headroom_tokens"
+      ]
+    },
     "turn": {
       "type": "object",
-      "description": "One turn of a session as the turn routes answer it. The engine can add fields.",
+      "description": "One turn of a session as the turn routes answer it.",
       "properties": {
         "turn_id": {
           "type": "string",
@@ -16969,14 +17095,7 @@
           "minLength": 1
         },
         "status": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/turn_open_status"
-            },
-            {
-              "$ref": "#/$defs/turn_settled_status"
-            }
-          ]
+          "$ref": "#/$defs/turn_status"
         },
         "request": {
           "anyOf": [
@@ -16992,21 +17111,24 @@
           "$ref": "#/$defs/request_kind"
         },
         "role": {
-          "type": "string"
+          "const": "assistant"
         },
         "content": {
           "$ref": "content.json#/$defs/content"
         },
         "created_at": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "position": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "completed_at": {
           "anyOf": [
             {
-              "type": "integer"
+              "type": "integer",
+              "minimum": 0
             },
             {
               "type": "null"
@@ -17014,14 +17136,8 @@
           ]
         },
         "duration_ms": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "integer",
+          "minimum": 0
         },
         "into_turn_id": {
           "type": "string",
@@ -17036,7 +17152,8 @@
           "minimum": 0
         },
         "iteration_count": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "council": {
           "anyOf": [
@@ -17049,46 +17166,10 @@
           ]
         },
         "tokens": {
-          "type": "object",
-          "properties": {
-            "cache_created": {
-              "type": "integer"
-            },
-            "cached": {
-              "type": "integer"
-            },
-            "input": {
-              "type": "integer"
-            },
-            "input_regular": {
-              "type": "integer"
-            },
-            "output": {
-              "type": "integer"
-            },
-            "reasoning": {
-              "type": "integer"
-            }
-          },
-          "required": [
-            "cache_created",
-            "cached",
-            "input",
-            "input_regular",
-            "output",
-            "reasoning"
-          ]
+          "$ref": "#/$defs/turn_tokens"
         },
         "cost": {
-          "type": "object",
-          "properties": {
-            "total_cost": {
-              "type": "number"
-            }
-          },
-          "required": [
-            "total_cost"
-          ]
+          "$ref": "#/$defs/turn_cost"
         },
         "seq": {
           "type": "integer",
@@ -17107,6 +17188,129 @@
           "items": {
             "$ref": "#/$defs/turn_attachment"
           }
+        },
+        "queued_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "started_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancelling_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "When somebody asked to stop the running turn."
+        },
+        "council_entry_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The Council entry that a live turn answers."
+        },
+        "deliver": {
+          "$ref": "#/$defs/turn_delivery"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request_preview": {
+          "type": "string"
+        },
+        "attachment_previews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment_preview"
+          }
+        },
+        "edit": {
+          "$ref": "#/$defs/queued_turn_edit_hold"
+        },
+        "event_start_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The sequence of the first event of the turn, while the gateway still has it."
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "llm_selected": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model_route"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "llm_actual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model_route"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "is_llm_fallback": {
+          "type": "boolean"
+        },
+        "llm_routing_trace": {
+          "description": "The routing events of a fallback call.",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "is_needs_input": {
+          "type": "boolean",
+          "description": "The turn ended with a question to the user."
+        },
+        "tokens_per_second": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "utilization": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/turn_utilization"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -18051,11 +18255,11 @@
                 ]
               },
               "status": {
-                "type": "string",
-                "minLength": 1
+                "$ref": "#/$defs/turn_status"
               },
               "created_at": {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 0
               },
               "answer": {
                 "anyOf": [
@@ -18817,7 +19021,8 @@
           "minLength": 1
         },
         "count": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -19146,14 +19351,25 @@
       "type": "object",
       "properties": {
         "status": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "absent",
+            "downloading",
+            "ready",
+            "failed",
+            "unavailable"
+          ]
         },
         "progress": {
-          "type": "number"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
         },
         "phase": {
           "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the model is unavailable, such as inference-unavailable."
         },
         "error": {
           "anyOf": [
@@ -19164,11 +19380,38 @@
               "type": "null"
             }
           ]
+        },
+        "licenses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "asset": {
+                "type": "string",
+                "minLength": 1
+              },
+              "license": {
+                "type": "string",
+                "minLength": 1
+              },
+              "notice": {
+                "type": "string"
+              },
+              "source_url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "asset",
+              "license"
+            ]
+          }
         }
       },
       "required": [
         "status"
-      ]
+      ],
+      "description": "Whether a speech model can work now. Without its files, POST on the model route starts the download."
     },
     "capability_voice_engine": {
       "type": "object",
@@ -19229,6 +19472,13 @@
         },
         "language": {
           "type": "string"
+        },
+        "gender": {
+          "enum": [
+            "female",
+            "male"
+          ],
+          "description": "The voice of a built-in speaker."
         },
         "license": {
           "type": "string"
@@ -19415,7 +19665,8 @@
           ]
         },
         "devices": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -19651,17 +19902,84 @@
         "machine_ids"
       ]
     },
+    "device": {
+      "type": "object",
+      "description": "One registered device. Its token and grant never leave the gateway.",
+      "properties": {
+        "token_preview": {
+          "type": "string"
+        },
+        "is_relayed": {
+          "type": "boolean",
+          "description": "The relay delivers to this device."
+        },
+        "relay_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "platform": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "client": {
+          "type": "string"
+        },
+        "client_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bundle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registered_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_seen": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "token_preview",
+        "is_relayed",
+        "relay_url",
+        "platform",
+        "environment",
+        "client",
+        "client_version",
+        "label",
+        "bundle_id",
+        "registered_at",
+        "last_seen"
+      ]
+    },
     "devices": {
       "type": "object",
       "properties": {
         "devices": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/device"
           }
         },
         "push": {
-          "type": "object"
+          "$ref": "#/$defs/capability_push"
         }
       },
       "required": [
@@ -19673,14 +19991,15 @@
       "type": "object",
       "properties": {
         "device": {
-          "type": "object"
+          "$ref": "#/$defs/device"
         },
         "push": {
-          "type": "object"
+          "$ref": "#/$defs/capability_push"
         }
       },
       "required": [
-        "device"
+        "device",
+        "push"
       ]
     },
     "removed": {
@@ -19711,12 +20030,39 @@
         "results": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "description": "What the push service of one device answered.",
+            "properties": {
+              "token_preview": {
+                "type": "string"
+              },
+              "status": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The HTTP status, or 0 when no push service answered."
+              },
+              "reason": {
+                "type": "string"
+              },
+              "is_delivered": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "token_preview",
+              "status",
+              "reason",
+              "is_delivered"
+            ]
           }
+        },
+        "push": {
+          "$ref": "#/$defs/capability_push"
         }
       },
       "required": [
-        "results"
+        "results",
+        "push"
       ]
     },
     "fs_entry": {
@@ -19889,7 +20235,8 @@
           }
         },
         "hidden_count": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -19903,10 +20250,25 @@
           "type": "object",
           "properties": {
             "auth_state": {
-              "type": "string"
+              "description": "`verified`: the provider accepted the sign-in. `rejected`: it refused it. `degraded`: the check failed. `unverified`: there was no check. `signed_out`: the account has no sign-in.",
+              "enum": [
+                "degraded",
+                "rejected",
+                "signed_out",
+                "unverified",
+                "verified"
+              ]
             },
             "is_authenticated": {
               "type": "boolean"
+            },
+            "error": {
+              "description": "What the person must do about the sign-in.",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Who owns the sign-in, when it is not this gateway.",
+              "type": "string"
             },
             "console": {
               "type": "string",
@@ -19975,7 +20337,13 @@
               "type": "string"
             },
             "callback_mode": {
-              "type": "string"
+              "description": "How the browser returns: to the app, to a port of this gateway, or by a pasted URL.",
+              "type": "string",
+              "enum": [
+                "app",
+                "loopback",
+                "manual"
+              ]
             },
             "purpose": {
               "type": "string",
@@ -19991,7 +20359,8 @@
               "type": "string"
             },
             "interval_ms": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": 0
             },
             "instructions": {
               "type": [
@@ -20044,7 +20413,16 @@
           "description": "The status of a sign-in step, with the poll message and the sign-in lines. `confirm-account` means the sign-in has only a workspace or organization id, and another account already has it: `account` and `label` name that account. The person answers with `confirm` on `auth/complete`; nothing is saved before.",
           "properties": {
             "status": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "pending",
+                "ok",
+                "error",
+                "confirm-account",
+                "cancelled",
+                "logged-out",
+                "not-authenticated"
+              ]
             },
             "account": {
               "type": "string",
@@ -20129,6 +20507,17 @@
         }
       ]
     },
+    "view_ending": {
+      "description": "How a live view ended: its result, or one word for an app that a new one replaced.",
+      "anyOf": [
+        {
+          "$ref": "view.json#/$defs/live_result"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
     "view_outcome": {
       "type": "object",
       "properties": {
@@ -20153,6 +20542,7 @@
             "disabled",
             "disconnected",
             "invalid",
+            "invalid_values",
             "missing_values",
             "not_cancellable",
             "not_reorderable",
@@ -20163,6 +20553,39 @@
             "unknown_node",
             "unsupported"
           ]
+        },
+        "action": {
+          "description": "The action of the request.",
+          "type": "string"
+        },
+        "view_id": {
+          "type": "string"
+        },
+        "submission": {
+          "description": "The receipt of a Send to an app.",
+          "$ref": "view.json#/$defs/submission"
+        },
+        "item_ids": {
+          "description": "The new selection.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "key": {
+          "description": "The key of an accepted shortcut.",
+          "type": "string"
+        },
+        "thread_id": {
+          "description": "The thread of an accepted draft.",
+          "type": "string"
+        },
+        "errors": {
+          "description": "What is wrong with each input, by node id.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -20285,18 +20708,23 @@
       "type": "object",
       "properties": {
         "status": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/capability_speech_model/properties/status"
         },
         "engine": {
           "type": "string",
           "minLength": 1
         },
         "progress": {
-          "type": "number"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
         },
         "phase": {
           "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the model is unavailable, such as inference-unavailable."
         },
         "error": {
           "anyOf": [
@@ -20309,30 +20737,7 @@
           ]
         },
         "licenses": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "asset": {
-                "type": "string",
-                "minLength": 1
-              },
-              "license": {
-                "type": "string",
-                "minLength": 1
-              },
-              "notice": {
-                "type": "string"
-              },
-              "source_url": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "asset",
-              "license"
-            ]
-          }
+          "$ref": "#/$defs/capability_speech_model/properties/licenses"
         }
       },
       "required": [
@@ -20359,6 +20764,58 @@
     "voice_job": {
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "enum": [
+            "transcribe",
+            "synthesize"
+          ]
+        },
+        "engine": {
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "queued",
+            "preparing",
+            "transcribing",
+            "synthesizing",
+            "done",
+            "failed"
+          ]
+        },
+        "progress": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "is_done": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updated_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "voice": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "description": "The words of a transcription."
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/transcription_segment"
+          }
+        },
         "speech_spans": {
           "type": "array",
           "description": "Detected speech on the original timeline in milliseconds, with exclusive ends.",
@@ -20381,71 +20838,63 @@
             "additionalProperties": false
           }
         },
-        "id": {
-          "type": "string",
-          "minLength": 1
+        "audio": {
+          "type": "object",
+          "description": "The audio of a synthesis. Read it with the audio route of the job.",
+          "properties": {
+            "media_type": {
+              "type": "string"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sample_rate": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "media_type",
+            "bytes"
+          ]
         },
-        "direction": {
+        "error": {
           "type": "string"
         },
-        "engine": {
-          "type": "string"
-        },
-        "phase": {
-          "type": "string"
-        },
-        "progress": {
-          "type": "number"
-        },
-        "is_done": {
-          "type": "boolean"
-        },
-        "created_at": {
-          "type": "integer"
-        },
-        "updated_at": {
-          "type": "integer"
+        "fallback": {
+          "type": "object",
+          "description": "The local engine that did the work after the provider failed.",
+          "properties": {
+            "engine": {
+              "type": "string"
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "engine",
+            "error"
+          ]
         }
       },
       "required": [
         "id",
         "is_done"
-      ]
+      ],
+      "description": "One transcription or synthesis. The result fields come with the end of the job."
     },
     "speech_voices": {
       "type": "object",
       "properties": {
         "engine": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "label": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "id"
-          ]
+          "$ref": "#/$defs/capability_voice_engine"
         },
         "voices": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "label": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id"
-            ]
+            "$ref": "#/$defs/capability_speech_voice"
           }
         }
       },
@@ -20458,7 +20907,7 @@
       "type": "object",
       "properties": {
         "voice": {
-          "type": "object"
+          "$ref": "#/$defs/capability_speech_voice"
         }
       },
       "required": [
@@ -21445,6 +21894,37 @@
             "type": "string"
           },
           "description": "The names of the stored environment variables. Values never leave the gateway."
+        },
+        "command": {
+          "type": "string",
+          "description": "A stdio server only."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A stdio server only."
+        },
+        "cwd": {
+          "type": "string",
+          "description": "A stdio server only."
+        },
+        "url": {
+          "type": "string",
+          "description": "An HTTP server only."
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source": {
+          "$ref": "toggle.json#/$defs/scope",
+          "description": "The scope of the definition. Only a list of a project or a session has it."
+        },
+        "is_override": {
+          "type": "boolean",
+          "description": "The scope of the list has this definition. Only a list of a project or a session has it."
         }
       },
       "required": [
@@ -21456,7 +21936,7 @@
         "is_managed"
       ],
       "additionalProperties": true,
-      "description": "One sanitized MCP inventory row. The row can also have command, args, cwd, url, timeout_ms, source and is_override."
+      "description": "One sanitized MCP inventory row."
     },
     "mcp_deleted": {
       "type": "object",
@@ -21705,11 +22185,7 @@
                   "type": "boolean"
                 },
                 "residency": {
-                  "enum": [
-                    "cold",
-                    "loading",
-                    "ready"
-                  ]
+                  "$ref": "#/$defs/decision_model/properties/residency"
                 }
               }
             }
@@ -21982,8 +22458,7 @@
       "additionalProperties": false,
       "properties": {
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/queue_pause_reason"
         },
         "held": {
           "type": "integer",
@@ -22418,10 +22893,7 @@
           "type": "string"
         },
         "deliver": {
-          "enum": [
-            "turn_end",
-            "next_iteration"
-          ]
+          "$ref": "#/$defs/turn_delivery"
         },
         "idempotency_key": {
           "type": "string",
@@ -22584,10 +23056,7 @@
           "type": "string"
         },
         "deliver": {
-          "enum": [
-            "turn_end",
-            "next_iteration"
-          ]
+          "$ref": "#/$defs/turn_delivery"
         },
         "display_request": {
           "type": "string"
@@ -23141,14 +23610,20 @@
         "interactive"
       ]
     },
+    "queue_pause_reason": {
+      "enum": [
+        "turn_failed",
+        "turn_interrupted"
+      ],
+      "description": "Why the queue waits: the last turn failed, or the gateway stopped during it."
+    },
     "queue_paused_marker": {
       "type": "object",
       "additionalProperties": false,
       "description": "The live hold of the turn queue: held turns wait for reason.",
       "properties": {
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/queue_pause_reason"
         },
         "held": {
           "type": "integer",
@@ -24182,14 +24657,7 @@
           ]
         },
         "result": {
-          "anyOf": [
-            {
-              "$ref": "view.json#/$defs/live_result"
-            },
-            {
-              "type": "string"
-            }
-          ]
+          "$ref": "#/$defs/view_ending"
         }
       }
     },
@@ -24214,14 +24682,16 @@
           "minimum": 0
         },
         "result": {
-          "anyOf": [
-            {
-              "$ref": "view.json#/$defs/live_result"
-            },
-            {
-              "type": "string"
-            }
-          ]
+          "$ref": "#/$defs/view_ending"
+        },
+        "is_stale": {
+          "description": "True when the saved picture waits for its owner. The cursor is then 0.",
+          "type": "boolean"
+        },
+        "view_id": {
+          "description": "Only an answer of the app door has it.",
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [

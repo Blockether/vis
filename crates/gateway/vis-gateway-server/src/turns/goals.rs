@@ -198,7 +198,7 @@ pub(super) async fn halt(policy: &TurnPolicy) -> Result<Option<driver::Halt>, Ru
     Ok(halt.map(|halt| driver::Halt {
         status: halt.status,
         content: vec![Block::Prose {
-            id: format!("{}:goal", policy.turn_id),
+            id: vis_store::goal_note_id(&policy.turn_id),
             markdown: halt.answer.into(),
         }],
         error: None,

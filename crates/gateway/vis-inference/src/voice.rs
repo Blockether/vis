@@ -2,15 +2,65 @@ use crate::{
     env_path, nonce,
     speech::{mono, wav},
 };
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     path::{Path, PathBuf},
+};
+use vis_contract::{
+    nullable::Nullable,
+    open::or_default,
+    voice::{SpeechVoice, VoiceEdit},
 };
 use vis_gateway_core::ports::VoiceClip;
 
 #[derive(Debug)]
 pub(crate) struct Voices(PathBuf);
+
+/// The file beside an imported clip.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Meta {
+    #[serde(deserialize_with = "or_default")]
+    id: String,
+    #[serde(
+        deserialize_with = "or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    label: Option<String>,
+    #[serde(
+        deserialize_with = "or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    sample_rate: Option<u32>,
+    #[serde(
+        deserialize_with = "or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    seconds: Option<f64>,
+    #[serde(
+        deserialize_with = "or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    language: Option<String>,
+    #[serde(
+        deserialize_with = "or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    clip_text: Option<String>,
+}
+
+fn filled(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// A blank or null value removes the field.
+fn change(field: &mut Option<String>, to: Nullable<String>) {
+    if let Some(text) = to.given() {
+        *field = text.as_deref().and_then(filled);
+    }
+}
 
 impl Voices {
     pub(crate) fn new(home: &Path) -> Self {
@@ -34,28 +84,33 @@ impl Voices {
         self.0.join(format!("{id}.json"))
     }
 
-    fn stored(&self, id: &str) -> Value {
+    fn stored(&self, id: &str) -> Meta {
         fs::read(self.meta_path(id))
             .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({"id":id, "label":id}))
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_else(|| Meta {
+                id: id.to_owned(),
+                ..Meta::default()
+            })
     }
 
-    pub(crate) fn public(&self, id: &str) -> Option<Value> {
+    fn save(&self, id: &str, meta: &Meta) -> io::Result<()> {
+        write_atomic(&self.meta_path(id), &serde_json::to_vec(meta)?)
+    }
+
+    pub(crate) fn public(&self, id: &str) -> Option<SpeechVoice> {
         self.clip(id)?;
-        let stored = self.stored(id);
-        let mut row =
-            json!({"id":id, "label":stored["label"].as_str().unwrap_or(id), "is_imported":true});
-        for (src, dst) in [("language", "language"), ("clip_text", "clip_text")] {
-            if let Some(value) = stored[src].as_str() {
-                row[dst] = json!(value);
-            }
-        }
-        Some(row)
+        let meta = self.stored(id);
+        let label = meta.label.unwrap_or_else(|| id.to_owned());
+        Some(SpeechVoice {
+            is_imported: Some(true),
+            language: meta.language,
+            clip_text: meta.clip_text,
+            ..SpeechVoice::new(id.to_owned(), label)
+        })
     }
 
-    pub(crate) fn all(&self) -> Vec<Value> {
+    pub(crate) fn all(&self) -> Vec<SpeechVoice> {
         let Ok(entries) = fs::read_dir(&self.0) else {
             return Vec::new();
         };
@@ -66,11 +121,11 @@ impl Voices {
                 self.public(name.to_str()?.strip_suffix(".wav")?)
             })
             .collect();
-        rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
         rows
     }
 
-    pub(crate) fn import(&self, clip: VoiceClip) -> Result<Value, String> {
+    pub(crate) fn import(&self, clip: &VoiceClip) -> Result<SpeechVoice, String> {
         let label = clip.name.as_deref().map(str::trim).unwrap_or("voice");
         let id = slug(label).ok_or("A voice needs a name with a letter or a digit in it")?;
         if clip.bytes.len() > 32 * 1024 * 1024 {
@@ -84,39 +139,35 @@ impl Voices {
         }
         let audio = wav(rate, &samples)?;
         let seconds = (10.0 * samples.len() as f64 / f64::from(rate)).round() / 10.0;
-        let mut row = json!({"id":id, "label":label, "sample_rate":rate, "seconds":seconds});
-        for (key, value) in [("language", clip.language), ("clip_text", clip.text)] {
-            if let Some(text) = value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                row[key] = json!(text);
-            }
-        }
+        let meta = Meta {
+            id: id.clone(),
+            label: Some(label.to_owned()),
+            sample_rate: Some(rate),
+            seconds: Some(seconds),
+            language: clip.language.as_deref().and_then(filled),
+            clip_text: clip.text.as_deref().and_then(filled),
+        };
         fs::create_dir_all(&self.0)
-            .and_then(|()| write_atomic(&self.meta_path(&id), row.to_string().as_bytes()))
+            .and_then(|()| self.save(&id, &meta))
             .and_then(|()| write_atomic(&self.0.join(format!("{id}.wav")), &audio.bytes))
             .map_err(|_| "Cannot save the imported voice")?;
         self.public(&id)
             .ok_or_else(|| "Cannot read the imported voice".into())
     }
 
-    pub(crate) fn update(&self, id: &str, changes: &Value) -> Result<Option<Value>, String> {
+    pub(crate) fn update(
+        &self,
+        id: &str,
+        changes: VoiceEdit,
+    ) -> Result<Option<SpeechVoice>, String> {
         if self.clip(id).is_none() {
             return Ok(None);
         }
-        let mut row = self.stored(id);
-        for (from, to) in [
-            ("name", "label"),
-            ("language", "language"),
-            ("text", "clip_text"),
-        ] {
-            if let Some(value) = changes.get(from) {
-                if let Some(text) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                    row[to] = json!(text);
-                } else if let Some(row) = row.as_object_mut() {
-                    row.remove(to);
-                }
-            }
-        }
-        write_atomic(&self.meta_path(id), row.to_string().as_bytes())
+        let mut meta = self.stored(id);
+        change(&mut meta.label, changes.name);
+        change(&mut meta.language, changes.language);
+        change(&mut meta.clip_text, changes.text);
+        self.save(id, &meta)
             .map_err(|_| "Cannot save the imported voice")?;
         Ok(self.public(id))
     }

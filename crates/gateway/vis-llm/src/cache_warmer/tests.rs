@@ -43,8 +43,12 @@ pub(crate) fn poll<T>(future: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
     future.poll(&mut Context::from_waker(Waker::noop()))
 }
 
-pub(crate) fn rates() -> Value {
-    json!({"input":3.0,"output":15.0,"cache_read":0.3,"cache_write_5m":3.75})
+pub(crate) fn rates() -> Pricing {
+    Pricing {
+        cache_read: Some(0.3),
+        cache_write_5m: Some(3.75),
+        ..Pricing::new(3.0, 15.0)
+    }
 }
 
 fn charged(at: i64) -> WarmCost {
@@ -121,7 +125,6 @@ fn savings_use_ttl_price_and_the_measured_prefix() {
     let short_prefix =
         Savings::new(&rates(), 100_000, 10_000, Some(CacheTtl::FiveMinutes)).unwrap();
     assert!(!short_prefix.worth_warming());
-    assert!(Savings::new(&json!({}), 100_000, 100_000, Some(CacheTtl::FiveMinutes)).is_none());
     let mut h = Harness::new(10_000);
     assert_eq!(h.tick(0), Poll::Ready(()));
     assert!(h.warmer.take_costs().is_empty());

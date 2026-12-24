@@ -50,7 +50,7 @@ pub(crate) fn typescript(root: &Path) -> io::Result<String> {
 }
 
 fn render(documents: &Documents, shapes: &[Shape]) -> Result<Vec<(String, String)>, String> {
-    types::Types::read(documents, shapes, list::SAME).map(|items| rust::print(&items))
+    types::Types::read(documents, shapes, list::SAME, list::PLAIN).map(|items| rust::print(&items))
 }
 
 #[cfg(test)]

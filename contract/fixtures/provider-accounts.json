@@ -10,7 +10,7 @@
         "provider_account": "acct_work",
         "is_primary": true,
         "status": {
-          "auth_state": "authenticated",
+          "auth_state": "verified",
           "is_authenticated": true
         },
         "limits": null

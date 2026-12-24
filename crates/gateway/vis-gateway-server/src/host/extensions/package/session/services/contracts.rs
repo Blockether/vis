@@ -1,28 +1,75 @@
 //! The `contract-problems` service: the fault lines of a value against a contract schema,
 //! rendered from the message table of `common.json` one line for each message.
 
+use crate::host::extensions::package::gateway_call::given;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
+use vis_schema::Problem;
+
+/// The identity and the definitions of a schema document.
+#[derive(Deserialize)]
+struct Head {
+    #[serde(rename = "$id")]
+    id: String,
+    #[serde(rename = "$defs", default)]
+    defs: Map<String, Value>,
+}
+
+struct Document {
+    head: Head,
+    schema: Value,
+}
+
+/// `x-vis-error-messages` of `common.json`.
+#[derive(Deserialize)]
+struct Messages {
+    line: String,
+    blank: String,
+    blank_pattern: String,
+    default: String,
+    most_name_chars: usize,
+    keywords: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct Common {
+    #[serde(rename = "x-vis-error-messages")]
+    messages: Messages,
+}
 
 #[expect(
     clippy::expect_used,
     reason = "the build embeds these schemas and the tests read them"
 )]
-static DOCUMENTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
+static DOCUMENTS: LazyLock<BTreeMap<String, Document>> = LazyLock::new(|| {
     let body = vis_codec::compression::decompress(
         include_bytes!("contracts.gen.json.zst"),
         8 * 1024 * 1024,
     )
     .expect("valid generated contract schemas");
-    serde_json::from_slice(&body).expect("valid generated contract schema JSON")
+    let schemas: BTreeMap<String, Value> =
+        serde_json::from_slice(&body).expect("valid generated contract schema JSON");
+    let documents = schemas.into_iter().map(|(name, schema)| {
+        let head = Head::deserialize(&schema).expect("a contract schema has an id");
+        (name, Document { head, schema })
+    });
+    documents.collect()
 });
 
-pub(super) fn document(name: &str) -> Option<&'static Value> {
-    DOCUMENTS.get(name)
-}
+static MESSAGES: LazyLock<Messages> = LazyLock::new(|| document::<Common>("common").messages);
 
-fn table() -> &'static Value {
-    &DOCUMENTS["common"]["x-vis-error-messages"]
+/// The parts of an embedded schema document that `T` reads.
+#[expect(
+    clippy::expect_used,
+    reason = "the build embeds these schemas and the tests read them"
+)]
+pub(super) fn document<T: DeserializeOwned>(name: &str) -> T {
+    let document = DOCUMENTS.get(name).expect("an embedded contract schema");
+    T::deserialize(&document.schema).expect("a contract schema of the known shape")
 }
 
 /// The sorted fault lines of `value`, or the refusal text for an unknown schema.
@@ -39,19 +86,19 @@ pub(in crate::host) fn problems(
         return Err(unknown());
     }
     let document = DOCUMENTS.get(name).ok_or_else(unknown)?;
-    let id = document["$id"].as_str().ok_or_else(unknown)?;
     let schema = if definition == "#" {
-        document.clone()
+        document.schema.clone()
+    } else if document.head.defs.contains_key(definition) {
+        json!({"$ref": format!("{}#/$defs/{definition}", document.head.id)})
     } else {
-        document["$defs"].get(definition).ok_or_else(unknown)?;
-        json!({"$ref": format!("{id}#/$defs/{definition}")})
+        return Err(unknown());
     };
     // The common schema and the documents that this one refers to.
     let mut names = BTreeSet::from(["common".to_owned(), name.to_owned()]);
     let mut todo = vec![document];
     while let Some(doc) = todo.pop() {
         let mut refs = Vec::new();
-        references(doc, &mut refs);
+        references(&doc.schema, &mut refs);
         for target in refs {
             let file = target.rsplit('/').next().unwrap_or_default();
             if let Some(other) = file.strip_suffix(".json")
@@ -66,7 +113,7 @@ pub(in crate::host) fn problems(
         .iter()
         .filter_map(|name| {
             let doc = DOCUMENTS.get(name)?;
-            Some((doc["$id"].as_str()?, doc))
+            Some((doc.head.id.as_str(), &doc.schema))
         })
         .collect();
     match vis_schema::validate_with_registry(&schema, value, &registry, true) {
@@ -96,7 +143,8 @@ fn references<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
-pub(super) fn render(template: &str, values: &Map<String, Value>) -> String {
+/// Fill the `{names}` of a message. A name without a value leaves nothing.
+pub(super) fn render(template: &str, values: &[(&str, String)]) -> String {
     let mut out = String::new();
     let mut rest = template;
     while let Some((head, tail)) = rest.split_once('{') {
@@ -105,7 +153,8 @@ pub(super) fn render(template: &str, values: &Map<String, Value>) -> String {
             !key.is_empty() && key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
         }) {
             Some((key, after)) => {
-                out.push_str(&text(values.get(key).unwrap_or(&Value::Null), ""));
+                let value = values.iter().find(|(name, _)| *name == key);
+                out.push_str(value.map_or("", |(_, value)| value));
                 rest = after;
             }
             None => {
@@ -118,7 +167,7 @@ pub(super) fn render(template: &str, values: &Map<String, Value>) -> String {
 }
 
 /// A value as the explanation prints it in a line; `none` for an absent value.
-fn text(value: &Value, none: &str) -> String {
+pub(super) fn text(value: &Value, none: &str) -> String {
     match value {
         Value::Null => none.to_owned(),
         Value::String(s) => s.clone(),
@@ -132,13 +181,8 @@ fn text(value: &Value, none: &str) -> String {
     }
 }
 
-fn value_text(value: &Value) -> Value {
-    Value::String(text(value, "null"))
-}
-
 fn clip(name: &str) -> String {
-    let most = table()["most_name_chars"].as_u64().unwrap_or(64) as usize;
-    name.chars().take(most).collect()
+    name.chars().take(MESSAGES.most_name_chars).collect()
 }
 
 fn json_type(value: &Value) -> &'static str {
@@ -153,73 +197,78 @@ fn json_type(value: &Value) -> &'static str {
     }
 }
 
-fn rule_line(path: &str, message: &str, rule: &str) -> String {
-    let mut values = Map::new();
-    values.insert(
-        "path".into(),
-        json!(if path.trim().is_empty() { "/" } else { path }),
-    );
-    values.insert("message".into(), json!(message));
-    values.insert("rule".into(), json!(rule));
-    render(table()["line"].as_str().unwrap_or_default(), &values)
+/// The parameters of a problem that a message can show.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Params {
+    missing_property: Value,
+    additional_property: Value,
+    pattern: Value,
+    limit: Option<Value>,
+    allowed_values: Option<Vec<Value>>,
+    #[serde(deserialize_with = "given")]
+    allowed_value: Option<Value>,
+    r#type: Value,
+    format: Value,
 }
 
-fn error_line(value: &Value, error: &vis_schema::Problem) -> String {
-    let table = table();
-    let keywords = &table["keywords"];
+fn error_line(value: &Value, error: &Problem) -> String {
+    let messages = &*MESSAGES;
     let keyword = error.keyword.as_str();
-    let params = &error.params;
-    let line = |message: String| rule_line(&error.instance_path, &message, keyword);
-    let one = |key: &str, param: &str| {
-        let mut values = Map::new();
-        values.insert(key.into(), json!(clip(&text(&params[param], ""))));
-        line(render(
-            keywords[keyword].as_str().unwrap_or_default(),
-            &values,
-        ))
-    };
-    match keyword {
-        "required" => one("property", "missingProperty"),
-        "additionalProperties" => one("property", "additionalProperty"),
-        "pattern" if params["pattern"] == table["blank_pattern"] => {
-            line(table["blank"].as_str().unwrap_or_default().to_owned())
-        }
-        "pattern" => line(keywords[keyword].as_str().unwrap_or_default().to_owned()),
+    let params = Params::deserialize(&*error.params).unwrap_or_default();
+    let template = messages.keywords.get(keyword).unwrap_or(&messages.default);
+    let property = |name| render(template, &[("property", clip(&text(name, "")))]);
+    let message = match keyword {
+        "required" => property(&params.missing_property),
+        "additionalProperties" => property(&params.additional_property),
+        "pattern" if params.pattern == messages.blank_pattern.as_str() => messages.blank.clone(),
+        "pattern" => template.clone(),
         _ => {
             let instance = value.pointer(&error.instance_path).unwrap_or(&Value::Null);
-            let mut values = Map::new();
-            if let Some(limit) = params.get("limit") {
-                values.insert("limit".into(), value_text(limit));
-            }
-            if let Some(all) = params["allowedValues"].as_array() {
-                let all: Vec<String> = all.iter().map(|v| text(v, "null")).collect();
-                values.insert("allowed".into(), json!(all.join(", ")));
-            } else if let Some(one) = params.get("allowedValue") {
-                values.insert("allowed".into(), value_text(one));
-            }
-            let expected = match &params["type"] {
-                Value::Array(all) => all
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" or "),
-                other => text(other, ""),
-            };
-            values.insert("expected".into(), json!(expected));
-            values.insert("actual".into(), json!(json_type(instance)));
-            match instance {
-                Value::String(s) => values.insert("count".into(), json!(s.chars().count())),
-                Value::Array(a) => values.insert("count".into(), json!(a.len())),
-                _ => None,
-            };
-            values.insert("rule".into(), json!(keyword));
-            values.insert("format".into(), params["format"].clone());
-            let template = keywords[keyword]
-                .as_str()
-                .or(table["default"].as_str())
-                .unwrap_or_default();
-            line(render(template, &values))
+            render(template, &params.shown(keyword, instance))
         }
+    };
+    let path = Some(error.instance_path.as_str()).filter(|path| !path.trim().is_empty());
+    render(
+        &messages.line,
+        &[
+            ("path", path.unwrap_or("/").into()),
+            ("message", message),
+            ("rule", keyword.into()),
+        ],
+    )
+}
+
+impl Params {
+    fn shown(&self, keyword: &str, instance: &Value) -> Vec<(&'static str, String)> {
+        let expected = match &self.r#type {
+            Value::Array(all) => {
+                let names: Vec<_> = all.iter().filter_map(Value::as_str).collect();
+                names.join(" or ")
+            }
+            other => text(other, ""),
+        };
+        let mut values = vec![
+            ("expected", expected),
+            ("actual", json_type(instance).into()),
+            ("rule", keyword.into()),
+            ("format", text(&self.format, "")),
+        ];
+        if let Some(limit) = &self.limit {
+            values.push(("limit", text(limit, "null")));
+        }
+        if let Some(all) = &self.allowed_values {
+            let all: Vec<_> = all.iter().map(|value| text(value, "null")).collect();
+            values.push(("allowed", all.join(", ")));
+        } else if let Some(one) = &self.allowed_value {
+            values.push(("allowed", text(one, "null")));
+        }
+        match instance {
+            Value::String(text) => values.push(("count", text.chars().count().to_string())),
+            Value::Array(items) => values.push(("count", items.len().to_string())),
+            _ => {}
+        }
+        values
     }
 }
 
@@ -229,7 +278,7 @@ fn error_line(value: &Value, error: &vis_schema::Problem) -> String {
     clippy::indexing_slicing,
     reason = "every index comes from 0..errors.len()"
 )]
-fn lines(errors: &[vis_schema::Problem], value: &Value) -> Vec<String> {
+fn lines(errors: &[Problem], value: &Value) -> Vec<String> {
     let mut order: Vec<usize> = (0..errors.len()).collect();
     order.sort_by_key(|&i| errors[i].schema_path.len());
     let mut dropped = BTreeSet::new();
@@ -238,7 +287,7 @@ fn lines(errors: &[vis_schema::Problem], value: &Value) -> Vec<String> {
             continue;
         }
         let prefix = format!("{}/", errors[i].schema_path);
-        let mut branches = std::collections::BTreeMap::<&str, Vec<usize>>::new();
+        let mut branches = BTreeMap::<&str, Vec<usize>>::new();
         for (j, error) in errors.iter().enumerate() {
             if !dropped.contains(&j)
                 && let Some(rest) = error.schema_path.strip_prefix(&prefix)

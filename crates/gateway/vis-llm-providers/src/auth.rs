@@ -5,9 +5,10 @@ use base64::{
     engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
 };
 use core::fmt::{self, Write};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value, json};
 use vis_codec::etag::Sha256;
+use vis_contract::foreign::{count, filled, flag, object, read, view, word};
 
 pub const REFRESH_MARGIN_MS: i64 = 300_000;
 pub const CODEX_DEVICE_REDIRECT: &str = "https://auth.openai.com/deviceauth/callback";
@@ -168,18 +169,54 @@ fn ok(status: u16) -> Result<(), AuthError> {
     }
 }
 
-fn text(value: &Value) -> Option<&str> {
-    value.as_str().filter(|s| !s.trim().is_empty())
+fn required(field: Option<String>) -> Result<String, AuthError> {
+    field.ok_or(AuthError::MissingField)
 }
 
-fn required(value: &Value) -> Result<&str, AuthError> {
-    text(value).ok_or(AuthError::MissingField)
+/// A number as whole units.
+fn whole<'de, D: Deserializer<'de>>(from: D) -> Result<Option<i64>, D::Error> {
+    let value = Value::deserialize(from)?;
+    let whole = value.as_i64();
+    Ok(whole.or_else(|| value.as_f64().filter(|v| v.is_finite()).map(|v| v as i64)))
 }
 
-fn numeric(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_f64().filter(|v| v.is_finite()).map(|v| v as i64))
+/// The answer of a token endpoint. A device poll without a token has an `error`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TokenReply {
+    #[serde(deserialize_with = "filled")]
+    access_token: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    refresh_token: Option<String>,
+    #[serde(deserialize_with = "whole")]
+    expires_in: Option<i64>,
+    #[serde(deserialize_with = "object")]
+    account: Owner,
+    #[serde(deserialize_with = "object")]
+    organization: Owner,
+    #[serde(deserialize_with = "filled")]
+    error: Option<String>,
+}
+
+/// Who owns a token.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Owner {
+    #[serde(deserialize_with = "filled")]
+    uuid: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct UserInfo {
+    #[serde(deserialize_with = "filled")]
+    email: Option<String>,
+}
+
+/// Whether a refresh answer says that the sign-in is gone.
+pub fn grant_is_gone(status: u16, body: &str) -> bool {
+    let reply: TokenReply = read(body).unwrap_or_default();
+    matches!(status, 400 | 401) && reply.error.as_deref() == Some("invalid_grant")
 }
 
 pub(crate) fn encoded(input: &str) -> String {
@@ -439,8 +476,23 @@ pub fn antigravity_userinfo(access_token: &str) -> HttpRequest {
     bearer_get(USERINFO.into(), access_token)
 }
 
-pub fn antigravity_email(status: u16, body: &Value) -> Option<&str> {
-    ok(status).ok().and_then(|_| text(&body["email"]))
+pub fn antigravity_email(status: u16, body: &str) -> Option<String> {
+    ok(status).ok()?;
+    read::<UserInfo>(body).ok()?.email
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexClaims {
+    #[serde(rename = "https://api.openai.com/auth", deserialize_with = "object")]
+    auth: CodexOwner,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexOwner {
+    #[serde(deserialize_with = "filled")]
+    chatgpt_account_id: Option<String>,
 }
 
 /// JWT claim parsing is for routing metadata, not signature verification.
@@ -450,8 +502,8 @@ pub fn codex_account_id(token: &str) -> Option<String> {
         .decode(payload)
         .or_else(|_| URL_SAFE.decode(payload))
         .ok()?;
-    let value: Value = serde_json::from_slice(&bytes).ok()?;
-    text(&value["https://api.openai.com/auth"]["chatgpt_account_id"]).map(str::to_owned)
+    let claims: CodexClaims = read(str::from_utf8(&bytes).ok()?).ok()?;
+    claims.auth.chatgpt_account_id
 }
 
 #[derive(Clone)]
@@ -478,70 +530,78 @@ impl OAuthToken {
     pub fn parse(
         adapter: OAuth,
         status: u16,
-        value: &Value,
+        body: &str,
         previous: Option<&Self>,
-        email: Option<&str>,
         now: i64,
     ) -> Result<Self, AuthError> {
         ok(status)?;
-        let access = required(&value["access_token"])?;
-        let refresh = text(&value["refresh_token"])
-            .or_else(|| {
-                (adapter == OAuth::Antigravity)
-                    .then_some(previous)
-                    .flatten()
-                    .map(|token| token.refresh_token.as_str())
-            })
-            .ok_or(AuthError::MissingField)?;
-        let mut expires_at_ms = now.saturating_add(
-            numeric(&value["expires_in"])
-                .ok_or(AuthError::MissingField)?
-                .saturating_mul(1000),
-        );
+        let reply: TokenReply = read(body).unwrap_or_default();
+        let access_token = required(reply.access_token)?;
+        let kept = previous.filter(|_| adapter == OAuth::Antigravity);
+        let refresh_token = reply
+            .refresh_token
+            .or_else(|| kept.map(|token| token.refresh_token.clone()));
+        let refresh_token = required(refresh_token)?;
+        let expires_in = reply.expires_in.ok_or(AuthError::MissingField)?;
+        let mut expires_at_ms = now.saturating_add(expires_in.saturating_mul(1000));
         let account = match adapter {
             OAuth::Anthropic => {
                 expires_at_ms = expires_at_ms.saturating_sub(REFRESH_MARGIN_MS);
-                text(&value["account"]["uuid"])
-                    .or_else(|| text(&value["organization"]["uuid"]))
-                    .map(str::to_owned)
+                reply.account.uuid.or(reply.organization.uuid)
             }
-            OAuth::Codex => Some(codex_account_id(access).ok_or(AuthError::MissingField)?),
-            OAuth::Antigravity => email.map(str::to_owned),
+            OAuth::Codex => Some(required(codex_account_id(&access_token))?),
+            // `antigravity_email` finds it.
+            OAuth::Antigravity => None,
             OAuth::Copilot => return Err(AuthError::WrongFlow),
         }
         .or_else(|| previous.and_then(|token| token.account.clone()));
         Ok(Self {
-            access_token: access.into(),
-            refresh_token: refresh.into(),
+            access_token,
+            refresh_token,
             expires_at_ms,
             account,
         })
     }
 
     pub fn read_file(adapter: OAuth, bytes: &[u8]) -> Result<Self, AuthError> {
-        let v: Value = serde_json::from_slice(bytes).map_err(|_| AuthError::MissingField)?;
-        let field =
-            |key: &str, legacy: &str| v.get(key).or_else(|| v.get(legacy)).unwrap_or(&Value::Null);
-        if field("reauth_required", "reauth-required").as_bool() == Some(true) {
+        /// A sign-in file. An old file has `-` in its keys.
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Saved {
+            #[serde(alias = "reauth-required", deserialize_with = "flag")]
+            reauth_required: Option<bool>,
+            #[serde(alias = "access-token", deserialize_with = "filled")]
+            access_token: Option<String>,
+            #[serde(alias = "refresh-token", deserialize_with = "filled")]
+            refresh_token: Option<String>,
+            #[serde(alias = "expires-at-ms", deserialize_with = "whole")]
+            expires_at_ms: Option<i64>,
+            #[serde(alias = "account-uuid", deserialize_with = "filled")]
+            account_uuid: Option<String>,
+            #[serde(alias = "account-id", deserialize_with = "filled")]
+            account_id: Option<String>,
+            #[serde(deserialize_with = "filled")]
+            email: Option<String>,
+        }
+        let json = str::from_utf8(bytes).map_err(|_| AuthError::MissingField)?;
+        let saved: Saved = read(json).map_err(|_| AuthError::MissingField)?;
+        if saved.reauth_required == Some(true) {
             return Err(AuthError::Reauthentication);
         }
-        let access = required(field("access_token", "access-token"))?;
+        let access_token = required(saved.access_token)?;
         let account = match adapter {
-            OAuth::Anthropic => text(field("account_uuid", "account-uuid")).map(str::to_owned),
-            OAuth::Codex => Some(
-                text(field("account_id", "account-id"))
-                    .map(str::to_owned)
-                    .or_else(|| codex_account_id(access))
-                    .ok_or(AuthError::MissingField)?,
-            ),
-            OAuth::Antigravity => text(&v["email"]).map(str::to_owned),
+            OAuth::Anthropic => saved.account_uuid,
+            OAuth::Codex => {
+                let account = saved.account_id.or_else(|| codex_account_id(&access_token));
+                Some(required(account)?)
+            }
+            OAuth::Antigravity => saved.email,
             OAuth::Copilot => return Err(AuthError::WrongFlow),
         };
         Ok(Self {
-            access_token: access.into(),
-            refresh_token: required(field("refresh_token", "refresh-token"))?.into(),
-            expires_at_ms: numeric(field("expires_at_ms", "expires-at-ms"))
-                .ok_or(AuthError::MissingField)?,
+            access_token,
+            refresh_token: required(saved.refresh_token)?,
+            expires_at_ms: saved.expires_at_ms.ok_or(AuthError::MissingField)?,
             account,
         })
     }
@@ -681,40 +741,56 @@ pub fn device_start(
     }
 }
 
+/// The answer that starts a device flow.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DeviceReply {
+    #[serde(deserialize_with = "filled")]
+    user_code: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    usercode: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    verification_uri: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    device_auth_id: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    device_code: Option<String>,
+    /// Codex can write the seconds as a text.
+    interval: Value,
+    #[serde(deserialize_with = "count")]
+    expires_in: Option<u64>,
+}
+
 impl DeviceCode {
-    pub fn parse(adapter: OAuth, status: u16, value: &Value) -> Result<Self, AuthError> {
+    pub fn parse(adapter: OAuth, status: u16, body: &str) -> Result<Self, AuthError> {
         ok(status)?;
+        let reply: DeviceReply = read(body).unwrap_or_default();
         match adapter {
             OAuth::Codex => {
-                let interval = value["interval"]
-                    .as_i64()
-                    .or_else(|| value["interval"].as_str().and_then(|s| s.parse().ok()))
-                    .unwrap_or(5)
-                    .clamp(1, 60);
+                let interval = &reply.interval;
+                let interval = interval
+                    .as_str()
+                    .map_or_else(|| interval.as_i64(), |text| text.parse().ok());
+                let seconds = interval.unwrap_or(5).clamp(1, 60).unsigned_abs();
                 Ok(Self {
-                    user_code: text(&value["user_code"])
-                        .or_else(|| text(&value["usercode"]))
-                        .ok_or(AuthError::MissingField)?
-                        .into(),
+                    user_code: required(reply.user_code.or(reply.usercode))?,
                     verification_uri: "https://auth.openai.com/codex/device".into(),
-                    interval_ms: interval as u64 * 1000,
+                    interval_ms: seconds.saturating_mul(1000),
                     expires_in_ms: 900_000,
-                    device: required(&value["device_auth_id"])?.into(),
+                    device: required(reply.device_auth_id)?,
                 })
             }
             OAuth::Copilot => Ok(Self {
-                user_code: required(&value["user_code"])?.into(),
-                verification_uri: required(&value["verification_uri"])?.into(),
-                interval_ms: value["interval"]
+                user_code: required(reply.user_code)?,
+                verification_uri: required(reply.verification_uri)?,
+                interval_ms: reply
+                    .interval
                     .as_u64()
                     .unwrap_or(5)
                     .max(5)
                     .saturating_mul(1000),
-                expires_in_ms: value["expires_in"]
-                    .as_u64()
-                    .unwrap_or(900)
-                    .saturating_mul(1000),
-                device: required(&value["device_code"])?.into(),
+                expires_in_ms: reply.expires_in.unwrap_or(900).saturating_mul(1000),
+                device: required(reply.device_code)?,
             }),
             _ => Err(AuthError::WrongFlow),
         }
@@ -773,14 +849,24 @@ pub enum DevicePoll<T> {
     Authorized(T),
 }
 
-pub fn codex_poll(status: u16, value: &Value) -> Result<DevicePoll<CodeGrant>, AuthError> {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexGrant {
+    #[serde(deserialize_with = "filled")]
+    authorization_code: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    code_verifier: Option<String>,
+}
+
+pub fn codex_poll(status: u16, body: &str) -> Result<DevicePoll<CodeGrant>, AuthError> {
     if matches!(status, 403 | 404) {
         return Ok(DevicePoll::Pending { extra_wait_ms: 0 });
     }
     ok(status)?;
+    let grant: CodexGrant = read(body).unwrap_or_default();
     Ok(DevicePoll::Authorized(CodeGrant {
-        code: required(&value["authorization_code"])?.into(),
-        verifier: required(&value["code_verifier"])?.into(),
+        code: required(grant.authorization_code)?,
+        verifier: required(grant.code_verifier)?,
     }))
 }
 
@@ -807,20 +893,13 @@ pub struct CopilotOAuth {
 
 /// As in Vis, an account type that is not known reads as no account type, so the
 /// saved sign-in stays usable. Case does not matter.
-fn lenient_account<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AccountType, D::Error> {
-    let value = Option::<Value>::deserialize(d)?;
-    Ok(
-        match value
-            .as_ref()
-            .and_then(Value::as_str)
-            .map(|s| s.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("business") => AccountType::Business,
-            Some("enterprise") => AccountType::Enterprise,
-            _ => AccountType::Individual,
-        },
-    )
+fn lenient_account<'de, D: Deserializer<'de>>(from: D) -> Result<AccountType, D::Error> {
+    let name = word(from)?.map(|name| name.trim().to_ascii_lowercase());
+    Ok(match name.as_deref() {
+        Some("business") => AccountType::Business,
+        Some("enterprise") => AccountType::Enterprise,
+        _ => AccountType::Individual,
+    })
 }
 impl fmt::Debug for CopilotOAuth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -844,20 +923,21 @@ impl CopilotOAuth {
 
 pub fn copilot_poll(
     status: u16,
-    value: &Value,
+    body: &str,
     account_type: AccountType,
     now: i64,
 ) -> Result<DevicePoll<CopilotOAuth>, AuthError> {
     ok(status)?;
-    if let Some(token) = text(&value["access_token"]) {
+    let reply: TokenReply = read(body).unwrap_or_default();
+    if let Some(oauth_token) = reply.access_token {
         return Ok(DevicePoll::Authorized(CopilotOAuth {
-            oauth_token: token.into(),
-            refresh_token: text(&value["refresh_token"]).map(str::to_owned),
+            oauth_token,
+            refresh_token: reply.refresh_token,
             account_type,
             created_at: now,
         }));
     }
-    match value["error"].as_str() {
+    match reply.error.as_deref() {
         Some("authorization_pending") => Ok(DevicePoll::Pending { extra_wait_ms: 0 }),
         Some("slow_down") => Ok(DevicePoll::Pending {
             extra_wait_ms: 5000,
@@ -902,22 +982,48 @@ impl fmt::Debug for CopilotLease {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LeaseReply {
+    #[serde(deserialize_with = "filled")]
+    token: Option<String>,
+    #[serde(deserialize_with = "whole")]
+    expires_at: Option<i64>,
+    #[serde(deserialize_with = "whole")]
+    refresh_in: Option<i64>,
+    #[serde(deserialize_with = "object")]
+    endpoints: Endpoints,
+    #[serde(deserialize_with = "filled")]
+    sku: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    access_type_sku: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Endpoints {
+    #[serde(deserialize_with = "filled")]
+    api: Option<String>,
+}
+
 impl CopilotLease {
     /// `accept_host` is the host policy for API endpoints announced by the token service.
     pub fn parse(
         status: u16,
-        v: &Value,
+        body: &str,
         account: AccountType,
         enterprise: Option<&str>,
         now: i64,
         accept_host: impl Fn(&str) -> bool,
     ) -> Result<Self, AuthError> {
         ok(status)?;
-        let token = required(&v["token"])?;
-        let hard = numeric(&v["expires_at"])
+        let reply: LeaseReply = read(body).unwrap_or_default();
+        let token = required(reply.token)?;
+        let hard = reply
+            .expires_at
             .ok_or(AuthError::MissingField)?
             .saturating_mul(1000);
-        let refresh = numeric(&v["refresh_in"]).map_or(hard, |s| {
+        let refresh = reply.refresh_in.map_or(hard, |s| {
             hard.min(now.saturating_add(s.saturating_mul(1000)))
         });
         let fallback = if let Some(host) = enterprise {
@@ -929,20 +1035,21 @@ impl CopilotLease {
             }
             .into()
         };
-        let host = text(&v["endpoints"]["api"])
+        let host = reply
+            .endpoints
+            .api
+            .as_deref()
             .and_then(|s| s.strip_prefix("https://"))
             .map(|s| s.trim_end_matches('/'))
             .map(|s| s.strip_suffix("/v1").unwrap_or(s))
             .filter(|s| domain(s).is_ok() && accept_host(s))
             .unwrap_or(&fallback);
         Ok(Self {
-            token: token.into(),
+            token,
             api_base: format!("https://{host}/v1"),
             expires_at_ms: hard,
             refresh_at_ms: refresh.saturating_sub(REFRESH_MARGIN_MS),
-            sku: text(&v["sku"])
-                .or_else(|| text(&v["access_type_sku"]))
-                .map(str::to_owned),
+            sku: reply.sku.or(reply.access_type_sku),
         })
     }
 }
@@ -966,16 +1073,24 @@ pub fn key_book(provider: &str) -> Option<KeyBook> {
     Some(KeyBook { file, plan })
 }
 
+/// A saved key. An old file has `-` in its key.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SavedKey {
+    #[serde(deserialize_with = "filled")]
+    api_key: Option<String>,
+    #[serde(rename = "api-key", deserialize_with = "filled")]
+    old_api_key: Option<String>,
+}
+
 impl KeyBook {
     pub fn read(self, bytes: &[u8]) -> Option<String> {
-        let value: Value = serde_json::from_slice(bytes).ok()?;
-        let slice = self
-            .plan
-            .map_or(Some(&value), |plan| value.get(plan))
-            .unwrap_or(&Value::Null);
-        text(&slice["api_key"])
-            .or_else(|| text(&slice["api-key"]))
-            .map(str::to_owned)
+        let book: Value = serde_json::from_slice(bytes).ok()?;
+        let saved: SavedKey = match self.plan {
+            Some(plan) => view(view::<Map<String, Value>>(&book).get(plan)?),
+            None => view(&book),
+        };
+        saved.api_key.or(saved.old_api_key)
     }
 
     /// Read-modify-write the whole book. `None` means delete the file.

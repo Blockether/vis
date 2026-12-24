@@ -2,7 +2,7 @@
 
 use crate::{
     discovery::pid_alive,
-    store::{NativeStore, error_text, turn_status},
+    store::{NativeStore, turn_status},
 };
 use serde_json::{Value, json};
 use std::{
@@ -19,7 +19,7 @@ use tokio::{
     time,
 };
 use vis_codec::lock::Lock;
-use vis_contract::gateway::StepRevision;
+use vis_contract::gateway::{QueuePaused, StepRevision, Turn};
 use vis_engine::queue::Status;
 use vis_events::{
     Event, Fields, FleetSnapshot, Hub, Kind, Limits, ReadyMetadata,
@@ -62,7 +62,7 @@ struct TurnMetrics {
     per_session: HashMap<String, UsageTotals>,
 }
 
-type QueueSnapshot = (Vec<Value>, Option<vis_engine::queue::Hold>);
+type QueueSnapshot = (Vec<Turn>, Option<vis_engine::queue::Hold>);
 
 pub(crate) struct TurnSlots {
     permits: Semaphore,
@@ -145,7 +145,7 @@ pub(crate) struct NativeEvents {
     delivered_fleet: Mutex<FleetSnapshot>,
     queues: Lock<HashMap<String, QueueSnapshot>>,
     resumed: Lock<HashMap<String, String>>,
-    running_turns: Lock<HashMap<String, Value>>,
+    running_turns: Lock<HashMap<String, Turn>>,
     /// The step builder of each running turn, by session.
     steps: Lock<HashMap<String, vis_engine::step_view::Steps>>,
     metrics: Lock<TurnMetrics>,
@@ -305,7 +305,7 @@ impl NativeEvents {
     pub(crate) fn set_queue(
         &self,
         sid: &str,
-        turns: Vec<Value>,
+        turns: Vec<Turn>,
         held: Option<vis_engine::queue::Hold>,
     ) {
         let mut queues = self.queues.lock();
@@ -316,7 +316,7 @@ impl NativeEvents {
         }
     }
 
-    pub(crate) fn set_running_turn(&self, sid: &str, turn: Value) {
+    pub(crate) fn set_running_turn(&self, sid: &str, turn: Turn) {
         self.running_turns.lock().insert(sid.to_owned(), turn);
     }
 
@@ -410,10 +410,10 @@ impl NativeEvents {
         if kind == Kind::TurnStarted
             && fields.get("request_kind").and_then(Value::as_str) == Some("council")
             && let Some(id) = fields.get("turn_id").and_then(Value::as_str)
-            && let Some(mut turn) = self.running_turn(sid, id)
-            && let Some(council) = turn.get_mut("council").filter(|value| value.is_object())
+            && let Some(turn) = self.running_turn(sid, id)
+            && let Some(council) = turn.council.value()
         {
-            fields.insert("council".into(), council.take());
+            fields.insert("council".into(), json!(council));
         }
         let gateway = self.push.lock().upgrade();
         let progress = gateway
@@ -540,11 +540,14 @@ impl NativeEvents {
         }
         if let Some(row) = row.filter(|_| kind != Kind::TurnInterrupted) {
             fields.insert("status".into(), json!(turn_status(&row)));
-            if let Some(error) = row.error.as_ref().and_then(error_text) {
+            if let Some(error) = row
+                .error
+                .as_ref()
+                .and_then(|error| error.message.as_deref())
+            {
                 fields.insert("error".into(), json!(error));
             }
-            let content = Some(row.content).filter(Value::is_array);
-            fields.insert("content".into(), content.unwrap_or_else(|| json!([])));
+            fields.insert("content".into(), json!(row.content));
         } else {
             fields.insert("status".into(), json!(Status::Interrupted));
             fields.insert("error".into(), json!(crate::store::GATEWAY_STOPPED));
@@ -907,32 +910,28 @@ impl Events for NativeEvents {
         }
     }
 
-    fn running_turn(&self, sid: &str, turn: &str) -> Option<Value> {
+    fn running_turn(&self, sid: &str, turn: &str) -> Option<Turn> {
         let rows = self.running_turns.lock();
         let row = rows.get(sid)?;
-        (row["turn_id"] == turn).then(|| row.clone())
+        (row.turn_id.as_str() == turn).then(|| row.clone())
     }
 
     fn running_client(&self, sid: &str) -> Option<String> {
         let turn = self.current_turn(sid)?;
-        self.running_turn(sid, &turn)?["idempotency_key"]
-            .as_str()
-            .map(str::to_owned)
+        self.running_turn(sid, &turn)?.idempotency_key
     }
 
-    fn queued(&self, sid: &str) -> Value {
-        self.queues
-            .lock()
+    fn queued(&self, sid: &str) -> Vec<Turn> {
+        let queues = self.queues.lock();
+        queues
             .get(sid)
-            .map_or_else(|| json!([]), |(turns, _)| json!(turns))
+            .map_or_else(Vec::new, |(turns, _)| turns.clone())
     }
 
-    fn queue_paused(&self, sid: &str) -> Value {
-        self.queues
-            .lock()
-            .get(sid)
-            .and_then(|(turns, hold)| hold.map(|hold| hold.marker(turns.len())))
-            .unwrap_or(Value::Null)
+    fn queue_paused(&self, sid: &str) -> Option<QueuePaused> {
+        let queues = self.queues.lock();
+        let (turns, hold) = queues.get(sid)?;
+        hold.map(|hold| hold.marker(turns.len()))
     }
 
     fn awaiting_count(&self, sid: &str) -> usize {

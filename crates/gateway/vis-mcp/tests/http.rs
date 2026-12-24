@@ -10,6 +10,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::lock::Lock;
+use vis_contract::config::McpServer;
 use vis_gateway_core::{
     mcp::Definition,
     ports::{BoxFuture, Spawner},
@@ -113,7 +114,10 @@ fn def(path: &str, transport: &str) -> Definition {
     Definition {
         name: "fixture".into(),
         managed: true,
-        spec: json!({"url":format!("http://127.0.0.1:19001/{path}"),"transport":transport}),
+        spec: McpServer::read(
+            &json!({"url":format!("http://127.0.0.1:19001/{path}"),"transport":transport}),
+        )
+        .unwrap(),
     }
 }
 
@@ -284,7 +288,8 @@ fn legacy_sse_never_posts_credentials_to_an_endpoint_at_another_origin() {
     let peer = Arc::new(CrossOrigin(AtomicUsize::new(0)));
     let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
     let mut definition = def("mcp", "sse");
-    definition.spec["headers"] = json!({"Authorization":"Bearer fixture-private"});
+    let headers = [("Authorization".into(), "Bearer fixture-private".into())];
+    definition.spec.remote_mut().unwrap().headers = Some(headers.into());
     assert!(ready(host.connect(&definition)).is_err());
     assert_eq!(peer.0.load(Ordering::SeqCst), 1);
 }
@@ -912,11 +917,10 @@ impl vis_gateway_core::mcp::CallInput for SessionInput {
     }
 }
 
-fn input_definition(extra: Value) -> Definition {
+fn input_definition(roots: Option<bool>, sampling: Option<bool>) -> Definition {
     let mut definition = def("mcp", "streamable_http");
-    if let (Some(spec), Some(extra)) = (definition.spec.as_object_mut(), extra.as_object()) {
-        spec.extend(extra.clone());
-    }
+    definition.spec.roots = roots;
+    definition.spec.sampling = sampling;
     definition
 }
 
@@ -929,7 +933,7 @@ fn http_roots_answer_the_roots_of_the_calling_session() {
             ..InputPeer::default()
         });
         let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
-        let conn = ready(host.connect(&input_definition(json!({"roots":true})))).unwrap();
+        let conn = ready(host.connect(&input_definition(Some(true), None))).unwrap();
         let input = SessionInput::new(Value::Null);
         let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
         assert_eq!(result.unwrap()["content"], json!([]));
@@ -971,7 +975,7 @@ fn a_remote_server_gets_no_roots_unless_its_definition_asks() {
             ..InputPeer::default()
         });
         let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
-        let conn = ready(host.connect(&input_definition(json!({})))).unwrap();
+        let conn = ready(host.connect(&input_definition(None, None))).unwrap();
         let input = SessionInput::new(Value::Null);
         let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
         assert!(
@@ -1005,8 +1009,7 @@ fn sampling_goes_to_the_calling_turn_only_when_the_definition_asks() {
                 ..InputPeer::default()
             });
             let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
-            let conn =
-                ready(host.connect(&input_definition(json!({"sampling":sampling})))).unwrap();
+            let conn = ready(host.connect(&input_definition(None, Some(sampling)))).unwrap();
             let input = SessionInput::new(sample.clone());
             let mut call = conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input));
             let result = match call.as_mut().poll(&mut Context::from_waker(Waker::noop())) {

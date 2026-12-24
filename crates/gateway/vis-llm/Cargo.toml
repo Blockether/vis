@@ -25,8 +25,10 @@ websocket = []
 native-websocket = ["native", "websocket", "dep:futures-util", "dep:tokio-tungstenite"]
 
 [dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 vis-codec = { path = "../../wire/vis-codec" }
+vis-contract = { path = "../../wire/vis-contract" }
 vis-engine = { path = "../vis-engine" }
 vis-llm-providers = { path = "../vis-llm-providers" }
 vis-gateway-core = { path = "../vis-gateway-core", optional = true }

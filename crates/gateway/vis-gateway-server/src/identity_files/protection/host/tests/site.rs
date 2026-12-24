@@ -851,6 +851,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     use crate::client_proof::site::projects::Projects;
     use crate::store::{backend::Backend, project_admin::ProjectAdmin};
     use serde_json::json;
+    use vis_contract::content::Block;
     use vis_store::{
         FinishTurn, ModelRoute, NewIteration, NewProject, NewSession, NewTurn, ProjectPatch,
         Routing, TurnStatus,
@@ -901,8 +902,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
                 display_request: Some("Compare weekly activations".into()),
                 ..Default::default()
             })?;
-            let content =
-                json!([{"id": "block_1", "type": "prose", "markdown": "Previous week: 35."}]);
+            let content = crate::store::prose("Previous week: 35.");
             // A model step closes an answer. A host command has no model.
             let model = ModelRoute {
                 provider: Some("p".into()),
@@ -925,7 +925,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
                 turn_id: command.clone(),
                 ..Default::default()
             })?;
-            let output = json!([{"id": "block_2", "type": "prose", "markdown": "HOST OUTPUT"}]);
+            let output = crate::store::prose("HOST OUTPUT");
             db.turn_finish(
                 &command,
                 &FinishTurn {
@@ -942,7 +942,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
                     ..Default::default()
                 },
             )?;
-            // A goal that stopped after a model step writes a text without an id.
+            // Vis writes the answer of a goal that used its budget after a model step.
             let goal = db.turn_create(&NewTurn {
                 session_id: chat.clone(),
                 user_request: Some("Finish the report".into()),
@@ -963,7 +963,10 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
                 &goal,
                 &FinishTurn {
                     status: Some(TurnStatus::Done),
-                    content: Some(json!([{"type": "prose", "markdown": "GOAL STOPPED"}])),
+                    content: Some(vec![Block::Prose {
+                        id: vis_store::goal_note_id(&goal),
+                        markdown: "GOAL STOPPED".into(),
+                    }]),
                     ..Default::default()
                 },
             )?;

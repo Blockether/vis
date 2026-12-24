@@ -1,5 +1,18 @@
 //! Keep a project authorization flow bound to the registration that started it.
+use super::input::Step;
 use super::*;
+use serde::Deserializer;
+use serde_json::Map;
+use std::{
+    pin::Pin,
+    sync::Mutex,
+    task::{Context, Poll, Waker},
+};
+use vis_contract::{
+    foreign::{count, fields, flag, integer, object, text, trimmed, words},
+    provider::{LimitRow, SignInAnswer, SignInFlow, SignInKind, SignInStatus},
+};
+use vis_gateway_core::extensions::{ProviderBindings, ProviderCallback};
 
 #[derive(Clone)]
 pub(super) struct Flow {
@@ -19,7 +32,8 @@ impl Routes {
     ) -> Result<Option<Value>, ApiError> {
         match op {
             ProviderOp::AuthCancel | ProviderOp::AuthComplete | ProviderOp::AuthPoll => {
-                let Some(key) = text(&input["flow_id"]) else {
+                let step: Step = foreign::view(input);
+                let Some(key) = &step.flow_id else {
                     return Ok(None);
                 };
                 let flow = {
@@ -85,12 +99,11 @@ impl Routes {
                 let mut result = adapter
                     .provider(op, Some(id.into()), None, Value::Null)
                     .await?;
-                let upstream_id = text(&result["flow_id"]).ok_or_else(unavailable)?.to_owned();
+                let started: Started = foreign::view(&result);
+                let upstream_id = started.flow_id.ok_or_else(unavailable)?;
                 let now = self.time.wall_ms();
-                let expires = result["expires_at"]
-                    .as_i64()
-                    .filter(|at| *at > now)
-                    .ok_or_else(unavailable)?;
+                let expires = started.expires_at.filter(|at| *at > now);
+                let expires = expires.ok_or_else(unavailable)?;
                 self.project_flows.lock().insert(
                     key.clone(),
                     Flow {
@@ -108,12 +121,83 @@ impl Routes {
     }
 }
 
-use std::{
-    pin::Pin,
-    sync::{Arc, Mutex},
-    task::{Context, Poll, Waker},
-};
-use vis_gateway_core::extensions::{ProviderBindings, ProviderCallback};
+/// The flow that the adapter of a project provider starts.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Started {
+    #[serde(deserialize_with = "trimmed")]
+    flow_id: Option<String>,
+    #[serde(deserialize_with = "integer")]
+    expires_at: Option<i64>,
+}
+
+/// The registration of an installed provider.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Declaration {
+    #[serde(deserialize_with = "fields")]
+    callbacks: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "object")]
+    preset: DeclaredPreset,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DeclaredPreset {
+    #[serde(deserialize_with = "words")]
+    default_models: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named {
+    #[serde(deserialize_with = "trimmed")]
+    name: Option<String>,
+}
+
+/// What an installed provider says of its limits.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Reported<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    status: Cow<'a, str>,
+    #[serde(rename = "static", deserialize_with = "object")]
+    fixed: Rates,
+    #[serde(deserialize_with = "count")]
+    rpm: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    tpm: Option<u64>,
+    #[serde(deserialize_with = "object")]
+    dynamic: ReportedQuota,
+    #[serde(deserialize_with = "limit_rows")]
+    limits: Option<Vec<LimitRow>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Rates {
+    #[serde(deserialize_with = "count")]
+    rpm: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    tpm: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ReportedQuota {
+    #[serde(deserialize_with = "limit_rows")]
+    limits: Option<Vec<LimitRow>>,
+}
+
+/// The rows of a list that are limits.
+fn limit_rows<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<LimitRow>>, D::Error> {
+    let Value::Array(rows) = Value::deserialize(from)? else {
+        return Ok(None);
+    };
+    let rows = rows.into_iter();
+    let limits = rows.filter_map(|row| serde_json::from_value(row).ok());
+    Ok(Some(limits.take(32).collect()))
+}
 
 struct BoundProvider {
     id: String,
@@ -171,51 +255,33 @@ pub(crate) fn bound_provider(
     }))
 }
 
-pub fn bound_status(result: Option<&Value>) -> Value {
-    match result.and_then(|value| value["is_authenticated"].as_bool()) {
-        Some(true) => json!({"auth_state":"unverified","is_authenticated":true}),
-        Some(false) => json!({"auth_state":"unverified","is_authenticated":false}),
-        None => unknown_status(),
+pub fn bound_status(result: Option<&Value>) -> AuthStatus {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Answer {
+        #[serde(deserialize_with = "flag")]
+        is_authenticated: Option<bool>,
     }
+    let answer: Answer = result.map(foreign::view).unwrap_or_default();
+    AuthStatus::new(AuthState::Unverified, answer.is_authenticated == Some(true))
 }
 
-pub fn bound_limits(id: &str, result: Option<&Value>, now: i64) -> Value {
-    let mut report = empty_report(id, "unsupported", now);
-    if let Some(result) = result.filter(|value| value.is_object()) {
-        report["status"] = json!(match result["status"].as_str() {
-            Some("ok") => "ok",
-            Some("unauthenticated") => "unauthenticated",
-            Some("unsupported") => "unsupported",
-            _ => "error",
-        });
-        for field in ["rpm", "tpm"] {
-            if let Some(count) = result["static"]
-                .get(field)
-                .and_then(Value::as_u64)
-                .or_else(|| result.get(field).and_then(Value::as_u64))
-            {
-                let slot = &mut report["static"];
-                if !slot.is_object() {
-                    *slot = json!({});
-                }
-                if let Some(slot) = slot.as_object_mut() {
-                    slot.insert(field.into(), json!(count));
-                }
-            }
-        }
-        if let Some(limits) = result["dynamic"]["limits"]
-            .as_array()
-            .or_else(|| result["limits"].as_array())
-        {
-            report["dynamic"]["limits"] = json!(
-                limits
-                    .iter()
-                    .filter(|row| row["id"].is_string() && row["label"].is_string())
-                    .take(32)
-                    .collect::<Vec<_>>()
-            );
-        }
-    }
+pub fn bound_limits(id: &str, result: Option<&Value>, now: i64) -> LimitsReport {
+    let mut report = empty_report(id, ReportStatus::Unsupported, now);
+    let Some(result) = result.filter(|value| value.is_object()) else {
+        return report;
+    };
+    let given: Reported<'_> = foreign::view(result);
+    report.status = match ReportStatus::from_wire(&given.status) {
+        Some(
+            status @ (ReportStatus::Ok | ReportStatus::Unauthenticated | ReportStatus::Unsupported),
+        ) => status,
+        Some(ReportStatus::Error | ReportStatus::UnknownProvider) | None => ReportStatus::Error,
+    };
+    report.r#static.rpm = given.fixed.rpm.or(given.rpm);
+    report.r#static.tpm = given.fixed.tpm.or(given.tpm);
+    let limits = given.dynamic.limits.or(given.limits);
+    report.dynamic.limits = limits.unwrap_or_default();
     report
 }
 
@@ -227,34 +293,28 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-fn instructions(result: &Value) -> Vec<&str> {
-    let bound = |v: &Value| {
-        v.as_str()
-            .is_some_and(|line| !line.is_empty() && line.len() <= 2048)
-    };
-    if bound(result) {
-        vec![result.as_str().unwrap_or_default()]
+/// The lines of a sign-in prompt: one text or a list of them.
+fn instructions(prompt: Value) -> Vec<String> {
+    let mut lines = if let Value::String(line) = prompt {
+        vec![line]
     } else {
-        result
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|value| bound(value))
-            .filter_map(Value::as_str)
-            .take(16)
-            .collect()
-    }
+        words(prompt).unwrap_or_default()
+    };
+    lines.retain(|line| !line.is_empty() && line.len() <= 2048);
+    lines.truncate(16);
+    lines
 }
 
 impl BoundProvider {
-    fn with_auth_lines(&self, mut result: Value) -> Value {
-        result["instructions"] = json!(
-            *self
-                .auth_lines
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        );
-        result
+    fn with_auth_lines(&self, answer: SignInAnswer) -> SignInAnswer {
+        let lines = self
+            .auth_lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        SignInAnswer {
+            instructions: Nullable::Value(lines.clone()),
+            ..answer
+        }
     }
 }
 
@@ -277,7 +337,7 @@ impl ProviderRoutes for BoundProvider {
             let id = &self.id;
             if op == ProviderOp::AuthCancel {
                 self.auth.lock().cancel();
-                return Ok(json!({"status":"cancelled"}));
+                return Ok(json!(SignInAnswer::new(SignInStatus::Cancelled)));
             }
             let declaration = self.bindings.provider(id).ok_or_else(|| {
                 ApiError::new(
@@ -286,9 +346,9 @@ impl ProviderRoutes for BoundProvider {
                     "The provider is no longer available.",
                 )
             })?;
-            let bound = |callback: ProviderCallback| {
-                declaration["callbacks"].get(callback.slot()).is_some()
-            };
+            let declaration: Declaration = foreign::view(declaration);
+            let callbacks = declaration.callbacks.unwrap_or_default();
+            let bound = |callback: ProviderCallback| callbacks.contains_key(callback.slot());
             Ok(match op {
                 ProviderOp::Status => {
                     let result = if bound(ProviderCallback::Status) {
@@ -299,30 +359,23 @@ impl ProviderRoutes for BoundProvider {
                     json!({"status":bound_status(result.as_ref())})
                 }
                 ProviderOp::Models => {
-                    let mut models = declaration["preset"]["default_models"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>();
+                    let mut models = declaration.preset.default_models;
                     if bound(ProviderCallback::EnrichModels)
                         && let Ok(rows) =
                             self.bindings.call(id, ProviderCallback::EnrichModels).await
                     {
-                        for name in rows
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|row| text(&row["name"]))
-                            .take(256)
-                        {
-                            if !models.iter().any(|old| old == name) {
-                                models.push(name.into());
+                        let rows = rows.as_array().into_iter().flatten();
+                        let names = rows.filter_map(|row| foreign::view::<Named>(row).name);
+                        for name in names.take(256) {
+                            if !models.contains(&name) {
+                                models.push(name);
                             }
                         }
                     }
-                    json!({"models":models,"hidden_count":0})
+                    json!(ProviderModels {
+                        hidden_count: Some(0),
+                        ..ProviderModels::new(models)
+                    })
                 }
                 ProviderOp::Limits => {
                     let result = if bound(ProviderCallback::Limits) {
@@ -361,11 +414,16 @@ impl ProviderRoutes for BoundProvider {
                         result.is_ok_and(|result| is_signed_in(&result))
                     };
                     self.auth.replace(SignIn::Runs(tokio::spawn(task)));
-                    json!({"flow_id":flow_id,"provider_id":id,"kind":"device","interval_ms":1000,"expires_at":now_ms().saturating_add(120_000),"instructions":instructions(&prompt)})
+                    let ends = now_ms().saturating_add(120_000);
+                    json!(SignInFlow {
+                        interval_ms: Some(1000),
+                        instructions: Nullable::Value(instructions(prompt)),
+                        ..SignInFlow::new(flow_id, id.clone(), SignInKind::Device, ends)
+                    })
                 }
                 ProviderOp::AuthPoll => {
                     let allowed = self.auth.lock().allowed();
-                    self.with_auth_lines(sign_in_status(allowed))
+                    json!(self.with_auth_lines(sign_in_status(allowed)))
                 }
                 ProviderOp::Logout if bound(ProviderCallback::Logout) => {
                     self.bindings
@@ -374,7 +432,7 @@ impl ProviderRoutes for BoundProvider {
                         .map_err(|_| {
                             upstream("logout-failed", "Could not sign out the provider.")
                         })?;
-                    json!({"status":"logged-out"})
+                    json!(SignInAnswer::new(SignInStatus::LoggedOut))
                 }
                 _ => return Err(unsupported()),
             })
@@ -387,11 +445,14 @@ fn is_signed_in(result: &Value) -> bool {
     result == true || matches!(word, Some("ok" | "already-authenticated" | "authenticated"))
 }
 
-fn sign_in_status(allowed: Option<bool>) -> Value {
+fn sign_in_status(allowed: Option<bool>) -> SignInAnswer {
     match allowed {
-        None => json!({"status":"pending"}),
-        Some(true) => json!({"status":"ok"}),
-        Some(false) => json!({"status":"error","message":"Could not authorize the provider."}),
+        None => SignInAnswer::new(SignInStatus::Pending),
+        Some(true) => SignInAnswer::new(SignInStatus::Ok),
+        Some(false) => SignInAnswer {
+            message: Nullable::Value("Could not authorize the provider.".into()),
+            ..SignInAnswer::new(SignInStatus::Error)
+        },
     }
 }
 

@@ -106,9 +106,7 @@ async fn stream(
     let mut reader = Reader::default();
     while let Some(bytes) = next(&mut response).await {
         reader
-            .feed(&bytes.unwrap(), |event| {
-                codec.feed(event);
-            })
+            .feed(&bytes.unwrap(), |event| codec.feed(event).map(drop))
             .unwrap();
     }
     assert!(
@@ -176,10 +174,8 @@ async fn all_five_styles_over_local_http() {
     }
     let mut codec = gemini::Stream::new(&input, &facts);
     codec.set_http_facts(response.status, &response.headers);
-    codec.feed(Event::Json {
-        name: None,
-        data: serde_json::from_slice(&bytes).unwrap(),
-    });
+    let data = str::from_utf8(&bytes).unwrap();
+    codec.feed(Event::Json { name: None, data }).unwrap();
     codec.eof();
     let result = codec.response();
     assert!(matches!(&result.parts[0].content, Content::Text { text } if text == "hi"));
@@ -225,21 +221,23 @@ async fn fixed_sse_connection_count(unread: usize) -> usize {
             .unwrap();
         assert_eq!(response.status, 200);
         let mut reader = Reader::default();
-        let mut events = Vec::new();
+        let mut expected = [
+            Event::Json {
+                name: None,
+                data: r#"{"text":"hi"}"#,
+            },
+            Event::Done,
+        ]
+        .into_iter();
         while !reader.saw_done() {
             let chunk = next(&mut response).await.unwrap().unwrap();
-            reader.feed(&chunk, |event| events.push(event)).unwrap();
+            let check = |event: Event<'_>| {
+                assert_eq!(Some(event), expected.next());
+                Ok(())
+            };
+            reader.feed(&chunk, check).unwrap();
         }
-        assert_eq!(
-            events,
-            [
-                Event::Json {
-                    name: None,
-                    data: serde_json::json!({"text":"hi"})
-                },
-                Event::Done
-            ]
-        );
+        assert_eq!(expected.next(), None);
         // The driver ends the response at the terminal event without polling for EOF.
         response.abort.abort();
     }

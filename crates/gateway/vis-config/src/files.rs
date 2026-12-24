@@ -296,7 +296,7 @@ pub(crate) fn prune_machine(raw: &mut Value) {
     }
 }
 
-fn deep_merge(left: &mut Value, right: &Value, depth: usize) {
+pub(crate) fn deep_merge(left: &mut Value, right: &Value, depth: usize) {
     if right.is_null() {
         return;
     }

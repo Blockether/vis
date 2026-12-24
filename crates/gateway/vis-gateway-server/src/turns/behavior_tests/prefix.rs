@@ -355,8 +355,9 @@ impl Inference for Words {
             })
         })
     }
-    fn submit(&self, _: SpeechBatch) -> ApiFuture<'_, Value> {
-        Box::pin(async { Ok(json!({"is_done":true,"text":"recorded words"})) })
+    fn submit(&self, _: SpeechBatch) -> ApiFuture<'_, SpeechJob> {
+        let job = json!({"id":"job","is_done":true,"text":"recorded words"});
+        Box::pin(async { Ok(serde_json::from_value(job).unwrap()) })
     }
 }
 

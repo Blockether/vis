@@ -3,6 +3,7 @@ use super::{mlx, valid_id};
 use crate::failure;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -148,7 +149,7 @@ pub(super) fn list(root: &Path) -> Result<Value, ApiError> {
     catalog(root, &[Backend::Llama.probe(), Backend::Mlx.probe()])
 }
 fn catalog(root: &Path, backends: &[Status]) -> Result<Value, ApiError> {
-    let mut models = Vec::new();
+    let mut models = BTreeMap::new();
     match fs::read_dir(root) {
         Ok(entries) => {
             for entry in entries.flatten() {
@@ -165,17 +166,14 @@ fn catalog(root: &Path, backends: &[Status]) -> Result<Value, ApiError> {
                 let available = backends
                     .iter()
                     .any(|b| b.backend == bundle.backend && b.reason.is_none());
-                models.push(json!({"id":id,"projector":bundle.projector,"backend":bundle.backend.name(),"available":available}));
+                let row = json!({"id":id,"projector":bundle.projector,"backend":bundle.backend.name(),"available":available});
+                models.insert(id, row);
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(_) => return Err(failure("Cannot read the generation catalog")),
     }
-    models.sort_by(|a, b| {
-        a.get("id")
-            .and_then(Value::as_str)
-            .cmp(&b.get("id").and_then(Value::as_str))
-    });
+    let models: Vec<_> = models.into_values().collect();
     Ok(json!({"models":models,"backends":backends.iter().map(Status::row).collect::<Vec<_>>()}))
 }
 

@@ -1,6 +1,8 @@
-use crate::{AsrResult, failure, lock, nonce, speech::Worker};
+use crate::{
+    AsrResult, failure, lock, nonce,
+    speech::{Transcribed, Worker},
+};
 use futures_util::stream;
-use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs,
@@ -9,6 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::broadcast;
+use vis_contract::voice::{JobAudio, JobFallback, SpeechDirection, SpeechJob, SpeechPhase};
 use vis_gateway_core::{
     ApiError,
     ports::{Audio, JobUpdates, RemoteSpeech, SpeechBatch},
@@ -21,11 +24,20 @@ const KEEP_RECORDED: usize = 300;
 
 #[derive(Debug)]
 struct Job {
-    row: Value,
+    row: SpeechJob,
     audio: Option<Audio>,
-    tx: broadcast::Sender<Value>,
+    tx: broadcast::Sender<SpeechJob>,
     /// Dev builds: the directory that keeps this transcription's audio and result.
     record: Option<PathBuf>,
+}
+
+/// What a finished job made.
+enum Product {
+    Words(Transcribed),
+    Sound {
+        audio: Audio,
+        sample_rate: Option<u32>,
+    },
 }
 
 /// Jobs, and in dev builds the directory that keeps each transcription.
@@ -41,33 +53,41 @@ fn now() -> u64 {
 
 impl Jobs {
     /// Record a queued job for `work` and return its id and first row.
-    fn admit(&self, work: &SpeechBatch) -> Result<(String, Value), ApiError> {
+    fn admit(&self, work: &SpeechBatch) -> Result<(String, SpeechJob), ApiError> {
         let id = format!("vj_{}", nonce().map_err(|e| failure(e.to_string()))?);
         let (direction, engine, voice) = match &work {
-            SpeechBatch::Transcribe { engine, .. } => ("transcribe", engine, None),
-            SpeechBatch::Synthesize(work) => ("synthesize", &work.engine, work.voice.as_ref()),
+            SpeechBatch::Transcribe { engine, .. } => (SpeechDirection::Transcribe, engine, None),
+            SpeechBatch::Synthesize(work) => (
+                SpeechDirection::Synthesize,
+                &work.engine,
+                work.voice.clone(),
+            ),
         };
         let at = now();
         let record = match work {
             SpeechBatch::Transcribe { wav, .. } => self.record(&id, at, wav),
             SpeechBatch::Synthesize(_) => None,
         };
-        let mut row = json!({"id":id, "direction":direction, "engine":engine, "phase":"queued", "progress":0,
-            "is_done":false, "created_at":at, "updated_at":at});
-        if let Some(voice) = voice {
-            row["voice"] = json!(voice);
-        }
+        let row = SpeechJob {
+            direction: Some(direction),
+            engine: Some(engine.clone()),
+            phase: Some(SpeechPhase::Queued),
+            progress: Some(0),
+            created_at: Some(at),
+            updated_at: Some(at),
+            voice,
+            ..SpeechJob::new(id.clone(), false)
+        };
         {
             let mut jobs = lock(&self.0);
             jobs.retain(|_, job| {
-                job.row["is_done"] != true
-                    || at.saturating_sub(job.row["updated_at"].as_u64().unwrap_or(at)) < TTL_MS
+                !job.row.is_done || at.saturating_sub(job.row.updated_at.unwrap_or(at)) < TTL_MS
             });
             while jobs.len() >= MAX_JOBS {
                 let Some(oldest) = jobs
                     .iter()
-                    .filter(|(_, job)| job.row["is_done"] == true)
-                    .min_by_key(|(_, job)| job.row["updated_at"].as_u64())
+                    .filter(|(_, job)| job.row.is_done)
+                    .min_by_key(|(_, job)| job.row.updated_at)
                     .map(|(id, _)| id.clone())
                 else {
                     return Err(failure("There are too many active speech jobs"));
@@ -107,23 +127,18 @@ impl Jobs {
         self: &Arc<Self>,
         worker: Arc<Worker>,
         work: SpeechBatch,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SpeechJob, ApiError> {
         let (id, row) = self.admit(&work)?;
         let jobs = self.clone();
         tokio::task::spawn_blocking(move || {
-            jobs.advance(&id, "preparing", 0, None, None);
+            jobs.advance(&id, SpeechPhase::Preparing, 0);
             let result = jobs.run_local(&id, &worker, work);
-            jobs.finish(&id, result.map_err(|error| json!(error)));
+            jobs.finish(&id, result, None);
         });
         Ok(row)
     }
 
-    fn run_local(
-        &self,
-        id: &str,
-        worker: &Worker,
-        work: SpeechBatch,
-    ) -> Result<(Value, Option<Audio>), String> {
+    fn run_local(&self, id: &str, worker: &Worker, work: SpeechBatch) -> Result<Product, String> {
         match work {
             SpeechBatch::Transcribe {
                 wav,
@@ -131,43 +146,25 @@ impl Jobs {
                 preserve_audio,
                 session,
             } => {
-                self.advance(id, "transcribing", 0, None, None);
+                self.advance(id, SpeechPhase::Transcribing, 0);
+                let progress = |progress| {
+                    if progress < 100 {
+                        self.advance(id, SpeechPhase::Transcribing, progress);
+                    }
+                };
                 worker
-                    .transcribe(
-                        &engine,
-                        &wav,
-                        preserve_audio,
-                        session.as_ref(),
-                        |progress| {
-                            if progress < 100 {
-                                self.advance(id, "transcribing", progress, None, None);
-                            }
-                        },
-                    )
-                    .map(|result| (result.into_gateway(), None))
+                    .transcribe(&engine, &wav, preserve_audio, session.as_ref(), progress)
+                    .map(|result| Product::Words(result.into()))
             }
             SpeechBatch::Synthesize(request) => {
-                self.advance(id, "synthesizing", 0, None, None);
-                worker
-                    .synthesize(&request, |progress| {
-                        self.advance(id, "synthesizing", progress, None, None);
-                    })
-                    .map(|(rate, audio)| {
-                        (
-                            json!({"audio":{
-                        "media_type":"audio/wav", "bytes":audio.bytes.len(), "sample_rate":rate
-                    }}),
-                            Some(audio),
-                        )
-                    })
+                self.advance(id, SpeechPhase::Synthesizing, 0);
+                let progress = |progress| self.advance(id, SpeechPhase::Synthesizing, progress);
+                let (rate, audio) = worker.synthesize(&request, progress)?;
+                Ok(Product::Sound {
+                    audio,
+                    sample_rate: Some(rate),
+                })
             }
-        }
-    }
-
-    fn finish(&self, id: &str, result: Result<(Value, Option<Audio>), Value>) {
-        match result {
-            Ok((row, audio)) => self.advance(id, "done", 100, Some(row), audio),
-            Err(error) => self.advance(id, "failed", 0, Some(json!({"error": error})), None),
         }
     }
 
@@ -179,33 +176,16 @@ impl Jobs {
         remote: Arc<dyn RemoteSpeech>,
         worker: Arc<Worker>,
         work: SpeechBatch,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SpeechJob, ApiError> {
         let (id, row) = self.admit(&work)?;
         let jobs = self.clone();
         tokio::spawn(async move {
-            let result = match work.clone() {
-                SpeechBatch::Transcribe { engine, wav, .. } => {
-                    jobs.advance(&id, "transcribing", 0, None, None);
-                    remote
-                        .transcribe(engine, wav, None)
-                        .await
-                        .map(|text| (AsrResult::text_only(text).into_gateway(), None))
-                }
-                SpeechBatch::Synthesize(request) => {
-                    jobs.advance(&id, "synthesizing", 0, None, None);
-                    remote.synthesize(request).await.map(|audio| {
-                        let row = json!({"audio": {"media_type": audio.media_type.clone()
-                            .unwrap_or_else(|| "audio/wav".into()), "bytes": audio.bytes.len()}});
-                        (row, Some(audio))
-                    })
-                }
-            };
-            let error = match result {
-                Ok(done) => return jobs.finish(&id, Ok(done)),
-                Err(error) => error.envelope()["error"]["message"].clone(),
+            let error = match jobs.run_remote(&id, &*remote, work.clone()).await {
+                Ok(done) => return jobs.finish(&id, Ok(done), None),
+                Err(error) => error.message().to_owned(),
             };
             let Some(local) = local_fallback(&worker, work) else {
-                return jobs.finish(&id, Err(error));
+                return jobs.finish(&id, Err(error), None);
             };
             let engine = match &local {
                 SpeechBatch::Transcribe { engine, .. } => engine.clone(),
@@ -216,61 +196,95 @@ impl Jobs {
             let result =
                 tokio::task::spawn_blocking(move || run.run_local(&task_id, &worker, local))
                     .await
-                    .unwrap_or_else(|_| Err("The local speech engine failed".into()));
-            let result = result
-                .map(|(mut row, audio)| {
-                    row["fallback"] = json!({"engine": engine, "error": error});
-                    (row, audio)
-                })
-                .map_err(|local| {
-                    json!(format!(
-                        "{}; local {engine}: {local}",
-                        error.as_str().unwrap_or("The provider failed")
-                    ))
-                });
-            jobs.finish(&id, result);
+                    .unwrap_or_else(|_| Err("The local speech engine failed".into()))
+                    .map_err(|local| format!("{error}; local {engine}: {local}"));
+            jobs.finish(&id, result, Some(JobFallback { engine, error }));
         });
         Ok(row)
     }
 
-    fn advance(
+    async fn run_remote(
         &self,
         id: &str,
-        phase: &str,
-        progress: u32,
-        extra: Option<Value>,
-        audio: Option<Audio>,
-    ) {
+        remote: &dyn RemoteSpeech,
+        work: SpeechBatch,
+    ) -> Result<Product, ApiError> {
+        match work {
+            SpeechBatch::Transcribe { engine, wav, .. } => {
+                self.advance(id, SpeechPhase::Transcribing, 0);
+                let text = remote.transcribe(engine, wav, None).await?;
+                Ok(Product::Words(AsrResult::text_only(text).into()))
+            }
+            SpeechBatch::Synthesize(request) => {
+                self.advance(id, SpeechPhase::Synthesizing, 0);
+                let audio = remote.synthesize(request).await?;
+                Ok(Product::Sound {
+                    audio,
+                    sample_rate: None,
+                })
+            }
+        }
+    }
+
+    fn advance(&self, id: &str, phase: SpeechPhase, progress: u32) {
+        self.change(id, |job| {
+            job.row.phase = Some(phase);
+            job.row.progress = Some(progress.into());
+        });
+    }
+
+    /// End the job. `fallback` names the local engine that made the product.
+    fn finish(&self, id: &str, result: Result<Product, String>, fallback: Option<JobFallback>) {
+        self.change(id, |job| {
+            let row = &mut job.row;
+            row.is_done = true;
+            let product = match result {
+                Ok(product) => product,
+                Err(error) => {
+                    row.phase = Some(SpeechPhase::Failed);
+                    row.error = Some(error);
+                    return;
+                }
+            };
+            row.phase = Some(SpeechPhase::Done);
+            row.progress = Some(100);
+            row.fallback = fallback;
+            match product {
+                Product::Words(words) => {
+                    row.text = Some(words.text);
+                    row.segments = words.segments;
+                    row.speech_spans = words.speech_spans;
+                }
+                Product::Sound { audio, sample_rate } => {
+                    let media_type = audio.media_type.clone();
+                    row.audio = Some(JobAudio {
+                        media_type: media_type.unwrap_or_else(|| "audio/wav".into()),
+                        bytes: audio.bytes.len() as u64,
+                        sample_rate: sample_rate.map(u64::from),
+                    });
+                    job.audio = Some(audio);
+                }
+            }
+        });
+    }
+
+    fn change(&self, id: &str, change: impl FnOnce(&mut Job)) {
         let mut jobs = lock(&self.0);
         let Some(job) = jobs.get_mut(id) else {
             return;
         };
-        let row = &mut job.row;
-        let progress = if phase == "failed" {
-            row["progress"].as_u64().unwrap_or(0) as u32
-        } else {
-            progress
-        };
-        row["phase"] = json!(phase);
-        row["progress"] = json!(progress);
-        row["is_done"] = json!(matches!(phase, "done" | "failed"));
-        row["updated_at"] = json!(now());
-        if let (Some(Value::Object(fields)), Some(row)) = (extra, row.as_object_mut()) {
-            row.extend(fields);
-        }
-        if let Some(audio) = audio {
-            job.audio = Some(audio);
-        }
-        if row["is_done"] == true
+        change(job);
+        job.row.updated_at = Some(now());
+        if job.row.is_done
             && let Some(dir) = &job.record
-            && let Ok(text) = serde_json::to_vec_pretty(row)
+            && let Ok(text) = serde_json::to_vec_pretty(&job.row)
         {
             fs::write(dir.join("result.json"), text).ok();
         }
-        let _ = job.tx.send(row.clone());
+        let _ = job.tx.send(job.row.clone());
     }
 
-    pub(crate) fn row(&self, id: &str) -> Option<Value> {
+    pub(crate) fn row(&self, id: &str) -> Option<SpeechJob> {
         lock(&self.0).get(id).map(|job| job.row.clone())
     }
 
@@ -299,7 +313,7 @@ impl Jobs {
                     }
                 }
             };
-            let next = (row["is_done"] != true).then_some((None, updates));
+            let next = (!row.is_done).then_some((None, updates));
             Some((row, next))
         }))
     }
@@ -366,7 +380,8 @@ mod tests {
         let jobs = Jobs::default();
         jobs.record_to(root.clone());
         let (id, _) = jobs.admit(&transcribe(b"RIFF-audio")).expect("admit");
-        jobs.finish(&id, Ok((json!({"text": "the last words"}), None)));
+        let words = AsrResult::text_only("the last words".into());
+        jobs.finish(&id, Ok(Product::Words(words.into())), None);
         let dirs: Vec<_> = fs::read_dir(&root)
             .expect("record root")
             .flatten()
@@ -377,11 +392,11 @@ mod tests {
             fs::read(dir.join("input.wav")).expect("audio"),
             b"RIFF-audio"
         );
-        let result: Value =
+        let result: SpeechJob =
             serde_json::from_slice(&fs::read(dir.join("result.json")).expect("result"))
                 .expect("json");
-        assert_eq!(result["text"], "the last words");
-        assert_eq!(result["phase"], "done");
+        assert_eq!(result.text.as_deref(), Some("the last words"));
+        assert_eq!(result.phase, Some(SpeechPhase::Done));
         fs::remove_dir_all(&root).ok();
     }
 

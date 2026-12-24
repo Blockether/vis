@@ -121,7 +121,7 @@ impl NativeTurns {
                     slot.queue.restore(turns, paused);
                     self.0.events.set_queue(
                         &sid,
-                        slot.queue.queued().map(live).collect(),
+                        slot.queue.queued().map(Turn::wire).collect(),
                         slot.queue.hold(),
                     );
                     slot.loaded = true;

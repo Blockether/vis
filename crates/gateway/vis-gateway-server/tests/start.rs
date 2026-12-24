@@ -2493,7 +2493,7 @@ fn fake_gateway(streaming_reads: usize) -> FakeGateway {
                     (
                         "application/json",
                         format!(
-                            r#"{{"turn_id":"{FAKE_TID}","status":"{status}","content":[{{"type":"text","text":"done"}}]}}"#
+                            r#"{{"turn_id":"{FAKE_TID}","status":"{status}","content":[{{"type":"prose","id":"b1","markdown":"done"}}]}}"#
                         ),
                     )
                 }

@@ -1,3 +1,4 @@
+use crate::NetworkTimeouts;
 use serde_json::{Map, Value};
 use vis_llm_providers::{
     catalog::{Catalog, Model},
@@ -56,7 +57,7 @@ pub struct Definition {
     pub responses_path: Option<String>,
     pub reasoning_level: Option<String>,
     pub reasoning_effort: Option<String>,
-    pub network: Value,
+    pub network: NetworkTimeouts,
 }
 
 impl core::fmt::Debug for Definition {

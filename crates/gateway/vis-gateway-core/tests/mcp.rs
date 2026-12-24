@@ -7,6 +7,7 @@ use std::{
     },
 };
 use vis_codec::lock::Lock;
+use vis_contract::config::McpServer;
 use vis_gateway_core::{
     ApiError, Body, Config, Gateway, Ports, Request,
     mcp::{Catalog, Connection, Definition, Host, MemoryHost, Registry},
@@ -17,6 +18,14 @@ use vis_gateway_core::{
 };
 use vis_testkit::assert_schema;
 
+fn server(spec: &Value) -> McpServer {
+    McpServer::read(spec).unwrap()
+}
+
+fn stdio(command: &str) -> McpServer {
+    server(&json!({"transport":"stdio","command":command}))
+}
+
 #[derive(Default)]
 struct Fixture(MemoryHost, AtomicUsize);
 
@@ -24,13 +33,19 @@ impl Host for Fixture {
     fn definitions(&self, owner: SettingOwner) -> ApiFuture<'_, Vec<Definition>> {
         self.0.definitions(owner)
     }
-    fn write(&self, owner: SettingOwner, name: String, def: Option<Value>) -> ApiFuture<'_, ()> {
+    fn write(
+        &self,
+        owner: SettingOwner,
+        name: String,
+        def: Option<McpServer>,
+    ) -> ApiFuture<'_, ()> {
         self.0.write(owner, name, def)
     }
     fn connect(&self, def: Definition) -> ApiFuture<'_, Arc<dyn Connection>> {
         Box::pin(async move {
             self.1.fetch_add(1, Ordering::SeqCst);
-            let needed = def.spec["url"] == "http://127.0.0.1/auth";
+            let remote = def.spec.remote();
+            let needed = remote.is_some_and(|remote| remote.url == "http://127.0.0.1/auth");
             let tools = if needed {
                 vec![]
             } else {
@@ -71,7 +86,7 @@ fn a_cancelled_stdio_start_does_not_hold_the_link_open() {
     let owner = SettingOwner::Global;
     let def = Definition {
         name: "fixture".into(),
-        spec: json!({"transport":"stdio","command":"fixture"}),
+        spec: stdio("fixture"),
         managed: true,
     };
     let mut cancelled = Box::pin(registry.start(owner.clone(), def.clone()));
@@ -83,10 +98,8 @@ fn a_cancelled_stdio_start_does_not_hold_the_link_open() {
     ));
     drop(cancelled);
     ready(registry.start(owner.clone(), def.clone()));
-    assert_eq!(
-        registry.summary(std::slice::from_ref(&owner), &owner, &def, "global")["is_connected"],
-        true
-    );
+    let row = registry.summary(std::slice::from_ref(&owner), &owner, &def);
+    assert!(row.is_connected);
 }
 
 #[derive(Default)]
@@ -158,7 +171,7 @@ fn background_reconcile_repairs_global_links_but_respects_kill_and_scope() {
     let registry = Registry::new(host.clone());
     let owner = SettingOwner::Global;
     let name = "fixture".to_owned();
-    let spec = json!({"transport":"stdio","command":"fixture"});
+    let spec = stdio("fixture");
     ready(
         host.definitions
             .write(owner.clone(), name.clone(), Some(spec.clone())),
@@ -174,7 +187,7 @@ fn background_reconcile_repairs_global_links_but_respects_kill_and_scope() {
     assert_eq!(host.opened.load(Ordering::SeqCst), 1);
     ready(registry.reconcile_global()).unwrap();
     let def = ready(registry.own(&owner)).unwrap().remove(&name).unwrap();
-    let summary = || registry.summary(std::slice::from_ref(&owner), &owner, &def, "global");
+    let summary = || json!(registry.summary(std::slice::from_ref(&owner), &owner, &def));
     assert_eq!(summary()["is_connected"], true);
     ready(registry.reconcile_global()).unwrap();
     assert_eq!(host.opened.load(Ordering::SeqCst), 2);
@@ -200,11 +213,10 @@ fn a_closed_connection_is_replaced_without_retrying_the_failed_request() {
     let registry = Registry::new(host.clone());
     let owner = SettingOwner::Global;
     let name = "fixture";
-    ready(host.definitions.write(
-        owner.clone(),
-        name.into(),
-        Some(json!({"transport":"stdio","command":"fixture"})),
-    ))
+    ready(
+        host.definitions
+            .write(owner.clone(), name.into(), Some(stdio("fixture"))),
+    )
     .unwrap();
     let owners = std::slice::from_ref(&owner);
     let call = || ready(registry.call(owners, name, "resources/list", json!({}), false));
@@ -221,7 +233,7 @@ fn a_closed_connection_is_replaced_without_retrying_the_failed_request() {
         .remove(name)
         .unwrap()
         .1;
-    let row = registry.summary(owners, &owner, &def, "global");
+    let row = json!(registry.summary(owners, &owner, &def));
     assert_eq!(row["status"], "unhealthy");
     assert_eq!(row["is_connected"], false);
     assert_eq!(call().unwrap(), json!({"resources": []}));
@@ -242,11 +254,10 @@ fn a_failed_handshake_does_not_block_the_next_request() {
     });
     let registry = Registry::new(host.clone());
     let owner = SettingOwner::Global;
-    ready(host.definitions.write(
-        owner.clone(),
-        "fixture".into(),
-        Some(json!({"transport":"stdio","command":"fixture"})),
-    ))
+    ready(
+        host.definitions
+            .write(owner.clone(), "fixture".into(), Some(stdio("fixture"))),
+    )
     .unwrap();
     let call = || {
         ready(registry.call(
@@ -542,14 +553,24 @@ fn scoped_definitions_keep_the_pinned_keys_and_reveal_inherited_rows() {
                 "config:mcp/servers:Local Tool".into(),
                 Some(group_spec.clone()),
             ),
+            // Vis cannot read this row. The others still count.
+            (
+                "config:mcp/servers:broken".into(),
+                Some(json!({"transport":"stdio"})),
+            ),
             ("config:engines:local-tool".into(), Some(json!(true))),
         ]),
     ))
     .unwrap();
     store.reject_write.store(true, Ordering::SeqCst);
-    ready(registry.write(group.clone(), "local-tool".into(), Some(group_spec.clone()))).unwrap();
+    ready(registry.write(
+        group.clone(),
+        "local-tool".into(),
+        Some(server(&group_spec)),
+    ))
+    .unwrap();
     let group_settings = ready(store.settings_read(group.clone())).unwrap();
-    assert_eq!(group_settings.len(), 3);
+    assert_eq!(group_settings.len(), 4);
     assert_eq!(group_settings["sounds"], false);
     assert_eq!(group_settings["config:mcp/servers:local-tool"], group_spec);
     assert!(!group_settings.contains_key("config:mcp/servers:Local Tool"));
@@ -557,13 +578,13 @@ fn scoped_definitions_keep_the_pinned_keys_and_reveal_inherited_rows() {
     ready(registry.write(
         session.clone(),
         "local-tool".into(),
-        Some(session_spec.clone()),
+        Some(server(&session_spec)),
     ))
     .unwrap();
     let mut literal = session_spec.clone();
     literal["auth"]["client_secret"] = json!("fixture-literal");
     assert_eq!(
-        ready(registry.write(session.clone(), "local-tool".into(), Some(literal)))
+        ready(registry.write(session.clone(), "local-tool".into(), Some(server(&literal))))
             .unwrap_err()
             .status,
         503
@@ -572,11 +593,12 @@ fn scoped_definitions_keep_the_pinned_keys_and_reveal_inherited_rows() {
     let reopened = make();
     let effective = ready(reopened.effective(&owners)).unwrap();
     assert_eq!(effective["local-tool"].0, session);
-    assert_eq!(effective["local-tool"].1.spec, session_spec);
+    assert_eq!(json!(effective["local-tool"].1.spec), session_spec);
     ready(reopened.write(session, "local-tool".into(), None)).unwrap();
     let inherited = ready(reopened.effective(&owners)).unwrap();
     assert_eq!(inherited["local-tool"].0, group);
-    assert_eq!(inherited["local-tool"].1.spec, group_spec);
+    assert_eq!(json!(inherited["local-tool"].1.spec), group_spec);
+    assert!(!inherited.contains_key("broken"));
     ready(reopened.set_available(owners[1].clone(), "local-tool".into(), false)).unwrap();
     let key = vis_gateway_core::mcp::resource_setting("local-tool");
     assert_eq!(
@@ -605,12 +627,7 @@ fn project_servers_connect_once_per_session_and_refresh_after_edits() {
         ]
     };
     let name = "echo";
-    ready(registry.write(
-        group.clone(),
-        name.into(),
-        Some(json!({"transport":"stdio","command":"fixture"})),
-    ))
-    .unwrap();
+    ready(registry.write(group.clone(), name.into(), Some(stdio("fixture")))).unwrap();
     let list = |id| ready(registry.call(&scope(id), name, "tools/list", json!({}), false)).unwrap();
     assert_eq!(list("first")["tools"][0]["name"], name);
     list("first");
@@ -621,12 +638,7 @@ fn project_servers_connect_once_per_session_and_refresh_after_edits() {
     assert_eq!(host.1.load(Ordering::SeqCst), 2);
     list("first");
     assert_eq!(host.1.load(Ordering::SeqCst), 3);
-    ready(registry.write(
-        group.clone(),
-        name.into(),
-        Some(json!({"transport":"stdio","command":"new-fixture"})),
-    ))
-    .unwrap();
+    ready(registry.write(group.clone(), name.into(), Some(stdio("new-fixture")))).unwrap();
     list("first");
     list("second");
     assert_eq!(host.1.load(Ordering::SeqCst), 5);
@@ -637,12 +649,12 @@ fn project_servers_connect_once_per_session_and_refresh_after_edits() {
 #[test]
 fn an_edit_keeps_the_named_saved_values_and_drops_the_others() {
     let g = setup();
-    let server = |env: Value| json!({"transport":"stdio","command":"fixture-mcp","env":env});
+    let written = |env: Value| json!({"transport":"stdio","command":"fixture-mcp","env":env});
     request(
         &g,
         "POST",
         SERVERS,
-        json!({"name":"figma-dev","server":server(json!({"A":"saved-a","B":"saved-b"}))}),
+        json!({"name":"figma-dev","server":written(json!({"A":"saved-a","B":"saved-b"}))}),
         200,
         "mcp_server",
     );
@@ -650,21 +662,21 @@ fn an_edit_keeps_the_named_saved_values_and_drops_the_others() {
         &g,
         "POST",
         SERVERS,
-        json!({"name":"figma-dev","server":server(json!({"C":"new-c"})),"keep_env":["A"]}),
+        json!({"name":"figma-dev","server":written(json!({"C":"new-c"})),"keep_env":["A"]}),
         200,
         "mcp_server",
     );
     assert_eq!(edited["env_names"], json!(["A", "C"]));
     let saved = ready(g.services().mcp.own(&SettingOwner::Global)).unwrap();
     assert_eq!(
-        saved["figma-dev"].spec["env"],
+        json!(saved["figma-dev"].spec)["env"],
         json!({"C":"new-c","A":"saved-a"})
     );
     let refused = request(
         &g,
         "POST",
         SERVERS,
-        json!({"name":"figma-dev","server":server(json!({})),"keep_env":["B"]}),
+        json!({"name":"figma-dev","server":written(json!({})),"keep_env":["B"]}),
         400,
         "error_response",
     );

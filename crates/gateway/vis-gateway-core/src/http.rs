@@ -473,7 +473,7 @@ impl ApiError {
         Self::new(404, "turn-not-found", "unknown turn").extra("turn_id", tid)
     }
 
-    pub(crate) fn message(&self) -> &str {
+    pub fn message(&self) -> &str {
         &self.message
     }
 
@@ -509,13 +509,19 @@ impl ApiError {
         self
     }
 
-    pub fn envelope(&self) -> Value {
+    /// The type, the message and the other data, as the envelope has them.
+    pub fn fields(&self) -> Map<String, Value> {
         let mut error = Map::from_iter([
             ("type".to_owned(), Value::String(self.kind.to_owned())),
             ("message".to_owned(), Value::String(self.message.clone())),
         ]);
         error.extend(self.extras.clone());
-        Value::Object(Map::from_iter([("error".to_owned(), Value::Object(error))]))
+        error
+    }
+
+    pub fn envelope(&self) -> Value {
+        let error = Value::Object(self.fields());
+        Value::Object(Map::from_iter([("error".to_owned(), error)]))
     }
 
     #[inline(never)]

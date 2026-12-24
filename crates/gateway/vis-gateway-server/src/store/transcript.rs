@@ -2,8 +2,10 @@ use super::steps;
 use super::*;
 use vis_contract::{
     gateway::{
-        AttachmentAudience, IterationAttachment, IterationAttachmentStorage, TranscriptionStatus,
+        AttachmentAudience, AttachmentOrigin, IterationAttachment, IterationAttachmentStorage,
+        TranscriptionStatus, TurnAttachment, TurnAttachmentSource,
     },
+    nullable::Nullable,
     view::LiveOwner,
 };
 
@@ -259,10 +261,52 @@ fn descriptor(iteration: &str, index: u64, info: db::AttachmentInfo) -> Iteratio
         duration_ms: info.duration_ms.map(natural),
         peaks: rows(info.peaks),
         view_id: info.view_id,
-        owner: info.owner.map(|owner| LiveOwner {
-            invocation_id: owner.invocation_id,
-            activity_id: owner.activity_id,
+        owner: info.owner.map(live_owner),
+    }
+}
+
+/// A file that a person or a tool added to a turn, with its bytes when they are small.
+pub(super) fn turn_file(row: db::Attachment) -> TurnAttachment {
+    let info = row.info;
+    TurnAttachment {
+        id: info.id,
+        source: match info.source {
+            db::AttachmentSource::User => TurnAttachmentSource::User,
+            db::AttachmentSource::Tool => TurnAttachmentSource::Tool,
+        },
+        tool_call_id: info.tool_call_id,
+        position: natural(info.position),
+        kind: info.kind,
+        media_type: info.media_type,
+        filename: info.filename,
+        reference: info.reference,
+        version: natural(info.version),
+        audience: AttachmentAudience::from_wire(&info.audience).unwrap_or(AttachmentAudience::Both),
+        storage_uri: info.storage_uri,
+        size: natural(info.size),
+        queued_turn_id: info.queued_turn_id.map(Into::into),
+        base64: row.base64.map_or(Nullable::Absent, Nullable::from),
+        transcription: info.transcription,
+        transcription_status: info
+            .transcription_status
+            .and_then(|status| TranscriptionStatus::from_wire(&status)),
+        transcription_segments: rows(info.transcription_segments),
+        duration_ms: info.duration_ms.map(natural),
+        peaks: rows(info.peaks),
+        view_id: info.view_id,
+        owner: info.owner.map(live_owner),
+        origin: info.origin.map(|origin| AttachmentOrigin {
+            author: origin.author,
+            delivery: origin.delivery,
+            version: origin.version,
         }),
+    }
+}
+
+fn live_owner(owner: db::AttachmentOwner) -> LiveOwner {
+    LiveOwner {
+        invocation_id: owner.invocation_id,
+        activity_id: owner.activity_id,
     }
 }
 

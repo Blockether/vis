@@ -1,14 +1,15 @@
 //! Read one recording at a time from the committed turn, not from public descriptors.
 use super::{NativeTurns, Run, TurnPolicy, driver::CallRequest};
 use crate::store::Untold;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, future::poll_fn, sync::Arc, time::Duration};
 use vis_codec::lock::Lock;
+use vis_contract::voice::{SpeechJob, SpeechPhase};
 use vis_engine::media::{Media, Recording, Skipped};
 use vis_gateway_core::ports::{Direction, Inference, SpeechBatch};
 use vis_llm_providers::canonical::{Content, Message};
 
-async fn transcribe(port: &dyn Inference, wav: Vec<u8>) -> Option<Value> {
+async fn transcribe(port: &dyn Inference, wav: Vec<u8>) -> Option<SpeechJob> {
     let engine = port
         .speech_catalog(Direction::Transcribe)
         .await
@@ -23,14 +24,13 @@ async fn transcribe(port: &dyn Inference, wav: Vec<u8>) -> Option<Value> {
         })
         .await
         .ok()?;
-    if job["is_done"] == true {
+    if job.is_done {
         return Some(job);
     }
-    let id = job["id"].as_str()?.to_owned();
-    let mut updates = port.job_updates(id.clone()).await.ok()?;
+    let mut updates = port.job_updates(job.id.clone()).await.ok()?;
     while let Some(row) = poll_fn(|cx| updates.as_mut().poll_next(cx)).await {
-        if row["is_done"] == true {
-            let _ = port.forget_speech_job(id).await;
+        if row.is_done {
+            let _ = port.forget_speech_job(job.id).await;
             return Some(row);
         }
     }
@@ -55,16 +55,11 @@ async fn recognize(host: &NativeTurns, run: &Run, info: &vis_store::AttachmentIn
         .await
         .ok()
         .flatten()
-        .filter(|row| row["error"].is_null() && row["phase"] != "failed");
-    let text = result
-        .as_ref()
-        .and_then(|row| row["text"].as_str())
-        .map(str::trim);
-    let segments = result
-        .as_ref()
-        .and_then(|row| row.get("segments"))
-        .filter(|v| v.is_array())
-        .cloned();
+        .filter(|row| row.error.is_none() && row.phase != Some(SpeechPhase::Failed));
+    let text = result.as_ref().and_then(|row| row.text.as_deref());
+    let text = text.map(str::trim);
+    let segments = result.as_ref().and_then(|row| row.segments.as_ref());
+    let segments = segments.map(|segments| json!(segments));
     if let Err(error) = store
         .save_transcription(
             run.run_id.clone(),

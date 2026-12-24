@@ -6,8 +6,19 @@ use crate::{
     error::{date_ms, duration_ms, epoch_or_iso_ms, iso_ms},
     ports::{Headers, HttpRequest, Method},
 };
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::{borrow::Cow, collections::BTreeMap};
+use vis_contract::{
+    foreign::{
+        count, fields, flag, integer, number, object, present, read, rows, text, view, word,
+    },
+    provider::{
+        LimitFooterCell, LimitKind, LimitPrecision, LimitPresentation, LimitRow, LimitScope,
+        LimitSource, LimitWindow, LimitsReport, Quota, RateLimits, ReportError, ReportErrorData,
+        ReportStatus, ResetCredits, ResetCreditsStatus, WindowKind, WindowUnit,
+    },
+};
 
 /// The gateway sweep and client reads share one quota report per account.
 pub const REFRESH_MS: u64 = 3 * 60_000;
@@ -21,10 +32,10 @@ const THROTTLED_STATUSES: [u16; 8] = [408, 409, 425, 429, 500, 502, 503, 504];
 #[derive(Clone, Debug, PartialEq)]
 pub struct CachedReport {
     /// The report that readers get until `expires_at_ms`.
-    pub report: Value,
+    pub report: LimitsReport,
     pub expires_at_ms: u64,
     /// The last report with status `ok`. It stands in for a throttled answer.
-    pub last_good: Option<Value>,
+    pub last_good: Option<LimitsReport>,
 }
 
 impl CachedReport {
@@ -33,43 +44,40 @@ impl CachedReport {
     }
 }
 
+/// The HTTP status of the provider in a report of a failure.
+fn error_status(report: &LimitsReport) -> Option<u64> {
+    report.error.as_ref()?.data.as_ref()?.status
+}
+
 /// The HTTP status of a report when the usage endpoint asked us to ask later.
-fn throttled_status(report: &Value) -> Option<u64> {
-    let status = report["error"]["data"]["status"].as_u64()?;
-    (report["status"] == "error"
-        && THROTTLED_STATUSES
-            .iter()
-            .any(|&code| u64::from(code) == status))
-    .then_some(status)
+fn throttled_status(report: &LimitsReport) -> Option<u64> {
+    let status = error_status(report)?;
+    let is_throttled = THROTTLED_STATUSES.map(u64::from).contains(&status);
+    (report.status == ReportStatus::Error && is_throttled).then_some(status)
 }
 
 /// Alibaba can return HTTP 200 with only some quota windows. Never mix readings.
-pub fn incomplete_console_read(report: &Value, previous: Option<&Value>) -> bool {
-    fn windows(value: &Value) -> Option<&[Value]> {
-        value
-            .pointer("/dynamic/limits")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-    }
-    match report.get("status").and_then(Value::as_str) {
-        Some("error") => {
-            let code = report.pointer("/error/data/status").and_then(Value::as_u64);
-            return matches!(code, None | Some(200..=299 | 408 | 500 | 502..=504));
+pub fn incomplete_console_read(report: &LimitsReport, previous: Option<&LimitsReport>) -> bool {
+    match report.status {
+        ReportStatus::Error => {
+            return matches!(
+                error_status(report),
+                None | Some(200..=299 | 408 | 500 | 502..=504)
+            );
         }
-        Some("ok") => {}
-        _ => return false,
+        ReportStatus::Ok => {}
+        ReportStatus::Unauthenticated
+        | ReportStatus::UnknownProvider
+        | ReportStatus::Unsupported => return false,
     }
-    let rows = windows(report).unwrap_or_default();
-    let has_reset = |row: &Value| {
-        row.pointer("/window/resets_at")
-            .is_some_and(|v| !v.is_null())
-    };
+    let rows = &report.dynamic.limits;
+    let has_reset = |row: &LimitRow| resets_at(row).is_some();
     rows.is_empty()
-        || previous.and_then(windows).is_some_and(|old| {
-            old.iter().any(|prior| {
-                !rows.iter().any(|row| {
-                    row.get("id") == prior.get("id") && (!has_reset(prior) || has_reset(row))
-                })
+        || previous.is_some_and(|old| {
+            old.dynamic.limits.iter().any(|prior| {
+                !rows
+                    .iter()
+                    .any(|row| row.id == prior.id && (!has_reset(prior) || has_reset(row)))
             })
         })
 }
@@ -78,33 +86,33 @@ pub fn incomplete_console_read(report: &Value, previous: Option<&Value>) -> bool
 ///
 /// A refusal keeps the last good report until the next sweep. Incomplete
 /// console reads and sign-in failures allow an earlier manual retry.
-pub fn settle(report: Value, started_ms: u64, last_good: Option<Value>) -> CachedReport {
+pub fn settle(
+    report: LimitsReport,
+    started_ms: u64,
+    last_good: Option<LimitsReport>,
+) -> CachedReport {
+    let with_note = |good: &LimitsReport, note: String| {
+        let mut served = good.clone();
+        served.dynamic.note = Some(note);
+        served
+    };
     let throttled = throttled_status(&report);
     if throttled.is_none()
         && matches!(
-            report.get("provider_id").and_then(Value::as_str),
-            Some("alibaba-token-plan" | "alibaba-coding-plan")
+            report.provider_id.as_str(),
+            "alibaba-token-plan" | "alibaba-coding-plan"
         )
         && incomplete_console_read(&report, last_good.as_ref())
     {
-        let mut served = last_good.clone().unwrap_or(report);
-        if last_good.is_some()
-            && let Some(dynamic) = served.get_mut("dynamic").and_then(Value::as_object_mut)
-        {
-            dynamic.insert(
-                "note".into(),
-                json!(
-                    "Showing the last known usage; the Alibaba quota read failed or was incomplete."
-                ),
-            );
-        }
+        let note = "Showing the last known usage; the Alibaba quota read failed or was incomplete.";
+        let served = last_good.as_ref().map(|good| with_note(good, note.into()));
         return CachedReport {
-            report: served,
+            report: served.unwrap_or(report),
             expires_at_ms: started_ms.saturating_add(RETRY_MS),
             last_good,
         };
     }
-    let ok = report["status"] == "ok";
+    let ok = report.status == ReportStatus::Ok;
     let ttl = if ok || throttled.is_some() {
         REFRESH_MS
     } else {
@@ -112,13 +120,12 @@ pub fn settle(report: Value, started_ms: u64, last_good: Option<Value>) -> Cache
     };
     let last_good = if ok { Some(report.clone()) } else { last_good };
     let report = match (throttled, &last_good) {
-        (Some(status), Some(good)) => {
-            let mut served = good.clone();
-            served["dynamic"]["note"] = json!(format!(
+        (Some(status), Some(good)) => with_note(
+            good,
+            format!(
                 "Showing the last known usage; the provider's usage endpoint returned HTTP {status}, so Vis is backing off."
-            ));
-            served
-        }
+            ),
+        ),
         _ => report,
     };
     CachedReport {
@@ -195,46 +202,86 @@ pub fn usage_request(
     ))
 }
 
-pub fn empty_report(provider: &str, status: &str, now: i64) -> Value {
+pub fn empty_report(provider: &str, status: ReportStatus, now: i64) -> LimitsReport {
     let limits = if provider == "github-copilot" {
-        json!({"rpm":500,"tpm":2000000})
+        RateLimits {
+            rpm: Some(500),
+            tpm: Some(2_000_000),
+        }
     } else {
-        json!({})
+        RateLimits::default()
     };
-    json!({"provider_id":provider,"status":status,"fetched_at":now,"static":limits,"dynamic":{"limits":[]}})
+    LimitsReport::new(provider.into(), status, now, limits, Quota::new(Vec::new()))
 }
 
-fn row(id: &str, label: &str, scope: &str, kind: &str, precision: &str) -> Value {
-    json!({"id":id,"label":label,"scope":scope,"kind":kind,"precision":precision,"source":"provider-api","is_unlimited":false})
-}
-
-fn assign(v: &mut Value, k: &str, n: Option<impl Into<Value>>) {
-    if let Some(n) = n {
-        v[k] = n.into();
+/// The report of a refusal or a failure, with the HTTP status of the provider.
+fn failed_report(
+    provider: &str,
+    verdict: ReportStatus,
+    message: String,
+    status: u16,
+    now: i64,
+) -> LimitsReport {
+    LimitsReport {
+        error: Some(ReportError {
+            data: Some(ReportErrorData {
+                status: Some(status.into()),
+            }),
+            ..ReportError::new("provider/limits-request-failed".into(), message)
+        }),
+        ..empty_report(provider, verdict, now)
     }
 }
 
-fn number(v: &Value) -> Option<f64> {
-    v.as_f64().filter(|n| n.is_finite())
+/// A row that the provider reports.
+pub(crate) fn row(
+    id: impl Into<String>,
+    label: impl Into<String>,
+    scope: LimitScope,
+    kind: LimitKind,
+    precision: LimitPrecision,
+) -> LimitRow {
+    let source = LimitSource::ProviderApi;
+    LimitRow::new(
+        id.into(),
+        label.into(),
+        scope,
+        kind,
+        precision,
+        source,
+        false,
+    )
 }
-fn window(kind: &str, unit: Option<&str>, size: Option<u64>, reset: Option<i64>) -> Value {
-    let mut v = json!({"kind":kind});
-    assign(&mut v, "unit", unit);
-    assign(&mut v, "size", size);
-    assign(&mut v, "resets_at", reset);
-    v
+
+pub(crate) fn window(
+    kind: WindowKind,
+    unit: Option<WindowUnit>,
+    size: Option<u64>,
+    resets_at: Option<i64>,
+) -> LimitWindow {
+    LimitWindow {
+        unit,
+        size,
+        resets_at,
+        ..LimitWindow::new(kind)
+    }
 }
-fn percent(v: &mut Value, used: f64) {
+
+/// The time when the window of a row starts again.
+pub fn resets_at(row: &LimitRow) -> Option<i64> {
+    row.window.as_ref()?.resets_at
+}
+
+fn percent(row: &mut LimitRow, used: f64) {
     let used = used.clamp(0.0, 100.0);
-    v["limit"] = json!(100.0);
-    v["used"] = json!(used);
-    v["remaining"] = json!(100.0 - used);
+    row.limit = Some(100.0);
+    row.used = Some(used);
+    row.remaining = Some(100.0 - used);
 }
-fn iso(v: &Value) -> Option<i64> {
-    iso_ms(v.as_str()?)
-}
-fn date(v: &Value) -> Option<i64> {
-    let mut d = v.as_str()?.split('-');
+
+/// Unix milliseconds of `YYYY-MM-DD`.
+fn date(text: &str) -> Option<i64> {
+    let mut d = text.split('-');
     date_ms(
         d.next()?.parse().ok()?,
         d.next()?.parse().ok()?,
@@ -245,59 +292,157 @@ fn date(v: &Value) -> Option<i64> {
     )
 }
 
-fn claude(v: &Value) -> Vec<Value> {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ClaudeUsage<'a> {
+    #[serde(borrow, deserialize_with = "object")]
+    five_hour: ClaudeWindow<'a>,
+    #[serde(borrow, deserialize_with = "object")]
+    seven_day: ClaudeWindow<'a>,
+    #[serde(borrow, deserialize_with = "object")]
+    seven_day_sonnet: ClaudeWindow<'a>,
+    #[serde(borrow, deserialize_with = "object")]
+    seven_day_opus: ClaudeWindow<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ClaudeWindow<'a> {
+    #[serde(deserialize_with = "number")]
+    utilization: Option<f64>,
+    #[serde(borrow, deserialize_with = "text")]
+    resets_at: Cow<'a, str>,
+}
+
+fn claude(usage: &ClaudeUsage<'_>) -> Vec<LimitRow> {
+    use WindowUnit::{Day, Hour};
+    let sonnet = &usage.seven_day_sonnet;
     [
-        ("five_hour", "claude-5h", "Claude 5h", "hour", 5),
-        ("seven_day", "claude-7d", "Claude 7d", "day", 7),
+        (&usage.five_hour, "claude-5h", "Claude 5h", Hour, 5),
+        (&usage.seven_day, "claude-7d", "Claude 7d", Day, 7),
+        (sonnet, "claude-sonnet-7d", "Claude Sonnet 7d", Day, 7),
         (
-            "seven_day_sonnet",
-            "claude-sonnet-7d",
-            "Claude Sonnet 7d",
-            "day",
-            7,
-        ),
-        (
-            "seven_day_opus",
+            &usage.seven_day_opus,
             "claude-opus-7d",
             "Claude Opus 7d",
-            "day",
+            Day,
             7,
         ),
     ]
     .into_iter()
-    .filter_map(|(key, id, label, unit, size)| {
-        let data = &v[key];
-        let mut r = row(id, label, "plan", "rate", "estimate");
-        percent(&mut r, number(&data["utilization"])?);
-        r["window"] = window("rolling", Some(unit), Some(size), iso(&data["resets_at"]));
+    .filter_map(|(data, id, label, unit, size)| {
+        let mut r = row(
+            id,
+            label,
+            LimitScope::Plan,
+            LimitKind::Rate,
+            LimitPrecision::Estimate,
+        );
+        percent(&mut r, data.utilization?);
+        let reset = iso_ms(&data.resets_at);
+        r.window = Some(window(WindowKind::Rolling, Some(unit), Some(size), reset));
         Some(r)
     })
     .collect()
 }
 
-fn open_code(v: &Value) -> Vec<Value> {
-    [("rolling","5h","rolling","hour",5),("weekly","7d","calendar","week",1),("monthly","30d","calendar","month",1)].into_iter().filter_map(|(key,tag,kind,unit,size)| {
-        let data=v["usage"].get(key)?;
-        let mut r=row(&format!("opencode-go-{tag}"),&format!("OpenCode Go {tag} quota (%)"),"account","rate",if data["percent"].is_number(){"exact"}else{"unknown"});
-        if let Some(used)=number(&data["percent"]) { percent(&mut r,used); }
-        r["window"]=window(kind,Some(unit),Some(size),iso(&data["resetsAt"]));
-        if data["status"].as_str().is_some_and(|s|s.trim().eq_ignore_ascii_case("rate-limited")) { r["note"]=json!("This OpenCode Go window is exhausted; requests fall back to the Zen balance or are refused."); }
-        Some(r)
-    }).collect()
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OpenCodeUsage<'a> {
+    #[serde(borrow, deserialize_with = "object")]
+    usage: OpenCodeWindows<'a>,
 }
 
-fn cloud(v: &Value) -> Vec<Value> {
-    let mut rows = BTreeMap::new();
-    for (id, m) in v["models"].as_object().into_iter().flatten() {
-        if !cloud_model_enabled(id, m) {
-            continue;
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OpenCodeWindows<'a> {
+    #[serde(borrow, deserialize_with = "present")]
+    rolling: Option<OpenCodeWindow<'a>>,
+    #[serde(borrow, deserialize_with = "present")]
+    weekly: Option<OpenCodeWindow<'a>>,
+    #[serde(borrow, deserialize_with = "present")]
+    monthly: Option<OpenCodeWindow<'a>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OpenCodeWindow<'a> {
+    #[serde(deserialize_with = "number")]
+    percent: Option<f64>,
+    #[serde(borrow, deserialize_with = "text")]
+    status: Cow<'a, str>,
+    #[serde(rename = "resetsAt", borrow, deserialize_with = "text")]
+    resets_at: Cow<'a, str>,
+}
+
+fn open_code(usage: OpenCodeWindows<'_>) -> Vec<LimitRow> {
+    use WindowKind::{Calendar, Rolling};
+    [
+        (usage.rolling, "5h", Rolling, WindowUnit::Hour, 5),
+        (usage.weekly, "7d", Calendar, WindowUnit::Week, 1),
+        (usage.monthly, "30d", Calendar, WindowUnit::Month, 1),
+    ]
+    .into_iter()
+    .filter_map(|(data, tag, kind, unit, size)| {
+        let data = data?;
+        let mut r = row(
+            format!("opencode-go-{tag}"),
+            format!("OpenCode Go {tag} quota (%)"),
+            LimitScope::Account,
+            LimitKind::Rate,
+            LimitPrecision::Unknown,
+        );
+        if let Some(used) = data.percent {
+            r.precision = LimitPrecision::Exact;
+            percent(&mut r, used);
         }
-        let sample = &m["quotaInfo"];
-        let Some(left) = number(&sample["remainingFraction"]).filter(|n| (0.0..=1.0).contains(n))
-        else {
+        let reset = iso_ms(&data.resets_at);
+        r.window = Some(window(kind, Some(unit), Some(size), reset));
+        if data.status.trim().eq_ignore_ascii_case("rate-limited") {
+            r.note = Some("This OpenCode Go window is exhausted; requests fall back to the Zen balance or are refused.".into());
+        }
+        Some(r)
+    })
+    .collect()
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CloudUsage {
+    #[serde(deserialize_with = "fields")]
+    models: Option<Map<String, Value>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CloudModel<'a> {
+    #[serde(deserialize_with = "flag")]
+    disabled: Option<bool>,
+    #[serde(rename = "quotaInfo", borrow, deserialize_with = "object")]
+    quota: CloudQuota<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct CloudQuota<'a> {
+    #[serde(deserialize_with = "number")]
+    remaining_fraction: Option<f64>,
+    #[serde(borrow, deserialize_with = "text")]
+    reset_time: Cow<'a, str>,
+}
+
+fn cloud(models: &Map<String, Value>) -> Vec<LimitRow> {
+    let mut rows = BTreeMap::new();
+    for (id, model) in models {
+        let CloudModel { disabled, quota } = view(model);
+        let left = quota.remaining_fraction;
+        let Some(left) = left.filter(|n| (0.0..=1.0).contains(n)) else {
             continue;
         };
-        let reset = iso(&sample["resetTime"]);
+        if !cloud_model_enabled(id, disabled) {
+            continue;
+        }
+        let reset = iso_ms(&quota.reset_time);
         let (pool, label) = if id.starts_with("gemini-") {
             ("gemini", "Gemini")
         } else if id.starts_with("claude-") {
@@ -313,244 +458,483 @@ fn cloud(v: &Value) -> Vec<Value> {
         }
     }
     rows.into_iter()
-        .map(|(id, (left, reset, label))| {
-            let mut r = row(
-                &format!("antigravity-{id}"),
-                &format!("{label} quota (%)"),
-                "account",
-                "rate",
-                "exact",
-            );
-            r["used"] = json!(100.0 - 100.0 * left);
-            r["remaining"] = json!(100.0 * left);
-            r["limit"] = json!(100.0);
-            if reset.is_some() {
-                r["window"] = window("rolling", None, None, reset);
-            }
-            if left == 0.0 {
-                r["note"] = json!(format!("{label} quota is exhausted."));
-            }
-            r
-        })
-        .collect()
-}
-
-fn zai(v: &Value) -> Vec<Value> {
-    v.get("data").unwrap_or(v)["limits"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .map(|(i, d)| {
-            let kind = match d["type"]
-                .as_str()
-                .unwrap_or_default()
-                .to_ascii_uppercase()
-                .as_str()
-            {
-                "TOKENS_LIMIT" => "tokens",
-                "TIME_LIMIT" => "requests",
-                _ => "rate",
-            };
-            let unit = d["unit"].as_u64();
-            let size = d["number"].as_u64().filter(|n| *n > 0);
-            let bucket = match (kind, unit, size) {
-                ("tokens", Some(3), Some(5)) => Some("5h"),
-                ("tokens", Some(6), Some(7)) => Some("7d"),
-                _ => None,
-            };
-            let id = bucket.map_or_else(
-                || format!("zai-coding-limit-{i}"),
-                |b| format!("zai-coding-plan-{b}"),
-            );
-            let label = match (kind, bucket) {
-                ("tokens", Some(b)) => format!("Z.ai coding plan {b} token quota"),
-                ("tokens", _) => "Z.ai coding plan token quota".into(),
-                ("requests", _) => "Z.ai coding plan request quota".into(),
-                _ => "Z.ai coding plan quota".into(),
-            };
-            let mut r = row(&id, &label, "plan", kind, "exact");
-            let current = number(&d["currentValue"]);
-            if let Some(used) =
-                number(&d["percentage"]).filter(|_| kind == "tokens" || current.is_none())
-            {
-                r["limit"] = json!(100.0);
-                r["used"] = json!(used);
-                r["remaining"] = json!((100.0 - used).max(0.0));
-            } else {
-                assign(&mut r, "used", current);
-                assign(&mut r, "limit", number(&d["usage"]));
-                assign(&mut r, "remaining", number(&d["remaining"]));
-            }
-            let w = match unit {
-                Some(3) => Some(("rolling", "hour")),
-                Some(5) => Some(("calendar", "month")),
-                Some(6) => Some(("rolling", "day")),
-                _ => None,
-            };
-            if let Some((kind, unit)) = w {
-                r["window"] = window(
-                    kind,
-                    Some(unit),
-                    Some(size.unwrap_or(1)),
-                    d["nextResetTime"].as_i64(),
-                );
-            }
-            r
-        })
-        .collect()
-}
-
-fn codex_field<'a>(v: &'a Value, snake: &str, camel: &str) -> &'a Value {
-    v.get(snake)
-        .or_else(|| v.get(camel))
-        .unwrap_or(&Value::Null)
-}
-fn codex(v: &Value, model: Option<&str>, now: i64) -> (Vec<Value>, bool) {
-    let bucket = if model.is_some_and(|s| s.eq_ignore_ascii_case("gpt-5.3-codex-spark")) {
-        let extra = codex_field(v, "additional_rate_limits", "additionalRateLimits");
-        extra
-            .as_array()
-            .into_iter()
-            .flatten()
-            .chain(extra.as_object().into_iter().flat_map(|m| m.values()))
-            .find(|e| {
-                codex_field(e, "limit_name", "limitName")
-                    .as_str()
-                    .map(str::trim)
-                    == Some("GPT-5.3-Codex-Spark")
-            })
-            .map(|e| codex_field(e, "rate_limit", "rateLimit"))
-            .unwrap_or(&Value::Null)
-    } else {
-        codex_field(v, "rate_limit", "rateLimit")
-    };
-    let mut rows = Vec::new();
-    for (snake, camel, fallback) in [
-        ("primary_window", "primaryWindow", 18000),
-        ("secondary_window", "secondaryWindow", 604800),
-    ] {
-        let d = codex_field(bucket, snake, camel);
-        let Some(used) = number(codex_field(d, "used_percent", "usedPercent")) else {
-            continue;
-        };
-        let seconds = codex_field(d, "limit_window_seconds", "limitWindowSeconds")
-            .as_u64()
-            .filter(|n| *n > 0)
-            .unwrap_or(fallback);
-        let (unit, size, suffix) = if seconds.is_multiple_of(86400) {
-            (Some("day"), seconds / 86400, "d")
-        } else if seconds.is_multiple_of(3600) {
-            (Some("hour"), seconds / 3600, "h")
-        } else if seconds.is_multiple_of(60) {
-            (Some("minute"), seconds / 60, "m")
-        } else {
-            (None, seconds, "s")
-        };
-        let reset = number(codex_field(d, "reset_at", "resetAt"))
-            .map(|n| {
-                if n > 100_000_000_000.0 {
-                    n as i64
-                } else {
-                    (n * 1000.0) as i64
-                }
-            })
-            .or_else(|| {
-                number(codex_field(d, "reset_after_seconds", "resetAfterSeconds"))
-                    .map(|n| now.saturating_add((n * 1000.0) as i64))
-            });
-        let mut r = row(
-            &format!("codex-{size}{suffix}"),
-            &format!("Codex {size}{suffix} quota (%)"),
-            "account",
-            "rate",
-            "exact",
-        );
-        r["window"] = window("rolling", unit, unit.map(|_| size), reset);
-        percent(&mut r, used);
-        if unit.is_none() {
-            r["window"]["duration_seconds"] = json!(seconds);
-        }
-        rows.push((seconds, r));
-    }
-    rows.sort_by_key(|r| r.0);
-    (
-        rows.into_iter().map(|r| r.1).collect(),
-        codex_field(bucket, "limit_reached", "limitReached") == true || bucket["allowed"] == false,
-    )
-}
-
-fn copilot(v: &Value) -> Vec<Value> {
-    let reset = iso(&v["quota_reset_date"])
-        .or_else(|| date(&v["quota_reset_date"]))
-        .or_else(|| iso(&v["limited_user_reset_date"]))
-        .or_else(|| date(&v["limited_user_reset_date"]));
-    if let Some(quotas) = v["quota_snapshots"].as_object().filter(|m| !m.is_empty()) {
-        return quotas
-            .iter()
-            .map(|(name, data)| copilot_row(name, data, reset))
-            .collect();
-    }
-    let Some(monthly) = v["monthly_quotas"].as_object() else {
-        return Vec::new();
-    };
-    v["limited_user_quotas"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(name, rem)| {
-            copilot_row(
-                name,
-                &json!({"remaining":rem,"entitlement":monthly.get(name)}),
-                reset,
+        .map(|(id, (left, reset, label))| LimitRow {
+            used: Some(100.0 - 100.0 * left),
+            remaining: Some(100.0 * left),
+            limit: Some(100.0),
+            window: reset.map(|_| window(WindowKind::Rolling, None, None, reset)),
+            note: (left == 0.0).then(|| format!("{label} quota is exhausted.")),
+            ..row(
+                format!("antigravity-{id}"),
+                format!("{label} quota (%)"),
+                LimitScope::Account,
+                LimitKind::Rate,
+                LimitPrecision::Exact,
             )
         })
         .collect()
 }
 
-fn copilot_row(name: &str, d: &Value, reset: Option<i64>) -> Value {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ZaiUsage<'a> {
+    #[serde(deserialize_with = "count")]
+    code: Option<u64>,
+    #[serde(deserialize_with = "flag")]
+    success: Option<bool>,
+    #[serde(borrow, deserialize_with = "present")]
+    data: Option<ZaiPlan<'a>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ZaiPlan<'a> {
+    #[serde(borrow, deserialize_with = "rows")]
+    limits: Vec<ZaiLimit<'a>>,
+    level: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ZaiLimit<'a> {
+    #[serde(rename = "type", borrow, deserialize_with = "text")]
+    kind: Cow<'a, str>,
+    #[serde(deserialize_with = "count")]
+    unit: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    number: Option<u64>,
+    #[serde(deserialize_with = "number")]
+    percentage: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    current_value: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    usage: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    remaining: Option<f64>,
+    #[serde(deserialize_with = "integer")]
+    next_reset_time: Option<i64>,
+}
+
+impl ZaiUsage<'_> {
+    /// Z.ai can answer HTTP 200 with an error in the body.
+    fn error(&self) -> Option<u16> {
+        let code = self.code.and_then(|code| u16::try_from(code).ok());
+        let code = code.filter(|code| (400..600).contains(code));
+        code.or_else(|| (self.success == Some(false)).then_some(502))
+    }
+}
+
+fn zai_row((i, d): (usize, &ZaiLimit<'_>)) -> LimitRow {
+    let kind = if d.kind.eq_ignore_ascii_case("TOKENS_LIMIT") {
+        LimitKind::Tokens
+    } else if d.kind.eq_ignore_ascii_case("TIME_LIMIT") {
+        LimitKind::Requests
+    } else {
+        LimitKind::Rate
+    };
+    let size = d.number.filter(|n| *n > 0);
+    let bucket = match (kind, d.unit, size) {
+        (LimitKind::Tokens, Some(3), Some(5)) => Some("5h"),
+        (LimitKind::Tokens, Some(6), Some(7)) => Some("7d"),
+        _ => None,
+    };
+    let id = bucket.map_or_else(
+        || format!("zai-coding-limit-{i}"),
+        |b| format!("zai-coding-plan-{b}"),
+    );
+    let label = match (kind, bucket) {
+        (LimitKind::Tokens, Some(b)) => format!("Z.ai coding plan {b} token quota"),
+        (LimitKind::Tokens, _) => "Z.ai coding plan token quota".into(),
+        (LimitKind::Requests, _) => "Z.ai coding plan request quota".into(),
+        _ => "Z.ai coding plan quota".into(),
+    };
+    let mut r = row(id, label, LimitScope::Plan, kind, LimitPrecision::Exact);
+    let is_percent = kind == LimitKind::Tokens || d.current_value.is_none();
+    if let Some(used) = d.percentage.filter(|_| is_percent) {
+        r.limit = Some(100.0);
+        r.used = Some(used);
+        r.remaining = Some((100.0 - used).max(0.0));
+    } else {
+        r.used = d.current_value;
+        r.limit = d.usage;
+        r.remaining = d.remaining;
+    }
+    let (kind, unit) = match d.unit {
+        Some(3) => (WindowKind::Rolling, WindowUnit::Hour),
+        Some(5) => (WindowKind::Calendar, WindowUnit::Month),
+        Some(6) => (WindowKind::Rolling, WindowUnit::Day),
+        _ => return r,
+    };
+    let size = Some(size.unwrap_or(1));
+    r.window = Some(window(kind, Some(unit), size, d.next_reset_time));
+    r
+}
+
+/// A value for a person: a text as it is, other JSON as JSON. `None` for null.
+pub(crate) fn shown(value: &Value) -> Option<String> {
+    let text = || {
+        value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned)
+    };
+    (!value.is_null()).then(text)
+}
+
+fn zai(plan: &ZaiPlan<'_>) -> Quota {
+    let rows: Vec<_> = plan.limits.iter().enumerate().map(zai_row).collect();
+    let note = if rows.is_empty() {
+        Some("Z.ai coding plan quota endpoint did not return quota windows.".into())
+    } else {
+        shown(&plan.level).map(|level| format!("Z.ai coding plan level: {level}."))
+    };
+    Quota {
+        note,
+        ..Quota::new(rows)
+    }
+}
+
+/// The keys in snake case. The backend also writes `rateLimit` for `rate_limit`.
+fn snake_case(value: Value) -> Value {
+    match value {
+        Value::Array(rows) => rows.into_iter().map(snake_case).collect(),
+        Value::Object(fields) => {
+            let mut out = Map::new();
+            for (key, value) in fields {
+                let mut name = String::new();
+                for c in key.chars() {
+                    if c.is_ascii_uppercase() {
+                        name.push('_');
+                    }
+                    name.push(c.to_ascii_lowercase());
+                }
+                let value = snake_case(value);
+                if name == key {
+                    out.insert(name, value);
+                } else {
+                    out.entry(name).or_insert(value);
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value,
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexUsage {
+    #[serde(deserialize_with = "object")]
+    rate_limit: CodexBucket,
+    /// A list, or an object with a row for each model.
+    additional_rate_limits: Value,
+    #[serde(deserialize_with = "object")]
+    rate_limit_reset_credits: CodexCredits,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexExtra<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    limit_name: Cow<'a, str>,
+    #[serde(deserialize_with = "object")]
+    rate_limit: CodexBucket,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexBucket {
+    #[serde(deserialize_with = "flag")]
+    allowed: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    limit_reached: Option<bool>,
+    #[serde(deserialize_with = "object")]
+    primary_window: CodexWindow,
+    #[serde(deserialize_with = "object")]
+    secondary_window: CodexWindow,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexWindow {
+    #[serde(deserialize_with = "number")]
+    used_percent: Option<f64>,
+    #[serde(deserialize_with = "count")]
+    limit_window_seconds: Option<u64>,
+    #[serde(deserialize_with = "number")]
+    reset_at: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    reset_after_seconds: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexCredits {
+    #[serde(deserialize_with = "count")]
+    available_count: Option<u64>,
+}
+
+fn codex_reply<T: serde::de::DeserializeOwned + Default>(body: &str) -> T {
+    let body = serde_json::from_str(body).unwrap_or_default();
+    view(snake_case(body))
+}
+
+impl CodexUsage {
+    /// The limits of `model`: one model has its own.
+    fn bucket(self, model: Option<&str>) -> CodexBucket {
+        if !model.is_some_and(|name| name.eq_ignore_ascii_case("gpt-5.3-codex-spark")) {
+            return self.rate_limit;
+        }
+        let rows: Vec<_> = match &self.additional_rate_limits {
+            Value::Array(rows) => rows.iter().collect(),
+            Value::Object(rows) => rows.values().collect(),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Vec::new(),
+        };
+        rows.into_iter()
+            .map(view::<CodexExtra<'_>>)
+            .find(|extra| extra.limit_name.trim() == "GPT-5.3-Codex-Spark")
+            .map(|extra| extra.rate_limit)
+            .unwrap_or_default()
+    }
+}
+
+fn codex_row(d: &CodexWindow, fallback: u64, now: i64) -> Option<(u64, LimitRow)> {
+    let used = d.used_percent?;
+    let seconds = d
+        .limit_window_seconds
+        .filter(|n| *n > 0)
+        .unwrap_or(fallback);
+    let (unit, size, suffix) = if seconds.is_multiple_of(86400) {
+        (Some(WindowUnit::Day), seconds / 86400, "d")
+    } else if seconds.is_multiple_of(3600) {
+        (Some(WindowUnit::Hour), seconds / 3600, "h")
+    } else if seconds.is_multiple_of(60) {
+        (Some(WindowUnit::Minute), seconds / 60, "m")
+    } else {
+        (None, seconds, "s")
+    };
+    let reset = d
+        .reset_at
+        .map(|n| {
+            if n > 100_000_000_000.0 {
+                n as i64
+            } else {
+                (n * 1000.0) as i64
+            }
+        })
+        .or_else(|| {
+            d.reset_after_seconds
+                .map(|n| now.saturating_add((n * 1000.0) as i64))
+        });
+    let mut r = row(
+        format!("codex-{size}{suffix}"),
+        format!("Codex {size}{suffix} quota (%)"),
+        LimitScope::Account,
+        LimitKind::Rate,
+        LimitPrecision::Exact,
+    );
+    percent(&mut r, used);
+    r.window = Some(LimitWindow {
+        duration_ms: unit.is_none().then(|| seconds.saturating_mul(1000)),
+        ..window(WindowKind::Rolling, unit, unit.map(|_| size), reset)
+    });
+    Some((seconds, r))
+}
+
+fn codex(usage: CodexUsage, model: Option<&str>, account: Option<&str>, now: i64) -> Quota {
+    let credits = usage.rate_limit_reset_credits.available_count;
+    let reset_credits = account
+        .zip(credits)
+        .map(|(id, count)| available_credits(id, count));
+    let bucket = usage.bucket(model);
+    let mut rows: Vec<_> = [
+        (&bucket.primary_window, 18_000),
+        (&bucket.secondary_window, 604_800),
+    ]
+    .into_iter()
+    .filter_map(|(window, fallback)| codex_row(window, fallback, now))
+    .collect();
+    rows.sort_by_key(|(seconds, _)| *seconds);
+    let is_limited = bucket.limit_reached == Some(true) || bucket.allowed == Some(false);
+    Quota {
+        note: is_limited.then(|| "OpenAI Codex reports that the quota is exhausted.".into()),
+        reset_credits,
+        ..Quota::new(rows.into_iter().map(|(_, row)| row).collect())
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CopilotUsage<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    copilot_plan: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    access_type_sku: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "text")]
+    quota_reset_date: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "text")]
+    limited_user_reset_date: Cow<'a, str>,
+    #[serde(deserialize_with = "fields")]
+    quota_snapshots: Option<Map<String, Value>>,
+    /// The limits of the free plan and what is left of them.
+    #[serde(deserialize_with = "fields")]
+    monthly_quotas: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "fields")]
+    limited_user_quotas: Option<Map<String, Value>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CopilotQuota {
+    #[serde(deserialize_with = "flag")]
+    unlimited: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    has_quota: Option<bool>,
+    #[serde(deserialize_with = "number")]
+    remaining: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    entitlement: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    limit: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    percent_remaining: Option<f64>,
+}
+
+fn copilot(usage: &CopilotUsage<'_>) -> Quota {
+    let day = |text: &str| iso_ms(text).or_else(|| date(text));
+    let reset = day(&usage.quota_reset_date).or_else(|| day(&usage.limited_user_reset_date));
+    let snapshots = usage
+        .quota_snapshots
+        .as_ref()
+        .filter(|rows| !rows.is_empty());
+    let rows = if let Some(snapshots) = snapshots {
+        let rows = snapshots.iter();
+        rows.map(|(name, quota)| copilot_row(name, &view(quota), reset))
+            .collect()
+    } else if let Some(monthly) = &usage.monthly_quotas {
+        let left = usage.limited_user_quotas.iter().flatten();
+        left.map(|(name, left)| {
+            let quota = CopilotQuota {
+                remaining: left.as_f64(),
+                entitlement: monthly.get(name).and_then(Value::as_f64),
+                ..CopilotQuota::default()
+            };
+            copilot_row(name, &quota, reset)
+        })
+        .collect()
+    } else {
+        Vec::new()
+    };
+    let plan = usage
+        .copilot_plan
+        .as_ref()
+        .or(usage.access_type_sku.as_ref());
+    let plan = plan.map_or("unknown", |plan| plan);
+    Quota {
+        note: Some(format!("Copilot plan: {plan}")),
+        ..Quota::new(rows)
+    }
+}
+
+fn copilot_row(name: &str, quota: &CopilotQuota, reset: Option<i64>) -> LimitRow {
     let mut label = name.replace(['_', '-'], " ").to_lowercase();
     if let Some(first) = label.get_mut(..1) {
         first.make_ascii_uppercase();
     }
-    let mut r = row(name, &label, "account", "requests", "exact");
-    if d["unlimited"] == true {
-        r["is_unlimited"] = json!(true);
-        r["note"] = json!("unlimited (token-based billing)");
+    let mut r = row(
+        name,
+        label,
+        LimitScope::Account,
+        LimitKind::Requests,
+        LimitPrecision::Exact,
+    );
+    if quota.unlimited == Some(true) {
+        r.is_unlimited = true;
+        r.note = Some("unlimited (token-based billing)".into());
     } else {
-        let rem = number(&d["remaining"]);
-        let limit = number(&d["entitlement"]).or_else(|| number(&d["limit"]));
-        assign(&mut r, "remaining", rem.map(|n| n.max(0.0)));
-        assign(&mut r, "limit", limit);
-        assign(&mut r, "used", limit.zip(rem).map(|(l, r)| l - r));
-        if rem.is_some_and(|n| n <= 0.0) || d["has_quota"] == false {
-            r["note"] = json!("quota exhausted; requests are rejected until it resets");
-        } else if let Some(pct) = number(&d["percent_remaining"]) {
-            r["note"] = json!(format!("{pct:.1}% remaining"));
-        }
+        let left = quota.remaining;
+        r.remaining = left.map(|n| n.max(0.0));
+        r.limit = quota.entitlement.or(quota.limit);
+        r.used = r.limit.zip(left).map(|(limit, left)| limit - left);
+        r.note = if left.is_some_and(|n| n <= 0.0) || quota.has_quota == Some(false) {
+            Some("quota exhausted; requests are rejected until it resets".into())
+        } else {
+            quota
+                .percent_remaining
+                .map(|percent| format!("{percent:.1}% remaining"))
+        };
     }
-    if reset.is_some() {
-        r["window"] = window("calendar", Some("month"), None, reset);
-    }
+    r.window = reset.map(|_| {
+        let unit = Some(WindowUnit::Month);
+        window(WindowKind::Calendar, unit, None, reset)
+    });
     r
 }
 
-pub fn reset_credit_summary(v: &Value, account_id: &str) -> Option<Value> {
-    let reset = codex_field(v, "rate_limit_reset_credits", "rateLimitResetCredits");
-    let count = codex_field(reset, "available_count", "availableCount").as_u64()?;
-    Some(json!({"status":"ok","account_id":account_id,"available_count":count}))
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OpenRouterUsage {
+    #[serde(deserialize_with = "present")]
+    data: Option<OpenRouterKey>,
 }
 
-pub fn reset_credit_detail(status: u16, v: &Value, account_id: &str) -> Value {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OpenRouterKey {
+    #[serde(deserialize_with = "number")]
+    limit: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    usage: Option<f64>,
+    #[serde(deserialize_with = "flag")]
+    is_free_tier: Option<bool>,
+}
+
+fn openrouter(key: &OpenRouterKey) -> Quota {
+    let mut r = row(
+        "openrouter-credits",
+        "OpenRouter credits",
+        LimitScope::Account,
+        LimitKind::Credits,
+        LimitPrecision::Exact,
+    );
+    r.limit = key.limit;
+    r.used = key.usage;
+    r.remaining = key
+        .limit
+        .map(|limit| (limit - key.usage.unwrap_or(0.0)).max(0.0));
+    r.is_unlimited = key.limit.is_none();
+    let note = if key.is_free_tier == Some(true) {
+        Some("OpenRouter key is on the free tier.")
+    } else if r.is_unlimited {
+        Some("OpenRouter key has no spend cap; usage is billed against account credits.")
+    } else {
+        None
+    };
+    Quota {
+        note: note.map(str::to_owned),
+        ..Quota::new(vec![r])
+    }
+}
+
+fn available_credits(account_id: &str, available_count: u64) -> ResetCredits {
+    ResetCredits {
+        account_id: Some(account_id.into()),
+        available_count: Some(available_count),
+        ..ResetCredits::new(ResetCreditsStatus::Ok)
+    }
+}
+
+pub fn reset_credit_detail(status: u16, body: &str, account_id: &str) -> ResetCredits {
     if status == 404 {
-        return json!({"status":"unsupported"});
+        return ResetCredits::new(ResetCreditsStatus::Unsupported);
     }
-    if status == 200
-        && let Some(n) = codex_field(v, "available_count", "availableCount").as_u64()
-    {
-        return json!({"status":"ok","account_id":account_id,"available_count":n});
+    let credits: CodexCredits = codex_reply(body);
+    match credits.available_count {
+        Some(count) if status == 200 => available_credits(account_id, count),
+        _ => ResetCredits {
+            message: Some("Could not verify available reset credits.".into()),
+            ..ResetCredits::new(ResetCreditsStatus::Error)
+        },
     }
-    json!({"status":"error","message":"Could not verify available reset credits."})
 }
 
 pub fn reset_credit_request(
@@ -606,77 +990,80 @@ pub fn key_plan_report(
     has_key: bool,
     status: Option<u16>,
     now: i64,
-) -> Option<Value> {
+) -> Option<LimitsReport> {
     const CONSOLE: &str = " Alibaba exposes no quota endpoint; check the remaining allowance in the Model Studio console.";
     let label = crate::presets::preset(provider)?.label;
     let (verdict, note) = match (provider, has_key, status) {
-        ("alibaba-coding-plan" | "alibaba-token-plan" | "zai" | "zai-coding-plan", false, _) => {
-            ("unauthenticated", format!("{label} is not authenticated."))
-        }
-        ("alibaba-coding-plan", true, _) => {
-            ("unsupported", format!("{label} has no key check.{CONSOLE}"))
-        }
+        ("alibaba-coding-plan" | "alibaba-token-plan" | "zai" | "zai-coding-plan", false, _) => (
+            ReportStatus::Unauthenticated,
+            format!("{label} is not authenticated."),
+        ),
+        ("alibaba-coding-plan", true, _) => (
+            ReportStatus::Unsupported,
+            format!("{label} has no key check.{CONSOLE}"),
+        ),
         ("zai", true, _) => (
-            "unsupported",
+            ReportStatus::Unsupported,
             format!("{label} does not expose a dynamic quota endpoint yet."),
         ),
-        ("alibaba-token-plan", true, Some(200..=299)) => {
-            ("ok", format!("{label} accepted the API key.{CONSOLE}"))
-        }
+        ("alibaba-token-plan", true, Some(200..=299)) => (
+            ReportStatus::Ok,
+            format!("{label} accepted the API key.{CONSOLE}"),
+        ),
         ("alibaba-token-plan", true, Some(401 | 403)) => (
-            "unauthenticated",
+            ReportStatus::Unauthenticated,
             format!("{label} rejected the current API key."),
         ),
-        ("alibaba-token-plan", true, status) => (
-            "error",
-            match status {
-                Some(n) => format!("{label} key check failed: HTTP {n}."),
-                None => format!("{label} key check failed."),
-            },
+        ("alibaba-token-plan", true, Some(status)) => (
+            ReportStatus::Error,
+            format!("{label} key check failed: HTTP {status}."),
         ),
+        ("alibaba-token-plan", true, None) => {
+            (ReportStatus::Error, format!("{label} key check failed."))
+        }
         _ => return None,
     };
     let mut report = empty_report(provider, verdict, now);
-    report["dynamic"]["note"] = json!(note);
+    report.dynamic.note = Some(note);
     Some(report)
 }
 
 /// The report of one Alibaba console read. The rows come from
 /// [`alibaba_console::parse_usage`]; a refusal keeps its HTTP status, so
 /// [`settle`] backs off from a throttled console.
-pub fn console_report(provider: &str, answer: alibaba_console::Answer, now: i64) -> Value {
+pub fn console_report(provider: &str, answer: alibaba_console::Answer, now: i64) -> LimitsReport {
     use alibaba_console::Answer;
     let label = crate::presets::preset(provider).map_or(provider, |p| p.label);
     let (verdict, note, status) = match answer {
         Answer::Rows(rows, note) => {
-            let dynamic = note.map_or_else(
-                || json!({"limits":rows}),
-                |note| json!({"limits":rows,"note":note}),
-            );
-            return json!({"provider_id":provider,"status":"ok","fetched_at":now,"static":{},"dynamic":dynamic});
+            let mut report = empty_report(provider, ReportStatus::Ok, now);
+            report.dynamic.limits = rows;
+            report.dynamic.note = note.map(str::to_owned);
+            return report;
         }
+        Answer::Silent(status) => return empty_report(provider, status, now),
         Answer::SignedOut => (
-            "unauthenticated",
+            ReportStatus::Unauthenticated,
             format!("The Alibaba console signed out the {label} AccessKey token."),
             401,
         ),
         Answer::Unlinked => (
-            "unauthenticated",
+            ReportStatus::Unauthenticated,
             format!("Connect the Alibaba Cloud account again to read the {label} quota."),
             401,
         ),
         Answer::Rejected(status @ (200..=299 | 400 | 401 | 403 | 404)) => (
-            "unauthenticated",
+            ReportStatus::Unauthenticated,
             format!("Alibaba rejected the {label} AccessKey pair."),
             status,
         ),
         Answer::Rejected(status) => (
-            "error",
+            ReportStatus::Error,
             format!("{label} AccessKey sign-in failed: HTTP {status}."),
             status,
         ),
         Answer::Failed(status, code) => (
-            "error",
+            ReportStatus::Error,
             code.map_or_else(
                 || format!("The Alibaba console quota read failed: HTTP {status}."),
                 |code| format!("The Alibaba console refused the {label} quota read: {code}."),
@@ -684,134 +1071,78 @@ pub fn console_report(provider: &str, answer: alibaba_console::Answer, now: i64)
             status,
         ),
     };
-    json!({
-        "provider_id": provider,
-        "status": verdict,
-        "fetched_at": now,
-        "static": {},
-        "dynamic": {"limits": [], "note": note},
-        "error": {"type": "provider/limits-request-failed", "message": note, "data": {"status": status}},
-    })
-}
-
-pub fn parse_usage(
-    provider: &str,
-    status: u16,
-    v: &Value,
-    model: Option<&str>,
-    account: Option<&str>,
-    now: i64,
-) -> Value {
-    if let Some(report) = key_plan_report(provider, true, Some(status), now) {
-        return report;
-    }
-    let code = v["code"].as_u64().and_then(|code| u16::try_from(code).ok());
-    let application_error = provider == "zai-coding-plan"
-        && (v["success"] == false || code.is_some_and(|c| (400..600).contains(&c)));
-    if !(200..300).contains(&status) || application_error {
-        let status = if application_error {
-            code.filter(|code| (400..600).contains(code)).unwrap_or(502)
-        } else {
-            status
-        };
-        let mut report = empty_report(
-            provider,
-            if matches!(status, 401 | 403) {
-                "unauthenticated"
-            } else {
-                "error"
-            },
-            now,
-        );
-        report["error"] = json!({"type":"provider/limits-request-failed","message":format!("Provider limits request failed: HTTP {status}."),"data":{"status":status}});
-        return report;
-    }
-    let mut report = empty_report(provider, "ok", now);
-    let dynamic = &mut report["dynamic"];
-    let rows = match provider {
-        "anthropic-coding-plan" => claude(v),
-        "opencode-go" => open_code(v),
-        "antigravity" => cloud(v),
-        "zai-coding-plan" => {
-            let rows = zai(v);
-            let data = v.get("data").unwrap_or(v);
-            if rows.is_empty() {
-                dynamic["note"] =
-                    json!("Z.ai coding plan quota endpoint did not return quota windows.");
-            } else if !data["level"].is_null() {
-                dynamic["note"] = json!(format!(
-                    "Z.ai coding plan level: {}.",
-                    data["level"]
-                        .as_str()
-                        .map_or_else(|| data["level"].to_string(), str::to_owned)
-                ));
-            }
-            rows
-        }
-        "openai-codex" => {
-            let (rows, limited) = codex(v, model, now);
-            if limited {
-                dynamic["note"] = json!("OpenAI Codex reports that the quota is exhausted.");
-            }
-            if let Some(summary) = account.and_then(|id| reset_credit_summary(v, id)) {
-                dynamic["reset_credits"] = summary;
-            }
-            rows
-        }
-        "github-copilot" => {
-            dynamic["note"] = json!(format!(
-                "Copilot plan: {}",
-                v["copilot_plan"]
-                    .as_str()
-                    .or_else(|| v["access_type_sku"].as_str())
-                    .unwrap_or("unknown")
-            ));
-            copilot(v)
-        }
-        "openrouter" => {
-            let d = v.get("data").unwrap_or(v);
-            let mut r = row(
-                "openrouter-credits",
-                "OpenRouter credits",
-                "account",
-                "credits",
-                "exact",
-            );
-            let limit = number(&d["limit"]);
-            let used = number(&d["usage"]);
-            if let Some(limit) = limit {
-                r["limit"] = json!(limit);
-                r["remaining"] = json!((limit - used.unwrap_or(0.0)).max(0.0));
-            } else {
-                r["is_unlimited"] = json!(true);
-                dynamic["note"] = json!(
-                    "OpenRouter key has no spend cap; usage is billed against account credits."
-                );
-            }
-            if d["is_free_tier"] == true {
-                dynamic["note"] = json!("OpenRouter key is on the free tier.");
-            }
-            assign(&mut r, "used", used);
-            vec![r]
-        }
-        _ => {
-            report["status"] = json!("unsupported");
-            return report;
-        }
-    };
-    dynamic["limits"] = json!(rows);
+    let mut report = failed_report(provider, verdict, note.clone(), status, now);
+    report.dynamic.note = Some(note);
     report
 }
 
-fn generic_label(row: &Value) -> &str {
-    match row["id"].as_str().unwrap_or_default() {
+/// Read the answer of a usage endpoint. A `body` that is not JSON has no keys.
+pub fn parse_usage(
+    provider: &str,
+    status: u16,
+    body: &str,
+    model: Option<&str>,
+    account: Option<&str>,
+    now: i64,
+) -> LimitsReport {
+    if let Some(report) = key_plan_report(provider, true, Some(status), now) {
+        return report;
+    }
+    let zai_usage: ZaiUsage<'_> = if provider == "zai-coding-plan" {
+        read(body).unwrap_or_default()
+    } else {
+        ZaiUsage::default()
+    };
+    let refused = zai_usage
+        .error()
+        .or_else(|| (!(200..300).contains(&status)).then_some(status));
+    if let Some(status) = refused {
+        let verdict = if matches!(status, 401 | 403) {
+            ReportStatus::Unauthenticated
+        } else {
+            ReportStatus::Error
+        };
+        let message = format!("Provider limits request failed: HTTP {status}.");
+        return failed_report(provider, verdict, message, status, now);
+    }
+    let dynamic = match provider {
+        "anthropic-coding-plan" => Quota::new(claude(&read(body).unwrap_or_default())),
+        "opencode-go" => {
+            let usage: OpenCodeUsage<'_> = read(body).unwrap_or_default();
+            Quota::new(open_code(usage.usage))
+        }
+        "antigravity" => {
+            let usage: CloudUsage = read(body).unwrap_or_default();
+            Quota::new(cloud(&usage.models.unwrap_or_default()))
+        }
+        "zai-coding-plan" => {
+            let plan = zai_usage.data.or_else(|| read(body).ok());
+            zai(&plan.unwrap_or_default())
+        }
+        "openai-codex" => codex(codex_reply(body), model, account, now),
+        "github-copilot" => copilot(&read(body).unwrap_or_default()),
+        "openrouter" => {
+            let usage: OpenRouterUsage = read(body).unwrap_or_default();
+            let key = usage.data.or_else(|| read(body).ok());
+            openrouter(&key.unwrap_or_default())
+        }
+        _ => return empty_report(provider, ReportStatus::Unsupported, now),
+    };
+    LimitsReport {
+        dynamic,
+        ..empty_report(provider, ReportStatus::Ok, now)
+    }
+}
+
+fn generic_label(row: &LimitRow) -> &str {
+    match row.id.as_str() {
         "premium_interactions" | "premium-interactions" => "Premium interactions",
         "codex-5h" => "Codex 5h",
         "codex-7d" => "Codex 7d",
         "zai-coding-plan-5h" => "Z.ai coding plan 5h",
         "zai-coding-plan-7d" => "Z.ai coding plan 7d",
         _ => {
-            let raw = row["label"].as_str().unwrap_or("Limit");
+            let raw = row.label.as_str();
             let lower = raw.to_ascii_lowercase();
             [" quota (%)", " quota"]
                 .iter()
@@ -823,23 +1154,27 @@ fn generic_label(row: &Value) -> &str {
     }
 }
 
-fn plan_window(row: &Value) -> bool {
+fn plan_window(row: &LimitRow) -> bool {
     matches!(
-        row["id"].as_str(),
-        Some("codex-5h" | "codex-7d" | "zai-coding-plan-5h" | "zai-coding-plan-7d")
+        row.id.as_str(),
+        "codex-5h" | "codex-7d" | "zai-coding-plan-5h" | "zai-coding-plan-7d"
     )
 }
 
-fn percentage_row(row: &Value) -> bool {
-    row["remaining"].is_number()
-        && (plan_window(row) || row["kind"] == "rate" && number(&row["limit"]) == Some(100.0))
+/// Whether 100 is the limit of the row, so that its amounts are percents.
+fn is_percent_rate(row: &LimitRow) -> bool {
+    row.kind == LimitKind::Rate && row.limit == Some(100.0)
+}
+
+fn percentage_row(row: &LimitRow) -> bool {
+    row.remaining.is_some() && (plan_window(row) || is_percent_rate(row))
 }
 
 fn round_half_up(n: f64) -> i64 {
     (n + 0.5).floor() as i64
 }
 
-fn quota_presentation(label: &str, row: &Value) -> Option<(Value, u8, f64)> {
+fn quota_presentation(label: &str, row: &LimitRow) -> Option<(LimitPresentation, u8, f64)> {
     let long = generic_label(row);
     let short = long
         .split_once(' ')
@@ -849,30 +1184,25 @@ fn quota_presentation(label: &str, row: &Value) -> Option<(Value, u8, f64)> {
                 .any(|w| w.eq_ignore_ascii_case(head))
         })
         .map_or(long, |(_, tail)| tail);
-    let limit = number(&row["limit"]).filter(|n| *n > 0.0);
-    let used = number(&row["used"]);
-    let rem = number(&row["remaining"]);
-    let unlimited = row["is_unlimited"] == true;
+    let limit = row.limit.filter(|n| *n > 0.0);
+    let (used, rem, unlimited) = (row.used, row.remaining, row.is_unlimited);
     let pct = percentage_row(row);
     let percent = if unlimited {
         None
     } else if pct {
         rem
     } else {
-        limit.zip(rem).map(|(l, r)| 100.0 * r / l).or_else(|| {
-            (row["kind"] == "rate" && limit == Some(100.0))
-                .then_some(used)
-                .flatten()
-                .map(|u| 100.0 - u)
-        })
+        let part = limit.zip(rem).map(|(l, r)| 100.0 * r / l);
+        part.or_else(|| used.filter(|_| is_percent_rate(row)).map(|u| 100.0 - u))
     };
     let left = percent.map(|n| round_half_up(n.clamp(0.0, 100.0)) as u8);
     let left_text = left.map(|n| format!("{n}% left"));
     let used_text = limit
         .zip(used)
         .map(|(l, u)| format!("{}% used", round_half_up(100.0 * u / l)));
-    let note = row["note"]
-        .as_str()
+    let note = row
+        .note
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.encode_utf16().count() <= 24);
     let value = if unlimited {
@@ -888,8 +1218,11 @@ fn quota_presentation(label: &str, row: &Value) -> Option<(Value, u8, f64)> {
     } else {
         value
     };
-    let mut presentation = json!({"label":short,"value":value,"summary_text":format!("{long} {usage}"),"is_exhausted":exhausted});
-    assign(&mut presentation, "percent_left", left);
+    let summary = format!("{long} {usage}");
+    let presentation = LimitPresentation {
+        percent_left: left.map(u64::from),
+        ..LimitPresentation::new(0, short.into(), value.into(), summary, exhausted)
+    };
     let (category, pressure) = if exhausted {
         (0, 0.0)
     } else if unlimited {
@@ -906,23 +1239,25 @@ fn quota_presentation(label: &str, row: &Value) -> Option<(Value, u8, f64)> {
     Some((presentation, category, pressure))
 }
 
-fn footer_ms(row: &Value) -> u64 {
-    let w = &row["window"];
-    let unit = match w["unit"].as_str().unwrap_or_default() {
-        "second" => 1000_u64,
-        "minute" => 60_000,
-        "hour" => 3_600_000,
-        "day" => 86_400_000,
-        "week" => 604_800_000,
-        "month" => 2_592_000_000,
-        _ => 0,
-    };
-    if unit > 0
-        && let Some(n) = w["size"].as_u64()
+/// The length of the window of a row, for the order in the footer.
+fn footer_ms(row: &LimitRow) -> u64 {
+    if let Some(LimitWindow {
+        unit: Some(unit),
+        size: Some(size),
+        ..
+    }) = &row.window
     {
-        return unit.saturating_mul(n);
+        let unit = match unit {
+            WindowUnit::Minute => 60_000_u64,
+            WindowUnit::Hour => 3_600_000,
+            WindowUnit::Day => 86_400_000,
+            WindowUnit::Week => 604_800_000,
+            WindowUnit::Month => 2_592_000_000,
+            WindowUnit::Year => 31_536_000_000,
+        };
+        return unit.saturating_mul(*size);
     }
-    let Some((_, suffix)) = row["id"].as_str().and_then(|id| id.rsplit_once('-')) else {
+    let Some((_, suffix)) = row.id.rsplit_once('-') else {
         return u64::MAX;
     };
     let base = match suffix.as_bytes().last() {
@@ -939,18 +1274,13 @@ fn footer_ms(row: &Value) -> u64 {
         .map_or(u64::MAX, |n| n.saturating_mul(base))
 }
 
-fn signal(row: &Value) -> bool {
-    row["is_unlimited"] == true
-        || !row["window"]["resets_at"].is_null()
-        || ["limit", "remaining", "used"]
-            .iter()
-            .find_map(|k| number(&row[k]))
-            .unwrap_or(0.0)
-            > 0.0
+fn signal(row: &LimitRow) -> bool {
+    let amount = row.limit.or(row.remaining).or(row.used);
+    row.is_unlimited || resets_at(row).is_some() || amount.is_some_and(|n| n > 0.0)
 }
 
-fn compact_usage(row: &Value) -> Option<String> {
-    if row["is_unlimited"] == true {
+fn compact_usage(row: &LimitRow) -> Option<String> {
+    if row.is_unlimited {
         return Some("unlimited".into());
     }
     let format = |n: f64| {
@@ -960,13 +1290,10 @@ fn compact_usage(row: &Value) -> Option<String> {
             format!("{n:.1}")
         }
     };
-    let limit = number(&row["limit"]);
-    let used = number(&row["used"]);
-    let rem = number(&row["remaining"]);
     if percentage_row(row) {
-        return Some(format!("{}%", round_half_up(rem?)));
+        return Some(format!("{}%", round_half_up(row.remaining?)));
     }
-    match (used, limit, rem) {
+    match (row.used, row.limit, row.remaining) {
         (Some(u), Some(l), Some(r)) => Some(format!("{}/{} ({})", format(u), format(l), format(r))),
         (Some(u), Some(l), _) => Some(format!("{}/{}", format(u), format(l))),
         (_, Some(l), Some(r)) => Some(format!("{}/{}", format(r), format(l))),
@@ -976,7 +1303,7 @@ fn compact_usage(row: &Value) -> Option<String> {
     }
 }
 
-fn footer(rank: usize, row: &Value) -> Value {
+fn footer(rank: u64, row: &LimitRow) -> LimitFooterCell {
     let label = generic_label(row);
     let label = if label.eq_ignore_ascii_case("Premium interactions") {
         "Premium".into()
@@ -986,80 +1313,84 @@ fn footer(rank: usize, row: &Value) -> Value {
         label.into()
     };
     let suffix = compact_usage(row).map_or_else(String::new, |s| format!(" {s}"));
-    let mut value = json!({"rank":rank,"text":format!("{label}{suffix}")});
+    let mut cell = LimitFooterCell::new(rank, format!("{label}{suffix}"));
     if let Some((prefix, window)) = label.rsplit_once(' ')
         && let Some((unit, digits)) = window.as_bytes().split_last()
         && matches!(unit, b'h' | b'd' | b'w' | b'm')
         && !digits.is_empty()
         && digits.iter().all(u8::is_ascii_digit)
     {
-        value["group_label"] = json!(prefix);
-        value["grouped_text"] = json!(format!("{window}{suffix}"));
+        cell.group_label = Some(prefix.into());
+        cell.grouped_text = Some(format!("{window}{suffix}"));
     }
-    value
+    cell
+}
+
+/// A row with its display values, and what puts it before other rows.
+struct Shown {
+    category: u8,
+    pressure: f64,
+    presentation: LimitPresentation,
+    row: LimitRow,
+}
+
+impl Shown {
+    /// The order in the footer.
+    fn footer_order(&self, other: &Self) -> std::cmp::Ordering {
+        let key = |shown: &Self| {
+            let row = &shown.row;
+            let is_premium = matches!(
+                row.id.as_str(),
+                "premium_interactions" | "premium-interactions"
+            );
+            (!is_premium, footer_ms(row), !signal(row), shown.category)
+        };
+        key(self)
+            .cmp(&key(other))
+            .then_with(|| self.pressure.total_cmp(&other.pressure))
+            .then_with(|| self.row.label.cmp(&other.row.label))
+    }
 }
 
 /// Omit rows whose value would be absent on the wire (Vis c69a32edc).
-pub fn present_report(label: &str, mut report: Value) -> Value {
-    let Some(dynamic) = report.get_mut("dynamic").and_then(Value::as_object_mut) else {
-        return report;
-    };
-    let mut rows = Vec::new();
-    let Some(Value::Array(raw)) = dynamic.remove("limits") else {
-        dynamic.insert("limits".into(), json!([]));
-        return report;
-    };
-    for mut row in raw {
-        let Some((presentation, category, pressure)) = quota_presentation(label, &row) else {
-            continue;
-        };
-        row["presentation"] = presentation;
-        rows.push((category, pressure, row));
-    }
-    let mut order: Vec<_> = (0..rows.len())
-        .filter(|i| {
-            rows.get(*i)
-                .is_some_and(|(_, _, row)| signal(row) || plan_window(row))
+pub fn present_report(label: &str, mut report: LimitsReport) -> LimitsReport {
+    let rows = std::mem::take(&mut report.dynamic.limits).into_iter();
+    let mut rows: Vec<_> = rows
+        .filter_map(|row| {
+            let (presentation, category, pressure) = quota_presentation(label, &row)?;
+            Some(Shown {
+                category,
+                pressure,
+                presentation,
+                row,
+            })
         })
         .collect();
-    if order.is_empty() {
-        order.extend(0..rows.len());
+    let is_known = |shown: &Shown| signal(&shown.row) || plan_window(&shown.row);
+    let has_known = rows.iter().any(is_known);
+    let mut order: Vec<_> = rows
+        .iter_mut()
+        .filter(|shown| !has_known || is_known(shown))
+        .collect();
+    order.sort_by(|a, b| a.footer_order(b));
+    for (rank, shown) in (0..).zip(order) {
+        shown.presentation.footer = Some(footer(rank, &shown.row));
     }
-    order.sort_by(|a, b| {
-        let (Some((ac, ap, a)), Some((bc, bp, b))) = (rows.get(*a), rows.get(*b)) else {
-            return a.cmp(b);
-        };
-        let premium = |row: &Value| {
-            !matches!(
-                row["id"].as_str(),
-                Some("premium_interactions" | "premium-interactions")
-            )
-        };
-        (premium(a), footer_ms(a), !signal(a), ac)
-            .cmp(&(premium(b), footer_ms(b), !signal(b), bc))
-            .then_with(|| ap.total_cmp(bp))
-            .then_with(|| a["label"].as_str().cmp(&b["label"].as_str()))
+    rows.sort_by(|a, b| {
+        let category = a.category.cmp(&b.category);
+        category.then_with(|| a.pressure.total_cmp(&b.pressure))
     });
-    for (rank, i) in order.into_iter().enumerate() {
-        if let Some((_, _, row)) = rows.get_mut(i) {
-            row["presentation"]["footer"] = footer(rank, row);
-        }
-    }
-    rows.sort_by(|(a, ap, _), (b, bp, _)| a.cmp(b).then_with(|| ap.total_cmp(bp)));
-    for (rank, (_, _, row)) in rows.iter_mut().enumerate() {
-        row["presentation"]["rank"] = json!(rank);
-    }
-    if let Some(lowest) = rows
-        .iter()
-        .filter_map(|(_, _, row)| row["presentation"]["percent_left"].as_u64())
-        .min()
-    {
-        dynamic.insert("quota_mark".into(), json!(format!("{lowest}%")));
-    }
-    dynamic.insert(
-        "limits".into(),
-        Value::Array(rows.into_iter().map(|(_, _, r)| r).collect()),
-    );
+    let lowest = rows.iter().filter_map(|row| row.presentation.percent_left);
+    let quota_mark = lowest.min().map(|lowest| format!("{lowest}%"));
+    report.dynamic.quota_mark = quota_mark.or(report.dynamic.quota_mark);
+    let limits = (0..).zip(rows).map(|(rank, shown)| LimitRow {
+        presentation: Some(LimitPresentation {
+            rank,
+            ..shown.presentation
+        }),
+        ..shown.row
+    });
+    report.dynamic.limits = limits.collect();
     report
 }
 

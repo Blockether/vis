@@ -85,9 +85,13 @@ impl Fixture {
         .unwrap();
     }
 
-    fn specs(&self) -> BTreeMap<String, Value> {
-        BTreeMap::from([("hello".into(), json!({"source": self.source}))])
+    fn specs(&self) -> BTreeMap<String, Option<Declared>> {
+        declared(&json!({"source": self.source}))
     }
+}
+
+fn declared(raw: &Value) -> BTreeMap<String, Option<Declared>> {
+    BTreeMap::from([("hello".into(), Declared::read(raw))])
 }
 
 #[derive(Default)]
@@ -162,7 +166,7 @@ fn an_old_source_link_is_migrated_once_and_its_files_stay() {
         .catalog
         .join(format!("{}.migration", sha256_hex(key.as_bytes())));
     assert_eq!(
-        document(&marker, 4096).unwrap(),
+        document::<Value>(&marker, 4096).unwrap(),
         json!({"runtime_id":ID,"project_path":null})
     );
     assert!(recorded(&f.catalog, &f.directory, "hello", ID));
@@ -213,8 +217,7 @@ fn a_failed_check_keeps_the_old_package() {
     let f = fixture();
     f.link_source();
     let other = create_dir(&f.base.0.join("other")).unwrap();
-    let mut specs = f.specs();
-    specs.insert("hello".into(), json!({"source": other}));
+    let specs = declared(&json!({"source": other}));
     let fake = Fake::default();
     let (status, _, error) = row(f.scope(false).migrate_all(&specs, &fake));
     assert_eq!(status, "legacy");
@@ -290,8 +293,8 @@ fn a_link_that_changes_before_the_switch_writes_no_marker() {
         project_path: None,
     };
     let receipt = snapshot.join("receipt.json");
-    let mut changed = document(&receipt, 16384).unwrap();
-    changed["revision"] = json!("b".repeat(40));
+    let mut changed: Receipt = document(&receipt, 16384).unwrap();
+    changed.revision = Some("b".repeat(40));
     write(&receipt, &changed).unwrap();
     assert_eq!(
         cutover.commit(ID).unwrap_err().to_string(),
@@ -334,7 +337,7 @@ fn a_link_changed_during_the_install_stops_the_cutover() {
 fn a_copied_version_needs_an_exact_git_commit() {
     let f = fixture();
     f.copy_version("main");
-    let specs = BTreeMap::from([("hello".into(), json!({"source":"owner/tool"}))]);
+    let specs = declared(&json!({"source":"owner/tool"}));
     let (status, _, error) = row(f.scope(true).migrate_all(&specs, &Fake::default()));
     assert_eq!(status, "legacy");
     assert_eq!(
@@ -356,10 +359,7 @@ fn a_copied_version_needs_an_exact_git_commit() {
     assert_eq!(link.snapshot, snapshot);
     let rows = g.scope(true).migrate_all(&specs, &Fake::default());
     assert_eq!(row(rows), ("would-migrate", Some("1.0.0".into()), None));
-    let pinned = BTreeMap::from([(
-        "hello".into(),
-        json!({"source":"owner/tool","revision":"d".repeat(40)}),
-    )]);
+    let pinned = declared(&json!({"source":"owner/tool","revision":"d".repeat(40)}));
     let (status, _, error) = row(g.scope(true).migrate_all(&pinned, &Fake::default()));
     assert_eq!(
         (status, error),
@@ -373,7 +373,7 @@ fn a_copied_version_needs_an_exact_git_commit() {
 #[test]
 fn only_exact_old_links_are_read() {
     let f = fixture();
-    assert_eq!(records(&f.directory), Some(Map::new()));
+    assert_eq!(records(&f.directory), Some(Records::new()));
     let container = create_dir(&f.directory.join("hello")).unwrap();
     symlink("latest", container.join("current")).unwrap();
     assert!(link(&f.directory, "hello").is_none());
@@ -436,27 +436,19 @@ fn recovery_undoes_a_switch_without_its_cutover_record() {
     f.link_source();
     let catalog = create_dir(&f.catalog).unwrap();
     let container = create_dir(&f.directory.join(".runtimes/test/hello")).unwrap();
-    let cutover = Cutover {
-        catalog: &f.catalog,
-        directory: &f.directory,
-        name: "hello",
-        link: link(&f.directory, "hello").unwrap(),
-        project_path: None,
-    };
     let prepare = || {
         create_dir(&container.join("1.0.0")).unwrap();
         symlink("1.0.0", container.join("current")).unwrap();
-        let txn = journal(
-            &container,
-            None,
-            Some("1.0.0"),
-            Some("1.0.0"),
-            true,
-            "1",
-            "digest",
-        )
-        .unwrap();
-        flag_journal(Some(&cutover), &txn).unwrap();
+        let row = Journal {
+            previous: None,
+            next: Some("1.0.0".into()),
+            owner: Some("1.0.0".into()),
+            created: true,
+            runtime_version: "1".into(),
+            runtime_digest: "digest".into(),
+            migration: true,
+        };
+        journal(&container, &row).unwrap();
     };
     prepare();
     recover(&container, &catalog, ID).unwrap();

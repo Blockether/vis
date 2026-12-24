@@ -852,10 +852,10 @@ impl NativeCredentials {
         let client = self.client(id).ok_or(CredentialError::Unavailable)?;
         let request =
             auth::refresh_request(a, &client, &previous.refresh_token).map_err(unavailable)?;
-        let (status, value) = json_request(self.http.as_ref(), self.time.as_ref(), 15_000, request)
+        let (status, body) = json_request(self.http.as_ref(), self.time.as_ref(), 15_000, request)
             .await
             .map_err(unavailable)?;
-        if matches!(status, 400 | 401) && value["error"] == "invalid_grant" {
+        if auth::grant_is_gone(status, &body) {
             let current = Self::read_oauth(a, path)?;
             if current.refresh_token == previous.refresh_token {
                 let bytes = read(path)
@@ -869,15 +869,8 @@ impl NativeCredentials {
             }
             return Ok(current);
         }
-        let fresh = OAuthToken::parse(
-            a,
-            status,
-            &value,
-            Some(&previous),
-            None,
-            self.time.wall_ms(),
-        )
-        .map_err(unavailable)?;
+        let fresh = OAuthToken::parse(a, status, &body, Some(&previous), self.time.wall_ms())
+            .map_err(unavailable)?;
         write(
             path,
             &fresh
@@ -960,18 +953,11 @@ impl NativeCredentials {
     }
     /// The Alibaba AccessKey pair of `id`, when both halves are saved.
     pub(crate) fn access_key(&self, id: &str) -> Option<AccessKey> {
-        let entry = self.entry(id);
-        let field = |key: &str| {
-            entry
-                .options
-                .get(key)
-                .and_then(Value::as_str)
-                .and_then(clean)
-                .map(str::to_owned)
-        };
+        let options = self.entry(id).options;
+        let half = |text: Option<String>| text.as_deref().and_then(clean).map(str::to_owned);
         Some(AccessKey {
-            id: field("access_key_id")?,
-            secret: field("access_key_secret")?,
+            id: half(options.access_key_id)?,
+            secret: half(options.access_key_secret)?,
             security_token: None,
         })
     }
@@ -1000,13 +986,8 @@ impl NativeCredentials {
         account: &str,
         resolved: &Resolved,
     ) -> Result<String> {
-        if let Some(project) = entry
-            .options
-            .get("cloud_project")
-            .and_then(Value::as_str)
-            .and_then(clean)
-        {
-            return Ok(project.into());
+        if let Some(project) = &entry.options.cloud_project {
+            return Ok(project.clone());
         }
         let token = resolved
             .credential
@@ -1034,7 +1015,7 @@ impl NativeCredentials {
         if !(200..300).contains(&status) {
             return Err(CredentialError::Unavailable);
         }
-        let project = match cloud_code::parse_project(&v) {
+        let project = match cloud_code::parse_project(&v).map_err(unavailable)? {
             cloud_code::Project::Ready(project) => project,
             cloud_code::Project::Onboard(tier) => {
                 let mut project = None;
@@ -1055,7 +1036,7 @@ impl NativeCredentials {
                         return Err(CredentialError::Unavailable);
                     }
                     if let Some(value) = cloud_code::parse_onboard(&v) {
-                        project = Some(value.to_owned());
+                        project = Some(value);
                         break;
                     }
                 }

@@ -35,7 +35,7 @@ pub(super) async fn invoke(
             "The runtime extension call depth limit was reached.",
         ));
     }
-    let input = arguments(&export.declaration, args).ok_or_else(|| {
+    let input = arguments(&export.declaration.parameters, args).ok_or_else(|| {
         ApiError::new(
             400,
             "invalid-extension-arguments",
@@ -329,17 +329,7 @@ fn unknown<'a>(name: &str, names: impl Iterator<Item = &'a String>) -> ApiError 
 fn result_to_host(result: Result<Value, ApiError>) -> HostResult {
     match result {
         Ok(value) => HostResult::Value { value },
-        Err(error) => {
-            let envelope = error.envelope();
-            HostResult::Error {
-                error: envelope["error"]["message"]
-                    .as_str()
-                    .unwrap_or("The extension service failed.")
-                    .into(),
-                error_data: envelope["error"].as_object().cloned(),
-                cancelled: None,
-            }
-        }
+        Err(error) => services::refusal(&error),
     }
 }
 

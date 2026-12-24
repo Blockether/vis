@@ -1,9 +1,13 @@
-use super::check;
-use crate::views::materialize;
+use crate::views::{materialize, node::Node};
 use serde_json::{Value, json};
+use vis_contract::view::{EachCopy, ViewRefusal};
 
-fn nodes(n: Value) -> Value {
-    json!([n])
+fn check(state: &Value, nodes: &[Value]) -> Result<(), String> {
+    super::check(Some(state), nodes)
+}
+
+fn nodes(n: Value) -> Vec<Value> {
+    vec![n]
 }
 
 #[test]
@@ -95,18 +99,14 @@ fn tabs_default_names_a_child() {
 
 #[test]
 fn state_is_a_bounded_map() {
-    assert!(check(&json!([1]), &json!([])).is_err());
+    assert!(check(&json!([1]), &[]).is_err());
     let big = json!({"s": "x".repeat(70_000)});
-    assert!(check(&big, &json!([])).expect_err("size").contains("bytes"));
+    assert!(check(&big, &[]).expect_err("size").contains("bytes"));
     let mut deep = json!(1);
     for _ in 0..17 {
         deep = json!({ "a": deep });
     }
-    assert!(
-        check(&deep, &json!([]))
-            .expect_err("depth")
-            .contains("deeper")
-    );
+    assert!(check(&deep, &[]).expect_err("depth").contains("deeper"));
 }
 
 #[test]
@@ -114,21 +114,29 @@ fn the_logic_fixture_is_a_valid_view() {
     let text = include_str!("../../../../../contract/fixtures/live-logic.json");
     let fixture: Value = serde_json::from_str(text).expect("fixture");
     let view = &fixture["view"];
-    let nodes =
-        materialize::normalize_nodes(&view["nodes"], true).unwrap_or_else(|e| panic!("{e:?}"));
+    let nodes = serde_json::from_value(view["nodes"].clone()).expect("nodes");
+    let nodes = materialize::normalize_nodes(nodes, true).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(check(&view["state"], &nodes), Ok(()));
     assert!(materialize::matches("view", view));
 }
 
 #[test]
 fn a_copy_names_its_each_and_template() {
-    let nodes = json!([{"id":"rows","type":"each","items":{"$lit":[]},"key":"/id","children":[
-        {"id":"row","type":"section","children":[{"id":"go","type":"button","label":"Go"}]}]},
-        {"id":"go2","type":"button","label":"Out"}]);
-    let found = super::copy_template(&nodes, "rows", "go").map(|n| n["label"].clone());
-    assert_eq!(found, Some(json!("Go")));
-    assert!(super::copy_template(&nodes, "rows", "go2").is_none());
-    assert!(super::copy_template(&nodes, "row", "go").is_none());
+    let nodes = [
+        json!({"id":"rows","type":"each","items":{"$lit":[]},"key":"/id","children":[
+            {"id":"row","type":"section","children":[{"id":"go","type":"button","label":"Go"}]}]}),
+        json!({"id":"go2","type":"button","label":"Out"}),
+    ];
+    let template = |each: &str, id: &str| {
+        let copy = EachCopy {
+            each_id: each.into(),
+            key: "a".into(),
+        };
+        super::copy_template(&nodes, &copy, id).map(|node| node.json()["label"].clone())
+    };
+    assert_eq!(template("rows", "go"), Some(json!("Go")));
+    assert_eq!(template("rows", "go2"), None);
+    assert_eq!(template("row", "go"), None);
 }
 
 #[test]
@@ -158,7 +166,7 @@ fn a_reorderable_each_needs_literal_unique_keys() {
     let lit = json!({"$lit":[{"id":"a"},{"id":"b"}]});
     assert_eq!(check(&state, &each(lit.clone())), Ok(()));
     assert_eq!(
-        super::order_ids(&each(lit)[0]),
+        super::order_ids(Node::new(&each(lit)[0])),
         Some(vec!["a".to_owned(), "b".to_owned()])
     );
     assert!(
@@ -196,38 +204,30 @@ fn a_sort_slot_is_declared() {
 fn a_reorder_names_known_items() {
     let table = json!({"id":"t","type":"table","is_reorderable":true,
         "rows":[{"id":"a"},{"id":"b"}]});
-    let body = |item: &str, before: Value| json!({"item_id": item, "before_id": before});
-    let ok = super::reorder(Some(&table), Some("t"), &body("b", json!("a")));
-    assert_eq!(ok, Ok(json!({"node_id":"t","item_id":"b","before_id":"a"})));
-    assert!(super::reorder(Some(&table), Some("t"), &body("b", Value::Null)).is_ok());
+    let reorder = |table: &Value, item: &str, before: Option<&str>| {
+        super::reorder(Some(Node::new(table)), "t", item, before)
+    };
+    let moved = json!(reorder(&table, "b", Some("a")).expect("a move"));
     assert_eq!(
-        super::reorder(Some(&table), Some("t"), &body("z", Value::Null)),
-        Err("unknown_item")
+        moved,
+        json!({"type":"reorder","seq":0,"at":0,"node_id":"t","item_id":"b","before_id":"a"})
     );
-    assert_eq!(
-        super::reorder(Some(&table), Some("t"), &body("a", json!("a"))),
-        Err("unknown_item")
-    );
+    let last = json!(reorder(&table, "b", None).expect("a move to the end"));
+    assert_eq!(last["before_id"], Value::Null);
+    let unknown = Err(ViewRefusal::UnknownItem);
+    assert_eq!(reorder(&table, "z", None), unknown);
+    assert_eq!(reorder(&table, "a", Some("a")), unknown);
     let fixed = json!({"id":"t","type":"table","rows":[{"id":"a"}]});
-    assert_eq!(
-        super::reorder(Some(&fixed), Some("t"), &body("a", Value::Null)),
-        Err("not_reorderable")
-    );
-    assert_eq!(
-        super::reorder(None, Some("t"), &body("a", Value::Null)),
-        Err("unknown_node")
-    );
+    let refused = Err(ViewRefusal::NotReorderable);
+    assert_eq!(reorder(&fixed, "a", None), refused);
+    let missing = super::reorder(None, "t", "a", None);
+    assert_eq!(missing, Err(ViewRefusal::UnknownNode));
 }
 
 #[test]
 fn a_local_button_sends_no_press() {
-    assert!(super::sends_press(&json!({"type":"button"})));
-    assert!(!super::sends_press(
-        &json!({"type":"button","is_local":true})
-    ));
-    assert!(!super::sends_press(&json!({"type":"paragraph"})));
-    assert_eq!(
-        super::press_event("go", Some(&json!({"each_id":"rows","key":"b"}))),
-        json!({"node_id":"go","copy":{"each_id":"rows","key":"b"}})
-    );
+    let sends = |node: Value| Node::new(&node).sends_press();
+    assert!(sends(json!({"type":"button"})));
+    assert!(!sends(json!({"type":"button","is_local":true})));
+    assert!(!sends(json!({"type":"paragraph"})));
 }

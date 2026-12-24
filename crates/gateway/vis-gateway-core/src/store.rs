@@ -9,7 +9,8 @@ use vis_contract::{
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
     council::{CouncilEntry, CouncilPing, CouncilThread},
-    gateway::{ModelPref, SessionGoal, SessionOrigin, Step, StepRevision},
+    gateway::{ModelPref, ModelRoute, SessionGoal, SessionOrigin, Step, StepRevision, Turn},
+    open::Object,
 };
 
 pub mod attachment;
@@ -271,25 +272,7 @@ pub struct CallRoute {
     pub llm_actual: Option<ModelRoute>,
     pub is_llm_fallback: bool,
     /// What the router tried. Only the logs have it, which log maintenance deletes.
-    pub llm_routing_trace: Option<Vec<Value>>,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
-pub struct ModelRoute {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-}
-
-impl ModelRoute {
-    /// `provider/model`, or the model alone.
-    pub fn label(&self) -> Option<String> {
-        let given = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
-        let model = given(&self.model)?;
-        Some(match given(&self.provider) {
-            Some(provider) => format!("{provider}/{model}"),
-            None => model,
-        })
-    }
+    pub llm_routing_trace: Option<Vec<Object>>,
 }
 
 /// A complete projection at one Activity revision.
@@ -390,8 +373,8 @@ pub trait Store: Send + Sync {
         session_search(channel: Option<String>, query: String, scope: Option<Vec<String>>) -> BTreeMap<String, Value>;
         transcript_search(id: String, find: TranscriptFind, offset: usize, limit: usize) -> Option<Value>;
         session_usage(id: String) -> Option<Value>;
-        session_turns(id: String) -> Vec<Value>;
-        session_turn(id: String, turn: String) -> Option<Value>;
+        session_turns(id: String) -> Vec<Turn>;
+        session_turn(id: String, turn: String) -> Option<Turn>;
         turn_steps(id: String, turn: String) -> Option<Vec<Step>>;
         session_fork(id: String, through: Option<String>) -> ForkOutcome;
         session_create(input: NewSession) -> SessionCreation;

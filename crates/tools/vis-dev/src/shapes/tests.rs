@@ -221,7 +221,17 @@ fn a_union_of_json_types_has_a_branch_for_each() {
     let object = json!({"type": "object", "properties": {"message": {"type": "string"}}});
     let source = probe(json!({"anyOf": [{"type": "string"}, object]})).unwrap();
     assert!(
-        source.contains("    Text(String),\n    Object(ProbeValueObject),"),
+        source.contains("    Text(String),\n    Object(Box<ProbeValueObject>),"),
+        "{source}"
+    );
+}
+
+#[test]
+fn a_node_of_a_view_stays_as_it_came() {
+    let node = json!({"$ref": "view.json#/$defs/component"});
+    let source = probe(json!({"type": "array", "items": node})).unwrap();
+    assert!(
+        source.contains("    pub value: Option<Vec<crate::open::Any>>,"),
         "{source}"
     );
 }

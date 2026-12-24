@@ -60,44 +60,43 @@ impl Prefix {
         });
     }
 
-    pub(super) fn from_body(mut body: Value, delta: bool) -> Self {
+    pub(super) fn of(body: Payload, delta: bool) -> Self {
         let mut p = Self {
             delta,
             ..Self::default()
         };
-        for key in [
-            "model",
-            "tools",
-            "tool_choice",
-            "instructions",
-            "system",
-            "systemInstruction",
+        for (kind, value) in [
+            ("model", body.model),
+            ("tools", body.tools),
+            ("tool_choice", body.tool_choice),
+            ("instructions", body.instructions),
+            ("system", body.system),
+            ("systemInstruction", body.system_instruction),
         ] {
-            if let Some(value) = body.get_mut(key) {
-                p.push(key, value.take())
+            if let Some(value) = value {
+                p.push(kind, value);
             }
         }
-        for key in ["messages", "input", "contents"] {
-            let Some(items) = body.get_mut(key).and_then(Value::as_array_mut) else {
+        for (is_messages, items) in [
+            (true, body.messages),
+            (false, body.input),
+            (false, body.contents),
+        ] {
+            let Some(Value::Array(items)) = items else {
                 continue;
             };
             for item in items {
                 if p.truncated {
                     break;
                 }
-                p.item(key == "messages", item.take());
+                p.item(is_messages, item);
             }
         }
         p
     }
 
     fn item(&mut self, is_message: bool, mut item: Value) {
-        let role = match item.get("role").and_then(Value::as_str) {
-            Some("user") => "user",
-            Some("assistant") => "assistant",
-            Some("system" | "developer") => "system",
-            _ => "item",
-        };
+        let role = foreign::view::<Turn<'_>>(&item).role().unwrap_or("item");
         match item.get_mut("content").map(Value::take) {
             // Messages encodes a lone unmarked text block as a string.
             // Moving its cache mark must not look like a content rewrite.
@@ -122,11 +121,17 @@ impl Prefix {
     }
 
     fn part(&mut self, role: &'static str, value: Value) {
-        let kind = match value.get("type").and_then(Value::as_str) {
-            Some("input_image" | "image" | "image_url") => "image",
-            Some("tool_use" | "function_call") => "tool_call",
-            Some("tool_result" | "function_call_output") => "tool_result",
-            Some("thinking" | "redacted_thinking" | "reasoning") => "thinking",
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Part<'a> {
+            #[serde(rename = "type", borrow, deserialize_with = "text")]
+            kind: Cow<'a, str>,
+        }
+        let kind = match &*foreign::view::<Part<'_>>(&value).kind {
+            "input_image" | "image" | "image_url" => "image",
+            "tool_use" | "function_call" => "tool_call",
+            "tool_result" | "function_call_output" => "tool_result",
+            "thinking" | "redacted_thinking" | "reasoning" => "thinking",
             _ => role,
         };
         self.push(kind, value);
@@ -217,13 +222,11 @@ mod tests {
     #[test]
     fn text_cache_mark_does_not_shift_pixels() {
         let wire = |text: Value| {
-            Prefix::from_body(
-                json!({"messages":[
-                    {"role":"user","content":text},
-                    {"role":"user","content":[{"type":"image","source":"hidden"}]}
-                ]}),
-                false,
-            )
+            let body = json!({"messages":[
+                {"role":"user","content":text},
+                {"role":"user","content":[{"type":"image","source":"hidden"}]}
+            ]});
+            Prefix::of(foreign::view(body), false)
         };
         let d = wire(json!("hello")).diff(&wire(
             json!([{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]),
@@ -240,10 +243,8 @@ mod tests {
             if cache {
                 part["cache_control"] = json!({"type":"ephemeral"})
             }
-            Prefix::from_body(
-                json!({"messages":[{"role":"assistant","content":[part]}]}),
-                false,
-            )
+            let body = json!({"messages":[{"role":"assistant","content":[part]}]});
+            Prefix::of(foreign::view(body), false)
         };
         let old = sample("private", true);
         assert_eq!(sample("private", false).diff(&old)["reason"], "append");

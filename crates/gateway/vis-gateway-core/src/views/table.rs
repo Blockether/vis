@@ -1,18 +1,13 @@
 //! Sort keys of table columns. The gateway reads each cell once, so clients
 //! compare numbers and never parse cells.
 
+use super::ops::{NodeOp, Verb};
 use serde_json::{Value, json};
 
 /// Mark the numeric columns of `table` and give each row its `numbers`.
 pub(super) fn numbers(table: &mut Value) {
-    let width = table
-        .get("columns")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    let cells: Vec<Vec<Lock>> = table
-        .get("rows")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
+    let width = list(table, "columns").len();
+    let cells: Vec<Vec<Lock>> = list(table, "rows")
         .iter()
         .map(|row| (0..width).map(|at| Lock::read(row, at)).collect())
         .collect();
@@ -62,34 +57,31 @@ pub(super) fn numbers(table: &mut Value) {
 /// Set the keys of a table that an op changed, and the same keys in `op`, so a client
 /// that applies `op` gets them. When the numeric columns change, every row changes:
 /// the result is then one `set` op with all columns and rows, to send after `op`.
-pub(super) fn derive(table: &mut Value, op: &mut Value) -> Option<Value> {
+pub(super) fn derive(table: &mut Value, op: &mut NodeOp) -> Option<NodeOp> {
     let flags = |table: &Value| -> Vec<bool> {
-        table
-            .get("columns")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice)
-            .iter()
-            .map(|column| column.get("is_numeric") == Some(&Value::Bool(true)))
-            .collect()
+        let columns = list(table, "columns").iter();
+        let flag = columns.map(|column| column.get("is_numeric") == Some(&Value::Bool(true)));
+        flag.collect()
     };
     let before = flags(table);
     numbers(table);
+    let field = |key: &str| table.get(key).cloned().unwrap_or_default();
     if flags(table) != before {
-        return Some(json!({
-            "op": "set",
-            "node_id": table.get("id").cloned().unwrap_or_default(),
-            "columns": table.get("columns").cloned().unwrap_or_default(),
-            "rows": table.get("rows").cloned().unwrap_or_default(),
-        }));
+        let keys = ["columns", "rows"];
+        return Some(NodeOp {
+            verb: Verb::Set,
+            node_id: op.node_id.clone(),
+            fields: keys
+                .map(|key| (key.to_owned(), field(key)))
+                .into_iter()
+                .collect(),
+        });
     }
-    if let Some(columns) = op.get_mut("columns") {
-        *columns = table.get("columns").cloned().unwrap_or_default();
+    if let Some(columns) = op.fields.get_mut("columns") {
+        *columns = field("columns");
     }
-    let rows = op.get_mut("rows").and_then(Value::as_array_mut)?;
-    let by_id: std::collections::HashMap<&Value, Option<&Value>> = table
-        .get("rows")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
+    let rows = op.fields.get_mut("rows").and_then(Value::as_array_mut)?;
+    let by_id: std::collections::HashMap<&Value, Option<&Value>> = list(table, "rows")
         .iter()
         .map(|row| (row.get("id").unwrap_or(&Value::Null), row.get("numbers")))
         .collect();
@@ -104,6 +96,11 @@ pub(super) fn derive(table: &mut Value, op: &mut Value) -> Option<Value> {
         }
     }
     None
+}
+
+fn list<'a>(table: &'a Value, key: &str) -> &'a [Value] {
+    let list = table.get(key).and_then(Value::as_array);
+    list.map_or(&[], Vec::as_slice)
 }
 
 /// One cell, read like JavaScript `Number()` without its empty-string zero.

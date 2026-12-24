@@ -993,6 +993,9 @@ mcp:
         client_secret: ${FIGMA_CLIENT_SECRET}
 ```
 
+Vis sends the secret only to an authorization server with the same origin as the MCP server.
+Set `auth.issuer` to the issuer URL of an authorization server with another origin.
+
 Vis rejects plaintext secrets here. Sign-in errors name the step, HTTP status, and reason.
 For servers that accept a client document, the default ID is
 `https://vis.blockether.com/oauth/mcp-client.json` and consent shows `Vis`. Set

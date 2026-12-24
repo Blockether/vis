@@ -508,8 +508,7 @@ pub fn project_history(
         if matches!(
             turn.status,
             Status::Streaming | Status::Queued | Status::Sent
-        ) || turn.request_kind == "user-slash"
-        {
+        ) {
             continue;
         }
         if let Some(owner) = visible.owner_index(pos, None) {

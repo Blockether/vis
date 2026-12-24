@@ -3,10 +3,7 @@
 use hyper::Uri;
 use serde::{Deserialize as _, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use shapes::{
-    Auth, Client, ClientAuth, ClientDocument, Earlier, ResourceMeta, ServerMeta, SignIn,
-    TokenAnswer,
-};
+use shapes::{Client, ClientAuth, Earlier, ResourceMeta, ServerMeta, SignIn, TokenAnswer};
 use std::{
     collections::BTreeMap,
     future::poll_fn,
@@ -17,6 +14,7 @@ use std::{
 };
 use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
 use vis_codec::lock::Lock;
+use vis_contract::config::{McpAuth, McpClientDocument};
 use vis_contract::gateway::{
     McpAuthFlow, McpAuthKind, McpAuthStatus, McpCallbackMode, McpTokenStatus,
 };
@@ -24,7 +22,7 @@ use vis_gateway_core::{
     ApiError,
     mcp::{
         Definition, fault,
-        oauth::{self, Action, CallbackMode, Pending},
+        oauth::{self, Action, Answer, Pending},
     },
     store::SettingOwner,
 };
@@ -36,7 +34,6 @@ mod dpop;
 mod flows;
 mod grant;
 mod shapes;
-pub(super) use shapes::Remote;
 
 const APP: &str = "com.blockether.viscompanion://oauth/callback";
 const FLOW_MS: u64 = 600_000;
@@ -116,7 +113,7 @@ fn refuse(point: &str) -> ApiError {
 /// A remote server that can sign in. Its name is canonical and its URL is safe.
 struct Target {
     url: String,
-    auth: Auth,
+    auth: McpAuth,
     /// The definition has its own `Authorization` header.
     has_header: bool,
 }
@@ -125,14 +122,14 @@ impl Target {
     fn of(def: &Definition) -> Result<Self, ApiError> {
         let is_canonical =
             vis_gateway_core::mcp::canonical_name(&def.name).as_ref() == Some(&def.name);
-        let Remote { url, headers, auth } = Remote::of(&def.spec);
-        let url = url.filter(|url| is_canonical && protected(url).is_some());
+        let remote = def.spec.remote();
+        let remote = remote.filter(|remote| is_canonical && protected(&remote.url).is_some());
+        let remote = remote.ok_or_else(|| refuse("invalid server URL"))?;
+        let mut headers = remote.headers.iter().flatten();
         Ok(Self {
-            url: url.ok_or_else(|| refuse("invalid server URL"))?,
-            auth,
-            has_header: headers
-                .keys()
-                .any(|key| key.eq_ignore_ascii_case("authorization")),
+            url: remote.url.clone(),
+            auth: remote.auth.clone().unwrap_or_default(),
+            has_header: headers.any(|(key, _)| key.eq_ignore_ascii_case("authorization")),
         })
     }
 
@@ -186,7 +183,7 @@ fn with_offline_access(scope: String, server: &ServerMeta) -> String {
 /// Whether the sign-in asks for a DPoP-bound token. `auth.dpop` decides when it is
 /// set. Else the MCP server must ask for DPoP, in its challenge or its metadata,
 /// and the authorization server must accept ES256 proofs.
-fn wants_dpop(auth: &Auth, challenge: Option<&str>, found: &Found) -> bool {
+fn wants_dpop(auth: &McpAuth, challenge: Option<&str>, found: &Found) -> bool {
     if let Some(configured) = auth.dpop {
         return configured;
     }
@@ -653,9 +650,9 @@ impl Login {
         }
         if found.server.client_id_metadata_document_supported {
             match &target.auth.client_metadata_url {
-                Some(ClientDocument::Url(url)) => return Ok(url.clone()),
-                Some(ClientDocument::Is(false)) => {}
-                Some(ClientDocument::Is(true)) | None => {
+                Some(McpClientDocument::Url(url)) => return Ok(url.clone()),
+                Some(McpClientDocument::Is(false)) => {}
+                Some(McpClientDocument::Is(true)) | None => {
                     if self.published(redirect).await {
                         return Ok(CLIENT_DOCUMENT.into());
                     }
@@ -728,7 +725,7 @@ impl Login {
         owner: &SettingOwner,
         name: &str,
         def: Option<&Definition>,
-    ) -> Value {
+    ) -> McpTokenStatus {
         let Ok(target) = def.map(Target::of).transpose() else {
             return oauth::signed_out(name);
         };
@@ -737,14 +734,14 @@ impl Login {
         let Some(row) = row.filter(is_own) else {
             return oauth::signed_out(name);
         };
-        json!(McpTokenStatus {
+        McpTokenStatus {
             server: name.into(),
             is_authorized: row.access_token.is_some(),
             is_expired: row.expires_at.is_some_and(|at| at <= now()),
             has_refresh_token: row.refresh_token.is_some(),
             expires_at: row.expires_at,
             scope: row.scope,
-        })
+        }
     }
 
     pub(super) async fn forget(&self, owner: &SettingOwner, name: &str) -> io::Result<()> {
@@ -766,7 +763,7 @@ impl Login {
         self: &Arc<Self>,
         owner: SettingOwner,
         def: Definition,
-        mode: CallbackMode,
+        mode: McpCallbackMode,
         transport: &vis_mcp::HttpMcp,
     ) -> Result<McpAuthFlow, ApiError> {
         let target = Target::of(&def)?;
@@ -777,7 +774,7 @@ impl Login {
                 format!(
                     "MCP server '{}' signs in without a browser: its `auth.grant` is {}.",
                     def.name,
-                    grant.wire()
+                    grant.word()
                 ),
             ));
         }
@@ -827,12 +824,12 @@ impl Login {
         let expires_at = now() + FLOW_MS;
         let proof = Pending::new(state, verifier, mode, expires_at);
         let listener = match mode {
-            CallbackMode::Loopback => Some(
+            McpCallbackMode::Loopback => Some(
                 TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, expected_port.unwrap_or(0)))
                     .await
                     .map_err(|_| refuse("the callback port is in use"))?,
             ),
-            CallbackMode::App => None,
+            McpCallbackMode::App => None,
         };
         let redirect = match &listener {
             Some(listener) => {
@@ -871,10 +868,7 @@ impl Login {
             kind: McpAuthKind::Pkce,
             url: format!("{authorize}{sep}{}", form(&params)),
             redirect_uri: redirect,
-            callback_mode: match mode {
-                CallbackMode::Loopback => McpCallbackMode::Loopback,
-                CallbackMode::App => McpCallbackMode::App,
-            },
+            callback_mode: mode,
             expires_at,
             status: McpAuthStatus::Pending,
             error: None,
@@ -928,20 +922,20 @@ impl Login {
         Ok(())
     }
 
-    pub(super) async fn action(&self, id: &str, action: Action) -> Result<Value, ApiError> {
+    pub(super) async fn action(&self, id: &str, action: Action) -> Result<Answer, ApiError> {
         match action {
             Action::Cancel => {
                 self.flows.lock().remove(id);
-                Ok(json!({"flow_id":id,"is_cancelled":true}))
+                Ok(Answer::Cancelled { flow_id: id.into() })
             }
             Action::Poll => self
                 .flows
                 .lock()
                 .get(id)
                 .filter(|flow| flow.row.expires_at > now())
-                .map(|flow| json!(flow.row))
+                .map(|flow| Answer::Flow(flow.row.clone()))
                 .ok_or_else(oauth::not_found),
-            Action::Complete(input) => self.complete(id, &input).await.map(|row| json!(row)),
+            Action::Complete(input) => self.complete(id, &input).await.map(Answer::Flow),
         }
     }
 
@@ -957,7 +951,7 @@ impl Login {
                 let flow = flows.get_mut(id).ok_or_else(oauth::not_found)?;
                 let proof = flow.proof.as_ref().ok_or_else(oauth::not_found)?;
                 let (code, state) = flow.callback(input, proof.mode)?;
-                if (state.is_some() || proof.mode == CallbackMode::App)
+                if (state.is_some() || proof.mode == McpCallbackMode::App)
                     && !proof.matches(state.as_deref())
                 {
                     return Err(refuse("state does not match"));
@@ -1286,7 +1280,7 @@ impl SignIn {
             && self.is_of_client(auth)
     }
 
-    fn is_of_client(&self, auth: &Auth) -> bool {
+    fn is_of_client(&self, auth: &McpAuth) -> bool {
         // A token of a grant without a person belongs to that grant and client.
         if auth.grant.is_some() {
             return self.grant == auth.grant && self.client_id == auth.client_id;
@@ -1325,7 +1319,7 @@ impl Flow {
     fn callback(
         &self,
         input: &str,
-        mode: CallbackMode,
+        mode: McpCallbackMode,
     ) -> Result<(String, Option<String>), ApiError> {
         let bad = || refuse("invalid callback");
         let input = input.trim();
@@ -1363,7 +1357,7 @@ impl Flow {
                 .ok_or_else(bad)?;
             return Ok((code, Some(state)));
         }
-        if mode == CallbackMode::Loopback && !input.is_empty() && !input.contains("://") {
+        if mode == McpCallbackMode::Loopback && !input.is_empty() && !input.contains("://") {
             return Ok((input.into(), None));
         }
         Err(bad())
@@ -1399,6 +1393,7 @@ async fn callback(login: Weak<Login>, id: String, redirect: String, listener: Tc
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::config::McpServer;
 
     struct NoHttp;
     impl HttpPort for NoHttp {
@@ -1426,25 +1421,29 @@ mod tests {
         let login = Login::new(Arc::new(NoHttp), home.clone());
         let project = SettingOwner::Project("p1".into());
         let def = def(json!({}));
-        assert_eq!(
-            login.status(&project, "docs", Some(&def)).await["is_authorized"],
-            true
+        assert!(
+            login
+                .status(&project, "docs", Some(&def))
+                .await
+                .is_authorized
         );
         assert_eq!(
             login.bearer(&project, &def, None).await.as_deref(),
             Some("vis-access")
         );
         login.forget(&project, "docs").await.unwrap();
-        assert_eq!(
-            login.status(&project, "docs", Some(&def)).await["is_authorized"],
-            false
+        assert!(
+            !login
+                .status(&project, "docs", Some(&def))
+                .await
+                .is_authorized
         );
         // The machine definition of the same name keeps its sign-in.
-        assert_eq!(
+        assert!(
             login
                 .status(&SettingOwner::Global, "docs", Some(&def))
-                .await["is_authorized"],
-            true
+                .await
+                .is_authorized
         );
         std::fs::remove_dir_all(&home).unwrap();
     }
@@ -1452,7 +1451,10 @@ mod tests {
     fn def(auth: Value) -> Definition {
         Definition {
             name: "docs".into(),
-            spec: json!({"transport":"streamable_http","url":"https://mcp.example.test/mcp","auth":auth}),
+            spec: McpServer::read(
+                &json!({"transport":"streamable_http","url":"https://mcp.example.test/mcp","auth":auth}),
+            )
+            .unwrap(),
             managed: false,
         }
     }

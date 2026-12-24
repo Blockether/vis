@@ -1,11 +1,13 @@
 //! Use the same checked file and attachment ports as the active session block.
 
-use super::super::HostContext;
+use super::{super::HostContext, problem};
 use crate::{
+    host::extensions::package::gateway_call::given,
     host::runtime::{FileGate, WorkerAuthority},
     server::NativeRandom,
     store::guest_files::GuestFiles,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -100,6 +102,29 @@ impl Door {
     }
 }
 
+/// The answer of `__vis_attach_page__`: a refusal, or a value that can be null.
+#[derive(Deserialize)]
+struct AttachReply {
+    error: Option<Refusal>,
+    #[serde(default, deserialize_with = "given")]
+    value: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    message: String,
+}
+
+impl AttachReply {
+    fn read(reply: &Value) -> Option<HostResult> {
+        let Self { error, value } = serde_json::from_str(reply.as_str()?).ok()?;
+        match error {
+            Some(refusal) => Some(problem(refusal.message)),
+            None => value.map(|value| HostResult::Value { value }),
+        }
+    }
+}
+
 struct GrantGate {
     read: Vec<PathBuf>,
     write: Vec<PathBuf>,
@@ -168,28 +193,30 @@ impl AttachmentAccess {
             .with_attachments(&self.files)
             .call_with_cancel(&caller, tool, args, move || cancel.is_cancelled())
             .ok_or(HostFailure)?;
-        let HostResult::Value { mut value } = result else {
-            return Ok(result);
-        };
-        if matches!(door, Door::Attach) {
-            let reply: Value = serde_json::from_str(value.as_str().ok_or(HostFailure)?)
-                .map_err(|_| HostFailure)?;
-            if let Some(message) = reply["error"]["message"].as_str() {
-                return Ok(HostResult::Error {
-                    error: message.into(),
-                    error_data: None,
-                    cancelled: None,
-                });
-            }
-            value = reply.get("value").cloned().ok_or(HostFailure)?;
+        if let HostResult::Value { value } = &result
+            && matches!(door, Door::Attach)
+        {
+            return AttachReply::read(value).ok_or(HostFailure);
         }
-        Ok(HostResult::Value { value })
+        Ok(result)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_attach_answer_can_have_a_text_for_the_runtime_beside_its_value() {
+        let read = |reply: Value| AttachReply::read(&json!(reply.to_string()));
+        for value in [json!({"id":"one"}), Value::Null] {
+            let reply = read(json!({"__vis_print__":"Attached.","value":value}));
+            assert!(matches!(reply, Some(HostResult::Value { value: read }) if read == value));
+        }
+        let refused = read(json!({"error":{"type":"ValueError","message":"No file."}}));
+        assert!(matches!(refused, Some(HostResult::Error { error, .. }) if error == "No file."));
+        assert!(read(json!({"__vis_print__":null})).is_none());
+    }
 
     #[test]
     fn extension_attachment_door_cannot_name_another_owner_or_native_tool() {

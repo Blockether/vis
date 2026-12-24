@@ -2,6 +2,9 @@
 
 use super::*;
 use vis_config::SettingSpec;
+use vis_contract::settings::{
+    SettingScope, SettingsExtension, SettingsExtensionOrigin, SettingsExtensionStatus,
+};
 use vis_gateway_core::{
     ApiError,
     services::{HostSettings, SettingTarget},
@@ -235,7 +238,7 @@ async fn skill_specs(
 ) -> (Vec<SettingSpec>, std::collections::BTreeMap<String, String>) {
     let root = target
         .root
-        .filter(|_| target.scope != "global")
+        .filter(|_| target.scope != SettingScope::Global)
         .map(PathBuf::from);
     let view = vis_tools::native::SkillView {
         // An unread home has no user skills.
@@ -299,8 +302,9 @@ fn skill_source_uses_the_installation_not_the_skill_name() {
     );
 }
 
-fn has_handler(declaration: &Value, id: &str, slot: &str) -> bool {
-    items(&declaration["settings"]).any(|row| row["id"] == id && row[slot].is_string())
+fn has_handler(declaration: &Manifest, id: &str, slot: &str) -> bool {
+    let mut rows = declaration.settings.iter();
+    rows.any(|row| row.id == id && row.handler(slot).is_some())
 }
 
 fn section(
@@ -310,7 +314,7 @@ fn section(
     user: &Path,
     root: Option<&str>,
     issue: Option<bool>,
-) -> Value {
+) -> SettingsExtension {
     let path = if let Some(local) = root.and_then(|root| path.strip_prefix(root).ok()) {
         local.to_string_lossy()
     } else if let Ok(local) = path.strip_prefix(user) {
@@ -318,17 +322,27 @@ fn section(
     } else {
         path.to_string_lossy()
     };
-    let mut row = json!({"name":name,"origin":if project { "project" } else { "global" },
-                        "path":path,"status":"loaded"});
-    if let Some(stale) = issue {
-        row["status"] = json!(if stale { "stale" } else { "failed" });
-        row["error"] = json!(if stale {
-            "The package changed after review."
-        } else {
-            "The package could not pass review checks."
-        });
+    let (status, error) = match issue {
+        None => (SettingsExtensionStatus::Loaded, None),
+        Some(true) => (
+            SettingsExtensionStatus::Stale,
+            Some("The package changed after review."),
+        ),
+        Some(false) => (
+            SettingsExtensionStatus::Failed,
+            Some("The package could not pass review checks."),
+        ),
+    };
+    let origin = if project {
+        SettingsExtensionOrigin::Project
+    } else {
+        SettingsExtensionOrigin::Global
+    };
+    SettingsExtension {
+        path: Some(path.into_owned()),
+        error: error.map(str::to_owned),
+        ..SettingsExtension::new(name.into(), origin, status)
     }
-    row
 }
 
 impl Owner {

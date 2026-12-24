@@ -158,7 +158,7 @@ impl PushSender for NativePush {
             {
                 return Ok(fcm::send(&*self.http, state, &self.fcm, token, &alert).await);
             }
-            if matches!(device.platform.as_str(), Some("ios" | "ipados"))
+            if matches!(device.platform.as_str(), "ios" | "ipados")
                 && device.token.is_some()
                 && let (Some(http), Some(state)) = (&self.direct, &self.state)
             {
@@ -302,7 +302,7 @@ mod tests {
                 Alert {
                     title: "Vis".into(),
                     body: "test".into(),
-                    data: json!({"type":"test"}),
+                    data: vis_gateway_core::devices::AlertData::Test,
                 },
             )
             .await

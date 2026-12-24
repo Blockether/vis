@@ -1,24 +1,20 @@
 //! Where a session app shows. An app declares its surfaces; the settings of the
 //! person decide.
 
+use super::nonblank;
 use serde_json::{Value, json};
 use vis_config::SettingSpec;
+use vis_contract::{
+    settings::{SettingInheritance, SettingScope, SettingType},
+    view::{AppScope, AppSurfaces, LiveView, SessionSurface},
+};
 
 /// `maxLength` of view.json `live_view.settings_key`.
 const KEY_LIMIT: usize = 64;
 /// Default of view.json `app_surfaces.inline`.
 const DEFAULT_INLINE: bool = true;
 /// Default of view.json `app_surfaces.session`.
-const DEFAULT_SESSION: &str = "sidebar";
-/// Values of view.json `app_surfaces.session`.
-pub(crate) const SESSION_SURFACES: [&str; 3] = ["sidebar", "chat", "off"];
-
-fn trimmed(value: Option<&Value>) -> Option<&str> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
+const DEFAULT_SESSION: SessionSurface = SessionSurface::Sidebar;
 
 fn slug(text: &str) -> String {
     text.to_lowercase()
@@ -51,13 +47,11 @@ fn settings_hash(text: &str) -> u32 {
 }
 
 /// The id prefix of the settings of app `view`, or `None` for an app without a key.
-pub(crate) fn settings_key(view: &Value) -> Option<String> {
-    let key = trimmed(view.get("key"))?;
-    let name = trimmed(view.get("settings_name")).unwrap_or(key);
-    let owner = view
-        .get("extension")
-        .and_then(Value::as_str)
-        .unwrap_or("sandbox");
+pub(crate) fn settings_key(view: &LiveView) -> Option<String> {
+    let key = view.key.as_deref().and_then(nonblank)?;
+    let name = view.settings_name.as_deref().and_then(nonblank);
+    let name = name.unwrap_or(key);
+    let owner = view.extension.as_deref().unwrap_or("sandbox");
     let base = format!("app_{}", slug(&format!("{owner}_{name}")));
     if base.len() <= KEY_LIMIT {
         return Some(base);
@@ -71,42 +65,36 @@ pub(crate) fn settings_key(view: &Value) -> Option<String> {
 }
 
 /// The surfaces that app `view` declares, with the contract defaults.
-fn declared(view: &Value) -> (bool, String) {
-    let surfaces = view.get("surfaces");
-    let inline = surfaces
-        .and_then(|s| s.get("inline"))
-        .and_then(Value::as_bool)
-        .unwrap_or(DEFAULT_INLINE);
-    let session = surfaces
-        .and_then(|s| s.get("session"))
-        .and_then(Value::as_str)
-        .unwrap_or(DEFAULT_SESSION)
-        .to_owned();
-    (inline, session)
+fn declared(view: &LiveView) -> (bool, SessionSurface) {
+    let surfaces = view.surfaces.as_ref();
+    let inline = surfaces.and_then(|surfaces| surfaces.inline);
+    let session = surfaces.and_then(|surfaces| surfaces.session);
+    (
+        inline.unwrap_or(DEFAULT_INLINE),
+        session.unwrap_or(DEFAULT_SESSION),
+    )
 }
 
 /// The two settings of the app with prefix `key`. Their defaults are what the app
 /// declares, so a stored choice wins and a new declaration moves only the default.
-pub(crate) fn specs(key: &str, view: &Value) -> [SettingSpec; 2] {
-    let title = view
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+pub(crate) fn specs(key: &str, view: &LiveView) -> [SettingSpec; 2] {
+    let title = &view.title;
     let (inline, session) = declared(view);
-    let spec =
-        |suffix: &str, label: &str, description: &str, kind: &str, default: Value| SettingSpec {
+    let surfaces = SessionSurface::ALL.iter();
+    let surfaces: Vec<_> = surfaces.map(|surface| surface.wire().to_owned()).collect();
+    let spec = |suffix: &str, label: &str, description: &str, kind: SettingType, default: Value| {
+        SettingSpec {
             id: format!("{key}{suffix}"),
             label: format!("{title}: {label}"),
             description: Some(description.into()),
-            kind: kind.into(),
+            kind,
             default,
-            scopes: vec!["global".into()],
+            scopes: vec![SettingScope::Global],
             owner: "vis".into(),
-            inheritance: "overridable".into(),
+            inheritance: SettingInheritance::Override,
             group: Some("apps".into()),
             parent: None,
-            choices: (kind == "enum")
-                .then(|| SESSION_SURFACES.iter().map(|s| (*s).to_owned()).collect()),
+            choices: (kind == SettingType::Enum).then(|| surfaces.clone()),
             channels: None,
             editor: None,
             editor_options: None,
@@ -114,34 +102,34 @@ pub(crate) fn specs(key: &str, view: &Value) -> [SettingSpec; 2] {
             is_secret: false,
             is_external: false,
             is_settings: true,
-        };
+        }
+    };
     [
         spec(
             "_session",
             "session apps",
             "Where the session apps button opens this app.",
-            "enum",
+            SettingType::Enum,
             json!(session),
         ),
         spec(
             "_inline",
             "in the chat",
             "Show this app in the chat turn that opened it.",
-            "boolean",
+            SettingType::Boolean,
             json!(inline),
         ),
     ]
 }
 
 /// True when a reader gets `view` with effective surfaces: a session app.
-pub(crate) fn applies(view: &Value) -> bool {
-    view.get("placement").and_then(Value::as_str) == Some("attachment")
-        && view.get("scope").and_then(Value::as_str) != Some("global")
+pub(crate) fn applies(view: &LiveView) -> bool {
+    view.is_app() && view.scope != Some(AppScope::Global)
 }
 
 /// The surfaces that a reader of app `view` gets. `setting` answers the value of a
 /// setting id, or `None`. The own settings of the app win over its declaration.
-pub(crate) fn effective(view: &Value, setting: impl Fn(&str) -> Option<Value>) -> Value {
+fn effective(view: &LiveView, setting: impl Fn(&str) -> Option<Value>) -> AppSurfaces {
     let (inline, session) = declared(view);
     let own = settings_key(view);
     let value = |suffix: &str| {
@@ -150,33 +138,39 @@ pub(crate) fn effective(view: &Value, setting: impl Fn(&str) -> Option<Value>) -
             .filter(|v| !v.is_null())
     };
     let inline = value("_inline").map_or(inline, |v| v == true);
-    let session = value("_session")
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or(session);
-    let session = if SESSION_SURFACES.contains(&session.as_str()) {
-        session
-    } else {
-        DEFAULT_SESSION.to_owned()
-    };
-    json!({"inline":inline,"session":session})
+    let chosen = value("_session");
+    let session = chosen
+        .as_ref()
+        .and_then(Value::as_str)
+        .map_or(session, |word| {
+            SessionSurface::from_wire(word).unwrap_or(DEFAULT_SESSION)
+        });
+    AppSurfaces {
+        inline: Some(inline),
+        session: Some(session),
+    }
 }
 
 /// Give app `view` its effective `surfaces` and, when it has a key, its `settings_key`.
-pub(crate) fn decorate(view: &mut Value, values: &std::collections::BTreeMap<String, Value>) {
-    let surfaces = effective(view, |id| values.get(id).cloned());
-    let key = settings_key(view);
-    let Some(fields) = view.as_object_mut() else {
-        return;
-    };
-    fields.insert("surfaces".into(), surfaces);
-    if let Some(key) = key {
-        fields.insert("settings_key".into(), json!(key));
+pub(crate) fn decorate(view: &mut LiveView, values: &std::collections::BTreeMap<String, Value>) {
+    view.surfaces = Some(effective(view, |id| values.get(id).cloned()));
+    if let Some(key) = settings_key(view) {
+        view.settings_key = Some(key);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A view with only `fields` of its own.
+    fn view(fields: Value) -> LiveView {
+        let mut row = json!({"id":"a","title":"","channel_ids":[],"nodes":[],"timeout_ms":0,"seq":0,"created_at":1});
+        for (key, value) in fields.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        serde_json::from_value(row).unwrap()
+    }
 
     fn schema() -> Value {
         serde_json::from_str(include_str!("../../../../../contract/schema/view.json")).unwrap()
@@ -187,8 +181,7 @@ mod tests {
         let defs = &schema()["$defs"];
         let surfaces = &defs["app_surfaces"]["properties"];
         assert_eq!(surfaces["inline"]["default"], DEFAULT_INLINE);
-        assert_eq!(surfaces["session"]["default"], DEFAULT_SESSION);
-        assert_eq!(surfaces["session"]["enum"], json!(SESSION_SURFACES));
+        assert_eq!(surfaces["session"]["default"], DEFAULT_SESSION.wire());
         let key = &defs["live_view"]["properties"]["settings_key"];
         assert_eq!(key["maxLength"], KEY_LIMIT);
     }
@@ -215,7 +208,7 @@ mod tests {
         // Settings keys that the stores hold.
         let a = "a".repeat(48);
         let long_a = "a".repeat(49);
-        for (view, key) in [
+        for (fields, key) in [
             (
                 json!({"key":"cover","extension":"sdk/sample-cover"}),
                 Some("app_sdk_sample_cover_cover".to_owned()),
@@ -243,15 +236,15 @@ mod tests {
             (json!({"key":"   "}), None),
             (json!({"title":"No key"}), None),
         ] {
-            assert_eq!(settings_key(&view), key, "{view}");
+            assert_eq!(settings_key(&view(fields.clone())), key, "{fields}");
         }
     }
 
     #[test]
     fn settings_win_over_the_declaration() {
-        let view = json!({"key":"k","surfaces":{"inline":true,"session":"chat"}});
+        let app = view(json!({"key":"k","surfaces":{"inline":true,"session":"chat"}}));
         assert_eq!(
-            effective(&view, |_| None),
+            json!(effective(&app, |_| None)),
             json!({"inline":true,"session":"chat"})
         );
         let stored = |id: &str| match id {
@@ -260,11 +253,11 @@ mod tests {
             _ => None,
         };
         assert_eq!(
-            effective(&view, stored),
+            json!(effective(&app, stored)),
             json!({"inline":false,"session":"off"})
         );
         assert_eq!(
-            effective(&json!({}), stored),
+            json!(effective(&view(json!({})), stored)),
             json!({"inline":true,"session":"sidebar"})
         );
     }

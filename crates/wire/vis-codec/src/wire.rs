@@ -454,29 +454,6 @@ const fn has_special(word: u64) -> bool {
     (word | below(word, 0x20) | is(word, 0x22) | is(word, 0x5c) | is(word, 0x2f)) & HIGH != 0
 }
 
-/// Get the text of canonical content blocks for search, alerts, and run receipts.
-pub fn text_projection(content: &Value) -> String {
-    content
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|block| {
-            let field = match block["type"].as_str()? {
-                "prose" | "visual" => "markdown",
-                "conversation" | "speech" | "code" | "reasoning" => "text",
-                "error" | "notice" => "message",
-                "tool" => "output",
-                _ => return None,
-            };
-            let v = block.get(field)?;
-            v.as_str()
-                .map(str::to_owned)
-                .or_else(|| (field == "output").then(|| v.to_string()))
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
 #[cfg(test)]
 mod tests {
     use super::{aggregate_json_str, canonical_json_str, utf16_cmp};

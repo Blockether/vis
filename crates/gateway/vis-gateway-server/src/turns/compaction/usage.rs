@@ -5,6 +5,7 @@
 //! prompt cache or the iteration count.
 
 use serde_json::{Value, json};
+use vis_contract::provider::Pricing;
 use vis_llm::pricing::{self, Breakdown};
 use vis_llm_providers::canonical::{Route, Usage};
 
@@ -29,7 +30,12 @@ pub(crate) fn attach(fields: &mut Value, calls: &[SideCall]) {
 
 impl SideCall {
     /// Price the call with the rates of its own route. Without rates the tokens stay.
-    pub(crate) fn new(created_at: i64, route: Route, usage: Usage, rates: Option<&Value>) -> Self {
+    pub(crate) fn new(
+        created_at: i64,
+        route: Route,
+        usage: Usage,
+        rates: Option<&Pricing>,
+    ) -> Self {
         let cost = rates.and_then(|rates| pricing::price(rates, &usage));
         Self {
             created_at,
@@ -82,7 +88,7 @@ mod tests {
             output: 20,
             ..Usage::default()
         };
-        let priced = SideCall::new(7, route(), usage, Some(&json!({"input":3,"output":15})));
+        let priced = SideCall::new(7, route(), usage, Some(&Pricing::new(3.0, 15.0)));
         assert_eq!(
             priced.fields(),
             json!({"created-at":7,"model":"test-model","provider":"test",

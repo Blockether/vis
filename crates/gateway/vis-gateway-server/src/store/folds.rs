@@ -1073,7 +1073,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        let original = json!([{"type":"prose","text":"Original answer"}]);
+        let original = crate::store::prose("Original answer");
         db.turn_finish(
             &first,
             &db::FinishTurn {

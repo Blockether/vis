@@ -1,19 +1,14 @@
 //! Publish and read native packages without involving a language runtime.
 use super::center;
 use super::*;
-use serde::{Deserialize, Serialize};
+use approval::Pins;
+pub use manifest::ProtocolRange;
+use session::grants::Grant;
 use vis_gateway_core::ports::Random;
 use vis_guest::{native::Target, runtime::PROTOCOL_VERSION};
 
 pub(super) const KIND: &str = "native";
 const DECLARATION: &str = "vis-extension.json";
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProtocolRange {
-    pub min: u8,
-    pub max: u8,
-}
 
 impl ProtocolRange {
     pub fn supported(self) -> bool {
@@ -21,14 +16,7 @@ impl ProtocolRange {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Implementation {
-    entry: String,
-    protocol: ProtocolRange,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArchiveReview {
     pub source: String,
@@ -46,33 +34,65 @@ pub struct Review {
     pub version: String,
     pub tree_sha256: String,
     pub archive: ArchiveReview,
-    pub grants: Vec<Value>,
-    pub executables: Vec<Value>,
-    pub env: Value,
+    pub grants: Vec<Grant>,
+    pub executables: Vec<Program>,
+    /// The environment names that the worker itself may read.
+    pub env: Option<Vec<String>>,
 }
 
-fn artifact(root: &Path) -> io::Result<(Value, Implementation)> {
-    let declaration = document(&root.join(DECLARATION), 128 * 1024)?;
-    approval::check_moved(&declaration)?;
-    if declaration.get("runtime").is_some() || !session::loose::rules::accepts(&declaration) {
+/// The exact release and permissions that a person approved.
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NativeApproval {
+    identity: Identity,
+    archive: ArchiveReview,
+    tree_sha256: String,
+    pub grants: Vec<Grant>,
+    #[serde(
+        default = "approval::no_pins",
+        deserialize_with = "approval::read_pins"
+    )]
+    pub executables: Pins,
+    /// Always present: null is a declaration without names.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    env: Option<Vec<String>>,
+}
+
+/// The package files and the platform that an approval is for.
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Identity {
+    path: String,
+    target: String,
+    kind: String,
+}
+
+fn artifact(root: &Path) -> io::Result<(Declaration, String, ProtocolRange)> {
+    let json: Value = document(&root.join(DECLARATION), 128 * 1024)?;
+    let is_accepted = json.get("runtime").is_none() && session::loose::rules::accepts(&json);
+    let declaration = Declaration::read(json)?;
+    if !is_accepted {
         return Err(bad(
             "Use a valid publication declaration in vis-extension.json.",
         ));
     }
-    let implementation: Implementation = serde_json::from_value(
-        declaration
-            .pointer("/implementations/native")
-            .cloned()
-            .unwrap_or_default(),
-    )
-    .map_err(|_| bad("Declare implementations.native with an entry and protocol range."))?;
-    if !implementation.protocol.supported() {
+    let Some(Implementation::Native {
+        entry: worker,
+        protocol,
+    }) = declaration.implementations.get("native")
+    else {
+        return Err(bad(
+            "Declare implementations.native with an entry and protocol range.",
+        ));
+    };
+    if !protocol.supported() {
         return Err(bad(
             "The native extension worker protocol is outside the package range.",
         ));
     }
-    entry(root, &implementation.entry)?;
-    Ok((declaration, implementation))
+    entry(root, worker)?;
+    let (worker, protocol) = (worker.clone(), *protocol);
+    Ok((declaration, worker, protocol))
 }
 
 pub(super) fn entry(root: &Path, name: &str) -> io::Result<PathBuf> {
@@ -128,11 +148,10 @@ pub fn approved_release(
         .build()?;
     let http = vis_llm::native::NativeHttp::from_env()?;
     let row = rt.block_on(repository.review(&http, version))?;
-    approved(&repository, &row).map(Some)
+    approved(&repository, row).map(Some)
 }
 
-fn approved(repository: &center::Repository, row: &Value) -> io::Result<ApprovedRelease> {
-    let text = |key: &str| row[key].as_str().filter(|s| !s.is_empty());
+fn approved(repository: &center::Repository, row: center::Release) -> io::Result<ApprovedRelease> {
     let tag_ok = |tag: &str| {
         tag.len() <= 240
             && tag.split('/').all(|part| {
@@ -142,14 +161,11 @@ fn approved(repository: &center::Repository, row: &Value) -> io::Result<Approved
                     })
             })
     };
-    let (Some(name), Some(version), Some(tag), Some(revision)) = (
-        text("name"),
-        text("version"),
-        text("release_tag").filter(|tag| tag_ok(tag)),
-        text("revision").filter(|revision| center::sha(revision)),
-    ) else {
-        return Err(bad("Extension Center returned invalid release data."));
-    };
+    let revision = row.revision;
+    let tag = row
+        .release_tag
+        .filter(|tag| tag_ok(tag) && center::sha(&revision))
+        .ok_or_else(|| bad("Extension Center returned invalid release data."))?;
     let slug = repository.slug();
     let folder = if repository.folder.is_empty() {
         String::new()
@@ -157,9 +173,8 @@ fn approved(repository: &center::Repository, row: &Value) -> io::Result<Approved
         format!("{}/", repository.folder)
     };
     Ok(ApprovedRelease {
-        name: name.into(),
-        version: version.into(),
-        tag: tag.into(),
+        name: row.name,
+        version: row.version,
         label: format!("github:{slug}@{tag}"),
         declaration_url: format!(
             "https://raw.githubusercontent.com/{slug}/{revision}/{folder}{DECLARATION}"
@@ -168,6 +183,7 @@ fn approved(repository: &center::Repository, row: &Value) -> io::Result<Approved
             "https://github.com/{slug}/releases/download/{}/vis-extension-release.json",
             tag.replace('/', "%2F")
         ),
+        tag,
     })
 }
 
@@ -181,19 +197,11 @@ pub fn inspect(
     release: Option<(&str, &str, ProtocolRange)>,
 ) -> io::Result<Review> {
     let root = root.canonical()?;
-    let (declaration, implementation) = artifact(&root)?;
-    let name = declaration
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let version = declaration
-        .get("version")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let (declaration, _, protocol) = artifact(&root)?;
+    let name = &declaration.name;
+    let version = declaration.version.as_deref().unwrap_or_default();
     if !release_identity(name, version)
-        || release.is_some_and(|(id, tag, protocol)| {
-            (id, tag, protocol) != (name, version, implementation.protocol)
-        })
+        || release.is_some_and(|released| released != (name, version, protocol))
     {
         return Err(bad(
             "The native declaration name, version and protocol must match the release.",
@@ -210,7 +218,7 @@ pub fn inspect(
         archive,
         grants,
         executables,
-        env: declared_env(&declaration).clone(),
+        env: declaration.permissions.env.clone(),
     })
 }
 
@@ -234,18 +242,6 @@ pub fn inspect_directory(source: &Path, root: &Path, target: Target) -> io::Resu
         },
         None,
     )
-}
-
-/// The install review of one host program row, with its warnings.
-pub fn describe_program(row: &Value) -> String {
-    approval::describe(row)
-}
-
-/// The environment names that the worker itself may read.
-fn declared_env(declaration: &Value) -> &Value {
-    declaration
-        .pointer("/permissions/env")
-        .unwrap_or(&Value::Null)
 }
 
 pub(super) fn base(directory: &Path, target: Target) -> PathBuf {
@@ -278,8 +274,12 @@ pub(super) fn installed(base: &Path) -> io::Result<Vec<(String, String)>> {
     Ok(rows)
 }
 
-fn identity(snapshot: &Path, target: Target) -> io::Result<Value> {
-    Ok(json!({"path":text(snapshot)?, "target":target.tag(), "kind":KIND}))
+fn identity(snapshot: &Path, target: Target) -> io::Result<Identity> {
+    Ok(Identity {
+        path: text(snapshot)?.to_owned(),
+        target: target.tag().to_owned(),
+        kind: KIND.to_owned(),
+    })
 }
 
 fn catalog(home: &Path) -> PathBuf {
@@ -349,10 +349,16 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
     let snapshot = container.join(&reviewed.version);
     create_dir(&home.join("extension-approvals"))?;
     let catalog = create_dir(&catalog(home))?;
-    let key = identity(&snapshot, target)?;
-    let path = approval::receipt_path(&catalog, &key);
-    let receipt = json!({"identity":key,"archive":reviewed.archive,"tree_sha256":reviewed.tree_sha256,
-                         "grants":reviewed.grants,"executables":reviewed.executables,"env":reviewed.env});
+    let identity = identity(&snapshot, target)?;
+    let path = approval::receipt_path(&catalog, &identity);
+    let receipt = NativeApproval {
+        identity,
+        archive: reviewed.archive.clone(),
+        tree_sha256: reviewed.tree_sha256.clone(),
+        grants: reviewed.grants.clone(),
+        executables: Some(reviewed.executables.clone()),
+        env: reviewed.env.clone(),
+    };
     commit(&container, &snapshot, &path, &receipt, reviewed)?;
     Ok(format!(
         "Installed {}@{} (native, {}). Reload extensions to use it.",
@@ -379,7 +385,7 @@ fn commit(
     container: &Path,
     snapshot: &Path,
     path: &Path,
-    receipt: &Value,
+    receipt: &NativeApproval,
     reviewed: &Review,
 ) -> io::Result<()> {
     let id = crate::server::NativeRandom
@@ -395,25 +401,16 @@ fn commit(
         Err(error) => return Err(error),
     };
     if exists {
-        let mut previous_receipt = document(path, 256 * 1024)?;
+        let mut previous_receipt: NativeApproval = document(path, approval::ROW_LIMIT)?;
         // A program on the host can change between installs; the new pins replace the old.
-        if let (Some(previous), Some(pins)) =
-            (previous_receipt.as_object_mut(), receipt.get("executables"))
-        {
-            previous.insert("executables".to_owned(), pins.clone());
-        }
+        previous_receipt
+            .executables
+            .clone_from(&receipt.executables);
         // The same bytes can come from another source, such as a release link and
         // then an Extension Center ID: only the provenance changes.
-        for key in ["source", "release"] {
-            if let (Some(archive), Some(value)) = (
-                previous_receipt
-                    .get_mut("archive")
-                    .and_then(Value::as_object_mut),
-                receipt["archive"].get(key),
-            ) {
-                archive.insert(key.to_owned(), value.clone());
-            }
-        }
+        let archive = &mut previous_receipt.archive;
+        archive.source.clone_from(&receipt.archive.source);
+        archive.release.clone_from(&receipt.archive.release);
         if previous_receipt != *receipt || tree_digest(snapshot)? != reviewed.tree_sha256 {
             return Err(bad(
                 "This native version already exists with different bytes or review facts.",
@@ -445,30 +442,24 @@ pub(super) fn read(
     snapshot: &Path,
     frozen: &Path,
     target: Target,
-) -> io::Result<(Value, String, Value)> {
-    let key = identity(snapshot, target)?;
-    let receipt = document(&approval::receipt_path(&catalog(home), &key), 256 * 1024)?;
-    if receipt.get("identity") != Some(&key)
-        || receipt.pointer("/archive/target").and_then(Value::as_str) != Some(target.tag())
-        || !receipt
-            .pointer("/archive/archive_sha256")
-            .and_then(Value::as_str)
-            .is_some_and(archive::hex)
-        || receipt.get("tree_sha256").and_then(Value::as_str) != Some(tree_digest(frozen)?.as_str())
+) -> io::Result<(Declaration, String, NativeApproval)> {
+    let identity = identity(snapshot, target)?;
+    let path = approval::receipt_path(&catalog(home), &identity);
+    let receipt: NativeApproval = document(&path, approval::ROW_LIMIT)?;
+    if receipt.identity != identity
+        || receipt.archive.target != target.tag()
+        || !archive::hex(&receipt.archive.archive_sha256)
+        || receipt.tree_sha256 != tree_digest(frozen)?
     {
         return Err(bad("The native package does not match its approval."));
     }
-    let (declaration, implementation) = artifact(frozen)?;
-    let grants = session::grants::rows(&declaration)?;
-    if receipt
-        .get("grants")
-        .and_then(Value::as_array)
-        .is_none_or(|rows| rows.as_slice() != grants)
-        || receipt.get("env") != Some(declared_env(&declaration))
+    let (declaration, entry, _) = artifact(frozen)?;
+    if receipt.grants != session::grants::rows(&declaration)?
+        || receipt.env != declaration.permissions.env
     {
         return Err(bad("The native package grants do not match its approval."));
     }
-    Ok((declaration, implementation.entry, receipt))
+    Ok((declaration, entry, receipt))
 }
 
 #[cfg(test)]
@@ -482,9 +473,17 @@ mod approval_tests {
                 .unwrap()
                 .unwrap();
         let revision = "9e92b4cb92bbf9c2e24ec3c9051f77248b358f3f";
-        let row = json!({"name":"vis-spel","version":"0.5.2","release_tag":"vis-spel/v0.5.2","revision":revision});
+        let row = |tag: Option<&str>, revision: &str| center::Release {
+            name: "vis-spel".into(),
+            version: "0.5.2".into(),
+            revision: revision.into(),
+            repository_url: "https://github.com/blockether/spel".into(),
+            subdirectory: Some("extensions/vis-spel".into()),
+            prerelease: false,
+            release_tag: tag.map(str::to_owned),
+        };
         assert_eq!(
-            approved(&repository, &row).unwrap(),
+            approved(&repository, row(Some("vis-spel/v0.5.2"), revision)).unwrap(),
             ApprovedRelease {
                 name: "vis-spel".into(),
                 version: "0.5.2".into(),
@@ -495,11 +494,11 @@ mod approval_tests {
             }
         );
         for bad_row in [
-            json!({"name":"vis-spel","version":"0.5.2","revision":revision}),
-            json!({"name":"vis-spel","version":"0.5.2","release_tag":"../x","revision":revision}),
-            json!({"name":"vis-spel","version":"0.5.2","release_tag":"v1","revision":"main"}),
+            row(None, revision),
+            row(Some("../x"), revision),
+            row(Some("v1"), "main"),
         ] {
-            assert!(approved(&repository, &bad_row).is_err(), "{bad_row}");
+            assert!(approved(&repository, bad_row).is_err());
         }
         assert!(
             approved_release("./not-a-catalog-id", None, None)

@@ -7,6 +7,7 @@ use crate::{
     sql::{CREATE_SOUL, CREATE_STATE},
 };
 use rusqlite::{Connection, params};
+use vis_contract::content::Block;
 use vis_store::{NewSession, Session};
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -16,7 +17,8 @@ pub struct HistoryMessage {
     pub answer: Option<String>,
 }
 
-fn final_answer(content: &str) -> Option<String> {
+/// Reads only the exact shape of an answer. Another block or key can hold internal work.
+fn final_answer(turn: &str, content: &str) -> Option<String> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Prose {
@@ -26,8 +28,11 @@ fn final_answer(content: &str) -> Option<String> {
     }
 
     let [part]: [Prose; 1] = serde_json::from_str(content).ok()?;
-    (!part.id.is_empty() && part.r#type == "prose" && !part.markdown.trim().is_empty())
-        .then(|| part.markdown.chars().take(4096).collect())
+    let block = (part.r#type == "prose").then_some(Block::Prose {
+        id: part.id,
+        markdown: part.markdown,
+    })?;
+    vis_store::final_answer(turn, &[block]).map(|text| text.chars().take(4096).collect())
 }
 
 /// The implicit owner of every row in the main store. Never a person's row.
@@ -228,13 +233,12 @@ impl Binding {
                  ORDER BY q.position DESC LIMIT 20",
                 [id],
                 |row| {
+                    let turn_id: String = row.get(0)?;
+                    let content: Option<String> = row.get(2)?;
                     Ok(HistoryMessage {
-                        turn_id: row.get(0)?,
                         question: row.get(1)?,
-                        answer: row
-                            .get::<_, Option<String>>(2)?
-                            .as_deref()
-                            .and_then(final_answer),
+                        answer: content.and_then(|content| final_answer(&turn_id, &content)),
+                        turn_id,
                     })
                 },
             )?;
@@ -734,7 +738,8 @@ mod tests {
 
     #[test]
     fn personal_history_is_private_bounded_and_display_only() {
-        use vis_store::{NewTurn, RequestKind, SessionStore, TurnStatus, TurnStore};
+        use vis_contract::gateway::RequestKind;
+        use vis_store::{NewTurn, SessionStore, TurnStatus, TurnStore};
         let store = SqliteStore::memory().unwrap();
         let bind = |subject: &str| Binding {
             row: provision(&store, subject).unwrap(),
@@ -836,6 +841,12 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        // Vis wrote this text when the goal used its budget. The last step had a model.
+        let goal_note = serde_json::json!(
+            [{"id":format!("{turn}:goal"),"type":"prose","markdown":"Goal budget reached."}]
+        );
+        set_content(&goal_note.to_string());
+        assert_eq!(history().unwrap().1[18].answer, None);
         for invalid in [
             "not JSON",
             r#"[{"type":"prose","id":"","markdown":"internal"}]"#,

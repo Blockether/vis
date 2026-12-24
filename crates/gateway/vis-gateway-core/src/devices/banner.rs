@@ -1,5 +1,4 @@
 //! The same banner text goes to Companion and to push providers.
-use serde_json::Value;
 
 pub fn answer_banner(title: Option<&str>, answer: Option<&str>, failed: bool) -> (String, String) {
     let title = nonblank(title).unwrap_or("Vis");
@@ -12,12 +11,13 @@ pub fn answer_banner(title: Option<&str>, answer: Option<&str>, failed: bool) ->
     (clip(title, 64), clip(body, 180))
 }
 
-pub fn question_banner(view: &Value) -> (String, String) {
-    let title = nonblank(view["title"].as_str()).map_or_else(
+/// The banner of a form with this title and description.
+pub fn question_banner(title: Option<&str>, description: Option<&str>) -> (String, String) {
+    let title = nonblank(title).map_or_else(
         || "Action needed".into(),
         |s| format!("Action needed — {s}"),
     );
-    let body = nonblank(view["description"].as_str()).unwrap_or("Vis is waiting on your answer.");
+    let body = nonblank(description).unwrap_or("Vis is waiting on your answer.");
     (clip(&title, 64), clip(body, 180))
 }
 

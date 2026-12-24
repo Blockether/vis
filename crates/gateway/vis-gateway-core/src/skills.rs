@@ -8,6 +8,7 @@
 
 use crate::{ApiError, Gateway, store::SessionFacts};
 use serde_json::{Value, json};
+use vis_contract::settings::{SettingInheritance, SettingType};
 
 /// The prefix of the setting ID of a skill switch.
 pub const SETTING_PREFIX: &str = "skills_";
@@ -79,11 +80,11 @@ pub fn setting_spec(skill: &Skill) -> Option<vis_config::SettingSpec> {
         id: skill.setting_id(),
         label: skill.name.clone(),
         description: (!skill.description.is_empty()).then(|| clip(&skill.description, 140)),
-        kind: "boolean".into(),
+        kind: SettingType::Boolean,
         default: Value::Bool(true),
-        scopes: vis_config::settings::SCOPES.map(str::to_owned).to_vec(),
+        scopes: vis_config::settings::SCOPES.into(),
         owner: skill.package.clone().unwrap_or_else(|| "vis".into()),
-        inheritance: "overridable".into(),
+        inheritance: SettingInheritance::Override,
         group: Some(GROUP.into()),
         parent: None,
         choices: None,

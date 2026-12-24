@@ -1,6 +1,10 @@
 use super::*;
+use input::{Confirm, Purpose, Step};
 use std::time::Duration;
 use tokio::{net::TcpListener, task::JoinHandle};
+use vis_contract::provider::{
+    CallbackMode, SignInAnswer, SignInFlow, SignInKind, SignInPurpose, SignInStatus,
+};
 use vis_llm_providers::{
     alibaba_console::{
         Site,
@@ -39,12 +43,12 @@ pub(super) struct Flow {
 
 struct Job(JoinHandle<()>);
 
-/// A started sign-in: its kind, lifetime and poll wait in ms, and its loopback listener.
+/// A started sign-in: its kind, poll wait in ms and loopback listener, and what the client gets.
 struct Started {
     kind: Kind,
-    lifetime: u64,
     wait: u64,
     listener: Option<TcpListener>,
+    flow: SignInFlow,
 }
 impl Drop for Job {
     fn drop(&mut self) {
@@ -62,24 +66,21 @@ fn flow_error() -> ApiError {
 /// The AccessKey pair that a provider entry may hold to read an Alibaba plan quota.
 const ACCESS_KEY: [&str; 2] = ["access_key_id", "access_key_secret"];
 
-/// Add the api-key prompt to a flow. An Alibaba plan quota comes from
-/// **Connect cloud**, not from this prompt.
-fn api_key_prompt(result: &mut Value) {
-    if let Some(map) = result.as_object_mut() {
-        map.insert(
-            "instructions".into(),
-            json!(["Enter the API key for this provider."]),
-        );
-    }
+/// The answer of a step that has only a status.
+fn answer(status: SignInStatus) -> Value {
+    json!(SignInAnswer::new(status))
 }
 
-/// Whether a start or logout body asks for the Alibaba Cloud console sign-in.
-fn console_purpose(input: &Value) -> Result<bool, ApiError> {
-    match input.get("purpose") {
-        None | Some(Value::Null) => Ok(false),
-        Some(purpose) if purpose == "console" => Ok(true),
-        Some(_) => Err(sdk_error("invalid-input", "purpose must be \"console\".")),
-    }
+fn signed_out(was_signed_in: bool) -> Value {
+    answer(if was_signed_in {
+        SignInStatus::LoggedOut
+    } else {
+        SignInStatus::NotAuthenticated
+    })
+}
+
+fn lines(lines: &[&str]) -> Nullable<Vec<String>> {
+    Nullable::Value(lines.iter().map(|&line| line.into()).collect())
 }
 
 fn no_console() -> ApiError {
@@ -89,6 +90,9 @@ fn no_console() -> ApiError {
     )
 }
 
+const PASTE_URL: &str = "If automatic return is unavailable, paste the final browser URL.";
+/// How long a sign-in can stay open.
+const LIFETIME_MS: u64 = 900_000;
 const AUTH_FAILURE: &str = "Could not authorize the provider. Try signing in again.";
 
 fn failed() -> ApiError {
@@ -99,11 +103,11 @@ impl Routes {
     pub(super) fn cancel_owner(&self, id: &str) {
         self.flows.lock().retain(|_, flow| flow.owner != id);
     }
-    pub(super) fn cancel(&self, input: &Value) -> Value {
-        if let Some(id) = text(&input["flow_id"]) {
+    pub(super) fn cancel(&self, input: &Step) -> Value {
+        if let Some(id) = &input.flow_id {
             self.flows.lock().remove(id);
         }
-        json!({"status":"cancelled"})
+        answer(SignInStatus::Cancelled)
     }
     fn flow(&self, id: &str) -> Result<(String, Kind), ApiError> {
         self.flows
@@ -112,9 +116,6 @@ impl Routes {
             .filter(|f| f.end > self.time.wall_ms())
             .map(|f| (f.owner.clone(), f.kind.clone()))
             .ok_or_else(flow_error)
-    }
-    pub(super) async fn start(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
-        self.start_account(id, None, input).await
     }
     /// The account of a live flow; `None` is the primary.
     fn flow_account(&self, id: &str) -> Option<String> {
@@ -127,16 +128,16 @@ impl Routes {
         op: ProviderOp,
         id: &str,
         account: Option<&str>,
-        input: &Value,
+        input: &Step,
     ) -> Result<Value, ApiError> {
-        let mine = text(&input["flow_id"]).is_some_and(|flow| {
+        let mine = input.flow_id.as_deref().is_some_and(|flow| {
             self.flows
                 .lock()
                 .get(flow)
                 .is_some_and(|f| f.owner == id && f.account.as_deref() == account)
         });
         match op {
-            ProviderOp::AuthCancel if !mine => Ok(json!({"status":"cancelled"})),
+            ProviderOp::AuthCancel if !mine => Ok(answer(SignInStatus::Cancelled)),
             ProviderOp::AuthCancel => Ok(self.cancel(input)),
             _ if !mine => Err(flow_error()),
             ProviderOp::AuthPoll => self.poll(input),
@@ -148,9 +149,9 @@ impl Routes {
         &self,
         id: &str,
         account: Option<&str>,
-        input: &Value,
+        purpose: &Purpose,
     ) -> Result<Value, ApiError> {
-        let console = console_purpose(input)?;
+        let console = purpose.is_console()?;
         if account.is_some() && console {
             return Err(no_console());
         }
@@ -171,18 +172,12 @@ impl Routes {
         }
         self.check_headless(id)?;
         let flow_id = random_tag().map_err(|_| failed())?;
-        let mut result = json!({"flow_id":flow_id,"provider_id":id});
         let Started {
             kind,
-            lifetime,
             wait,
             listener,
-        } = self.start_kind(id, account, &mut result).await?;
-        let end = self
-            .time
-            .wall_ms()
-            .saturating_add(lifetime.try_into().unwrap_or(i64::MAX));
-        result["expires_at"] = json!(end);
+            flow,
+        } = self.start_kind(id, account, &flow_id).await?;
         // The task looks up its flow, so the flow must be there before the task runs.
         let mut flows = self.flows.lock();
         let job = self.flow_job(&flow_id, &kind, wait, listener);
@@ -191,12 +186,12 @@ impl Routes {
             Flow {
                 owner: id.into(),
                 account: account.map(str::to_owned),
-                end,
+                end: flow.expires_at,
                 kind,
                 job,
             },
         );
-        Ok(result)
+        Ok(json!(flow))
     }
     /// The task that polls a device sign-in or waits for its loopback callback.
     fn flow_job(
@@ -244,12 +239,17 @@ impl Routes {
         }
         Ok(())
     }
-    /// Start the sign-in kind of `id` and describe it in `result`.
+    /// The end of a flow that lives for `lifetime` ms.
+    fn end(&self, lifetime: u64) -> i64 {
+        let lifetime = lifetime.try_into().unwrap_or(i64::MAX);
+        self.time.wall_ms().saturating_add(lifetime)
+    }
+    /// Start the sign-in kind of `id`.
     async fn start_kind(
         &self,
         id: &str,
         account: Option<&str>,
-        result: &mut Value,
+        flow_id: &str,
     ) -> Result<Started, ApiError> {
         let Some(a) = adapter(id) else {
             if account.is_some() && auth::key_book(id).is_none() {
@@ -258,13 +258,16 @@ impl Routes {
                     "Only the primary account of this provider takes a key.",
                 ));
             }
-            result["kind"] = json!("api-key");
-            api_key_prompt(result);
+            let end = self.end(LIFETIME_MS);
             return Ok(Started {
                 kind: Kind::ApiKey,
-                lifetime: 900_000,
                 wait: 0,
                 listener: None,
+                flow: SignInFlow {
+                    // An Alibaba plan quota comes from **Connect cloud**, not from this key.
+                    instructions: lines(&["Enter the API key for this provider."]),
+                    ..SignInFlow::new(flow_id.into(), id.into(), SignInKind::ApiKey, end)
+                },
             });
         };
         let client = self.credentials.client(id).ok_or_else(|| {
@@ -274,30 +277,33 @@ impl Routes {
             )
         })?;
         if matches!(a, OAuth::Codex | OAuth::Copilot) {
-            self.start_device(a, client.id, result).await
+            self.start_device(id, a, client.id, flow_id).await
         } else {
-            self.start_pkce(id, a, client.id, result).await
+            self.start_pkce(id, a, client.id, flow_id).await
         }
     }
     /// Start a device-code sign-in.
     async fn start_device(
         &self,
+        id: &str,
         a: OAuth,
         client_id: &str,
-        result: &mut Value,
+        flow_id: &str,
     ) -> Result<Started, ApiError> {
         let request = auth::device_start(a, client_id, self.credentials.copilot_domain.as_deref())
             .map_err(|_| failed())?;
         let (code, body) = self.exchange(request, 15_000).await.map_err(|_| failed())?;
         let device = DeviceCode::parse(a, code, &body).map_err(|_| failed())?;
-        result["kind"] = json!("device");
-        result["url"] = json!(device.verification_uri);
-        result["verification_uri"] = json!(device.verification_uri);
-        result["user_code"] = json!(device.user_code);
-        result["interval_ms"] = json!(device.interval_ms);
+        let end = self.end(device.expires_in_ms.clamp(1, LIFETIME_MS));
         Ok(Started {
-            lifetime: device.expires_in_ms.clamp(1, 900_000),
             wait: device.interval_ms,
+            flow: SignInFlow {
+                url: Some(device.verification_uri.clone()),
+                verification_uri: Some(device.verification_uri.clone()),
+                user_code: Some(device.user_code.clone()),
+                interval_ms: Some(device.interval_ms),
+                ..SignInFlow::new(flow_id.into(), id.into(), SignInKind::Device, end)
+            },
             kind: Kind::Device(a, device),
             listener: None,
         })
@@ -308,7 +314,7 @@ impl Routes {
         id: &str,
         a: OAuth,
         client_id: &str,
-        result: &mut Value,
+        flow_id: &str,
     ) -> Result<Started, ApiError> {
         let challenge = Pkce::new(self.time.as_ref() as &dyn EntropyPort).map_err(|_| failed())?;
         let app = self.app_callbacks.contains(id);
@@ -317,41 +323,40 @@ impl Routes {
         } else {
             challenge
         };
-        result["kind"] = json!("pkce");
-        result["url"] = json!(
-            challenge
-                .authorize(a, client_id, None)
-                .map_err(|_| failed())?
-        );
-        result["redirect_uri"] = json!(challenge.redirect_uri(a).map_err(|_| failed())?);
+        let url = challenge
+            .authorize(a, client_id, None)
+            .map_err(|_| failed())?;
+        let redirect = challenge.redirect_uri(a).map_err(|_| failed())?;
         let listener = if !app && let Some(port) = callback_port(a) {
             (self.bind_callback)(port).await
         } else {
             None
         };
-        result["callback_mode"] = json!(if app {
-            "app"
-        } else if listener.is_some() {
-            "loopback"
+        let mode = if app {
+            CallbackMode::App
         } else {
-            "manual"
-        });
+            callback_mode(listener.as_ref())
+        };
         let instruction = if a == OAuth::Antigravity {
             "Sign in with Google in the browser, then return to Vis."
         } else {
             "Sign in to Anthropic in the browser, then return to Vis."
         };
-        result["instructions"] = if app {
-            json!([instruction])
+        let instructions = if app {
+            lines(&[instruction])
         } else {
-            json!([
-                instruction,
-                "If automatic return is unavailable, paste the final browser URL."
-            ])
+            lines(&[instruction, PASTE_URL])
         };
+        let end = self.end(LIFETIME_MS);
         Ok(Started {
+            flow: SignInFlow {
+                url: Some(url),
+                redirect_uri: Some(redirect.into()),
+                callback_mode: Some(mode),
+                instructions,
+                ..SignInFlow::new(flow_id.into(), id.into(), SignInKind::Pkce, end)
+            },
             kind: Kind::Pkce(a, challenge),
-            lifetime: 900_000,
             wait: 0,
             listener,
         })
@@ -365,21 +370,16 @@ impl Routes {
         let challenge = Pkce::new(entropy).map_err(|_| failed())?;
         let flow_id = random_tag().map_err(|_| failed())?;
         let listener = (self.bind_callback)(oauth::CALLBACK_PORT).await;
-        let end = self.time.wall_ms().saturating_add(900_000);
-        let result = json!({
-            "flow_id": flow_id,
-            "provider_id": id,
-            "kind": "pkce",
-            "purpose": "console",
-            "url": oauth::authorize_url(site, &challenge),
-            "redirect_uri": oauth::REDIRECT_URI,
-            "callback_mode": if listener.is_some() { "loopback" } else { "manual" },
-            "instructions": [
-                "Sign in to Alibaba Cloud in the browser, then return to Vis.",
-                "If automatic return is unavailable, paste the final browser URL."
-            ],
-            "expires_at": end,
-        });
+        let end = self.end(LIFETIME_MS);
+        let instruction = "Sign in to Alibaba Cloud in the browser, then return to Vis.";
+        let flow = SignInFlow {
+            purpose: Some(SignInPurpose::Console),
+            url: Some(oauth::authorize_url(site, &challenge)),
+            redirect_uri: Some(oauth::REDIRECT_URI.into()),
+            callback_mode: Some(callback_mode(listener.as_ref())),
+            instructions: lines(&[instruction, PASTE_URL]),
+            ..SignInFlow::new(flow_id.clone(), id.into(), SignInKind::Pkce, end)
+        };
         // The task looks up its flow, so the flow must be there before the task runs.
         let mut flows = self.flows.lock();
         let job = listener.map(|listener| {
@@ -400,7 +400,7 @@ impl Routes {
                 job,
             },
         );
-        Ok(result)
+        Ok(json!(flow))
     }
     /// Trade the code of a console sign-in for a session and save it.
     async fn finish_console(
@@ -442,7 +442,7 @@ impl Routes {
     async fn logout_console(&self, id: &str) -> Result<Value, ApiError> {
         let site = self.console_site_of(id).ok_or_else(no_console)?;
         let Some(session) = self.credentials.console_session(site) else {
-            return Ok(json!({"status":"not-authenticated"}));
+            return Ok(signed_out(false));
         };
         // Best effort: an unreachable Alibaba must not keep the sign-in here.
         let _ = self
@@ -458,7 +458,7 @@ impl Routes {
                 )
             })?;
         self.forget_console();
-        Ok(json!({"status":"logged-out"}))
+        Ok(signed_out(true))
     }
     async fn save_key(&self, id: &str, key: Option<String>) -> Result<bool, ApiError> {
         let mut config = self.current();
@@ -488,10 +488,8 @@ impl Routes {
     async fn save_access_key(&self, id: &str, pair: Option<[String; 2]>) -> Result<(), ApiError> {
         let mut config = self.current();
         let saved = config.providers.iter().any(|p| {
-            p.id == id
-                && ACCESS_KEY
-                    .iter()
-                    .any(|field| p.options.contains_key(*field))
+            let halves = [&p.options.access_key_id, &p.options.access_key_secret];
+            p.id == id && halves.into_iter().any(Option::is_some)
         });
         if pair.is_none() && !saved {
             return Ok(());
@@ -509,38 +507,33 @@ impl Routes {
             });
         }
         if let Some(entry) = config.providers.iter_mut().find(|p| p.id == id) {
-            for (field, value) in ACCESS_KEY.into_iter().zip(values) {
-                match value {
-                    Some(value) => entry.options.insert(field.into(), json!(value)),
-                    None => entry.options.remove(field),
-                };
-            }
+            [entry.options.access_key_id, entry.options.access_key_secret] = values;
         }
         self.configure(config);
         self.flush(id);
         Ok(())
     }
-    pub(super) async fn complete_manual(&self, input: &Value) -> Result<Value, ApiError> {
+    pub(super) async fn complete_manual(&self, input: &Step) -> Result<Value, ApiError> {
         let result = self.complete(input).await?;
-        if let Some(id) = text(&input["flow_id"])
+        if let Some(id) = &input.flow_id
             && let Some(flow) = self.flows.lock().get_mut(id)
         {
             flow.job.take();
         }
         Ok(result)
     }
-    async fn complete(&self, input: &Value) -> Result<Value, ApiError> {
+    async fn complete(&self, input: &Step) -> Result<Value, ApiError> {
         let _guard = self.mutation.lock().await;
-        let id = text(&input["flow_id"]).ok_or_else(flow_error)?;
+        let id = input.flow_id.as_deref().ok_or_else(flow_error)?;
         let (owner, kind) = self.flow(id)?;
         if let Kind::Confirm {
             oauth, token, same, ..
         } = &kind
         {
-            let account = match input["confirm"].as_str() {
-                Some("same") => Some(same.clone()),
-                Some("new") => self.flow_account(id),
-                _ => {
+            let account = match input.confirm {
+                Some(Confirm::Same) => Some(same.clone()),
+                Some(Confirm::New) => self.flow_account(id),
+                None => {
                     return Err(sdk_error(
                         "invalid-input",
                         "Answer whether this is the same account: same or new.",
@@ -552,9 +545,10 @@ impl Routes {
                 .await
                 .map_err(|_| failed())?;
             self.settle(id, &owner);
-            return Ok(json!({"status":"ok"}));
+            return Ok(answer(SignInStatus::Ok));
         }
-        let value = text(&input["input"])
+        let value = input.input.as_deref();
+        let value = value
             .ok_or_else(|| sdk_error("missing-input", "Enter the provider's sign-in response."))?;
         if value.len() > 8_192
             || (matches!(kind, Kind::ApiKey) && value.contains(char::is_whitespace))
@@ -585,7 +579,7 @@ impl Routes {
             Kind::Console(site, challenge) => {
                 self.finish_console(id, *site, challenge, value).await?;
             }
-            Kind::Done => return Ok(json!({"status":"ok"})),
+            Kind::Done => return Ok(answer(SignInStatus::Ok)),
             Kind::Error => return Err(failed()),
             Kind::Confirm { .. } => return self.poll(input),
             Kind::Device(..) => {
@@ -596,7 +590,7 @@ impl Routes {
             }
         }
         self.settle(id, &owner);
-        Ok(json!({"status":"ok"}))
+        Ok(answer(SignInStatus::Ok))
     }
     /// Save a sign-in, or hold it when another account has its workspace or
     /// organization id. Returns whether it was saved.
@@ -670,41 +664,34 @@ impl Routes {
         self.flush(owner);
     }
     async fn token(&self, a: OAuth, req: HttpRequest) -> Result<OAuthToken, ApiError> {
-        let (status, value) = self.exchange(req, 15_000).await.map_err(|_| failed())?;
-        let email = if a == OAuth::Antigravity
-            && (200..300).contains(&status)
-            && let Some(access) = value["access_token"].as_str()
-        {
-            let response = self
-                .exchange(auth::antigravity_userinfo(access), 4000)
-                .await
-                .ok();
-            response
-                .and_then(|(code, body)| auth::antigravity_email(code, &body).map(str::to_owned))
-        } else {
-            None
-        };
-        OAuthToken::parse(
-            a,
-            status,
-            &value,
-            None,
-            email.as_deref(),
-            self.time.wall_ms(),
-        )
-        .map_err(|_| failed())
+        let (status, body) = self.exchange(req, 15_000).await.map_err(|_| failed())?;
+        let mut token =
+            OAuthToken::parse(a, status, &body, None, self.time.wall_ms()).map_err(|_| failed())?;
+        if a == OAuth::Antigravity {
+            let request = auth::antigravity_userinfo(&token.access_token);
+            let answer = self.exchange(request, 4000).await.ok();
+            token.account = answer.and_then(|(code, body)| auth::antigravity_email(code, &body));
+        }
+        Ok(token)
     }
-    pub(super) fn poll(&self, input: &Value) -> Result<Value, ApiError> {
-        let id = text(&input["flow_id"]).ok_or_else(flow_error)?;
+    pub(super) fn poll(&self, input: &Step) -> Result<Value, ApiError> {
+        let id = input.flow_id.as_deref().ok_or_else(flow_error)?;
         let (_, kind) = self.flow(id)?;
-        Ok(match kind {
-            Kind::Done => json!({"status":"ok"}),
-            Kind::Error => json!({"status":"error","message":AUTH_FAILURE}),
-            Kind::Confirm { same, label, .. } => {
-                json!({"status":"confirm-account","account":same,"label":label})
+        Ok(json!(match kind {
+            Kind::Done => SignInAnswer::new(SignInStatus::Ok),
+            Kind::Error => SignInAnswer {
+                message: Nullable::Value(AUTH_FAILURE.into()),
+                ..SignInAnswer::new(SignInStatus::Error)
+            },
+            Kind::Confirm { same, label, .. } => SignInAnswer {
+                account: Some(same),
+                label: Some(label),
+                ..SignInAnswer::new(SignInStatus::ConfirmAccount)
+            },
+            Kind::ApiKey | Kind::Pkce(..) | Kind::Device(..) | Kind::Console(..) => {
+                SignInAnswer::new(SignInStatus::Pending)
             }
-            _ => json!({"status":"pending"}),
-        })
+        }))
     }
     async fn poll_device(&self, id: &str) -> Result<Option<u64>, ApiError> {
         let _guard = self.mutation.lock().await;
@@ -716,9 +703,9 @@ impl Routes {
         let request = device
             .poll(a, client.id, self.credentials.copilot_domain.as_deref())
             .map_err(|_| failed())?;
-        let (code, value) = self.exchange(request, 5_000).await.map_err(|_| failed())?;
+        let (code, body) = self.exchange(request, 5_000).await.map_err(|_| failed())?;
         let extra = if a == OAuth::Copilot {
-            match auth::copilot_poll(code, &value, Default::default(), self.time.wall_ms())
+            match auth::copilot_poll(code, &body, Default::default(), self.time.wall_ms())
                 .map_err(|_| failed())?
             {
                 DevicePoll::Authorized(token) => {
@@ -734,7 +721,7 @@ impl Routes {
                 DevicePoll::Pending { extra_wait_ms } => extra_wait_ms,
             }
         } else {
-            match auth::codex_poll(code, &value).map_err(|_| failed())? {
+            match auth::codex_poll(code, &body).map_err(|_| failed())? {
                 DevicePoll::Authorized(grant) => {
                     self.flow(id)?;
                     let token = self
@@ -754,9 +741,9 @@ impl Routes {
         &self,
         id: &str,
         account: &str,
-        input: &Value,
+        purpose: &Purpose,
     ) -> Result<Value, ApiError> {
-        if console_purpose(input)? {
+        if purpose.is_console()? {
             return Err(no_console());
         }
         let _guard = self.mutation.lock().await;
@@ -770,10 +757,10 @@ impl Routes {
         }
         .map_err(|_| upstream("logout-failed", "Could not remove the provider sign-in."))?;
         self.flush_account(id, account);
-        Ok(json!({"status":if cleared {"logged-out"} else {"not-authenticated"}}))
+        Ok(signed_out(cleared))
     }
-    pub(super) async fn logout(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
-        let console = console_purpose(input)?;
+    pub(super) async fn logout(&self, id: &str, purpose: &Purpose) -> Result<Value, ApiError> {
+        let console = purpose.is_console()?;
         let _guard = self.mutation.lock().await;
         self.cancel_owner(id);
         if console {
@@ -792,7 +779,7 @@ impl Routes {
         };
         self.configure(self.current());
         self.flush(id);
-        Ok(json!({"status":if cleared {"logged-out"} else {"not-authenticated"}}))
+        Ok(signed_out(cleared))
     }
 }
 
@@ -812,6 +799,14 @@ async fn device_loop(routes: Weak<Routes>, id: String, mut wait: u64) {
                 break;
             }
         }
+    }
+}
+
+/// How the browser returns to a sign-in that this gateway waits for.
+const fn callback_mode(listener: Option<&TcpListener>) -> CallbackMode {
+    match listener {
+        Some(_) => CallbackMode::Loopback,
+        None => CallbackMode::Manual,
     }
 }
 
@@ -836,11 +831,12 @@ async fn callback_loop(
         let id = id.clone();
         Box::pin(async move {
             let routes = routes.upgrade()?;
-            if routes
-                .complete(&json!({"flow_id":id,"input":input}))
-                .await
-                .is_ok()
-            {
+            let step = Step {
+                flow_id: Some(id.clone()),
+                input: Some(input),
+                confirm: None,
+            };
+            if routes.complete(&step).await.is_ok() {
                 Some(Outcome::Complete)
             } else {
                 routes.flow(&id).ok().map(|_| Outcome::Retry)

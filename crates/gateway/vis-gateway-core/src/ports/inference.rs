@@ -4,6 +4,7 @@ use crate::{ApiError, services::ApiFuture};
 use futures_core::Stream;
 use serde_json::{Value, json};
 use std::pin::Pin;
+use vis_contract::voice::{SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -74,7 +75,7 @@ pub enum SpeechBatch {
     Synthesize(SpeechWork),
 }
 
-pub type JobUpdates = Pin<Box<dyn Stream<Item = Value> + Send>>;
+pub type JobUpdates = Pin<Box<dyn Stream<Item = SpeechJob> + Send>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Residency {
@@ -375,11 +376,11 @@ pub trait Inference: Send + Sync {
         Box::pin(async { Ok(SpeechCatalog::default()) })
     }
 
-    fn speech_readiness(&self, _model: SpeechModel) -> ApiFuture<'_, Value> {
-        Box::pin(async { Ok(serde_json::json!({"status": "ready"})) })
+    fn speech_readiness(&self, _model: SpeechModel) -> ApiFuture<'_, SpeechModelState> {
+        Box::pin(async { Ok(SpeechModelState::new(SpeechModelStatus::Ready)) })
     }
 
-    fn prepare(&self, model: SpeechModel) -> ApiFuture<'_, Value> {
+    fn prepare(&self, model: SpeechModel) -> ApiFuture<'_, SpeechModelState> {
         self.speech_readiness(model)
     }
 
@@ -388,7 +389,7 @@ pub trait Inference: Send + Sync {
         None
     }
 
-    fn submit(&self, _work: SpeechBatch) -> ApiFuture<'_, Value> {
+    fn submit(&self, _work: SpeechBatch) -> ApiFuture<'_, SpeechJob> {
         unavailable()
     }
     fn synthesize(&self, _work: SpeechWork) -> ApiFuture<'_, Audio> {
@@ -396,7 +397,7 @@ pub trait Inference: Send + Sync {
     }
 
     // Job ids share a store across both directions. Keep direction on the row.
-    fn speech_job(&self, _id: String) -> ApiFuture<'_, Option<Value>> {
+    fn speech_job(&self, _id: String) -> ApiFuture<'_, Option<SpeechJob>> {
         none()
     }
     fn forget_speech_job(&self, _id: String) -> ApiFuture<'_, ()> {
@@ -410,18 +411,18 @@ pub trait Inference: Send + Sync {
         unavailable()
     }
 
-    fn voices(&self, _engine: String) -> ApiFuture<'_, Vec<Value>> {
+    fn voices(&self, _engine: String) -> ApiFuture<'_, Vec<SpeechVoice>> {
         Box::pin(async { Ok(Vec::new()) })
     }
-    fn import_voice(&self, _engine: String, _clip: VoiceClip) -> ApiFuture<'_, Value> {
+    fn import_voice(&self, _engine: String, _clip: VoiceClip) -> ApiFuture<'_, SpeechVoice> {
         unavailable()
     }
     fn update_voice(
         &self,
         _engine: String,
         _id: String,
-        _changes: Value,
-    ) -> ApiFuture<'_, Option<Value>> {
+        _changes: VoiceEdit,
+    ) -> ApiFuture<'_, Option<SpeechVoice>> {
         none()
     }
     fn forget_voice(&self, _engine: String, _id: String) -> ApiFuture<'_, bool> {

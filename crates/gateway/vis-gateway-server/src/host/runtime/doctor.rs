@@ -76,7 +76,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Vec<Message> {
     let gateway = Gateway {
         providers: config
             .as_ref()
-            .map(|config| checks::providers(&config.raw(), inputs.gateway)),
+            .map(|config| checks::providers(&config.providers(), inputs.gateway)),
         speech: checks::speech(inputs.gateway),
     };
     rt.block_on(run_async(inputs, config, gateway))
@@ -105,6 +105,9 @@ async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway
     let user = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| inputs.home.to_owned());
+    // When the sandbox of a session does not read, the config notices say why.
+    let sandbox = config.as_ref().and_then(|config| config.sandboxes().ok());
+    let sandbox = sandbox.unwrap_or_default().session;
     let mut out = checks::system(inputs.db);
     if cfg!(target_os = "linux") {
         use vis_guest::jail::userns;
@@ -113,13 +116,12 @@ async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway
         out.extend(checks::jail(&namespaces, landlock));
         #[cfg(unix)]
         if landlock && matches!(namespaces, userns::Namespaces::Unavailable(_)) {
-            let raw = config.as_ref().map_or(Value::Null, Config::raw);
-            out.extend(checks::rootless_jail(&raw, inputs.root, &user));
+            out.extend(checks::rootless_jail(&sandbox, inputs.root, &user));
         }
     }
     if let Some(config) = &config {
         out.extend(checks::config(&crate::config::host_notices(config)));
-        out.extend(checks::mounts(&config.raw(), inputs.root, &user));
+        out.extend(checks::mounts(&sandbox, inputs.root, &user));
     }
     out.extend(gateway.providers.into_iter().flatten());
     out.extend(gateway.speech);
@@ -235,10 +237,7 @@ async fn inspect(home: &Path, root: &Path, config: Option<&Config>) -> io::Resul
         },
     )
     .await?;
-    let loaded: Vec<_> = declarations
-        .iter()
-        .filter_map(|row| row["name"].as_str().map(str::to_owned))
-        .collect();
+    let loaded: Vec<_> = declarations.iter().map(|row| row.name.clone()).collect();
     out.extend(messages(&loaded, &failed));
     Ok(out)
 }

@@ -1,7 +1,7 @@
 //! Session View routes. Resolve the scope before using any View state.
 
 use super::{
-    common::{not_found, path_id, valid_uuid},
+    common::{answer, not_found, path_id, valid_uuid},
     events::{self, no_caller, nonnegative_sdk_query},
 };
 use crate::{
@@ -9,12 +9,17 @@ use crate::{
     events::ViewReader,
     services::ApiFuture,
     views::{
-        EntryRef, Owner, invalid, invalid_patch, invalid_view, log_page_size, matches_view,
-        nonblank, term,
+        Answer, Command, Ending, EntryRef, Envelope, Exact, Form, FormOpening, Opening, Owner,
+        Patch, PatchBody, Reply, Sent, empty_page, fields, invalid_patch, invalid_view,
+        log_page_size, matches_view, patches_json,
     },
 };
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use vis_contract::view::{
+    AppScope, Placement, SubmissionStep, ViewClose, ViewReply, ViewValidation, ViewWatch,
+};
 
 pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
     (
@@ -163,7 +168,7 @@ pub(super) async fn owned_reader(
         .views()
         .load(gw, sid.as_deref(), &path_id(p.clone(), "view-id"))
         .await?
-        .filter(|e| !e.is_input() && e.is_owned(&owner))
+        .filter(|e| e.is_owned(&owner))
         .ok_or_else(unknown_owner)?;
     Ok(gw.views().reader(entry, gw.ports().clock.clone()))
 }
@@ -196,19 +201,20 @@ pub(super) async fn live_list(
     sid: Option<&str>,
 ) -> Result<Value, ApiError> {
     let (placement, archived, summary) = live_filters(req, sid.is_some())?;
-    let rows = gw
-        .views()
-        .list(gw, sid, placement.as_deref(), archived, summary)
-        .await?;
-    Ok(json!({"views":rows}))
+    let views = gw.views().list(gw, sid, placement, archived, summary);
+    let views = Value::Array(views.await?);
+    Ok(Value::Object(
+        [("views".to_owned(), views)].into_iter().collect(),
+    ))
 }
 
 pub(super) fn live_filters(
     req: &Request,
     has_session: bool,
-) -> Result<(Option<String>, bool, bool), ApiError> {
-    let placement = has_session.then(|| req.query_str("placement")).flatten();
-    if placement.as_ref().is_some_and(|s| !term("placement", s)) {
+) -> Result<(Option<Placement>, bool, bool), ApiError> {
+    let word = has_session.then(|| req.query_str("placement")).flatten();
+    let placement = word.as_deref().and_then(Placement::from_wire);
+    if word.is_some() && placement.is_none() {
         return Err(bad("placement must be one of attachment, inline, panel"));
     }
     let archived = list_flag(req, "archived")?;
@@ -230,13 +236,7 @@ async fn readable(gw: &Gateway, p: Params<'_>, action: bool) -> Result<EntryRef,
     gw.views()
         .load(gw, sid.as_deref(), &key)
         .await?
-        .filter(|e| {
-            if e.is_input() {
-                action && e.is_open()
-            } else {
-                e.is_open() || e.is_app()
-            }
-        })
+        .filter(|e| e.is_open() || e.is_app())
         .ok_or_else(|| unknown_view(&id))
 }
 
@@ -254,11 +254,12 @@ pub(super) fn read<'a>(
             }
             _ => return Err(bad("since must be a whole number from 0")),
         };
-        let mut answer = entry.answer(since);
-        if let Some(view) = answer.get_mut("view") {
-            *view = gw.views().shown_one(gw, view.take()).await;
-        }
-        Ok(Response::json(200, &answer))
+        let (key, value) = match entry.answer(since) {
+            Answer::Patches(patches) => ("patches", patches_json(&patches)),
+            Answer::View(view) => ("view", gw.views().shown_one(gw, *view).await),
+        };
+        let body = [(key.to_owned(), value)].into_iter().collect();
+        Ok(Response::json(200, &Value::Object(body)))
     })
 }
 
@@ -268,12 +269,15 @@ pub(super) fn action<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        let id = path_id(p.clone(), "view-id");
+        let form = scope(&p)?.and_then(|sid| gw.views().open_form_of(&sid, &id));
+        if let Some(form) = form {
+            let body = req.body_json().await?;
+            return answer(200, gw.views().answer_form(gw, &form, body).await?);
+        }
         let entry = readable(gw, p, true).await?;
         let body = req.body_json().await?;
-        Ok(Response::json(
-            200,
-            &gw.views().action(gw, &entry, body).await?,
-        ))
+        answer(200, gw.views().action(gw, &entry, body).await?)
     })
 }
 
@@ -300,12 +304,11 @@ fn log<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             .views()
             .load(gw, sid.as_deref(), &id.to_ascii_lowercase())
             .await?;
-        let out = row.map_or_else(|| {
-            let mut out = json!({"node_id":node,"from":from,"matched":0,"total":0,"lines":[],"line_numbers":[]});
-            if !query.is_empty() { out["page_offsets"] = json!([(from > 0).then(||from.saturating_sub(limit)),Value::Null]); }
-            out
-        },|v| v.log(&node,from,limit,&query));
-        Ok(Response::json(200, &out))
+        let page = match row {
+            Some(entry) => entry.log(&node, from, limit, &query),
+            None => empty_page(&node, from, limit, &query),
+        };
+        answer(200, page)
     })
 }
 
@@ -313,85 +316,70 @@ fn open_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture
     Box::pin(async move {
         let owner = caller(gw, req)?;
         let body = req.body_json().await?;
-        if !open_fields(&body)
-            || !keys(
-                &body,
-                &[
-                    "title",
-                    "description",
-                    "nodes",
-                    "submit_label",
-                    "cancel_label",
-                    "is_cancellable",
-                    "timeout_ms",
-                ],
-            )
-            || !optional(&body, "is_cancellable", Value::is_boolean)
-            || !optional(&body, "timeout_ms", number)
-            || ["description", "submit_label", "cancel_label"]
-                .iter()
-                .any(|k| !optional(&body, k, |v| nonblank(v).is_some()))
-        {
-            return Err(bad("Check the SDK request arguments."));
+        let is_known = keys(
+            &body,
+            &[
+                "title",
+                "description",
+                "nodes",
+                "submit_label",
+                "cancel_label",
+                "is_cancellable",
+                "timeout_ms",
+            ],
+        );
+        let opening: FormOpening = fields(body);
+        if !is_known || !opening.is_strict() {
+            return Err(bad(ARGUMENTS));
         }
         let sid = sdk_scope(gw, &p).await?.ok_or_else(sdk_session_not_found)?;
-        Ok(Response::json(
-            201,
-            &gw.views().open_input(gw, &sid, owner, body).await?,
-        ))
+        let form = gw.views().open_form(gw, &sid, owner, opening, None).await?;
+        answer(201, json!({"request_id":form.id()}))
     })
 }
 
-async fn input_receipt(gw: &Gateway, req: &Request, p: Params<'_>) -> Result<EntryRef, ApiError> {
+async fn owned_form(gw: &Gateway, req: &Request, p: Params<'_>) -> Result<Arc<Form>, ApiError> {
     let owner = caller(gw, req)?;
     let sid = sdk_scope(gw, &p).await?.ok_or_else(sdk_session_not_found)?;
     gw.views()
-        .input_owned(&sid, &path_id(p.clone(), "view-id"), &owner)
+        .owned_form(&sid, &path_id(p.clone(), "view-id"), &owner)
         .ok_or_else(unknown_owner)
 }
 
 fn read_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let entry = input_receipt(gw, req, p).await?;
-        Ok(Response::json(
-            200,
-            &gw.views().input_answer(gw, &entry, wait_ms(req)?).await?,
-        ))
+        let form = owned_form(gw, req, p).await?;
+        let given = gw.views().form_answer(gw, &form, wait_ms(req)?).await;
+        answer(200, json!({"answer":given}))
     })
 }
 
 fn cancel_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let entry = input_receipt(gw, req, p).await?;
-        Ok(Response::json(
-            200,
-            &gw.views().cancel_input(gw, &entry).await?,
-        ))
+        let form = owned_form(gw, req, p).await?;
+        gw.views().interrupt_form(gw, &form).await?;
+        answer(200, json!({}))
     })
 }
 
 fn wait_ms(req: &Request) -> Result<u64, ApiError> {
     Ok(nonnegative_sdk_query(req, "wait_ms")?.min(30_000))
 }
-fn string(v: &Value) -> bool {
-    v.is_string()
-}
-fn number(v: &Value) -> bool {
-    v.as_u64().is_some_and(|n| n <= i64::MAX as u64)
-}
-fn objects(v: &Value) -> bool {
-    v.as_array()
-        .is_some_and(|a| !a.is_empty() && a.iter().all(Value::is_object))
-}
-fn open_fields(b: &Value) -> bool {
-    b["title"].as_str().is_some_and(|s| !s.is_empty()) && objects(&b["nodes"])
-}
+
+const ARGUMENTS: &str = "Check the SDK request arguments.";
+
 fn keys(b: &Value, allowed: &[&str]) -> bool {
     b.as_object()
         .is_some_and(|b| b.keys().all(|k| allowed.contains(&k.as_str())))
 }
-fn optional(b: &Value, k: &str, test: impl FnOnce(&Value) -> bool) -> bool {
-    b.get(k).is_none_or(test)
+
+/// The body of an SDK request. It has only the keys of its type.
+fn exact<T: Serialize + DeserializeOwned>(body: Value) -> Result<T, ApiError> {
+    let body = body.is_object().then(|| serde_json::from_value(body));
+    match body {
+        Some(Ok(Exact(body))) => Ok(body),
+        Some(Err(_)) | None => Err(bad(ARGUMENTS)),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -411,121 +399,65 @@ enum Op {
 }
 
 impl Op {
-    fn needs_body(self) -> bool {
-        matches!(
-            self,
-            Self::Open
-                | Self::Patch
-                | Self::End
-                | Self::Reply
-                | Self::Submission
-                | Self::Validated
-                | Self::Watch
-        )
-    }
-
-    fn valid(self, b: &Value) -> bool {
-        let validators = optional(b, "validators", |v| {
-            v.as_array().is_some_and(|list| {
-                list.len() <= 64
-                    && list
-                        .iter()
-                        .all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-            })
-        });
-        match self {
-            Self::Open => {
-                open_fields(b)
-                    && validators
-                    && optional(b, "key", |v| {
-                        v.is_null() || v.as_str().is_some_and(|s| !s.is_empty())
-                    })
-                    && optional(b, "placement", |v| {
-                        matches!(v.as_str(), Some("session" | "global" | "attachment"))
-                    })
-            }
+    /// The command in an SDK request. `None` opens a view.
+    async fn read(self, req: &Request, p: &Params<'_>) -> Result<Option<Command>, ApiError> {
+        let body = req.body_json();
+        Ok(Some(match self {
+            Self::Open => return Ok(None),
             Self::Patch => {
-                validators
-                    && ((keys(b, &["nodes", "validators"]) && objects(&b["nodes"]))
-                        || (keys(b, &["ops", "validators"])
-                            && b["ops"].as_array().is_some_and(|a| {
-                                !a.is_empty()
-                                    && a.iter().all(|v| {
-                                        matches_view("live_op", v)
-                                            || (v["op"] == "add-node"
-                                                && v["node_spec"].is_object()
-                                                && keys(v, &["op", "node_spec", "after"])
-                                                && optional(v, "after", |v| {
-                                                    v.is_null() || nonblank(v).is_some()
-                                                }))
-                                    })
-                            })))
+                let body = body.await?;
+                let is_known = keys(&body, &["nodes", "ops", "validators"]);
+                let body: PatchBody = fields(body);
+                if !is_known || !body.is_strict() {
+                    return Err(bad(ARGUMENTS));
+                }
+                Command::Patch(Patch::read(body).map_err(|_| bad(ARGUMENTS))?)
             }
-            Self::End => {
-                keys(
-                    b,
-                    &[
-                        "reason",
-                        "summary",
-                        "error",
-                        "artifact_id",
-                        "model_result",
-                        "selection_snapshots",
-                    ],
-                ) && b.as_object().is_some_and(|m| {
-                    m.iter().all(|(k, v)| {
-                        if k == "selection_snapshots" {
-                            v.is_object()
-                        } else {
-                            string(v)
-                        }
-                    })
-                })
-            }
+            Self::Close => Command::Close(Ending::try_from(ViewClose::default())?),
+            Self::End => Command::Close(exact::<ViewClose>(body.await?)?.try_into()?),
+            Self::State => Command::State,
+            Self::Archive => Command::Archive,
             Self::Reply => {
-                keys(
-                    b,
-                    &[
-                        "node_id",
-                        "body",
-                        "thread_id",
-                        "item_id",
-                        "submission_id",
-                        "anchor",
-                    ],
-                ) && string(&b["node_id"])
-                    && string(&b["body"])
-                    && b.as_object().is_some_and(|m| {
-                        m.iter().all(|(k, v)| {
-                            if k == "anchor" {
-                                matches_view("anchor", v)
-                            } else {
-                                string(v)
-                            }
-                        })
-                    })
+                let reply: ViewReply = exact(body.await?)?;
+                let anchor = reply.anchor.as_ref();
+                if anchor.is_some_and(|anchor| !matches_view("anchor", &json!(anchor))) {
+                    return Err(bad(ARGUMENTS));
+                }
+                Command::Reply(Reply::from(reply))
             }
-            Self::Submission => {
-                keys(b, &["submission_id", "status", "note"])
-                    && string(&b["submission_id"])
-                    && b["status"]
-                        .as_str()
-                        .is_some_and(|s| term("submission_status", s))
-                    && optional(b, "note", string)
-            }
+            Self::Submission => Command::Submission(exact::<SubmissionStep>(body.await?)?),
             Self::Validated => {
-                keys(b, &["request_id", "errors"])
-                    && b["request_id"].as_str().is_some_and(|s| !s.is_empty())
-                    && b["errors"]
-                        .as_object()
-                        .is_some_and(|m| m.values().all(string))
+                let verdict: ViewValidation = exact(body.await?)?;
+                if verdict.request_id.is_empty() {
+                    return Err(bad(ARGUMENTS));
+                }
+                Command::Validated(verdict)
             }
             Self::Watch => {
-                keys(b, &["after", "after_seq"]) && number(&b["after"]) && number(&b["after_seq"])
+                let since: ViewWatch = exact(body.await?)?;
+                if [since.after, since.after_seq]
+                    .iter()
+                    .any(|n| !is_number(*n))
+                {
+                    return Err(bad(ARGUMENTS));
+                }
+                Command::Watch(since)
             }
-            _ => true,
-        }
+            Self::Unwatch | Self::WatchResult => {
+                let is_cancelled = self == Self::Unwatch;
+                Command::WatchResult {
+                    id: path_id(p.clone(), "watch-id"),
+                    wait_ms: if is_cancelled { 0 } else { wait_ms(req)? },
+                    is_cancelled,
+                }
+            }
+        }))
     }
+}
+
+/// The contract has signed numbers.
+fn is_number(n: u64) -> bool {
+    i64::try_from(n).is_ok()
 }
 
 async fn producer(
@@ -533,102 +465,49 @@ async fn producer(
     req: &Request,
     p: Params<'_>,
     op: Op,
-    body: Option<Value>,
 ) -> Result<Response, ApiError> {
     let owner = caller(gw, req)?;
-    let mut body = if let Some(body) = body {
-        body
-    } else if op.needs_body() {
-        req.body_json().await?
-    } else {
-        json!({})
+    let command = op.read(req, &p).await;
+    let Some(command) = command.map_err(ApiError::sdk_view_refusal)? else {
+        let body = req.body_json().await?;
+        return open_sdk(gw, owner, &p, body).await;
     };
-    if !op.valid(&body) {
-        return Err(bad("Check the SDK request arguments."));
-    }
     let sid = sdk_scope(gw, &p).await?;
-    if op == Op::Open {
-        let validators = json!({"validators":body["validators"]});
-        let fields = body
-            .as_object_mut()
-            .ok_or_else(|| bad("Check the SDK request arguments."))?;
-        for k in [
-            "session_id",
-            "scope",
-            "channel_id",
-            "channel_ids",
-            "validators",
-        ] {
-            fields.shift_remove(k);
-        }
-        if sid.is_none() {
-            fields.insert("placement".into(), json!("attachment"));
-            fields.insert("scope".into(), json!("global"));
-        } else if fields.get("placement").is_none_or(|v| v == "session") {
-            fields.insert("placement".into(), json!("panel"));
-        }
-        if fields.get("key").is_none_or(Value::is_null) {
-            fields.insert("key".into(), json!(crate::views::id(gw)?));
-        }
-        let answer = gw
-            .views()
-            .open_live(gw, sid.as_deref(), owner, body, &validators)
-            .await
-            .map_err(ApiError::sdk_view_refusal)?;
-        return Ok(Response::json(
-            if sid.is_none() { 201 } else { 200 },
-            &answer,
-        ));
-    }
     let entry = gw
         .views()
-        .load(gw, sid.as_deref(), &path_id(p.clone(), "view-id"))
+        .load(gw, sid.as_deref(), &path_id(p, "view-id"))
         .await?
-        .filter(|e| !e.is_input() && e.is_owned(&owner))
+        .filter(|e| e.is_owned(&owner))
         .ok_or_else(unknown_owner)?;
-    let id = path_id(p, "watch-id");
-    let answer = operation(gw, req, entry, op, body, &id)
-        .await
-        .map_err(ApiError::sdk_view_refusal)?;
-    Ok(Response::json(200, &answer))
+    let done = gw.views().run(gw, entry, command).await;
+    Ok(Response::json(
+        200,
+        &done.map_err(ApiError::sdk_view_refusal)?,
+    ))
 }
 
-async fn operation(
+async fn open_sdk(
     gw: &Gateway,
-    req: &Request,
-    entry: EntryRef,
-    op: Op,
+    owner: Owner,
+    p: &Params<'_>,
     body: Value,
-    id: &str,
-) -> Result<Value, ApiError> {
-    let state = gw.views();
-    match op {
-        // The producer handles Open before it loads an entry.
-        Op::Open => Err(bad("Check the SDK request arguments.")),
-        Op::Patch => state.patch(gw, &entry, body).await,
-        Op::Close | Op::End => state.close(gw, &entry, &body, false).await,
-        Op::State => Ok(entry.state()),
-        Op::Reply => state.reply(gw, &entry, &body).await,
-        Op::Submission => state.submission(gw, &entry, &body).await,
-        Op::Archive => state.archive(gw, &entry).await,
-        Op::Validated => state.validate(gw, &entry, &body),
-        Op::Watch => {
-            let (Some(after), Some(after_seq)) =
-                (body["after"].as_u64(), body["after_seq"].as_u64())
-            else {
-                return Err(invalid_patch(
-                    "watch after and after_seq must be nonnegative integers",
-                ));
-            };
-            state.watch(gw, entry, after, after_seq)
-        }
-        Op::Unwatch | Op::WatchResult => {
-            let ms = if op == Op::Unwatch { 0 } else { wait_ms(req)? };
-            Ok(state
-                .watch_result(gw, &entry, id, ms, op == Op::Unwatch)
-                .await)
-        }
+) -> Result<Response, ApiError> {
+    let opening = Opening::read(body).filter(Opening::is_strict);
+    let mut opening = opening.ok_or_else(|| bad(ARGUMENTS))?;
+    let sid = sdk_scope(gw, p).await?;
+    opening.place_for_sdk(sid.is_some());
+    if opening.key.is_empty() {
+        opening.key = crate::views::id(gw)?.into();
     }
+    let opened = gw
+        .views()
+        .open_live(gw, sid.as_deref(), owner, opening)
+        .await;
+    let status = if sid.is_none() { 201 } else { 200 };
+    Ok(Response::json(
+        status,
+        &opened.map_err(ApiError::sdk_view_refusal)?,
+    ))
 }
 
 macro_rules! route {
@@ -638,7 +517,7 @@ macro_rules! route {
             req: &'a Request,
             p: Params<'a>,
         ) -> ApiFuture<'a, Response> {
-            Box::pin(producer(gw, req, p, Op::$op, None))
+            Box::pin(producer(gw, req, p, Op::$op))
         }
     };
 }
@@ -655,11 +534,31 @@ route!(watch, Watch);
 route!(unwatch, Unwatch);
 route!(watch_result, WatchResult);
 
+fn door_refused(status: u16, text: &str) -> ApiError {
+    public(status, "vis/view-app-door-refused", text)
+}
+
+/// `^[a-z0-9][a-z0-9._-]{0,63}$`
+fn is_owner_name(name: &str) -> bool {
+    let is_word = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    let is_part = |byte: u8| is_word(byte) || b"._-".contains(&byte);
+    (1..=64).contains(&name.len())
+        && name.bytes().next().is_some_and(is_word)
+        && name.bytes().all(is_part)
+}
+
 pub(super) fn app_door<'a>(
     gw: &'a Gateway,
     req: &'a Request,
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
+    /// The body of an app that opens or runs a view through the gateway.
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Door {
+        owner: Sent<String>,
+        envelope: Sent<Value>,
+    }
     Box::pin(async move {
         let body = req.body_json().await?;
         let sid = scope(&p)?;
@@ -668,8 +567,9 @@ pub(super) fn app_door<'a>(
         {
             return Err(not_found("session", id));
         }
-        if sid.is_none() && body.get("envelope").is_none() {
-            return producer(gw, req, p, Op::Open, Some(body)).await;
+        let has_envelope = body.get("envelope").is_some();
+        if sid.is_none() && !has_envelope {
+            return open_sdk(gw, caller(gw, req)?, &p, body).await;
         }
         if sid.is_none() && req.is_owned_stdio() {
             return Err(public(
@@ -678,126 +578,110 @@ pub(super) fn app_door<'a>(
                 "The host uses a live producer request",
             ));
         }
-        let envelope = &body["envelope"];
-        if !envelope.is_object() {
-            return Err(bad(
-                "the body must be {\"owner\": name, \"envelope\": {...}}",
-            ));
-        }
-        let owner = body["owner"].as_str().filter(|s| {
-            (1..=64).contains(&s.len()) && s.bytes().enumerate().all(|(i,b)| b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && b"._-".contains(&b)))
-        }).ok_or_else(|| invalid("vis/view-app-door-refused","owner must match [a-z0-9][a-z0-9._-]{0,63}: a lowercase letter or digit, then up to 63 of a-z 0-9 . _ -"))?;
-        let owner = Owner::AppDoor(owner.to_owned());
-        let verb = nonblank(&envelope["op"]).unwrap_or("open");
+        let door: Door = fields(body);
+        let envelope = door.envelope.into_value().filter(Value::is_object);
+        let envelope = envelope
+            .ok_or_else(|| bad("the body must be {\"owner\": name, \"envelope\": {...}}"))?;
+        let owner = door.owner.into_value().filter(|name| is_owner_name(name));
+        let owner = owner.ok_or_else(|| {
+            door_refused(400, "owner must match [a-z0-9][a-z0-9._-]{0,63}: a lowercase letter or digit, then up to 63 of a-z 0-9 . _ -")
+        })?;
+        let owner = Owner::AppDoor(owner);
+        let envelope: Envelope = fields(envelope);
+        let verb = envelope.op.text().unwrap_or("open").to_owned();
         let answer = if verb == "open" {
-            let mut view = envelope["view"].clone();
-            if view["placement"] != "attachment" {
-                return Err(invalid_view(
-                    "the gateway app door opens only apps: placement \"attachment\"",
-                ));
-            }
-            if nonblank(&view["session_id"]).is_some_and(|id| sid.as_deref() != Some(id)) {
-                return Err(public(
-                    403,
-                    "vis/view-app-door-refused",
-                    "The caller does not own this app.",
-                ));
-            }
-            if sid.is_some() && view["scope"] == "global" {
-                return Err(invalid(
-                    "vis/view-app-door-refused",
-                    "open a global app through POST /v1/apps",
-                ));
-            }
-            if sid.is_none() {
-                view["scope"] = json!("global");
-            }
-            gw.views()
-                .open_live(gw, sid.as_deref(), owner, view, envelope)
-                .await?
+            open_app(gw, sid.as_deref(), owner, envelope).await?
         } else {
-            let id = nonblank(&envelope["view_id"]).ok_or_else(|| {
-                invalid_patch(format!(
-                    "a live {verb} names no view_id — pass the id `open` answered"
-                ))
-            })?;
-            let entry = gw.views().load(gw, sid.as_deref(), id).await?;
-            let entry = if let Some(entry) = entry.filter(|e| e.is_app()) {
-                entry
-            } else {
-                return Err(invalid_patch(format!(
-                    "a live {verb} needs an app — {id} is no app"
-                )));
-            };
-            if !entry.is_owned(&owner) {
-                return Err(public(
-                    403,
-                    "vis/view-app-door-refused",
-                    "The caller does not own this app.",
-                ));
-            }
-            let (op, body) = match verb {
-                "patch" => {
-                    let mut patch = if let Some(nodes) = envelope.get("nodes") {
-                        json!({"nodes":nodes})
-                    } else {
-                        envelope["patch"].clone()
-                    };
-                    if let Some(v) = envelope.get("validators")
-                        && patch.is_object()
-                    {
-                        patch["validators"] = v.clone();
-                    }
-                    (Op::Patch, patch)
-                }
-                "close" => (
-                    Op::End,
-                    envelope.get("ending").cloned().unwrap_or(json!({})),
-                ),
-                "state" => (Op::State, json!({})),
-                "watch" => (Op::Watch, envelope.clone()),
-                "watch_result" | "unwatch" => {
-                    let ms = envelope["timeout_ms"].as_u64().unwrap_or(0);
-                    if ms > 30_000 {
-                        return Err(invalid_patch("watch_result timeout_ms must be 0..30000"));
-                    }
-                    let watch = envelope["watch_id"].as_str().unwrap_or_default();
-                    let answer = gw
-                        .views()
-                        .watch_result(gw, &entry, watch, ms, verb == "unwatch")
-                        .await;
-                    return Ok(Response::json(200, &answer));
-                }
-                "validated" => (Op::Validated, envelope.clone()),
-                "archive" => (Op::Archive, json!({})),
-                "reply" => (Op::Reply, envelope.clone()),
-                "submission" => (Op::Submission, envelope.clone()),
-                "events" => {
-                    let ms = envelope["timeout_ms"].as_u64().unwrap_or(0);
-                    if ms > 30_000 {
-                        return Err(invalid(
-                            "vis/view-app-door-refused",
-                            "events timeout_ms must be at most 30000 on the gateway app door",
-                        ));
-                    }
-                    let after = envelope["after"].as_u64().unwrap_or(0);
-                    let reader = gw.views().reader(entry, gw.ports().clock.clone());
-                    let mut page = reader
-                        .read(after, ms, envelope["public_only"] == true)
-                        .await?;
-                    page["view_id"] = json!(id);
-                    return Ok(Response::json(200, &page));
-                }
-                _ => {
-                    return Err(ApiError::new(
-                        400,
-                        "vis/view-unknown-live-op",
-                        format!("unknown live view op {verb:?}"),
-                    ));
-                }
-            };
-            operation(gw, req, entry, op, body, "").await?
+            run_app(gw, sid.as_deref(), &owner, &verb, envelope).await?
         };
         Ok(Response::json(200, &answer))
     })
+}
+
+async fn open_app(
+    gw: &Gateway,
+    sid: Option<&str>,
+    owner: Owner,
+    envelope: Envelope,
+) -> Result<Value, ApiError> {
+    let opening = Opening::read(envelope.view).filter(Opening::is_app);
+    let mut opening = opening.ok_or_else(|| {
+        invalid_view("the gateway app door opens only apps: placement \"attachment\"")
+    })?;
+    if opening.session_id.text().is_some_and(|id| sid != Some(id)) {
+        return Err(door_refused(403, "The caller does not own this app."));
+    }
+    if sid.is_some() && opening.is_global() {
+        let text = "open a global app through POST /v1/apps";
+        return Err(door_refused(400, text));
+    }
+    if sid.is_none() {
+        opening.scope = Sent::Value(AppScope::Global);
+    }
+    opening.validators = envelope.validators;
+    gw.views().open_live(gw, sid, owner, opening).await
+}
+
+async fn run_app(
+    gw: &Gateway,
+    sid: Option<&str>,
+    owner: &Owner,
+    verb: &str,
+    envelope: Envelope,
+) -> Result<Value, ApiError> {
+    let id = envelope.view_id.text().map(str::to_owned).ok_or_else(|| {
+        invalid_patch(format!(
+            "a live {verb} names no view_id — pass the id `open` answered"
+        ))
+    })?;
+    let entry = gw.views().load(gw, sid, &id).await?;
+    let entry = entry
+        .filter(|entry| entry.is_app())
+        .ok_or_else(|| invalid_patch(format!("a live {verb} needs an app — {id} is no app")))?;
+    if !entry.is_owned(owner) {
+        return Err(door_refused(403, "The caller does not own this app."));
+    }
+    let wait_ms = envelope.timeout_ms.value().copied().unwrap_or_default();
+    let is_short = wait_ms <= 30_000;
+    let command = match verb {
+        "watch" => {
+            let (after, after_seq) = (envelope.after.value(), envelope.after_seq.value());
+            let since = after.zip(after_seq);
+            let (after, after_seq) = since.ok_or_else(|| {
+                invalid_patch("watch after and after_seq must be nonnegative integers")
+            })?;
+            Some(Command::Watch(ViewWatch {
+                after: *after,
+                after_seq: *after_seq,
+            }))
+        }
+        "watch_result" | "unwatch" => {
+            if !is_short {
+                return Err(invalid_patch("watch_result timeout_ms must be 0..30000"));
+            }
+            Some(Command::WatchResult {
+                id: envelope.watch_id.into_value().unwrap_or_default(),
+                wait_ms,
+                is_cancelled: verb == "unwatch",
+            })
+        }
+        "events" => {
+            if !is_short {
+                let text = "events timeout_ms must be at most 30000 on the gateway app door";
+                return Err(door_refused(400, text));
+            }
+            let after = envelope.after.value().copied().unwrap_or_default();
+            let is_public = envelope.public_only.value() == Some(&true);
+            let reader = gw.views().reader(entry, gw.ports().clock.clone());
+            let mut page = reader.read(after, wait_ms, is_public).await?;
+            page.view_id = Some(id);
+            return Ok(json!(page));
+        }
+        _ => envelope.command(verb)?,
+    };
+    let command = command.ok_or_else(|| {
+        let text = format!("unknown live view op {verb:?}");
+        ApiError::new(400, "vis/view-unknown-live-op", text)
+    })?;
+    gw.views().run(gw, entry, command).await
 }

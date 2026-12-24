@@ -1,75 +1,187 @@
 //! Convert an operator value to the type of its input field.
 
+use crate::views::node::{Kind, Node};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
-pub(super) fn value(field: &Value, raw: &Value) -> Result<Value, String> {
-    let required = field["is_required"] == true;
-    match field["type"].as_str() {
-        Some("checkbox") => {
-            let value = match raw {
-                Value::Null => false,
-                Value::Bool(value) => *value,
-                Value::Number(number) if number.as_u64() == Some(1) => true,
-                Value::Number(number) if number.as_u64() == Some(0) => false,
-                Value::String(s) if s.eq_ignore_ascii_case("true") || s == "1" => true,
-                Value::String(s) if s.eq_ignore_ascii_case("false") || s == "0" => false,
-                _ => return Err("must be true or false".into()),
-            };
-            if required && !value {
-                Err("must be checked".into())
-            } else {
+/// One input of a form.
+pub(super) struct Field {
+    pub(super) id: String,
+    pub(super) is_secret: bool,
+    pub(super) default: Option<Value>,
+    is_required: bool,
+    form: Form,
+}
+
+enum Form {
+    Checkbox,
+    Choice(Choice),
+    Range(Range),
+    Datetime(Datetime),
+    Otp(Length),
+    Text { is_multiline: bool, length: Length },
+}
+
+struct Choice {
+    allowed: Vec<String>,
+    is_multiple: bool,
+    /// A select refuses an option that comes twice.
+    is_select: bool,
+}
+
+struct Range {
+    min: f64,
+    max: f64,
+    is_whole: bool,
+}
+
+struct Datetime {
+    mode: Mode,
+    min: Option<String>,
+    max: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    #[default]
+    Date,
+    Time,
+    Datetime,
+}
+
+#[derive(Clone, Copy)]
+struct Length {
+    min: Option<u64>,
+    max: Option<u64>,
+}
+
+/// The keys of an input node that say which values fit. The node passed its contract check.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Keys {
+    options: Vec<Choosable>,
+    is_multiple: bool,
+    mode: Mode,
+    /// A number, or the text of a date.
+    min: Option<Value>,
+    max: Option<Value>,
+    step: Option<Value>,
+    min_length: Option<u64>,
+    max_length: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Choosable {
+    value: String,
+}
+
+impl Keys {
+    fn range(&self) -> Range {
+        let number = |value: &Option<Value>| value.as_ref().and_then(Value::as_f64);
+        let is_whole = |value: &Option<Value>| {
+            let value = value.as_ref();
+            value.is_none_or(|value| value.is_i64() || value.is_u64())
+        };
+        Range {
+            min: number(&self.min).unwrap_or(0.0),
+            max: number(&self.max).unwrap_or(100.0),
+            is_whole: is_whole(&self.min) && is_whole(&self.max) && is_whole(&self.step),
+        }
+    }
+
+    fn datetime(&self) -> Datetime {
+        let text = |value: &Option<Value>| value.as_ref()?.as_str().map(str::to_owned);
+        Datetime {
+            mode: self.mode,
+            min: text(&self.min),
+            max: text(&self.max),
+        }
+    }
+}
+
+impl Field {
+    /// `None` for a node that takes no value.
+    pub(super) fn read(node: Node<'_>) -> Option<Self> {
+        let kind = node.kind();
+        if !kind.is_field() {
+            return None;
+        }
+        let keys = Keys::deserialize(node.json()).unwrap_or_default();
+        let length = Length {
+            min: keys.min_length,
+            max: keys.max_length,
+        };
+        let form = match kind {
+            Kind::Checkbox => Form::Checkbox,
+            Kind::Range => Form::Range(keys.range()),
+            Kind::Datetime => Form::Datetime(keys.datetime()),
+            Kind::Otp => Form::Otp(length),
+            Kind::Select | Kind::Toggle => Form::Choice(Choice {
+                allowed: keys.options.into_iter().map(|row| row.value).collect(),
+                is_multiple: keys.is_multiple,
+                is_select: kind == Kind::Select,
+            }),
+            _ => Form::Text {
+                is_multiline: kind == Kind::Multiline,
+                length,
+            },
+        };
+        Some(Self {
+            id: node.id()?.to_owned(),
+            is_secret: node.is_secret(),
+            default: node.default().cloned(),
+            is_required: node.is_required(),
+            form,
+        })
+    }
+
+    /// `raw` in the type of the field, or what is wrong with it.
+    pub(super) fn coerce(&self, raw: &Value) -> Result<Value, String> {
+        let required = self.is_required;
+        match &self.form {
+            Form::Checkbox => checkbox(raw, required),
+            Form::Choice(choice) if choice.is_multiple => choice.many(raw, required),
+            Form::Choice(choice) => choice.one(raw, required),
+            Form::Range(range) => range.coerce(raw),
+            Form::Datetime(datetime) => datetime.coerce(raw, required),
+            Form::Otp(length) => otp(*length, raw, required),
+            Form::Text {
+                is_multiline,
+                length,
+            } => {
+                let text = text(raw).ok_or("must be text")?;
+                let value = if *is_multiline { &text } else { text.trim() };
+                if value.trim().is_empty() {
+                    return if *is_multiline && !value.is_empty() && !required {
+                        Ok(value.into())
+                    } else {
+                        blank(required)
+                    };
+                }
+                length.check(value.encode_utf16().count() as u64, "characters")?;
                 Ok(value.into())
             }
         }
-        Some("select" | "toggle") => choice(field, raw, required),
-        Some("range") => range(field, raw),
-        Some("datetime") => {
-            let text = text(raw).ok_or("must be a date or a time")?;
-            let value = text.trim();
-            if value.is_empty() {
-                return blank(required);
-            }
-            let mode = field["mode"].as_str().unwrap_or("date");
-            let (valid, format) = match mode {
-                "time" => (time(value), "HH:MM"),
-                "datetime" => (
-                    value
-                        .split_once('T')
-                        .is_some_and(|(d, t)| date(d) && time(t)),
-                    "YYYY-MM-DDTHH:MM",
-                ),
-                _ => (date(value), "YYYY-MM-DD"),
-            };
-            if !valid {
-                return Err(format!("must have the form {format}"));
-            }
-            if let Some(lo) = field["min"].as_str()
-                && value < lo
-            {
-                return Err(format!("must not be before {lo}"));
-            }
-            if let Some(hi) = field["max"].as_str()
-                && value > hi
-            {
-                return Err(format!("must not be after {hi}"));
-            }
-            Ok(value.into())
-        }
-        Some("otp") => otp(field, raw, required),
-        _ => {
-            let text = text(raw).ok_or("must be text")?;
-            let multiline = field["type"] == "multiline";
-            let value = if multiline { &text } else { text.trim() };
-            if value.trim().is_empty() {
-                return if multiline && !value.is_empty() && !required {
-                    Ok(value.into())
-                } else {
-                    blank(required)
-                };
-            }
-            length(field, value.encode_utf16().count() as u64)?;
-            Ok(value.into())
-        }
+    }
+}
+
+fn checkbox(raw: &Value, required: bool) -> Result<Value, String> {
+    let is_word = |s: &str, word: &str, digit: &str| s.eq_ignore_ascii_case(word) || s == digit;
+    let value = match raw {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(number) if number.as_u64() == Some(1) => true,
+        Value::Number(number) if number.as_u64() == Some(0) => false,
+        Value::String(s) if is_word(s, "true", "1") => true,
+        Value::String(s) if is_word(s, "false", "0") => false,
+        _ => return Err("must be true or false".into()),
+    };
+    if required && !value {
+        Err("must be checked".into())
+    } else {
+        Ok(value.into())
     }
 }
 
@@ -86,27 +198,25 @@ fn text(raw: &Value) -> Option<String> {
         Value::Null => Some(String::new()),
         Value::String(s) => Some(s.clone()),
         Value::Number(_) | Value::Bool(_) => Some(raw.to_string()),
-        _ => None,
+        Value::Array(_) | Value::Object(_) => None,
     }
 }
 
-fn length(field: &Value, size: u64) -> Result<(), String> {
-    if let Some(min) = field["min_length"].as_u64()
-        && size < min
-    {
-        Err(format!("must be at least {min} characters"))
-    } else if let Some(max) = field["max_length"].as_u64()
-        && size > max
-    {
-        Err(format!("must be at most {max} characters"))
-    } else {
-        Ok(())
+impl Length {
+    fn check(self, size: u64, unit: &str) -> Result<(), String> {
+        if let Some(min) = self.min.filter(|min| size < *min) {
+            Err(format!("must be at least {min} {unit}"))
+        } else if let Some(max) = self.max.filter(|max| size > *max) {
+            Err(format!("must be at most {max} {unit}"))
+        } else {
+            Ok(())
+        }
     }
 }
 
-fn otp(field: &Value, raw: &Value, required: bool) -> Result<Value, String> {
-    let digits: String = text(raw)
-        .ok_or("must be a one-time code")?
+fn otp(length: Length, raw: &Value, required: bool) -> Result<Value, String> {
+    let text = text(raw).ok_or("must be a one-time code")?;
+    let digits: String = text
         .chars()
         .filter(|c| !c.is_ascii_whitespace() && *c != '-')
         .collect();
@@ -116,97 +226,109 @@ fn otp(field: &Value, raw: &Value, required: bool) -> Result<Value, String> {
     if !digits.bytes().all(|c| c.is_ascii_digit()) {
         return Err("must be digits only".into());
     }
-    let lo = field["min_length"].as_u64().unwrap_or(6);
-    let hi = field["max_length"].as_u64().unwrap_or(6);
+    let (min, max) = (length.min.unwrap_or(6), length.max.unwrap_or(6));
     let size = digits.len() as u64;
-    if lo == hi && size != hi {
-        return Err(format!("must be {hi} digits"));
+    if min == max && size != max {
+        return Err(format!("must be {max} digits"));
     }
-    if size < lo {
-        return Err(format!("must be at least {lo} digits"));
-    }
-    if size > hi {
-        return Err(format!("must be at most {hi} digits"));
-    }
+    let length = Length {
+        min: Some(min),
+        max: Some(max),
+    };
+    length.check(size, "digits")?;
     Ok(digits.into())
 }
 
-fn choice(field: &Value, raw: &Value, required: bool) -> Result<Value, String> {
-    let allowed: Vec<_> = field["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| row["value"].as_str())
-        .collect();
-    if field["is_multiple"] != true {
+impl Choice {
+    fn one(&self, raw: &Value, required: bool) -> Result<Value, String> {
         let value = match raw {
-            Value::Null => return blank(required),
+            Value::Null => "",
             Value::String(s) => s.trim(),
             _ => return Err("must be an option value".into()),
         };
         if value.is_empty() {
             return blank(required);
         }
-        if !allowed.contains(&value) {
-            let mut list = allowed;
-            list.sort_unstable();
-            return Err(format!("must be one of {}", list.join(", ")));
+        if self.allowed.iter().any(|allowed| allowed == value) {
+            return Ok(value.into());
         }
-        return Ok(value.into());
+        let mut allowed = self.allowed.clone();
+        allowed.sort_unstable();
+        Err(format!("must be one of {}", allowed.join(", ")))
     }
-    let values = if raw.is_null() {
-        &[][..]
-    } else {
-        raw.as_array().ok_or("must be a list of option values")?
-    };
-    let mut picked = std::collections::BTreeSet::new();
-    let mut unknown = std::collections::BTreeSet::new();
-    for value in values {
-        let value = value.as_str().ok_or("must be a list of option values")?;
-        picked.insert(value);
-        if !allowed.contains(&value) {
-            unknown.insert(value);
+
+    fn many(&self, raw: &Value, required: bool) -> Result<Value, String> {
+        const LIST: &str = "must be a list of option values";
+        let values = match raw {
+            Value::Null => &[][..],
+            _ => raw.as_array().ok_or(LIST)?,
+        };
+        let picked: Option<BTreeSet<&str>> = values.iter().map(Value::as_str).collect();
+        let picked = picked.ok_or(LIST)?;
+        let is_known = |value: &str| self.allowed.iter().any(|allowed| allowed == value);
+        let unknown = picked.iter().filter(|value| !is_known(value));
+        let unknown: Vec<_> = unknown.copied().collect();
+        if !unknown.is_empty() {
+            return Err(format!("unknown option {}", unknown.join(", ")));
         }
+        if self.is_select && picked.len() != values.len() {
+            return Err("must not repeat options".into());
+        }
+        if required && picked.is_empty() {
+            return blank(true);
+        }
+        let mut chosen = self.allowed.clone();
+        chosen.retain(|value| picked.contains(value.as_str()));
+        Ok(json!(chosen))
     }
-    if !unknown.is_empty() {
-        return Err(format!(
-            "unknown option {}",
-            unknown.into_iter().collect::<Vec<_>>().join(", ")
-        ));
-    }
-    if field["type"] == "select" && picked.len() != values.len() {
-        return Err("must not repeat options".into());
-    }
-    if required && picked.is_empty() {
-        return blank(true);
-    }
-    Ok(json!(
-        allowed
-            .into_iter()
-            .filter(|v| picked.contains(v))
-            .collect::<Vec<_>>()
-    ))
 }
 
-fn range(field: &Value, raw: &Value) -> Result<Value, String> {
-    let lo = field["min"].as_f64().unwrap_or(0.0);
-    let hi = field["max"].as_f64().unwrap_or(100.0);
-    let n = if raw.is_null() {
-        Some(lo)
-    } else {
-        raw.as_f64().or_else(|| raw.as_str()?.trim().parse().ok())
-    };
-    let n = n.filter(|n| n.is_finite()).ok_or("must be a number")?;
-    if !(lo..=hi).contains(&n) {
-        return Err(format!("must be between {lo} and {hi}"));
+impl Range {
+    fn coerce(&self, raw: &Value) -> Result<Value, String> {
+        let (min, max) = (self.min, self.max);
+        let n = if raw.is_null() {
+            Some(min)
+        } else {
+            raw.as_f64().or_else(|| raw.as_str()?.trim().parse().ok())
+        };
+        let n = n.filter(|n| n.is_finite()).ok_or("must be a number")?;
+        if !(min..=max).contains(&n) {
+            return Err(format!("must be between {min} and {max}"));
+        }
+        if self.is_whole {
+            return Ok(json!((n + 0.5).floor() as i64));
+        }
+        Ok(json!(n))
     }
-    if ["min", "max", "step"]
-        .iter()
-        .all(|key| field.get(*key).is_none_or(|v| v.is_i64() || v.is_u64()))
-    {
-        return Ok(json!((n + 0.5).floor() as i64));
+}
+
+impl Datetime {
+    fn coerce(&self, raw: &Value, required: bool) -> Result<Value, String> {
+        let text = text(raw).ok_or("must be a date or a time")?;
+        let value = text.trim();
+        if value.is_empty() {
+            return blank(required);
+        }
+        let (is_valid, format) = match self.mode {
+            Mode::Time => (time(value), "HH:MM"),
+            Mode::Date => (date(value), "YYYY-MM-DD"),
+            Mode::Datetime => {
+                let parts = value.split_once('T');
+                let is_valid = parts.is_some_and(|(d, t)| date(d) && time(t));
+                (is_valid, "YYYY-MM-DDTHH:MM")
+            }
+        };
+        if !is_valid {
+            return Err(format!("must have the form {format}"));
+        }
+        if let Some(min) = self.min.as_deref().filter(|min| value < *min) {
+            return Err(format!("must not be before {min}"));
+        }
+        if let Some(max) = self.max.as_deref().filter(|max| value > *max) {
+            return Err(format!("must not be after {max}"));
+        }
+        Ok(value.into())
     }
-    Ok(json!(n))
 }
 
 fn parts<const N: usize>(value: &str, sep: char, lengths: [usize; N]) -> Option<[u32; N]> {

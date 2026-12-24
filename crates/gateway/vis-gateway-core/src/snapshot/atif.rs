@@ -1,68 +1,357 @@
 //! Read ATIF JSON as history, never as executable state or permissions.
 use super::too_large;
-use crate::ApiError;
-use serde_json::{Value, json};
-use vis_contract::calls::StoredCall;
+use crate::{ApiError, views::Sent};
+use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use vis_contract::{
+    calls::StoredCall,
+    content::Block,
+    foreign::{self, filled, given, object},
+};
+
+/// A list of objects. Nothing when the JSON has another shape.
+struct Rows<T>(Option<Vec<T>>);
+
+impl<T> Default for Rows<T> {
+    fn default() -> Self {
+        Self(Some(Vec::new()))
+    }
+}
+
+impl<'de, T: Default + Deserialize<'de>> Deserialize<'de> for Rows<T> {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Ok(match Value::deserialize(from)? {
+            Value::Null => Self::default(),
+            Value::Array(rows) if rows.iter().all(Value::is_object) => {
+                Self(Some(rows.into_iter().map(foreign::view).collect()))
+            }
+            _ => Self(None),
+        })
+    }
+}
+
+impl<T> Rows<T> {
+    fn checked(self, name: &str) -> Result<Vec<T>, ApiError> {
+        let wrong = || invalid(&format!("{name} must be an array of objects."));
+        self.0.ok_or_else(wrong)
+    }
+}
+
+/// The keys of a trajectory that Vis reads. A key of another type counts as absent, or refuses
+/// the trajectory where a wrong value would make a wrong history.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Document {
+    schema_version: Sent<String>,
+    session_id: Sent<String>,
+    #[serde(deserialize_with = "object")]
+    agent: Agent,
+    steps: Rows<Step>,
+    subagent_trajectories: Rows<IgnoredAny>,
+    #[serde(deserialize_with = "object")]
+    extra: DocumentExtra,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Agent {
+    #[serde(deserialize_with = "filled")]
+    name: Option<String>,
+    model_name: Sent<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DocumentExtra {
+    #[serde(deserialize_with = "filled")]
+    title: Option<String>,
+    started_at: Sent<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Step {
+    source: Sent<String>,
+    timestamp: Sent<String>,
+    is_copied_context: Sent<bool>,
+    model_name: Sent<String>,
+    message: Value,
+    reasoning_content: Value,
+    tool_calls: Rows<Call>,
+    #[serde(deserialize_with = "object")]
+    observation: Observation,
+    #[serde(deserialize_with = "object")]
+    metrics: Metrics,
+    #[serde(deserialize_with = "object")]
+    extra: StepExtra,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StepExtra {
+    provider: Sent<String>,
+    finished_at: Sent<i64>,
+    is_cache_warm: Sent<bool>,
+    is_final: Sent<bool>,
+    #[serde(deserialize_with = "given")]
+    error: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Metrics {
+    cost_usd: Sent<f64>,
+    prompt_tokens: Sent<i64>,
+    cached_tokens: Sent<i64>,
+    completion_tokens: Sent<i64>,
+    #[serde(deserialize_with = "object")]
+    extra: MetricsExtra,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct MetricsExtra {
+    cache_creation_tokens: Sent<i64>,
+    reasoning_tokens: Sent<i64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Call {
+    #[serde(deserialize_with = "filled")]
+    tool_call_id: Option<String>,
+    #[serde(deserialize_with = "filled")]
+    function_name: Option<String>,
+    #[serde(deserialize_with = "foreign::fields")]
+    arguments: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "object")]
+    extra: CallExtra,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CallExtra {
+    is_timeout: Sent<bool>,
+    is_repaired: Sent<bool>,
+    repaired_source: Sent<String>,
+    stdout_chars: Sent<i64>,
+    #[serde(deserialize_with = "given")]
+    error: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Observation {
+    results: Rows<Observed>,
+}
+
+/// What a tool call gave back.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Observed {
+    source_call_id: Sent<String>,
+    #[serde(deserialize_with = "given")]
+    content: Option<Value>,
+    #[serde(deserialize_with = "object")]
+    extra: ObservedExtra,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ObservedExtra {
+    #[serde(deserialize_with = "given")]
+    error: Option<Value>,
+}
+
+/// The rows of a snapshot that make a session. The store reads them by the names of its columns.
+#[derive(Serialize)]
+struct Snapshot {
+    #[serde(rename = "root-id")]
+    root_id: String,
+    blobs: Map<String, Value>,
+    sessions: [Session; 1],
+}
+
+#[derive(Serialize)]
+struct Session {
+    soul: SessionSoul,
+    state: SessionState,
+    turns: Vec<Turn>,
+    #[serde(rename = "atif-model-name")]
+    model_name: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SessionSoul {
+    id: String,
+    channel: &'static str,
+    created_at: i64,
+}
+
+#[derive(Serialize)]
+struct SessionState {
+    title: String,
+    created_at: i64,
+}
+
+#[derive(Serialize)]
+struct Turn {
+    soul: TurnSoul,
+    state: TurnState,
+    attachments: [Value; 0],
+    iterations: Vec<Iteration>,
+}
+
+#[derive(Serialize)]
+struct TurnSoul {
+    created_at: i64,
+    user_request: String,
+}
+
+#[derive(Serialize)]
+struct TurnState {
+    created_at: i64,
+    status: &'static str,
+    prior_outcome: &'static str,
+    content_json: String,
+    iteration_count: usize,
+    duration_ms: i64,
+    total_cost_usd: f64,
+    #[serde(flatten)]
+    tokens: Tokens,
+}
+
+#[derive(Serialize)]
+struct Iteration {
+    id: String,
+    status: &'static str,
+    llm_actual_provider: Option<String>,
+    llm_actual_model: Option<String>,
+    llm_thinking: String,
+    llm_assistant_prose: String,
+    tool_calls: Option<String>,
+    tool_call_count: usize,
+    tool_failure_count: usize,
+    code: String,
+    created_at: i64,
+    finished_at: i64,
+    cost_usd: Option<f64>,
+    #[serde(flatten)]
+    tokens: Tokens,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct Tokens {
+    input_tokens: Option<i64>,
+    input_cache_read_tokens: Option<i64>,
+    input_cache_write_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    output_reasoning_tokens: Option<i64>,
+    /// The input that no cache served.
+    input_regular_tokens: Option<i64>,
+}
+
+impl Tokens {
+    const ZERO: Self = Self {
+        input_tokens: Some(0),
+        input_cache_read_tokens: Some(0),
+        input_cache_write_tokens: Some(0),
+        output_tokens: Some(0),
+        output_reasoning_tokens: Some(0),
+        input_regular_tokens: Some(0),
+    };
+
+    fn read(metrics: &Metrics) -> Result<Self, ApiError> {
+        let extra = &metrics.extra;
+        let input = integer(&metrics.prompt_tokens, "prompt_tokens")?;
+        let read = integer(&metrics.cached_tokens, "cached_tokens")?;
+        let written = integer(&extra.cache_creation_tokens, "cache_creation_tokens")?;
+        let regular = input.map(|input| {
+            input
+                .saturating_sub(read.unwrap_or_default())
+                .saturating_sub(written.unwrap_or_default())
+                .max(0)
+        });
+        Ok(Self {
+            input_tokens: input,
+            input_cache_read_tokens: read,
+            input_cache_write_tokens: written,
+            output_tokens: integer(&metrics.completion_tokens, "completion_tokens")?,
+            output_reasoning_tokens: integer(&extra.reasoning_tokens, "reasoning_tokens")?,
+            input_regular_tokens: regular,
+        })
+    }
+
+    /// The sums. An absent count adds nothing.
+    fn plus(self, more: Self) -> Self {
+        let sum = |total: Option<i64>, count: Option<i64>| {
+            let total = total.unwrap_or_default();
+            Some(total.saturating_add(count.unwrap_or_default()))
+        };
+        Self {
+            input_tokens: sum(self.input_tokens, more.input_tokens),
+            input_cache_read_tokens: sum(
+                self.input_cache_read_tokens,
+                more.input_cache_read_tokens,
+            ),
+            input_cache_write_tokens: sum(
+                self.input_cache_write_tokens,
+                more.input_cache_write_tokens,
+            ),
+            output_tokens: sum(self.output_tokens, more.output_tokens),
+            output_reasoning_tokens: sum(
+                self.output_reasoning_tokens,
+                more.output_reasoning_tokens,
+            ),
+            input_regular_tokens: sum(self.input_regular_tokens, more.input_regular_tokens),
+        }
+    }
+}
 
 fn invalid(reason: &str) -> ApiError {
     let text = format!("Invalid ATIF: {reason}");
     ApiError::new(400, "invalid-atif", text.clone()).public(text)
 }
 
-fn fields<const N: usize>(entries: [(&str, Value); N]) -> Value {
-    Value::Object(pairs(entries).into_iter().collect())
+fn is_true(flag: &Sent<bool>) -> bool {
+    flag.value() == Some(&true)
 }
 
-fn pairs<const N: usize>(entries: [(&str, Value); N]) -> Vec<(String, Value)> {
-    entries
-        .into_iter()
-        .map(|(key, value)| (key.to_owned(), value))
-        .collect()
-}
-
-fn s(text: impl Into<String>) -> Value {
-    Value::String(text.into())
-}
-
-fn int(n: i64) -> Value {
-    json!(n)
-}
-
-fn objects<'a>(value: &'a Value, name: &str) -> Result<&'a [Value], ApiError> {
-    if value.is_null() {
-        return Ok(&[]);
-    }
-    value
-        .as_array()
-        .filter(|rows| rows.iter().all(Value::is_object))
-        .map(Vec::as_slice)
-        .ok_or_else(|| invalid(&format!("{name} must be an array of objects.")))
-}
-
+/// The text of a message: plain, or the texts of its parts.
 fn text(value: &Value) -> String {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Part {
+        text: Sent<String>,
+    }
     match value {
         Value::String(value) => value.clone(),
         Value::Null => String::new(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|p| p["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        value => value.to_string(),
+        Value::Array(parts) => {
+            let parts = parts.iter().map(foreign::view);
+            let texts = parts.filter_map(|part: Part| part.text.into_value());
+            texts.collect::<Vec<_>>().join("\n")
+        }
+        Value::Bool(_) | Value::Number(_) | Value::Object(_) => value.to_string(),
     }
 }
 
-fn nonblank(value: &Value) -> Option<&str> {
-    value.as_str().filter(|v| !v.trim().is_empty())
-}
-
-fn optional_text(value: &Value) -> Value {
-    value.as_str().map_or(Value::Null, s)
+/// The text of an error: plain, or in its `message`.
+fn error_text(error: &Value) -> String {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Fault {
+        #[serde(deserialize_with = "given")]
+        message: Option<Value>,
+    }
+    let fault: Fault = foreign::view(error);
+    text(fault.message.as_ref().unwrap_or(error))
 }
 
 // ATIF times are UTC instants. Invalid or absent times keep the session time.
-fn timestamp(value: &Value) -> Option<i64> {
-    let (date, time) = value.as_str()?.strip_suffix('Z')?.split_once('T')?;
+fn timestamp(text: &Sent<String>) -> Option<i64> {
+    let (date, time) = text.value()?.strip_suffix('Z')?.split_once('T')?;
     if date.len() != 10 {
         return None;
     }
@@ -111,211 +400,180 @@ fn timestamp(value: &Value) -> Option<i64> {
     Some(((day * 24 + h) * 3600 + min * 60 + sec) * 1000 + ms)
 }
 
-const TOKENS: &[(&str, &str)] = &[
-    ("input_tokens", "prompt_tokens"),
-    ("input_cache_read_tokens", "cached_tokens"),
-    ("input_cache_write_tokens", "cache_creation_tokens"),
-    ("output_tokens", "completion_tokens"),
-    ("output_reasoning_tokens", "reasoning_tokens"),
-];
-
-fn integer(value: &Value, name: &str) -> Result<Option<i64>, ApiError> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    value
-        .as_i64()
-        .filter(|n| *n >= 0)
-        .map(Some)
-        .ok_or_else(|| invalid(&format!("{name} must be a non-negative integer.")))
-}
-
-fn cost(value: &Value) -> Result<Option<f64>, ApiError> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    value
-        .as_f64()
-        .filter(|n| *n >= 0.0 && n.is_finite())
-        .map(Some)
-        .ok_or_else(|| invalid("cost_usd must be a non-negative number."))
-}
-
-fn stored_calls(step: &Value) -> Result<Vec<StoredCall>, ApiError> {
-    let calls = objects(&step["tool_calls"], "tool_calls")?;
-    let observations = objects(&step["observation"]["results"], "results")?;
-    let mut by_call = std::collections::BTreeMap::<_, Vec<_>>::new();
-    for observation in observations {
-        if let Some(id) = observation["source_call_id"].as_str() {
-            by_call.entry(id).or_default().push(observation);
+fn integer(sent: &Sent<i64>, name: &str) -> Result<Option<i64>, ApiError> {
+    match sent {
+        Sent::Absent | Sent::Null => Ok(None),
+        Sent::Value(n) if *n >= 0 => Ok(Some(*n)),
+        Sent::Value(_) | Sent::Wrong => {
+            Err(invalid(&format!("{name} must be a non-negative integer.")))
         }
     }
-    let read = |call: &Value| {
-        let id = nonblank(&call["tool_call_id"]);
+}
+
+fn cost(sent: &Sent<f64>) -> Result<Option<f64>, ApiError> {
+    match sent {
+        Sent::Absent | Sent::Null => Ok(None),
+        Sent::Value(n) if *n >= 0.0 && n.is_finite() => Ok(Some(*n)),
+        Sent::Value(_) | Sent::Wrong => Err(invalid("cost_usd must be a non-negative number.")),
+    }
+}
+
+fn stored_calls(calls: Rows<Call>, observation: Observation) -> Result<Vec<StoredCall>, ApiError> {
+    let calls = calls.checked("tool_calls")?;
+    let mut by_call = BTreeMap::<_, Vec<_>>::new();
+    for observed in observation.results.checked("results")? {
+        if let Sent::Value(id) = &observed.source_call_id {
+            by_call.entry(id.clone()).or_default().push(observed);
+        }
+    }
+    let read = |call: Call| {
+        let id = call.tool_call_id.as_ref();
         let observed = id.and_then(|id| by_call.remove(id)).unwrap_or_default();
         stored_call(call, &observed)
     };
-    calls.iter().map(read).collect()
+    calls.into_iter().map(read).collect()
 }
 
-fn stored_call(call: &Value, observed: &[&Value]) -> Result<StoredCall, ApiError> {
-    let id = nonblank(&call["tool_call_id"]);
-    let name = nonblank(&call["function_name"]);
-    let arguments = &call["arguments"];
-    let (Some(id), Some(name), true) = (id, name, arguments.is_object()) else {
+fn stored_call(call: Call, observed: &[Observed]) -> Result<StoredCall, ApiError> {
+    let (Some(id), Some(name), Some(arguments)) =
+        (call.tool_call_id, call.function_name, call.arguments)
+    else {
         return Err(invalid(
             "a tool call needs an id, a function name, and an arguments object.",
         ));
     };
-    let extra = &call["extra"];
-    let is_timeout = extra["is_timeout"] == true;
-    let output = observed.iter().filter_map(|row| row.get("content"));
+    let extra = call.extra;
+    let is_timeout = is_true(&extra.is_timeout);
+    let output = observed.iter().filter_map(|row| row.content.as_ref());
     let output = output.map(text).collect::<Vec<_>>().join("\n");
-    let code = arguments["code"].as_str();
-    let error = extra.get("error").or_else(|| {
-        let mut errors = observed.iter().filter_map(|row| row["extra"].get("error"));
-        errors.next()
-    });
-    let error = error.map(|error| text(error.get("message").unwrap_or(error)));
+    let code = arguments.get("code").and_then(Value::as_str);
+    let code = code.map(str::to_owned);
+    let mut errors = observed.iter().filter_map(|row| row.extra.error.as_ref());
+    let error = extra.error.as_ref().or_else(|| errors.next());
+    let error = error.map(error_text);
     Ok(StoredCall {
-        src: Some(code.map_or_else(|| format!("{name} {arguments}"), str::to_owned)),
-        tool_call_id: Some(id.to_owned()),
-        tool_name: Some(name.to_owned()),
+        src: Some(code.unwrap_or_else(|| format!("{name} {}", Value::Object(arguments)))),
+        tool_call_id: Some(id),
+        tool_name: Some(name),
         stdout: Some(output.clone()),
         error: error.or_else(|| is_timeout.then(|| "The tool call timed out.".into())),
         is_timeout,
-        is_repaired: extra["is_repaired"] == true,
-        repaired_source: extra["repaired_source"].as_str().map(str::to_owned),
+        is_repaired: is_true(&extra.is_repaired),
+        repaired_source: extra.repaired_source.into_value(),
         atif_output: Some(output),
-        atif_stdout_chars: integer(&extra["stdout_chars"], "stdout_chars")?
+        atif_stdout_chars: integer(&extra.stdout_chars, "stdout_chars")?
             .and_then(|chars| chars.try_into().ok()),
         ..StoredCall::default()
     })
 }
 
-fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<Value, ApiError> {
-    let created = timestamp(&user["timestamp"]).unwrap_or(now);
-    let mut finished = created;
+fn iteration(step: Step, id: usize, created: i64) -> Result<Iteration, ApiError> {
+    let created_at = timestamp(&step.timestamp).unwrap_or(created);
+    let finished_at = integer(&step.extra.finished_at, "finished_at")?;
+    let calls = stored_calls(step.tool_calls, step.observation)?;
+    let failures = calls.iter().filter(|call| call.error.is_some()).count();
+    let code = calls.iter().filter_map(|call| call.src.as_deref());
+    let is_failed = failures != 0 || step.extra.error.is_some();
+    Ok(Iteration {
+        id: id.to_string(),
+        status: if is_failed { "error" } else { "done" },
+        llm_actual_provider: step.extra.provider.into_value(),
+        llm_actual_model: step.model_name.into_value(),
+        llm_thinking: text(&step.reasoning_content),
+        llm_assistant_prose: text(&step.message),
+        tool_calls: (!calls.is_empty()).then(|| json!(calls).to_string()),
+        tool_call_count: calls.len(),
+        tool_failure_count: failures,
+        code: code.collect::<Vec<_>>().join("\n"),
+        created_at,
+        finished_at: finished_at.unwrap_or(created_at),
+        cost_usd: cost(&step.metrics.cost_usd)?,
+        tokens: Tokens::read(&step.metrics)?,
+    })
+}
+
+fn turn(user: Option<&Step>, steps: Vec<Step>, now: i64, pos: usize) -> Result<Turn, ApiError> {
+    let created_at = user.and_then(|user| timestamp(&user.timestamp));
+    let created_at = created_at.unwrap_or(now);
+    let mut finished = created_at;
     let mut iterations = Vec::new();
-    let mut total = [0_i64; 6];
+    let mut tokens = Tokens::ZERO;
     let mut billed = 0.0;
-    let mut answer = None;
-    let mut final_answer = None;
+    let mut answer = "";
+    let mut has_final = false;
+    let mut finals = Vec::new();
     for step in steps {
-        let metrics = &step["metrics"];
-        let extra = &step["extra"];
-        let cost = cost(&metrics["cost_usd"])?;
-        billed += cost.unwrap_or_default();
-        if extra["is_cache_warm"] == true {
+        billed += cost(&step.metrics.cost_usd)?.unwrap_or_default();
+        if is_true(&step.extra.is_cache_warm) {
             continue;
         }
-        let time = timestamp(&step["timestamp"]).unwrap_or(created);
-        let end = integer(&extra["finished_at"], "finished_at")?.unwrap_or(time);
-        finished = finished.max(end);
-        let calls = stored_calls(step)?;
-        let failures = calls.iter().filter(|call| call.error.is_some()).count();
-        let message = text(&step["message"]);
-        let code = calls
-            .iter()
-            .filter_map(|call| call.src.as_deref())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let count = calls.len() as i64;
-        let mut iteration = pairs([
-            ("id", s(iterations.len().to_string())),
-            (
-                "status",
-                s(if failures != 0 || extra.get("error").is_some() {
-                    "error"
-                } else {
-                    "done"
-                }),
-            ),
-            ("llm_actual_provider", optional_text(&extra["provider"])),
-            ("llm_actual_model", optional_text(&step["model_name"])),
-            ("llm_thinking", s(text(&step["reasoning_content"]))),
-            ("llm_assistant_prose", s(message.clone())),
-            (
-                "tool_calls",
-                if calls.is_empty() {
-                    Value::Null
-                } else {
-                    s(json!(calls).to_string())
-                },
-            ),
-            ("tool_call_count", int(count)),
-            ("tool_failure_count", int(failures as i64)),
-            ("code", s(code)),
-            ("created_at", int(time)),
-            ("finished_at", int(end)),
-            ("cost_usd", cost.map_or(Value::Null, |v| json!(v))),
-        ]);
-        let mut counts = [None; 6];
-        for ((i, (field, key)), count) in TOKENS.iter().enumerate().zip(counts.iter_mut()) {
-            let parent = if matches!(i, 2 | 4) {
-                &metrics["extra"]
-            } else {
-                metrics
-            };
-            *count = integer(&parent[key], key)?;
-            iteration.push(((*field).to_owned(), count.map_or(Value::Null, int)));
+        finals.push(is_true(&step.extra.is_final));
+        let row = iteration(step, iterations.len(), created_at)?;
+        finished = finished.max(row.finished_at);
+        tokens = tokens.plus(row.tokens);
+        iterations.push(row);
+    }
+    // The last final message is the answer, else the last message.
+    for (row, is_final) in iterations.iter().zip(finals) {
+        if is_final || !has_final {
+            answer = &row.llm_assistant_prose;
+            has_final = is_final;
         }
-        counts[5] = counts[0].map(|n| {
-            n.saturating_sub(counts[1].unwrap_or_default())
-                .saturating_sub(counts[2].unwrap_or_default())
-                .max(0)
-        });
-        iteration.push((
-            "input_regular_tokens".to_owned(),
-            counts[5].map_or(Value::Null, int),
-        ));
-        for (total, count) in total.iter_mut().zip(counts) {
-            *total = total.saturating_add(count.unwrap_or_default());
-        }
-        iterations.push(Value::Object(iteration.into_iter().collect()));
-        if extra["is_final"] == true {
-            final_answer = Some(message.clone());
-        }
-        answer = Some(message);
     }
     if !billed.is_finite() {
         return Err(invalid("total cost must be finite."));
     }
-    let content = match final_answer.or(answer).filter(|s| !s.trim().is_empty()) {
-        Some(answer) => {
-            json!([{"id":format!("block_atif-{pos}"),"type":"prose","markdown":answer}])
-        }
-        None => json!([]),
+    let content = if answer.trim().is_empty() {
+        Vec::new()
+    } else {
+        let (id, markdown) = (format!("block_atif-{pos}"), answer.to_owned());
+        vec![Block::Prose { id, markdown }]
     };
-    Ok(fields([
-        (
-            "soul",
-            fields([
-                ("created_at", int(created)),
-                ("user_request", s(text(&user["message"]))),
-            ]),
-        ),
-        (
-            "state",
-            fields([
-                ("created_at", int(created)),
-                ("status", s("done")),
-                ("prior_outcome", s("complete")),
-                ("content_json", s(content.to_string())),
-                ("iteration_count", int(iterations.len() as i64)),
-                ("duration_ms", int(finished.saturating_sub(created))),
-                ("total_cost_usd", json!(billed)),
-                ("input_tokens", int(total[0])),
-                ("input_cache_read_tokens", int(total[1])),
-                ("input_cache_write_tokens", int(total[2])),
-                ("output_tokens", int(total[3])),
-                ("output_reasoning_tokens", int(total[4])),
-                ("input_regular_tokens", int(total[5])),
-            ]),
-        ),
-        ("iterations", Value::Array(iterations)),
-        ("attachments", Value::Array(vec![])),
-    ]))
+    Ok(Turn {
+        soul: TurnSoul {
+            created_at,
+            user_request: user.map(|user| text(&user.message)).unwrap_or_default(),
+        },
+        state: TurnState {
+            created_at,
+            status: "done",
+            prior_outcome: "complete",
+            content_json: json!(content).to_string(),
+            iteration_count: iterations.len(),
+            duration_ms: finished.saturating_sub(created_at),
+            total_cost_usd: billed,
+            tokens,
+        },
+        iterations,
+        attachments: [],
+    })
+}
+
+fn turns(steps: Vec<Step>, created: i64) -> Result<Vec<Turn>, ApiError> {
+    let mut turns = Vec::new();
+    let mut user: Option<Step> = None;
+    let mut agent = Vec::new();
+    for step in steps {
+        if is_true(&step.is_copied_context) {
+            continue;
+        }
+        match step.source.value().map(String::as_str) {
+            Some("system") => {}
+            Some("user") => {
+                if user.is_some() || !agent.is_empty() {
+                    let steps = std::mem::take(&mut agent);
+                    turns.push(turn(user.as_ref(), steps, created, turns.len() + 1)?);
+                }
+                user = Some(step);
+            }
+            Some("agent") => agent.push(step),
+            _ => return Err(invalid("the step source must be user, agent, or system.")),
+        }
+    }
+    if user.is_some() || !agent.is_empty() {
+        turns.push(turn(user.as_ref(), agent, created, turns.len() + 1)?);
+    }
+    Ok(turns)
 }
 
 /// Decode a bounded ATIF JSON document into a snapshot tree for history-only restore.
@@ -324,77 +582,45 @@ pub fn decode_atif(bytes: &[u8], now: i64, limit: usize) -> Result<Value, ApiErr
     if bytes.len() > limit {
         return Err(too_large("The session snapshot exceeds the size limit"));
     }
-    let document: Value =
-        serde_json::from_slice(bytes).map_err(|_| invalid("the body is not valid JSON."))?;
-    if !document["schema_version"]
-        .as_str()
-        .is_some_and(|version| version.starts_with("ATIF-"))
-    {
+    let json = std::str::from_utf8(bytes).ok();
+    let document = json.and_then(|json| foreign::read::<Document>(json).ok());
+    let document = document.ok_or_else(|| invalid("the body is not valid JSON."))?;
+    let version = document.schema_version.value();
+    if !version.is_some_and(|version| version.starts_with("ATIF-")) {
         return Err(invalid(
             "the body must be an object with an ATIF schema_version.",
         ));
     }
-    let steps = objects(&document["steps"], "steps")?;
-    let first = steps
-        .first()
-        .ok_or_else(|| invalid("steps must not be empty."))?;
-    let name = nonblank(&document["agent"]["name"])
-        .ok_or_else(|| invalid("the agent must have a name."))?;
-    if !objects(&document["subagent_trajectories"], "subagent_trajectories")?.is_empty() {
+    let steps = document.steps.checked("steps")?;
+    let first = steps.first();
+    let first = first.ok_or_else(|| invalid("steps must not be empty."))?;
+    let name = document.agent.name;
+    let name = name.ok_or_else(|| invalid("the agent must have a name."))?;
+    let children = document.subagent_trajectories;
+    if !children.checked("subagent_trajectories")?.is_empty() {
         return Err(invalid("import of subagent trajectories is not supported."));
     }
-    let created = timestamp(&document["extra"]["started_at"])
-        .or_else(|| timestamp(&first["timestamp"]))
-        .unwrap_or(now);
-    let title = nonblank(&document["extra"]["title"])
-        .map_or_else(|| format!("ATIF: {name}"), str::to_owned);
-    let mut turns = Vec::new();
-    let mut user = &Value::Null;
-    let mut agent_steps = Vec::new();
-    for step in steps.iter().filter(|s| s["is_copied_context"] != true) {
-        match step["source"].as_str() {
-            Some("system") => {}
-            Some("user") => {
-                if !user.is_null() || !agent_steps.is_empty() {
-                    turns.push(row(user, &agent_steps, created, turns.len() + 1)?);
-                }
-                user = step;
-                agent_steps.clear();
-            }
-            Some("agent") => agent_steps.push(step),
-            _ => return Err(invalid("the step source must be user, agent, or system.")),
-        }
-    }
-    if !user.is_null() || !agent_steps.is_empty() {
-        turns.push(row(user, &agent_steps, created, turns.len() + 1)?);
-    }
-    let source = document["session_id"].as_str().unwrap_or("atif");
-    Ok(fields([
-        ("root-id", s(source)),
-        ("blobs", fields([])),
-        (
-            "sessions",
-            Value::Array(vec![fields([
-                (
-                    "soul",
-                    fields([
-                        ("id", s(source)),
-                        ("channel", s("tui")),
-                        ("created_at", int(created)),
-                    ]),
-                ),
-                (
-                    "state",
-                    fields([("title", s(title)), ("created_at", int(created))]),
-                ),
-                ("turns", Value::Array(turns)),
-                (
-                    "atif-model-name",
-                    document["agent"]["model_name"]
-                        .as_str()
-                        .map_or(Value::Null, s),
-                ),
-            ])]),
-        ),
-    ]))
+    let extra = document.extra;
+    let created_at = timestamp(&extra.started_at).or_else(|| timestamp(&first.timestamp));
+    let created_at = created_at.unwrap_or(now);
+    let id = document.session_id.into_value();
+    let id = id.unwrap_or_else(|| "atif".into());
+    let session = Session {
+        soul: SessionSoul {
+            id: id.clone(),
+            channel: "tui",
+            created_at,
+        },
+        state: SessionState {
+            title: extra.title.unwrap_or_else(|| format!("ATIF: {name}")),
+            created_at,
+        },
+        turns: turns(steps, created_at)?,
+        model_name: document.agent.model_name.into_value(),
+    };
+    Ok(json!(Snapshot {
+        root_id: id,
+        blobs: Map::new(),
+        sessions: [session],
+    }))
 }

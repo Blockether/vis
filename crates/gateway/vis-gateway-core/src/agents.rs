@@ -2138,8 +2138,8 @@ pub async fn cancelled_turn(gw: &Gateway, sid: &str, id: &str) -> Result<Option<
         .session_turns(sid.into())
         .await?
         .iter()
-        .find(|row| row["id"] == turn.as_str())
-        .and_then(|row| row["position"].as_u64())
+        .find(|row| row.turn_id.as_str() == turn.as_str())
+        .and_then(|row| row.position)
         .map(|n| Ref::Turn(n).to_string()))
 }
 

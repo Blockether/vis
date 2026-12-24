@@ -74,20 +74,13 @@ impl NativeStore {
     }
 
     /// Whether the processes of `session` run in the jail: `jail.enabled` of the
-    /// configuration that the session sees. Without the jail nothing is masked.
+    /// configuration that the session sees. Without the jail nothing is masked, so a
+    /// configuration that does not read counts as jailed.
     pub(crate) fn secret_jail(&self, session: String) -> StoreFuture<'_, bool> {
         Box::pin(async move {
-            Ok(self
-                .config_for(Some(session))
-                .await
-                .is_some_and(|(config, _)| {
-                    config
-                        .raw()
-                        .get("jail")
-                        .and_then(|jail| jail.get("enabled"))
-                        .and_then(serde_json::Value::as_bool)
-                        == Some(true)
-                }))
+            let config = self.config_for(Some(session)).await;
+            let sandboxes = config.and_then(|(config, _)| config.sandboxes().ok());
+            Ok(sandboxes.is_none_or(|sandboxes| sandboxes.session.jail.enabled))
         })
     }
 

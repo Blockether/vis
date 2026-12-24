@@ -1,7 +1,10 @@
 use super::{
-    Direction, Request, Response, SpeechEngine, Value, json, keyword, name, noun, public_engine,
+    Direction, Request, Response, SpeechEngine, SpeechModelState, SpeechModelStatus, SpeechVoices,
+    answer, json, keyword, model_of, name, noun, public_engine,
 };
 use crate::ApiError;
+use std::collections::BTreeMap;
+use vis_contract::voice::SpeechVoice;
 
 pub(super) fn engine(req: &Request, dir: Direction) -> Result<SpeechEngine, ApiError> {
     let entries: &[(&str, &str, bool)] = match dir {
@@ -46,7 +49,7 @@ pub(super) fn engine(req: &Request, dir: Direction) -> Result<SpeechEngine, ApiE
     clippy::expect_used,
     reason = "the voice catalog is embedded at build time"
 )]
-fn catalog() -> Value {
+fn catalog() -> BTreeMap<String, Vec<SpeechVoice>> {
     let bytes =
         vis_codec::compression::decompress(include_bytes!("voices.gen.json.zst"), 128 * 1024)
             .expect("compressed built-in voice catalog");
@@ -55,16 +58,13 @@ fn catalog() -> Value {
 
 pub(super) fn model(req: &Request, dir: Direction) -> Result<Response, ApiError> {
     let engine = engine(req, dir)?;
-    Ok(Response::json(
-        200,
-        &json!({"engine":engine.id,"status":"absent"}),
-    ))
+    let state = SpeechModelState::new(SpeechModelStatus::Absent);
+    answer(200, model_of(engine.id, state))
 }
 
 pub(super) fn voices(req: &Request) -> Result<Response, ApiError> {
     let engine = engine(req, Direction::Synthesize)?;
-    Ok(Response::json(
-        200,
-        &json!({"engine":public_engine(&engine),"voices":catalog()[&engine.id]}),
-    ))
+    let voices = catalog().remove(&engine.id).unwrap_or_default();
+    let engine = public_engine(&engine);
+    answer(200, SpeechVoices { engine, voices })
 }

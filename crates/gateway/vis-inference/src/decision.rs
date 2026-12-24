@@ -1,4 +1,8 @@
-use crate::{assets, catalog, edge, env_path, liquid, lock};
+use crate::{
+    assets,
+    catalog::{self, Asset},
+    edge, env_path, liquid, lock,
+};
 use serde_json::{Value, json};
 use std::{
     fmt, io,
@@ -57,21 +61,19 @@ impl Store {
         }
     }
 
-    fn path(&self, model: &Value) -> PathBuf {
+    fn path(&self, model: &Asset) -> PathBuf {
         self.root
-            .join(assets::field(model, "id"))
-            .join(assets::field(model, "revision"))
-            .join(assets::field(model, "install-dir"))
+            .join(&model.id)
+            .join(model.revision.as_deref().unwrap_or_default())
+            .join(&model.install_dir)
     }
 
-    fn projector_dir(&self, model: &Value) -> PathBuf {
-        self.path(model)
-            .with_file_name(assets::field(&model["projector"], "install-dir"))
+    fn projector_dir(&self, model: &Asset, projector: &Asset) -> PathBuf {
+        self.path(model).with_file_name(&projector.install_dir)
     }
 
     pub(crate) fn d3_projector_installed(&self) -> bool {
-        catalog::decision("d3-edge")
-            .is_some_and(|model| assets::complete(&model["projector"], &self.projector_dir(model)))
+        catalog::decision("d3-edge").is_some_and(|model| self.projector_path(model).is_ok())
     }
 
     pub(crate) fn residency(&self, id: &str, precision: Precision) -> Residency {
@@ -96,12 +98,13 @@ impl Store {
         Residency { installed, state }
     }
 
-    fn projector_path(&self, model: &Value) -> Result<PathBuf, DecisionRefusal> {
-        let dir = self.projector_dir(model);
-        if !assets::complete(&model["projector"], &dir) {
-            return Err(DecisionRefusal::ProjectorNotInstalled);
-        }
-        Ok(dir.join("mmproj.gguf"))
+    fn projector_path(&self, model: &Asset) -> Result<PathBuf, DecisionRefusal> {
+        let projector = model.projector.as_deref();
+        projector
+            .map(|projector| (projector, self.projector_dir(model, projector)))
+            .filter(|(projector, dir)| assets::complete(projector, dir))
+            .map(|(_, dir)| dir.join("mmproj.gguf"))
+            .ok_or(DecisionRefusal::ProjectorNotInstalled)
     }
 
     pub(crate) fn predict(&self, mut work: LocalDecision) -> Result<Value, DecisionRefusal> {
@@ -109,7 +112,7 @@ impl Store {
         if work.model_id != work.model_ref {
             return Err(DecisionRefusal::UnknownModel);
         }
-        let revision = assets::field(model, "revision");
+        let revision = model.revision.as_deref().unwrap_or_default();
         let Precision::Int8 = work.precision;
         if work.revision.as_deref().is_some_and(|r| r != revision) {
             return Err(DecisionRefusal::UnknownArtifact);
@@ -164,10 +167,10 @@ impl Store {
 
     fn with_runner<T>(
         &self,
-        model: &'static Value,
+        model: &'static Asset,
         run: impl FnOnce(&mut Runner) -> Result<T, DecisionRefusal>,
     ) -> Result<T, DecisionRefusal> {
-        let id = assets::field(model, "id");
+        let id = model.id.as_str();
         let mut resident = self.resident.lock().unwrap_or_else(|poisoned| {
             let mut resident = poisoned.into_inner();
             *resident = None;
@@ -208,21 +211,21 @@ impl Store {
 }
 
 fn ensure_installed(
-    model: &Value,
+    model: &Asset,
     path: &Path,
     accept_license: bool,
-    download: impl FnOnce(&Value, &Path) -> io::Result<()>,
+    download: impl FnOnce(&Asset, &Path) -> io::Result<()>,
 ) -> Result<(), DecisionRefusal> {
     if assets::complete(model, path) {
         return Ok(());
     }
-    if model["is-opt-in"] == true && !accept_license {
+    if model.is_opt_in && !accept_license {
         return Err(DecisionRefusal::LicenseRequired);
     }
     download(model, path).map_err(|_| {
-        let id = assets::field(model, "id");
         DecisionRefusal::Unavailable(format!(
-            "Could not download or verify {id}. Check the network and free disk space."
+            "Could not download or verify {}. Check the network and free disk space.",
+            model.id
         ))
     })
 }
@@ -235,7 +238,7 @@ fn install_error(id: &str, error: DecisionRefusal) -> String {
     }
 }
 
-fn download(model: &Value, path: &Path) -> io::Result<()> {
+fn download(model: &Asset, path: &Path) -> io::Result<()> {
     assets::install(model, path, |_, _| {})
 }
 
@@ -247,8 +250,7 @@ pub fn install(home: &Path, id: &str, accept_license: bool) -> Result<PathBuf, S
         if matches!(error, DecisionRefusal::LicenseRequired) {
             return format!(
                 "Accept the {} before downloading {id}: {}",
-                assets::field(model, "license"),
-                assets::field(model, "license-url"),
+                model.license, model.license_url,
             );
         }
         install_error(id, error)
@@ -259,8 +261,9 @@ pub fn install(home: &Path, id: &str, accept_license: bool) -> Result<PathBuf, S
 /// Download and verify the optional D3 Edge image projector. Does not install text weights.
 pub fn install_d3_projector(home: &Path) -> Result<PathBuf, String> {
     let model = catalog::decision("d3-edge").ok_or("Unknown decision model")?;
-    let path = Store::new(home).projector_dir(model);
-    ensure_installed(&model["projector"], &path, false, download)
+    let projector = model.projector.as_deref().ok_or("Unknown decision model")?;
+    let path = Store::new(home).projector_dir(model, projector);
+    ensure_installed(projector, &path, false, download)
         .map_err(|error| install_error("the D3 Edge projector", error))?;
     Ok(path)
 }
@@ -277,7 +280,7 @@ mod tests {
     fn downloads_require_consent_for_liquid_but_not_edge() {
         let dir = assets::Scratch(std::env::temp_dir().join(crate::nonce().unwrap()));
         let calls = AtomicUsize::new(0);
-        let fetch = |_: &Value, _: &Path| {
+        let fetch = |_: &Asset, _: &Path| {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         };
@@ -343,33 +346,30 @@ mod tests {
     fn edge_text_install_does_not_depend_on_projector_receipt() {
         let dir = assets::Scratch(std::env::temp_dir().join(crate::nonce().unwrap()));
         let mut model = catalog::decision("d3-edge").unwrap().clone();
-        let revision = assets::field(&model, "revision").to_owned();
-        assert_eq!(model["projector"]["revision"], revision);
-        assert_eq!(
-            model["projector"]["sources"][0]["files"][0]["bytes"],
-            115_923_744
-        );
-        model["sources"][0]["files"][0]["bytes"] = json!(1);
-        model["projector"]["sources"][0]["files"][0]["bytes"] = json!(1);
+        let mut vision = *model.projector.clone().unwrap();
+        let revision = model.revision.clone().unwrap();
+        assert_eq!(vision.revision.as_ref(), Some(&revision));
+        assert_eq!(vision.files()[0].bytes, Some(115_923_744));
+        model.sources[0].files[0].bytes = Some(1);
+        vision.sources[0].files[0].bytes = Some(1);
         let store = Store {
             root: dir.0.clone(),
             resident: Mutex::default(),
             state: Mutex::default(),
         };
         let text = store.path(&model);
-        let projector = store.projector_dir(&model);
+        let projector = store.projector_dir(&model, &vision);
         assert_eq!(text.parent(), projector.parent());
         fs::create_dir_all(&text).unwrap();
         fs::write(text.join(".vis-verified"), &revision).unwrap();
         fs::write(text.join("model.gguf"), b"x").unwrap();
-        let vision = &model["projector"];
         assert!(assets::complete(&model, &text));
-        assert!(!assets::complete(vision, &projector));
+        assert!(!assets::complete(&vision, &projector));
         fs::create_dir_all(&projector).unwrap();
         fs::write(projector.join("mmproj.gguf"), b"x").unwrap();
-        assert!(!assets::complete(vision, &projector));
+        assert!(!assets::complete(&vision, &projector));
         fs::write(projector.join(".vis-verified"), &revision).unwrap();
-        assert!(assets::complete(vision, &projector));
+        assert!(assets::complete(&vision, &projector));
         assert!(assets::complete(&model, &text));
     }
 
@@ -379,15 +379,12 @@ mod tests {
         fs::create_dir(&dir.0).unwrap();
         let mut model = catalog::decision("d1-omni-600M").unwrap().clone();
         // Keep the pinned inventory and receipt checks with tiny fixture files.
-        for file in model["sources"][0]["files"].as_array_mut().unwrap() {
-            file["bytes"] = json!(1);
+        for file in &mut model.sources[0].files {
+            file.bytes = Some(1);
         }
-        let no_download = |_: &Value, _: &Path| panic!("would download without consent");
-        fs::write(
-            dir.0.join(".vis-verified"),
-            assets::field(&model, "revision"),
-        )
-        .unwrap();
+        let no_download = |_: &Asset, _: &Path| panic!("would download without consent");
+        let revision = model.revision.clone().unwrap();
+        fs::write(dir.0.join(".vis-verified"), revision).unwrap();
         fs::write(dir.0.join("model.gguf"), b"x").unwrap();
         assert_eq!(
             ensure_installed(&model, &dir.0, false, no_download),

@@ -40,7 +40,7 @@ async fn measured_session(home: &Home, input: u64) -> (Harness, Arc<Script>, Str
     assert_eq!(sample["auto_compress_above"], CAP);
     assert_eq!(script.calls.lock().len(), 1);
     script.measured.set(Some(500));
-    script.rates.replace(Some(json!({"input":3,"output":15})));
+    script.rates.replace(Some(Pricing::new(3.0, 15.0)));
     (h, script, sid)
 }
 

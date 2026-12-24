@@ -1,4 +1,8 @@
 use crate::prelude::*;
+use vis_contract::{
+    content::Block,
+    gateway::{RequestKind, StepError, TurnCouncil},
+};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,12 +41,35 @@ impl std::str::FromStr for TurnStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+/// What a run did, when the status of its turn does not say it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RequestKind {
-    #[default]
-    User,
-    Council,
+pub enum PriorOutcome {
+    /// The answer is complete and the session waits for the user.
+    Complete,
+    /// A person, or the leader of a subagent, stopped the turn.
+    Cancelled,
+}
+
+impl PriorOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+impl std::str::FromStr for PriorOutcome {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        match text {
+            "complete" => Ok(Self::Complete),
+            "cancelled" => Ok(Self::Cancelled),
+            _ => Err(Error::Invalid("Unknown outcome of a run.")),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -102,9 +129,9 @@ pub struct FinishTurn {
     pub duration_ms: Option<i64>,
     pub tokens: Option<Tokens>,
     pub cost: Option<TurnCost>,
-    pub content: Option<Value>,
-    pub error: Option<Value>,
-    pub prior_outcome: Option<String>,
+    pub content: Option<Vec<Block>>,
+    pub error: Option<StepError>,
+    pub prior_outcome: Option<PriorOutcome>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,22 +165,6 @@ pub struct TurnMeta {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct CouncilTurn {
-    pub entry_id: i64,
-    pub thread_id: i64,
-    pub content: String,
-    pub title: Option<String>,
-    pub author_session_id: String,
-    /// The current title of the author's session, when it has one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub author_title: Option<String>,
-    pub source: String,
-    pub reply_required: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub entries: Option<Vec<CouncilTurn>>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Turn {
     #[serde(flatten)]
     pub meta: TurnMeta,
@@ -172,35 +183,42 @@ pub struct Turn {
     pub output_tokens: i64,
     pub output_reasoning_tokens: i64,
     pub total_cost: f64,
-    pub content: Value,
+    #[serde(deserialize_with = "vis_contract::content::stored")]
+    pub content: Vec<Block>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<Value>,
+    pub error: Option<StepError>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub council: Option<CouncilTurn>,
+    pub council: Option<TurnCouncil>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub prior_outcome: Option<String>,
+    pub prior_outcome: Option<PriorOutcome>,
 }
 
 impl Turn {
     /// True when a person, or the leader of a subagent, stopped the turn. An interrupted
     /// turn that is not cancelled ended with its gateway.
     pub fn is_cancelled(&self) -> bool {
-        // Vis before the Rust gateway also saved a cancel for a gateway stop, with this block.
-        let is_gateway_stop = || {
-            self.content
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|block| block["type"] == "error" && block["code"] == "turn_interrupted")
-        };
         self.meta.status == TurnStatus::Interrupted
-            && self.prior_outcome.as_deref() == Some("cancelled")
-            && !is_gateway_stop()
+            && self.prior_outcome == Some(PriorOutcome::Cancelled)
     }
+}
+
+/// The ID of the text that Vis writes when a goal ends the turn.
+pub fn goal_note_id(turn: &str) -> String {
+    format!("{turn}:goal")
+}
+
+/// The Markdown that a model wrote as its whole answer. `None` when the answer has other
+/// blocks, or when Vis wrote it.
+pub fn final_answer<'a>(turn: &str, content: &'a [Block]) -> Option<&'a str> {
+    let [Block::Prose { id, markdown }] = content else {
+        return None;
+    };
+    let is_model = !id.is_empty() && *id != goal_note_id(turn);
+    (is_model && !markdown.trim().is_empty()).then_some(markdown)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -209,7 +227,7 @@ pub struct TurnState {
     pub version: i64,
     pub forked_from_session_turn_state_id: Option<String>,
     pub status: TurnStatus,
-    pub prior_outcome: Option<String>,
+    pub prior_outcome: Option<PriorOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,8 +264,9 @@ pub struct TurnHistory {
     pub user_request: Option<String>,
     pub status: TurnStatus,
     pub iteration_count: i64,
+    /// Absent for a turn without an answer.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub content: Option<Value>,
+    pub content: Option<Vec<Block>>,
 }
 
 impl TurnHistory {
@@ -288,7 +307,8 @@ pub struct ChildTurn {
     pub id: String,
     pub created_at: i64,
     pub status: TurnStatus,
-    pub content: Value,
+    #[serde(deserialize_with = "vis_contract::content::stored")]
+    pub content: Vec<Block>,
     pub duration_ms: i64,
     pub provider: Option<String>,
     pub model: Option<String>,

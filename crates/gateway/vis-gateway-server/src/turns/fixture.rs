@@ -271,9 +271,10 @@ impl ProviderStream for Frames {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Some(Ok(bytes))) => {
                     let mut events = Vec::new();
-                    let result = this
-                        .reader
-                        .feed(&bytes, |event| events.extend(this.codec.feed(event)));
+                    let result = this.reader.feed(&bytes, |event| {
+                        events.extend(this.codec.feed(event)?);
+                        Ok(())
+                    });
                     let failed = events
                         .iter()
                         .any(|e| matches!(e, StreamEvent::Error { .. }));

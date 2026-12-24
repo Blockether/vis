@@ -1,13 +1,16 @@
 //! Incremental SSE framing for provider responses.
-use serde_json::Value;
 
 /// Default size ceilings. Callers may set lower limits.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 pub const MAX_EVENT_BYTES: usize = 4 * MAX_LINE_BYTES;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Event {
-    Json { name: Option<String>, data: Value },
+/// One frame. The codec of the provider reads the JSON text, once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Event<'a> {
+    Json {
+        name: Option<&'a str>,
+        data: &'a str,
+    },
     Done,
 }
 
@@ -56,7 +59,11 @@ impl Reader {
     }
 
     /// Commit complete events in order, even when a later frame is invalid.
-    pub fn feed(&mut self, bytes: &[u8], mut emit: impl FnMut(Event)) -> Result<(), Error> {
+    pub fn feed(
+        &mut self,
+        bytes: &[u8],
+        mut emit: impl FnMut(Event<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         if let Some(error) = self.error {
             return Err(error);
         }
@@ -70,7 +77,11 @@ impl Reader {
         result
     }
 
-    fn read_spans(&mut self, bytes: &[u8], emit: &mut impl FnMut(Event)) -> Result<(), Error> {
+    fn read_spans(
+        &mut self,
+        bytes: &[u8],
+        emit: &mut impl FnMut(Event<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let newline = |b| matches!(b, b'\r' | b'\n');
         for span in bytes.split_inclusive(|&b| newline(b)) {
             let Some((&last, prefix)) = span.split_last() else {
@@ -106,7 +117,10 @@ impl Reader {
         Ok(())
     }
 
-    fn read_line(&mut self, emit: &mut impl FnMut(Event)) -> Result<(), Error> {
+    fn read_line(
+        &mut self,
+        emit: &mut impl FnMut(Event<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         if self.line.is_empty() {
             self.dispatch(emit)?;
             self.size = 0;
@@ -136,21 +150,18 @@ impl Reader {
         Ok(())
     }
 
-    fn dispatch(&mut self, emit: &mut impl FnMut(Event)) -> Result<(), Error> {
-        let payload = self.data.trim();
-        if payload == "[DONE]" {
+    fn dispatch(
+        &mut self,
+        emit: &mut impl FnMut(Event<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let data = self.data.trim();
+        if data == "[DONE]" {
             self.terminal = true;
-            emit(Event::Done);
-        } else if !payload.is_empty() {
-            let mut data =
-                serde_json::from_str::<Value>(payload).map_err(|_| Error::InvalidJson)?;
-            let name = self.name.take();
-            if let (Some(name), Some(fields)) = (&name, data.as_object_mut())
-                && fields.get("type").is_none_or(Value::is_null)
-            {
-                fields.insert("type".into(), Value::String(name.clone()));
-            }
-            emit(Event::Json { name, data });
+            emit(Event::Done)?;
+        } else if !data.is_empty() {
+            // The name is the type of an object. Other JSON has no type.
+            let name = self.name.as_deref().filter(|_| data.starts_with('{'));
+            emit(Event::Json { name, data })?;
         }
         self.data.clear();
         self.has_data = false;
@@ -166,23 +177,35 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    /// The events as text.
+    fn texts(reader: &mut Reader, bytes: &[u8]) -> (Vec<String>, Result<(), Error>) {
+        let mut events = Vec::new();
+        let result = reader.feed(bytes, |event| {
+            events.push(format!("{event:?}"));
+            Ok(())
+        });
+        (events, result)
+    }
 
     #[test]
     fn byte_splits_do_not_change_events() {
         let wire = ": ping\r\nevent: fragment\rdata: {\r\ndata:  \"text\": \"é😃\"}\r\n\r\ndata:   [DONE]  \n\ndata: {}\n\n";
         let expected = [
             Event::Json {
-                name: Some("fragment".into()),
-                data: json!({"type":"fragment","text":"é😃"}),
+                name: Some("fragment"),
+                data: "{\n \"text\": \"é😃\"}",
             },
             Event::Done,
-        ];
+        ]
+        .map(|event| format!("{event:?}"));
         for size in 1..=wire.len() {
             let mut reader = Reader::default();
             let mut events = Vec::new();
             for chunk in wire.as_bytes().chunks(size) {
-                reader.feed(chunk, |event| events.push(event)).unwrap();
+                let (more, result) = texts(&mut reader, chunk);
+                result.unwrap();
+                events.extend(more);
             }
             assert_eq!(events, expected, "chunk size {size}");
             assert!(reader.saw_done());
@@ -190,27 +213,26 @@ mod tests {
     }
 
     #[test]
-    fn malformed_json_does_not_hide_behind_a_terminal_frame() {
+    fn a_refused_frame_does_not_hide_behind_a_terminal_frame() {
         let mut reader = Reader::default();
         let mut events = Vec::new();
         let failure = reader
             .feed(
                 b": ping\n\ndata: \n\ndata: {}\n\ndata: {\n\ndata: [DONE]\n\n",
-                |event| {
-                    events.push(event);
+                |event| match event {
+                    Event::Json { data: "{", .. } => Err(Error::InvalidJson),
+                    event => {
+                        events.push(format!("{event:?}"));
+                        Ok(())
+                    }
                 },
             )
             .unwrap_err();
         assert_eq!(failure, Error::InvalidJson);
-        assert_eq!(
-            events,
-            vec![Event::Json {
-                name: None,
-                data: json!({})
-            }]
-        );
+        assert_eq!(events.len(), 1);
         assert!(!reader.saw_done());
-        assert_eq!(reader.feed(b"data: [DONE]\n\n", |_| {}), Err(failure));
+        let (events, result) = texts(&mut reader, b"data: [DONE]\n\n");
+        assert_eq!((events, result), (Vec::new(), Err(failure)));
     }
 
     #[test]
@@ -237,10 +259,10 @@ mod tests {
         ] {
             let mut reader = Reader::new(line_limit, event_limit);
             if let Some(prefix) = prefix {
-                reader.feed(prefix, |_| {}).unwrap();
+                reader.feed(prefix, |_| Ok(())).unwrap();
             }
             assert_eq!(
-                reader.feed(chunk, |_| {}),
+                reader.feed(chunk, |_| Ok(())),
                 Err(error),
                 "limits {line_limit}, {event_limit}; chunk {chunk:?}"
             );

@@ -434,7 +434,9 @@ impl ModelDriver {
             slot.received(data.len());
             received = true;
             watchdog.received(self.now());
-            for event in decoder.feed(socket_event(&data).map_err(|_| self.no_wire(reached))?) {
+            let events = socket_event(&data).ok();
+            let events = events.and_then(|event| decoder.feed(event).ok());
+            for event in events.ok_or_else(|| self.no_wire(reached))? {
                 watchdog.event(self.now(), &event);
                 self.emit_event(slot, event, &headers, &mut reached).await?;
             }

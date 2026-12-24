@@ -29,6 +29,7 @@ mod state_directory;
 mod views;
 pub(in crate::host) use automation::{AutomationCall, run_automation};
 
+use super::manifest::{Audience, Kind, Manifest, Parameter, Phase, Tool, Whole};
 use super::*;
 use crate::host::extensions::loose_review;
 use crate::server::Canonical;
@@ -37,7 +38,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::Ordering},
 };
-use vis_contract::activity::Projection;
+use vis_contract::{activity::Projection, open::or_default};
 #[cfg(unix)]
 use vis_guest::native::LaunchPurpose;
 use vis_guest::native::PackageRuntime;
@@ -51,21 +52,12 @@ use vis_guest::{
 #[cfg(unix)]
 use vis_policy::WorkerPaths;
 
-const CALLBACKS: [(&str, &str); 6] = [
-    ("hooks", "id"),
-    ("slash_commands", "name"),
-    ("apps", "key"),
-    ("app_actions", "id"),
-    ("automations", "key"),
-    ("keybindings", "key"),
-];
-
 struct Snapshot {
     id: String,
     scratch: Scratch,
     root: PathBuf,
     installed: PathBuf,
-    declaration: Value,
+    declaration: Declaration,
     implementation: String,
     native_entry: Option<PathBuf>,
     /// A package built into the gateway: it runs on a gateway thread, not a process.
@@ -88,7 +80,7 @@ struct Snapshot {
 
 impl Snapshot {
     fn name(&self) -> &str {
-        self.declaration["name"].as_str().unwrap_or_default()
+        &self.declaration.name
     }
 
     fn nested_project(&self) -> Option<PathBuf> {
@@ -225,11 +217,7 @@ async fn review(
         let (mut loose, failures) =
             loose::pick(&home, &user, root.as_deref(), realm, runtime, resources).await?;
         failed.extend(failures);
-        loose.retain(|row| {
-            !snapshots
-                .iter()
-                .any(|manifest| manifest.declaration["name"] == row.declaration["name"])
-        });
+        loose.retain(|row| !snapshots.iter().any(|other| other.name() == row.name()));
         snapshots.extend(loose);
     }
     Ok((snapshots, failed, home, user))
@@ -252,43 +240,43 @@ fn approval_gap(error: io::Error, runtime: &str) -> io::Error {
 }
 
 /// The `before` and `after` operation hooks that `decl` declares and the worker bound.
-fn declared_hooks(decl: &Value, bound: &Bound, worker: usize) -> Vec<OpHook> {
-    let mut hooks = Vec::new();
-    for row in items(&decl["hooks"]) {
-        let (Some(id), Some(phase)) = (row["id"].as_str(), row["phase"].as_str()) else {
-            continue;
-        };
-        let target = format!("hooks/{id}");
-        if !matches!(phase, "before" | "after") || !bound.bound.contains(&target) {
-            continue;
-        }
-        hooks.push(OpHook {
+fn declared_hooks(decl: &Manifest, bound: &Bound, worker: usize) -> Vec<OpHook> {
+    let hooks = decl.hooks.iter().filter_map(|row| {
+        let hook = OpHook {
             worker,
-            target,
-            is_before: phase == "before",
-            ops: items(&row["ops"])
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            is_async: row["is_async"] == true,
-        });
-    }
-    hooks
+            target: format!("hooks/{}", row.id),
+            is_before: row.phase? == Phase::Before,
+            ops: row.ops.clone(),
+            is_async: row.is_async,
+        };
+        bound.bound.contains(&hook.target).then_some(hook)
+    });
+    hooks.collect()
 }
 
 /// The refusal of a `block` decision (`gateway.json#/$defs/hook_block`), else `None`.
 fn hook_refusal(reply: &Value) -> Option<String> {
-    if reply["marker"] != "block" {
-        return None;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Marker {
+        Block,
     }
-    let reason = reply["reason"]
-        .as_str()
-        .unwrap_or("An extension hook refused the call.");
-    Some(
-        reply["hint"]
-            .as_str()
-            .map_or_else(|| reason.to_owned(), |hint| format!("{reason}\n{hint}")),
-    )
+    // A `block` refuses the call, whatever the other fields hold.
+    #[derive(Deserialize)]
+    struct Refusal {
+        #[serde(rename = "marker")]
+        _marker: Marker,
+        #[serde(default, deserialize_with = "or_default")]
+        reason: Option<String>,
+        #[serde(default, deserialize_with = "or_default")]
+        hint: Option<String>,
+    }
+    let Refusal { reason, hint, .. } = Refusal::deserialize(reply).ok()?;
+    let reason = reason.unwrap_or_else(|| "An extension hook refused the call.".into());
+    Some(match hint {
+        Some(hint) => format!("{reason}\n{hint}"),
+        None => reason,
+    })
 }
 
 /// Run an `is_async` hook in the background.
@@ -330,20 +318,21 @@ fn callback_slot(
 struct Export {
     worker: usize,
     target: String,
-    declaration: Value,
+    declaration: Whole<Tool>,
     /// The runtime name of a loose tool with a declared signature, such as `search/pages`.
     binding: Option<String>,
 }
 
 /// A loose tool with a declared callable contract binds with that signature. The runtime
 /// reads `group/id` as a namespace path; other tools keep a flat name.
-fn declared_binding(loose: bool, group: Option<&str>, id: &str, tool: &Value) -> Option<String> {
-    if !loose || !tool["contract"].is_object() {
+fn declared_binding(loose: bool, group: Option<&str>, tool: &Tool) -> Option<String> {
+    if !loose || tool.contract.is_none() {
         return None;
     }
+    let id = &tool.id;
     Some(
         group
-            .map_or_else(|| id.into(), |group| format!("{group}/{id}"))
+            .map_or_else(|| id.clone(), |group| format!("{group}/{id}"))
             .replace('-', "_"),
     )
 }
@@ -351,18 +340,23 @@ fn declared_binding(loose: bool, group: Option<&str>, id: &str, tool: &Value) ->
 /// The call contract that the runtime binds for one tool. A namespaced tool such as
 /// `py.format` gets its `path`, so that a runtime with namespaces binds `py.format`
 /// and not a flat name.
-fn binding_contract(name: &str, row: &Value, declared: bool) -> Object {
+fn binding_contract(name: &str, row: &Whole<Tool>, declared: bool) -> Object {
     if !declared {
         let path = name.split_once('.').filter(|(namespace, member)| {
             !namespace.is_empty() && !member.is_empty() && !member.contains(['.', '/'])
         });
-        let mut contract = Object::from_iter([("parameters".into(), row["parameters"].clone())]);
+        let parameters = row.json.get("parameters").cloned().unwrap_or_default();
+        let mut contract = Object::from_iter([("parameters".into(), parameters)]);
         contract
             .extend(path.map(|(namespace, member)| ("path".into(), json!([namespace, member]))));
         return contract;
     }
     let keys = ["name", "required", "kind", "has_default", "default_is_none"];
-    let parameters = items(row.pointer("/contract/parameters").unwrap_or(&Value::Null))
+    let parameters = row.contract.as_ref().and_then(|row| row.get("parameters"));
+    let parameters = parameters
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
         .map(|parameter| {
             Value::Object(
                 keys.iter()
@@ -377,25 +371,11 @@ fn binding_contract(name: &str, row: &Value, declared: bool) -> Object {
     ])
 }
 
-fn items(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
-}
-
-fn declared_tools(decl: &Value) -> impl Iterator<Item = (Option<&str>, &Value)> {
-    items(&decl["tools"])
-        .map(|tool| (None, tool))
-        .chain(items(&decl["groups"]).flat_map(|group| {
-            items(&group["methods"]).map(move |tool| (group["namespace"].as_str(), tool))
-        }))
-}
-
-fn check_bind(decl: &Value, bound: &Bound) -> io::Result<()> {
+fn check_bind(decl: &Manifest, bound: &Bound) -> io::Result<()> {
     let mut ids = BTreeSet::new();
-    for (group, tool) in declared_tools(decl) {
-        let id = tool["id"]
-            .as_str()
-            .ok_or_else(|| bad("A tool has no ID."))?;
-        let target = group.map_or_else(|| id.into(), |group| format!("{group}.{id}"));
+    for (group, tool) in decl.all_tools() {
+        let id = &tool.id;
+        let target = group.map_or_else(|| id.clone(), |group| format!("{group}.{id}"));
         if !ids.insert(target) {
             return Err(bad("A tool ID occurs more than once."));
         }
@@ -409,41 +389,14 @@ fn check_bind(decl: &Value, bound: &Bound) -> io::Result<()> {
             "The worker did not bind each declared tool exactly once.",
         ));
     }
-    let mut callback = |id: String| {
-        ids.insert(id);
-    };
-    for id in ["activation", "context"] {
-        callback(id.into());
+    ids.extend(decl.callbacks());
+    for (row, slots) in providers::declared(decl) {
+        ids.extend(slots.map(|(slot, _)| providers::target(&row.id, slot)));
     }
-    for (kind, key) in CALLBACKS {
-        for row in items(&decl[kind]) {
-            if let Some(id) = row[key].as_str()
-                && (kind != "keybindings" || row.get("handler").is_some())
-            {
-                callback(format!("{kind}/{id}"));
-            }
-        }
-    }
-    for (index, _) in items(&decl["network_filters"]).enumerate() {
-        callback(format!("network_filters/{index}"));
-    }
-    for (_, id, slots) in providers::declared(decl) {
-        for (slot, _) in slots {
-            callback(providers::target(id, &slot));
-        }
-    }
-    for row in items(&decl["settings"]) {
-        if let Some(id) = row["id"].as_str() {
-            for slot in ["read", "write", "on_change"] {
-                if !row[slot].is_null() {
-                    callback(format!("settings/{id}/{slot}"));
-                }
-            }
-            if actual.contains(format!("settings/{id}/read").as_str())
-                != actual.contains(format!("settings/{id}/write").as_str())
-            {
-                return Err(bad("Bind both setting readers and writers."));
-            }
+    for row in &decl.settings {
+        let is_bound = |slot| actual.contains(format!("settings/{}/{slot}", row.id).as_str());
+        if is_bound("read") != is_bound("write") {
+            return Err(bad("Bind both setting readers and writers."));
         }
     }
     if !actual.into_iter().all(|id| ids.contains(id)) {
@@ -455,7 +408,7 @@ fn check_bind(decl: &Value, bound: &Bound) -> io::Result<()> {
 
 /// Check the bind of an installed and approved package. Return the host
 /// grants that it added for its jailed children.
-fn check_installed_bind(decl: &Value, bound: &Bound) -> io::Result<Vec<Value>> {
+fn check_installed_bind(decl: &Manifest, bound: &Bound) -> io::Result<Vec<grants::Grant>> {
     let requests = bound.grants.as_deref().unwrap_or_default();
     let unchecked = Bound {
         grants: None,
@@ -592,7 +545,7 @@ fn select_runtime(
         let root = container.join(release);
         let mut stale = false;
         let loaded = (|| -> io::Result<Snapshot> {
-            let key = approval::identity(&root, id, version, digest)?;
+            let key = Identity::new(&root, id, version, digest)?;
             approval::check_current(&root)?;
             let catalog = home.join("extension-approvals");
             let own = approval::has_row(&catalog, &key);
@@ -612,7 +565,7 @@ fn select_runtime(
                 &frozen,
                 &mut super::CopyBudget::new(approval::SNAPSHOT),
             )?;
-            if receipt["snapshot_digest"] != tree_digest(&frozen)? {
+            if receipt.snapshot_digest != tree_digest(&frozen)? {
                 stale = true;
                 return Err(bad("The package changed after review."));
             }
@@ -620,24 +573,22 @@ fn select_runtime(
             if super::disabled(&container) {
                 return Err(bad("The package was disabled during review."));
             }
-            let declaration = document(&frozen.join("vis-extension.json"), 128 * 1024)?;
-            let host_programs = approval::verify_executables(&declaration, &receipt)?;
+            let declaration =
+                Declaration::read(document(&frozen.join("vis-extension.json"), 128 * 1024)?)?;
+            let host_programs = approval::verify_executables(&declaration, &receipt.executables)?;
             let programs = approval::worker_programs(&host_programs);
             let grants = grants::rows(&declaration)?;
-            if receipt["grants"]
-                .as_array()
-                .is_none_or(|reviewed| reviewed != grants)
-            {
+            if receipt.grants != grants {
                 return Err(bad("The filesystem grants do not match the approval."));
             }
             let policy = grants::policy(grants, session_root, None, user, home)?;
-            if declaration["name"] != name {
+            if declaration.name != name {
                 return Err(bad("Invalid installed declaration name."));
             }
             let (implementation, _) =
                 declared_entry(&frozen, &declaration, &runtime.descriptor().id)?;
             let implementation = implementation.to_owned();
-            let prepared = document(&frozen.join("prepared.json"), 64 * 1024)?;
+            let prepared: Object = document(&frozen.join("prepared.json"), 64 * 1024)?;
             Ok(Snapshot {
                 id,
                 scratch,
@@ -647,10 +598,7 @@ fn select_runtime(
                 implementation,
                 native_entry: None,
                 built_in: None,
-                prepared: prepared
-                    .as_object()
-                    .cloned()
-                    .ok_or_else(|| bad("Invalid prepared data."))?,
+                prepared,
                 policy,
                 session_root: session_root.map(Path::to_owned),
                 project: layer == "project",
@@ -711,7 +659,7 @@ struct Review {
 }
 
 /// The loaded workers, their declarations and each package that did not load.
-pub(in crate::host) type LoadReport = (Extensions, Vec<Value>, Vec<LoadFailure>);
+pub(in crate::host) type LoadReport = (Extensions, Vec<Declaration>, Vec<LoadFailure>);
 
 /// One extension package that did not load, with the reason for the doctor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -834,19 +782,12 @@ impl Snapshot {
             return Vec::new();
         };
         self.declaration
-            .get("skills")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|row| {
-                let path = row
-                    .as_str()
-                    .or_else(|| row.get("path").and_then(Value::as_str))?;
-                Some(vis_gateway_core::skills::PackageDir {
-                    package: self.name().to_owned(),
-                    dir: release.join(path).to_string_lossy().into_owned(),
-                    own_setting: row.get("settings").and_then(Value::as_bool) != Some(false),
-                })
+            .skills
+            .iter()
+            .map(|row| vis_gateway_core::skills::PackageDir {
+                package: self.name().to_owned(),
+                dir: release.join(row.path()).to_string_lossy().into_owned(),
+                own_setting: row.has_setting(),
             })
             .collect()
     }
@@ -877,14 +818,13 @@ pub(in crate::host) async fn package_skills(
 
 /// Callable metadata for the session. A declared contract keeps its return type;
 /// the runtime supplies the public name and signature.
-fn public_contract(tool: &Value) -> Option<Object> {
-    if let Some(declared) = tool["contract"].as_object() {
-        let mut declared = declared.clone();
-        declared.remove("name");
-        declared.remove("signature");
-        return Some(declared);
-    }
-    tool.as_object().cloned()
+fn public_contract(tool: &Whole<Tool>) -> Option<Object> {
+    let Some(mut declared) = tool.contract.clone() else {
+        return tool.json.as_object().cloned();
+    };
+    declared.remove("name");
+    declared.remove("signature");
+    Some(declared)
 }
 
 /// Boolean settings of the runtime from the merged configuration of this scope.
@@ -912,7 +852,7 @@ async fn hello_settings(
 /// The session root grant is the session's own and is not repeated here.
 fn extension_shell(
     name: &str,
-    declaration: &Value,
+    declaration: &Manifest,
     user: &Path,
     scratch: &Path,
 ) -> vis_gateway_core::services::ExtensionShell {
@@ -922,20 +862,19 @@ fn extension_shell(
         ..Default::default()
     };
     for row in grants::rows(declaration).unwrap_or_default() {
-        let Some(path) = row["path"].as_str().filter(|path| !grants::is_root(path)) else {
+        if grants::is_root(&row.path) {
             continue;
-        };
-        let path = expand(Path::new(path), user);
+        }
+        let path = expand(Path::new(&row.path), user);
         // The jail resolves a grant through its parent. A host without that
         // parent, such as Linux without ~/Library, has nothing to grant.
         if !path.exists() && !path.parent().is_some_and(Path::is_dir) {
             continue;
         }
         let path = path.to_string_lossy().into_owned();
-        if row["mode"] == "read" {
-            shell.read.push(path);
-        } else {
-            shell.read_write.push(path);
+        match row.mode {
+            grants::GrantMode::Read => shell.read.push(path),
+            grants::GrantMode::ReadWrite => shell.read_write.push(path),
         }
     }
     shell
@@ -1014,7 +953,7 @@ struct Place {
 }
 
 /// An admitted package: its worker, bind answer and declaration.
-struct Admitted(Place, Worker, Bound, Value);
+struct Admitted(Place, Worker, Bound, Declaration);
 
 /// The facts of one load that each package start uses.
 struct Load<'a> {
@@ -1029,7 +968,7 @@ struct Load<'a> {
     realm: ConfigSources,
 }
 
-type Started<'a> = vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Value)>>;
+type Started<'a> = vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Declaration)>>;
 
 impl<'a> Load<'a> {
     /// Reject conflicting settings before starting the package.
@@ -1083,7 +1022,7 @@ impl<'a> Load<'a> {
 /// the next start result.
 fn admitted_row(
     row: Row,
-    started: &mut impl Iterator<Item = io::Result<(Worker, Bound, Value)>>,
+    started: &mut impl Iterator<Item = io::Result<(Worker, Bound, Declaration)>>,
     failed: &mut Vec<LoadFailure>,
 ) -> io::Result<Option<Admitted>> {
     let (place, label) = match row {
@@ -1138,28 +1077,23 @@ enum JailMode {
     Bare,
 }
 
-/// The jail mode of an installed package in this scope. A configuration that
-/// does not read keeps the jail on without network.
+/// The jail mode of an installed package in this scope. No package runs under a
+/// configuration that does not read, or that relaxes the jail of the host.
 #[cfg(unix)]
-async fn jail_mode(home: &Path, root: Option<&Path>, sources: ConfigSources) -> JailMode {
-    let jailed = JailMode::On(vis_policy::Network::default());
-    let (Some(home), Ok(root)) = (home.to_str(), root.map(text).transpose()) else {
-        return jailed;
-    };
+async fn jail_mode(
+    home: &Path,
+    root: Option<&Path>,
+    sources: ConfigSources,
+) -> io::Result<JailMode> {
     let paths = ConfigPaths {
-        home: home.into(),
-        root: root.map(str::to_owned),
+        home: text(home)?.into(),
+        root: root.map(text).transpose()?.map(str::to_owned),
     };
-    let Ok(config) = Config::read(Arc::new(NativeConfigFiles::default()), paths, sources).await
-    else {
-        return jailed;
-    };
-    let raw = config.raw();
-    if raw.pointer("/jail/enabled") == Some(&Value::Bool(true)) {
-        JailMode::On(crate::policy_settings::network(&raw))
-    } else {
-        JailMode::Off
-    }
+    let config = Config::read(Arc::new(NativeConfigFiles::default()), paths, sources).await;
+    let sandboxes = config.and_then(|config| config.sandboxes());
+    let sandboxes = sandboxes.map_err(io::Error::other)?;
+    let network = crate::policy_settings::worker_network(&sandboxes).map_err(io::Error::other)?;
+    Ok(network.map_or(JailMode::Off, JailMode::On))
 }
 
 /// The session `jail.network` rules for the proxy of an installed package.
@@ -1326,7 +1260,7 @@ struct Prepared {
     namespace: Namespace,
     relay_root: Option<PathBuf>,
     owner: String,
-    declaration: Value,
+    declaration: Declaration,
     relay: Arc<services::Relay>,
     activity: Arc<services::activity::Activity>,
     view_binding: Option<Arc<views::Binding>>,
@@ -1412,11 +1346,10 @@ fn prepare(
         home: user.clone(),
     };
     let files = services::AttachmentAccess::new(scope, &policy, host);
-    let owner = declaration
-        .get("name")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad("An extension has no name."))?
-        .to_owned();
+    let owner = declaration.name.clone();
+    if owner.is_empty() {
+        return Err(bad("An extension has no name."));
+    }
     let relay = Arc::new(services::Relay::default());
     let activity = activity.unwrap_or_else(|| {
         services::activity::Activity::new(
@@ -1448,13 +1381,8 @@ fn prepare(
         )
     });
     let provider = services::CallProvider::default();
-    let env = if discovered {
-        &Value::Null
-    } else {
-        declaration
-            .pointer("/permissions/env")
-            .unwrap_or(&Value::Null)
-    };
+    let env = declaration.permissions.env.as_deref();
+    let env = env.filter(|_| !discovered).unwrap_or_default();
     let state_directory = state_directory
         .map(|directory| directory.open())
         .transpose()?;
@@ -1480,6 +1408,7 @@ fn prepare(
         environment: None,
         package_dir: text(&root)?.into(),
         declaration: declaration
+            .json
             .as_object()
             .cloned()
             .ok_or_else(|| bad("Use a package declaration object."))?,
@@ -1535,7 +1464,7 @@ async fn finish(
     hello: &vis_guest::runtime::Capabilities,
     bound: Option<Bound>,
     host: &HostContext,
-) -> io::Result<(Worker, Bound, Value)> {
+) -> io::Result<(Worker, Bound, Declaration)> {
     let Prepared {
         discovered,
         owner,
@@ -1602,7 +1531,7 @@ fn start<'a>(
     snapshot: Snapshot,
     host: &'a HostContext,
     options: StartOptions,
-) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
+) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Declaration)>> {
     start_pooled(runtime, resources, user, snapshot, host, options, None)
 }
 
@@ -1614,7 +1543,7 @@ fn start_pooled<'a>(
     host: &'a HostContext,
     options: StartOptions,
     pool: Option<Arc<pool::Pool>>,
-) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
+) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Declaration)>> {
     Box::pin(async move {
         let mut prepared = prepare(&runtime, user, snapshot, host, options)?;
         #[cfg(test)]
@@ -1624,7 +1553,7 @@ fn start_pooled<'a>(
             let shared = match pool {
                 Some(pool)
                     if matches!(
-                        jail_mode(&home, prepared.relay_root.as_deref(), prepared.sources).await,
+                        jail_mode(&home, prepared.relay_root.as_deref(), prepared.sources).await?,
                         JailMode::Off
                     ) =>
                 {
@@ -1649,6 +1578,7 @@ fn start_pooled<'a>(
                 policy: prepared.policy.clone(),
                 boot: prepared.boot.clone(),
                 bind: prepared.bind.clone(),
+                declaration: prepared.declaration.clone(),
                 hello_limits: prepared.hello_limits.clone(),
                 session: host.session.clone(),
                 namespace: prepared.namespace.clone(),
@@ -1687,7 +1617,7 @@ async fn installed_worker(
 ) -> io::Result<(Box<dyn RuntimeWorker>, vis_guest::runtime::Capabilities)> {
     #[cfg(unix)]
     let mode = match &prepared.vis_home {
-        Some(home) => jail_mode(home, prepared.relay_root.as_deref(), prepared.sources).await,
+        Some(home) => jail_mode(home, prepared.relay_root.as_deref(), prepared.sources).await?,
         None => JailMode::Bare,
     };
     if let Some(make) = prepared.built_in {
@@ -1702,9 +1632,8 @@ async fn installed_worker(
             &prepared.user,
             prepared.state_directory.as_deref().map(Path::new),
         )?;
-        let name = prepared.declaration["name"].as_str().unwrap_or_default();
         let peer = PackageRuntime::local(
-            built_in::local(name, make, door),
+            built_in::local(&prepared.declaration.name, make, door),
             prepared.run.clone(),
             prepared.services.clone(),
             prepared.namespace.clone(),
@@ -1802,10 +1731,10 @@ async fn greet(
 }
 
 impl Extensions {
-    pub(in crate::host) fn advertised_alias(decl: &Value) -> Option<&str> {
-        let alias = decl["alias"].as_str()?;
-        let mut tools = declared_tools(decl).peekable();
-        (tools.peek().is_none() || tools.any(|(_, tool)| tool["hidden"] != true)).then_some(alias)
+    pub(in crate::host) fn advertised_alias(decl: &Manifest) -> Option<&str> {
+        let alias = decl.alias.as_deref()?;
+        let mut tools = decl.all_tools().peekable();
+        (tools.peek().is_none() || tools.any(|(_, tool)| !tool.hidden)).then_some(alias)
     }
 
     pub(in crate::host) fn cancelled_activity(
@@ -1869,7 +1798,7 @@ impl Extensions {
         resources: &Path,
         realm: ConfigSources,
         runtime: Arc<Package>,
-    ) -> io::Result<(Vec<(Value, bool)>, bool)> {
+    ) -> io::Result<(Vec<(Declaration, bool)>, bool)> {
         let extends = can_extend(&runtime);
         let bound = if extends {
             interpreter::bind_scope(runtime.clone(), &home).await.ok()
@@ -1980,7 +1909,7 @@ impl Extensions {
 
     /// One worker, with its tools shared at once.
     #[cfg(test)]
-    fn with_worker(worker: Worker, bound: Bound, decl: &Value) -> Self {
+    fn with_worker(worker: Worker, bound: Bound, decl: &Manifest) -> Self {
         let mut extensions = Self::default();
         let mut tools = BTreeMap::new();
         extensions.add(&mut tools, worker, bound, decl);
@@ -1992,7 +1921,7 @@ impl Extensions {
         &mut self,
         tools: &mut BTreeMap<String, Export>,
         Admitted(place, worker, bound, declaration): Admitted,
-        admitted: &mut Vec<Value>,
+        admitted: &mut Vec<Declaration>,
     ) {
         if let Some(door) = &place.door {
             door.place(self.workers.len());
@@ -2001,10 +1930,8 @@ impl Extensions {
         if let Some(project) = place.project {
             self.guidance_roots.push(project);
         }
-        if place.from_project
-            && let Some(name) = declaration.get("name").and_then(Value::as_str)
-        {
-            self.project_names.insert(name.into());
+        if place.from_project {
+            self.project_names.insert(declaration.name.clone());
         }
         admitted.push(declaration);
     }
@@ -2014,7 +1941,7 @@ impl Extensions {
         tools: &mut BTreeMap<String, Export>,
         worker: Worker,
         bound: Bound,
-        decl: &Value,
+        decl: &Manifest,
     ) {
         let index = self.workers.len();
         let loose = worker.discovered;
@@ -2022,16 +1949,11 @@ impl Extensions {
         self.workers.push(worker.clone());
         self.add_providers(index, &bound, decl);
         self.add_commands(&worker, &bound, decl);
-        let grouped = items(&decl["groups"]).next().is_some();
-        let alias = decl["alias"]
-            .as_str()
-            .or_else(|| decl["name"].as_str())
-            .unwrap_or_default();
-        for (group, tool) in declared_tools(decl) {
-            let Some(id) = tool["id"].as_str() else {
-                continue;
-            };
-            let target = group.map_or_else(|| id.into(), |group| format!("{group}.{id}"));
+        let grouped = !decl.groups.is_empty();
+        let alias = decl.alias.as_ref().unwrap_or(&decl.name);
+        for (group, tool) in decl.all_tools() {
+            let id = &tool.id;
+            let target = group.map_or_else(|| id.clone(), |group| format!("{group}.{id}"));
             let public = if loose {
                 target.clone()
             } else if grouped {
@@ -2047,7 +1969,7 @@ impl Extensions {
             {
                 continue;
             }
-            let binding = declared_binding(loose, group, id, tool);
+            let binding = declared_binding(loose, group, tool);
             tools.entry(public).or_insert_with(|| Export {
                 worker: index,
                 target,
@@ -2056,7 +1978,7 @@ impl Extensions {
             });
         }
         self.hooks.extend(declared_hooks(decl, &bound, index));
-        let context = decl["context"].is_object() && bound.bound.iter().any(|id| id == "context");
+        let context = decl.context.is_some() && bound.bound.iter().any(|id| id == "context");
         if let Some(text) = extension_prompt(decl, context) {
             self.prompts.push(Prompt {
                 worker: context.then_some(index),
@@ -2093,7 +2015,7 @@ impl Extensions {
             ToolBinding {
                 tool: export.binding.clone().unwrap_or_else(|| name.clone()),
                 contract,
-                summary: row["doc"].as_str().unwrap_or_default().into(),
+                summary: row.doc.clone(),
                 public_contract: public_contract(row),
             }
         })
@@ -2112,7 +2034,7 @@ impl Extensions {
         };
         let tools = self.declarations().filter_map(|tool| {
             let language = self.project_language(&tool.tool)?;
-            (self.export(&tool.tool)?.declaration["hidden"] != true).then_some((language, tool))
+            (!self.export(&tool.tool)?.declaration.hidden).then_some((language, tool))
         });
         row.common
             .get_or_insert_default()
@@ -2127,7 +2049,7 @@ impl Extensions {
         use std::fmt::Write as _;
         for tool in self.declarations().filter(|tool| {
             self.export(&tool.tool)
-                .is_none_or(|export| export.declaration["hidden"] != true)
+                .is_none_or(|export| !export.declaration.hidden)
         }) {
             if self.project_language(&tool.tool).is_some() {
                 continue;
@@ -2437,32 +2359,32 @@ fn project_parameters(contract: &mut Object) {
     }
 }
 
-fn argument_label(p: &Value) -> Option<String> {
-    let name = p["name"].as_str()?;
-    let has = |kind: &str| p["type"] == kind || items(&p["type"]).any(|t| t == kind);
-    let default = &p["default"];
-    let mut label = name.to_owned();
-    if has("array") {
-        label.push_str(if has("string") { "+" } else { "[]" });
-    } else if has("boolean") {
-        label.push_str(if default == true { "=true" } else { "~" });
-    } else if has("integer") {
+fn argument_label(p: Parameter) -> String {
+    let has = |kind| p.kinds.has(kind);
+    let mut label = p.name;
+    if has(Kind::Array) {
+        label.push_str(if has(Kind::String) { "+" } else { "[]" });
+    } else if has(Kind::Boolean) {
+        let is_on = p.default == Some(Value::Bool(true));
+        label.push_str(if is_on { "=true" } else { "~" });
+    } else if has(Kind::Integer) {
         label.push('#');
-    } else if has("number") && name != "timeout" {
+    } else if has(Kind::Number) && label != "timeout" {
         label.push_str(":number");
     }
-    if default.is_number() || default.as_str().is_some_and(|s| !s.is_empty()) {
+    let default = match p.default {
+        Some(Value::Number(number)) => number.to_string(),
+        Some(Value::String(text)) => text,
+        _ => String::new(),
+    };
+    if !default.is_empty() {
         label.push('=');
-        label.push_str(
-            &default
-                .as_str()
-                .map_or_else(|| default.to_string(), str::to_owned),
-        );
+        label.push_str(&default);
     }
-    if p["required"] == true {
+    if p.required {
         label.push('!');
     }
-    Some(label)
+    label
 }
 
 fn extension_name(name: &str, runtime: Option<&vis_engine::prompt::ProjectGuide>) -> String {
@@ -2491,9 +2413,10 @@ fn project_guide<'a>(
         };
         languages.insert(alias.to_owned(), language);
         methods.insert(method.to_owned());
-        let mut params = items(&tool.contract["parameters"])
-            .filter_map(argument_label)
-            .collect::<Vec<_>>();
+        let params = tool.contract.get("parameters");
+        let params = params.and_then(|rows| Vec::<Parameter>::deserialize(rows).ok());
+        let params = params.unwrap_or_default().into_iter();
+        let mut params: Vec<_> = params.map(argument_label).collect();
         // Named arguments have no order. Keep required fields first.
         params.sort_by_key(|field| (!field.ends_with('!'), field.clone()));
         let name = format!("{alias}{sep}{method}");
@@ -2617,86 +2540,68 @@ fn project_prompts(
 }
 
 /// The prompt of one extension: the fixed manifest text, and a slot for its context.
-fn extension_prompt(decl: &Value, context: bool) -> Option<vis_engine::prompt::Extension> {
-    let name = decl["name"].as_str()?;
-    let text = decl["prompt"].as_str().unwrap_or_default().to_owned();
+fn extension_prompt(decl: &Manifest, context: bool) -> Option<vis_engine::prompt::Extension> {
+    let text = decl.prompt.clone().unwrap_or_default();
     if text.is_empty() && !context {
         return None;
     }
     let mut prompt = vis_engine::prompt::Extension {
-        name: name.into(),
-        alias: decl["alias"].as_str().map(str::to_owned),
+        name: decl.name.clone(),
+        alias: decl.alias.clone(),
         builtin: false,
         common: None,
         leader: None,
         subagent: None,
     };
-    let audience = decl["prompt_audience"].as_str();
-    *match audience {
-        Some("leader") => &mut prompt.leader,
-        Some("subagent") => &mut prompt.subagent,
-        _ => &mut prompt.common,
+    *match decl.prompt_audience {
+        Some(Audience::Leader) => &mut prompt.leader,
+        Some(Audience::Subagent) => &mut prompt.subagent,
+        Some(Audience::All) | None => &mut prompt.common,
     } = Some(text);
     Some(prompt)
 }
 
-fn arguments(tool: &Value, args: HostArguments) -> Option<Object> {
-    let parameters: Vec<_> = items(&tool["parameters"]).collect();
+fn arguments(parameters: &[Parameter], args: HostArguments) -> Option<Object> {
     let mut input = args.kwargs.unwrap_or_default();
     if args.args.len() > parameters.len() {
         return None;
     }
-    for (value, param) in args.args.into_iter().zip(&parameters) {
-        if input
-            .insert(param["name"].as_str()?.into(), value)
-            .is_some()
-        {
+    for (value, param) in args.args.into_iter().zip(parameters) {
+        if input.insert(param.name.clone(), value).is_some() {
             return None;
         }
     }
     let mut out = Object::new();
     for param in parameters {
-        let key = param["name"].as_str()?;
-        let mut value = input.remove(key);
-        for alias in items(&param["aliases"]) {
-            if let Some(aliased) = input.remove(alias.as_str()?)
+        let mut value = input.remove(&param.name);
+        for alias in &param.aliases {
+            if let Some(aliased) = input.remove(alias)
                 && value.replace(aliased).is_some()
             {
                 return None;
             }
         }
-        if let Some(value) = value.or_else(|| param.get("default").cloned()) {
-            let ty = &param["type"];
-            if !ty.as_array().map_or_else(
-                || matches_type(ty, &value),
-                |allowed| allowed.iter().any(|ty| matches_type(ty, &value)),
-            ) {
+        if let Some(value) = value.or_else(|| param.default.clone()) {
+            if !param.kinds.accept(&value) {
                 return None;
             }
-            out.insert(key.into(), value);
-        } else if param["required"] == true {
+            out.insert(param.name.clone(), value);
+        } else if param.required {
             return None;
         }
     }
     input.is_empty().then_some(out)
 }
 
-fn matches_type(ty: &Value, value: &Value) -> bool {
-    match ty.as_str() {
-        Some("null") => value.is_null(),
-        Some("boolean") => value.is_boolean(),
-        Some("integer") => value.is_i64() || value.is_u64(),
-        Some("number") => value.is_number(),
-        Some("string") => value.is_string(),
-        Some("array") => value.is_array(),
-        Some("object") => value.is_object(),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use manifest::declared;
+
+    fn tool(json: Value) -> Whole<Tool> {
+        serde_json::from_value(json).unwrap()
+    }
+
     use std::sync::atomic::Ordering;
 
     #[test]
@@ -2715,9 +2620,34 @@ mod tests {
         assert!(!selected("rs.run_tests", &["r*.run*t"]));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_package_runs_when_the_project_relaxes_the_jail() {
+        let dir = std::env::temp_dir().join(format!("vis-jail-mode-{}", std::process::id()));
+        let (home, root) = (dir.join("home"), dir.join("project"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(home.join("config.yml"), "jail:\n  enabled: true\n").unwrap();
+        let mode = async |project: &str| {
+            std::fs::write(root.join("vis.yml"), project).unwrap();
+            jail_mode(&home, Some(&root), ConfigSources::default()).await
+        };
+        let kept = mode("jail:\n  keychain: false\n").await;
+        assert!(matches!(kept, Ok(JailMode::On(_))));
+        for (project, reason) in [
+            ("jail:\n  enabled: false\n", "host"),
+            ("jail: true\n", "vis.yml"),
+        ] {
+            let error = mode(project).await.err().unwrap().to_string();
+            assert!(error.contains(reason), "{error}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn project_parameters_allow_required_fields_after_defaults() {
-        let row = json!({"parameters":[{"name":"cwd","required":false},{"name":"modules","required":true}]});
+        let row = json!({"id":"repl_refresh","parameters":[{"name":"cwd","required":false},{"name":"modules","required":true}]});
+        let row = Whole::deserialize(row).unwrap();
         let mut contract = binding_contract("py.repl_refresh", &row, false);
         project_parameters(&mut contract);
         assert_eq!(contract["parameters"][0]["kind"], "keyword_only");
@@ -2796,7 +2726,8 @@ mod tests {
     #[test]
     fn project_prompts_keep_one_guide_and_each_live_context() {
         let prompt = |name: &str, body: &str| {
-            extension_prompt(&json!({"name":name, "prompt":body}), false).unwrap()
+            let row = Declaration::read(json!({"name":name, "prompt":body}));
+            extension_prompt(&row.unwrap(), false).unwrap()
         };
         let shared = vis_lang::PROMPT;
         let prompts = project_prompts([
@@ -2918,11 +2849,12 @@ mod tests {
     #[test]
     fn a_package_dispatches_each_bound_operation_hook() {
         // User report: the vis-review hook never ran after a py3 block.
-        let decl = json!({"hooks":[
+        let decl = Declaration::read(json!({"hooks":[
             {"id":"after_step","handler":"after_step","phase":"after","ops":["py3"],"is_async":true},
             {"id":"before_block","handler":"before_block","phase":"before","ops":["py*"]},
             {"id":"unbound","handler":"unbound","phase":"before","ops":["py3"]}
-        ]});
+        ]}))
+        .unwrap();
         let bound = Bound {
             bound: vec!["hooks/after_step".into(), "hooks/before_block".into()],
             grants: None,
@@ -2982,8 +2914,10 @@ mod tests {
             }
         }
         let budget = Arc::new(vis_codec::lock::Lock::new(None));
-        let decl = json!({"hooks":[{"id":"before_block","handler":"before_block",
-            "phase":"before","ops":["py3"]}]});
+        let decl = declared(
+            json!({"hooks":[{"id":"before_block","handler":"before_block",
+            "phase":"before","ops":["py3"]}]}),
+        );
         let bound = Bound {
             bound: vec!["hooks/before_block".into()],
             grants: None,
@@ -3021,6 +2955,8 @@ mod tests {
         );
         assert_eq!(hook_refusal(&json!(null)), None);
         assert_eq!(hook_refusal(&json!({"marker":"env","env":{}})), None);
+        // A reason of a wrong type still refuses.
+        assert!(hook_refusal(&json!({"marker":"block","reason":5})).is_some());
     }
 
     #[cfg(unix)]
@@ -3048,12 +2984,12 @@ mod tests {
         let (user, jdk) = (base.join("u"), base.join("jdk"));
         fs::create_dir_all(&user).unwrap();
         fs::create_dir_all(&jdk).unwrap();
-        let declaration = json!({"permissions":{"files":[
+        let declaration = declared(json!({"permissions":{"files":[
             {"path":"~/cache","mode":"read_write","reason":"Cache."},
             {"path":"~/Library/UserSite","mode":"read_write","reason":"User site."},
             {"path":jdk,"mode":"read","reason":"Toolchain."},
             {"path":"${root}","mode":"read_write","reason":"Edit files."}
-        ]}});
+        ]}}));
         let shell = extension_shell("pack", &declaration, &user, Path::new("/tmp/w"));
         let _ = fs::remove_dir_all(&base);
         assert_eq!(shell.name, "pack");
@@ -3069,23 +3005,18 @@ mod tests {
             "type":{"kind":"scalar","name":"int"}});
         let contract = json!({"version":1,"name":"search.pages","tag":"observation",
             "description":"Read pages.","signature":"(limit=10, /)","parameters":[parameter]});
-        let tool = json!({"id":"pages","doc":"Read pages.",
-            "parameters":[{"name":"limit","required":false}],"result":true,"contract":contract});
-        let binding = declared_binding(true, Some("search"), "pages", &tool);
+        let tool = tool(json!({"id":"pages","doc":"Read pages.",
+            "parameters":[{"name":"limit","required":false}],"result":true,"contract":contract}));
+        let binding = declared_binding(true, Some("search"), &tool);
         assert_eq!(binding.as_deref(), Some("search/pages"));
         assert_eq!(
-            declared_binding(true, None, "pages", &tool).as_deref(),
+            declared_binding(true, None, &tool).as_deref(),
             Some("pages")
         );
-        assert_eq!(
-            declared_binding(false, Some("search"), "pages", &tool),
-            None
-        );
-        let plain = json!({"id":"pages","parameters":[]});
-        assert_eq!(
-            declared_binding(true, Some("search"), "pages", &plain),
-            None
-        );
+        assert_eq!(declared_binding(false, Some("search"), &tool), None);
+        let plain: Whole<Tool> =
+            serde_json::from_value(json!({"id":"pages","parameters":[]})).unwrap();
+        assert_eq!(declared_binding(true, Some("search"), &plain), None);
         assert_eq!(
             Value::Object(binding_contract("search/pages", &tool, true)),
             json!({"declared_signature":true,"parameters":[{"name":"limit","required":false,
@@ -3109,8 +3040,10 @@ mod tests {
                 "type":{"kind":"generic","name":"list","arguments":[{"kind":"scalar","name":"str"}]}}]});
         let contract = json!({"version":1,"name":"pages","tag":"observation",
             "description":"Read pages.","signature":"()","parameters":[],"returns":returns});
-        let tool = json!({"id":"pages","doc":"Read pages.","parameters":[],"result":true,
-            "contract":contract});
+        let tool = tool(
+            json!({"id":"pages","doc":"Read pages.","parameters":[],"result":true,
+            "contract":contract}),
+        );
         let public = Value::Object(public_contract(&tool).unwrap());
         assert_eq!(public["returns"], returns);
         assert_eq!(public.get("name"), None);
@@ -3160,18 +3093,22 @@ mod tests {
 
     #[test]
     fn an_alias_with_only_hidden_tools_is_not_advertised() {
-        let mut declared = json!({"alias":"fixture"});
-        assert_eq!(Extensions::advertised_alias(&declared), Some("fixture"));
-        declared["groups"] = json!([{"methods":[{"hidden":true}]}]);
-        assert_eq!(Extensions::advertised_alias(&declared), None);
-        declared["tools"] = json!([{"hidden":false}]);
-        assert_eq!(Extensions::advertised_alias(&declared), Some("fixture"));
+        let mut row = json!({"alias":"fixture"});
+        let shown = |row: &Value| {
+            let declaration = declared(row.clone());
+            Extensions::advertised_alias(&declaration).map(str::to_owned)
+        };
+        assert_eq!(shown(&row).as_deref(), Some("fixture"));
+        row["groups"] = json!([{"methods":[{"id":"private","hidden":true}]}]);
+        assert_eq!(shown(&row), None);
+        row["tools"] = json!([{"id":"public","hidden":false}]);
+        assert_eq!(shown(&row).as_deref(), Some("fixture"));
     }
 
     #[test]
     fn context_only_runs_for_its_audience() {
         for audience in ["all", "leader", "subagent"] {
-            let declared = json!({"name":"fixture", "prompt_audience":audience});
+            let declared = declared(json!({"name":"fixture", "prompt_audience":audience}));
             let mut prompt = extension_prompt(&declared, true).unwrap();
             assert_eq!(
                 callback_slot(&mut prompt, false).is_some(),
@@ -3186,13 +3123,16 @@ mod tests {
 
     #[test]
     fn installed_prompt_is_the_manifest_text_for_its_audience() {
-        let declared = json!({"name":"fixture", "alias":"test", "prompt":"Static text.", "prompt_audience":"leader"});
-        let prompt = extension_prompt(&declared, false).unwrap();
+        let named = declared(
+            json!({"name":"fixture", "alias":"test", "prompt":"Static text.", "prompt_audience":"leader"}),
+        );
+        let prompt = extension_prompt(&named, false).unwrap();
         assert_eq!(prompt.alias.as_deref(), Some("test"));
         assert_eq!(prompt.leader.as_deref(), Some("Static text."));
         assert_eq!((prompt.common, prompt.subagent), (None, None));
-        assert!(extension_prompt(&json!({"name":"fixture"}), false).is_none());
-        let prompt = extension_prompt(&json!({"name":"fixture"}), true).unwrap();
+        let plain = declared(json!({"name":"fixture"}));
+        assert!(extension_prompt(&plain, false).is_none());
+        let prompt = extension_prompt(&plain, true).unwrap();
         assert_eq!(prompt.common.as_deref(), Some(""));
     }
 
@@ -3229,7 +3169,9 @@ mod tests {
 
     #[test]
     fn bind_checks_tools_and_only_admits_known_callbacks() {
-        let decl = json!({"tools":[{"id":"plain"}], "groups":[{"namespace":"g","methods":[{"id":"call"}]}], "hooks":[{"id":"before"}]});
+        let decl = declared(
+            json!({"tools":[{"id":"plain"}], "groups":[{"namespace":"g","methods":[{"id":"call"}]}], "hooks":[{"id":"before"}]}),
+        );
         let result = |names: &[&str]| Bound {
             bound: names.iter().map(|s| (*s).into()).collect(),
             grants: None,

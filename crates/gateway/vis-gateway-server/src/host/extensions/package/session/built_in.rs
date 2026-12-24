@@ -246,6 +246,7 @@ fn snapshot(
         &installed,
         serde_json::to_vec(&declaration).map_err(io::Error::other)?,
     )?;
+    let declaration = manifest::Declaration::read(declaration)?;
     let policy = grants::policy_with(
         grants::rows(&declaration)?,
         session_root,
@@ -296,7 +297,7 @@ mod tests {
                 "native": {"entry": ENTRY, "protocol": {"min": PROTOCOL_VERSION, "max": PROTOCOL_VERSION}}
             });
             assert!(loose::rules::accepts(&declaration), "{name}");
-            grants::rows(&declaration).unwrap();
+            grants::rows(&manifest::declared(declaration)).unwrap();
             assert!(reserved(name));
         }
         assert!(!reserved("vis-lang-other"));

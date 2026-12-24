@@ -362,7 +362,7 @@ mod tests {
                     &old,
                     &db::FinishTurn {
                         status: Some(db::TurnStatus::Interrupted),
-                        content: Some(json!([{"type":"prose","markdown":"The answer."}])),
+                        content: Some(crate::store::prose("The answer.")),
                         ..Default::default()
                     },
                 )?;

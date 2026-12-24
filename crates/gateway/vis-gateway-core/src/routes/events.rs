@@ -1,5 +1,6 @@
 //! HTTP event routes and the extension points for the stream producers.
 
+use super::common::answer;
 use crate::{
     ApiError, Body, Gateway, Handler, Method, Params, Request, Response,
     ports::{BoxFuture, Clock},
@@ -17,6 +18,7 @@ use std::{
     task::{Context, Poll},
 };
 use vis_codec::sse;
+use vis_contract::view::{ViewEvent, ViewEvents};
 use vis_events::{JobKind, Sleep, Sse, StreamClock, StreamOptions, session_id, since_cursor};
 
 mod attach;
@@ -102,7 +104,7 @@ pub trait ViewReader: Send + Sync {
         after: u64,
         timeout_ms: u64,
         public_only: bool,
-    ) -> BoxFuture<'_, Result<Value, ApiError>>;
+    ) -> BoxFuture<'_, Result<ViewEvents, ApiError>>;
 }
 
 pub struct JobWatch {
@@ -562,11 +564,14 @@ pub fn view<'a>(
         } else {
             let timeout = nonnegative_sdk_query(request, "wait_ms")?.min(30_000);
             let page = reader.read(after, timeout, public_only).await?;
-            let wire = ["events", "cursor", "is_open", "seq", "result"]
-                .into_iter()
-                .filter_map(|k| page.get(k).map(|v| (k.into(), v.clone())))
-                .collect();
-            Ok(Response::json(200, &Value::Object(wire)))
+            answer(
+                200,
+                ViewEvents {
+                    is_stale: None,
+                    view_id: None,
+                    ..page
+                },
+            )
         }
     })
 }
@@ -768,8 +773,8 @@ struct ViewStream {
     reader: Arc<dyn ViewReader>,
     public_only: bool,
     after: u64,
-    read: Option<BoxFuture<'static, Result<Value, ApiError>>>,
-    pending: VecDeque<Value>,
+    read: Option<BoxFuture<'static, Result<ViewEvents, ApiError>>>,
+    pending: VecDeque<ViewEvent>,
     closed: bool,
 }
 
@@ -777,7 +782,7 @@ impl Stream for ViewStream {
     type Item = Vec<u8>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         if let Some(event) = self.pending.pop_front() {
-            return Poll::Ready(sse::encode_job_frame("view.event", &event).ok());
+            return Poll::Ready(sse::encode_job_frame("view.event", &json!(event)).ok());
         }
         if self.closed {
             return Poll::Ready(None);
@@ -790,17 +795,15 @@ impl Stream for ViewStream {
             self.read = Some(future);
             return Poll::Pending;
         };
-        let Ok(mut page) = read else {
+        let Ok(page) = read else {
             self.closed = true;
             return Poll::Ready(None);
         };
-        self.after = page["cursor"].as_u64().unwrap_or(self.after);
-        self.closed = page["is_open"] != true;
-        if let Some(events) = page["events"].as_array_mut() {
-            self.pending.extend(std::mem::take(events));
-        }
+        self.after = page.cursor;
+        self.closed = page.is_open != Some(true);
+        self.pending.extend(page.events);
         match self.pending.pop_front() {
-            Some(event) => Poll::Ready(sse::encode_job_frame("view.event", &event).ok()),
+            Some(event) => Poll::Ready(sse::encode_job_frame("view.event", &json!(event)).ok()),
             None => Poll::Ready(Some(sse::HEARTBEAT.as_bytes().to_vec())),
         }
     }

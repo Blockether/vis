@@ -1,8 +1,11 @@
 use super::*;
-use crate::host::extensions::{approval, package::Scratch};
+use crate::host::extensions::{
+    approval,
+    package::{Scratch, manifest::declared},
+};
 use serde_json::json;
 
-fn reviewed() -> (Scratch, Approved, Vec<Value>) {
+fn reviewed() -> (Scratch, Approved, Vec<Program>) {
     let (_, root) = crate::host::runtime::scratch::create("vis-host-exec-").unwrap();
     let scratch = Scratch(root.clone());
     let (rows, allowed) = review(json!({"cat":{"reason":"Read the fixture.","jail":false}}));
@@ -12,10 +15,10 @@ fn reviewed() -> (Scratch, Approved, Vec<Value>) {
 }
 
 /// Review `programs` as `permissions.executables` and verify the receipt.
-fn review(programs: Value) -> (Vec<Value>, BTreeMap<String, Program>) {
-    let declaration = json!({"permissions":{"executables":programs}});
+fn review(programs: Value) -> (Vec<Program>, BTreeMap<String, Program>) {
+    let declaration = declared(json!({"permissions":{"executables":programs}}));
     let rows = approval::review_executables(&declaration).unwrap();
-    let allowed = approval::verify_executables(&declaration, &json!({"executables":rows})).unwrap();
+    let allowed = approval::verify_executables(&declaration, &Some(rows.clone())).unwrap();
     (rows, allowed)
 }
 
@@ -24,10 +27,7 @@ fn runs_an_approved_executable_outside_the_worker() {
     let (_scratch, approved, rows) = reviewed();
     let pin = &approved.programs["cat"];
     assert!(pin.path.is_absolute());
-    assert_eq!(
-        rows[0]["sha256"],
-        approval::executable(&pin.path).unwrap().1
-    );
+    assert_eq!(rows[0].sha256, approval::executable(&pin.path).unwrap().1);
     std::fs::write(
         approved
             .session_root
@@ -50,7 +50,7 @@ fn runs_an_approved_executable_outside_the_worker() {
         "file outside the worker jail; echo literal"
     );
     assert_eq!(value["exit_code"], 0);
-    assert_eq!(value["path"], rows[0]["path"]);
+    assert_eq!(value["path"], json!(rows[0].path));
     assert_eq!(value["home_mode"], "private");
     assert_eq!(value["jailed"], false);
 }
@@ -201,8 +201,8 @@ fn host_exec_spawns_with_exact_environment_and_reviewed_home() {
         .expect("test environment has another additional variable");
     for mode in ["private", "user"] {
         let (rows, programs) = printenv_review(mode, &declared);
-        assert_eq!(rows[0]["env"], json!([declared]));
-        assert_eq!(rows[0]["home"], mode);
+        assert!(rows[0].env.iter().eq([&declared]));
+        assert_eq!(json!(rows[0].home), mode);
         approved.programs = programs;
         let answer = call(
             Some(&approved),
@@ -234,7 +234,7 @@ fn host_exec_spawns_with_exact_environment_and_reviewed_home() {
         );
         assert!(!actual.contains_key(undeclared.as_str()));
         assert_eq!(value["home_mode"], mode);
-        assert_eq!(value["path"], rows[0]["path"]);
+        assert_eq!(value["path"], json!(rows[0].path));
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             std::fs::metadata(unix::private_tmp(&host).unwrap())
@@ -255,15 +255,14 @@ fn host_exec_spawns_with_exact_environment_and_reviewed_home() {
     }
 }
 
-fn printenv_review(mode: &str, declared: &str) -> (Vec<Value>, BTreeMap<String, Program>) {
-    let declaration = json!({"permissions":{"executables":{"printenv":{
-        "reason":"Print the child environment.","env":[declared],"home":mode,"jail":false}}}});
+fn printenv_review(mode: &str, variable: &str) -> (Vec<Program>, BTreeMap<String, Program>) {
+    let declaration = declared(json!({"permissions":{"executables":{"printenv":{
+        "reason":"Print the child environment.","env":[variable],"home":mode,"jail":false}}}}));
     let rows = approval::review_executables(&declaration).unwrap();
-    let receipt = json!({"executables":rows});
-    let mut changed = receipt.clone();
-    changed["executables"][0]["env"] = json!([]);
-    assert!(approval::verify_executables(&declaration, &changed).is_err());
-    let programs = approval::verify_executables(&declaration, &receipt).unwrap();
+    let mut changed = rows.clone();
+    changed[0].env.clear();
+    assert!(approval::verify_executables(&declaration, &Some(changed)).is_err());
+    let programs = approval::verify_executables(&declaration, &Some(rows.clone())).unwrap();
     (rows, programs)
 }
 

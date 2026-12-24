@@ -149,7 +149,7 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
             return Ok(None);
         };
         review_options(&args, options, is_catalog)?;
-        if !args.flag("trust") || package.executables.iter().any(|row| row["jail"] == false) {
+        if !args.flag("trust") || package.executables.iter().any(|row| !row.jail) {
             review::summary(io::stderr(), &package, insecure)?;
         }
         ctx.say(&native_extension::publish(

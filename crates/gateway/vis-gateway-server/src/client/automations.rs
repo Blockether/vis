@@ -1,6 +1,6 @@
 //! Manage stored automations through the same authenticated client as status.
 use super::{Endpoint, Method, Output, argument, fs, io, table};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::{fmt::Write, io::Read};
 use vis_cli::Arguments;
@@ -8,9 +8,6 @@ use vis_contract::automations::{Automation, AutomationList, Run, Target, Trigger
 
 const PATH: &str = "/v1/automations";
 
-fn read<T: DeserializeOwned>(answer: Value) -> io::Result<T> {
-    serde_json::from_value(answer).map_err(io::Error::other)
-}
 fn label(row: &Automation) -> String {
     format!("{} ({})", row.id, row.name)
 }
@@ -93,7 +90,7 @@ fn create(endpoint: &Endpoint, rows: &[Automation], args: &Arguments) -> io::Res
             )));
         }
     };
-    let row: Automation = read(endpoint.request(method, &path, Some(definition))?)?;
+    let row: Automation = endpoint.request(method, &path, Some(definition))?;
     Ok(format!("{verb} {}\n", row.id))
 }
 
@@ -165,12 +162,12 @@ fn show(row: &Automation) -> String {
 }
 
 pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::Result<Output> {
-    let answer = endpoint.request(Method::GET, PATH, None)?;
     let is_json = args.flag("json");
     if command == "list" && is_json {
+        let answer: Value = endpoint.get(PATH)?;
         return Ok(Output::stdout(format!("{answer}\n")));
     }
-    let AutomationList { automations: rows } = read(answer)?;
+    let AutomationList { automations: rows } = endpoint.get(PATH)?;
     match command {
         "list" => return Ok(Output::stdout(list(&rows))),
         "create" => return Ok(Output::stdout(create(endpoint, &rows, args)?)),
@@ -183,16 +180,17 @@ pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::
         "show" if is_json => format!("{}\n", json!(row)),
         "show" => show(row),
         "run" => {
-            let run: Run = read(endpoint.request(Method::POST, &format!("{path}/run"), None)?)?;
+            let run: Run = endpoint.request(Method::POST, &format!("{path}/run"), None)?;
             format!("Started run {} of {name}: {}\n", run.id, run.status.wire())
         }
         "pause" | "resume" => {
             let enabled = command == "resume";
-            endpoint.request(Method::PATCH, &path, Some(json!({"enabled":enabled})))?;
+            let change = Some(json!({"enabled":enabled}));
+            endpoint.request::<IgnoredAny>(Method::PATCH, &path, change)?;
             format!("{} {name}\n", if enabled { "Resumed" } else { "Paused" })
         }
         "delete" => {
-            endpoint.request(Method::DELETE, &path, None)?;
+            endpoint.request::<IgnoredAny>(Method::DELETE, &path, None)?;
             format!("Deleted {name}\n")
         }
         _ => return Ok(Output::unimplemented()),
@@ -205,7 +203,7 @@ mod tests {
     use super::*;
 
     fn row(id: &str, name: &str) -> Automation {
-        read(json!({
+        serde_json::from_value(json!({
             "id":id, "name":name, "enabled":true, "prompt":"Go",
             "triggers":[{"kind":"every","seconds":60},{"kind":"cron","expression":"@daily","timezone":"UTC"}],
             "target":{"mode":"new"}, "delivery":{"push":true,"callback":null}, "model":null,

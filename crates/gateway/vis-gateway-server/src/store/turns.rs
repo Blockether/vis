@@ -2,7 +2,10 @@ use super::{restart, *};
 use vis_contract::{
     calls::StoredCall,
     content::Block,
-    gateway::{IterationAttachment, StepStatus, StepUserInput},
+    gateway::{
+        self, IterationAttachment, RequestKind, StepError, StepStatus, StepUserInput,
+        TurnUtilization,
+    },
 };
 use vis_engine::{
     driver::{Record, Run},
@@ -98,7 +101,6 @@ fn running(db: &dyn db::Store, (_, tid, state): &(String, String, String)) -> db
 }
 
 fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
-    let content = super::super::turns::live(turn);
     Ok(db::NewAggregate {
         extension_id: RECEIPT_OWNER.into(),
         aggregate_key: json!(turn.turn_id),
@@ -108,7 +110,7 @@ fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
             .idempotency_key
             .as_ref()
             .map(|key| json!({"idempotency_key":key})),
-        content: Some(content),
+        content: Some(json!(turn.wire())),
         scope: db::AggregateScope {
             session_soul_id: Some(turn.session_id.clone()),
             ..Default::default()
@@ -225,16 +227,19 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
         return;
     }
     let now = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
+    let events = events.into_iter().filter_map(|event| match event {
+        Value::Object(event) => Some(event),
+        _ => None,
+    });
     let lines: Vec<_> = events
-        .into_iter()
         .enumerate()
         .map(|(position, mut event)| {
-            if event.get("event/id").is_none()
-                && event.get("at-ms").is_some()
+            if !event.contains_key("event/id")
+                && event.contains_key("at-ms")
                 && let Some(id) =
                     vis_gateway_core::ports::Random::uuid(&crate::server::NativeRandom)
             {
-                event["event/id"] = json!(id);
+                event.insert("event/id".into(), json!(id));
             }
             db::logs::RoutingLine {
                 at_ms: now,
@@ -304,8 +309,8 @@ impl StepWrite {
                     ..Default::default()
                 })
                 .collect(),
-            answer: step.answer.as_ref().map(|answer| json!(answer)),
-            error: step.error.as_ref().map(|m| json!({"message":m})),
+            answer: step.answer.clone(),
+            error: step.error.as_ref().map(StepError::new),
             cost_usd,
             prompt_cache_reusable_tokens: request_health
                 .as_ref()
@@ -415,13 +420,9 @@ fn sent_request(row: &db::TurnHistory, duty: Option<&crate::turns::Duty>) -> Str
 
 /// The prose of the reply that the turn saved.
 fn reply_text(row: &db::TurnHistory) -> String {
-    let items = row.content.as_ref().and_then(Value::as_array);
-    let items = items.into_iter().flatten();
-    items
-        .filter(|item| item["type"] == "prose")
-        .filter_map(|item| item["text"].as_str().or_else(|| item["markdown"].as_str()))
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    let blocks = row.content.iter().flatten();
+    let prose: Vec<_> = blocks.filter_map(Block::prose).collect();
+    prose.join("\n\n")
 }
 
 impl NativeStore {
@@ -560,8 +561,8 @@ impl NativeStore {
                 let turn = row.turn_pos as u64 + 1;
                 let reply = reply_text(&row);
                 let kind = match row.request_kind {
-                    db::RequestKind::User => MessageKind::UserRequest,
-                    db::RequestKind::Council => MessageKind::CouncilMessage,
+                    RequestKind::User => MessageKind::UserRequest,
+                    RequestKind::Council => MessageKind::CouncilMessage,
                 };
                 let mut input = text_message(Role::User, request).with_kind(kind);
                 if kind == MessageKind::UserRequest {
@@ -659,7 +660,10 @@ impl NativeStore {
     pub(crate) fn saved_turn(&self, sid: String, id: String) -> StoreFuture<'_, Option<db::Turn>> {
         self.read(move |r| r.db.session_turn(&sid, &id))
     }
-    pub(crate) fn turn_utilization(&self, turn: String) -> StoreFuture<'_, Value> {
+    pub(crate) fn turn_utilization(
+        &self,
+        turn: String,
+    ) -> StoreFuture<'_, Option<TurnUtilization>> {
         self.read(move |r| {
             let rows =
                 r.db.turn_iterations(&turn, db::IterationReadOptions::default())?;
@@ -672,13 +676,9 @@ impl NativeStore {
                 .rev()
                 .find(|it| it.input_tokens > 0)
                 .and_then(|it| {
-                    Some(crate::turns::usage::utilization(
-                        it.request_health.as_ref()?,
-                        it.input_tokens as u64,
-                        total,
-                    ))
-                })
-                .unwrap_or(Value::Null))
+                    let input = it.input_tokens.cast_unsigned();
+                    crate::turns::usage::utilization(it.request_health.as_ref()?, input, total)
+                }))
         })
     }
 
@@ -781,9 +781,9 @@ impl NativeStore {
                         user_request: Some(turn.presentation.request),
                         display_request: turn.presentation.display_request,
                         request_kind: if turn.council_entry_id.is_some() {
-                            db::RequestKind::Council
+                            RequestKind::Council
                         } else {
-                            db::RequestKind::User
+                            RequestKind::User
                         },
                         council_entry_id: turn.council_entry_id,
                         attachments: turn
@@ -811,7 +811,7 @@ impl NativeStore {
         sid: String,
         key: String,
         by_key: bool,
-    ) -> StoreFuture<'_, Option<Value>> {
+    ) -> StoreFuture<'_, Option<gateway::Turn>> {
         self.read(move |r| {
             let mut filter = db::AggregateFilter {
                 extension_id: Some(RECEIPT_OWNER.into()),
@@ -831,24 +831,17 @@ impl NativeStore {
                 let Some(row) = r.db.extension_aggregate_get(&filter)? else {
                     continue;
                 };
-                let Some(mut turn) = row.content else {
+                let receipt = row.content.map(serde_json::from_value::<gateway::Turn>);
+                let Some(Ok(receipt)) = receipt else {
                     continue;
                 };
-                if kind == LAUNCHED {
-                    let Some(id) = turn["turn_id"].as_str() else {
-                        continue;
-                    };
-                    let Some(stored) = r.db.session_turn(&sid, id)? else {
-                        continue;
-                    };
-                    if let (Some(out), Value::Object(saved)) = (
-                        turn.as_object_mut(),
-                        super::super::turns::saved(&sid, stored),
-                    ) {
-                        out.extend(saved);
-                    }
+                if kind == SENT {
+                    return Ok(Some(receipt));
                 }
-                return Ok(Some(turn));
+                if let Some(stored) = r.db.session_turn(&sid, receipt.turn_id.as_str())? {
+                    let stored = turn_wire(&sid, stored);
+                    return Ok(Some(super::super::turns::with_queue_facts(stored, receipt)));
+                }
             }
             Ok(None)
         })
@@ -1045,7 +1038,7 @@ impl NativeStore {
                         scope: Some(format!("t{position}/i1/f1")),
                         ..StoredCall::default()
                     }],
-                    answer: Some(json!(content)),
+                    answer: Some(content),
                     duration_ms: Some(0),
                     llm_full_duration_ms: Some(0),
                     ..Default::default()
@@ -1124,7 +1117,7 @@ impl NativeStore {
             input.council_publications = w
                 .council_publications
                 .remove(&(run.run_id.clone(), position))
-                .map(Value::Array);
+                .unwrap_or_default();
             #[cfg(any(
                 all(
                     any(target_os = "macos", target_os = "linux"),
@@ -1186,10 +1179,10 @@ impl NativeStore {
                 w.council_publications
                     .retain(|(state, _), _| *state != run.run_id);
                 let (status, prior) = match outcome.status {
-                    Status::Cancelled => (db::TurnStatus::Interrupted, Some("cancelled".into())),
+                    Status::Cancelled => (db::TurnStatus::Interrupted, Some(db::PriorOutcome::Cancelled)),
                     Status::Interrupted => (db::TurnStatus::Interrupted, None),
                     Status::Failed => (db::TurnStatus::Error, None),
-                    Status::Suspended => (db::TurnStatus::Done, Some("complete".into())),
+                    Status::Suspended => (db::TurnStatus::Done, Some(db::PriorOutcome::Complete)),
                     Status::Streaming | Status::Queued | Status::Completed | Status::Sent => (db::TurnStatus::Done, None),
                 };
                 let steps =
@@ -1231,8 +1224,8 @@ impl NativeStore {
                     cost,
                     prior_outcome: prior,
                     iteration_count: Some(iteration_count),
-                    content: Some(json!(outcome.content)),
-                    error: outcome.error.map(|m| json!({"message":m})),
+                    content: Some(outcome.content),
+                    error: outcome.error.map(StepError::new),
                 };
                 let (written, forgot) = w.db.turn_finish_run_and_forget(
                     &run.turn_id,

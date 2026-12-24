@@ -1,5 +1,8 @@
 //! Estimate USD from usage and a model price per million tokens.
-use serde_json::{Value, json};
+use vis_contract::{
+    gateway::TurnCost,
+    provider::{Pricing, PricingTier},
+};
 use vis_llm_providers::{canonical::Usage, presets::CodexTier};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -32,43 +35,32 @@ impl Breakdown {
         self.output += step.output;
     }
 
-    pub fn fields(self, cost: &mut Value) {
-        cost["input_cost"] = json!(self.uncached + self.read + self.write);
-        cost["input_uncached_cost"] = json!(self.uncached);
-        cost["input_cached_cost"] = json!(self.read);
-        cost["input_cache_write_cost"] = json!(self.write);
-        cost["cache_read_cost"] = json!(self.read);
-        cost["cache_write_cost"] = json!(self.write);
-        cost["output_cost"] = json!(self.output);
-        if cost.get("total_cost").is_none() {
-            cost["total_cost"] = json!(self.total());
-        }
+    /// Add the parts of the price to the total of a turn.
+    pub fn parts(self, cost: &mut TurnCost) {
+        cost.input_cost = Some(self.uncached + self.read + self.write);
+        cost.input_uncached_cost = Some(self.uncached);
+        cost.input_cached_cost = Some(self.read);
+        cost.input_cache_write_cost = Some(self.write);
+        cost.output_cost = Some(self.output);
     }
 }
 
-pub fn price(rates: &Value, usage: &Usage) -> Option<Breakdown> {
+pub fn price(rates: &Pricing, usage: &Usage) -> Option<Breakdown> {
     if usage.unbilled {
         return Some(Breakdown::default());
     }
-    let read = |row: &Value, key: &str| row[key].as_f64().filter(|n| n.is_finite() && *n >= 0.0);
-    let tier_rate = |key| {
-        rates["tiers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|row| {
-                let limit = row["above_tokens"].as_u64()?;
-                if usage.input <= limit {
-                    return None;
-                }
-                read(row, key).map(|n| (limit, n))
-            })
+    // The rate of the highest tier that this request reaches.
+    let tier_rate = |rate: fn(&PricingTier) -> Option<f64>| {
+        let tiers = rates.tiers.iter().flatten();
+        tiers
+            .filter(|tier| usage.input > tier.above_tokens)
+            .filter_map(|tier| Some((tier.above_tokens, rate(tier)?)))
             .max_by_key(|(limit, _)| *limit)
-            .map(|(_, n)| n)
+            .map(|(_, rate)| rate)
     };
-    let rate = |key| tier_rate(key).or_else(|| read(rates, key));
-    let input = rate("input")?;
-    let output = rate("output")?;
+    let input = tier_rate(|tier| tier.input).unwrap_or(rates.input);
+    let output = tier_rate(|tier| tier.output).unwrap_or(rates.output);
+    let read = tier_rate(|tier| tier.cache_read).or(rates.cache_read);
     let one_hour = usage.cache_write_1h.min(usage.cache_write);
     // Older responses give only the total. Count writes without a TTL at the short rate.
     let short = usage.cache_write - one_hour;
@@ -77,12 +69,14 @@ pub fn price(rates: &Value, usage: &Usage) -> Option<Breakdown> {
     } else {
         input
     };
-    let short_rate = tier_rate("cache_write_5m")
-        .or_else(|| tier_rate("cache_write"))
-        .or_else(|| read(rates, "cache_write_5m"))
-        .or_else(|| read(rates, "cache_write"))
+    let short_rate = tier_rate(|tier| tier.cache_write_5m)
+        .or_else(|| tier_rate(|tier| tier.cache_write))
+        .or(rates.cache_write_5m)
+        .or(rates.cache_write)
         .unwrap_or(fallback);
-    let long_rate = rate("cache_write_1h").unwrap_or(input * 2.0);
+    let long_rate = tier_rate(|tier| tier.cache_write_1h)
+        .or(rates.cache_write_1h)
+        .unwrap_or(input * 2.0);
     let per_million = |tokens: u64, rate: f64| {
         if tokens == 0 {
             0.0
@@ -92,7 +86,7 @@ pub fn price(rates: &Value, usage: &Usage) -> Option<Breakdown> {
     };
     let cost = Breakdown {
         uncached: per_million(usage.regular_input(), input),
-        read: per_million(usage.cache_read, rate("cache_read").unwrap_or(input)),
+        read: per_million(usage.cache_read, read.unwrap_or(input)),
         write: per_million(short, short_rate) + per_million(one_hour, long_rate),
         output: per_million(usage.output, output),
     };
@@ -102,6 +96,11 @@ pub fn price(rates: &Value, usage: &Usage) -> Option<Breakdown> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+
+    fn pricing(json: Value) -> Pricing {
+        serde_json::from_value(json).unwrap()
+    }
 
     #[test]
     fn waived_refusal_keeps_tokens_without_charging_input() {
@@ -110,7 +109,7 @@ mod tests {
             unbilled: true,
             ..Usage::default()
         };
-        let rates = json!({"input":4,"output":15});
+        let rates = pricing(json!({"input":4,"output":15}));
         assert_eq!(price(&rates, &usage).unwrap().total(), 0.0);
     }
 
@@ -125,14 +124,16 @@ mod tests {
             cache_write_1h: 100,
             ..Usage::default()
         };
-        let rates = json!({"input":3,"output":15,"cache_read":0.3});
+        let rates = pricing(json!({"input":3,"output":15,"cache_read":0.3}));
         let cost = price(&rates, &usage).unwrap();
         assert!((cost.write - 0.000975).abs() < 1e-12);
         assert!((cost.total() - 0.003855).abs() < 1e-12);
 
-        let rates = json!({"input":3,"output":15,"cache_write_5m":4,"cache_write_1h":7,
+        let rates = pricing(
+            json!({"input":3,"output":15,"cache_write_5m":4,"cache_write_1h":7,
                            "tiers":[{"above_tokens":900,"input":5,"cache_write":8},
-                                    {"above_tokens":950,"cache_write_1h":11}]});
+                                    {"above_tokens":950,"cache_write_1h":11}]}),
+        );
         let cost = price(&rates, &usage).unwrap();
         assert!((cost.write - 0.0019).abs() < 1e-12);
         let usage = Usage {
@@ -144,9 +145,9 @@ mod tests {
 
     #[test]
     fn explicit_short_write_tier_beats_the_catalog_alias() {
-        let rates = json!({"input":3,"output":15,"cache_write":4,
+        let rates = pricing(json!({"input":3,"output":15,"cache_write":4,
                            "tiers":[{"above_tokens":900,"cache_write_5m":8},
-                                    {"above_tokens":950,"cache_write":11}]});
+                                    {"above_tokens":950,"cache_write":11}]}));
         let usage = Usage {
             input: 1_000,
             cache_write: 100,
@@ -176,8 +177,8 @@ mod tests {
 
     #[test]
     fn price_keeps_cache_and_output_reasoning_from_billing_twice() {
-        let rates = json!({"input":5,"output":15,"cache_read":1,"cache_write":7,
-                           "tiers":[{"above_tokens":200000,"input":8}]});
+        let rates = pricing(json!({"input":5,"output":15,"cache_read":1,"cache_write":7,
+                           "tiers":[{"above_tokens":200000,"input":8}]}));
         let usage = Usage {
             input: 100,
             output: 20,
@@ -188,22 +189,29 @@ mod tests {
         };
         let cost = price(&rates, &usage).unwrap();
         assert!((cost.total() - 0.00068).abs() < 1e-12);
-        let mut fields = Value::Null;
-        cost.fields(&mut fields);
-        assert!((fields["input_cost"].as_f64().unwrap() - 0.00038).abs() < 1e-12);
-        assert_eq!(fields["input_cached_cost"], fields["cache_read_cost"]);
-        assert_eq!(fields["input_cache_write_cost"], fields["cache_write_cost"]);
-        let mut charged = Value::Null;
-        cost.scaled(Some(CodexTier::UltraFast)).fields(&mut charged);
-        for (field, base) in fields.as_object().unwrap() {
-            let delta = charged[field].as_f64().unwrap() - base.as_f64().unwrap() * 6.0;
-            assert!(delta.abs() < 1e-12, "{field}");
+        let parts = |cost: Breakdown| {
+            let mut turn = TurnCost::new(cost.total());
+            cost.parts(&mut turn);
+            [
+                turn.input_cost,
+                turn.input_uncached_cost,
+                turn.input_cached_cost,
+                turn.input_cache_write_cost,
+                turn.output_cost,
+            ]
+            .map(Option::unwrap)
+        };
+        let base = parts(cost);
+        assert!((base[0] - 0.00038).abs() < 1e-12);
+        assert!((base[1] + base[2] + base[3] - base[0]).abs() < 1e-12);
+        let charged = parts(cost.scaled(Some(CodexTier::UltraFast)));
+        for (charged, base) in charged.iter().zip(base) {
+            assert!((charged - base * 6.0).abs() < 1e-12);
         }
         let usage = Usage {
             input: 250000,
             ..Usage::default()
         };
         assert_eq!(price(&rates, &usage).map(Breakdown::total), Some(2.0));
-        assert!(price(&Value::Null, &usage).is_none());
     }
 }

@@ -40,11 +40,7 @@ fn multimodal_request_and_signed_tool_replay() {
     let mut stream = gemini::Stream::new(&request, &facts);
     let mut reader = Reader::default();
     for chunk in include_bytes!("fixtures/gemini.sse").chunks(1) {
-        reader
-            .feed(chunk, |e| {
-                stream.feed(e);
-            })
-            .unwrap();
+        reader.feed(chunk, |e| stream.feed(e).map(drop)).unwrap();
     }
     assert!(matches!(
         stream.eof().as_slice(),
@@ -112,20 +108,20 @@ fn multimodal_request_and_signed_tool_replay() {
 fn cloud_code_loads_or_onboards_a_project() {
     use cloud_code::Project;
     assert_eq!(
-        cloud_code::parse_project(&json!({"cloudaicompanionProject":{"id":"sample"}})),
-        Project::Ready("sample".into())
+        cloud_code::parse_project(r#"{"cloudaicompanionProject":{"id":"sample"}}"#),
+        Ok(Project::Ready("sample".into()))
     );
     assert_eq!(
         cloud_code::parse_project(
-            &json!({"allowedTiers":[{"id":"first"},{"id":"preferred","isDefault":true}]})
+            r#"{"allowedTiers":[{"id":"first"},{"id":"preferred","isDefault":true}]}"#
         ),
-        Project::Onboard("preferred".into())
+        Ok(Project::Onboard("preferred".into()))
     );
     assert_eq!(
         cloud_code::parse_onboard(
-            &json!({"done":true,"response":{"cloudaicompanionProject":"sample"}})
+            r#"{"done":true,"response":{"cloudaicompanionProject":"sample"}}"#
         ),
-        Some("sample")
+        Some("sample".into())
     );
     let request = CanonicalRequest {
         model: "test-model".into(),

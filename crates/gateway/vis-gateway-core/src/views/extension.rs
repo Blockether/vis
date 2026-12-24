@@ -33,6 +33,59 @@ pub(super) fn stale_owner() -> ApiError {
     )
 }
 
+/// The view that a worker opens, and the callbacks that Vis calls for it.
+fn generation(
+    sid: Option<&str>,
+    binding: Arc<dyn ExtensionViewBinding>,
+    envelope: Envelope,
+) -> Result<(Opening, Generation), ApiError> {
+    let invalid = || invalid_patch("Use a View operation for this extension session.");
+    let mut opening = Opening::read(envelope.view).ok_or_else(invalid)?;
+    if !opening.is_for(sid) || sid.is_some() && opening.is_global() {
+        return Err(invalid_patch(
+            "An extension can open views only in its own session.",
+        ));
+    }
+    let mut listener = None;
+    if !envelope.on_event.is_empty() {
+        let action = envelope.on_event.text();
+        let target = action.map(|name| format!("app_actions/{name}"));
+        listener = target.filter(|target| binding.has_callback(target));
+        if listener.is_none() {
+            return Err(invalid_patch(
+                "Use an app action ID declared by this extension.",
+            ));
+        }
+    }
+    let validators = ops::validators(envelope.validators)?.unwrap_or_default();
+    if listener.is_none() && !validators.is_empty() {
+        return Err(invalid_patch(
+            "Use a declared on_event callback for a view with validators.",
+        ));
+    }
+    opening.validators = Sent::Value(validators);
+    let mut reload = None;
+    if !envelope.hooks.is_empty() {
+        let hooks = envelope.hooks.value().filter(|_| opening.is_app());
+        let target = opening.key.text().map(|key| format!("apps/{key}"));
+        reload = target.filter(|target| {
+            hooks.is_some_and(|Exact(hooks)| hooks.reload == *target)
+                && binding.has_callback(target)
+        });
+        if reload.is_none() {
+            return Err(invalid_patch(
+                "The reload hook must be the app's declared open callback.",
+            ));
+        }
+    }
+    let generation = Generation {
+        binding,
+        listener,
+        reload,
+    };
+    Ok((opening, generation))
+}
+
 impl ViewRegistry {
     /// Whether a live entry uses the bound-callback protocol.
     pub fn has_extension_generation(&self, id: &str) -> bool {
@@ -55,80 +108,21 @@ impl ViewRegistry {
         }
         let owner = Owner::Extension(extension.to_owned());
         let invalid = || invalid_patch("Use a View operation for this extension session.");
-        let verb = envelope["op"].as_str().ok_or_else(invalid)?;
+        let envelope: Envelope = fields(envelope);
+        let verb = envelope.op.value().cloned().ok_or_else(invalid)?;
         if verb == "open" {
-            let mut view = envelope["view"].clone();
-            if view
-                .get("session_id")
-                .is_some_and(|id| id.as_str() != sid || sid.is_none())
-                || (sid.is_some() && view["scope"] == "global")
-            {
-                return Err(invalid_patch(
-                    "An extension can open views only in its own session.",
-                ));
-            }
-            view.as_object_mut()
-                .ok_or_else(invalid)?
-                .remove("session_id");
-            let listener = if envelope["on_event"].is_null() {
-                None
-            } else {
-                Some(
-                    nonblank(&envelope["on_event"])
-                        .map(|name| format!("app_actions/{name}"))
-                        .filter(|target| binding.has_callback(target))
-                        .ok_or_else(|| {
-                            invalid_patch("Use an app action ID declared by this extension.")
-                        })?,
-                )
-            };
-            if listener.is_none() && validators(&envelope)?.is_some_and(|ids| !ids.is_empty()) {
-                return Err(invalid_patch(
-                    "Use a declared on_event callback for a view with validators.",
-                ));
-            }
-            let reload = if envelope["hooks"].is_null() {
-                None
-            } else {
-                let expected = nonblank(&view["key"]).map(|key| format!("apps/{key}"));
-                Some(
-                    expected
-                        .filter(|target| {
-                            view["placement"] == "attachment"
-                                && envelope["hooks"].as_object().is_some_and(|m| m.len() == 1)
-                                && envelope["hooks"]["reload"] == target.as_str()
-                                && binding.has_callback(target)
-                        })
-                        .ok_or_else(|| {
-                            invalid_patch(
-                                "The reload hook must be the app's declared open callback.",
-                            )
-                        })?,
-                )
-            };
-            return self
-                .open_generation(
-                    gw,
-                    sid,
-                    owner,
-                    view,
-                    &envelope,
-                    Some(Generation {
-                        binding,
-                        listener,
-                        reload,
-                    }),
-                )
-                .await;
+            let (opening, generation) = generation(sid, binding, envelope)?;
+            let opened = self.open_entry(gw, sid, owner, opening, None, Some(generation));
+            return Ok(opened.await?.0);
         }
-        if !envelope["on_event"].is_null() || !envelope["hooks"].is_null() {
+        if !envelope.on_event.is_empty() || !envelope.hooks.is_empty() {
             return Err(invalid());
         }
-        let id = nonblank(&envelope["view_id"]).ok_or_else(invalid)?;
+        let id = envelope.view_id.text().ok_or_else(invalid)?;
         let entry = self
             .load(gw, sid, id)
             .await?
-            .filter(|entry| !entry.is_input() && entry.is_owned(&owner))
+            .filter(|entry| entry.is_owned(&owner))
             .ok_or_else(|| {
                 ApiError::new(
                     404,
@@ -143,49 +137,29 @@ impl ViewRegistry {
         {
             return Err(stale_owner());
         }
-        match verb {
-            "state" => Ok(entry.state()),
-            "patch" => {
-                let mut patch = if let Some(nodes) = envelope.get("nodes") {
-                    json!({"nodes":nodes})
-                } else {
-                    envelope["patch"].clone()
-                };
-                if let Some(value) = envelope.get("validators").filter(|_| patch.is_object()) {
-                    patch["validators"] = value.clone();
-                }
-                self.patch(gw, &entry, patch).await
-            }
-            "close" => self.close(gw, &entry, &envelope["ending"], false).await,
-            "archive" => self.archive(gw, &entry).await,
-            "validated" => self.validate(gw, &entry, &envelope),
-            "submission" => self.submission(gw, &entry, &envelope).await,
-            "reply" => self.reply(gw, &entry, &envelope).await,
-            "watch" => self.watch(
-                gw,
-                entry,
-                envelope["after"].as_u64().unwrap_or_default(),
-                envelope["after_seq"].as_u64().unwrap_or_default(),
-            ),
+        let command = match verb.as_str() {
+            "watch" => Some(Command::Watch(ViewWatch {
+                after: envelope.after.into_value().unwrap_or_default(),
+                after_seq: envelope.after_seq.into_value().unwrap_or_default(),
+            })),
             "watch_result" | "unwatch" => {
-                let ms = envelope["timeout_ms"]
-                    .as_u64()
-                    .unwrap_or_default()
-                    .min(30_000);
-                let watch_id = nonblank(&envelope["watch_id"]).ok_or_else(invalid)?;
-                Ok(self
-                    .watch_result(gw, &entry, watch_id, ms, verb == "unwatch")
-                    .await)
+                let wait_ms = envelope.timeout_ms.value().copied().unwrap_or_default();
+                Some(Command::WatchResult {
+                    id: envelope.watch_id.text().ok_or_else(invalid)?.to_owned(),
+                    wait_ms: wait_ms.min(30_000),
+                    is_cancelled: verb == "unwatch",
+                })
             }
-            _ => Err(invalid()),
-        }
+            _ => envelope.command(&verb)?,
+        };
+        self.run(gw, entry, command.ok_or_else(invalid)?).await
     }
 
     /// A session with a live callback owner is not idle.
     pub fn owns_open_extension_view(&self, sid: &str) -> bool {
         self.entries.lock().values().any(|entry| {
             entry.is_open()
-                && entry.record.lock().view["session_id"] == sid
+                && entry.sid().as_deref() == Some(sid)
                 && entry
                     .extension
                     .as_ref()
@@ -206,7 +180,7 @@ impl ViewRegistry {
                         .extension
                         .as_ref()
                         .is_some_and(|generation| !generation.binding.is_active())
-                    && entry.record.lock().view["is_stale"] != true
+                    && entry.record.lock().view.is_stale != Some(true)
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -215,19 +189,13 @@ impl ViewRegistry {
                 continue;
             }
             if entry.is_app() {
-                entry.record.lock().view["is_stale"] = json!(true);
+                entry.record.lock().view.is_stale = Some(true);
                 entry.feed.clear_validations(u64::MAX);
                 self.notify_watches(&entry);
                 let _ = publish_opened(gw, &entry, entry.picture()).await;
             } else {
-                let _ = self
-                    .close(
-                        gw,
-                        &entry,
-                        &json!({"summary":"The extension unloaded."}),
-                        false,
-                    )
-                    .await;
+                let ending = Ending::completed("The extension unloaded.");
+                let _ = self.close(gw, &entry, ending, false).await;
             }
         }
     }
@@ -243,8 +211,9 @@ impl ViewRegistry {
         let (session, view_id) = (entry.sid(), entry.id().to_owned());
         let call = {
             let row = entry.record.lock();
+            let key = row.view.key.as_deref().and_then(nonblank);
             let (Owner::Extension(extension), Some(hook), Some(key)) =
-                (&row.owner, &row.reload, nonblank(&row.view["key"]))
+                (&row.owner, &row.reload, key)
             else {
                 return Ok(false);
             };

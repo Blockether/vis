@@ -1,8 +1,10 @@
 //! Mirror only valid tool arguments named by a stateless HTTP tool schema.
 
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_codec::base64::base64_encode;
+use vis_contract::foreign::{self, filled};
 use vis_llm_providers::ports::Headers;
 
 #[derive(Default)]
@@ -10,35 +12,54 @@ pub(super) struct Parameters(BTreeMap<String, Annotations>);
 
 type Annotations = BTreeMap<String, Vec<String>>;
 
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Tool {
+    #[serde(deserialize_with = "filled")]
+    name: Option<String>,
+    input_schema: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Call {
+    arguments: Value,
+}
+
+/// A schema of one parameter that goes to a header too.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Annotated {
+    #[serde(rename = "x-mcp-header", deserialize_with = "filled")]
+    header: Option<String>,
+    #[serde(rename = "type", deserialize_with = "filled")]
+    kind: Option<String>,
+}
+
 impl Parameters {
     pub(super) fn admit(&mut self, tools: &mut Vec<Value>) {
         tools.retain(|tool| {
             let mut annotations = Annotations::new();
-            if scan(
-                &tool["inputSchema"],
-                &mut Vec::new(),
-                true,
-                &mut annotations,
-            )
-            .is_err()
-            {
-                return false;
-            }
-            if let Some(name) = tool["name"].as_str()
+            let tool: Tool = foreign::view(tool);
+            let scanned = scan(&tool.input_schema, &mut Vec::new(), true, &mut annotations);
+            if let Some(name) = tool.name
+                && scanned.is_ok()
                 && !annotations.is_empty()
             {
-                self.0.insert(name.into(), annotations);
+                self.0.insert(name, annotations);
             }
-            true
+            scanned.is_ok()
         });
     }
 
-    pub(super) fn write(&self, params: &Value, headers: &mut Headers) {
-        if let Some(fields) = params["name"].as_str().and_then(|name| self.0.get(name)) {
+    /// The headers of a call to `tool` with the parameters `params`.
+    pub(super) fn write(&self, tool: &str, params: &Value, headers: &mut Headers) {
+        if let Some(fields) = self.0.get(tool) {
+            let call: Call = foreign::view(params);
             for (name, path) in fields {
                 let value = path
                     .iter()
-                    .fold(&params["arguments"], |parent, key| &parent[key]);
+                    .fold(&call.arguments, |parent, key| &parent[key]);
                 let text = match value {
                     Value::String(text) => header_value(text),
                     Value::Bool(value) => value.to_string(),
@@ -62,9 +83,10 @@ fn scan(
     let Some(fields) = schema.as_object() else {
         return Ok(());
     };
-    if let Some(name) = fields.get("x-mcp-header") {
-        let name = name
-            .as_str()
+    if fields.contains_key("x-mcp-header") {
+        let schema: Annotated = foreign::view(fields);
+        let name = schema
+            .header
             .filter(|name| {
                 !name.is_empty()
                     && name
@@ -75,7 +97,7 @@ fn scan(
         if !property
             || path.is_empty()
             || !matches!(
-                schema["type"].as_str(),
+                schema.kind.as_deref(),
                 Some("string" | "integer" | "boolean")
             )
             || result

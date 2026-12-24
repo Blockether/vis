@@ -1,11 +1,14 @@
 //! Publish one Activity projection for the calls in an active session form.
 
-use crate::store::guest_files::Active;
-use serde::Deserialize;
+use crate::{host::extensions::package::manifest::Tool, store::guest_files::Active};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
-use vis_contract::activity::{self, Presentation, Presenter, Projection, Signal, State};
+use vis_contract::{
+    activity::{self, Presentation, Presenter, Projection, Signal, State},
+    open::or_default,
+};
 use vis_engine::driver::Run;
 use vis_gateway_core::{ApiError, Gateway, services::BlockActivity};
 use vis_guest::CallId;
@@ -105,9 +108,11 @@ impl Row {
             _ => return None,
         };
         let mut label = language.to_owned();
-        if let Some(target) = ["package", "cwd"]
+        let chosen = Selection::deserialize(args).unwrap_or_default();
+        if let Some(target) = [&chosen.package, &chosen.cwd]
             .into_iter()
-            .filter_map(|key| args.get(key)?.as_str())
+            .flatten()
+            .map(String::as_str)
             .map(str::trim)
             .find(|s| !s.is_empty() && *s != ".")
         {
@@ -135,22 +140,11 @@ impl Row {
             return None;
         }
         let value = value.get("__vis_attrs__").unwrap_or(value);
+        let grouped = Grouped::deserialize(value).ok()?;
+        let rows = [&grouped.failures, &grouped.diagnostics];
         let mut budget = MAX_PRESENTATION;
-        for row in ["failures", "diagnostics"]
-            .into_iter()
-            .filter_map(|key| value.get(key)?.as_array())
-            .flatten()
-        {
-            let copies = row
-                .get("also")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            let bytes = ["message", "rule"]
-                .into_iter()
-                .filter_map(|k| row.get(k)?.as_str())
-                .map(str::len)
-                .sum::<usize>();
-            budget = budget.checked_sub(copies.checked_mul(bytes)?)?;
+        for row in rows.into_iter().flatten().flatten() {
+            budget = budget.checked_sub(row.expanded()?)?;
         }
         let label = self
             .preview
@@ -163,7 +157,7 @@ impl Row {
             Presenter::Format => {
                 view::format_presentation(label, &Deserialize::deserialize(value).ok()?)
             }
-            Presenter::Lint if value.get("errors").is_some() => {
+            Presenter::Lint if grouped.errors.is_some() => {
                 view::lint_presentation(label, &Deserialize::deserialize(value).ok()?)
             }
             Presenter::Lint => {
@@ -177,6 +171,43 @@ impl Row {
             | Presenter::List => return None,
         };
         read_card(card).filter(|(_, bytes)| *bytes <= MAX_PRESENTATION)
+    }
+}
+
+/// What the arguments of a test run select.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Selection {
+    #[serde(deserialize_with = "or_default")]
+    package: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    cwd: Option<String>,
+}
+
+/// The findings of a language tool, read by reference before they expand.
+#[derive(Deserialize)]
+struct Grouped<'a> {
+    #[serde(borrow)]
+    failures: Option<Vec<Finding<'a>>>,
+    #[serde(borrow)]
+    diagnostics: Option<Vec<Finding<'a>>>,
+    errors: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct Finding<'a> {
+    message: Option<&'a str>,
+    rule: Option<&'a str>,
+    /// The other places of the same finding.
+    also: Option<Vec<IgnoredAny>>,
+}
+
+impl Finding<'_> {
+    /// The bytes that the other places add to a card.
+    fn expanded(&self) -> Option<usize> {
+        let size = |text: Option<&str>| text.map_or(0, str::len);
+        let bytes = size(self.message).checked_add(size(self.rule))?;
+        self.also.as_ref().map_or(0, Vec::len).checked_mul(bytes)
     }
 }
 
@@ -204,13 +235,11 @@ impl Activity {
         &'a self,
         call: &'a CallId,
         operation: &str,
-        declaration: &Value,
+        tool: &Tool,
     ) -> Option<Scope<'a>> {
         let form = self.active.form(&self.sid)?;
-        let presenter = declaration["activity"]["presenter"]
-            .as_str()
-            .and_then(Presenter::from_wire)
-            .unwrap_or(Presenter::Generic);
+        let activity = tool.activity.as_ref();
+        let presenter = activity.map_or(Presenter::Generic, |activity| activity.presenter);
         let mut block = self.block.lock();
         if block.as_ref().is_some_and(|old| old.form != form) {
             *block = None;
@@ -409,6 +438,11 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tests_tool() -> Tool {
+        serde_json::from_value(json!({"id":"run_tests","activity":{"presenter":"tests"}})).unwrap()
+    }
+
     use vis_contract::activity::Verdict;
 
     #[test]
@@ -518,11 +552,7 @@ mod tests {
         assert_eq!(change(), first);
         let call = CallId("test-tool".into());
         let tool = activity
-            .begin(
-                &call,
-                "js.run_tests",
-                &json!({"activity":{"presenter":"tests"}}),
-            )
+            .begin(&call, "js.run_tests", &tests_tool())
             .unwrap();
         let result = json!({"language":"js","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true,"freshness":"stable"});
         tool.finish(State::Succeeded, Some(&result)).await;
@@ -562,7 +592,7 @@ mod tests {
             provider: None,
         });
         let call = CallId("tests".into());
-        let declared = json!({"activity":{"presenter":"tests"}});
+        let declared = tests_tool();
         let rust = activity.begin(&call, "rs.run_tests", &declared).unwrap();
         rust.show_tests(json!({"package":"vis-lang"}).as_object().unwrap())
             .await;
@@ -584,11 +614,7 @@ mod tests {
         assert_eq!(live.unwrap().counts.running, 2);
         let run_tests = || {
             activity
-                .begin(
-                    &call,
-                    "js.run_tests",
-                    &json!({"activity":{"presenter":"tests"}}),
-                )
+                .begin(&call, "js.run_tests", &tests_tool())
                 .unwrap()
         };
         let result = json!({"language":"js","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true});

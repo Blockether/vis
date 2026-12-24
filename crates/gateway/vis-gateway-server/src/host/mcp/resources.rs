@@ -236,6 +236,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::sync::Arc;
+    use vis_contract::config::McpServer;
     use vis_gateway_core::{
         mcp::{Catalog, Connection, Definition, Host, MemoryHost},
         services::ApiFuture,
@@ -322,6 +323,7 @@ mod tests {
     async fn resources_and_prompts_reach_the_model_as_in_the_old_client() {
         let host = Arc::new(Fixture::default());
         let spec = json!({"transport":"stdio","command":"fixture"});
+        let spec = McpServer::read(&spec).unwrap();
         host.0
             .write(SettingOwner::Global, "docs".into(), Some(spec.clone()))
             .await

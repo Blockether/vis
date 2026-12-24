@@ -3,8 +3,11 @@
 use super::Routes;
 use crate::Definition;
 use crate::transport::{Body, before};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use vis_codec::base64::{base64_decode, base64_encode};
+use vis_contract::foreign::{self, object, rows, text, word};
 use vis_gateway_core::{
     ApiError,
     ports::{Audio, Direction, RemoteSpeech, SpeechEngine, SpeechWork},
@@ -209,13 +212,30 @@ fn synthesize_request(
     }
 }
 
+/// The JSON of an answer. `None` when it is not JSON.
+fn answer<'a, T: Deserialize<'a> + Default>(body: &'a [u8]) -> Option<T> {
+    foreign::read(str::from_utf8(body).ok()?).ok()
+}
+
+/// The error of a provider: `{"error": text}` or `{"error": {"message": text}}`, or a text beside
+/// it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Refusal<'a> {
+    error: Value,
+    #[serde(borrow, deserialize_with = "word")]
+    message: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    detail: Option<Cow<'a, str>>,
+}
+
 /// The provider's own error text, bounded, or the status.
 fn error_text(status: u16, body: &[u8]) -> String {
-    let value: Value = serde_json::from_slice(body).unwrap_or_default();
-    let detail = ["/error/message", "/message", "/detail", "/error"]
-        .into_iter()
-        .find_map(|path| value.pointer(path)?.as_str())
-        .unwrap_or_default();
+    let refusal: Refusal<'_> = answer(body).unwrap_or_default();
+    let nested: Said<'_> = foreign::view(&refusal.error);
+    let detail = nested.message.or(refusal.message).or(refusal.detail);
+    let detail = detail.as_deref().or_else(|| refusal.error.as_str());
+    let detail = detail.unwrap_or_default();
     let detail: String = detail.chars().take(300).collect();
     if detail.is_empty() {
         format!("The provider answered HTTP {status}.")
@@ -224,33 +244,79 @@ fn error_text(status: u16, body: &[u8]) -> String {
     }
 }
 
-fn dashscope_text(output: &Value) -> Option<String> {
-    let sentence = &output["sentence"];
-    let whole = output["text"]
-        .as_str()
-        .or_else(|| sentence["text"].as_str());
-    if let Some(text) = whole {
-        return Some(text.to_owned());
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Said<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    message: Option<Cow<'a, str>>,
+}
+
+/// A text at the key `text`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Spelled<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    text: Option<Cow<'a, str>>,
+}
+
+/// The transcript of an OpenAI service is at the top, that of DashScope in `output`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Transcript<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    text: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "object")]
+    output: Heard<'a>,
+}
+
+/// Each DashScope model puts its text in another place.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Heard<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    text: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "object")]
+    sentence: Spelled<'a>,
+    #[serde(deserialize_with = "rows")]
+    choices: Vec<Choice>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Choice {
+    #[serde(deserialize_with = "object")]
+    message: Message,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Message {
+    content: Value,
+}
+
+impl<'a> Heard<'a> {
+    fn text(self) -> Option<Cow<'a, str>> {
+        if let Some(text) = self.text.or(self.sentence.text) {
+            return Some(text);
+        }
+        match self.choices.into_iter().next()?.message.content {
+            Value::String(text) => Some(text.into()),
+            Value::Array(parts) => {
+                let parts = parts.iter().map(foreign::view::<Spelled<'_>>);
+                let text: String = parts.filter_map(|part| part.text).collect();
+                Some(text.into())
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => None,
+        }
     }
-    let content = output["choices"].get(0)?.pointer("/message/content")?;
-    if let Some(text) = content.as_str() {
-        return Some(text.to_owned());
-    }
-    let parts = content.as_array()?;
-    Some(
-        parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-    )
 }
 
 fn transcript(api: Api, body: &[u8]) -> Result<String, ApiError> {
-    let value: Value = serde_json::from_slice(body)
-        .map_err(|_| failure("The provider sent a transcript that is not JSON."))?;
+    let reply: Transcript<'_> =
+        answer(body).ok_or_else(|| failure("The provider sent a transcript that is not JSON."))?;
     let text = match api {
-        Api::OpenAi | Api::ChatGpt => value.get("text").and_then(Value::as_str).map(str::to_owned),
-        Api::DashScope => value.get("output").and_then(dashscope_text),
+        Api::OpenAi | Api::ChatGpt => reply.text,
+        Api::DashScope => reply.output.text(),
     };
     text.map(|text| text.trim().to_owned())
         .ok_or_else(|| failure("The provider sent no transcript."))
@@ -262,17 +328,40 @@ enum Spoken {
     Bytes(Vec<u8>),
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Speech<'a> {
+    #[serde(borrow, deserialize_with = "object")]
+    output: SpeechOutput<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SpeechOutput<'a> {
+    #[serde(borrow, deserialize_with = "object")]
+    audio: SpeechAudio<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SpeechAudio<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    data: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "word")]
+    url: Option<Cow<'a, str>>,
+}
+
 fn dashscope_audio(body: &[u8]) -> Result<Spoken, ApiError> {
-    let value: Value = serde_json::from_slice(body)
-        .map_err(|_| failure("The provider sent speech that is not JSON."))?;
-    let audio = value.pointer("/output/audio").unwrap_or(&Value::Null);
-    if let Some(data) = audio["data"].as_str().filter(|data| !data.is_empty()) {
-        return base64_decode(data)
+    let reply: Speech<'_> =
+        answer(body).ok_or_else(|| failure("The provider sent speech that is not JSON."))?;
+    let audio = reply.output.audio;
+    if !audio.data.is_empty() {
+        return base64_decode(&audio.data)
             .map(Spoken::Bytes)
             .ok_or_else(|| failure("The provider sent audio that is not base64."));
     }
-    match audio["url"].as_str() {
-        Some(url) if url.starts_with("https://") => Ok(Spoken::Url(url.into())),
+    match audio.url {
+        Some(url) if url.starts_with("https://") => Ok(Spoken::Url(url.into_owned())),
         Some(_) => Err(failure(
             "The provider sent an audio link that is not HTTPS.",
         )),

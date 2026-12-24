@@ -866,7 +866,7 @@ const byIdStatuses = gatewaySchema.$defs.turn_settled_status.oneOf.flatMap((stat
   status.enum ?? gatewaySchema.$defs.turn_execution_terminal_status.enum);
 
 // Reported risk: a turn that waits for the user is `suspended`, and it does not run.
-it.each([...byIdStatuses, gatewaySchema.$defs.turn_open_status.enum[2]])(
+it.each([...byIdStatuses, ...gatewaySchema.$defs.turn_open_status.enum.slice(-1)])(
   'reads the turn status %s by ID after an elided end', async (status) => {
     const turnStatus = vi.fn(async () => ({ status, content: [{ id: 'q', type: 'prose', markdown: 'Which file?' }] }));
     const t = setup({ turnStatus });

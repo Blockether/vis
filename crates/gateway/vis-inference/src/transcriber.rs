@@ -100,7 +100,7 @@ impl Transcriber {
     ) -> Result<(), String> {
         let store = Assets::at(models_dir.to_owned());
         for asset in store.required(asr::ENGINE)? {
-            let model = match assets::field(asset, "id") {
+            let model = match asset.id.as_str() {
                 asr::ASSET => "asr",
                 vad::ASSET => "vad",
                 _ => return Err("Unknown transcription model".into()),

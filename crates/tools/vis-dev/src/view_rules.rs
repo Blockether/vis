@@ -7,15 +7,11 @@ pub(crate) fn generate(schema: &Value, common: &Value) -> Vec<u8> {
     let mut used = Map::new();
     for name in [
         "anchor",
-        "app_scope",
         "component",
         "input_view",
         "live_op",
         "live_view",
         "operator_action",
-        "placement",
-        "settlement_reason",
-        "submission_status",
     ] {
         keep(name, source, &mut used);
     }

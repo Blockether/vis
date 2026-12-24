@@ -2,7 +2,8 @@
 use crate::{canonical::StreamFailure, ports::Headers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::time::Duration;
+use std::{borrow::Cow, time::Duration};
+use vis_contract::foreign::{flag, given, number, object, rows, text, view, word};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -383,16 +384,104 @@ fn uuid(text: &str) -> Option<&str> {
         .and_then(|i| text.get(i..i + 36))
 }
 
-fn google_throttle(json: &Value) -> bool {
-    json["error"]["details"].as_array().is_some_and(|details| {
-        details.iter().any(|d| {
-            d["reason"]
-                .as_str()
-                .is_some_and(|r| r.eq_ignore_ascii_case("rate_limit_exceeded"))
-        })
-    }) || json["error"]["reason"]
-        .as_str()
-        .is_some_and(|r| r.eq_ignore_ascii_case("rate_limit_exceeded"))
+/// The parts of an error body that classify the error. Each provider writes its own form.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Body<'a> {
+    #[serde(borrow, deserialize_with = "object")]
+    error: Fault<'a>,
+    #[serde(borrow, deserialize_with = "word")]
+    code: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "given")]
+    stop_reason: Option<Value>,
+    #[serde(deserialize_with = "object")]
+    incomplete_details: Incomplete,
+    #[serde(borrow, deserialize_with = "object")]
+    stop_details: Stop<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Fault<'a> {
+    #[serde(rename = "type", borrow, deserialize_with = "word")]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    code: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "text")]
+    message: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "text")]
+    reason: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "object")]
+    inner_error: InnerFault<'a>,
+    #[serde(borrow, deserialize_with = "object")]
+    innererror: InnerFault<'a>,
+    #[serde(borrow, deserialize_with = "rows")]
+    details: Vec<Detail<'a>>,
+    #[serde(deserialize_with = "number")]
+    resets_in_seconds: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    resets_at: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct InnerFault<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    code: Option<Cow<'a, str>>,
+}
+
+/// A row of `google.rpc.Status`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Detail<'a> {
+    #[serde(rename = "@type", borrow, deserialize_with = "text")]
+    kind: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "text")]
+    reason: Cow<'a, str>,
+    #[serde(rename = "retryDelay", borrow, deserialize_with = "text")]
+    retry_delay: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "object")]
+    metadata: DetailData<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DetailData<'a> {
+    #[serde(rename = "quotaResetDelay", borrow, deserialize_with = "text")]
+    quota_reset_delay: Cow<'a, str>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Incomplete {
+    #[serde(deserialize_with = "given")]
+    reason: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Stop<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    category: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "text")]
+    explanation: Cow<'a, str>,
+}
+
+/// The verdict of a content filter for one category.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Verdict<'a> {
+    #[serde(deserialize_with = "flag")]
+    filtered: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    detected: Option<bool>,
+    #[serde(borrow, deserialize_with = "word")]
+    severity: Option<Cow<'a, str>>,
+}
+
+fn google_throttle(error: &Fault<'_>) -> bool {
+    let is_throttle = |reason: &str| reason.eq_ignore_ascii_case("rate_limit_exceeded");
+    is_throttle(&error.reason) || error.details.iter().any(|d| is_throttle(&d.reason))
 }
 
 fn flagged(json: &Value, depth: u8, out: &mut Vec<String>) {
@@ -412,10 +501,11 @@ fn flagged(json: &Value, depth: u8, out: &mut Vec<String>) {
                 ) && let Some(entries) = value.as_object()
                 {
                     for (category, verdict) in entries {
-                        if verdict["filtered"] == true || verdict["detected"] == true {
-                            let label = verdict["severity"]
-                                .as_str()
-                                .filter(|s| *s != "safe")
+                        let verdict: Verdict<'_> = view(verdict);
+                        if verdict.filtered == Some(true) || verdict.detected == Some(true) {
+                            let label = verdict
+                                .severity
+                                .filter(|s| s != "safe")
                                 .map_or_else(|| category.clone(), |s| format!("{category} ({s})"));
                             if !out.contains(&label) {
                                 out.push(label);
@@ -430,10 +520,17 @@ fn flagged(json: &Value, depth: u8, out: &mut Vec<String>) {
     }
 }
 
-fn content_filter(json: &Value, text: &str, e: &Evidence<'_>) -> Option<FilterEvidence> {
-    let details = json
-        .pointer("/incomplete_details/reason")
-        .or_else(|| json.get("stop_reason"))
+fn content_filter(
+    json: &Value,
+    body: &Body<'_>,
+    text: &str,
+    e: &Evidence<'_>,
+) -> Option<FilterEvidence> {
+    let details = body
+        .incomplete_details
+        .reason
+        .as_ref()
+        .or(body.stop_reason.as_ref())
         .and_then(Value::as_str);
     let known = |s: &str| {
         matches!(
@@ -447,8 +544,8 @@ fn content_filter(json: &Value, text: &str, e: &Evidence<'_>) -> Option<FilterEv
     let reason = match e.kind {
         Some(FailureKind::Refusal) => "refusal",
         Some(FailureKind::ContentFilter) => "content_filter",
-        _ => [details, e.error_type, json["code"].as_str(), json.pointer("/error/code").and_then(Value::as_str),
-              json.pointer("/error/inner_error/code").and_then(Value::as_str), json.pointer("/error/innererror/code").and_then(Value::as_str)]
+        _ => [details, e.error_type, body.code.as_deref(), body.error.code.as_deref(),
+              body.error.inner_error.code.as_deref(), body.error.innererror.code.as_deref()]
             .into_iter().flatten().find(|code| known(code)).or_else(|| {
                 (definitive(e.status) && any(text, &["content_policy_violation", "responsibleaipolicyviolation", "content_filter_policy",
                     "the response was filtered due to the prompt triggering azure openai's content management",
@@ -456,16 +553,17 @@ fn content_filter(json: &Value, text: &str, e: &Evidence<'_>) -> Option<FilterEv
                 .then_some("content_policy_violation")
             })?,
     };
-    let stop = e.stop_details.or_else(|| json.get("stop_details"));
-    let mut categories = stop
-        .and_then(|s| s["category"].as_str())
-        .map(|s| vec![s.into()])
-        .unwrap_or_default();
+    let given: Stop<'_>;
+    let stop = if let Some(details) = e.stop_details {
+        given = view(details);
+        &given
+    } else {
+        &body.stop_details
+    };
+    let mut categories: Vec<_> = stop.category.iter().map(|s| s.to_string()).collect();
     flagged(json, 0, &mut categories);
-    let explanation = stop
-        .and_then(|s| s["explanation"].as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let explanation = Some(&stop.explanation).filter(|s| !s.is_empty());
+    let explanation = explanation.map(|s| s.to_string());
     Some(FilterEvidence {
         reason: reason.into(),
         categories,
@@ -475,7 +573,7 @@ fn content_filter(json: &Value, text: &str, e: &Evidence<'_>) -> Option<FilterEv
 
 fn category(
     e: &Evidence<'_>,
-    json: &Value,
+    error: &Fault<'_>,
     filter: Option<&FilterEvidence>,
 ) -> (Category, bool, Option<bool>) {
     use Category::*;
@@ -488,7 +586,7 @@ fn category(
         Some(FailureKind::MetadataUnavailable) => return (InvalidRequest, false, no),
         _ => {}
     }
-    if status == Some(402) || (any(text, QUOTA) && !google_throttle(json)) {
+    if status == Some(402) || (any(text, QUOTA) && !google_throttle(error)) {
         (QuotaExhausted, false, yes)
     } else if matches!(e.kind, Some(FailureKind::ReauthenticationRequired))
         || matches!(status, Some(401 | 403))
@@ -511,11 +609,8 @@ fn category(
         (ContextLengthExceeded, false, yes)
     } else if (any(text, MODEL) && !text.contains("no deployments available"))
         || (status == Some(404)
-            && json.pointer("/error/type").and_then(Value::as_str) == Some("not_found_error")
-            && json
-                .pointer("/error/message")
-                .and_then(Value::as_str)
-                .is_some_and(|s| s.starts_with("model: claude-")))
+            && error.kind.as_deref() == Some("not_found_error")
+            && error.message.starts_with("model: claude-"))
     {
         (ModelUnavailable, false, no)
     } else if matches!(
@@ -559,9 +654,10 @@ fn category(
 
 pub fn classify(e: &Evidence<'_>, now_ms: i64) -> Classification {
     let json: Value = serde_json::from_str(e.body).unwrap_or_default();
-    let filter = content_filter(&json, &hay(e), e);
-    let (category, retryable, reached_model) = category(e, &json, filter.as_ref());
-    let retry_after_ms = cooldown(e, &json, now_ms);
+    let body: Body<'_> = view(&json);
+    let filter = content_filter(&json, &body, &hay(e), e);
+    let (category, retryable, reached_model) = category(e, &body.error, filter.as_ref());
+    let retry_after_ms = cooldown(e, &body.error, now_ms);
     let attempt_categories: Vec<_> = e.attempts.iter().map(|a| a.category).collect();
     let status = e.status.or_else(|| {
         e.attempts
@@ -761,36 +857,28 @@ pub(crate) fn epoch_or_iso_ms(raw: &str) -> Option<i64> {
     }
 }
 
-fn cooldown(e: &Evidence<'_>, json: &Value, now_ms: i64) -> Option<u64> {
+fn cooldown(e: &Evidence<'_>, error: &Fault<'_>, now_ms: i64) -> Option<u64> {
     let delay = header(e, "retry-after-ms")
         .and_then(|raw| positive(raw, 0.001))
         .or_else(|| parse_retry_after(header(e, "retry-after")?, now_ms));
     if delay.is_some() {
         return delay;
     }
-    let details = json["error"]["details"].as_array();
-    if let Some(details) = details {
-        for (kind, key) in [
-            ("google.rpc.RetryInfo", "/retryDelay"),
-            ("google.rpc.ErrorInfo", "/metadata/quotaResetDelay"),
-        ] {
-            if let Some(delay) = details
-                .iter()
-                .find(|d| d["@type"].as_str().is_some_and(|t| t.ends_with(kind)))
-                .and_then(|d| d.pointer(key))
-                .and_then(Value::as_str)
-                .and_then(duration_ms)
-            {
-                return Some(delay);
-            }
-        }
+    let detail = |kind: &str| error.details.iter().find(|d| d.kind.ends_with(kind));
+    let retry = detail("google.rpc.RetryInfo").map(|d| &d.retry_delay);
+    let reset = detail("google.rpc.ErrorInfo").map(|d| &d.metadata.quota_reset_delay);
+    if let Some(delay) = [retry, reset]
+        .into_iter()
+        .flatten()
+        .find_map(|delay| duration_ms(delay))
+    {
+        return Some(delay);
     }
-    let error = &json["error"];
-    if let Some(seconds) = error["resets_in_seconds"].as_f64() {
+    if let Some(seconds) = error.resets_in_seconds {
         if seconds > 0.0 && seconds * 1000.0 < u64::MAX as f64 {
             return Some((seconds * 1000.0) as u64);
         }
-    } else if let Some(seconds) = error["resets_at"].as_f64()
+    } else if let Some(seconds) = error.resets_at
         && let Some(delay) = remaining((seconds * 1000.0) as i64, now_ms)
     {
         return Some(delay);
@@ -806,5 +894,6 @@ fn cooldown(e: &Evidence<'_>, json: &Value, now_ms: i64) -> Option<u64> {
 }
 
 pub fn retry_after_ms(e: &Evidence<'_>, now_ms: i64) -> Option<u64> {
-    cooldown(e, &serde_json::from_str(e.body).unwrap_or_default(), now_ms)
+    let json: Value = serde_json::from_str(e.body).unwrap_or_default();
+    cooldown(e, &view::<Body<'_>>(&json).error, now_ms)
 }

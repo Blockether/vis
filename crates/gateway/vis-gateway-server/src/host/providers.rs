@@ -1,9 +1,11 @@
 use crate::store::NativeStore;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{io, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, io, path::PathBuf, sync::Arc};
 
 const REMOVED: &str = "removed_providers";
 use vis_config::{Config, ConfigError, ConfigSources, Tier};
+use vis_contract::foreign::{self, trimmed, word};
 use vis_engine::driver::Run;
 use vis_gateway_core::{
     ApiError,
@@ -12,8 +14,8 @@ use vis_gateway_core::{
 };
 use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
 use vis_llm::native::{
-    ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, NativeProviders,
-    OAuthClient, ProviderConfig, native_providers_with_http,
+    ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, ModelOptions, NativeOptions,
+    NativeProviders, OAuthClient, ProviderConfig, native_providers_with_http,
 };
 use vis_llm::{Observer, TagsOwned};
 use vis_llm_providers::ports::HttpPort;
@@ -121,7 +123,9 @@ fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
     {
         let config = config.expanded();
         let router = &config["router"];
-        options.timeouts = options.timeouts.overlay(&router["network"]);
+        options.timeouts = options
+            .timeouts
+            .overlay(&vis_llm::NetworkTimeouts::read(&router["network"]));
         options.retry = options.retry.overlay(&router["rate_limit"]).router(router);
     }
     options
@@ -216,9 +220,9 @@ fn set_app_client(
 }
 
 fn convert(entry: vis_config::ConfiguredProvider) -> ConfiguredProvider {
-    let mut options = entry.options;
-    if let Some(headers) = options.remove("llm_headers") {
-        options.insert("headers".into(), headers);
+    let mut given = entry.options;
+    if let Some(headers) = given.remove("llm_headers") {
+        given.insert("headers".into(), headers);
     }
     ConfiguredProvider {
         id: entry.id,
@@ -240,13 +244,18 @@ fn convert(entry: vis_config::ConfiguredProvider) -> ConfiguredProvider {
                 context: model.context,
                 input_limit: model.input_limit,
                 output_limit: model.output_limit,
-                options: model.options,
+                options: options(model.options),
             })
             .collect(),
         reasoning_level: entry.reasoning_level,
         reasoning_effort: entry.reasoning_effort,
-        options,
+        options: options(given),
     }
+}
+
+/// The options that Vis knows.
+fn options<T: DeserializeOwned + Default>(given: BTreeMap<String, Value>) -> T {
+    foreign::view(Value::from_iter(given))
 }
 
 /// The project of a session: its canonical root, else the session itself. Project providers
@@ -372,11 +381,11 @@ impl HostHooks for Hooks {
             let config = Config::read(self.config.files.clone(), paths, ConfigSources::default())
                 .await
                 .map_err(config_error)?;
-            let overlay = config.layer(Tier::Overlay);
-            let Some(model) = overlay["default_model"].as_str() else {
+            let chosen: DefaultModel<'_> = foreign::view(config.layer(Tier::Overlay));
+            let Some(model) = chosen.default_model.as_deref() else {
                 return Ok(global);
             };
-            let (provider, model) = match overlay["default_provider"].as_str() {
+            let (provider, model) = match chosen.default_provider.as_deref() {
                 Some(provider) => (provider, model),
                 None => match model.split_once('/') {
                     Some(pair) => pair,
@@ -457,6 +466,25 @@ fn config_error(err: ConfigError) -> ApiError {
 
 const ACCOUNTS: &str = "provider_accounts";
 
+/// The model that the settings of a project choose.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DefaultModel<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    default_model: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    default_provider: Option<Cow<'a, str>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SavedAccount {
+    #[serde(deserialize_with = "trimmed")]
+    account: Option<String>,
+    #[serde(deserialize_with = "trimmed")]
+    label: Option<String>,
+}
+
 /// `provider_accounts` from `state.yml`. Rows without a UUID or label are skipped.
 fn account_order(raw: &Value) -> AccountOrder {
     raw.get(ACCOUNTS)
@@ -464,19 +492,14 @@ fn account_order(raw: &Value) -> AccountOrder {
         .into_iter()
         .flatten()
         .map(|(provider, rows)| {
-            let rows = rows
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|row| {
-                    Some(AccountEntry {
-                        account: row["account"].as_str()?.trim().to_owned(),
-                        label: row["label"].as_str()?.trim().to_owned(),
-                    })
+            let rows = rows.as_array().into_iter().flatten();
+            let rows = rows.map(foreign::view).filter_map(|row: SavedAccount| {
+                Some(AccountEntry {
+                    account: row.account.filter(|id| accounts::valid_id(id))?,
+                    label: row.label?,
                 })
-                .filter(|row| accounts::valid_id(&row.account) && !row.label.is_empty())
-                .collect();
-            (provider.clone(), rows)
+            });
+            (provider.clone(), rows.collect())
         })
         .collect()
 }
@@ -702,10 +725,10 @@ mod tests {
         update(
             &mut state,
             &raw,
-            ConfigChange::Add(ConfiguredProvider {
+            ConfigChange::Add(Box::new(ConfiguredProvider {
                 id: "openai".into(),
                 ..ConfiguredProvider::default()
-            }),
+            })),
         );
         assert_eq!(state[REMOVED], json!([]));
     }
@@ -786,10 +809,10 @@ mod tests {
         update(
             &mut state,
             &global,
-            ConfigChange::Add(ConfiguredProvider {
+            ConfigChange::Add(Box::new(ConfiguredProvider {
                 id: "ollama".into(),
                 ..ConfiguredProvider::default()
-            }),
+            })),
         );
         assert_eq!(state["providers"], json!([{"id":"ollama"}]));
         state["fallback_provider"] = json!("manual");

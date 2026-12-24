@@ -1,13 +1,15 @@
 //! The gateway owns devices.json. The Companion relay keeps no device registry.
 use super::{NativeStore, db};
 use crate::{discovery::write_atomic, push::DEFAULT_RELAY};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
+use vis_contract::push::{PushStatus, RelayStatus};
 use vis_gateway_core::{
     ApiError,
     devices::{Device, Devices, PushSender, usable_relay},
@@ -34,31 +36,31 @@ impl NativeDevices {
     }
 }
 
-fn read_value(p: &Path) -> Value {
+/// The document at `p`. A file that is missing or damaged has nothing.
+fn read<T: Default + DeserializeOwned>(p: &Path) -> T {
     fs::read(p)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
 }
 
+/// The devices that can be read. A damaged row does not hide the others.
 fn read_devices(p: &Path) -> BTreeMap<String, Device> {
-    let v = read_value(p);
-    v.as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(id, v)| {
-            let mut d: Device = serde_json::from_value(v.clone()).ok()?;
-            d.id = id.clone();
-            Some((id.clone(), d))
+    let rows: BTreeMap<String, Value> = read(p);
+    rows.into_iter()
+        .filter_map(|(id, row)| {
+            let mut device: Device = serde_json::from_value(row).ok()?;
+            device.id.clone_from(&id);
+            Some((id, device))
         })
         .collect()
 }
 
-fn save(p: &Path, v: &Value) -> db::Result<()> {
+fn save(p: &Path, document: &impl Serialize) -> db::Result<()> {
     if let Some(dir) = p.parent() {
         fs::create_dir_all(dir)?;
     }
-    write_atomic(p, &serde_json::to_vec(v)?)?;
+    write_atomic(p, &serde_json::to_vec(document)?)?;
     Ok(())
 }
 
@@ -68,33 +70,60 @@ fn ordered(rows: BTreeMap<String, Device>) -> Vec<Device> {
     list
 }
 
+#[derive(Default, Deserialize)]
+struct RelayFile {
+    url: Option<String>,
+}
+
 pub(crate) fn relay_settings(home: &Path) -> (String, &'static str) {
     let (url, source) = if let Some(url) = crate::nonblank("VIS_PUSH_RELAY_URL") {
         (url, "env")
-    } else if let Some(url) = read_value(&home.join("relay.json"))["url"].as_str() {
-        (url.to_owned(), "file")
+    } else if let Some(url) = read::<RelayFile>(&home.join("relay.json")).url {
+        (url, "file")
     } else {
         (DEFAULT_RELAY.into(), "default")
     };
     (url.trim().trim_end_matches('/').to_owned(), source)
 }
 
-fn status(home: &Path, count: usize) -> Value {
-    let (relay, relay_source) = relay_settings(home);
-    let relay_on = usable_relay(&relay).is_some();
+fn status(home: &Path, count: usize) -> PushStatus {
+    let (url, source) = relay_settings(home);
+    let is_usable = usable_relay(&url).is_some();
+    let relay = RelayStatus {
+        is_available: is_usable,
+        is_insecure: !url.is_empty() && !is_usable,
+        url: (!url.is_empty()).then_some(url),
+        source: source.into(),
+    };
     let fcm = crate::push::fcm::status(home);
-    let fcm_on = fcm["is_available"] == true;
-    let web = crate::push::web::status(home);
-    let web_on = web["is_available"] == true;
+    let web_push = crate::push::web::status(home);
     let apns = crate::push::apns::status(home);
-    let apns_on = apns["is_available"] == true;
-    json!({"is_available":apns_on || relay_on || web_on || fcm_on,
-        "provider":if apns_on && fcm_on {"apns+fcm"} else if fcm_on {"fcm"} else if relay_on && !apns_on {"relay"} else if web_on {"web"} else {"apns"},
-        "environment":apns["environment"],"topic":apns["topic"],"missing":apns["missing"],"apns":apns,
-        "fcm":fcm,"web_push":web,
-        "relay":{"is_available":relay_on,"url":(!relay.is_empty()).then_some(relay.as_str()),
-            "source":relay_source,"is_insecure":!relay.is_empty() && !relay_on},
-        "devices":count})
+    let provider = if apns.is_available && fcm.is_available {
+        "apns+fcm"
+    } else if fcm.is_available {
+        "fcm"
+    } else if relay.is_available && !apns.is_available {
+        "relay"
+    } else if web_push.is_available {
+        "web"
+    } else {
+        "apns"
+    };
+    PushStatus {
+        is_available: apns.is_available
+            || relay.is_available
+            || web_push.is_available
+            || fcm.is_available,
+        provider: provider.into(),
+        environment: apns.environment.clone(),
+        topic: apns.topic.clone(),
+        missing: apns.missing.clone(),
+        apns,
+        fcm,
+        web_push,
+        relay,
+        devices: count as u64,
+    }
 }
 
 impl Devices for NativeDevices {
@@ -125,7 +154,7 @@ impl Devices for NativeDevices {
                             .map(|d| (d.id.clone(), d))
                             .collect();
                     }
-                    save(&file, &serde_json::to_value(rows)?)?;
+                    save(&file, &rows)?;
                     Ok(device)
                 })
                 .await
@@ -140,7 +169,7 @@ impl Devices for NativeDevices {
                     let mut rows = read_devices(&file);
                     let removed = rows.remove(&id).is_some();
                     if removed {
-                        save(&file, &serde_json::to_value(rows)?)?;
+                        save(&file, &rows)?;
                     }
                     Ok(removed)
                 })
@@ -154,15 +183,10 @@ impl Devices for NativeDevices {
         Box::pin(async move {
             self.store
                 .call(move |_| {
-                    let prior = read_value(&file);
+                    let prior: Vec<Value> = read(&file);
                     let mut known = BTreeSet::from([leading.clone()]);
                     let mut order = vec![leading];
-                    for id in prior
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                    {
+                    for id in prior.iter().filter_map(Value::as_str) {
                         if known.insert(id.into()) {
                             order.push(id.into());
                         }
@@ -173,14 +197,14 @@ impl Devices for NativeDevices {
                             .filter(|i| known.insert(i.clone()))
                             .collect::<BTreeSet<_>>(),
                     );
-                    save(&file, &json!(order))?;
+                    save(&file, &order)?;
                     Ok(order)
                 })
                 .await
                 .map_err(ApiError::from)
         })
     }
-    fn status(&self) -> ApiFuture<'_, Value> {
+    fn status(&self) -> ApiFuture<'_, PushStatus> {
         let home = self.home.clone();
         Box::pin(async move {
             Ok(self

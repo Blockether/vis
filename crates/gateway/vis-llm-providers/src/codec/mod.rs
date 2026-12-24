@@ -12,10 +12,17 @@ pub mod responses;
 use crate::{
     canonical::*,
     ports::{Headers, HttpRequest, Method, header},
-    sse::Event,
+    sse::{Error, Event},
 };
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashSet},
+};
+use vis_contract::foreign::{
+    count, flag, given, list, maybe, object, present, read, rows, text, values, view, word,
+};
 
 type Object = Map<String, Value>;
 
@@ -54,7 +61,8 @@ pub enum AnthropicThinking {
 }
 
 pub trait StreamCodec: Send {
-    fn feed(&mut self, event: Event) -> Vec<StreamEvent>;
+    /// Read one frame. `Err` means that its data is not JSON.
+    fn feed(&mut self, event: Event<'_>) -> Result<Vec<StreamEvent>, Error>;
     fn set_http_facts(&mut self, status: u16, headers: &Headers);
     fn eof(&mut self) -> Vec<StreamEvent>;
     fn response(&self) -> FinalResponse;
@@ -278,22 +286,52 @@ fn valid_inline(data: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
 }
 
-fn str_at<'a>(v: &'a Value, key: &str) -> &'a str {
-    v[key].as_str().unwrap_or_default()
+/// The options of the user that a codec gives another name or place.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Extra<'a> {
+    #[serde(deserialize_with = "given")]
+    max_tokens: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    max_output_tokens: Option<Value>,
+    #[serde(borrow, deserialize_with = "word")]
+    reasoning_effort: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    verbosity: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "given")]
+    response_format: Option<Value>,
+    #[serde(rename = "generationConfig", deserialize_with = "given")]
+    generation_config: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    temperature: Option<Value>,
+    #[serde(rename = "thinkingConfig", deserialize_with = "given")]
+    thinking_config: Option<Value>,
 }
-fn array<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> + Clone {
-    v[key].as_array().into_iter().flatten()
+
+impl Extra<'_> {
+    fn output_limit(&self) -> Option<u64> {
+        let limit = self.max_output_tokens.as_ref();
+        limit.or(self.max_tokens.as_ref())?.as_u64()
+    }
 }
+
+/// The object `key` of a request body. It replaces a value of another type.
 #[expect(
     clippy::expect_used,
-    reason = "each caller passes a JSON object that the codec built"
+    reason = "the line before puts an object in the field"
 )]
-fn obj(value: &mut Value) -> &mut Object {
-    value.as_object_mut().expect("codec builds an object")
+fn section<'a>(body: &'a mut Object, key: &str) -> &'a mut Object {
+    let value = body.entry(key).or_insert(Value::Null);
+    if !value.is_object() {
+        *value = json!({});
+    }
+    value.as_object_mut().expect("an object")
 }
-fn optional(v: &mut Value, k: &str, a: Option<impl Into<Value>>) {
-    if let Some(a) = a {
-        v[k] = a.into();
+
+/// Set a field of a request body, when there is a value for it.
+fn optional(body: &mut Object, key: &str, value: Option<impl Into<Value>>) {
+    if let Some(value) = value {
+        body.insert(key.into(), value.into());
     }
 }
 
@@ -355,42 +393,58 @@ enum Style {
     Gemini,
 }
 
-fn tools(request: &CanonicalRequest, body: &mut Value, style: Style, strip_additional: bool) {
+/// The field order is the order on the wire. Chat puts this in `function`.
+#[derive(Serialize)]
+struct Tool<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_schema: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parameters: Option<Value>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
+}
+
+/// The input schema of a tool as the providers take it.
+fn tool_schema(tool: &ToolDefinition, strip_additional: bool) -> Value {
+    let mut schema = if tool.schema.is_null() {
+        json!({"type":"object","properties":{}})
+    } else {
+        tool.schema.clone()
+    };
+    strip_tool_fields(&mut schema, strip_additional);
+    schema
+}
+
+fn tools(request: &CanonicalRequest, body: &mut Object, style: Style, strip_additional: bool) {
     // Gemini builds its own function declarations.
     if request.tools.is_empty() || style == Style::Gemini {
         return;
     }
-    body["tools"] = Value::Array(
-        request
-            .tools
-            .iter()
-            .map(|tool| {
-                let mut schema = if tool.schema.is_null() {
-                    json!({"type":"object","properties":{}})
-                } else {
-                    tool.schema.clone()
-                };
-                strip_tool_fields(&mut schema, strip_additional);
-                let mut fields = json!({"name":tool.name});
-                optional(&mut fields, "description", tool.description.clone());
-                let key = if style == Style::Messages {
-                    "input_schema"
-                } else {
-                    "parameters"
-                };
-                obj(&mut fields).insert(key.into(), schema);
-                match style {
-                    Style::Chat => json!({"type":"function","function":fields}),
-                    Style::Responses => {
-                        fields["type"] = json!("function");
-                        fields
-                    }
-                    Style::Messages | Style::Gemini => fields,
-                }
-            })
-            .collect(),
-    );
-    body["tool_choice"] = match (&request.tool_choice, style) {
+    let tools = request.tools.iter().map(|tool| {
+        let schema = tool_schema(tool, strip_additional);
+        let (input_schema, parameters) = if style == Style::Messages {
+            (Some(schema), None)
+        } else {
+            (None, Some(schema))
+        };
+        let tool = Tool {
+            name: &tool.name,
+            description: tool.description.as_deref(),
+            input_schema,
+            parameters,
+            kind: (style == Style::Responses).then_some("function"),
+        };
+        if style == Style::Chat {
+            json!({"type":"function","function":tool})
+        } else {
+            json!(tool)
+        }
+    });
+    body.insert("tools".into(), tools.collect());
+    let choice = match (&request.tool_choice, style) {
         (ToolChoice::Named(name), Style::Messages) => json!({"type":"tool","name":name}),
         (ToolChoice::Named(name), Style::Responses) => json!({"type":"function","name":name}),
         (ToolChoice::Named(name), Style::Chat | Style::Gemini) => {
@@ -402,16 +456,21 @@ fn tools(request: &CanonicalRequest, body: &mut Value, style: Style, strip_addit
         (ToolChoice::None, _) => json!("none"),
         (ToolChoice::Auto, _) => json!("auto"),
     };
+    body.insert("tool_choice".into(), choice);
 }
 
-fn merge_extra(body: &mut Value, facts: &ProviderFacts, excluded: &[&str]) {
-    obj(body).extend(
+fn merge_extra(body: &mut Object, facts: &ProviderFacts, excluded: &[&str]) {
+    body.extend(
         facts
             .extra_body
             .iter()
             .filter(|(k, _)| !excluded.contains(&k.as_str()))
             .map(|(k, v)| (k.clone(), v.clone())),
     );
+}
+
+fn encoded(body: Object) -> Vec<u8> {
+    Value::Object(body).to_string().into_bytes()
 }
 
 fn normal_id(id: &str) -> String {
@@ -614,40 +673,118 @@ fn replay_slice(
     out
 }
 
-fn openai_usage(v: &Value) -> Usage {
-    let n = |k: &str| v[k].as_u64();
-    let input = n("prompt_tokens")
-        .or_else(|| n("input_tokens"))
-        .unwrap_or_default();
-    let cache_read = v
-        .pointer("/prompt_tokens_details/cached_tokens")
-        .or_else(|| v.pointer("/input_tokens_details/cached_tokens"))
-        .and_then(Value::as_u64)
-        .or_else(|| n("prompt_cache_hit_tokens"))
-        .unwrap_or_default();
-    Usage {
-        input,
-        output: n("completion_tokens")
-            .or_else(|| n("output_tokens"))
-            .unwrap_or_default(),
-        cache_read,
-        cache_write: [
-            "/prompt_tokens_details/cache_creation_tokens",
-            "/input_tokens_details/cache_creation_tokens",
-            "/cache_creation_input_tokens",
-            "/prompt_tokens_details/cache_write_tokens",
-            "/input_tokens_details/cache_write_tokens",
-        ]
-        .into_iter()
-        .find_map(|path| v.pointer(path).and_then(Value::as_u64))
-        .unwrap_or_default(),
-        reasoning: v
-            .pointer("/completion_tokens_details/reasoning_tokens")
-            .or_else(|| v.pointer("/output_tokens_details/reasoning_tokens"))
-            .and_then(Value::as_u64)
-            .unwrap_or_default(),
-        ..Usage::default()
+/// The token counts of both OpenAI APIs and of the hosts that are compatible with one.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OpenAiUsage {
+    #[serde(deserialize_with = "count")]
+    prompt_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    input_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    completion_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    output_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    prompt_cache_hit_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    cache_creation_input_tokens: Option<u64>,
+    #[serde(deserialize_with = "object")]
+    prompt_tokens_details: InputDetails,
+    #[serde(deserialize_with = "object")]
+    input_tokens_details: InputDetails,
+    #[serde(deserialize_with = "object")]
+    completion_tokens_details: OutputDetails,
+    #[serde(deserialize_with = "object")]
+    output_tokens_details: OutputDetails,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct InputDetails {
+    #[serde(deserialize_with = "count")]
+    cached_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    cache_creation_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    cache_write_tokens: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OutputDetails {
+    #[serde(deserialize_with = "count")]
+    reasoning_tokens: Option<u64>,
+}
+
+impl From<OpenAiUsage> for Usage {
+    fn from(from: OpenAiUsage) -> Self {
+        let (prompt, input) = (from.prompt_tokens_details, from.input_tokens_details);
+        Self {
+            input: from.prompt_tokens.or(from.input_tokens).unwrap_or_default(),
+            output: from
+                .completion_tokens
+                .or(from.output_tokens)
+                .unwrap_or_default(),
+            cache_read: prompt
+                .cached_tokens
+                .or(input.cached_tokens)
+                .or(from.prompt_cache_hit_tokens)
+                .unwrap_or_default(),
+            cache_write: prompt
+                .cache_creation_tokens
+                .or(input.cache_creation_tokens)
+                .or(from.cache_creation_input_tokens)
+                .or(prompt.cache_write_tokens)
+                .or(input.cache_write_tokens)
+                .unwrap_or_default(),
+            reasoning: from
+                .completion_tokens_details
+                .reasoning_tokens
+                .or(from.output_tokens_details.reasoning_tokens)
+                .unwrap_or_default(),
+            ..Self::default()
+        }
     }
+}
+
+/// The type of an event. The name of the SSE frame counts when the type is absent or null.
+fn kind<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Cow<'de, str>>, D::Error> {
+    #[derive(Deserialize)]
+    struct Kind<'a>(#[serde(borrow, deserialize_with = "text")] Cow<'a, str>);
+
+    Ok(Option::<Kind<'_>>::deserialize(from)?.map(|kind| kind.0))
+}
+
+/// Why a model stopped, in `stop_details`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StopDetails<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    reason: Option<Cow<'a, str>>,
+}
+
+/// What a provider says about a failure.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Fault<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    code: Option<Cow<'a, str>>,
+    #[serde(rename = "type", borrow, deserialize_with = "word")]
+    kind: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "count")]
+    status: Option<u64>,
+    #[serde(borrow, deserialize_with = "word")]
+    message: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "object")]
+    details: FaultDetails<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FaultDetails<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    error_code: Option<Cow<'a, str>>,
 }
 
 fn reason(s: &str) -> FinishReason {
@@ -999,11 +1136,11 @@ impl Output {
         self.data.continuation.terminal_event_type = Some(event.into());
     }
 
-    fn failure(&mut self, data: &Value, event: &str, events: &mut Vec<StreamEvent>) {
+    fn failure(&mut self, fault: &Fault<'_>, event: &str, events: &mut Vec<StreamEvent>) {
         self.terminal(TerminalKind::Failed, event);
-        let code = data["code"].as_str().or_else(|| data["type"].as_str());
-        let status = data["status"]
-            .as_u64()
+        let code = fault.code.as_deref().or(fault.kind.as_deref());
+        let status = fault
+            .status
             .and_then(|n| u16::try_from(n).ok())
             .or(match code {
                 Some("overloaded_error" | "server_is_overloaded") => Some(529),
@@ -1014,13 +1151,11 @@ impl Output {
                 Some("api_error" | "server_error") => Some(500),
                 _ => None,
             });
+        let message = fault.message.as_deref();
         events.push(StreamEvent::Error {
             failure: StreamFailure {
                 code: code.map(str::to_owned),
-                message: data["message"]
-                    .as_str()
-                    .unwrap_or("Provider stream failed.")
-                    .into(),
+                message: message.unwrap_or("Provider stream failed.").into(),
                 status,
                 reached_output: self.reached_output,
             },
@@ -1052,9 +1187,9 @@ impl Output {
         facts.turn_state = header("x-codex-turn-state");
     }
 
-    fn served_model(&mut self, data: &Value) {
-        if let Some(model) = data["model"].as_str()
-            && let Some(route) = &mut self.data.route
+    fn served_model(&mut self, model: Option<&str>) {
+        if let (Some(model), Some(route)) = (model, &mut self.data.route)
+            && route.model != model
         {
             route.model = model.into();
         }
@@ -1064,14 +1199,13 @@ impl Output {
         self.data.continuation.terminal_kind.is_some()
     }
 
-    fn event(&mut self, data: &Value) -> String {
-        let kind = str_at(data, "type").to_owned();
-        if !kind.is_empty() {
-            self.data.continuation.last_event_type = Some(kind.clone());
+    fn event(&mut self, kind: &str, request_id: Option<&str>) {
+        let facts = &mut self.data.continuation;
+        if !kind.is_empty() && facts.last_event_type.as_deref() != Some(kind) {
+            facts.last_event_type = Some(kind.into());
         }
-        if let Some(id) = data["request_id"].as_str() {
-            self.data.continuation.request_id = Some(id.into());
+        if let Some(id) = request_id {
+            facts.request_id = Some(id.into());
         }
-        kind
     }
 }

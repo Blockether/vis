@@ -30,25 +30,57 @@ pub enum Project {
     Onboard(String),
 }
 
-fn name(v: &Value) -> Option<&str> {
-    v.as_str()
-        .or_else(|| v["id"].as_str())
-        .filter(|s| !s.trim().is_empty())
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Tier<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    id: Option<Cow<'a, str>>,
+    #[serde(rename = "isDefault", deserialize_with = "flag")]
+    is_default: Option<bool>,
 }
 
-pub fn parse_project(body: &Value) -> Project {
-    if let Some(project) = name(&body["cloudaicompanionProject"]) {
-        return Project::Ready(project.into());
+/// The reply of `loadCodeAssist` and the `response` of `onboardUser`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Account {
+    #[serde(rename = "cloudaicompanionProject")]
+    project: Value,
+    #[serde(deserialize_with = "values")]
+    allowed_tiers: Vec<Value>,
+    current_tier: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Onboarding {
+    #[serde(deserialize_with = "flag")]
+    done: Option<bool>,
+    #[serde(deserialize_with = "object")]
+    response: Account,
+}
+
+/// The ID of a project or a tier: a text, or an object that has it.
+fn name(value: &Value) -> Option<String> {
+    let id = value.as_str().map(Cow::Borrowed);
+    let id = id.or_else(|| view::<Tier<'_>>(value).id);
+    id.filter(|id| !id.trim().is_empty()).map(Cow::into_owned)
+}
+
+/// `Err` means that the body is not JSON.
+pub fn parse_project(body: &str) -> Result<Project, Error> {
+    let account: Account = read(body).map_err(|_| Error::InvalidJson)?;
+    if let Some(project) = name(&account.project) {
+        return Ok(Project::Ready(project));
     }
-    let mut tiers = array(body, "allowedTiers");
-    let tier = tiers
+    let tiers = account.allowed_tiers.iter();
+    let mut defaults = tiers
         .clone()
-        .filter(|v| v["isDefault"] == true)
+        .filter(|tier| view::<Tier<'_>>(*tier).is_default == Some(true));
+    let tier = defaults
         .find_map(name)
-        .or_else(|| tiers.find_map(name))
-        .or_else(|| name(&body["currentTier"]))
-        .unwrap_or("free-tier");
-    Project::Onboard(tier.into())
+        .or_else(|| tiers.clone().find_map(name))
+        .or_else(|| name(&account.current_tier));
+    Ok(Project::Onboard(tier.unwrap_or_else(|| "free-tier".into())))
 }
 
 pub fn onboard(facts: &ProviderFacts, tier: &str) -> HttpRequest {
@@ -59,11 +91,10 @@ pub fn onboard(facts: &ProviderFacts, tier: &str) -> HttpRequest {
     )
 }
 
-pub fn parse_onboard(body: &Value) -> Option<&str> {
-    if body["done"] != true {
-        return None;
-    }
-    name(&body["response"]["cloudaicompanionProject"])
+/// The project, when the onboarding is done.
+pub fn parse_onboard(body: &str) -> Option<String> {
+    let reply: Onboarding = read(body).ok()?;
+    name(&reply.response.project).filter(|_| reply.done == Some(true))
 }
 
 pub fn fetch_models(facts: &ProviderFacts, project: &str) -> HttpRequest {

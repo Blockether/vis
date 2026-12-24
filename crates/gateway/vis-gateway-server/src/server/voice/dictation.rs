@@ -75,10 +75,8 @@ async fn finish(
         .finish_dictation(id.to_owned(), pcm, session.clone())
         .await
         .map_err(|_| io::ErrorKind::Other)?;
-    let speech = row["speech_spans"]
-        .as_array()
-        .is_some_and(|s| !s.is_empty());
-    Ok(json!({"sample_offset":end,"final":true,"text":row["text"],"speech_detected":speech}))
+    let speech = row.speech_spans.is_some_and(|spans| !spans.is_empty());
+    Ok(json!({"sample_offset":end,"final":true,"text":row.text,"speech_detected":speech}))
 }
 
 pub(super) async fn run(

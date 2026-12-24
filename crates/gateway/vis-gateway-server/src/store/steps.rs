@@ -11,13 +11,13 @@ use std::{
 use vis_contract::{
     activity::Projection,
     calls::{StoredCall, Unfinished},
-    gateway::{IterationAttachment, Step, StepBlock, StepError, StepRevision, StepStatus},
+    gateway::{self, IterationAttachment, Step, StepBlock, StepRevision, StepStatus},
     ids::{BlockId, StepId},
     nullable::Nullable,
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::{
-    store::{ActivityQuery, CallRoute, ModelRoute, StepCall},
+    store::{ActivityQuery, CallRoute, StepCall},
     trace_run,
 };
 use vis_store as db;
@@ -213,7 +213,7 @@ pub(super) fn last_route(
 }
 
 fn route(routing: Option<&db::Routing>) -> CallRoute {
-    let side = |route: &db::ModelRoute| ModelRoute {
+    let side = |route: &db::ModelRoute| gateway::ModelRoute {
         provider: route.provider.clone(),
         model: route.model.clone(),
     };
@@ -277,8 +277,7 @@ fn from_calls(
             from_call(turn, call, files, &pages)
         })
         .collect();
-    let error = turn.error.as_ref().map(StepError::deserialize);
-    trace_run::stamp_turn_error(&mut steps, error.and_then(Result::ok));
+    trace_run::stamp_turn_error(&mut steps, turn.error.clone());
     trace_run::assign(&mut steps);
     Ok(steps)
 }
@@ -444,10 +443,9 @@ mod tests {
         worker.join().unwrap();
     }
 
-    /// The same open call in a turn that a person stopped, in one whose gateway stopped,
-    /// and in one that an old gateway closed as a cancel after its stop.
+    /// The same open call in a turn that a person stopped, and in one whose gateway stopped.
     #[tokio::test]
-    async fn an_old_stopped_turn_gives_its_state_to_what_it_left_open() {
+    async fn a_stopped_turn_gives_its_state_to_what_it_left_open() {
         let home = Shadow::new();
         let (store, opened, worker) =
             NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
@@ -459,11 +457,9 @@ mod tests {
                     root: "/work".into(),
                     ..Default::default()
                 })?;
-                let swept = json!([{"type":"error","code":"turn_interrupted"}]);
-                for (outcome, content, expected) in [
-                    (Some("cancelled"), json!([]), StepStatus::Cancelled),
-                    (None, json!([]), StepStatus::Interrupted),
-                    (Some("cancelled"), swept, StepStatus::Interrupted),
+                for (outcome, expected) in [
+                    (Some(db::PriorOutcome::Cancelled), StepStatus::Cancelled),
+                    (None, StepStatus::Interrupted),
                 ] {
                     let id = w.db.turn_create(&db::NewTurn {
                         session_id: sid.clone(),
@@ -493,8 +489,7 @@ mod tests {
                         &id,
                         &db::FinishTurn {
                             status: Some(db::TurnStatus::Interrupted),
-                            prior_outcome: outcome.map(str::to_owned),
-                            content: Some(content),
+                            prior_outcome: outcome,
                             ..Default::default()
                         },
                     )?;

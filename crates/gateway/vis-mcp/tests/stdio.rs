@@ -8,6 +8,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::lock::Lock;
+use vis_contract::config::McpServer;
 use vis_gateway_core::{
     ApiError,
     mcp::Definition,
@@ -16,6 +17,10 @@ use vis_gateway_core::{
     testing::{InlineSpawner, ManualClock, block_on, ready},
 };
 use vis_mcp::stdio::{ChildPipe, Jail, StdioMcp};
+
+fn fixture() -> McpServer {
+    McpServer::read(&json!({"transport":"stdio","command":"fixture"})).unwrap()
+}
 
 struct Fixture(bool);
 impl Jail for Fixture {
@@ -143,7 +148,7 @@ fn check(modern: bool) {
     let server = ready(client.connect(Definition {
         name: "fixture".into(),
         managed: true,
-        spec: json!({"transport":"stdio","command":"fixture"}),
+        spec: fixture(),
     }))
     .unwrap();
     assert_eq!(server.catalog().tools[0]["name"], "echo");
@@ -238,7 +243,7 @@ fn drop_during_poll() {
     let peer = ready(client.connect(Definition {
         name: "fixture".into(),
         managed: true,
-        spec: json!({"transport":"stdio","command":"fixture"}),
+        spec: fixture(),
     }))
     .unwrap();
     let mut call = peer.call("tools/call", json!({"name":"fixture"}));
@@ -344,7 +349,7 @@ fn unsolicited_idle() {
     let connection = ready(host.connect(Definition {
         name: "idle".into(),
         managed: true,
-        spec: json!({"transport":"stdio","command":"fixture"}),
+        spec: fixture(),
     }))
     .unwrap();
     assert!(tasks.step().is_pending());
@@ -426,7 +431,7 @@ fn calls_and_the_listener_share_the_pipe_on_two_threads() {
     let connection = ready(host.connect(Definition {
         name: "echo".into(),
         managed: true,
-        spec: json!({"transport":"stdio","command":"fixture"}),
+        spec: fixture(),
     }))
     .unwrap();
     std::thread::scope(|scope| {
@@ -524,7 +529,7 @@ impl vis_gateway_core::mcp::CallInput for Roots {
 fn roots_connection(
     peer: &Arc<RootsPeer>,
     clock: Arc<ManualClock>,
-    spec: Value,
+    spec: McpServer,
 ) -> Arc<dyn vis_gateway_core::mcp::Connection> {
     let host = StdioMcp::new(Arc::new(RootsPipe(peer.clone())), clock);
     ready(host.connect(Definition {
@@ -538,11 +543,7 @@ fn roots_connection(
 fn roots_answer_the_roots_of_the_calling_session() {
     let peer = Arc::new(RootsPeer::default());
     let clock = Arc::new(ManualClock::default());
-    let connection = roots_connection(
-        &peer,
-        clock.clone(),
-        json!({"transport":"stdio","command":"fixture"}),
-    );
+    let connection = roots_connection(&peer, clock.clone(), fixture());
     assert_eq!(
         peer.capabilities.lock()["roots"],
         json!({"listChanged":true})
@@ -588,7 +589,10 @@ fn roots_answer_the_roots_of_the_calling_session() {
 
 fn roots_off_offers_no_roots() {
     let peer = Arc::new(RootsPeer::default());
-    let spec = json!({"transport":"stdio","command":"fixture","roots":false});
+    let spec = McpServer {
+        roots: Some(false),
+        ..fixture()
+    };
     let connection = roots_connection(&peer, Arc::new(ManualClock::default()), spec);
     assert!(peer.capabilities.lock().get("roots").is_none());
     let input = Roots(vec![json!({"uri":"file:///work/app","name":"app"})]);
@@ -616,7 +620,10 @@ fn sampling_goes_to_the_calling_turn() {
             ask: Some(ask.clone()),
             ..RootsPeer::default()
         });
-        let spec = json!({"transport":"stdio","command":"fixture","sampling":sampling});
+        let spec = McpServer {
+            sampling: Some(sampling),
+            ..fixture()
+        };
         let connection = roots_connection(&peer, Arc::new(ManualClock::default()), spec);
         assert_eq!(peer.capabilities.lock().get("sampling").is_some(), sampling);
         let input = Roots(vec![]);

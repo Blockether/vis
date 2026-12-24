@@ -1,4 +1,59 @@
-//! The parts of a view that other shapes use. `vis-gen` writes the types from
-//! `contract/schema/view.json`.
+//! A view: what an extension or an SDK program shows, and what a person does with it. `vis-gen`
+//! writes the types from `contract/schema/view.json`. The nodes stay JSON.
 
 include!("view_gen.rs");
+
+impl LiveView {
+    /// Reads a stored view. A field that does not fit is left out, but not one that each view has.
+    /// The nodes move, so no tree is copied.
+    #[must_use]
+    pub fn read(row: serde_json::Value) -> Option<Self> {
+        let serde_json::Value::Object(mut fields) = row else {
+            return None;
+        };
+        let nodes = fields.insert("nodes".to_owned(), serde_json::Value::Array(Vec::new()));
+        let Some(serde_json::Value::Array(nodes)) = nodes else {
+            return None;
+        };
+        let view = <Self as serde::Deserialize>::deserialize(&fields).ok();
+        let mut view = view.or_else(|| {
+            let needed = [
+                "id",
+                "title",
+                "channel_ids",
+                "nodes",
+                "timeout_ms",
+                "seq",
+                "created_at",
+            ];
+            crate::open::fitting(fields, &needed)
+        })?;
+        view.nodes = nodes;
+        Some(view)
+    }
+
+    /// The JSON of the view. The nodes move, so no tree is copied.
+    #[must_use]
+    pub fn into_json(mut self) -> serde_json::Value {
+        let nodes = std::mem::take(&mut self.nodes);
+        let mut row = serde_json::json!(self);
+        if let Some(fields) = row.as_object_mut() {
+            fields.insert("nodes".into(), nodes.into());
+        }
+        row
+    }
+
+    /// An app keeps its state after its owner stops.
+    #[must_use]
+    pub fn is_app(&self) -> bool {
+        self.placement == Some(Placement::Attachment)
+    }
+}
+
+impl ViewEvent {
+    /// An event before its feed numbers it.
+    #[must_use]
+    pub const fn of(kind: ViewEventKind) -> Self {
+        Self::new(kind, 0, 0)
+    }
+}

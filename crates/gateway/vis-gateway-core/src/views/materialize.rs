@@ -1,8 +1,15 @@
 //! Normalize the View picture and apply a complete patch before publication.
 
+use super::{
+    logic,
+    node::{Kind, Node, children_mut, find, locate},
+    ops::{LogOp, NodeOp, Op, Verb},
+    table,
+};
 use crate::ApiError;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::OnceLock};
+use vis_contract::view::{LiveView, LogEntry, LogSource, Submission};
 
 static VIEW: OnceLock<Value> = OnceLock::new();
 
@@ -49,14 +56,6 @@ pub(crate) fn log_page_size() -> i64 {
     })
 }
 
-pub(crate) fn term(name: &str, value: &str) -> bool {
-    contract(|defs| {
-        defs[name]["enum"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v == value))
-    })
-}
-
 pub(crate) fn invalid(kind: &'static str, text: impl Into<String>) -> ApiError {
     let text = text.into();
     ApiError::new(400, kind, &text).public(text)
@@ -70,28 +69,9 @@ pub(crate) fn invalid_patch(text: impl Into<String>) -> ApiError {
     invalid("vis/view-invalid-patch", text)
 }
 
-pub(crate) fn nonblank(v: &Value) -> Option<&str> {
-    v.as_str().map(str::trim).filter(|s| !s.is_empty())
-}
-
-pub(super) fn node<'a>(nodes: &'a Value, id: &str) -> Option<&'a Value> {
-    nodes.as_array()?.iter().find_map(|n| {
-        if n["id"] == id {
-            Some(n)
-        } else {
-            node(&n["children"], id)
-        }
-    })
-}
-
-fn locate<'a>(nodes: &'a mut Vec<Value>, id: &str) -> Option<(&'a mut Vec<Value>, usize)> {
-    if let Some(i) = nodes.iter().position(|n| n["id"] == id) {
-        return Some((nodes, i));
-    }
-    nodes
-        .iter_mut()
-        .filter_map(|n| n.get_mut("children")?.as_array_mut())
-        .find_map(|row| locate(row, id))
+/// `text` without the spaces around it, if there is more.
+pub(crate) fn nonblank(text: &str) -> Option<&str> {
+    Some(text.trim()).filter(|text| !text.is_empty())
 }
 
 // Check the node catalog itself. Semantic rules such as canvas references need a
@@ -246,7 +226,7 @@ fn index_tags(rule: &mut Value) {
 
 /// `{type: place}` when every choice fixes a different `type`.
 fn type_places(choices: &[Value]) -> Option<Value> {
-    let mut tags = serde_json::Map::new();
+    let mut tags = Map::new();
     for (at, choice) in choices.iter().enumerate() {
         let tag = choice.pointer("/properties/type/const")?.as_str()?;
         if tags.insert(tag.into(), json!(at)).is_some() {
@@ -281,7 +261,7 @@ fn trim_canvas_id(value: &mut Value) {
     if let Some(id) = value.as_str() {
         let canonical = id.trim_matches(|c| c <= ' ');
         if canonical != id {
-            *value = json!(canonical);
+            *value = canonical.into();
         }
     }
 }
@@ -294,69 +274,58 @@ fn trim_fields(object: &mut Value, fields: &[&str]) {
     }
 }
 
-fn trim_canvas_ids(value: &mut Value) {
-    trim_fields(value, &["focus"]);
-    for name in ["selected_ids", "item_ids"] {
-        if let Some(ids) = value.get_mut(name).and_then(Value::as_array_mut) {
-            ids.iter_mut().for_each(trim_canvas_id);
-        }
-    }
-    if let Some(cards) = value.get_mut("cards").and_then(Value::as_array_mut) {
-        for card in cards {
-            trim_fields(card, &["id", "parent"]);
-            if let Some(edges) = card.get_mut("edges").and_then(Value::as_array_mut) {
-                for edge in edges {
-                    trim_fields(edge, &["from"]);
+/// The ids in a canvas node, or in the fields of an operation on one.
+fn trim_canvas_ids(fields: &mut Map<String, Value>) {
+    for (key, value) in fields {
+        match key.as_str() {
+            "focus" => trim_canvas_id(value),
+            "selected_ids" | "item_ids" => each(value, trim_canvas_id),
+            "cards" => each(value, |card| {
+                trim_fields(card, &["id", "parent"]);
+                if let Some(edges) = card.get_mut("edges") {
+                    each(edges, |edge| trim_fields(edge, &["from"]));
                 }
-            }
+            }),
+            "threads" => each(value, |thread| trim_fields(thread, &["id", "item_id"])),
+            "thread" => trim_fields(value, &["id", "item_id"]),
+            _ => {}
         }
-    }
-    if let Some(threads) = value.get_mut("threads").and_then(Value::as_array_mut) {
-        for thread in threads {
-            trim_fields(thread, &["id", "item_id"]);
-        }
-    }
-    if let Some(thread) = value.get_mut("thread") {
-        trim_fields(thread, &["id", "item_id"]);
     }
 }
 
-fn canvas_shape(node: &Value, id: &str) -> Result<(), String> {
+fn each(list: &mut Value, change: impl Fn(&mut Value)) {
+    list.as_array_mut().into_iter().flatten().for_each(change);
+}
+
+fn canvas_shape(canvas: Node<'_>, id: &str) -> Result<(), String> {
     let mut keys = HashSet::new();
-    for card in node["cards"].as_array().into_iter().flatten() {
-        let key = card["id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or("a canvas card needs an id")?;
-        if !keys.insert(key) {
+    let item_id = |item: &'_ Value| -> Option<String> {
+        let id = Node::new(item).id().filter(|id| !id.is_empty());
+        id.map(str::to_owned)
+    };
+    for card in canvas.cards() {
+        let key = item_id(card).ok_or("a canvas card needs an id")?;
+        let mut sources = HashSet::new();
+        if !Node::new(card)
+            .edge_sources()
+            .all(|from| sources.insert(from))
+        {
+            return Err(format!(
+                "node {id}: more than one arrow starts at the same item"
+            ));
+        }
+        if let Some(key) = keys.replace(key) {
             return Err(format!("node {id}: repeated canvas card {key}"));
         }
-        let mut sources = HashSet::new();
-        for edge in card["edges"].as_array().into_iter().flatten() {
-            if !sources.insert(edge["from"].as_str()) {
-                return Err(format!(
-                    "node {id}: more than one arrow starts at the same item"
-                ));
-            }
-        }
     }
-    if node["selected_ids"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|key| key.as_str().is_none_or(|key| !keys.contains(key)))
-    {
+    let is_card = |id: &Value| id.as_str().is_some_and(|id| keys.contains(id));
+    if !canvas.selected().iter().all(is_card) {
         return Err(format!(
             "node {id}: a selected id names no card of the canvas"
         ));
     }
-    for thread in node["threads"].as_array().into_iter().flatten() {
-        if !keys.insert(
-            thread["id"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or("a canvas thread needs an id")?,
-        ) {
+    for thread in canvas.threads() {
+        if !keys.insert(item_id(thread).ok_or("a canvas thread needs an id")?) {
             return Err(format!(
                 "node {id}: a canvas thread id also names a card or thread"
             ));
@@ -365,63 +334,61 @@ fn canvas_shape(node: &Value, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A stored picture is a map with a node list that passes the publish checks.
-pub(super) fn stored_ok(view: &Value) -> bool {
+/// A stored view passes the checks that a new one passes.
+pub(super) fn stored_ok(view: &LiveView) -> bool {
     let mut ids = HashSet::new();
-    view.is_object()
-        && view["nodes"]
-            .as_array()
-            .is_some_and(|nodes| nodes.iter().all(|n| shape(n, &mut ids).is_ok()))
+    let mut nodes = view.nodes.iter();
+    nodes.all(|node| shape(node, &mut ids).is_ok())
 }
 
 fn shape(n: &Value, ids: &mut HashSet<String>) -> Result<(), String> {
-    shape_in(n, ids, false)
+    shape_in(Node::new(n), ids, false)
 }
 
-/// Every node in the tree has its own nonblank id.
-fn distinct(nodes: &Value, ids: &mut HashSet<String>) -> Result<(), String> {
-    for n in nodes.as_array().into_iter().flatten() {
-        let id = nonblank(&n["id"]).ok_or(":id must name a node")?;
-        if !ids.insert(id.into()) {
-            return Err(format!("node ids must be distinct — got {id}"));
-        }
-        distinct(&n["children"], ids)?;
+/// Take the id of `node`. Each node in a view has its own nonblank id.
+fn take_id<'a>(node: Node<'a>, ids: &mut HashSet<String>) -> Result<&'a str, String> {
+    let id = node.id().and_then(nonblank).ok_or(":id must name a node")?;
+    if ids.insert(id.into()) {
+        Ok(id)
+    } else {
+        Err(format!("node ids must be distinct — got {id}"))
+    }
+}
+
+fn distinct(nodes: &[Value], ids: &mut HashSet<String>) -> Result<(), String> {
+    for node in nodes.iter().map(Node::new) {
+        take_id(node, ids)?;
+        distinct(node.children(), ids)?;
     }
     Ok(())
 }
 
 /// Check one node. A node under a matching parent matched with it, so the
 /// catalog check runs once per tree, not once per level.
-fn shape_in(n: &Value, ids: &mut HashSet<String>, is_checked: bool) -> Result<(), String> {
-    let id = nonblank(&n["id"]).ok_or(":id must name a node")?;
-    if !ids.insert(id.into()) {
-        return Err(format!("node ids must be distinct — got {id}"));
-    }
-    if super::operator::secret(n) && (!n["value"].is_null() || !n["default"].is_null()) {
+fn shape_in(node: Node<'_>, ids: &mut HashSet<String>, is_checked: bool) -> Result<(), String> {
+    let id = take_id(node, ids)?;
+    let mut values = [node.value(), node.default()].into_iter().flatten();
+    if node.is_secret() && values.any(|value| !value.is_null()) {
         return Err(format!(
             "node {id}: a secret field cannot publish a value or default"
         ));
     }
-    let is_ok = is_checked || matches("component", n);
+    let is_ok = is_checked || matches("component", node.json());
     if !is_ok {
-        let lines = super::faults::node_lines(n);
+        let lines = super::faults::node_lines(node.json());
         if !lines.is_empty() {
             return Err(super::faults::node_text(id, &lines));
         }
     }
-    if let Some(children) = n["children"].as_array() {
-        for child in children {
-            shape_in(child, ids, is_ok)?;
-        }
+    for child in node.children() {
+        shape_in(Node::new(child), ids, is_ok)?;
     }
     if !is_ok {
-        return Err(format!(
-            "node {id}: its fields do not match type {}",
-            n["type"]
-        ));
+        let kind = json!(node.json().get("type"));
+        return Err(format!("node {id}: its fields do not match type {kind}"));
     }
-    if n["type"] == "canvas" {
-        canvas_shape(n, id)?;
+    if node.kind() == Kind::Canvas {
+        canvas_shape(node, id)?;
     }
     Ok(())
 }
@@ -433,7 +400,7 @@ pub(super) fn live_defaults(n: &mut Value) {
 
 /// Each map item of a list takes the defaults of its
 /// item form, and a link whose target has a scheme is a `url` link.
-fn fill_items(node: &mut serde_json::Map<String, Value>, fields: &serde_json::Map<String, Value>) {
+fn fill_items(node: &mut Map<String, Value>, fields: &Map<String, Value>) {
     for (key, spec) in fields {
         let Some(name) = spec
             .pointer("/items/$ref")
@@ -462,7 +429,7 @@ fn fill_items(node: &mut serde_json::Map<String, Value>, fields: &serde_json::Ma
     }
 }
 
-fn input_names(m: &mut serde_json::Map<String, Value>) {
+fn input_names(m: &mut Map<String, Value>) {
     for (lhs, rhs) in [("id", "name"), ("name", "id"), ("label", "id")] {
         if let Some(other) = m.get(rhs).cloned() {
             m.entry(lhs).or_insert(other);
@@ -485,7 +452,7 @@ fn url_target(target: &str) -> bool {
 
 /// The default of each required key that is left
 /// out, then each key that `x-vis-fill` fills.
-fn filled_defaults(item: &mut serde_json::Map<String, Value>, form: &Value) {
+fn filled_defaults(item: &mut Map<String, Value>, form: &Value) {
     let Some(properties) = form.get("properties").and_then(Value::as_object) else {
         return;
     };
@@ -518,32 +485,28 @@ fn filled_defaults(item: &mut serde_json::Map<String, Value>, form: &Value) {
     }
 }
 
-fn defaults(n: &mut Value, live: bool) {
-    if let Some(children) = n.get_mut("children").and_then(Value::as_array_mut) {
-        for child in children {
-            defaults(child, live);
-        }
+fn defaults(node: &mut Value, live: bool) {
+    for child in children_mut(node).into_iter().flatten() {
+        defaults(child, live);
     }
-    if n["type"] == "canvas" {
-        trim_canvas_ids(n);
+    let reader = Node::new(node);
+    let (kind, name) = (reader.kind(), reader.type_name().to_owned());
+    let has_clicks = kind == Kind::Button || kind == Kind::Card && reader.is_selectable();
+    let line_count = reader.log().0.len();
+    let Some(fields) = node.as_object_mut() else {
+        return;
+    };
+    if kind == Kind::Canvas {
+        trim_canvas_ids(fields);
     }
-    let Some(m) = n.as_object_mut() else { return };
-    let t = m
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    if let Some(properties) = contract(|defs| component_properties(defs, &t).cloned())
-        && let Some(fields) = properties.as_object()
-    {
-        // A variant with `is_secret` is an input, named and labelled by its id.
-        if fields.contains_key("is_secret") {
-            input_names(m);
-        }
-        fill_items(m, fields);
-        for (key, spec) in fields {
+    if kind.is_field() {
+        input_names(fields);
+    }
+    if let Some(Value::Object(form)) = contract(|defs| component_properties(defs, &name).cloned()) {
+        fill_items(fields, &form);
+        for (key, spec) in &form {
             // The clients use the button default when the wire omits it.
-            if t == "button" && key == "variant" {
+            if kind == Kind::Button && key == "variant" {
                 continue;
             }
             let default = if live && key == "is_secret" {
@@ -552,88 +515,67 @@ fn defaults(n: &mut Value, live: bool) {
                 spec.get("default")
             };
             if let Some(default) = default {
-                m.entry(key).or_insert_with(|| default.clone());
+                fields.entry(key).or_insert_with(|| default.clone());
             }
         }
     }
-    if matches!(
-        t.as_str(),
-        "checkbox"
-            | "datetime"
-            | "multiline"
-            | "otp"
-            | "password"
-            | "plaintext"
-            | "range"
-            | "select"
-    ) {
-        for (lhs, rhs) in [("id", "name"), ("name", "id"), ("label", "id")] {
-            if let Some(other) = m.get(rhs).cloned() {
-                m.entry(lhs).or_insert(other);
-            }
-        }
-        m.entry("is_required").or_insert(json!(false));
+    if kind.is_input() {
+        fields.entry("is_required").or_insert(json!(false));
     }
-    if t == "button" {
-        m.entry("is_disabled").or_insert(json!(false));
+    if kind == Kind::Button {
+        fields.entry("is_disabled").or_insert(json!(false));
     }
-    if matches!(t.as_str(), "button" | "card")
-        && (t == "button" || m.get("is_selectable") == Some(&Value::Bool(true)))
-    {
-        m.entry("clicks").or_insert(json!(0));
+    if has_clicks {
+        fields.entry("clicks").or_insert(json!(0));
     }
-    if t == "log" {
-        let n = m.get("lines").and_then(Value::as_array).map_or(0, Vec::len);
-        m.entry("total_lines").or_insert(json!(n));
+    if kind == Kind::Log {
+        fields.entry("total_lines").or_insert(json!(line_count));
     }
-    if t == "table" {
-        super::table::numbers(n);
+    if kind == Kind::Table {
+        table::numbers(node);
     }
 }
 
-pub(super) fn normalize_nodes(value: &Value, live: bool) -> Result<Value, ApiError> {
-    let Some(nodes) = value.as_array().filter(|a| !a.is_empty()) else {
+pub(super) fn normalize_nodes(mut nodes: Vec<Value>, live: bool) -> Result<Vec<Value>, ApiError> {
+    if nodes.is_empty() {
         return Err(invalid_view(":nodes must not be empty"));
-    };
-    let mut nodes = nodes.clone();
+    }
     let mut ids = HashSet::new();
     for node in &mut nodes {
         defaults(node, live);
         shape(node, &mut ids).map_err(invalid_view)?;
     }
-    Ok(json!(nodes))
+    Ok(nodes)
 }
 
-fn put_items(base: &mut Value, input: &Value, merge: bool) {
-    let Some(items) = input.as_array() else {
-        return;
+/// Change the list at `key`. A node without one gets a new list.
+fn change_list(node: &mut Map<String, Value>, key: &str, change: impl FnOnce(&mut Vec<Value>)) {
+    let list = node.entry(key).or_insert(Value::Null);
+    let mut rows = match list.take() {
+        Value::Array(rows) => rows,
+        _ => Vec::new(),
     };
-    if !base.is_array() {
-        *base = json!([]);
-    }
-    let Some(base) = base.as_array_mut() else {
-        return;
-    };
+    change(&mut rows);
+    *list = Value::Array(rows);
+}
+
+/// Put each item in the place of the one with its id, or at the end.
+fn put_items(rows: &mut Vec<Value>, items: &[Value], is_merged: bool) {
     for item in items {
-        if let Some(old) = item
-            .get("id")
-            .and_then(|id| base.iter_mut().find(|old| &old["id"] == id))
-        {
-            if merge && let (Some(a), Some(b)) = (old.as_object_mut(), item.as_object()) {
-                a.extend(b.clone());
-            } else {
-                *old = item.clone();
+        let id = item.get("id");
+        let old = id.and_then(|id| rows.iter_mut().find(|old| old.get("id") == Some(id)));
+        match (old, item) {
+            (Some(Value::Object(old)), Value::Object(new)) if is_merged => {
+                old.extend(new.clone());
             }
-        } else {
-            base.push(item.clone());
+            (Some(old), _) => *old = item.clone(),
+            (None, _) => rows.push(item.clone()),
         }
     }
 }
 
-fn remove_items(base: &mut Value, ids: &[Value]) {
-    if let Some(a) = base.as_array_mut() {
-        a.retain(|v| !ids.contains(&v["id"]));
-    }
+fn is_one_of(ids: &[Value], id: Option<&Value>) -> bool {
+    id.is_some_and(|id| ids.contains(id))
 }
 
 pub(super) fn log_window(node: &mut Value) {
@@ -649,14 +591,15 @@ pub(super) fn log_window(node: &mut Value) {
     }
 }
 
-fn target(op: &str, kind: &str, key: Option<&str>) -> bool {
+fn target(op: Verb, kind: &str, key: Option<&str>) -> bool {
     contract(|defs| {
-        defs["live_op"]["x-vis-patch-targets"][op][kind]
+        defs["live_op"]["x-vis-patch-targets"][op.wire()][kind]
             .as_array()
             .is_some_and(|a| key.is_none_or(|key| a.iter().any(|v| v == key)))
     })
 }
 
+/// The key of the items that a node of the type `kind` collects.
 fn collection(kind: &str) -> Option<String> {
     contract(|defs| {
         defs["live_op"]["x-vis-patch-targets"]["append"][kind][0]
@@ -665,165 +608,182 @@ fn collection(kind: &str) -> Option<String> {
     })
 }
 
-fn prune(node: &mut Value, key: &str) {
-    let ids = node[key]
-        .as_array()
-        .map(|all| {
-            all.iter()
-                .filter_map(|i| i.get("id").cloned())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+/// Keep only the selected ids that name an item at `key`.
+fn prune(node: &mut Map<String, Value>, key: &str) {
+    let items = node.get(key).and_then(Value::as_array);
+    let ids: Vec<Value> = items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("id").cloned())
+        .collect();
     if let Some(selected) = node.get_mut("selected_ids").and_then(Value::as_array_mut) {
         selected.retain(|id| ids.contains(id));
     }
 }
 
-fn apply_node(node: &mut Value, op: &Value, name: &str) -> Result<(), String> {
-    let id = node["id"].as_str().unwrap_or("").to_owned();
-    let kind = node["type"].as_str().unwrap_or("").to_owned();
-    if !target(name, &kind, None) {
-        return Err(format!("node {id}: {name} does not apply to a {kind} node"));
+fn apply_node(node: &mut Value, op: &NodeOp) -> Result<(), String> {
+    let reader = Node::new(node);
+    let id = reader.id().unwrap_or_default().to_owned();
+    let (kind, type_name) = (reader.kind(), reader.type_name().to_owned());
+    let (verb, name) = (op.verb, op.verb.wire());
+    if !target(verb, &type_name, None) {
+        return Err(format!(
+            "node {id}: {name} does not apply to a {type_name} node"
+        ));
     }
-    let Some(fields) = op.as_object() else {
-        return Err(format!("node {id}: {name} needs an operation object"));
+    let is_unknown = |key: &&String| !target(verb, &type_name, Some(key));
+    if let Some(key) = op.fields.keys().find(is_unknown) {
+        return Err(format!(
+            "node {id}: {name} does not take {key} on a {type_name} node"
+        ));
+    }
+    let is_secret = reader.is_secret();
+    let Some(fields) = node.as_object_mut() else {
+        return Err(format!("node {id}: a {type_name} node is not an object"));
     };
-    for key in fields
-        .keys()
-        .filter(|k| !matches!(k.as_str(), "op" | "node_id"))
-    {
-        if !target(name, &kind, Some(key)) {
-            return Err(format!(
-                "node {id}: {name} does not take {key} on a {kind} node"
-            ));
+    let items = collection(&type_name);
+    match verb {
+        Verb::Set => set(fields, kind, op),
+        Verb::SetValue if is_secret => {
+            return Err("a patch cannot put a secret in the public View".into());
         }
+        Verb::SetValue => set_value(fields, op),
+        Verb::Append if kind == Kind::Log => append_lines(fields, op)?,
+        Verb::Append => {
+            for (key, items) in &op.fields {
+                let is_merged = matches!(key.as_str(), "groups" | "objects");
+                let items = items.as_array().map_or(&[][..], Vec::as_slice);
+                change_list(fields, key, |rows| put_items(rows, items, is_merged));
+            }
+        }
+        Verb::Remove => remove(fields, kind, items.as_deref(), op.item_ids()),
+        Verb::Clear => clear(fields, kind, items.as_deref()),
+        Verb::Replace => {
+            let key = items.ok_or("replace needs a collection")?;
+            let rows = op.fields.get(&key).and_then(Value::as_array);
+            let rows = rows.map_or(&[][..], Vec::as_slice);
+            change_list(fields, &key, |old| {
+                old.clear();
+                put_items(old, rows, false);
+            });
+            prune(fields, &key);
+        }
+        Verb::Thread => put_thread(fields, kind, op)?,
     }
-    let key = collection(&kind);
-    match name {
-        "set" => {
-            let Some(m) = node.as_object_mut() else {
-                return Err(format!("node {id}: a {kind} node is not an object"));
-            };
-            for (k, v) in fields {
-                if matches!(k.as_str(), "op" | "node_id") {
-                    continue;
-                }
-                if k == "detail" && nonblank(v).is_none() {
-                    m.shift_remove(k);
-                } else {
-                    m.insert(k.clone(), v.clone());
-                }
-            }
-            if kind == "canvas" && op["is_selectable"] == false {
-                m.shift_remove("selected_ids");
-            }
-        }
-        "set-value" => {
-            if matches!(kind.as_str(), "password" | "otp") || node["is_secret"] == true {
-                return Err("a patch cannot put a secret in the public View".into());
-            }
-            if op["value"].is_null() {
-                if let Some(m) = node.as_object_mut() {
-                    m.shift_remove("value");
-                }
-            } else {
-                node["value"] = op["value"].clone();
-            }
-        }
-        "append" if kind == "log" => {
-            let new = op["lines"].as_array().ok_or("append needs lines")?;
-            let prev = node["lines"].as_array().map_or(0, Vec::len);
-            let n = node["total_lines"].as_u64().unwrap_or(prev as u64);
-            if op.get("tone").is_some() || node.get("line_tones").is_some() {
-                if !node["line_tones"].is_array() {
-                    node["line_tones"] = json!(vec![Value::Null; prev]);
-                }
-                if let Some(tones) = node["line_tones"].as_array_mut() {
-                    tones.extend(std::iter::repeat_n(op["tone"].clone(), new.len()));
-                }
-            }
-            if !node["lines"].is_array() {
-                node["lines"] = json!([]);
-            }
-            if let Some(lines) = node["lines"].as_array_mut() {
-                lines.extend(new.iter().cloned());
-            }
-            node["total_lines"] = json!(n.saturating_add(new.len() as u64));
-            log_window(node);
-        }
-        "append" => {
-            for (key, items) in fields {
-                if !matches!(key.as_str(), "op" | "node_id") {
-                    put_items(
-                        &mut node[key],
-                        items,
-                        matches!(key.as_str(), "groups" | "objects"),
-                    );
-                }
-            }
-        }
-        "remove" => {
-            let ids = op["item_ids"].as_array().ok_or("remove needs item_ids")?;
-            if let Some(k) = &key {
-                remove_items(&mut node[k], ids);
-                prune(node, k);
-            }
-            if matches!(kind.as_str(), "diff" | "canvas") && node.get("threads").is_some() {
-                remove_items(&mut node["threads"], ids);
-                if kind == "canvas"
-                    && let Some(threads) = node["threads"].as_array_mut()
-                {
-                    threads.retain(|thread| !ids.contains(&thread["item_id"]));
-                }
-            }
-        }
-        "clear" => {
-            if let Some(k) = &key {
-                node[k] = json!([]);
-                prune(node, k);
-            }
-            if kind == "log" {
-                node["total_lines"] = json!(0);
-                if let Some(m) = node.as_object_mut() {
-                    m.shift_remove("line_tones");
-                }
-            }
-            if kind == "canvas" && node.get("threads").is_some() {
-                node["threads"] = json!([]);
-            }
-        }
-        "replace" => {
-            let k = key.ok_or("replace needs a collection")?;
-            node[&k] = json!([]);
-            put_items(&mut node[&k], &op[&k], false);
-            prune(node, &k);
-        }
-        "thread" if kind == "thread" => {
-            if op["thread"]["id"] != node["id"] || !op["thread"]["messages"].is_array() {
-                return Err("a thread patch needs the node id and its messages".into());
-            }
-            node["messages"] = op["thread"]["messages"].clone();
-        }
-        "thread" => {
-            put_items(&mut node["threads"], &json!([op["thread"]]), true);
-        }
-        _ => return Err(format!("unknown patch operation {name}")),
+    if kind == Kind::Log {
+        log_window(node);
     }
-    if kind == "canvas" {
-        canvas_shape(node, &id)?;
+    if kind == Kind::Canvas {
+        canvas_shape(Node::new(node), &id)?;
     }
     if !matches("component", node) {
-        return Err(format!("node {id}: patch makes an invalid {kind} node"));
+        return Err(format!(
+            "node {id}: patch makes an invalid {type_name} node"
+        ));
     }
     Ok(())
 }
 
+fn set(node: &mut Map<String, Value>, kind: Kind, op: &NodeOp) {
+    for (key, value) in &op.fields {
+        // Blank text clears the detail of a status.
+        if key == "detail" && value.as_str().and_then(nonblank).is_none() {
+            node.shift_remove(key);
+        } else {
+            node.insert(key.clone(), value.clone());
+        }
+        if kind == Kind::Canvas && key == "is_selectable" && *value == false {
+            node.shift_remove("selected_ids");
+        }
+    }
+}
+
+fn set_value(node: &mut Map<String, Value>, op: &NodeOp) {
+    for (key, value) in &op.fields {
+        if value.is_null() {
+            node.shift_remove(key);
+        } else {
+            node.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+fn append_lines(log: &mut Map<String, Value>, op: &NodeOp) -> Result<(), String> {
+    let new = op.lines().ok_or("append needs lines")?;
+    let count = |list: Option<&Value>| list.and_then(Value::as_array).map_or(0, Vec::len);
+    let shown = count(log.get("lines"));
+    let total = log.get("total_lines").and_then(Value::as_u64);
+    let total = total.unwrap_or(shown as u64);
+    if op.tone().is_some() || log.contains_key("line_tones") {
+        change_list(log, "line_tones", |tones| {
+            tones.resize(shown, Value::Null);
+            let tone = op.tone().cloned().unwrap_or_default();
+            tones.extend(std::iter::repeat_n(tone, new.len()));
+        });
+    }
+    change_list(log, "lines", |lines| lines.extend_from_slice(new));
+    log.insert(
+        "total_lines".into(),
+        json!(total.saturating_add(new.len() as u64)),
+    );
+    Ok(())
+}
+
+fn remove(node: &mut Map<String, Value>, kind: Kind, items: Option<&str>, ids: &[Value]) {
+    let retain = |rows: &mut Vec<Value>| rows.retain(|row| !is_one_of(ids, row.get("id")));
+    if let Some(key) = items {
+        change_list(node, key, retain);
+        prune(node, key);
+    }
+    if matches!(kind, Kind::Diff | Kind::Canvas) && node.contains_key("threads") {
+        change_list(node, "threads", |threads| {
+            retain(threads);
+            threads.retain(|thread| !is_one_of(ids, thread.get("item_id")));
+        });
+    }
+}
+
+fn clear(node: &mut Map<String, Value>, kind: Kind, items: Option<&str>) {
+    if let Some(key) = items {
+        node.insert(key.into(), json!([]));
+        prune(node, key);
+    }
+    if kind == Kind::Log {
+        node.insert("total_lines".into(), json!(0));
+        node.shift_remove("line_tones");
+    }
+    if kind == Kind::Canvas
+        && let Some(threads) = node.get_mut("threads")
+    {
+        *threads = json!([]);
+    }
+}
+
+fn put_thread(node: &mut Map<String, Value>, kind: Kind, op: &NodeOp) -> Result<(), String> {
+    let thread = op.thread().ok_or("a thread patch needs a thread")?;
+    if kind != Kind::Thread {
+        change_list(node, "threads", |threads| {
+            put_items(threads, std::slice::from_ref(thread), true);
+        });
+        return Ok(());
+    }
+    let messages = thread.get("messages").filter(|list| list.is_array());
+    match messages {
+        Some(messages) if thread.get("id") == node.get("id") => {
+            node.insert("messages".into(), messages.clone());
+            Ok(())
+        }
+        _ => Err("a thread patch needs the node id and its messages".into()),
+    }
+}
+
+/// Apply `ops` to `view`. An operation gets the defaults of its nodes and the numbers of its rows.
 pub(super) fn apply(
-    mut out: Value,
-    ops: &mut Vec<Value>,
+    mut view: LiveView,
+    ops: &mut Vec<Op>,
     seq: u64,
     now: u64,
-) -> Result<Value, ApiError> {
+) -> Result<LiveView, ApiError> {
     // Nodes that an op changed in place. Other nodes passed before; new nodes
     // pass when they are added.
     let mut touched = Vec::new();
@@ -833,121 +793,103 @@ pub(super) fn apply(
     // Whole-table updates that the gateway adds after the authored ops.
     let mut derived = Vec::new();
     for op in ops.iter_mut() {
-        let name = op["op"]
-            .as_str()
-            .ok_or_else(|| invalid_patch("op must name a patch operation"))?
-            .to_owned();
-        let id = op["node_id"].as_str().unwrap_or("").to_owned();
-        match name.as_str() {
-            "add-node" => {
-                defaults(&mut op["node_spec"], true);
-                shape(&op["node_spec"], &mut HashSet::new()).map_err(invalid_patch)?;
-                if !matches("live_op", op) {
-                    return Err(invalid_patch("invalid add-node operation"));
-                }
-                let n = op["node_spec"].clone();
-                let nodes = out["nodes"]
-                    .as_array_mut()
-                    .ok_or_else(|| invalid_patch("the stored View has no node list"))?;
-                if let Some(after) = op["after"].as_str() {
-                    let (at, i) = locate(nodes, after).ok_or_else(|| {
-                        invalid_patch(format!("after node {after} is not in this View"))
-                    })?;
-                    at.insert(i + 1, n);
-                } else {
-                    nodes.push(n);
+        if matches!(op, Op::Submission(_) | Op::AgentNote(_) | Op::Log(_)) && !view.is_app() {
+            return Err(invalid_patch("this operation needs an app"));
+        }
+        match op {
+            Op::Node(op) => {
+                derived.extend(change_node(&mut view.nodes, op)?);
+                touched.push(op.node_id.clone());
+            }
+            Op::AddNode { node, after } => {
+                let after = after.value().map(String::as_str);
+                add_node(&mut view.nodes, node, after)?;
+            }
+            Op::RemoveNode(id) => {
+                if let Some((nodes, at)) = locate(&mut view.nodes, id) {
+                    nodes.remove(at);
                 }
             }
-            "remove-node" => {
-                if !matches("live_op", op) {
-                    return Err(invalid_patch("invalid remove-node operation"));
-                }
-                if let Some((at, i)) = locate(
-                    out["nodes"]
-                        .as_array_mut()
-                        .ok_or_else(|| invalid_patch("the stored View has no node list"))?,
-                    &id,
-                ) {
-                    at.remove(i);
-                }
-            }
-            "submission" | "shortcuts" | "agent-note" | "log" => {
-                if out["placement"] != "attachment" && name != "shortcuts" {
-                    return Err(invalid_patch("this operation needs an app"));
-                }
-                if !matches("live_op", op) {
-                    return Err(invalid_patch(format!("invalid {name} operation")));
-                }
-                match name.as_str() {
-                    "submission" => {
-                        put_items(&mut out["submissions"], &json!([op["submission"]]), false)
-                    }
-                    "shortcuts" => out["shortcuts"] = op["shortcuts"].clone(),
-                    "agent-note" => {
-                        if let Some(text) = nonblank(&op["text"]) {
-                            out["agent_note"] = json!(text);
-                        } else if let Some(view) = out.as_object_mut() {
-                            view.shift_remove("agent_note");
-                        }
-                    }
-                    _ => {
-                        let log = &mut out["log"];
-                        if !log.is_array() {
-                            *log = json!([]);
-                        }
-                        let Some(lines) = log.as_array_mut() else {
-                            continue;
-                        };
-                        let serial = lines
-                            .last()
-                            .and_then(|l| l["seq"].as_u64())
-                            .unwrap_or_default()
-                            .saturating_add(1);
-                        let mut entry = json!({"seq":serial,"at":now,"source":"app","level":op["level"],"message":op["message"]});
-                        if let Some(detail) = op.get("detail") {
-                            entry["detail"] = detail.clone();
-                        }
-                        lines.push(entry);
-                    }
-                }
-            }
-            _ => {
-                if !matches("live_op", op) {
-                    return Err(invalid_patch(format!("invalid {name} operation")));
-                }
-                let missing = || invalid_patch(format!("node {id} is not in this View"));
-                let (at, i) = locate(
-                    out["nodes"]
-                        .as_array_mut()
-                        .ok_or_else(|| invalid_patch("the stored View has no node list"))?,
-                    &id,
-                )
-                .ok_or_else(missing)?;
-                let node = at.get_mut(i).ok_or_else(missing)?;
-                if node["type"] == "canvas" {
-                    trim_canvas_ids(op);
-                }
-                apply_node(node, op, &name).map_err(invalid_patch)?;
-                if node["type"] == "table" {
-                    derived.extend(super::table::derive(node, op));
-                }
-                touched.push(id);
-            }
+            Op::Submission(row) => put_receipt(view.submissions.get_or_insert_default(), row),
+            Op::Shortcuts(rows) => view.shortcuts = Some(rows.clone()),
+            Op::AgentNote(text) => view.agent_note = nonblank(text).map(str::to_owned),
+            Op::Log(line) => write_log(view.log.get_or_insert_default(), line, now),
         }
     }
-    let nodes = &out["nodes"];
-    distinct(nodes, &mut HashSet::new()).map_err(invalid_patch)?;
-    for id in &touched {
-        if let Some(n) = node(nodes, id) {
-            shape(n, &mut HashSet::new()).map_err(invalid_patch)?;
-        }
+    distinct(&view.nodes, &mut HashSet::new()).map_err(invalid_patch)?;
+    for node in touched.iter().filter_map(|id| find(&view.nodes, id)) {
+        shape_in(node, &mut HashSet::new(), false).map_err(invalid_patch)?;
     }
-    super::logic::check(
-        out.get("state").unwrap_or(&Value::Null),
-        out.get("nodes").unwrap_or(&Value::Null),
-    )
-    .map_err(invalid_patch)?;
-    ops.extend(derived);
-    out["seq"] = json!(seq);
-    Ok(out)
+    check_logic(&mut view).map_err(invalid_patch)?;
+    ops.extend(derived.into_iter().map(Op::Node));
+    view.seq = seq;
+    Ok(view)
+}
+
+fn check_logic(view: &mut LiveView) -> Result<(), String> {
+    let state = view.state.take().map(Value::Object);
+    let checked = logic::check(state.as_ref(), &view.nodes);
+    if let Some(Value::Object(state)) = state {
+        view.state = Some(state);
+    }
+    checked
+}
+
+/// True when `view` keeps the bounds of the contract. The nodes move out and back.
+pub(super) fn is_live_view(view: &mut LiveView) -> bool {
+    let nodes = std::mem::take(&mut view.nodes);
+    let mut row = json!(view);
+    row["nodes"] = nodes.into();
+    let is_valid = matches("live_view", &row);
+    if let Value::Array(nodes) = row["nodes"].take() {
+        view.nodes = nodes;
+    }
+    is_valid
+}
+
+/// The value is a second operation, when the first one changes more rows of a table than it names.
+fn change_node(nodes: &mut Vec<Value>, op: &mut NodeOp) -> Result<Option<NodeOp>, ApiError> {
+    let found = locate(nodes, &op.node_id).and_then(|(nodes, at)| nodes.get_mut(at));
+    let Some(node) = found else {
+        let id = &op.node_id;
+        return Err(invalid_patch(format!("node {id} is not in this View")));
+    };
+    let kind = Node::new(node).kind();
+    if kind == Kind::Canvas {
+        trim_canvas_ids(&mut op.fields);
+    }
+    apply_node(node, op).map_err(invalid_patch)?;
+    let is_table = kind == Kind::Table;
+    Ok(is_table.then(|| table::derive(node, op)).flatten())
+}
+
+fn add_node(nodes: &mut Vec<Value>, node: &mut Value, after: Option<&str>) -> Result<(), ApiError> {
+    defaults(node, true);
+    shape(node, &mut HashSet::new()).map_err(invalid_patch)?;
+    let Some(after) = after else {
+        nodes.push(node.clone());
+        return Ok(());
+    };
+    let (nodes, at) = locate(nodes, after)
+        .ok_or_else(|| invalid_patch(format!("after node {after} is not in this View")))?;
+    nodes.insert(at.saturating_add(1), node.clone());
+    Ok(())
+}
+
+fn put_receipt(rows: &mut Vec<Submission>, new: &Submission) {
+    match rows.iter_mut().find(|row| row.id == new.id) {
+        Some(row) => row.clone_from(new),
+        None => rows.push(new.clone()),
+    }
+}
+
+fn write_log(entries: &mut Vec<LogEntry>, line: &LogOp, now: u64) {
+    let seq = entries
+        .last()
+        .map_or(0, |entry| entry.seq)
+        .saturating_add(1);
+    let message = line.message.clone();
+    let mut entry = LogEntry::new(seq, now, line.level, LogSource::App, message);
+    entry.detail.clone_from(&line.detail);
+    entries.push(entry);
 }

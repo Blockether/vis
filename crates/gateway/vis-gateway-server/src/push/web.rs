@@ -10,7 +10,8 @@ use std::{
     time::Duration,
 };
 use vis_codec::base64::{base64_decode, base64_encode};
-use vis_gateway_core::devices::{Alert, Verdict};
+use vis_contract::push::WebPushStatus;
+use vis_gateway_core::devices::{Alert, AlertData, Verdict};
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::ports::{Headers, HttpRequest, Method, PortError};
 
@@ -126,18 +127,23 @@ fn valid_subject(subject: &str) -> bool {
     subject.starts_with("mailto:") || subject.starts_with("https://")
 }
 
-pub(crate) fn status(home: &Path) -> Value {
+pub(crate) fn status(home: &Path) -> WebPushStatus {
     use signature::KeyPair as _;
     let key = identity(home, &rand::SystemRandom::new());
     let subject = subject();
     let valid = valid_subject(&subject);
-    let missing: Vec<_> = [(key.is_none(), "vapid_key"), (!valid, "subject")]
+    let missing = [(key.is_none(), "vapid_key"), (!valid, "subject")]
         .into_iter()
-        .filter_map(|(absent, key)| absent.then_some(key))
+        .filter(|(absent, _)| *absent)
+        .map(|(_, key)| key.to_owned())
         .collect();
-    json!({"is_available":key.is_some() && valid,
-        "application_server_key":key.as_ref().map(|k| url64(k.public_key().as_ref())),
-        "subject":subject,"source":key.is_some().then_some("generated"),"missing":missing})
+    WebPushStatus {
+        is_available: key.is_some() && valid,
+        application_server_key: key.as_ref().map(|k| url64(k.public_key().as_ref())),
+        subject,
+        source: key.is_some().then(|| "generated".to_owned()),
+        missing,
+    }
 }
 
 struct Subscription {
@@ -258,8 +264,8 @@ fn request(home: &Path, token: &str, alert: &Alert) -> Result<HttpRequest, Verdi
         .ok_or_else(|| result(0, "not-configured"))?;
     let target = subscription(token).ok_or_else(|| result(400, "invalid-subscription"))?;
     let mut payload = json!({"title":alert.title,"body":alert.body,"data":alert.data});
-    if let Some(id) = alert.data["run_id"].as_str() {
-        payload["tag"] = format!("automation:{id}").into();
+    if let AlertData::AutomationRun { run_id, .. } = &alert.data {
+        payload["tag"] = format!("automation:{run_id}").into();
     }
     let payload = payload.to_string();
     if payload.len() > MAX_PAYLOAD {

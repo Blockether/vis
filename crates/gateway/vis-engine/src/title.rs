@@ -251,10 +251,8 @@ fn title_route(titler: &Titler, settings: &Settings) -> Option<Route> {
         // Cost first, then speed: the cheapest model, then the
         // fastest. A model with no price is last. Ties keep catalog order.
         let key = |m: &vis_llm_providers::catalog::Model| {
-            let cost = m.pricing.as_ref().map_or(f64::INFINITY, |p| {
-                let price = |key: &str| p.get(key).and_then(Value::as_f64).unwrap_or_default();
-                price("input") + price("output")
-            });
+            let cost = m.pricing.as_ref();
+            let cost = cost.map_or(f64::INFINITY, |rates| rates.input + rates.output);
             (cost, std::cmp::Reverse(speed::rank(&m.name)))
         };
         let model = row

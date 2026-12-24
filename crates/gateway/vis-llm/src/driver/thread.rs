@@ -1,7 +1,10 @@
 //! An Anthropic thread is an optional cache of canonical session history.
 use super::*;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, json};
+use std::borrow::Cow;
 use vis_codec::etag::sha256_hex;
+use vis_contract::foreign;
 use vis_llm_providers::ports::HttpRequest;
 
 /// Saved thread cursors: a cache of session history, not a store.
@@ -10,12 +13,32 @@ pub trait ThreadCursors: Send + Sync {
     fn accepts(&self, _session: &str) -> bool {
         true
     }
-    fn take(&self, session: &str) -> Option<Value>;
-    fn put(&self, session: &str, cursor: Value);
+    fn take(&self, session: &str) -> Option<ThreadCursor>;
+    fn put(&self, session: &str, cursor: &ThreadCursor);
+}
+
+/// A saved cursor. It has digests of the request, never its text or its headers.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ThreadCursor {
+    pub version: u8,
+    pub at: i64,
+    /// The digest of the URL, the headers and the fields that a thread keeps.
+    pub identity: String,
+    /// How many messages the thread has, and their digest.
+    pub count: usize,
+    pub history: String,
+    /// The digest of the system prompt and the tools.
+    pub standing: String,
+    /// The last message of the thread.
+    pub id: String,
+    pub replayed: bool,
+    pub paused: bool,
 }
 
 const BETA: &str = "message-threads-2026-08-12";
 const TTL: u64 = 300_000;
+/// The form of a saved cursor.
+const VERSION: u8 = 1;
 const MAX_SESSIONS: usize = 32;
 const MAX_HISTORY_BYTES: usize = 256 * 1024;
 
@@ -40,7 +63,36 @@ struct State {
 struct Identity {
     url: String,
     headers: Headers,
-    fields: Value,
+    fields: Fields,
+}
+
+/// The fields that must stay as they are in a thread. The digest depends on their order.
+#[derive(PartialEq, Serialize)]
+struct Fields {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    system: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_management: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_config: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache_control: Option<Value>,
+}
+
+/// The `thread` field of a request.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Link<'a> {
+    Create,
+    Continue { previous_message_id: &'a str },
 }
 
 struct Cursor {
@@ -57,7 +109,7 @@ struct Refused {
 
 pub(super) struct Plan {
     identity: Identity,
-    body: Value,
+    body: Map<String, Value>,
     starting_history: Vec<Value>,
     invalid_thinking: usize,
     refuse_from: usize,
@@ -108,11 +160,11 @@ impl Pool {
         &self,
         session: &str,
         wire: &HttpRequest,
-        mut body: Value,
+        mut body: Map<String, Value>,
         now: u64,
     ) -> Option<Plan> {
-        let flags = body.as_object_mut()?.remove("thread");
-        let bypass = flags == Some(Value::Null) || body.get("fallbacks").is_some();
+        let flags = body.remove("thread");
+        let bypass = flags == Some(Value::Null) || body.contains_key("fallbacks");
         if bypass {
             self.states.lock().remove(session);
         }
@@ -122,28 +174,15 @@ impl Pool {
             .iter()
             .map(comparable)
             .collect();
-        let fields = [
-            "model",
-            "system",
-            "tools",
-            "tool_choice",
-            "thinking",
-            "context_management",
-            "output_config",
-            "cache_control",
-        ]
-        .into_iter()
-        .filter_map(|k| body.get(k).map(|v| (k.into(), v.clone())))
-        .collect();
         let identity = Identity {
             url: wire.url.clone(),
             headers: wire.headers.clone(),
-            fields: Value::Object(fields),
+            fields: Fields::of(&body),
         };
         let found = self.states.lock().remove(session);
         let previous_prefix_changed = found.as_ref().is_some_and(|s| {
-            s.identity.fields["system"] != identity.fields["system"]
-                || s.identity.fields["tools"] != identity.fields["tools"]
+            let (old, new) = (&s.identity.fields, &identity.fields);
+            old.system != new.system || old.tools != new.tools
         });
         let invalid_thinking = if previous_prefix_changed {
             starting_history.len()
@@ -158,23 +197,20 @@ impl Pool {
             .filter(|(store, _)| store.accepts(session));
         let saved = durable.and_then(|(store, clock)| {
             let row = store.take(session)?;
-            let fresh = row["at"]
-                .as_i64()
-                .and_then(|at| clock.wall_ms().checked_sub(at))
-                .and_then(|age| u64::try_from(age).ok())
-                .is_some_and(|age| age < TTL);
-            (!bypass && fresh && row["version"] == 1).then_some(row)
+            let age = clock.wall_ms().checked_sub(row.at);
+            let fresh = age.is_some_and(|age| u64::try_from(age).is_ok_and(|age| age < TTL));
+            (!bypass && fresh && row.version == VERSION).then_some(row)
         });
         let invalid_thinking = if saved
             .as_ref()
-            .is_some_and(|row| row["standing"] != identity.standing())
+            .is_some_and(|row| row.standing != identity.standing())
         {
             starting_history.len()
         } else {
             invalid_thinking
         };
         let disabled = bypass || state.as_ref().is_some_and(|s| s.disabled);
-        let matching = saved.filter(|row| !disabled && row["identity"] == identity.digest());
+        let matching = saved.filter(|row| !disabled && row.identity == identity.digest());
         let cursor = if durable.is_some() {
             // No in-memory copy may bypass the durable consume operation.
             matching
@@ -185,10 +221,7 @@ impl Pool {
         };
         let invalid_input = !disabled
             && cursor.as_ref().map_or_else(
-                || {
-                    starting_history.is_empty()
-                        || matching.as_ref().is_some_and(|row| row["paused"] == true)
-                },
+                || starting_history.is_empty() || matching.as_ref().is_some_and(|row| row.paused),
                 |cursor| {
                     let matches = starting_history.starts_with(&cursor.history);
                     if cursor.paused {
@@ -201,7 +234,7 @@ impl Pool {
         if invalid_input {
             // Nothing was sent. A valid continuation can still consume this cursor.
             if let (Some((store, _)), Some(row)) = (durable, matching) {
-                store.put(session, row);
+                store.put(session, &row);
             }
             if let Some(mut state) = state {
                 state.cursor = cursor;
@@ -288,24 +321,16 @@ impl Pool {
                 {
                     return None;
                 }
-                if reply
-                    .route
-                    .as_ref()
-                    .and_then(|route| {
-                        plan.identity.fields["model"]
-                            .as_str()
-                            .map(|model| model != route.model)
-                    })
-                    .unwrap_or(false)
-                {
+                let model = plan.identity.fields.model();
+                let mut answered = reply.route.iter().zip(model);
+                if answered.any(|(route, model)| route.model != model) {
                     return None;
                 }
                 // Compare the caller's transcript, not the cleaned replay body.
                 let mut history = plan.starting_history;
-                if let Some(assistant) = messages::assistant_wire(
-                    &reply.parts,
-                    plan.identity.fields["model"].as_str().unwrap_or_default(),
-                ) {
+                if let Some(assistant) =
+                    messages::assistant_wire(&reply.parts, model.unwrap_or_default())
+                {
                     history.push(comparable(&assistant));
                 } else if !paused {
                     return None;
@@ -331,7 +356,7 @@ impl Pool {
             && let Some(cursor) = &state.cursor
             && let Some(row) = cursor.snapshot(&state.identity, clock.wall_ms())
         {
-            store.put(session, row);
+            store.put(session, &row);
         }
         let mut states = self.states.lock();
         if states.len() >= MAX_SESSIONS
@@ -346,9 +371,29 @@ impl Pool {
     }
 }
 
+impl Fields {
+    fn of(body: &Map<String, Value>) -> Self {
+        let field = |key| body.get(key).cloned();
+        Self {
+            model: field("model"),
+            system: field("system"),
+            tools: field("tools"),
+            tool_choice: field("tool_choice"),
+            thinking: field("thinking"),
+            context_management: field("context_management"),
+            output_config: field("output_config"),
+            cache_control: field("cache_control"),
+        }
+    }
+
+    fn model(&self) -> Option<&str> {
+        self.model.as_ref()?.as_str()
+    }
+}
+
 impl Identity {
     fn standing(&self) -> String {
-        let fields = json!([self.fields["system"], self.fields["tools"]]).to_string();
+        let fields = json!([self.fields.system, self.fields.tools]).to_string();
         sha256_hex(fields.as_bytes())
     }
 
@@ -369,29 +414,33 @@ impl Cursor {
         !id.is_empty() && id.len() <= 512 && id.bytes().all(|byte| byte.is_ascii_graphic())
     }
 
-    fn snapshot(&self, identity: &Identity, now: i64) -> Option<Value> {
+    fn snapshot(&self, identity: &Identity, now: i64) -> Option<ThreadCursor> {
         if !Self::valid_id(&self.id) {
             return None;
         }
-        Some(
-            json!({"version":1,"at":now,"identity":identity.digest(),"count":self.history.len(),
-            "history":history_digest(&self.history)?,"standing":identity.standing(),
-            "id":self.id,"replayed":self.replayed,"paused":self.paused}),
-        )
+        Some(ThreadCursor {
+            version: VERSION,
+            at: now,
+            identity: identity.digest(),
+            count: self.history.len(),
+            history: history_digest(&self.history)?,
+            standing: identity.standing(),
+            id: self.id.clone(),
+            replayed: self.replayed,
+            paused: self.paused,
+        })
     }
 
-    fn restore(row: &Value, history: &[Value]) -> Option<Self> {
-        let count = usize::try_from(row["count"].as_u64()?).ok()?;
-        let prefix = history.get(..count)?;
-        let id = row["id"].as_str().filter(|id| Self::valid_id(id))?;
-        if count == 0 || row["history"] != history_digest(prefix)? {
+    fn restore(row: &ThreadCursor, history: &[Value]) -> Option<Self> {
+        let prefix = history.get(..row.count)?;
+        if prefix.is_empty() || !Self::valid_id(&row.id) || row.history != history_digest(prefix)? {
             return None;
         }
         Some(Self {
-            id: id.into(),
+            id: row.id.clone(),
             history: prefix.to_vec(),
-            replayed: row["replayed"].as_bool()?,
-            paused: row["paused"].as_bool()?,
+            replayed: row.replayed,
+            paused: row.paused,
         })
     }
 }
@@ -432,9 +481,9 @@ impl Plan {
 
     /// The body without the prefix of the thread: its system, its tools and its first
     /// `count` messages.
-    fn continuation(&self, count: usize, id: &str) -> Value {
-        let fields = self.body.as_object().into_iter().flatten();
-        let mut fields: serde_json::Map<_, _> = fields
+    fn continuation(&self, count: usize, id: &str) -> Map<String, Value> {
+        let fields = self.body.iter();
+        let mut fields: Map<_, _> = fields
             .filter(|(key, _)| !matches!(key.as_str(), "system" | "tools"))
             .map(|(key, value)| {
                 let value = if key == "messages" {
@@ -446,24 +495,35 @@ impl Plan {
                 (key.clone(), value)
             })
             .collect();
-        fields.insert(
-            "thread".into(),
-            serde_json::json!({"type":"continue","previous_message_id":id}),
-        );
-        Value::Object(fields)
+        let link = Link::Continue {
+            previous_message_id: id,
+        };
+        fields.insert("thread".into(), json!(link));
+        fields
     }
 
     /// How many leading messages lose their thinking blocks.
     fn stale_thinking(&self) -> usize {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Thinking<'a> {
+            #[serde(borrow, deserialize_with = "foreign::object")]
+            block_binding: Binding<'a>,
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Binding<'a> {
+            #[serde(borrow, deserialize_with = "foreign::text")]
+            prefix_mismatch_behavior: Cow<'a, str>,
+        }
         let fields = &self.identity.fields;
-        let model = fields.get("model").and_then(Value::as_str);
+        let thinking = fields.thinking.as_ref();
+        let thinking: Thinking<'_> = thinking.map(foreign::view).unwrap_or_default();
         // A fold can replace messages at the old indices. Let the binding
         // check remove exactly the blocks that no longer match.
-        let is_bound = messages::preserves_thinking("anthropic", model.unwrap_or_default())
-            && fields
-                .pointer("/thinking/block_binding/prefix_mismatch_behavior")
-                .and_then(Value::as_str)
-                == Some("drop_block");
+        let is_bound =
+            messages::preserves_thinking("anthropic", fields.model().unwrap_or_default())
+                && thinking.block_binding.prefix_mismatch_behavior == "drop_block";
         if is_bound { 0 } else { self.invalid_thinking }
     }
 
@@ -494,27 +554,21 @@ impl Plan {
                 }) {
                     return false;
                 }
-                if let Some(parts) = message["content"].as_array_mut() {
+                if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
                     if i < self.refuse_from && (self.replayed || invalid_thinking != 0) {
-                        for block in &mut *parts {
-                            if let Some(fields) = block.as_object_mut() {
-                                fields.remove("cache_control");
-                            }
-                        }
+                        remove_markers(blocks);
                     }
                     if i < invalid_thinking {
-                        parts.retain(|block| {
-                            !matches!(
-                                block["type"].as_str(),
-                                Some("thinking" | "redacted_thinking")
-                            )
+                        blocks.retain(|block| {
+                            let block: Block<'_> = foreign::view(block);
+                            !matches!(&*block.kind, "thinking" | "redacted_thinking")
                         });
                     }
                 }
                 true
             });
             if !self.disabled {
-                body["thread"] = serde_json::json!({"type":"create"});
+                body.insert("thread".into(), json!(Link::Create));
             }
         }
         if !self.disabled {
@@ -541,20 +595,38 @@ impl Plan {
     }
 }
 
-// Cache markers are wire hints, not new messages. Leave tool arguments intact.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Block<'a> {
+    #[serde(rename = "type", borrow, deserialize_with = "foreign::text")]
+    kind: Cow<'a, str>,
+}
+
+/// A block that has only a text.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Lone {
+    Text { text: String },
+}
+
+/// Cache markers are wire hints, not new messages. Tool arguments stay as they are.
+fn remove_markers(blocks: &mut [Value]) {
+    for fields in blocks.iter_mut().filter_map(Value::as_object_mut) {
+        fields.remove("cache_control");
+    }
+}
+
+/// The message as the next request compares it.
 fn comparable(message: &Value) -> Value {
     let mut message = message.clone();
-    if let Some(parts) = message["content"].as_array_mut() {
-        for block in &mut *parts {
-            if let Some(fields) = block.as_object_mut() {
-                fields.remove("cache_control");
-            }
-        }
-        if let [part] = parts.as_slice()
-            && part["type"] == "text"
-            && part.as_object().is_some_and(|fields| fields.len() == 2)
+    if let Some(content) = message.get_mut("content")
+        && let Some(blocks) = content.as_array_mut()
+    {
+        remove_markers(blocks);
+        if let [block] = blocks.as_slice()
+            && let Ok(Lone::Text { text }) = Lone::deserialize(block)
         {
-            message["content"] = part["text"].clone();
+            *content = text.into();
         }
     }
     message
@@ -606,14 +678,14 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Saved(Lock<BTreeMap<String, Value>>);
+    struct Saved(Lock<BTreeMap<String, ThreadCursor>>);
 
     impl ThreadCursors for Saved {
-        fn take(&self, session: &str) -> Option<Value> {
+        fn take(&self, session: &str) -> Option<ThreadCursor> {
             self.0.lock().remove(session)
         }
-        fn put(&self, session: &str, cursor: Value) {
-            self.0.lock().insert(session.into(), cursor);
+        fn put(&self, session: &str, cursor: &ThreadCursor) {
+            self.0.lock().insert(session.into(), cursor.clone());
         }
     }
 
@@ -832,20 +904,22 @@ mod tests {
     #[test]
     fn bound_threads_leave_prefix_validation_to_claude_after_folding() {
         let pool = Pool::default();
-        let http = wire(request_with_delta());
+        let mut http = wire(request_with_delta());
         let mut fields = body(http.clone());
         fields["model"] = json!("claude-opus-5-6");
         fields["thinking"] =
             json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}});
         for n in 0..2 {
             fields["system"] = json!(format!("prompt {n}"));
-            let plan = pool.plan_body("a", &http, fields.clone(), n).unwrap();
+            http.body = fields.to_string().into_bytes();
+            let plan = pool.plan("a", &http, n).unwrap();
             pool.accept("a", plan, Some(&accepted()), false, n);
         }
         fields["messages"][0]["content"] = json!("summary");
         fields["messages"][1]["content"] =
             json!([{"type":"thinking","signature":"new"},{"type":"text","text":"done"}]);
-        let plan = pool.plan_body("a", &http, fields, 2).unwrap();
+        http.body = fields.to_string().into_bytes();
+        let plan = pool.plan("a", &http, 2).unwrap();
         assert_eq!(
             body(plan.wire(&http))["messages"][1]["content"][0]["signature"],
             "new"

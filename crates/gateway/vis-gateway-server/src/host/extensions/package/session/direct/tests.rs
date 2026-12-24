@@ -188,7 +188,7 @@ fn snapshot(probe: &Path) -> Snapshot {
         scratch,
         root,
         installed,
-        declaration,
+        declaration: manifest::declared(declaration),
         implementation: "worker".into(),
         native_entry: Some(entry),
         built_in: None,

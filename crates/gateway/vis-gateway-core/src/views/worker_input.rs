@@ -3,21 +3,47 @@
 mod coerce;
 
 use super::{
-    Entry, EntryRef, Owner, ViewRegistry, id, invalid_patch,
-    operator::{flatten, known_field, secret},
+    FormOpening, Owner, ViewRegistry, fields,
+    form::{Form, secret_handle},
+    id, invalid_patch,
+    node::{Node, children_mut, flatten},
+    operator::{Step, Stop},
 };
 use crate::{ApiError, Gateway, ports::Clock};
-use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use coerce::Field;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc};
 use vis_codec::lock::Lock;
+use vis_contract::{
+    open::Object,
+    view::{InputReason, ViewRefusal},
+};
 
 const VALIDATE_MS: u64 = 10_000;
 const REQUEST_BYTES: usize = 256 * 1024;
+const NOT_VALID: &str = "The answer is not valid.";
+
+/// What a worker gets to check one value.
+#[derive(Serialize)]
+struct Question {
+    id: String,
+    field: String,
+    index: u8,
+    value: Value,
+    values: Object,
+}
 
 struct Pending {
-    data: Value,
+    question: Question,
     issued: bool,
-    verdict: Option<Option<String>>,
+    verdict: Option<Verdict>,
+}
+
+/// The answer of the worker.
+enum Verdict {
+    Valid,
+    Wrong(String),
 }
 
 struct Round {
@@ -25,8 +51,9 @@ struct Round {
     pending: Option<Pending>,
 }
 
+/// The fields of the form and the submission that is checked now.
 pub(super) struct Input {
-    fields: Vec<Value>,
+    fields: Vec<Field>,
     counts: BTreeMap<String, u8>,
     round: Lock<Option<Round>>,
     handles: Lock<Vec<(String, String)>>,
@@ -40,7 +67,7 @@ impl std::fmt::Debug for Input {
 
 /// The host keeps this receipt in the opening worker and call's private map.
 #[derive(Debug)]
-pub struct WorkerReceipt(EntryRef);
+pub struct WorkerReceipt(Arc<Form>);
 
 impl Drop for WorkerReceipt {
     fn drop(&mut self) {
@@ -70,9 +97,9 @@ impl ViewRegistry {
         body: Value,
         validators: &Value,
     ) -> Result<WorkerReceipt, ApiError> {
-        self.open_input_entry(gw, sid, owner, body, Some(validators))
-            .await
-            .map(WorkerReceipt)
+        let opening: FormOpening = fields(body);
+        let form = self.open_form(gw, sid, owner, opening, Some(validators));
+        form.await.map(WorkerReceipt)
     }
 }
 
@@ -83,43 +110,30 @@ impl WorkerReceipt {
 
     #[expect(
         clippy::expect_used,
-        reason = "open_worker_input makes each receipt from an entry with worker input"
+        reason = "open_worker_input makes each receipt from a form with worker input"
     )]
     fn input(&self) -> &Input {
-        self.0.worker_input.as_ref().expect("worker receipt")
+        self.0.input.as_ref().expect("worker receipt")
     }
 
     pub async fn poll(&self, clock: &dyn Clock, wait_ms: u64) -> InputDelivery {
-        let entry = &self.0;
+        let form = &self.0;
         let input = self.input();
         let deadline = clock.monotonic_ms().saturating_add(wait_ms.min(60_000));
         loop {
-            let serial = entry.feed.signal.serial();
-            if let Some(answer) = entry.result() {
+            let serial = form.signal.serial();
+            if let Some(answer) = form.answer() {
                 // A form that closed under a submission gives no secret away.
-                let handles = (answer["is_submitted"] == true).then(|| input.handles.take());
+                let handles = answer.is_submitted.then(|| input.handles.take());
                 return InputDelivery {
-                    value: answer,
+                    value: json!(answer),
                     masked: vec![],
                     handles: handles.unwrap_or_default(),
                 };
             }
             let now = clock.monotonic_ms();
-            if let Some(pending) = input
-                .round
-                .lock()
-                .as_mut()
-                .filter(|round| round.deadline > now)
-                .and_then(|round| round.pending.as_mut())
-                .filter(|pending| !pending.issued)
-            {
-                pending.issued = true;
-                let masked = input.masked(&pending.data["values"]);
-                return InputDelivery {
-                    value: json!({"validation":pending.data}),
-                    masked,
-                    handles: vec![],
-                };
+            if let Some(delivery) = input.next_question(now) {
+                return delivery;
             }
             let remaining = deadline.saturating_sub(now);
             if remaining == 0 {
@@ -129,7 +143,7 @@ impl WorkerReceipt {
                     handles: vec![],
                 };
             }
-            entry.feed.signal.wait(serial, clock, remaining).await;
+            form.signal.wait(serial, clock, remaining).await;
         }
     }
 
@@ -149,110 +163,109 @@ impl WorkerReceipt {
             .filter(|round| round.deadline > clock.monotonic_ms())
             .and_then(|round| round.pending.as_mut())
             .filter(|pending| {
-                pending.issued && pending.verdict.is_none() && pending.data["id"] == id
+                pending.issued && pending.verdict.is_none() && pending.question.id == id
             })
             .ok_or_else(inactive)?;
-        let redact = |message: &str| {
-            if self
-                .input()
-                .masked(&pending.data["values"])
-                .iter()
-                .any(|secret| message.contains(secret))
-            {
-                "The answer is not valid.".into()
-            } else {
-                message.into()
-            }
-        };
         let message = match verdict {
-            Value::Null | Value::Bool(true) => None,
-            Value::Bool(false) => Some("The answer is not valid.".into()),
+            Value::Null | Value::Bool(true) => Verdict::Valid,
+            Value::Bool(false) => Verdict::Wrong(NOT_VALID.to_owned()),
             Value::String(text) if text.chars().count() <= 4096 => {
-                Some(if text.trim().is_empty() {
-                    "The answer is not valid.".into()
-                } else {
-                    redact(text)
-                })
+                let masked = self.input().masked(&pending.question.values);
+                let is_shown =
+                    !text.trim().is_empty() && !masked.iter().any(|secret| text.contains(secret));
+                Verdict::Wrong(if is_shown { text.as_str() } else { NOT_VALID }.to_owned())
             }
-            _ => {
+            Value::String(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
                 return Err(invalid_patch(
                     "An input verdict must be null, true, false, or short text.",
                 ));
             }
         };
         pending.verdict = Some(message);
-        self.0.feed.signal.notify();
+        self.0.signal.notify();
         Ok(json!({"is_validated":true}))
     }
 
     pub async fn close(&self, gw: &Gateway, force: bool) -> Result<bool, ApiError> {
-        if !force && self.0.record.lock().view["is_cancellable"] == false {
+        let reason = if force {
+            InputReason::Interrupted
+        } else if self.0.view.is_cancellable {
+            InputReason::Cancelled
+        } else {
             return Ok(false);
-        }
-        gw.views()
-            .settle_input(
-                gw,
-                &self.0,
-                if force { "interrupted" } else { "cancelled" },
-                None,
-            )
-            .await
+        };
+        let views = gw.views();
+        views.settle_form(gw, &self.0, reason, Object::new()).await
     }
 }
 
-struct Submission<'a>(&'a Input);
-impl Drop for Submission<'_> {
+/// End the round of a submission in each case.
+struct Submitting<'a>(&'a Input);
+
+impl Drop for Submitting<'_> {
     fn drop(&mut self) {
         self.0.end();
     }
 }
 
+/// One submission of a form while its fields are checked.
+struct Submission<'a> {
+    gw: &'a Gateway,
+    views: &'a ViewRegistry,
+    form: &'a Form,
+    deadline: u64,
+}
+
+impl Submission<'_> {
+    fn is_live(&self) -> Step<()> {
+        if self.form.is_open() && self.views.is_current_form(self.form) {
+            Ok(())
+        } else {
+            Err(ViewRefusal::Closed.into())
+        }
+    }
+}
+
+/// The number of validators of each input that has some.
+fn counts(spec: &Value, fields: &[Field]) -> Result<BTreeMap<String, u8>, ApiError> {
+    let invalid = || invalid_patch("Name 1 to 64 input fields with 1 to 8 validators each.");
+    if spec.is_null() {
+        return Ok(BTreeMap::new());
+    }
+    let spec = spec.as_object().filter(|s| (1..=64).contains(&s.len()));
+    let counts = spec.ok_or_else(invalid)?.iter().map(|(name, count)| {
+        let count = count.as_u64().filter(|count| (1..=8).contains(count));
+        let count = count.and_then(|count| u8::try_from(count).ok());
+        let is_named = !name.trim().is_empty()
+            && name.chars().count() <= 256
+            && fields.iter().any(|field| field.id == *name);
+        let count = count.filter(|_| is_named).ok_or_else(invalid)?;
+        Ok((name.clone(), count))
+    });
+    counts.collect()
+}
+
+/// A client gets no secret and no word about which text is one.
+fn mask(nodes: &mut [Value]) {
+    for node in nodes {
+        let is_secret = Node::new(node).is_secret();
+        if let Some(row) = node.as_object_mut() {
+            row.shift_remove("is_secret");
+            if is_secret {
+                row.shift_remove("default");
+                row.shift_remove("value");
+            }
+        }
+        if let Some(children) = children_mut(node) {
+            mask(children);
+        }
+    }
+}
+
 impl Input {
-    pub(super) fn new(spec: &Value, nodes: &mut Value) -> Result<Self, ApiError> {
-        let fields: Vec<_> = flatten(nodes)
-            .into_iter()
-            .filter(|node| known_field(node))
-            .cloned()
-            .collect();
-        let mut counts = BTreeMap::new();
-        if !spec.is_null() {
-            let invalid =
-                || invalid_patch("Name 1 to 64 input fields with 1 to 8 validators each.");
-            let spec = spec
-                .as_object()
-                .filter(|s| (1..=64).contains(&s.len()))
-                .ok_or_else(invalid)?;
-            for (name, count) in spec {
-                let count = count
-                    .as_u64()
-                    .filter(|v| (1..=8).contains(v))
-                    .ok_or_else(invalid)?;
-                if name.trim().is_empty()
-                    || name.chars().count() > 256
-                    || !fields.iter().any(|field| field["id"] == name.as_str())
-                {
-                    return Err(invalid());
-                }
-                counts.insert(name.clone(), count as u8);
-            }
-        }
-        fn mask(nodes: &mut Value) {
-            if let Some(nodes) = nodes.as_array_mut() {
-                for node in nodes {
-                    let masked = secret(node);
-                    if let Some(row) = node.as_object_mut() {
-                        row.shift_remove("is_secret");
-                        if masked {
-                            row.shift_remove("default");
-                            row.shift_remove("value");
-                        }
-                        if let Some(children) = row.get_mut("children") {
-                            mask(children);
-                        }
-                    }
-                }
-            }
-        }
+    pub(super) fn new(spec: &Value, nodes: &mut [Value]) -> Result<Self, ApiError> {
+        let fields: Vec<_> = flatten(nodes).into_iter().filter_map(Field::read).collect();
+        let counts = counts(spec, &fields)?;
         mask(nodes);
         Ok(Self {
             fields,
@@ -266,141 +279,148 @@ impl Input {
         self.round.take();
     }
 
-    fn masked(&self, values: &Value) -> Vec<String> {
-        self.fields
-            .iter()
-            .filter(|field| secret(field))
-            .filter_map(|field| values[field["id"].as_str()?].as_str())
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .collect()
+    /// The secret texts in `values`.
+    fn masked(&self, values: &Object) -> Vec<String> {
+        let secrets = self.fields.iter().filter(|field| field.is_secret);
+        let texts = secrets.filter_map(|field| values.get(&field.id)?.as_str());
+        let texts = texts.filter(|text| !text.is_empty());
+        texts.map(str::to_owned).collect()
+    }
+
+    /// The open question that the worker did not get yet.
+    fn next_question(&self, now: u64) -> Option<InputDelivery> {
+        let mut round = self.round.lock();
+        let round = round.as_mut().filter(|round| round.deadline > now)?;
+        let pending = round.pending.as_mut().filter(|pending| !pending.issued)?;
+        pending.issued = true;
+        Some(InputDelivery {
+            value: json!({"validation":pending.question}),
+            masked: self.masked(&pending.question.values),
+            handles: vec![],
+        })
     }
 
     pub(super) async fn submit(
         &self,
         gw: &Gateway,
         views: &ViewRegistry,
-        entry: &Entry,
-        raw: &Value,
-        mut answer: Value,
-    ) -> Result<Value, ApiError> {
-        let refused = |mut answer: Value, reason: &str, errors: Map<String, Value>| {
-            answer["is_accepted"] = false.into();
-            answer["reason"] = reason.into();
-            if !errors.is_empty() {
-                answer["errors"] = errors.into()
-            }
-            answer
+        form: &Form,
+        sent: &BTreeMap<String, Value>,
+    ) -> Step<()> {
+        let deadline = gw.ports().clock.monotonic_ms().saturating_add(VALIDATE_MS);
+        self.begin(deadline)?;
+        let _release = Submitting(self);
+        let submission = Submission {
+            gw,
+            views,
+            form,
+            deadline,
         };
-        let clock = &*gw.ports().clock;
-        let deadline = clock.monotonic_ms().saturating_add(VALIDATE_MS);
-        let is_busy = {
-            let mut round = self.round.lock();
-            let is_busy = round.is_some();
-            round.get_or_insert(Round {
-                deadline,
-                pending: None,
-            });
-            is_busy
-        };
-        if is_busy {
-            let errors = self
-                .fields
-                .iter()
-                .filter_map(|field| field["id"].as_str())
-                .find(|key| self.counts.contains_key(*key))
-                .map(|key| (key.into(), json!("Another submission is being validated.")))
-                .into_iter()
-                .collect();
-            return Ok(refused(answer, "invalid", errors));
-        }
-        let _release = Submission(self);
-        let mut values = Map::new();
-        let mut errors = Map::new();
+        let (mut values, mut errors) = self.coerced(sent);
         for field in &self.fields {
-            let Some(key) = field["id"].as_str() else {
-                continue;
-            };
-            let raw = raw
-                .get(key)
-                .or_else(|| field.get("default"))
-                .unwrap_or(&Value::Null);
-            match coerce::value(field, raw) {
-                Ok(value) => {
-                    values.insert(key.into(), value);
-                }
-                Err(mut message) => {
-                    if secret(field)
-                        && let Some(s) = raw.as_str().filter(|s| !s.is_empty())
-                        && message.contains(s)
-                    {
-                        message = "The answer is not valid.".into();
-                    }
-                    errors.insert(key.into(), message.into());
-                }
-            }
-        }
-        let mut values = Value::Object(values);
-        for field in &self.fields {
-            let Some(key) = field["id"].as_str() else {
-                continue;
-            };
-            if errors.contains_key(key) {
-                continue;
-            }
-            for index in 0..self.counts.get(key).copied().unwrap_or_default() {
-                if !entry.is_open() || !views.current(entry) {
-                    return Ok(refused(answer, "closed", Map::new()));
-                }
-                if let Some(message) = self
-                    .run_validator(gw, entry, key, index, &values, deadline)
-                    .await?
-                {
-                    if !entry.is_open() || !views.current(entry) {
-                        return Ok(refused(answer, "closed", Map::new()));
-                    }
-                    errors.insert(key.into(), message.into());
-                    break;
-                }
+            if !errors.contains_key(&field.id)
+                && let Some(message) = self.check(&submission, &field.id, &values).await?
+            {
+                errors.insert(field.id.clone(), message);
             }
         }
         if !errors.is_empty() {
-            return Ok(refused(answer, "invalid", errors));
+            return Err(Stop::Invalid(errors));
         }
-        if !entry.is_open() || !views.current(entry) {
-            return Ok(refused(answer, "closed", Map::new()));
-        }
+        submission.is_live()?;
         let mut handles = Vec::new();
-        for field in self.fields.iter().filter(|field| secret(field)) {
-            let Some(key) = field["id"].as_str() else {
-                continue;
-            };
-            if let Some(text) = values[key].as_str() {
-                let handle = format!("vis-secret:{}", id(gw)?);
-                handles.push((handle.clone(), text.to_owned()));
-                values[key] = handle.into();
+        for field in self.fields.iter().filter(|field| field.is_secret) {
+            if let Some(value) = values.get_mut(&field.id)
+                && let Some(text) = value.as_str().map(str::to_owned)
+            {
+                let handle = secret_handle(gw)?;
+                *value = handle.clone().into();
+                handles.push((handle, text));
             }
         }
         self.handles.replace(handles);
-        answer["is_accepted"] = views
-            .settle_input(gw, entry, "submitted", Some(values))
-            .await?
-            .into();
-        Ok(answer)
+        let reason = InputReason::Submitted;
+        if views.settle_form(gw, form, reason, values).await? {
+            Ok(())
+        } else {
+            Err(ViewRefusal::Closed.into())
+        }
+    }
+
+    /// Start the only round of the form.
+    fn begin(&self, deadline: u64) -> Step<()> {
+        let mut round = self.round.lock();
+        if round.is_none() {
+            let pending = None;
+            *round = Some(Round { deadline, pending });
+            return Ok(());
+        }
+        drop(round);
+        let mut ids = self.fields.iter().map(|field| &field.id);
+        let checked = ids.find(|id| self.counts.contains_key(*id));
+        let text = "Another submission is being validated.";
+        let errors = checked.map(|id| (id.clone(), text.to_owned()));
+        Err(Stop::Invalid(errors.into_iter().collect()))
+    }
+
+    /// The values in the type of their field, and what is wrong with the others.
+    fn coerced(&self, sent: &BTreeMap<String, Value>) -> (Object, BTreeMap<String, String>) {
+        let mut values = Object::new();
+        let mut errors = BTreeMap::new();
+        for field in &self.fields {
+            let raw = sent.get(&field.id).or(field.default.as_ref());
+            let raw = raw.unwrap_or(&Value::Null);
+            match field.coerce(raw) {
+                Ok(value) => {
+                    values.insert(field.id.clone(), value);
+                }
+                Err(message) => {
+                    let secret = raw.as_str().filter(|s| field.is_secret && !s.is_empty());
+                    let is_shown = secret.is_none_or(|secret| !message.contains(secret));
+                    let message = if is_shown { message } else { NOT_VALID.into() };
+                    errors.insert(field.id.clone(), message);
+                }
+            }
+        }
+        (values, errors)
+    }
+
+    /// Run the validators of the field `id`. The value is the first message.
+    async fn check(
+        &self,
+        submission: &Submission<'_>,
+        id: &str,
+        values: &Object,
+    ) -> Step<Option<String>> {
+        for index in 0..self.counts.get(id).copied().unwrap_or_default() {
+            submission.is_live()?;
+            let message = self.run_validator(submission, id, index, values).await?;
+            if message.is_some() {
+                submission.is_live()?;
+                return Ok(message);
+            }
+        }
+        Ok(None)
     }
 
     async fn run_validator(
         &self,
-        gw: &Gateway,
-        entry: &Entry,
-        key: &str,
+        submission: &Submission<'_>,
+        field: &str,
         index: u8,
-        values: &Value,
-        deadline: u64,
+        values: &Object,
     ) -> Result<Option<String>, ApiError> {
-        let data =
-            json!({"id":id(gw)?,"field":key,"index":index,"value":values[key],"values":values});
-        if serde_json::to_vec(&data).map_or(true, |v| v.len() > REQUEST_BYTES) {
+        let Submission {
+            gw, form, deadline, ..
+        } = *submission;
+        let question = Question {
+            id: id(gw)?,
+            field: field.to_owned(),
+            index,
+            value: values.get(field).cloned().unwrap_or_default(),
+            values: values.clone(),
+        };
+        if serde_json::to_vec(&question).map_or(true, |v| v.len() > REQUEST_BYTES) {
             return Ok(Some("The values exceed the validation size limit.".into()));
         }
         {
@@ -409,33 +429,38 @@ impl Input {
                 return Ok(Some("The form is closed.".into()));
             };
             round.pending = Some(Pending {
-                data,
+                question,
                 issued: false,
                 verdict: None,
             });
         }
-        entry.feed.signal.notify();
+        form.signal.notify();
         let clock = &*gw.ports().clock;
         loop {
-            let serial = entry.feed.signal.serial();
-            if !entry.is_open() {
+            let serial = form.signal.serial();
+            if !form.is_open() {
                 return Ok(Some("The form is closed.".into()));
             }
-            let verdict = self.round.lock().as_mut().and_then(|round| {
-                if round.pending.as_ref()?.verdict.is_some() {
-                    round.pending.take()?.verdict
-                } else {
-                    None
-                }
-            });
-            if let Some(verdict) = verdict {
-                return Ok(verdict);
+            if let Some(verdict) = self.verdict() {
+                return Ok(match verdict {
+                    Verdict::Valid => None,
+                    Verdict::Wrong(message) => Some(message),
+                });
             }
             let remaining = deadline.saturating_sub(clock.monotonic_ms());
             if remaining == 0 {
                 return Ok(Some("The validator did not reply in time.".into()));
             }
-            entry.feed.signal.wait(serial, clock, remaining).await;
+            form.signal.wait(serial, clock, remaining).await;
         }
+    }
+
+    /// Take the answer to the open question.
+    fn verdict(&self) -> Option<Verdict> {
+        let mut round = self.round.lock();
+        let pending = &mut round.as_mut()?.pending;
+        pending
+            .take_if(|pending| pending.verdict.is_some())?
+            .verdict
     }
 }

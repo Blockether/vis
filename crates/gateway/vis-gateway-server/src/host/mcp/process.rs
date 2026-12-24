@@ -1,8 +1,5 @@
 //! Run newline frames on an owned child, with an optional session root jail.
 
-use super::Stdio;
-use serde::Deserialize as _;
-use serde_json::Value;
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -12,6 +9,8 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::unix::pipe::{Receiver, Sender},
 };
+use vis_config::Sandboxes;
+use vis_contract::config::McpStdio;
 use vis_gateway_core::{
     ApiError,
     mcp::{Definition, fault},
@@ -25,10 +24,8 @@ use vis_policy::Egress;
 pub(super) struct Jail {
     pub home: PathBuf,
     pub root: Option<PathBuf>,
-    /// Run the server in the jail of the operating system.
-    pub is_confined: bool,
-    pub global: Value,
-    pub raw: Value,
+    /// With `jail.mcp_stdio` of the host, the server runs in the jail of the operating system.
+    pub sandboxes: Sandboxes,
 }
 
 struct Scratch(PathBuf);
@@ -69,13 +66,12 @@ impl stdio::Jail for Jail {
         Box::pin(async move {
             let home = self.home.clone();
             let root = self.root.clone();
-            let global = self.global.clone();
-            let raw = self.raw.clone();
-            let confined = self.is_confined;
+            let confined = self.sandboxes.host.jail.mcp_stdio;
+            let policy = confined.then(|| self.sandboxes.clone());
             let start = crate::host::spawn_blocking(move || {
-                let spec = Stdio::deserialize(&definition.spec)?;
-                let policy = confined.then_some((&global, &raw));
-                spawn(&home, root, policy, &spec)
+                let spec = definition.spec.stdio();
+                let spec = spec.ok_or(io::ErrorKind::InvalidInput)?;
+                spawn(&home, root, policy.as_ref(), spec)
             })
             .await;
             let (
@@ -107,13 +103,12 @@ impl stdio::Jail for Jail {
     }
 }
 
-/// Start the server of `spec`. With `policy`, the global and the effective configuration,
-/// it runs in the jail.
+/// Start the server of `spec`. With `policy`, it runs in the jail.
 fn spawn(
     state: &Path,
     root: Option<PathBuf>,
-    policy: Option<(&Value, &Value)>,
-    spec: &Stdio,
+    policy: Option<&Sandboxes>,
+    spec: &McpStdio,
 ) -> io::Result<(Option<Scratch>, ProcessPipe)> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
     let resources = super::super::runtime::gateway_resources()?;
@@ -134,7 +129,7 @@ fn spawn(
     } else {
         return Err(bad());
     };
-    let Some((global, raw)) = policy else {
+    let Some(sandboxes) = policy else {
         let temp = env::temp_dir().canonicalize()?;
         let home = env::var_os("HOME")
             .map(PathBuf::from)
@@ -151,7 +146,7 @@ fn spawn(
         return Ok((None, jail.spawn_owned_pipe(&command)?));
     };
     let (jail, scope, authority, scratch) =
-        super::super::runtime::prepare(state, root, "mcp".into(), &resources, global, raw)?;
+        super::super::runtime::prepare(state, root, "mcp".into(), &resources, sandboxes)?;
     let scratch = Scratch(scratch);
     let mut profile = authority
         .policy()
@@ -193,7 +188,7 @@ fn command(
     home: &Path,
     temp: &Path,
     path: Option<&std::ffi::OsStr>,
-    spec: &Stdio,
+    spec: &McpStdio,
 ) -> Command {
     let mut command = Command::new(executable);
     command
@@ -205,8 +200,8 @@ fn command(
             "PATH",
             path.unwrap_or_else(|| std::ffi::OsStr::new("/usr/bin:/bin")),
         )
-        .args(&spec.args);
-    for (name, value) in &spec.env {
+        .args(spec.args.iter().flatten());
+    for (name, value) in spec.env.iter().flatten() {
         if !blocked_env(name.as_bytes()) && !matches!(name.as_str(), "HOME" | "TMPDIR" | "PATH") {
             command.env(name, value);
         }
@@ -217,7 +212,6 @@ fn command(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::{
         io::Read,
         process, thread,
@@ -232,13 +226,15 @@ mod tests {
         let state = parent.0.join("state");
         fs::create_dir_all(&state).unwrap();
         let marker = state.join("marker");
-        let spec = json!({
-            "command": "/bin/sh",
-            "args": ["-c", "if printf marker >\"$1\"; then echo yes; else echo no; fi; exec /bin/sleep 60", "test", marker]
-        });
-        let spec = Stdio::deserialize(&spec).unwrap();
-        let global = json!({"jail":{"mcp_stdio":true}});
-        for (policy, output) in [(None, "yes"), (Some((&global, &global)), "no")] {
+        let script =
+            "if printf marker >\"$1\"; then echo yes; else echo no; fi; exec /bin/sleep 60";
+        let args = ["-c", script, "test", marker.to_str().unwrap()];
+        let spec = McpStdio {
+            command: "/bin/sh".into(),
+            args: Some(args.map(str::to_owned).into()),
+            ..McpStdio::default()
+        };
+        for (policy, output) in [(None, "yes"), (Some(&Sandboxes::default()), "no")] {
             let (scratch, mut pipe) = spawn(&state, None, policy, &spec).unwrap();
             let pid = pipe.child.id();
             let end = Instant::now() + Duration::from_secs(5);

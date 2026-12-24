@@ -18,23 +18,29 @@ const SLOTS: [&str; 10] = [
 
 pub(super) struct Provider {
     worker: usize,
+    /// The declared row, with only the callbacks that the worker bound.
     declaration: Value,
+    slots: BTreeMap<String, String>,
 }
 
-pub(super) fn declared(decl: &Value) -> impl Iterator<Item = (&Value, &str, Object)> {
-    items(&decl["providers"]).filter_map(|row| {
-        let id = row["id"].as_str().filter(|id| !id.trim().is_empty())?;
-        row["label"]
-            .as_str()
-            .filter(|label| !label.trim().is_empty())?;
-        let slots = row["callbacks"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(slot, _)| SLOTS.contains(&slot.as_str()))
-            .map(|(slot, handler)| (slot.clone(), handler.clone()))
-            .collect();
-        Some((row, id, slots))
+/// Each provider with an ID and a label, and its known callbacks: the slot and its handler.
+pub(super) fn declared(
+    decl: &Manifest,
+) -> impl Iterator<
+    Item = (
+        &Whole<manifest::Provider>,
+        impl Iterator<Item = (&String, &String)>,
+    ),
+> {
+    let named = |row: &&Whole<manifest::Provider>| {
+        !row.id.trim().is_empty() && !row.label.trim().is_empty()
+    };
+    decl.providers.iter().filter(named).map(|row| {
+        let slots = row.callbacks.iter().flatten();
+        (
+            row,
+            slots.filter(|(slot, _)| SLOTS.contains(&slot.as_str())),
+        )
     })
 }
 
@@ -43,18 +49,21 @@ pub(super) fn target(id: &str, slot: &str) -> String {
 }
 
 impl Extensions {
-    pub(super) fn add_providers(&mut self, worker: usize, bound: &Bound, decl: &Value) {
-        let bound: BTreeSet<_> = bound.bound.iter().map(String::as_str).collect();
-        for (row, id, mut slots) in declared(decl) {
-            self.providers.entry(id.into()).or_insert_with(|| {
-                slots.retain(|slot, _| bound.contains(target(id, slot).as_str()));
-                let mut declaration = row.clone();
-                if row.get("callbacks").is_some() {
-                    declaration["callbacks"] = Value::Object(slots);
+    pub(super) fn add_providers(&mut self, worker: usize, bound: &Bound, decl: &Manifest) {
+        for (row, slots) in declared(decl) {
+            self.providers.entry(row.id.clone()).or_insert_with(|| {
+                let slots: BTreeMap<_, _> = slots
+                    .filter(|(slot, _)| bound.bound.contains(&target(&row.id, slot)))
+                    .map(|(slot, handler)| (slot.clone(), handler.clone()))
+                    .collect();
+                let mut declaration = row.json.clone();
+                if let Some(callbacks) = declaration.get_mut("callbacks") {
+                    *callbacks = json!(slots);
                 }
                 Provider {
                     worker,
                     declaration,
+                    slots,
                 }
             });
         }
@@ -140,7 +149,7 @@ impl Extensions {
             )
         };
         let provider = self.providers.get(id).ok_or_else(unavailable)?;
-        if provider.declaration["callbacks"].get(slot).is_none() {
+        if !provider.slots.contains_key(slot) {
             return Err(unavailable());
         }
         let call = CallId(crate::server::NativeRandom.uuid().ok_or_else(unavailable)?);
@@ -199,7 +208,7 @@ mod tests {
                 bound: Vec::new(),
                 grants: None,
             },
-            &json!({}),
+            &Manifest::default(),
         );
         Arc::new(installed)
     }
@@ -274,7 +283,7 @@ mod tests {
                     bound: Vec::new(),
                     grants: None,
                 },
-                &json!({}),
+                &Manifest::default(),
             );
         }
         assert_eq!(installed.live_workers(), 4);
@@ -285,8 +294,9 @@ mod tests {
 
     #[tokio::test]
     async fn dispatches_only_bound_callbacks_to_the_reviewed_worker() {
-        let decl = json!({"providers":[{"id":"fixture","label":"Fixture",
-            "callbacks":{"get_token_fn":"token","status_fn":"status"}}]});
+        let decl = Declaration::read(json!({"providers":[{"id":"fixture","label":"Fixture",
+            "callbacks":{"get_token_fn":"token","status_fn":"status"}}]}))
+        .unwrap();
         let bound = Bound {
             bound: vec![target("fixture", "status_fn")],
             grants: None,

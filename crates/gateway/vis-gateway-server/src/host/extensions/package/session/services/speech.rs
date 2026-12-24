@@ -2,11 +2,46 @@
 
 pub(super) mod workflow;
 
+use crate::{
+    client::{PROTOCOL, escaped, refusal},
+    host::extensions::package::gateway_call::{given, shaped},
+};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::fmt::Write;
 use vis_codec::base64::base64_encode;
 use vis_gateway_core::{Body, Gateway, Request, Response};
 use vis_guest::HostResult;
+
+/// The payload of `speech-events_service` and `speech-transcription-events_service`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JobRef {
+    job_id: String,
+}
+
+/// The payload of `speech-model_service`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelRef {
+    #[serde(default, deserialize_with = "given")]
+    engine: Option<String>,
+    #[serde(default)]
+    prepare: bool,
+}
+
+/// The payload of `voice-sample_service`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SampleRef {
+    #[serde(default, deserialize_with = "given")]
+    engine: Option<String>,
+    voice_id: String,
+}
+
+/// An id as one part of a path.
+fn segment(id: &str) -> Option<String> {
+    (!id.trim().is_empty() && !matches!(id, "." | "..")).then(|| escaped(id))
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Door {
@@ -27,49 +62,34 @@ impl Door {
         })
     }
 
-    fn request(self, payload: &Value) -> Option<Request> {
-        let fields = payload.as_object()?;
-        let id = |key| {
-            let id = fields.get(key)?.as_str()?;
-            (!id.trim().is_empty() && !matches!(id, "." | "..")).then(|| encode(id))
-        };
-        let (prepare, path) = match self {
-            Self::Job | Self::Transcription if fields.len() == 1 => {
+    fn request(self, payload: Value) -> Option<Request> {
+        let (prepare, engine, path) = match self {
+            Self::Job | Self::Transcription => {
+                let JobRef { job_id } = shaped(payload)?;
                 let base = if matches!(self, Self::Job) {
                     "speech"
                 } else {
                     "voice"
                 };
-                (false, format!("/v1/{base}/jobs/{}", id("job_id")?))
-            }
-            Self::Model
-                if fields
-                    .keys()
-                    .all(|key| matches!(key.as_str(), "engine" | "prepare")) =>
-            {
-                let prepare = match fields.get("prepare") {
-                    None => false,
-                    Some(value) => value.as_bool()?,
-                };
-                (prepare, "/v1/speech/model".into())
-            }
-            Self::Sample
-                if fields
-                    .keys()
-                    .all(|key| matches!(key.as_str(), "engine" | "voice_id")) =>
-            {
                 (
                     false,
-                    format!("/v1/speech/voices/{}/sample", id("voice_id")?),
+                    None,
+                    format!("/v1/{base}/jobs/{}", segment(&job_id)?),
                 )
             }
-            _ => return None,
+            Self::Model => {
+                let ModelRef { engine, prepare } = shaped(payload)?;
+                (prepare, engine, "/v1/speech/model".into())
+            }
+            Self::Sample => {
+                let SampleRef { engine, voice_id } = shaped(payload)?;
+                let path = format!("/v1/speech/voices/{}/sample", segment(&voice_id)?);
+                (false, engine, path)
+            }
         };
         // Only these fixed routes can use trusted in-process transport.
         let mut req = Request::new(if prepare { "POST" } else { "GET" }, &path).owned_stdio();
-        if let Some(engine) = fields.get("engine") {
-            req.raw_query = Some(format!("engine={}", encode(engine.as_str()?)));
-        }
+        req.raw_query = engine.map(|engine| format!("engine={}", escaped(&engine)));
         Some(req)
     }
 
@@ -79,7 +99,7 @@ impl Door {
         session: Option<&str>,
         payload: Value,
     ) -> HostResult {
-        let Some(mut req) = self.request(&payload) else {
+        let Some(mut req) = self.request(payload) else {
             return error(400, "Give valid speech options.".into());
         };
         if req.method == "POST" && session.is_none() {
@@ -89,8 +109,7 @@ impl Door {
                     .into(),
             );
         }
-        req.headers
-            .insert("x-vis-protocol", gateway.protocol()["protocol"].to_string());
+        req.headers.insert("x-vis-protocol", PROTOCOL.to_string());
         self.result(gateway.handle(req).await)
     }
 
@@ -118,25 +137,11 @@ impl Door {
         if (200..300).contains(&reply.status) {
             HostResult::Value { value }
         } else {
-            let message = value["error"]["message"].as_str().map_or_else(
-                || format!("Vis gateway HTTP {}", reply.status),
-                str::to_owned,
-            );
+            let message =
+                refusal(&value).unwrap_or_else(|| format!("Vis gateway HTTP {}", reply.status));
             error(reply.status, message)
         }
     }
-}
-
-fn encode(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
 }
 
 fn error(status: u16, error: String) -> HostResult {
@@ -159,14 +164,14 @@ mod tests {
     #[test]
     fn jobs_and_samples_use_fixed_paths_and_escape_parameters() {
         for (door, base) in [(Door::Job, "speech"), (Door::Transcription, "voice")] {
-            let req = door.request(&json!({"job_id":"a/b?c"})).unwrap();
+            let req = door.request(json!({"job_id":"a/b?c"})).unwrap();
             assert_eq!(req.path, format!("/v1/{base}/jobs/a%2Fb%3Fc"));
             assert!(req.raw_query.is_none());
-            assert!(door.request(&json!({"job_id":".."})).is_none());
-            assert!(door.request(&json!({"job_id":"x","engine":"y"})).is_none());
+            assert!(door.request(json!({"job_id":".."})).is_none());
+            assert!(door.request(json!({"job_id":"x","engine":"y"})).is_none());
         }
         let payload = json!({"voice_id":"voice:1","engine":"a & b"});
-        let req = Door::Sample.request(&payload).unwrap();
+        let req = Door::Sample.request(payload.clone()).unwrap();
         assert_eq!(req.path, "/v1/speech/voices/voice%3A1/sample");
         assert_eq!(req.raw_query.as_deref(), Some("engine=a%20%26%20b"));
         let HostResult::Value { value } =
@@ -222,18 +227,15 @@ mod tests {
 
     #[test]
     fn model_selects_prepare_only_for_a_boolean_true() {
-        assert_eq!(Door::Model.request(&json!({})).unwrap().method, "GET");
+        assert_eq!(Door::Model.request(json!({})).unwrap().method, "GET");
         assert_eq!(
-            Door::Model
-                .request(&json!({"prepare":true}))
-                .unwrap()
-                .method,
+            Door::Model.request(json!({"prepare":true})).unwrap().method,
             "POST"
         );
-        assert!(Door::Model.request(&json!({"prepare":"true"})).is_none());
+        assert!(Door::Model.request(json!({"prepare":"true"})).is_none());
         assert!(
             Door::Model
-                .request(&json!({"voice_id":"not-allowed"}))
+                .request(json!({"voice_id":"not-allowed"}))
                 .is_none()
         );
         let HostResult::Error {

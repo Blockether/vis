@@ -132,8 +132,8 @@ mod tests {
         assert_eq!(fields["token_count_model"], count.model);
         assert_eq!(fields["breakdown"][0]["tokens"], count.tokens);
         assert_eq!(
-            utilization(&fields, measured, measured)["last_request_tokens"],
-            measured
+            utilization(&fields, measured, measured).map(|view| view.last_request_tokens),
+            Some(measured)
         );
         let fallback = health(&call, &[], Some(&section), budget, measured, None);
         assert_eq!(fallback["breakdown"][0]["label"], "Agent name");
@@ -258,13 +258,13 @@ mod tests {
             })
         );
         let health = json!({"model_input_limit":100,"budget_tokens":90,"prompt_cache":report});
-        let view = utilization(&health, 20, 100);
+        let view = utilization(&health, 20, 100).unwrap();
         vis_testkit::assert_schema(
             "gateway",
             "context_updated_payload",
             &json!({"utilization": view}),
         );
-        assert_eq!(view["prompt_cache"], report);
+        assert_eq!(view.prompt_cache.as_ref(), report.as_object());
         let fresh_ms = report["fresh_for_ms"].as_u64().unwrap();
         let stale = meter.record(&first, &warm, 10, fresh_ms + 11);
         assert_eq!(stale["sample_count"], 0);
@@ -381,9 +381,9 @@ mod tests {
         assert_eq!(health["budget_state"], "fold-reminder");
         assert_eq!(health["budget_remaining_tokens"], 10);
         assert!(!health.to_string().contains("must not appear"));
-        let view = utilization(&health, 80, 140);
-        assert_eq!(view["last_request_tokens"], 80);
-        assert_eq!(view["turn_total_tokens"], 140);
-        assert_eq!(view["headroom_tokens"], 20);
+        let view = utilization(&health, 80, 140).unwrap();
+        assert_eq!(view.last_request_tokens, 80);
+        assert_eq!(view.turn_total_tokens, 140);
+        assert_eq!(view.headroom_tokens, 20);
     }
 }

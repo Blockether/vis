@@ -19,6 +19,7 @@ use std::{
 use vis_contract::{
     agents::{Agent, AgentCreate, AgentRole, AgentStatus},
     calls::StoredCall,
+    voice::SpeechJob,
 };
 use vis_engine::{
     driver::{CallRequest, Invocation, Provider, ProviderFrame, ProviderStream, Tools},
@@ -73,7 +74,7 @@ pub(super) struct Script {
     /// What the provider says the summary call used, when a test charges one.
     pub(super) summary_usage: Lock<Option<canonical::Usage>>,
     /// Rates for every priced call, so a test can read the money back.
-    pub(super) rates: Lock<Option<Value>>,
+    pub(super) rates: Lock<Option<Pricing>>,
     pub(super) measured: Lock<Option<u64>>,
     /// Count the input of each request, instead of the fixed `measured`.
     pub(super) count: Option<fn(&canonical::CanonicalRequest) -> u64>,
@@ -312,7 +313,7 @@ impl Factories for Scripted {
             .map(|_| self.script.input_limit.unwrap_or(1000))
     }
 
-    fn pricing(&self, _: &Route) -> Option<Value> {
+    fn pricing(&self, _: &Route) -> Option<Pricing> {
         self.script.rates.lock().clone()
     }
 
@@ -663,19 +664,20 @@ impl Inference for Speech {
             })
         })
     }
-    fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, Value> {
+    fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, SpeechJob> {
         Box::pin(async move {
             let SpeechBatch::Transcribe { wav, .. } = work else {
                 panic!()
             };
-            Ok(match wav.as_slice() {
+            let job = match wav.as_slice() {
                 [1] => {
-                    json!({"is_done":true,"text":"recorded words","segments":[{"text":"recorded words","start":0,"end":1}]})
+                    json!({"id":"job","is_done":true,"text":"recorded words","segments":[{"text":"recorded words","start":0.0,"end":1.0}]})
                 }
-                [2] => json!({"is_done":true,"text":""}),
-                [3] => json!({"is_done":true,"error":"bad encoding"}),
+                [2] => json!({"id":"job","is_done":true,"text":""}),
+                [3] => json!({"id":"job","is_done":true,"error":"bad encoding"}),
                 _ => panic!("native audio must bypass ASR"),
-            })
+            };
+            Ok(serde_json::from_value(job).unwrap())
         })
     }
 }
@@ -771,7 +773,7 @@ fn ordinary_audio_reaches_the_model_and_the_saved_attachment() {
             .await;
         let rows = &body["attachments"];
         assert_eq!(rows[0]["transcription"], "recorded words");
-        assert_eq!(rows[0]["transcription_segments"][0]["end"], 1);
+        assert_eq!(rows[0]["transcription_segments"][0]["end"], 1.0);
         assert_eq!(rows[1]["transcription_status"], "silent");
         assert_eq!(rows[2]["transcription_status"], "unavailable");
         assert_eq!(rows[3]["transcription_status"], "unavailable");
@@ -3712,7 +3714,7 @@ fn emergency_summary_is_charged_beside_the_measured_request() {
             output: 20,
             ..Default::default()
         }));
-        script.rates.replace(Some(json!({"input":3,"output":15})));
+        script.rates.replace(Some(Pricing::new(3.0, 15.0)));
         let h = Harness::start(
             &home,
             "summary-usage.db",
@@ -3787,7 +3789,7 @@ fn stopped_retry(cancel: bool) {
             output: 20,
             ..Default::default()
         }));
-        script.rates.replace(Some(json!({"input":3,"output":15})));
+        script.rates.replace(Some(Pricing::new(3.0, 15.0)));
         let h = Harness::start(
             &home,
             "summary-failed.db",

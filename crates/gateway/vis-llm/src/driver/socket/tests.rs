@@ -998,7 +998,11 @@ fn provider_network_limits_override_the_driver_defaults() {
         )
         .build();
     let mut config = driver.config();
-    config.providers[0].network = json!({"first_byte_timeout_ms": 4, "semantic_timeout_ms": 0});
+    config.providers[0].network = NetworkTimeouts {
+        first_byte_timeout_ms: Some(4),
+        semantic_timeout_ms: Some(0),
+        ..NetworkTimeouts::default()
+    };
     driver.configure(config);
     let mut request = call(vec![text_message(Role::User, "first byte")]);
     request.turn_features = json!({"retry":false}).as_object().cloned();

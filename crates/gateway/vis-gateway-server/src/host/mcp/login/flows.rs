@@ -6,6 +6,7 @@ use std::{
     pin::Pin,
     task::{Context, Poll},
 };
+use vis_contract::config::McpServer;
 use vis_gateway_core::testing::ManualClock;
 use vis_llm_providers::ports::{Abort, ByteStream, HttpResponse, PortError};
 use vis_mcp::HttpMcp;
@@ -165,7 +166,8 @@ impl Drop for Home {
 fn def(auth: Value) -> Definition {
     Definition {
         name: "docs".into(),
-        spec: json!({"transport":"streamable_http","url":MCP,"auth":auth}),
+        spec: McpServer::read(&json!({"transport":"streamable_http","url":MCP,"auth":auth}))
+            .unwrap(),
         managed: false,
     }
 }
@@ -191,9 +193,9 @@ async fn sign_in(
     login: &Arc<Login>,
     transport: &HttpMcp,
     def: Definition,
-) -> (BTreeMap<String, String>, Result<Value, ApiError>) {
+) -> (BTreeMap<String, String>, Result<oauth::Answer, ApiError>) {
     let row = login
-        .start(SettingOwner::Global, def, CallbackMode::App, transport)
+        .start(SettingOwner::Global, def, McpCallbackMode::App, transport)
         .await
         .unwrap();
     let params = query(&row.url);
@@ -230,7 +232,7 @@ async fn encoded_callback_reports_token_rejection() {
         .start(
             SettingOwner::Global,
             def(json!({"client_id":"fixed"})),
-            CallbackMode::App,
+            McpCallbackMode::App,
             &transport,
         )
         .await
@@ -260,7 +262,7 @@ async fn opaque_colon_delimited_tokens_survive_sign_in() {
     );
     let server = def(json!({"client_id":"fixed"}));
     let (_, done) = sign_in(&login, &transport, server.clone()).await;
-    assert_eq!(done.unwrap()["status"], "ok");
+    assert_eq!(done.unwrap().wire()["status"], "ok");
     assert_eq!(
         login
             .bearer(&SettingOwner::Global, &server, None)
@@ -293,7 +295,7 @@ async fn a_dpop_sign_in_binds_its_token_and_refreshes_with_a_proof() {
     );
     let def = def(json!({"client_id":"fixed"}));
     let (_, done) = sign_in(&login, &transport, def.clone()).await;
-    assert_eq!(done.unwrap()["status"], "ok");
+    assert_eq!(done.unwrap().wire()["status"], "ok");
     let row = saved(&login).await;
     assert_eq!(row["token_type"], "DPoP");
     let jwk = serde_json::from_value(row["dpop"]["jwk"].clone()).unwrap();
@@ -348,7 +350,7 @@ async fn a_bearer_answer_to_a_dpop_request_keeps_no_key() {
     );
     let def = def(json!({"client_id":"fixed","dpop":true}));
     let (_, done) = sign_in(&login, &transport, def.clone()).await;
-    assert_eq!(done.unwrap()["status"], "ok");
+    assert_eq!(done.unwrap().wire()["status"], "ok");
     assert!(fake.at(TOKEN)[0].headers.contains_key("dpop"));
     let row = saved(&login).await;
     assert_eq!(row["token_type"], "Bearer");
@@ -373,7 +375,7 @@ async fn a_dpop_bound_vis_sign_in_carries_over() {
     let status = login
         .status(&SettingOwner::Global, "docs", Some(&def))
         .await;
-    assert_eq!(status["is_authorized"], true);
+    assert!(status.is_authorized);
     let access = login.bearer(&SettingOwner::Global, &def, None).await;
     assert_eq!(access.as_deref(), Some("vis-access"));
     let Binding::Bound(prover) = login
@@ -438,7 +440,7 @@ async fn a_server_that_reads_client_documents_gets_the_vis_document() {
     fake.token(200, vec![], json!({"access_token":"t1"}));
     let (params, done) = sign_in(&login, &transport, def(json!({}))).await;
     assert_eq!(params["client_id"], CLIENT_DOCUMENT);
-    assert_eq!(done.unwrap()["status"], "ok");
+    assert_eq!(done.unwrap().wire()["status"], "ok");
     assert_eq!(fake.at(TOKEN)[0].fields()["client_id"], CLIENT_DOCUMENT);
     // A configured document is used as it is.
     let custom = "https://example.test/client.json";
@@ -446,7 +448,7 @@ async fn a_server_that_reads_client_documents_gets_the_vis_document() {
         .start(
             SettingOwner::Global,
             def(json!({"client_metadata_url":custom})),
-            CallbackMode::App,
+            McpCallbackMode::App,
             &transport,
         )
         .await
@@ -457,7 +459,7 @@ async fn a_server_that_reads_client_documents_gets_the_vis_document() {
         .start(
             SettingOwner::Global,
             def(json!({"client_metadata_url":false})),
-            CallbackMode::App,
+            McpCallbackMode::App,
             &transport,
         )
         .await
@@ -482,7 +484,7 @@ async fn a_server_that_reads_client_documents_gets_the_vis_document() {
             .start(
                 SettingOwner::Global,
                 def(json!({})),
-                CallbackMode::App,
+                McpCallbackMode::App,
                 &transport
             )
             .await
@@ -514,7 +516,7 @@ async fn client_credentials_get_a_token_with_no_browser() {
         .start(
             SettingOwner::Global,
             def.clone(),
-            CallbackMode::App,
+            McpCallbackMode::App,
             &transport,
         )
         .await

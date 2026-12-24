@@ -1,6 +1,8 @@
 //! The public OpenRouter catalog has no credentials and can survive a restart.
 use super::*;
 use crate::native::credentials::{read, write_at};
+use serde::Serialize;
+use serde_json::Map;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -11,6 +13,10 @@ use std::{
     time::UNIX_EPOCH,
 };
 use tokio::sync::Mutex;
+use vis_contract::{
+    foreign::{count, fields, filled, flag, words},
+    provider::{Pricing, PricingSource},
+};
 use vis_llm_providers::{codec::ProviderFacts, presets::CatalogSource};
 
 pub(super) fn stock(def: &Definition) -> bool {
@@ -28,11 +34,69 @@ pub(super) struct Cache {
     refresh: Arc<Mutex<()>>,
 }
 
-/// A flag of a cached row, by its new key or else by its older key.
-fn flag(row: &Value, key: &str, older: &str) -> Option<bool> {
-    row.get(key)
-        .or_else(|| row.get(older))
-        .and_then(Value::as_bool)
+/// A model in the file. A null value is not written: readers expect a value or no key.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Row {
+    #[serde(deserialize_with = "count", skip_serializing_if = "Option::is_none")]
+    context: Option<u64>,
+    #[serde(deserialize_with = "count", skip_serializing_if = "Option::is_none")]
+    output_limit: Option<u64>,
+    /// A file from before the rename has the older key. The next save writes the new one.
+    #[serde(
+        alias = "is_tool_call",
+        deserialize_with = "flag",
+        skip_serializing_if = "Option::is_none"
+    )]
+    is_tools_supported: Option<bool>,
+    #[serde(
+        alias = "is_reasoning",
+        deserialize_with = "flag",
+        skip_serializing_if = "Option::is_none"
+    )]
+    is_reasoning_supported: Option<bool>,
+    #[serde(deserialize_with = "filled", skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    #[serde(
+        deserialize_with = "catalog::configured_rates",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pricing: Option<Pricing>,
+    #[serde(deserialize_with = "words")]
+    input_modalities: Vec<String>,
+    #[serde(deserialize_with = "words")]
+    output_modalities: Vec<String>,
+}
+
+impl Row {
+    fn of(model: &Model) -> Self {
+        Self {
+            context: model.context,
+            output_limit: model.output_limit,
+            is_tools_supported: model.tool_call,
+            is_reasoning_supported: model.reasoning,
+            label: model.label.clone(),
+            pricing: model.pricing.clone(),
+            input_modalities: model.input_modalities.iter().cloned().collect(),
+            output_modalities: model.output_modalities.iter().cloned().collect(),
+        }
+    }
+
+    fn model(self, name: String) -> Model {
+        Model {
+            name,
+            label: self.label,
+            context: self.context.filter(|n| *n > 0),
+            output_limit: self.output_limit.filter(|n| *n > 0),
+            tool_call: self.is_tools_supported,
+            reasoning: self.is_reasoning_supported,
+            input_modalities: self.input_modalities.into_iter().collect(),
+            output_modalities: self.output_modalities.into_iter().collect(),
+            pricing_source: self.pricing.as_ref().map(|_| PricingSource::Provider),
+            pricing: self.pricing,
+            ..Model::default()
+        }
+    }
 }
 
 impl Cache {
@@ -54,71 +118,17 @@ impl Cache {
         let age = now
             .saturating_sub(i64::try_from(time.as_millis()).ok()?)
             .max(0) as u64;
-        let body: Value = serde_json::from_slice(&read(&self.path).ok()??).ok()?;
-        let rows: Vec<_> = body
-            .as_object()?
-            .iter()
-            .filter_map(|(id, row)| {
-                if id.trim().is_empty() || !row.is_object() {
-                    return None;
-                }
-                let strings = |key| {
-                    row[key]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                };
-                let pricing = row.get("pricing").filter(|p| {
-                    ["input", "output"]
-                        .iter()
-                        .all(|k| p[*k].as_f64().is_some_and(|n| n >= 0.0 && n.is_finite()))
-                });
-                Some(Model {
-                    name: id.clone(),
-                    label: row["label"].as_str().map(str::to_owned),
-                    context: row["context"].as_u64().filter(|n| *n > 0),
-                    output_limit: row["output_limit"].as_u64().filter(|n| *n > 0),
-                    // A cache from before the rename has the older keys. The
-                    // next save writes the new keys.
-                    tool_call: flag(row, "is_tools_supported", "is_tool_call"),
-                    reasoning: flag(row, "is_reasoning_supported", "is_reasoning"),
-                    input_modalities: strings("input_modalities"),
-                    output_modalities: strings("output_modalities"),
-                    pricing: pricing.cloned(),
-                    pricing_source: pricing.map(|_| "provider"),
-                    ..Model::default()
-                })
-            })
+        let file: Map<String, Value> = serde_json::from_slice(&read(&self.path).ok()??).ok()?;
+        let rows = file.into_iter();
+        let rows = rows.filter(|(id, row)| !id.trim().is_empty() && row.is_object());
+        let rows: Vec<_> = rows
+            .map(|(id, row)| foreign::view::<Row>(&row).model(id))
             .collect();
         (!rows.is_empty()).then_some((rows, catalog::OPENROUTER_FRESH_MS.saturating_sub(age)))
     }
 
     fn save(&self, models: &[Model]) {
-        let rows: BTreeMap<_, _> = models
-            .iter()
-            .map(|m| {
-                let mut row = serde_json::Map::new();
-                // Do not write null values for these keys. Readers expect a value or no key.
-                for (key, value) in [
-                    ("context", json!(m.context)),
-                    ("output_limit", json!(m.output_limit)),
-                    ("is_tools_supported", json!(m.tool_call)),
-                    ("is_reasoning_supported", json!(m.reasoning)),
-                    ("label", json!(m.label)),
-                    ("pricing", json!(m.pricing)),
-                    ("input_modalities", json!(m.input_modalities)),
-                    ("output_modalities", json!(m.output_modalities)),
-                ] {
-                    if !value.is_null() {
-                        row.insert(key.into(), value);
-                    }
-                }
-                (&m.name, row)
-            })
-            .collect();
+        let rows: BTreeMap<_, _> = models.iter().map(|m| (&m.name, Row::of(m))).collect();
         if let Ok(bytes) = serde_json::to_vec(&rows)
             && bytes.len() <= 1 << 20
         {
@@ -207,26 +217,35 @@ impl Routes {
         );
     }
 
-    pub(super) async fn openrouter_status(&self, def: &Definition) -> Value {
+    pub(super) async fn openrouter_status(&self, def: &Definition) -> AuthStatus {
         let status = async {
             let resolved = self.credentials.resolve(&def.id, None).await.ok()?;
             resolved.credential.as_ref()?;
             let facts = def.facts(def.preset_or_custom().style, &resolved);
             let (request, _) = limits::usage_request(&facts, None, None)?;
-            match self.exchange(request, 4000).await {
-                Ok((401 | 403, _)) => {
-                    Some(json!({"auth_state":"rejected","is_authenticated":false}))
+            Some(match self.exchange(request, 4000).await {
+                Ok((401 | 403, _)) => AuthStatus::new(AuthState::Rejected, false),
+                Ok((200..=299, body)) if describes_key(&body) => {
+                    AuthStatus::new(AuthState::Verified, true)
                 }
-                Ok((200..=299, body)) if body["data"].is_object() => {
-                    Some(json!({"auth_state":"verified","is_authenticated":true}))
-                }
-                _ => Some(json!({"auth_state":"degraded","is_authenticated":true})),
-            }
+                _ => AuthStatus::new(AuthState::Degraded, true),
+            })
         }
         .await
         .unwrap_or_else(unknown_status);
         self.cache_status(def, status)
     }
+}
+
+/// Whether an answer about a key has the facts of the key.
+fn describes_key(body: &str) -> bool {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Reply {
+        #[serde(deserialize_with = "fields")]
+        data: Option<Map<String, Value>>,
+    }
+    foreign::read::<Reply>(body).is_ok_and(|reply| reply.data.is_some())
 }
 
 #[cfg(test)]
@@ -370,7 +389,7 @@ mod tests {
         assert_eq!(model.output_limit, Some(4096));
         assert_eq!(model.tool_call, Some(true));
         assert_eq!(model.reasoning, Some(true));
-        assert_eq!(model.pricing.unwrap()["input"], 2.0);
+        assert_eq!(model.pricing.unwrap().input, 2.0);
     }
 
     #[tokio::test]

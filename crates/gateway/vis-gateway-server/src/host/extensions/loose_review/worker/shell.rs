@@ -2,9 +2,10 @@
 
 use super::{Access, Launch};
 use crate::{
-    host::extensions::package::sdk_response,
+    host::extensions::package::gateway_call::{GatewayCall, sdk_response, shaped},
     server::{NativeClock, NativeRandom},
 };
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     fs, io,
@@ -13,10 +14,8 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use vis_gateway_core::{
-    ApiError,
-    services::{ShellCall, ShellStart},
-};
+use vis_contract::shell::{ShellStart, ShellStatus, Stdin};
+use vis_gateway_core::{ApiError, services::ShellCall};
 #[cfg(unix)]
 use vis_guest::jail::Jail;
 use vis_guest::jail::files::{Authority, Identity};
@@ -178,6 +177,90 @@ impl Launcher for ShellJail {
     }
 }
 
+/// The options of `shell_service` in `extension-host.json`.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ShellOptions {
+    cwd: Option<String>,
+    env: Option<Map<String, Value>>,
+    wait_ms: u64,
+    shell_id: Option<String>,
+    read_only: Option<Vec<String>>,
+    read_write: Option<Vec<String>>,
+    stdin: Option<Stdin>,
+    is_tty: Option<bool>,
+    is_stdin_open: Option<bool>,
+    timeout_ms: Option<u64>,
+}
+
+impl ShellOptions {
+    /// The start of a jailed shell. The worker has its grants, so it cannot ask for others.
+    fn start(self, command: String) -> Result<ShellStart, String> {
+        let is_empty = |paths: &Option<Vec<String>>| paths.as_ref().is_none_or(Vec::is_empty);
+        if !is_empty(&self.read_only) || !is_empty(&self.read_write) {
+            return Err(GRANTS.into());
+        }
+        own_place(
+            self.cwd.as_deref(),
+            self.env.is_none_or(|env| env.is_empty()),
+        )?;
+        Ok(ShellStart {
+            id: self.shell_id,
+            stdin: self.stdin,
+            is_tty: self.is_tty.unwrap_or_default(),
+            is_stdin_open: self.is_stdin_open.unwrap_or_default(),
+            timeout: self.timeout_ms.map(seconds),
+            ..ShellStart::new(command)
+        })
+    }
+}
+
+/// The options of `process_service` in `extension-host.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProcessOptions {
+    dir: Option<String>,
+    env: Option<Map<String, Value>>,
+    timeout_ms: Option<u64>,
+}
+
+/// What a service reads in a Shell row. The row goes to the worker as the actor wrote it.
+#[derive(Deserialize)]
+struct Task {
+    id: String,
+    status: ShellStatus,
+}
+
+impl Task {
+    fn read(row: &Value) -> Result<Self, String> {
+        Self::deserialize(row).map_err(|_| "No Shell task ID.".into())
+    }
+
+    fn is_running(&self) -> bool {
+        self.status == ShellStatus::Running
+    }
+}
+
+#[derive(Deserialize)]
+struct TaskList {
+    shell: Vec<Value>,
+}
+
+const GRANTS: &str = "A loose extension shell uses only the worker's declared grants.";
+
+/// The shell of a loose worker starts in its scratch with the environment of the worker.
+fn own_place(dir: Option<&str>, is_env_empty: bool) -> Result<(), String> {
+    if dir.is_none_or(str::is_empty) && is_env_empty {
+        Ok(())
+    } else {
+        Err(GRANTS.into())
+    }
+}
+
+fn seconds(ms: u64) -> f64 {
+    std::time::Duration::from_millis(ms).as_secs_f64()
+}
+
 struct Limits;
 impl Authority for Limits {
     fn policy(&self) -> Policy {
@@ -288,283 +371,177 @@ impl Shells {
         })
     }
 
-    fn run(
-        &self,
-        command: String,
-        opts: &Value,
-        id: &str,
-        wait: u64,
-        cancel: &CallbackCancel,
-    ) -> Result<Value, String> {
+    /// Start a jailed shell and wait for its end, up to `wait` milliseconds.
+    fn run(&self, start: ShellStart, wait: u64, cancel: &CallbackCancel) -> Result<Value, String> {
         if self.session.is_empty() {
             return Err("This session has no shell jail policy.".into());
         }
-        let mut start = Map::new();
-        for (key, value) in [
-            ("command", json!(command)),
-            ("is_jailed", json!(true)),
-            ("id", opts[id].clone()),
-            ("stdin", opts.get("stdin").cloned().unwrap_or_default()),
-            ("is_tty", opts.get("is_tty").cloned().unwrap_or_default()),
-            (
-                "is_stdin_open",
-                opts.get("is_stdin_open").cloned().unwrap_or_default(),
-            ),
-            (
-                "timeout",
-                opts.get("timeout_ms")
-                    .and_then(Value::as_u64)
-                    .map_or(Value::Null, |ms| {
-                        json!(std::time::Duration::from_millis(ms).as_secs_f64())
-                    }),
-            ),
-        ] {
-            if !value.is_null() {
-                start.insert(key.to_owned(), value);
-            }
+        let start = ShellStart {
+            is_jailed: true,
+            ..start
+        };
+        if !start.is_valid() {
+            return Err("Check the Shell options.".into());
         }
-        let start: ShellStart = serde_json::from_value(Value::Object(start))
-            .ok()
-            .filter(ShellStart::is_valid)
-            .ok_or("Check the Shell options.")?;
-        let mut row = self
+        let row = self
             .call(ShellCall::Start(start), cancel)
-            .map_err(message)?;
-        if wait > 0 && row["status"] == "running" {
-            let id = row["id"]
-                .as_str()
-                .ok_or_else(|| "No Shell task ID.".to_owned())?;
-            row = self
-                .call(
-                    ShellCall::Read {
-                        id: id.into(),
-                        wait_ms: wait,
-                    },
-                    cancel,
-                )
-                .map_err(message)?;
+            .map_err(|error| message(&error))?;
+        if wait == 0 {
+            return Ok(row);
         }
-        Ok(row)
+        let task = Task::read(&row)?;
+        if !task.is_running() {
+            return Ok(row);
+        }
+        self.read(task.id, wait, cancel)
+    }
+
+    fn read(&self, id: String, wait_ms: u64, cancel: &CallbackCancel) -> Result<Value, String> {
+        self.call(ShellCall::Read { id, wait_ms }, cancel)
+            .map_err(|error| message(&error))
     }
 
     pub fn service(
         &self,
         access: &Access,
         service: &str,
-        payload: &Value,
+        payload: Value,
         cancel: &CallbackCancel,
     ) -> Result<Value, String> {
-        if service == "shell" {
-            let Some([command, opts]) = payload.as_array().map(Vec::as_slice) else {
-                return Err("Give a shell command and absolute paths for shell grants.".into());
-            };
-            let command = self.command(access, command)?;
-            check_opts(opts, &["cwd", "read_write", "read_only", "env"])?;
-            let row = self.run(
-                command,
-                opts,
-                "shell_id",
-                opts["wait_ms"].as_u64().unwrap_or_default().min(30_000),
-                cancel,
-            )?;
-            return Ok(service_shape(row));
-        }
-        if service == "process" {
-            let Some([vector, options]) = payload.as_array().map(Vec::as_slice) else {
-                return Err("Give a command argument vector and an options map.".into());
-            };
-            let (raw, args) = vector
-                .as_array()
-                .filter(|args| args.len() <= 256)
-                .and_then(|args| args.split_first())
-                .ok_or("Give a command argument vector and an options map.")?;
-            let raw = raw.as_str().ok_or("Give an executable name.")?;
-            let name = Path::new(raw)
-                .file_name()
-                .and_then(|part| part.to_str())
-                .ok_or("Give an executable name.")?;
-            let path = access.program(name)?;
-            let args = args
-                .iter()
-                .map(|arg| {
-                    arg.as_str()
-                        .filter(|text| !text.contains('\0'))
-                        .map(str::to_owned)
-                        .ok_or("Give literal command arguments.")
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let command = invocation(path, &args, cfg!(windows));
-            check_opts(options, &["dir", "env"])?;
-            let wait = options["timeout_ms"]
-                .as_u64()
-                .filter(|value| *value > 0)
-                .unwrap_or(30_000)
-                .min(600_000);
-            let row = self.run(
-                command,
-                &json!({"timeout_ms":wait}),
-                "shell_id",
-                wait,
-                cancel,
-            )?;
-            let mut row = service_shape(row);
-            row["command"] = vector.clone();
-            return Ok(row);
-        }
-        let id = if service == "shell-list" {
-            ""
-        } else if matches!(service, "shell-wait" | "shell-logs" | "shell-send") {
-            payload[0].as_str().ok_or("Use a Shell task ID.")?
-        } else {
-            payload.as_str().ok_or("Use a Shell task ID.")?
-        };
-        let resolve = || {
-            self.call(
-                ShellCall::Read {
-                    id: id.into(),
-                    wait_ms: 0,
-                },
-                cancel,
-            )
-            .map_err(message)
-            .and_then(|value| {
-                value["id"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or("No Shell task ID.".into())
-            })
-        };
-        let result = match service {
+        const NO_ID: &str = "Use a Shell task ID.";
+        let named = |payload| serde_json::from_value::<String>(payload).map_err(|_| NO_ID);
+        let resolve = |id| Task::read(&self.read(id, 0, cancel)?).map(|task| task.id);
+        match service {
+            "shell" => self.shell(access, payload, cancel),
+            "process" => self.process(access, payload, cancel),
             "shell-list" => {
-                return self
+                let rows = self
                     .call(ShellCall::List, cancel)
-                    .map_err(message)
-                    .map(|mut row| {
-                        Value::Array(
-                            row["shell"]
-                                .as_array_mut()
-                                .into_iter()
-                                .flatten()
-                                .map(|value| service_shape(value.take()))
-                                .collect(),
-                        )
-                    });
+                    .map_err(|error| message(&error))?;
+                let rows: TaskList = serde_json::from_value(rows).map_err(|_| "No Shell list.")?;
+                Ok(rows.shell.into_iter().map(service_shape).collect())
             }
-            "shell-attach" => self
-                .call(
-                    ShellCall::Read {
-                        id: id.into(),
-                        wait_ms: 0,
-                    },
-                    cancel,
-                )
-                .map(|value| {
-                    if value["status"] == "running" {
-                        value
-                    } else {
-                        Value::Null
-                    }
-                }),
-            "shell-wait" => self.call(
-                ShellCall::Read {
-                    id: id.into(),
-                    wait_ms: seconds(&payload[1]),
-                },
-                cancel,
-            ),
+            "shell-attach" => {
+                let id = named(payload)?;
+                match self.call(ShellCall::Read { id, wait_ms: 0 }, cancel) {
+                    Ok(row) if Task::read(&row)?.is_running() => Ok(service_shape(row)),
+                    Ok(_) => Ok(Value::Null),
+                    Err(error) if error.status == 404 => Ok(Value::Null),
+                    Err(error) => Err(message(&error)),
+                }
+            }
+            "shell-wait" => {
+                let (id, wait): (String, f64) =
+                    serde_json::from_value(payload).map_err(|_| NO_ID)?;
+                let wait = (wait.clamp(0.0, 30.0) * 1000.0) as u64;
+                self.read(id, wait, cancel).map(service_shape)
+            }
             "shell-logs" => {
-                return self
-                    .call(
-                        ShellCall::Logs {
-                            id: resolve()?,
-                            options: payload[1].as_object().cloned().unwrap_or_default(),
-                        },
-                        cancel,
-                    )
-                    .map_err(message);
+                let (id, options) = serde_json::from_value(payload).map_err(|_| NO_ID)?;
+                let id = resolve(id)?;
+                self.call(ShellCall::Logs { id, options }, cancel)
+                    .map_err(|error| message(&error))
             }
             "shell-send" => {
-                return self
-                    .call(
-                        ShellCall::input(resolve()?, &payload[1])
-                            .ok_or("Give valid Shell input.")?,
-                        cancel,
-                    )
-                    .map_err(message);
+                let (id, input): (_, Value) = serde_json::from_value(payload).map_err(|_| NO_ID)?;
+                let input = ShellCall::input(resolve(id)?, &input);
+                self.call(input.ok_or("Give valid Shell input.")?, cancel)
+                    .map_err(|error| message(&error))
             }
             "shell-cancel" => {
-                return Ok(json!(resolve().is_ok_and(|id| {
+                let id = resolve(named(payload)?);
+                Ok(json!(id.is_ok_and(|id| {
                     self.call(ShellCall::Stop { id }, cancel).is_ok()
-                })));
+                })))
             }
-            _ => return Err("This Shell operation is not available.".into()),
-        };
-        if service == "shell-attach" && result.as_ref().is_err_and(|error| error.status == 404) {
-            return Ok(Value::Null);
+            _ => Err("This Shell operation is not available.".into()),
         }
-        result.map(service_shape).map_err(message)
     }
 
-    pub fn route(
+    fn shell(
         &self,
         access: &Access,
-        payload: &Value,
+        payload: Value,
         cancel: &CallbackCancel,
     ) -> Result<Value, String> {
-        let path = payload["route"].as_str().ok_or("Use a Shell route.")?;
-        let (session, tail) = path
-            .strip_prefix("/v1/sessions/")
-            .and_then(|path| path.split_once('/'))
-            .ok_or("Use a Shell route.")?;
-        if session != self.session || session.is_empty() {
-            return Ok(sdk_response(Err(problem(
-                403,
-                "forbidden-session",
-                "Use the extension's bound session.",
-            ))));
+        let (command, options): (Value, Value) = serde_json::from_value(payload)
+            .map_err(|_| "Give a shell command and absolute paths for shell grants.")?;
+        let command = self.command(access, &command)?;
+        let options: ShellOptions = shaped(options).ok_or("Check the Shell options.")?;
+        let wait = options.wait_ms.min(30_000);
+        self.run(options.start(command)?, wait, cancel)
+            .map(service_shape)
+    }
+
+    fn process(
+        &self,
+        access: &Access,
+        payload: Value,
+        cancel: &CallbackCancel,
+    ) -> Result<Value, String> {
+        const USE: &str = "Give a command argument vector and an options map.";
+        let (vector, options): (Vec<String>, Value) =
+            serde_json::from_value(payload).map_err(|_| USE)?;
+        let options: ProcessOptions = shaped(options).ok_or(USE)?;
+        let (program, args) = vector
+            .split_first()
+            .filter(|_| vector.len() <= 256)
+            .ok_or(USE)?;
+        let name = Path::new(program)
+            .file_name()
+            .and_then(|part| part.to_str())
+            .ok_or("Give an executable name.")?;
+        let path = access.program(name)?;
+        if args.iter().any(|text| text.contains('\0')) {
+            return Err("Give literal command arguments.".into());
         }
-        let method = payload["method"]
-            .as_str()
-            .unwrap_or_default()
-            .to_ascii_uppercase();
-        let body = || {
-            payload
-                .get("body")
-                .cloned()
-                .or_else(|| {
-                    payload["body_json"]
-                        .as_str()
-                        .and_then(|text| serde_json::from_str(text).ok())
-                })
-                .unwrap_or_default()
+        own_place(
+            options.dir.as_deref(),
+            options.env.is_none_or(|env| env.is_empty()),
+        )?;
+        let wait = options.timeout_ms.filter(|ms| *ms > 0);
+        let wait = wait.unwrap_or(30_000).min(600_000);
+        let start = ShellStart {
+            timeout: Some(seconds(wait)),
+            ..ShellStart::new(invocation(path, args, cfg!(windows)))
         };
-        if method == "POST" && matches!(tail, "shell" | "bash") {
-            let body = body();
-            let command = self.command(access, &body["command"])?;
-            check_opts(&body, &["cwd", "env"])?;
-            if let Err(error) = writable_paths(&self.writable, &body) {
-                return Ok(sdk_response(Err(error)));
+        let mut row = service_shape(self.run(start, wait, cancel)?);
+        if let Some(fields) = row.as_object_mut() {
+            fields.insert("command".into(), json!(vector));
+        }
+        Ok(row)
+    }
+
+    /// Run a Shell route of the SDK in the jail of the worker.
+    pub(crate) fn route(
+        &self,
+        access: &Access,
+        call: GatewayCall,
+        cancel: &CallbackCancel,
+    ) -> Result<Value, String> {
+        let call = match call.shell(&self.session) {
+            Ok(ShellCall::Start(start)) => {
+                let command = self.command(access, &json!(start.command))?;
+                let env = start.env.as_ref();
+                own_place(start.cwd.as_deref(), env.is_none_or(|env| env.is_empty()))?;
+                if let Err(error) = writable_paths(&self.writable, &start) {
+                    return Ok(sdk_response(Err(error)));
+                }
+                let start = ShellStart {
+                    id: start.id,
+                    stdin: start.stdin,
+                    is_tty: start.is_tty,
+                    is_stdin_open: start.is_stdin_open,
+                    timeout: start.timeout,
+                    ..ShellStart::new(command)
+                };
+                let row = self.run(start, 0, cancel)?;
+                return Ok(sdk_response(Ok((200, row))));
             }
-            return self
-                .run(command, &body, "id", 0, cancel)
-                .map(|row| sdk_response(Ok((200, row))));
-        }
-        let query = |name: &str| {
-            payload["query"]
-                .as_str()
-                .unwrap_or_default()
-                .split('&')
-                .filter_map(|pair| pair.split_once('='))
-                .find_map(|(key, value)| (key == name).then(|| value.to_owned()))
+            call => call,
         };
-        let call = match ShellCall::route(&method, tail, query, || {
-            let body = body();
-            Ok(if body.is_null() { json!({}) } else { body })
-        }) {
-            Ok(call) => call,
-            Err(error) => return Ok(sdk_response(Err(error))),
-        };
-        Ok(sdk_response(self.call(call, cancel).map(|row| (200, row))))
+        let row = call.and_then(|call| self.call(call, cancel));
+        Ok(sdk_response(row.map(|row| (200, row))))
     }
 
     pub(super) fn command(&self, access: &Access, value: &Value) -> Result<String, String> {
@@ -580,11 +557,8 @@ impl Shells {
     }
 }
 
-fn message(error: ApiError) -> String {
-    error.envelope()["error"]["message"]
-        .as_str()
-        .unwrap_or("The Shell request failed.")
-        .into()
+fn message(error: &ApiError) -> String {
+    error.message().to_owned()
 }
 
 fn problem(status: u16, code: &'static str, message: &'static str) -> ApiError {
@@ -603,7 +577,7 @@ fn service_shape(mut value: Value) -> Value {
 
 /// Accept `allow_read_write` only for a jailed shell and only under a root that the worker
 /// can already write: its scratch or a declared read-write grant.
-fn writable_paths(roots: &[PathBuf], body: &Value) -> Result<Vec<PathBuf>, ApiError> {
+fn writable_paths(roots: &[PathBuf], start: &ShellStart) -> Result<Vec<PathBuf>, ApiError> {
     let denied = || {
         problem(
             403,
@@ -611,19 +585,17 @@ fn writable_paths(roots: &[PathBuf], body: &Value) -> Result<Vec<PathBuf>, ApiEr
             "The SDK caller does not have permission for this operation.",
         )
     };
-    let paths = match &body["allow_read_write"] {
-        Value::Null => return Ok(vec![]),
-        Value::Array(paths) if paths.is_empty() => return Ok(vec![]),
-        Value::Array(paths) => paths,
-        _ => return Err(denied()),
-    };
-    if body["is_jailed"] != true {
+    if start.allow_read_write.is_empty() {
+        return Ok(vec![]);
+    }
+    if !start.is_jailed {
         return Err(denied());
     }
-    paths
+    start
+        .allow_read_write
         .iter()
         .map(|path| {
-            let path = Path::new(path.as_str().ok_or_else(denied)?);
+            let path = Path::new(path);
             let child = path
                 .is_absolute()
                 .then(|| path.canonicalize().ok())
@@ -636,24 +608,6 @@ fn writable_paths(roots: &[PathBuf], body: &Value) -> Result<Vec<PathBuf>, ApiEr
                 .ok_or_else(denied)
         })
         .collect()
-}
-
-fn check_opts(opts: &Value, denied: &[&str]) -> Result<(), String> {
-    let present = |value: &Value| match value {
-        Value::Null => false,
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(fields) => !fields.is_empty(),
-        Value::String(value) => !value.is_empty(),
-        _ => true,
-    };
-    if !opts.is_object() || denied.iter().any(|key| present(&opts[*key])) {
-        return Err("A loose extension shell uses only the worker's declared grants.".into());
-    }
-    Ok(())
-}
-
-fn seconds(seconds: &Value) -> u64 {
-    (seconds.as_f64().unwrap_or_default().clamp(0.0, 30.0) * 1000.0) as u64
 }
 
 pub(super) fn quote(text: &str) -> String {
@@ -821,10 +775,13 @@ mod write_tests {
         }
         let roots = [scratch.clone(), grant.clone()];
         let ask = |jailed: bool, paths: &[&Path]| {
-            writable_paths(
-                &roots,
-                &json!({"is_jailed": jailed, "allow_read_write": paths}),
-            )
+            let paths = paths.iter().map(|path| path.to_string_lossy());
+            let start = ShellStart {
+                is_jailed: jailed,
+                allow_read_write: paths.map(Into::into).collect(),
+                ..ShellStart::new("true")
+            };
+            writable_paths(&roots, &start)
         };
         let scratch_child = scratch.join("child");
         let accepted = ask(true, &[&scratch_child, &grant]);
@@ -837,8 +794,40 @@ mod write_tests {
         for refused in [outside, escape, trusted, relative] {
             let error = refused.unwrap_err();
             assert_eq!(error.status, 403);
-            assert_eq!(error.envelope()["error"]["type"], "permission-denied");
+            assert_eq!(error.fields()["type"], "permission-denied");
         }
-        assert!(writable_paths(&roots, &json!({"allow_read_write": []})).is_ok());
+        assert!(writable_paths(&roots, &ShellStart::new("true")).is_ok());
+    }
+
+    #[test]
+    fn a_loose_shell_takes_no_place_and_no_grants_from_the_options() {
+        let start = |options: Value| {
+            let options: ShellOptions = shaped(options).ok_or("shape")?;
+            options.start("true".into())
+        };
+        let options = json!({"cwd":null,"env":{},"read_only":[],"read_write":null,
+            "shell_id":"b1","wait_ms":5,"stdin":"hi","is_tty":true,"timeout_ms":1500});
+        let shell = start(options).unwrap();
+        assert_eq!(
+            (shell.id.as_deref(), shell.timeout),
+            (Some("b1"), Some(1.5))
+        );
+        assert!(shell.is_tty && !shell.is_stdin_open);
+        for refused in [
+            json!({"cwd":"/tmp"}),
+            json!({"env":{"A":"1"}}),
+            json!({"read_only":["/tmp"]}),
+            json!({"read_write":["/tmp"]}),
+        ] {
+            assert_eq!(start(refused).unwrap_err(), GRANTS);
+        }
+        for wrong in [
+            json!({"cwd":5}),
+            json!({"read_write":"/tmp"}),
+            json!({"is_jailed":false}),
+            json!([null]),
+        ] {
+            assert_eq!(start(wrong).unwrap_err(), "shape");
+        }
     }
 }

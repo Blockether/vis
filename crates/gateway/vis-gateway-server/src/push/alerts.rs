@@ -1,10 +1,11 @@
 //! Send alerts for new operator events, not journal replay.
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::Arc;
+use vis_contract::content::{self, Block};
 use vis_events::{Event, Kind};
 use vis_gateway_core::{
     Gateway,
-    devices::{Alert, answer_banner, question_banner},
+    devices::{Alert, AlertData, answer_banner, question_banner},
 };
 
 pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
@@ -23,18 +24,27 @@ pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
     let spawner = gateway.ports().spawner.clone();
     spawner.spawn(Box::pin(async move {
         let services = gateway.services();
-        let Some(host) = &services.devices else { return };
+        let Some(host) = &services.devices else {
+            return;
+        };
         let Some(sender) = host.sender() else { return };
-        let Ok(devices) = host.devices().await else { return };
-        if devices.is_empty() || host.status().await.is_ok_and(|s| s["is_available"] != true) {
+        let Ok(devices) = host.devices().await else {
+            return;
+        };
+        if devices.is_empty() || host.status().await.is_ok_and(|s| !s.is_available) {
             return;
         }
         let sid = event.sid();
         let wire = event.as_wire();
-        let gateway_id = gateway.instance_id();
         let alert = if input {
-            let (title, body) = question_banner(&wire["view"]);
-            let data = json!({"session_id":sid,"view_id":wire["view"]["id"],"type":"view.open","gateway_id":gateway_id});
+            let form = &wire["view"];
+            let (title, body) =
+                question_banner(form["title"].as_str(), form["description"].as_str());
+            let data = AlertData::ViewOpen {
+                session_id: sid.to_owned(),
+                view_id: wire["view"]["id"].as_str().map(str::to_owned),
+                gateway_id: gateway.instance_id().to_owned(),
+            };
             Alert { title, body, data }
         } else {
             if quiet(&gateway, sid, wire).await {
@@ -61,7 +71,7 @@ async fn turn_alert(gateway: &Gateway, sid: &str, kind: Kind, wire: &Value) -> A
     let answer = if kind == Kind::TurnInterrupted {
         wire["error"].as_str().unwrap_or_default().to_owned()
     } else {
-        vis_codec::wire::text_projection(&wire["content"])
+        content::text(&Block::read_all(wire["content"].clone()).unwrap_or_default())
     };
     let failed = kind != Kind::TurnCompleted;
     let (title, body) = answer_banner(title.as_deref(), Some(&answer), failed);
@@ -72,7 +82,12 @@ async fn turn_alert(gateway: &Gateway, sid: &str, kind: Kind, wire: &Value) -> A
     } else {
         "completed"
     };
-    let data = json!({"session_id":sid,"turn_id":wire["turn_id"],"status":status,"type":"turn.end","gateway_id":gateway.instance_id()});
+    let data = AlertData::TurnEnd {
+        session_id: sid.to_owned(),
+        turn_id: wire["turn_id"].as_str().map(str::to_owned),
+        status,
+        gateway_id: gateway.instance_id().to_owned(),
+    };
     Alert { title, body, data }
 }
 

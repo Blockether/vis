@@ -1,10 +1,14 @@
 //! Keep reviewed extension workers in the scope that admitted them.
 
 use super::*;
-use crate::host::extensions::{Installed as Workers, InstalledContext};
+use crate::host::extensions::{
+    Installed as Workers, InstalledContext,
+    package::manifest::{App, Declaration, Placement},
+};
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
 use vis_codec::future::BoxFuture;
+use vis_contract::view::SessionSurface;
 use vis_gateway_core::{
     services::ApiFuture,
     store::SettingOwner,
@@ -56,7 +60,7 @@ impl Drop for ScopeRow {
 
 pub(super) struct Catalog {
     pub workers: Arc<Workers>,
-    pub declarations: Vec<Value>,
+    pub declarations: Vec<Declaration>,
     pub failed: Vec<crate::host::extensions::LoadFailure>,
     pub attachments: AttachmentOwner,
     pub prompts: Lock<Option<Vec<prompt::Extension>>>,
@@ -92,7 +96,7 @@ impl Catalog {
             let names: Vec<_> = self
                 .declarations
                 .iter()
-                .filter_map(|row| row.get("name")?.as_str())
+                .map(|row| &row.name)
                 .filter(|name| self.workers.project_names.contains(*name) == project)
                 .collect();
             let failed = self
@@ -123,10 +127,10 @@ pub(super) fn context_digest(catalog: Option<&Catalog>) -> Value {
     catalog.map_or_else(|| extension_digest(&[]), |row| row.context_digest.clone())
 }
 
-fn extension_digest(declarations: &[Value]) -> Value {
+fn extension_digest(declarations: &[Declaration]) -> Value {
     let aliases: BTreeSet<_> = declarations
         .iter()
-        .filter_map(Workers::advertised_alias)
+        .filter_map(|row| Workers::advertised_alias(row))
         .collect();
     json!({"active_count": declarations.len(), "aliases": aliases})
 }
@@ -309,11 +313,10 @@ fn expire(
 }
 
 /// The names of the reviewed rows that are packages, not loose files.
-fn approved_names(rows: &[(Value, bool)]) -> BTreeSet<String> {
+fn approved_names(rows: &[(Declaration, bool)]) -> BTreeSet<String> {
     rows.iter()
         .filter(|(_, loose)| !loose)
-        .filter_map(|(row, _)| row.get("name").and_then(Value::as_str))
-        .map(str::to_owned)
+        .map(|(row, _)| row.name.clone())
         .collect()
 }
 
@@ -619,7 +622,7 @@ impl Installed {
         owner: Option<&Path>,
         resources: &Path,
         realm: ConfigSources,
-    ) -> (BTreeMap<String, (String, Value)>, bool) {
+    ) -> (BTreeMap<String, (String, Declaration)>, bool) {
         let mut catalog = BTreeMap::new();
         let mut complete = !self.packages.is_empty();
         for package in &self.packages {
@@ -636,10 +639,8 @@ impl Installed {
             };
             complete &= whole;
             let runtime = &package.descriptor().id;
-            catalog.extend(rows.into_iter().filter_map(|(row, _)| {
-                let name = row.get("name")?.as_str()?.to_owned();
-                Some((name, (runtime.clone(), row)))
-            }));
+            let rows = rows.into_iter();
+            catalog.extend(rows.map(|(row, _)| (row.name.clone(), (runtime.clone(), row))));
         }
         (catalog, complete)
     }
@@ -722,7 +723,7 @@ impl Installed {
                 && catalog
                     .declarations
                     .iter()
-                    .any(|row| row["name"] == call.extension)
+                    .any(|row| row.name == call.extension)
             {
                 return Ok(catalog.workers.reopen_app(call, None, None).await);
             }
@@ -731,28 +732,21 @@ impl Installed {
     }
 }
 
-fn app_launcher(
-    app: &Value,
-    extension: &str,
-    role: &str,
-    workers: &Workers,
-) -> Option<AppLauncher> {
-    let key = app.get("key")?.as_str()?;
-    if app.get("placement").and_then(Value::as_str) != Some("session")
-        || app.pointer("/surfaces/session").and_then(Value::as_str) == Some("off")
-        || app
-            .get("roles")
-            .and_then(Value::as_array)
-            .is_some_and(|roles| !roles.iter().any(|one| one == role))
-        || !workers.has_app(extension, key)
+fn app_launcher(app: &App, extension: &str, role: &str, workers: &Workers) -> Option<AppLauncher> {
+    let surface = app.surfaces.as_ref().and_then(|row| row.session);
+    let roles = app.roles.as_ref();
+    if app.placement != Placement::Session
+        || surface == Some(SessionSurface::Off)
+        || roles.is_some_and(|roles| !roles.iter().any(|one| one == role))
+        || !workers.has_app(extension, &app.key)
     {
         return None;
     }
     Some(AppLauncher {
         extension: extension.into(),
-        key: key.into(),
-        title: app.get("title")?.as_str()?.into(),
-        icon: app.get("icon").and_then(Value::as_str).map(str::to_owned),
+        key: app.key.clone(),
+        title: app.title.clone(),
+        icon: app.icon.clone(),
     })
 }
 
@@ -782,13 +776,8 @@ impl ViewHost for Installed {
                 .iter()
                 .flat_map(|declaration| {
                     let workers = &catalog.workers;
-                    let extension = declaration.get("name").and_then(Value::as_str);
-                    declaration
-                        .get("apps")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(move |app| app_launcher(app, extension?, role, workers))
+                    let apps = declaration.apps.iter();
+                    apps.filter_map(move |app| app_launcher(app, &declaration.name, role, workers))
                 })
                 .collect())
         })

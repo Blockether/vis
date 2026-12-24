@@ -3,6 +3,7 @@ use super::{failed, mobile};
 use ring::{rand, signature};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
+use vis_contract::push::FcmStatus;
 use vis_gateway_core::devices::{Alert, Verdict, usable_relay};
 use vis_llm_providers::ports::{BoxFuture, Headers, HttpPort, HttpRequest, Method};
 
@@ -42,22 +43,28 @@ impl Config {
         }
     }
 
-    fn missing(&self) -> Vec<&'static str> {
+    fn missing(&self) -> Vec<String> {
         [
             (self.key.is_none(), "service_account"),
             (self.email.is_none(), "client_email"),
             (self.project.is_none(), "project_id"),
         ]
         .into_iter()
-        .filter_map(|(absent, key)| absent.then_some(key))
+        .filter(|(absent, _)| *absent)
+        .map(|(_, key)| key.to_owned())
         .collect()
     }
 }
 
-pub(crate) fn status(home: &Path) -> Value {
+pub(crate) fn status(home: &Path) -> FcmStatus {
     let config = Config::read(home);
     let missing = config.missing();
-    json!({"is_available":missing.is_empty(),"project_id":config.project,"source":config.source,"missing":missing})
+    FcmStatus {
+        is_available: missing.is_empty(),
+        project_id: config.project,
+        source: config.source.map(str::to_owned),
+        missing,
+    }
 }
 
 async fn access(http: &dyn HttpPort, cache: &mobile::Token, config: &Config) -> Option<String> {
@@ -149,8 +156,7 @@ pub(super) fn send<'a>(
         if let Some(collapse) = alert.collapse_id() {
             android["collapse_key"] = json!(collapse);
         }
-        let data: serde_json::Map<String, Value> = alert
-            .data
+        let data: serde_json::Map<String, Value> = json!(alert.data)
             .as_object()
             .into_iter()
             .flatten()

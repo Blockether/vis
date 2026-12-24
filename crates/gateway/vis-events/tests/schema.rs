@@ -25,7 +25,7 @@ fn sample(kind: Kind) -> Value {
         TurnQueuedDeleted | TurnQueuedDrained | TurnStarted => json!({"turn_id":"t"}),
         Notification => json!({"text":"Ready", "level":"info", "scope":"session"}),
         ProviderLimitsChanged => json!({"provider_id":"p"}),
-        QueuePaused => json!({"reason":"wait", "held":1}),
+        QueuePaused => json!({"reason":"turn_failed", "held":1}),
         QueueResumed => json!({"is_auto":false}),
         SecretsStored => {
             json!({"origin":"tool", "secrets":[{"name":"GH", "kind":"github-pat", "source":"detected", "scope":"session", "hosts":null, "created_at":1}]})

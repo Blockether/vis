@@ -15,7 +15,10 @@ use crate::{
     auth::{Pkce, form, post_form},
     ports::{Headers, HttpRequest, Method},
 };
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::borrow::Cow;
+use vis_contract::foreign::{flag, given, integer, read, text, trimmed, word};
 
 /// The loopback port of the sign-in callback. `bailian-cli` registers this redirect.
 pub const CALLBACK_PORT: u16 = 12_345;
@@ -134,7 +137,7 @@ fn accept_json(mut request: HttpRequest) -> HttpRequest {
 }
 
 /// A saved Alibaba Cloud sign-in.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq, Serialize)]
 pub struct Session {
     pub access_token: String,
     pub refresh_token: String,
@@ -147,23 +150,37 @@ impl std::fmt::Debug for Session {
     }
 }
 
+/// The sign-in file, and the answer of the token service.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Reply<'a> {
+    #[serde(deserialize_with = "trimmed")]
+    access_token: Option<String>,
+    #[serde(deserialize_with = "trimmed")]
+    refresh_token: Option<String>,
+    #[serde(deserialize_with = "integer")]
+    expires_at_ms: Option<i64>,
+    #[serde(deserialize_with = "given")]
+    expires_in: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    token_type: Option<Value>,
+    #[serde(borrow, deserialize_with = "word")]
+    scope: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "text")]
+    error: Cow<'a, str>,
+}
+
 impl Session {
     pub fn file_bytes(&self) -> Vec<u8> {
-        json!({
-            "access_token": self.access_token,
-            "refresh_token": self.refresh_token,
-            "expires_at_ms": self.expires_at_ms,
-        })
-        .to_string()
-        .into_bytes()
+        serde_json::json!(self).to_string().into_bytes()
     }
 
     pub fn from_file(bytes: &[u8]) -> Option<Self> {
-        let v: Value = serde_json::from_slice(bytes).ok()?;
+        let saved: Reply<'_> = read(str::from_utf8(bytes).ok()?).ok()?;
         Some(Self {
-            access_token: text(&v, "access_token")?.into(),
-            refresh_token: text(&v, "refresh_token")?.into(),
-            expires_at_ms: v.get("expires_at_ms")?.as_i64()?,
+            access_token: saved.access_token?,
+            refresh_token: saved.refresh_token?,
+            expires_at_ms: saved.expires_at_ms?,
         })
     }
 
@@ -171,13 +188,6 @@ impl Session {
     pub const fn is_stale(&self, now_ms: i64) -> bool {
         now_ms >= self.expires_at_ms.saturating_sub(EARLY_MS)
     }
-}
-
-fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key)?
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
 }
 
 /// What a token answer means.
@@ -191,38 +201,36 @@ pub enum Grant {
 }
 
 /// Read a token answer. A refresh answer may keep the previous refresh token.
-pub fn parse_session(status: u16, v: &Value, previous: Option<&str>, now_ms: i64) -> Grant {
+pub fn parse_session(status: u16, body: &str, previous: Option<&str>, now_ms: i64) -> Grant {
+    let reply: Reply<'_> = read(body).unwrap_or_default();
     if !(200..300).contains(&status) {
-        let refused = matches!(status, 400 | 401 | 403)
-            && (status != 400 || v.get("error").and_then(Value::as_str) == Some("invalid_grant"));
+        let refused =
+            matches!(status, 401 | 403) || status == 400 && reply.error == "invalid_grant";
         return if refused {
             Grant::Rejected
         } else {
             Grant::Failed(status)
         };
     }
-    let expires_in = v.get("expires_in").and_then(|n| {
-        n.as_i64().or_else(|| {
-            n.as_str()
-                .and_then(|s| s.trim().parse::<f64>().ok())
-                .map(seconds)
-        })
-    });
-    let bearer = v.get("token_type").is_none_or(|kind| {
+    let expires_in = match reply.expires_in {
+        Some(Value::String(text)) => text.trim().parse::<f64>().ok().map(seconds),
+        value => value.and_then(|value| value.as_i64()),
+    };
+    let bearer = reply.token_type.is_none_or(|kind| {
         kind.as_str()
-            .is_some_and(|k| k.eq_ignore_ascii_case("bearer"))
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("bearer"))
     });
-    let granted = v.get("scope").and_then(Value::as_str).is_none_or(|scope| {
+    let granted = reply.scope.is_none_or(|scope| {
         SCOPE
             .split(' ')
             .all(|want| scope.split_whitespace().any(|have| have == want))
     });
-    let refresh = text(v, "refresh_token").or(previous);
-    match (text(v, "access_token"), refresh, expires_in) {
-        (Some(access), Some(refresh), Some(secs)) if secs > 0 && bearer && granted => {
+    let refresh = reply.refresh_token.or_else(|| previous.map(str::to_owned));
+    match (reply.access_token, refresh, expires_in) {
+        (Some(access_token), Some(refresh_token), Some(secs)) if secs > 0 && bearer && granted => {
             Grant::Session(Session {
-                access_token: access.into(),
-                refresh_token: refresh.into(),
+                access_token,
+                refresh_token,
                 expires_at_ms: now_ms.saturating_add(secs.saturating_mul(1000)),
             })
         }
@@ -239,27 +247,50 @@ fn seconds(n: f64) -> i64 {
     if n.is_finite() { n as i64 } else { 0 }
 }
 
+/// An exchange answer. The service writes the keys in two forms.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StsReply {
+    #[serde(rename = "Success", deserialize_with = "flag")]
+    success: Option<bool>,
+    #[serde(rename = "AccessKeyId", deserialize_with = "trimmed")]
+    id: Option<String>,
+    #[serde(rename = "accessKeyId", deserialize_with = "trimmed")]
+    lower_id: Option<String>,
+    #[serde(rename = "AccessKeySecret", deserialize_with = "trimmed")]
+    secret: Option<String>,
+    #[serde(rename = "accessKeySecret", deserialize_with = "trimmed")]
+    lower_secret: Option<String>,
+    #[serde(rename = "SecurityToken", deserialize_with = "trimmed")]
+    token: Option<String>,
+    #[serde(rename = "securityToken", deserialize_with = "trimmed")]
+    lower_token: Option<String>,
+    #[serde(rename = "Expiration", deserialize_with = "trimmed")]
+    ends: Option<String>,
+    #[serde(rename = "expiration", deserialize_with = "trimmed")]
+    lower_ends: Option<String>,
+}
+
 /// The STS key of an exchange answer, and the wall time when it ends. A refusal
 /// gives its HTTP status.
-pub fn parse_sts(status: u16, v: &Value, now_ms: i64) -> Result<(AccessKey, i64), u16> {
-    if !(200..300).contains(&status) || v.get("Success") == Some(&Value::Bool(false)) {
-        return Err(if (200..300).contains(&status) {
-            401
-        } else {
-            status
-        });
+pub fn parse_sts(status: u16, body: &str, now_ms: i64) -> Result<(AccessKey, i64), u16> {
+    let reply: StsReply = read(body).unwrap_or_default();
+    if !(200..300).contains(&status) {
+        return Err(status);
     }
-    let field = |upper: &str, lower: &str| text(v, upper).or_else(|| text(v, lower));
-    let id = field("AccessKeyId", "accessKeyId");
-    let secret = field("AccessKeySecret", "accessKeySecret");
-    let token = field("SecurityToken", "securityToken");
-    let ends = field("Expiration", "expiration").and_then(parse_utc);
-    match (id, secret, token, ends) {
-        (Some(id), Some(secret), Some(token), Some(ends)) if ends > now_ms => Ok((
+    if reply.success == Some(false) {
+        return Err(401);
+    }
+    let id = reply.id.or(reply.lower_id);
+    let secret = reply.secret.or(reply.lower_secret);
+    let security_token = reply.token.or(reply.lower_token);
+    let ends = reply.ends.or(reply.lower_ends);
+    match (id, secret, ends.as_deref().and_then(parse_utc)) {
+        (Some(id), Some(secret), Some(ends)) if security_token.is_some() && ends > now_ms => Ok((
             AccessKey {
-                id: id.into(),
-                secret: secret.into(),
-                security_token: Some(token.into()),
+                id,
+                secret,
+                security_token,
             },
             ends,
         )),

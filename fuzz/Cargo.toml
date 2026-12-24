@@ -22,6 +22,7 @@ base64ct = { version = "=1.8.3", default-features = false, features = ["alloc"] 
 libfuzzer-sys = "=0.4.13"
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "preserve_order", "float_roundtrip"] }
 vis-codec = { path = "../crates/wire/vis-codec" }
+vis-contract = { path = "../crates/wire/vis-contract" }
 vis-crypto = { path = "../crates/wire/vis-crypto" }
 vis-gateway-core = { path = "../crates/gateway/vis-gateway-core" }
 

@@ -1,7 +1,8 @@
 //! Resolve static grant paths before the worker starts.
 
-use super::super::{bad, expand};
+use super::super::{bad, expand, manifest::Manifest};
 use crate::server::Canonical;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     io,
@@ -32,60 +33,69 @@ pub(in super::super) fn is_root(path: &str) -> bool {
     ROOTS.contains(&path)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantMode {
+    Read,
+    ReadWrite,
+}
+
+/// A checked file permission: a path that can be granted, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "Value")]
+pub struct Grant {
+    pub path: String,
+    pub mode: GrantMode,
+    pub reason: String,
+}
+
+impl TryFrom<Value> for Grant {
+    type Error = io::Error;
+
+    fn try_from(row: Value) -> io::Result<Self> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Row {
+            path: String,
+            mode: GrantMode,
+            reason: String,
+        }
+        if !row.is_object() {
+            return Err(invalid());
+        }
+        let Row { path, mode, reason } = Row::deserialize(row).map_err(|_| invalid())?;
+        let place = Path::new(&path);
+        let is_rooted = place.is_absolute()
+            || place.starts_with("~")
+            || root_tail(place).is_some()
+            || state_tail(place).is_some();
+        if !is_rooted || path.trim().is_empty() || reason.trim().is_empty() {
+            return Err(invalid());
+        }
+        Ok(Self { path, mode, reason })
+    }
+}
+
+impl std::fmt::Display for Grant {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mode = match self.mode {
+            GrantMode::Read => "read",
+            GrantMode::ReadWrite => "read_write",
+        };
+        write!(out, "{mode} {} ({})", self.path, self.reason)
+    }
+}
+
 /// The file permissions of the extension worker itself.
-pub(in super::super) fn rows(declaration: &Value) -> io::Result<&[Value]> {
-    let rows = list(declaration.get("permissions").and_then(|p| p.get("files")))?;
-    if rows.iter().any(|row| {
-        row["path"]
-            .as_str()
-            .map(Path::new)
-            .and_then(state_tail)
-            .is_some()
-    }) {
+pub(in super::super) fn rows(manifest: &Manifest) -> io::Result<&[Grant]> {
+    let rows = &manifest.permissions.files;
+    if rows
+        .iter()
+        .any(|row| state_tail(Path::new(&row.path)).is_some())
+    {
         return Err(bad(
             "Only a host program grant can name ${state}. The worker already owns its state directory.",
         ));
-    }
-    Ok(rows)
-}
-
-/// Check a list of file permission rows: path, mode and reason.
-pub(in crate::host::extensions) fn list(value: Option<&Value>) -> io::Result<&[Value]> {
-    let Some(value) = value else {
-        return Ok(&[]);
-    };
-    let rows = value
-        .as_array()
-        .ok_or_else(|| bad("Use a list of filesystem grants."))?;
-    for row in rows {
-        let map = row
-            .as_object()
-            .filter(|row| row.len() == 3)
-            .ok_or_else(invalid)?;
-        let path = map
-            .get("path")
-            .and_then(Value::as_str)
-            .filter(|p| !p.trim().is_empty())
-            .ok_or_else(invalid)?;
-        let path = Path::new(path);
-        if !path.is_absolute()
-            && !path.starts_with("~")
-            && root_tail(path).is_none()
-            && state_tail(path).is_none()
-        {
-            return Err(invalid());
-        }
-        if map
-            .get("reason")
-            .and_then(Value::as_str)
-            .is_none_or(|s| s.trim().is_empty())
-            || !matches!(
-                map.get("mode").and_then(Value::as_str),
-                Some("read" | "read_write")
-            )
-        {
-            return Err(invalid());
-        }
     }
     Ok(rows)
 }
@@ -102,39 +112,29 @@ fn invalid() -> io::Error {
 /// a cache, as the manual says. A session root grant must always be declared.
 /// Returns the undeclared host grants.
 pub(super) fn check_bound(
-    declaration: &Value,
+    manifest: &Manifest,
     requests: &[vis_guest::runtime::Object],
     host_paths: bool,
-) -> io::Result<Vec<Value>> {
+) -> io::Result<Vec<Grant>> {
     if requests.is_empty() {
         return Ok(Vec::new());
     }
-    let declared = rows(declaration)?;
+    let declared = rows(manifest)?;
     let mut host = Vec::new();
     for request in requests {
-        let reason = request.get("reason").and_then(Value::as_str);
-        let path = request.get("path");
-        let mode = request.get("mode");
-        if request.len() != 3 || reason.is_none_or(|value| value.trim().is_empty()) {
-            return Err(undeclared());
-        }
-        let repeated = declared.iter().any(|row| {
-            row.get("path") == path
-                && row.get("mode") == mode
-                && (!path.and_then(Value::as_str).is_some_and(is_root)
-                    || row["reason"].as_str() == reason)
+        let grant = Grant::try_from(Value::Object(request.clone())).map_err(|_| undeclared())?;
+        let is_repeated = declared.iter().any(|row| {
+            (&row.path, row.mode) == (&grant.path, grant.mode)
+                && (!is_root(&grant.path) || row.reason == grant.reason)
         });
-        if repeated {
+        if is_repeated {
             continue;
         }
-        let row = Value::Object(request.clone());
-        let rooted = path.and_then(Value::as_str).is_some_and(|path| {
-            root_tail(Path::new(path)).is_none() && state_tail(Path::new(path)).is_none()
-        });
-        if !host_paths || !rooted || list(Some(&serde_json::json!([&row]))).is_err() {
+        let path = Path::new(&grant.path);
+        if !host_paths || root_tail(path).is_some() || state_tail(path).is_some() {
             return Err(undeclared());
         }
-        host.push(row);
+        host.push(grant);
     }
     Ok(host)
 }
@@ -147,13 +147,13 @@ fn undeclared() -> io::Error {
 /// A path that does not exist yet resolves through its parent. A grant cannot
 /// cover the root, the user home or gateway state.
 pub(super) fn host_roots(
-    rows: &[Value],
+    rows: &[Grant],
     user: &Path,
     home: &Path,
 ) -> io::Result<(Vec<String>, Vec<String>)> {
     let (mut read, mut read_write) = (Vec::new(), Vec::new());
     for row in rows {
-        let requested = expand(Path::new(row["path"].as_str().ok_or_else(invalid)?), user);
+        let requested = expand(Path::new(&row.path), user);
         let resolved = match requested.canonical() {
             Ok(path) => path,
             Err(_) => match (requested.parent(), requested.file_name()) {
@@ -167,20 +167,18 @@ pub(super) fn host_roots(
             ));
         }
         let path = resolved.to_string_lossy().into_owned();
-        if row["mode"] == "read" {
-            read.push(path);
-        } else {
-            read_write.push(path);
+        match row.mode {
+            GrantMode::Read => read.push(path),
+            GrantMode::ReadWrite => read_write.push(path),
         }
     }
     Ok((read, read_write))
 }
 
-fn add_root(policy: &mut Policy, resolved: std::path::PathBuf, read_only: bool) {
-    let roots = if read_only {
-        &mut policy.read_only
-    } else {
-        &mut policy.read_write
+fn add_root(policy: &mut Policy, resolved: std::path::PathBuf, mode: GrantMode) {
+    let roots = match mode {
+        GrantMode::Read => &mut policy.read_only,
+        GrantMode::ReadWrite => &mut policy.read_write,
     };
     if !roots.contains(&resolved) {
         roots.push(resolved);
@@ -200,7 +198,7 @@ pub(super) enum Covering {
 /// Resolve the grant rows of a jail. `state` is the package state directory of
 /// a host program; a worker has none and cannot use `${state}`.
 pub(super) fn policy(
-    rows: &[Value],
+    rows: &[Grant],
     root_dir: Option<&Path>,
     state: Option<&Path>,
     user: &Path,
@@ -211,7 +209,7 @@ pub(super) fn policy(
 
 /// [`policy`] with a choice for a grant that covers too much.
 pub(super) fn policy_with(
-    rows: &[Value],
+    rows: &[Grant],
     root_dir: Option<&Path>,
     state: Option<&Path>,
     user: &Path,
@@ -223,11 +221,11 @@ pub(super) fn policy_with(
         ..Default::default()
     };
     for row in rows {
-        let requested = Path::new(row["path"].as_str().ok_or_else(invalid)?);
+        let requested = Path::new(&row.path);
         if let Some(tail) = state_tail(requested) {
             let state = state.ok_or_else(|| bad("Only a host program grant can name ${state}."))?;
             let resolved = state_dir(state, tail)?;
-            add_root(&mut policy, resolved, row["mode"] == "read");
+            add_root(&mut policy, resolved, row.mode);
             continue;
         }
         let workspace_grant = root_tail(requested).is_some();
@@ -285,15 +283,14 @@ pub(super) fn policy_with(
                 "A filesystem grant cannot cover the root, the user home or gateway state.",
             ));
         }
-        let read_only = row["mode"] == "read";
-        if !read_only && !workspace_grant {
+        if row.mode == GrantMode::ReadWrite && !workspace_grant {
             match std::fs::create_dir(&resolved) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
         }
-        add_root(&mut policy, resolved, read_only);
+        add_root(&mut policy, resolved, row.mode);
     }
     Ok(policy)
 }
@@ -342,6 +339,7 @@ fn skipped(path: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::manifest::Declaration;
     use super::*;
     #[cfg(unix)]
     use crate::server::NativeRandom;
@@ -350,9 +348,49 @@ mod tests {
     use vis_gateway_core::ports::Random;
     use vis_testkit::assert_schema;
 
+    fn read(json: Value) -> Declaration {
+        Declaration::read(json).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn grant(path: impl Into<String>, mode: GrantMode) -> Grant {
+        Grant {
+            path: path.into(),
+            mode,
+            reason: "Run the tool.".into(),
+        }
+    }
+
+    #[test]
+    fn a_grant_of_another_shape_is_refused() {
+        let row = json!({"path":"/tmp","mode":"read","reason":"Read."});
+        assert!(Grant::deserialize(&row).is_ok());
+        for (key, values) in [
+            (
+                "path",
+                vec![json!(""), json!("tmp"), json!(["/tmp"]), Value::Null],
+            ),
+            ("mode", vec![json!("write"), json!(true), Value::Null]),
+            ("reason", vec![json!(" "), json!(1), Value::Null]),
+            ("more", vec![json!("x")]),
+        ] {
+            for value in values {
+                let mut other = row.clone();
+                other[key] = value;
+                assert!(Grant::deserialize(&other).is_err(), "{other}");
+            }
+        }
+        assert!(Grant::deserialize(json!(["/tmp", "read", "Read."])).is_err());
+        for files in [json!({}), json!("/tmp"), Value::Null] {
+            assert!(Declaration::read(json!({"permissions":{"files":files}})).is_err());
+        }
+    }
+
     #[test]
     fn a_bind_can_only_repeat_reviewed_permissions() {
-        let decl = json!({"permissions":{"files":[{"path":"${root}/note.txt","mode":"read","reason":"Read the note."}]}});
+        let decl = read(
+            json!({"permissions":{"files":[{"path":"${root}/note.txt","mode":"read","reason":"Read the note."}]}}),
+        );
         let mut request =
             json!({"path":"${root}/note.txt","mode":"read","reason":"Read a note for the report."})
                 .as_object()
@@ -369,7 +407,9 @@ mod tests {
 
     #[test]
     fn an_approved_package_can_grant_a_host_toolchain_path() {
-        let decl = json!({"permissions":{"files":[{"path":"${root}","mode":"read_write","reason":"Fix files."}]}});
+        let decl = read(
+            json!({"permissions":{"files":[{"path":"${root}","mode":"read_write","reason":"Fix files."}]}}),
+        );
         let tool = json!({"path":"/opt/homebrew/bin/uv","mode":"read","reason":"Run uv."})
             .as_object()
             .unwrap()
@@ -379,7 +419,7 @@ mod tests {
             .unwrap()
             .clone();
         let host = check_bound(&decl, &[tool.clone(), cache.clone()], true).unwrap();
-        assert_eq!(host, [Value::Object(tool.clone()), Value::Object(cache)]);
+        assert_eq!(json!(host), json!([tool, cache]));
         // A worker that nobody approved cannot add a path.
         assert!(check_bound(&decl, std::slice::from_ref(&tool), false).is_err());
         let relative = json!({"path":"bin/uv","mode":"read","reason":"Run uv."})
@@ -403,7 +443,7 @@ mod tests {
         }
         let _scratch = super::super::super::Scratch(base);
         let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
-        let rows = [json!({"path":"${root}","mode":"read_write","reason":"Fix files."})];
+        let rows = [grant("${root}", GrantMode::ReadWrite)];
         let policy = policy(&rows, Some(&user), None, &user, &home).unwrap();
         assert!(policy.read_write.is_empty());
         let policy = policy_of(&rows, &project, &user, &home);
@@ -412,7 +452,7 @@ mod tests {
         let policy = super::policy(&rows, None, None, &user, &home).unwrap();
         assert!(policy.read_write.is_empty());
         // An explicit host path that covers the user home is still an error.
-        let home_grant = [json!({"path":"~","mode":"read","reason":"Read all."})];
+        let home_grant = [grant("~", GrantMode::Read)];
         assert!(super::policy(&home_grant, Some(&project), None, &user, &home).is_err());
     }
 
@@ -430,9 +470,9 @@ mod tests {
         }
         let _scratch = super::super::super::Scratch(base);
         let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
-        let declaration = json!({"permissions":{"files":[
+        let declaration = read(json!({"permissions":{"files":[
             {"path":"${workspace}","mode":"read_write","reason":"Fix files."},
-            {"path":"${workspace}/notes","mode":"read","reason":"Read notes."}]}});
+            {"path":"${workspace}/notes","mode":"read","reason":"Read notes."}]}}));
         let rows = rows(&declaration).unwrap();
         let policy = policy_of(rows, &project, &user, &home);
         let project = project.canonical().unwrap();
@@ -441,7 +481,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn policy_of(rows: &[Value], root_dir: &Path, user: &Path, home: &Path) -> Policy {
+    fn policy_of(rows: &[Grant], root_dir: &Path, user: &Path, home: &Path) -> Policy {
         super::policy(rows, Some(root_dir), None, user, home).unwrap()
     }
 
@@ -454,8 +494,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let _scratch = super::super::super::Scratch(base);
         let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
-        let grant = |path: &str| json!({"path":path,"mode":"read_write","reason":"Install tools."});
-        let rows = [grant("~/.local"), grant("~/Library/UserSite")];
+        let rows = ["~/.local", "~/Library/UserSite"].map(|path| grant(path, GrantMode::ReadWrite));
         let policy = super::policy(&rows, None, None, &user, &home).unwrap();
         // Landlock grants only existing paths, so the approved folder is created.
         assert_eq!(policy.read_write, [user.join(".local")]);
@@ -476,11 +515,10 @@ mod tests {
         }
         let _scratch = super::super::super::Scratch(base);
         let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
-        let grant = |path: String, mode| json!({"path":path,"mode":mode,"reason":"Run the tool."});
         let (read, read_write) = host_roots(
             &[
-                grant(tools.to_string_lossy().into_owned(), "read"),
-                grant("~/cache/uv".into(), "read_write"),
+                grant(tools.to_string_lossy(), GrantMode::Read),
+                grant("~/cache/uv", GrantMode::ReadWrite),
             ],
             &user,
             &home,
@@ -490,7 +528,7 @@ mod tests {
         assert_eq!(read_write, [user.join("cache/uv").to_string_lossy()]);
         for path in ["~", "~/state/x", "/"] {
             assert!(
-                host_roots(&[grant(path.into(), "read")], &user, &home).is_err(),
+                host_roots(&[grant(path, GrantMode::Read)], &user, &home).is_err(),
                 "{path}"
             );
         }
@@ -512,11 +550,14 @@ mod tests {
             std::fs::create_dir_all(path).unwrap();
         }
         let _scratch = super::super::super::Scratch(base);
-        let grant = |path, mode| json!({"path":path,"mode":mode,"reason":"Read the example data."});
-        let declaration = json!({"permissions":{"files":[grant("~/cache", "read_write"), grant("${root}/data", "read")]}});
+        let files = [
+            grant("~/cache", GrantMode::ReadWrite),
+            grant("${root}/data", GrantMode::Read),
+        ];
+        let declaration = read(json!({"permissions":{"files":files}}));
         let checked = rows(&declaration).unwrap();
         for row in checked {
-            assert_schema("extension", "grant", row);
+            assert_schema("extension", "grant", &json!(row));
         }
         let applied = policy(
             checked,
@@ -543,7 +584,7 @@ mod tests {
             "${root}/outside",
             "${root}/../user",
         ] {
-            let row = grant(path, "read");
+            let row = grant(path, GrantMode::Read);
             assert!(
                 policy(
                     &[row],
@@ -560,10 +601,6 @@ mod tests {
         let bare = policy(checked, None, None, &user, &home).unwrap();
         assert_eq!(bare.read_write.len(), 1);
         assert!(bare.read_only.is_empty());
-        assert!(
-            rows(&json!({"permissions":{"files":[{"path":"/tmp","mode":"read","reason":""}]}}))
-                .is_err()
-        );
     }
 
     // User report: spel profiles failed with EPERM, because the jailed program
@@ -584,14 +621,13 @@ mod tests {
             home.canonical().unwrap(),
             state.canonical().unwrap(),
         );
-        let grant = |path: &str| json!({"path":path,"mode":"read_write","reason":"Keep profiles."});
-        let declared = json!({"permissions":{"files":[grant("${state}/spel/profiles")]}});
+        let grant = |path: &str| grant(path, GrantMode::ReadWrite);
+        let declared = read(json!({"permissions":{"files":[grant("${state}/spel/profiles")]}}));
         assert!(
             rows(&declared).is_err(),
             "a worker grant cannot name ${{state}}"
         );
         let rows = [grant("${state}/spel/profiles")];
-        assert!(list(Some(&json!(rows))).is_ok());
         let applied = policy(&rows, None, Some(&state), &user, &home).unwrap();
         let profiles = state.join("spel/profiles");
         assert_eq!(applied.read_write, std::slice::from_ref(&profiles));

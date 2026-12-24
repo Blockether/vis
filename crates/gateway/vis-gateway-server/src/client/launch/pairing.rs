@@ -68,7 +68,7 @@ fn link(view: &View<'_>) -> String {
         .map(|h| url(h))
         .filter(|u| *u != primary)
         .collect();
-    let escape = super::history::escaped;
+    let escape = super::escaped;
     let mut link = format!("vis://gateway?url={}", escape(&primary));
     if !alts.is_empty() {
         link.push_str("&alt=");

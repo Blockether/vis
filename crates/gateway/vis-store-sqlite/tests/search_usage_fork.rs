@@ -1,5 +1,5 @@
 use serde_json::json;
-use vis_contract::calls::StoredCall;
+use vis_contract::{calls::StoredCall, content::Block, gateway::StepError};
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -240,7 +240,8 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
     assert_eq!(transcript.len(), 1);
     assert_ne!(transcript[0].turn.meta.id, old);
     assert_eq!(transcript[0].turn.meta.status, TurnStatus::Interrupted);
-    assert_eq!(transcript[0].turn.content[0]["code"], "turn_forked");
+    let forked = &transcript[0].turn.content[0];
+    assert!(matches!(forked, Block::Notice { code, .. } if code == "turn_forked"));
     assert_ne!(transcript[0].iterations[0].id, step);
     assert_eq!(
         transcript[0].iterations[0].forms[0].stdout.as_deref(),
@@ -481,7 +482,7 @@ fn fork_skips_pending_shows_and_remaps_the_last_success() {
     check(true);
     db.iteration_append(&NewIteration {
         turn_id: point.clone(),
-        error: Some(json!({"message":"failed"})),
+        error: Some(StepError::new("failed")),
         ..Default::default()
     })
     .unwrap();
@@ -992,7 +993,10 @@ fn transcript_search_pages_display_text_in_transcript_order() {
     db.turn_finish(
         &first,
         &FinishTurn {
-            content: Some(json!([{"id":"answer","type":"prose","markdown":"needle in answer"}])),
+            content: Some(vec![Block::Prose {
+                id: "answer".into(),
+                markdown: "needle in answer".into(),
+            }]),
             ..Default::default()
         },
     )

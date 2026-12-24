@@ -22,7 +22,6 @@ export const TURN_EXECUTION_TERMINAL = [
 ] as const;
 export const TURN_SETTLED = [
   "suspended",
-  "error",
   "sent"
 ] as const;
 export const GOAL_HISTORY_LIMIT = 128 as const;

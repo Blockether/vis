@@ -11,6 +11,7 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
+use vis_contract::config::McpServer;
 use vis_gateway_core::{mcp::Definition, testing::ManualClock};
 use vis_llm::native::NativeHttp;
 use vis_mcp::HttpMcp;
@@ -83,7 +84,10 @@ async fn native_http_lists_and_calls_tools_and_reports_bearer_refusal() {
     let definition = |path| Definition {
         name: "fixture".into(),
         managed: true,
-        spec: json!({"url":format!("http://{addr}/{path}"),"transport":"streamable_http"}),
+        spec: McpServer::read(
+            &json!({"url":format!("http://{addr}/{path}"),"transport":"streamable_http"}),
+        )
+        .unwrap(),
     };
     let check = tokio::time::timeout(Duration::from_secs(5), async {
         let connection = host.connect(&definition("mcp")).await.unwrap();

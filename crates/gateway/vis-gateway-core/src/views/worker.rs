@@ -1,9 +1,13 @@
 //! In-process View ownership for one runtime worker.
 
-use super::{Entry, EntryRef, ViewRegistry};
+use super::{
+    Command, Ending, Entry, EntryRef, Envelope, Exact, Opening, Owner, ViewRegistry, fields,
+};
+use super::{Sent, invalid_patch};
 use crate::{ApiError, Gateway, ports::Clock};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::{Arc, Weak};
+use vis_contract::view::{AppSurfaces, Placement, SessionSurface, SettlementReason};
 
 /// The host retains this identity while the worker is active. It is not a wire value.
 #[derive(Debug)]
@@ -20,10 +24,6 @@ impl WorkerViews {
         }
     }
 
-    pub(super) fn can_listen(&self) -> bool {
-        self.can_listen
-    }
-
     /// Close only inline Views of this worker. Persistent panels and input
     /// receipts have separate owners. The identity can already be revoked.
     pub async fn close_inline(&self, gateway: &Gateway, sid: &str) -> Result<(), ApiError> {
@@ -33,20 +33,14 @@ impl WorkerViews {
             .lock()
             .values()
             .filter(|entry| {
-                entry.is_open()
-                    && entry.sid().as_deref() == Some(sid)
-                    && entry
-                        .inline_worker
-                        .lock()
-                        .as_ref()
-                        .is_some_and(|identity| identity.ptr_eq(&self.identity))
+                entry.is_open() && entry.sid().as_deref() == Some(sid) && self.shows(entry)
             })
             .cloned()
             .collect();
-        let ending = json!({"reason":"interrupted"});
         for entry in entries {
             if registry.current(&entry) {
-                registry.close(gateway, &entry, &ending, false).await?;
+                let ending = Ending::of(SettlementReason::Interrupted);
+                registry.close(gateway, &entry, ending, false).await?;
             }
         }
         Ok(())
@@ -66,11 +60,110 @@ impl WorkerViews {
                 "The View worker stopped.",
             ));
         }
-        gateway
-            .views()
-            .extension_live_for(gateway, sid, owner, payload, Some(self))
-            .await
+        let sent: Envelope = fields(payload);
+        let is_plain = sent.on_event.is_empty()
+            && sent.hooks.is_absent()
+            && (sent.validators.is_empty() || sent.validators.value().is_some_and(Vec::is_empty));
+        let is_listener = match sent.is_worker_listener {
+            Sent::Absent | Sent::Value(false) => false,
+            Sent::Value(true) if self.can_listen => true,
+            Sent::Value(true) | Sent::Null | Sent::Wrong => return Err(invalid()),
+        };
+        let verb = sent.op.value().cloned();
+        let owner = Owner::Extension(owner.to_owned());
+        if verb.as_deref() == Some("open") {
+            let opening = Opening::read(sent.view).ok_or_else(invalid)?;
+            let place = opening
+                .placement
+                .value()
+                .and_then(|word| Placement::from_wire(word));
+            if is_listener && !matches!(place, Some(Placement::Panel | Placement::Attachment)) {
+                return Err(invalid());
+            }
+            if !is_plain {
+                return Err(no_callbacks());
+            }
+            return self.open(gateway, sid, owner, opening, is_listener).await;
+        }
+        if is_listener {
+            return Err(invalid());
+        }
+        if !is_plain {
+            return Err(no_callbacks());
+        }
+        let id = sent.view_id.text().ok_or_else(invalid)?;
+        let entry = self.find(gateway, sid, &owner, id).await?;
+        let verb =
+            verb.filter(|verb| matches!(verb.as_str(), "state" | "patch" | "close" | "archive"));
+        let command = sent.command(&verb.ok_or_else(invalid)?)?;
+        let command = command.ok_or_else(invalid)?;
+        if let Command::Patch(patch) = &command
+            && patch.validators.is_some()
+        {
+            return Err(invalid());
+        }
+        Ok((gateway.views().run(gateway, entry, command).await?, None))
     }
+
+    async fn open(
+        &self,
+        gateway: &Gateway,
+        sid: &str,
+        owner: Owner,
+        mut opening: Opening,
+        is_listener: bool,
+    ) -> Result<(Value, Option<WorkerListener>), ApiError> {
+        if !opening.is_for(Some(sid)) || opening.is_global() {
+            return Err(invalid());
+        }
+        opening.validators = Sent::Absent;
+        if opening.is_app() && opening.surfaces.is_absent() {
+            opening.surfaces = Sent::Value(Exact(AppSurfaces {
+                inline: Some(true),
+                session: Some(SessionSurface::Sidebar),
+            }));
+        }
+        let views = gateway.views();
+        let opened = views.open_entry(gateway, Some(sid), owner, opening, Some(self), None);
+        let (answer, entry) = opened.await?;
+        let listener = is_listener.then(|| WorkerListener::new(&entry, self));
+        Ok((answer, listener))
+    }
+
+    /// The view `id` of this worker, or the global app of its extension.
+    async fn find(
+        &self,
+        gateway: &Gateway,
+        sid: &str,
+        owner: &Owner,
+        id: &str,
+    ) -> Result<EntryRef, ApiError> {
+        let views = gateway.views();
+        let mut entry = views.load(gateway, Some(sid), id).await?;
+        if entry.is_none() {
+            let global = views.load(gateway, None, id).await?;
+            entry = global.filter(|entry| entry.is_app() && entry.sid().is_none());
+        }
+        let entry = entry.filter(|entry| {
+            let is_inline = entry.record.lock().view.placement == Some(Placement::Inline);
+            entry.extension.is_none() && entry.is_owned(owner) && (!is_inline || self.shows(entry))
+        });
+        entry.ok_or_else(|| ApiError::new(404, "view-not-found", "No such view for this caller."))
+    }
+
+    /// True for an inline view that this worker opened.
+    fn shows(&self, entry: &Entry) -> bool {
+        let worker = entry.inline_worker.as_ref();
+        worker.is_some_and(|worker| worker.ptr_eq(&self.identity))
+    }
+}
+
+fn invalid() -> ApiError {
+    invalid_patch("Use a View operation for this extension session.")
+}
+
+fn no_callbacks() -> ApiError {
+    invalid_patch("Extension View callbacks are not available.")
 }
 
 /// One subscription to the exact View generation opened by this worker.
@@ -99,21 +192,11 @@ impl WorkerListener {
     pub async fn next(&self, after: u64, clock: &dyn Clock) -> Option<(u64, Vec<Value>)> {
         let entry = self.entry.upgrade()?;
         let page = entry.page(after, 1_000, true, clock).await;
-        if self.worker.strong_count() == 0 || page["is_open"] != true || page["is_stale"] == true {
+        let is_live = page.is_open == Some(true) && page.is_stale != Some(true);
+        if self.worker.strong_count() == 0 || !is_live {
             return None;
         }
-        let cursor = page["cursor"].as_u64().unwrap_or(after);
-        let mut events = match page {
-            Value::Object(mut page) => page.shift_remove("events")?,
-            _ => return None,
-        };
-        let id = json!(entry.id());
-        for event in events.as_array_mut()? {
-            event["view_id"] = id.clone();
-        }
-        let Value::Array(events) = events else {
-            return None;
-        };
-        Some((cursor, events))
+        let events = page.events.iter().map(|event| entry.owner_event(event));
+        Some((page.cursor, events.collect()))
     }
 }

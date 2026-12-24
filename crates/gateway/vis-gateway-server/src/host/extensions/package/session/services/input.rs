@@ -1,12 +1,15 @@
 //! Match input receipts and masked answers to the admitted worker call.
 
 use super::Relay;
-use serde_json::{Value, json};
+use crate::host::extensions::package::gateway_call::{given, shaped};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, Weak},
 };
 use vis_codec::lock::Lock;
+use vis_contract::view::InputAnswer;
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{InputDelivery, Owner, WorkerReceipt},
@@ -31,6 +34,61 @@ struct Receipts {
 pub(super) struct Inputs {
     receipts: Lock<Receipts>,
     secrets: Secrets,
+}
+
+/// The payload of `input-cancel_service` in `extension-host.json`.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum InputCall {
+    Open(Opening),
+    Poll {
+        id: String,
+        #[serde(default)]
+        wait_ms: u64,
+    },
+    Cancel {
+        id: String,
+    },
+    Validate {
+        id: String,
+        validation_id: String,
+        verdict: Value,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Opening {
+    request: Value,
+    #[serde(default, deserialize_with = "given")]
+    validators: Option<Map<String, Value>>,
+}
+
+/// Whether a payload answers a validation. Such an answer can hold a masked text.
+pub(super) fn is_verdict(payload: &Value) -> bool {
+    matches!(
+        InputCall::deserialize(payload),
+        Ok(InputCall::Validate { .. })
+    )
+}
+
+/// Whether a request of a worker has only keys of `sdk_input_request` in `gateway.json`. The
+/// View registry checks their values.
+pub(super) fn is_form(request: &Value) -> bool {
+    request.as_object().is_some_and(|fields| {
+        fields.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "title"
+                    | "description"
+                    | "nodes"
+                    | "submit_label"
+                    | "cancel_label"
+                    | "is_cancellable"
+                    | "timeout_ms"
+            )
+        })
+    })
 }
 
 fn invalid() -> ApiError {
@@ -108,115 +166,38 @@ impl Inputs {
         caller: (&str, &str),
         relay: &Relay,
         call: &CallId,
-        mut payload: Value,
+        payload: Value,
         cancel: &CallbackCancel,
     ) -> Result<Value, ApiError> {
-        let (sid, owner) = caller;
         let gw = gateway.upgrade().ok_or_else(stopped)?;
         if self.receipts.lock().is_closed || cancel.is_cancelled() {
             return Err(stopped());
         }
-        let fields = payload.as_object_mut().ok_or_else(invalid)?;
-        let op = fields.shift_remove("op").ok_or_else(invalid)?;
-        let Some(op) = op.as_str() else {
-            return Err(invalid());
-        };
-        if op == "open" {
-            if self.receipts.lock().rows.len() >= MAX_INPUTS {
-                return Err(invalid());
-            }
-            let request = fields.shift_remove("request").ok_or_else(invalid)?;
-            if request.as_object().is_none_or(|row| {
-                row.keys().any(|key| {
-                    ![
-                        "title",
-                        "description",
-                        "nodes",
-                        "submit_label",
-                        "cancel_label",
-                        "is_cancellable",
-                        "timeout_ms",
-                    ]
-                    .contains(&key.as_str())
-                })
-            }) {
-                return Err(invalid());
-            }
-            let validators = fields.shift_remove("validators");
-            if !fields.is_empty()
-                || validators
-                    .as_ref()
-                    .is_some_and(|v| !v.is_object() || !relay.can_validate())
-            {
-                return Err(invalid());
-            }
-            let receipt = gw
-                .views()
-                .open_worker_input(
-                    &gw,
-                    sid,
-                    Owner::Extension(owner.into()),
-                    request,
-                    validators.as_ref().unwrap_or(&Value::Null),
-                )
-                .await?;
-            let owner = (validators.is_some() || relay.call_owned_input()).then(|| call.clone());
-            return match self.register(owner, receipt, cancel) {
-                Ok(id) => Ok(json!({"id":id})),
-                Err(receipt) => {
-                    relay.after_turn(&gw, sid).await;
-                    drop(receipt.close(&gw, true).await);
-                    Err(stopped())
-                }
-            };
-        }
-        let id = fields.shift_remove("id").ok_or_else(invalid)?;
-        let id = id.as_str().ok_or_else(invalid)?;
-        let receipt = self
-            .receipts
-            .lock()
-            .rows
-            .get(id)
-            .filter(|receipt| receipt.call.as_ref().is_none_or(|owner| owner == call))
-            .cloned()
-            .ok_or_else(stopped)?;
-        let input = &receipt.input;
-        let clock = &*gw.ports().clock;
-        match op {
-            "poll" => {
-                let wait = fields
-                    .shift_remove("wait_ms")
-                    .map_or(Some(0), |v| v.as_u64().filter(|n| *n <= 60_000));
-                let wait = wait.filter(|_| fields.is_empty()).ok_or_else(invalid)?;
+        match shaped(payload).ok_or_else(invalid)? {
+            InputCall::Open(opening) => self.open(&gw, caller, relay, call, opening, cancel).await,
+            InputCall::Poll { id, wait_ms } if wait_ms <= 60_000 => {
+                let receipt = self.owned(&id, call)?;
+                let clock = &*gw.ports().clock;
                 let delivery = tokio::select! {
                     biased;
                     _ = crate::host::callbacks::cancelled(cancel) => return Err(stopped()),
-                    delivery = input.poll(clock, wait) => delivery,
+                    delivery = receipt.input.poll(clock, wait_ms) => delivery,
                 };
-                if delivery.value.get("is_submitted").is_some() {
-                    let mut receipts = self.receipts.lock();
-                    if receipts
-                        .rows
-                        .get(id)
-                        .is_some_and(|row| Arc::ptr_eq(row, &receipt))
-                    {
-                        receipts.rows.remove(id);
-                    } else {
-                        return Err(stopped());
-                    }
+                if InputAnswer::deserialize(&delivery.value).is_ok() {
+                    self.settle(&id, &receipt)?;
                 }
                 self.secrets.deliver(call, cancel, delivery)
             }
-            "cancel" if fields.is_empty() => {
-                Ok(json!({"is_cancelled": input.close(&gw, false).await?}))
+            InputCall::Cancel { id } => {
+                let receipt = self.owned(&id, call)?;
+                Ok(json!({"is_cancelled": receipt.input.close(&gw, false).await?}))
             }
-            "validate" if relay.can_validate() => {
-                let validation_id = fields.shift_remove("validation_id").ok_or_else(invalid)?;
-                let verdict = fields.shift_remove("verdict").ok_or_else(invalid)?;
-                let validation_id = validation_id
-                    .as_str()
-                    .filter(|_| fields.is_empty())
-                    .ok_or_else(invalid)?;
+            InputCall::Validate {
+                id,
+                validation_id,
+                verdict,
+            } if relay.can_validate() => {
+                let receipt = self.owned(&id, call)?;
                 if verdict.as_str().is_some_and(|v| v.chars().count() > 4096) {
                     return Err(invalid());
                 }
@@ -226,10 +207,66 @@ impl Inputs {
                 } else {
                     verdict
                 };
-                input.validate(clock, validation_id, &verdict)
+                let clock = &*gw.ports().clock;
+                receipt.input.validate(clock, &validation_id, &verdict)
             }
-            _ => Err(invalid()),
+            InputCall::Poll { .. } | InputCall::Validate { .. } => Err(invalid()),
         }
+    }
+
+    async fn open(
+        &self,
+        gw: &Gateway,
+        (sid, owner): (&str, &str),
+        relay: &Relay,
+        call: &CallId,
+        opening: Opening,
+        cancel: &CallbackCancel,
+    ) -> Result<Value, ApiError> {
+        let Opening {
+            request,
+            validators,
+        } = opening;
+        if self.receipts.lock().rows.len() >= MAX_INPUTS
+            || !is_form(&request)
+            || (validators.is_some() && !relay.can_validate())
+        {
+            return Err(invalid());
+        }
+        let is_owned = validators.is_some() || relay.call_owned_input();
+        let owner = Owner::Extension(owner.into());
+        let receipt = gw
+            .views()
+            .open_worker_input(gw, sid, owner, request, &json!(validators))
+            .await?;
+        match self.register(is_owned.then(|| call.clone()), receipt, cancel) {
+            Ok(id) => Ok(json!({"id":id})),
+            Err(receipt) => {
+                relay.after_turn(gw, sid).await;
+                drop(receipt.close(gw, true).await);
+                Err(stopped())
+            }
+        }
+    }
+
+    /// The open request with this id, if the call can use it.
+    fn owned(&self, id: &str, call: &CallId) -> Result<Arc<Owned>, ApiError> {
+        let receipts = self.receipts.lock();
+        let receipt = receipts.rows.get(id).cloned();
+        receipt
+            .filter(|receipt| receipt.call.as_ref().is_none_or(|owner| owner == call))
+            .ok_or_else(stopped)
+    }
+
+    /// Give an answered request up once.
+    fn settle(&self, id: &str, receipt: &Arc<Owned>) -> Result<(), ApiError> {
+        let mut receipts = self.receipts.lock();
+        let row = receipts.rows.get(id);
+        if !row.is_some_and(|row| Arc::ptr_eq(row, receipt)) {
+            return Err(stopped());
+        }
+        receipts.rows.remove(id);
+        Ok(())
     }
 }
 

@@ -1,7 +1,8 @@
 use crate::types::*;
-use crate::{Error, RequestKind, Result, SqliteStore, rows, turns::read_council};
+use crate::{Error, Result, SqliteStore, rows, turns::read_council};
 use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
+use vis_contract::gateway::RequestKind;
 
 const REQUEST: &str = "transcript_request_fts";
 const REPLY: &str = "transcript_reply_fts";
@@ -142,7 +143,7 @@ fn hits(
         } else {
             (SearchSide::Reply, s0)
         };
-        let (request_kind, council) = if kind == "user" {
+        let (request_kind, council) = if kind == RequestKind::User.wire() {
             (RequestKind::User, None)
         } else {
             let entry = match council_cache.entry(turn.clone()) {

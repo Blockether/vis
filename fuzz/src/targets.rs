@@ -36,7 +36,7 @@ pub fn wire_json(data: &[u8]) {
         wire::parse_json(&canonical).is_some(),
         "canonical JSON does not parse"
     );
-    let _ = wire::text_projection(&value);
+    let _ = vis_contract::content::Block::read_all(value.clone());
     let engine = wire::EngineValue::from(value);
     for json in [
         wire::json_str(&engine),

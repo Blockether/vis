@@ -1,5 +1,6 @@
 //! The Alibaba console adapter against `contract/fixtures/alibaba-console.json`.
 use serde_json::{Value, json};
+use vis_contract::provider::ReportStatus;
 use vis_llm_providers::{
     alibaba_console::{
         self, AccessKey, Answer, Site,
@@ -47,7 +48,7 @@ fn a_token_keeps_its_expiry() {
     for case in fixture()["tokens"].as_array().unwrap() {
         let token = alibaba_console::parse_token(
             u16::try_from(case["status"].as_u64().unwrap()).unwrap(),
-            &case["reply"],
+            &case["reply"].to_string(),
             case["now_ms"].as_i64().unwrap(),
         );
         assert_eq!(
@@ -65,7 +66,7 @@ fn console_replies_become_quota_rows() {
         let name = case["name"].as_str().unwrap();
         let provider = case["provider"].as_str().unwrap();
         let status = u16::try_from(case["status"].as_u64().unwrap()).unwrap();
-        let answer = alibaba_console::parse_usage(provider, status, &case["reply"]);
+        let answer = alibaba_console::parse_usage(provider, status, &case["reply"].to_string());
         match case["answer"].as_str().unwrap() {
             "rows" => {
                 let Answer::Rows(rows, note) = &answer else {
@@ -79,6 +80,7 @@ fn console_replies_become_quota_rows() {
                 let expected = case["rows"].as_array().unwrap();
                 assert_eq!(rows.len(), expected.len(), "{name}");
                 for (row, want) in rows.iter().zip(expected) {
+                    let row = json!(row);
                     assert_eq!(row["id"], want["id"], "{name}");
                     for key in ["used", "limit", "remaining"] {
                         close(&row[key], &want[key], &format!("{name} {key}"));
@@ -104,14 +106,18 @@ fn console_replies_become_quota_rows() {
 fn alibaba_keeps_the_whole_snapshot_on_timeout_or_missing_windows() {
     let id = "alibaba-token-plan";
     let report = |data: Value, now| {
-        limits::console_report(id, alibaba_console::parse_usage(id, 200, &data), now)
+        limits::console_report(
+            id,
+            alibaba_console::parse_usage(id, 200, &data.to_string()),
+            now,
+        )
     };
     let good = report(
         json!({"per5HourPercentage":0.9,"per1WeekPercentage":0.1,"per5HourResetTime":9000}),
         1000,
     );
     for next in [
-        limits::empty_report(id, "error", 2000),
+        limits::empty_report(id, ReportStatus::Error, 2000),
         report(json!({}), 2000),
         report(json!({"per1WeekPercentage":0.5}), 2000),
         report(
@@ -124,12 +130,9 @@ fn alibaba_keeps_the_whole_snapshot_on_timeout_or_missing_windows() {
         ),
     ] {
         let cached = limits::settle(next, 0, Some(good.clone()));
-        assert_eq!(
-            cached.report["dynamic"]["limits"],
-            good["dynamic"]["limits"]
-        );
-        assert_eq!(cached.report["fetched_at"], 1000);
-        assert!(cached.report["dynamic"]["note"].is_string());
+        assert_eq!(cached.report.dynamic.limits, good.dynamic.limits);
+        assert_eq!(cached.report.fetched_at, 1000);
+        assert!(cached.report.dynamic.note.is_some());
         assert_eq!(cached.last_good.as_ref(), Some(&good));
         assert_eq!(cached.expires_at_ms, limits::RETRY_MS);
     }
@@ -143,46 +146,38 @@ fn alibaba_keeps_the_whole_snapshot_on_timeout_or_missing_windows() {
     );
     let denied = limits::console_report(id, Answer::SignedOut, 4000);
     assert_eq!(
-        limits::settle(denied, 0, Some(good)).report["status"],
-        "unauthenticated"
+        limits::settle(denied, 0, Some(good)).report.status,
+        ReportStatus::Unauthenticated
     );
 }
 
 #[test]
 fn the_console_report_goes_through_the_shared_cache() {
     let case = &fixture()["usage"][0];
-    let answer = alibaba_console::parse_usage("alibaba-coding-plan", 200, &case["reply"]);
+    let answer =
+        alibaba_console::parse_usage("alibaba-coding-plan", 200, &case["reply"].to_string());
     let report = limits::console_report("alibaba-coding-plan", answer, 1_000);
-    assert_eq!(report["status"], "ok");
+    assert_eq!(report.status, ReportStatus::Ok);
     let presented = limits::present_report("Alibaba Coding Plan", report);
     let cached = limits::settle(presented, 0, None);
     assert_eq!(cached.expires_at_ms, 180_000);
     assert!(cached.last_good.is_some());
-    assert_eq!(
-        cached.report["dynamic"]["limits"].as_array().unwrap().len(),
-        3
-    );
+    assert_eq!(cached.report.dynamic.limits.len(), 3);
 
     // A throttled console serves the last good report and backs off.
     let throttled = limits::console_report("alibaba-coding-plan", Answer::Failed(429, None), 2_000);
     let backed_off = limits::settle(throttled, 0, cached.last_good);
     assert_eq!(backed_off.expires_at_ms, 180_000);
-    assert_eq!(
-        backed_off.report["dynamic"]["limits"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
+    assert_eq!(backed_off.report.dynamic.limits.len(), 3);
 
     for (answer, status) in [
-        (Answer::SignedOut, "unauthenticated"),
-        (Answer::Rejected(404), "unauthenticated"),
-        (Answer::Rejected(503), "error"),
+        (Answer::SignedOut, ReportStatus::Unauthenticated),
+        (Answer::Rejected(404), ReportStatus::Unauthenticated),
+        (Answer::Rejected(503), ReportStatus::Error),
     ] {
         assert_eq!(
-            limits::console_report("alibaba-token-plan", answer, 0)["status"],
-            json!(status)
+            limits::console_report("alibaba-token-plan", answer, 0).status,
+            status
         );
     }
 }
@@ -255,7 +250,7 @@ fn sign_in_replies_become_sessions() {
         let name = case["name"].as_str().unwrap();
         let grant = oauth::parse_session(
             status(case),
-            &case["reply"],
+            &case["reply"].to_string(),
             case["previous"].as_str(),
             case["now_ms"].as_i64().unwrap(),
         );
@@ -285,7 +280,7 @@ fn the_exchange_gives_a_temporary_key() {
         let name = case["name"].as_str().unwrap();
         let sts = oauth::parse_sts(
             status(case),
-            &case["reply"],
+            &case["reply"].to_string(),
             case["now_ms"].as_i64().unwrap(),
         );
         if let Some(refused) = case["refused"].as_u64() {

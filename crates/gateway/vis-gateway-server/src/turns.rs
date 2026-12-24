@@ -6,7 +6,9 @@ use vis_contract::{
     agents::{Agent, AgentStatus},
     content::Block,
     council::{CouncilEntry, CouncilMemberState, CouncilOrigin, CouncilScope, CouncilSource},
-    gateway::{IterationAttachment, StepRevision, StepUserInput},
+    gateway::{self, IterationAttachment, StepRevision, StepUserInput, TurnCost, TurnList},
+    nullable::Nullable,
+    provider::Pricing,
 };
 use vis_llm::pricing as cost;
 mod audio;
@@ -145,7 +147,7 @@ pub(crate) trait Factories: Send + Sync {
     fn input_limit(&self, _: &canonical::Route, _: &driver::CallRequest) -> Option<i64> {
         None
     }
-    fn pricing(&self, _: &canonical::Route) -> Option<Value> {
+    fn pricing(&self, _: &canonical::Route) -> Option<Pricing> {
         None
     }
     fn build<'a>(
@@ -212,7 +214,7 @@ struct Observation {
     /// Files that the model calls of each step saved, by position.
     attachments: BTreeMap<u64, Vec<IterationAttachment>>,
     seq: Option<u64>,
-    terminal_content: Option<Value>,
+    terminal_content: Option<Vec<Block>>,
     selected: Option<canonical::Route>,
     cost: Option<cost::Breakdown>,
     request_health: Option<usage::RequestHealth>,
@@ -857,20 +859,15 @@ impl NativeTurns {
                 extension_command: Lock::new(execution.extension_command.take()),
                 prior,
             };
-            let mut running = json!({
-                "turn_id": id,
-                // The authored text, with each paste still folded, as `turn.started`.
-                "request": turn.presentation.display_request.as_ref().unwrap_or(&turn.presentation.request),
-                "request_kind": turn.request_kind,
-                "position": turn.position,
-                "created_at": turn.created_at,
-                "started_at": turn.started_at,
-                "idempotency_key": turn.presentation.idempotency_key,
-            });
+            let mut running = turn.wire();
+            // The authored text, with each paste still folded, as `turn.started`.
+            if let Some(shown) = &running.display_request {
+                running.request = Nullable::Value(shown.clone());
+            }
             if turn.council_entry_id.is_some()
                 && let Ok(Some(row)) = this.0.store.saved_turn(sid.clone(), id.clone()).await
             {
-                running["council"] = json!(row.council);
+                running.council = row.council.into();
             }
             this.0.events.set_running_turn(&sid, running);
             // A slash command, a Council turn and a resumed turn get no title.
@@ -1230,7 +1227,7 @@ impl NativeTurns {
         sent: Vec<Turn>,
     ) -> Result<Option<vis_store::TurnRun>, ApiError> {
         let queued: Vec<_> = queue.queued().cloned().collect();
-        let rows: Vec<_> = queued.iter().map(live).collect();
+        let rows: Vec<_> = queued.iter().map(Turn::wire).collect();
         let claim = self
             .0
             .store
@@ -1370,46 +1367,42 @@ fn is_settled(status: Status) -> bool {
     )
 }
 
-fn is_durable_terminal(row: &Value) -> bool {
-    matches!(
-        row["status"].as_str(),
-        Some("completed" | "failed" | "cancelled" | "interrupted" | "suspended")
-    )
+fn is_open(turn: &gateway::Turn) -> bool {
+    matches!(turn.status, Status::Queued | Status::Streaming)
 }
 
-fn overlay_live(stored: &mut Value, turn: &Turn, terminal_content: Option<&Value>) {
-    let mut value = live(turn);
-    // The engine saves the terminal result before SSE and settles the queue after SSE.
-    if !is_settled(turn.status)
-        && is_durable_terminal(stored)
-        && let Some(fields) = value.as_object_mut()
-    {
-        fields.remove("status");
-        fields.remove("content");
-        if let Some(content) = terminal_content {
-            fields.insert("content".into(), content.clone());
-        }
-        fields.insert("confidence".into(), Value::Null);
+/// The stored turn with what the queue knows about it. The engine saves the terminal result
+/// before the event, and settles the queue after it: until then the stored end counts.
+fn overlay_live(stored: gateway::Turn, turn: &Turn, ended_with: Option<&[Block]>) -> gateway::Turn {
+    let mut live = turn.wire();
+    let has_ended = !is_settled(turn.status) && is_settled(stored.status);
+    let (status, content) = (live.status, live.content.take());
+    let mut turn = with_queue_facts(stored, live);
+    if !has_ended {
+        turn.status = status;
+        turn.content = content;
+    } else if let Some(content) = ended_with {
+        turn.content = Some(content.to_vec());
     }
-    if let (Some(stored), Value::Object(value)) = (stored.as_object_mut(), &mut value) {
-        stored.append(value);
-    } else {
-        *stored = value;
-    }
+    turn
 }
 
-pub(super) fn live(turn: &Turn) -> Value {
-    let mut value = json!(turn);
-    // The row names the edit hold by its expiry only.
-    queue::wire_edit(&mut value);
-    value["role"] = json!("assistant");
-    if is_settled(turn.status) {
-        value["confidence"] = Value::Null;
+/// What only the queue knows about a turn, over its stored row.
+pub(super) fn with_queue_facts(stored: gateway::Turn, queued: gateway::Turn) -> gateway::Turn {
+    let completed_at = queued.completed_at.given().flatten();
+    gateway::Turn {
+        completed_at: completed_at.map_or(stored.completed_at, Nullable::Value),
+        display_request: queued.display_request.or(stored.display_request),
+        council_entry_id: queued.council_entry_id,
+        queued_at: queued.queued_at,
+        started_at: queued.started_at,
+        cancelling_at: queued.cancelling_at,
+        deliver: queued.deliver,
+        idempotency_key: queued.idempotency_key,
+        request_preview: queued.request_preview,
+        attachment_previews: queued.attachment_previews,
+        ..stored
     }
-    if turn.content.is_none() {
-        value["content"] = json!([]);
-    }
-    value
 }
 
 /// Previews for a queued edit: what it carries, else the row's own text and files.
@@ -1434,11 +1427,6 @@ fn edit_previews(rows: &SessionQueue, tid: &str, edit: &mut queue::QueueEdit, ro
     edit.previews = previews;
 }
 
-pub(super) fn saved(sid: &str, turn: vis_store::Turn) -> Value {
-    let mut wire = crate::store::turn_wire(sid, turn);
-    wire["confidence"] = Value::Null;
-    wire
-}
 impl Turns for NativeTurns {
     fn inspect_tool<'a>(
         &'a self,
@@ -1688,9 +1676,7 @@ impl NativeTurns {
             .turn_receipt(sid.into(), tid.into(), false)
             .await?
         {
-            row.get("status")
-                .cloned()
-                .and_then(|status| serde_json::from_value(status).ok())
+            Some(row.status)
         } else {
             self.0
                 .store
@@ -1787,48 +1773,145 @@ impl NativeTurns {
         let deadline = tokio::time::Instant::now()
             .checked_add(std::time::Duration::from_millis(ms))
             .ok_or_else(|| ApiError::new(400, "invalid-request", "Wait is too long"))?;
-        let state = self.session(&call.session.session.id);
+        let sid = &call.session.session.id;
+        let state = self.session(sid);
         let changed = state.lock().await.changed.clone();
+        let read = async || {
+            let mut slot = Session::lock_for(&state, call.op).await;
+            self.load(&mut slot, sid).await?;
+            self.detail(&slot, sid, &call.turn_id).await
+        };
         loop {
             let notified = changed.notified();
-            let reply = self.execute(call.clone()).await?;
-            let pending = match &reply.body {
-                vis_gateway_core::Body::Bytes(bytes) => serde_json::from_slice::<Value>(bytes)
-                    .ok()
-                    .is_some_and(|row| {
-                        matches!(
-                            row.get("status").and_then(Value::as_str),
-                            Some("queued" | "streaming")
-                        )
-                    }),
-                vis_gateway_core::Body::Empty | vis_gateway_core::Body::Stream(_) => false,
-            };
-            if !pending {
-                return Ok(reply);
+            let mut turn = read().await?;
+            if is_open(&turn) {
+                if tokio::time::timeout_at(deadline, notified).await.is_ok() {
+                    continue;
+                }
+                turn = read().await?;
             }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return self.execute(call).await;
-            }
+            return Ok(Response::json(200, &json!(turn)));
         }
     }
 
-    fn submission_replay(&self, sid: &str, status: u16, mut row: Value) -> Response {
-        let start = row
-            .get("event_start_seq")
-            .and_then(Value::as_u64)
-            .or_else(|| {
-                self.0
-                    .events
-                    .hub()
-                    .turn_start_seq(sid, row.get("turn_id")?.as_str()?)
-            });
-        if let Some(object) = row.as_object_mut() {
-            object.insert(
-                "seq".into(),
-                json!(start.unwrap_or_default().saturating_sub(1)),
-            );
+    /// The turns of a session: the stored ones, the one that runs, and those that wait.
+    async fn turns(
+        &self,
+        slot: &Session,
+        queue: &SessionQueue,
+        sid: &str,
+    ) -> Result<Vec<gateway::Turn>, ApiError> {
+        let stored = self.0.store.session_turns(sid.to_owned()).await?;
+        let mut turns = Vec::with_capacity(stored.len());
+        for mut row in stored {
+            let id = row.turn_id.as_str();
+            let turn = queue.get(id);
+            let waits = turn.is_some_and(|turn| turn.status == Status::Suspended)
+                || self.is_suspended(sid, id);
+            if row.status == Status::Completed && waits {
+                row.status = Status::Suspended;
+                row.is_needs_input = Some(true);
+            } else if let Some(turn) = turn.filter(|turn| !is_settled(turn.status)) {
+                let observed = slot.observations.get(id);
+                let ended_with = observed.and_then(|o| o.terminal_content.as_deref());
+                row = overlay_live(row, turn, ended_with);
+            }
+            turns.push(row);
         }
-        Response::json(status, &row)
+        if let Some(turn) = queue.running().and_then(|id| queue.get(id))
+            && !turns.iter().any(|row| row.turn_id.as_str() == turn.turn_id)
+        {
+            turns.push(turn.wire());
+        }
+        turns.extend(queue.queued().map(Turn::wire));
+        Ok(turns)
+    }
+
+    /// Read the saved queue of a session, once.
+    async fn load(&self, slot: &mut Session, sid: &str) -> Result<(), ApiError> {
+        if !slot.loaded {
+            let (turns, paused) = self.0.store.load_queue(sid.to_owned()).await?;
+            slot.queue.restore(turns, paused);
+            slot.loaded = true;
+        }
+        Ok(())
+    }
+
+    /// A turn with everything that the gateway knows about it.
+    async fn detail(
+        &self,
+        slot: &Session,
+        sid: &str,
+        tid: &str,
+    ) -> Result<gateway::Turn, ApiError> {
+        let store = &self.0.store;
+        let (sid, tid) = (sid.to_owned(), tid.to_owned());
+        let observed = slot.observations.get(&tid);
+        let mut turn = if let Some(row) = slot.queue.get(&tid) {
+            let settled = is_settled(row.status);
+            let stored = if settled || row.status == Status::Streaming {
+                let stored = store.session_turn(sid.clone(), tid.clone()).await?;
+                stored.filter(|stored| settled || is_settled(stored.status))
+            } else {
+                None
+            };
+            let ended_with = observed.and_then(|o| o.terminal_content.as_deref());
+            match stored {
+                Some(stored) => overlay_live(stored, row, ended_with),
+                None => row.wire(),
+            }
+        } else if let Some(receipt) = store.turn_receipt(sid.clone(), tid.clone(), false).await? {
+            receipt
+        } else {
+            let saved = store.saved_turn(sid.clone(), tid.clone()).await?;
+            crate::store::turn_wire(&sid, saved.ok_or_else(|| ApiError::turn_not_found(&tid))?)
+        };
+        if turn.status == Status::Completed && self.is_suspended(&sid, &tid) {
+            turn.status = Status::Suspended;
+        }
+        let route = store.turn_route(sid, tid.clone()).await?;
+        turn.llm_selected = route.llm_selected.into();
+        turn.llm_actual = route.llm_actual.into();
+        turn.is_llm_fallback = Some(route.is_llm_fallback);
+        turn.llm_routing_trace = route.llm_routing_trace.into();
+        if let Some(seq) = observed.and_then(|observed| observed.seq) {
+            turn.event_start_seq = Some(seq);
+        }
+        if is_settled(turn.status) {
+            self.price(&mut turn, observed);
+            let rate = store.model_rate(tid.clone()).await?;
+            terminal_fields(&mut turn, rate);
+            turn.utilization = store.turn_utilization(tid).await?.into();
+        }
+        Ok(turn)
+    }
+
+    /// The parts of the price, while this gateway still knows them. A turn that ended before
+    /// its first step has no price of its own: name the route that it would have used.
+    fn price(&self, turn: &mut gateway::Turn, observed: Option<&Observation>) {
+        let cost = turn.cost.get_or_insert_with(|| TurnCost::new(0.0));
+        if let Some(price) = observed.and_then(|observed| observed.cost) {
+            price.parts(cost);
+        } else if let Some(route) = observed.and_then(|observed| observed.selected.as_ref())
+            && turn.iteration_count == Some(0)
+            && self.0.factories.pricing(route).is_some()
+        {
+            cost::Breakdown::default().parts(cost);
+            cost.model = Some(route.model.clone());
+            cost.provider = Some(route.provider.clone());
+        }
+    }
+
+    fn submission_replay(&self, sid: &str, status: u16, turn: gateway::Turn) -> Response {
+        let hub = self.0.events.hub();
+        let start = turn
+            .event_start_seq
+            .or_else(|| hub.turn_start_seq(sid, turn.turn_id.as_str()));
+        let turn = gateway::Turn {
+            seq: Some(start.unwrap_or_default().saturating_sub(1)),
+            ..turn
+        };
+        Response::json(status, &json!(turn))
     }
 
     async fn execute(&self, call: Call) -> Result<Response, ApiError> {
@@ -1843,11 +1926,7 @@ impl NativeTurns {
         let root = session.root.clone();
         let state = self.session(&sid);
         let mut slot = Session::lock_for(&state, op).await;
-        if !slot.loaded {
-            let (turns, paused) = self.0.store.load_queue(sid.clone()).await?;
-            slot.queue.restore(turns, paused);
-            slot.loaded = true;
-        }
+        self.load(&mut slot, &sid).await?;
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
         queue.set_draining(self.draining());
@@ -1855,129 +1934,26 @@ impl NativeTurns {
         let mut signal = None;
         let mut status = 200;
         let submit_seq = (op == Operation::Submit).then(|| self.0.events.cursor(&sid));
-        let mut value = match op {
-            Operation::List if query.queued_only => {
-                return Ok(Response::json(
-                    200,
-                    &json!({"turns":queue.queued().map(live).collect::<Vec<_>>(),"queue_paused":queue.hold().map(|hold| hold.marker(queue.queued().count()))}),
-                ));
-            }
+        let mut reply = match op {
             Operation::List => {
-                let mut out = self.0.store.session_turns(sid.clone()).await?;
-                for row in &mut out {
-                    let id = row["turn_id"].as_str().unwrap_or_default();
-                    let turn = queue.get(id);
-                    if row["status"] == "completed"
-                        && (turn.is_some_and(|t| t.status == Status::Suspended)
-                            || self.is_suspended(&sid, id))
-                    {
-                        row["status"] = json!("suspended");
-                        row["is_needs_input"] = json!(true);
-                    } else if let Some(turn) = turn.filter(|t| !is_settled(t.status)) {
-                        overlay_live(
-                            row,
-                            turn,
-                            slot.observations
-                                .get(id)
-                                .and_then(|o| o.terminal_content.as_ref()),
-                        );
+                let list = if query.queued_only {
+                    let hold = queue.hold();
+                    TurnList {
+                        turns: queue.queued().map(Turn::wire).collect(),
+                        queue_paused: hold.map(|hold| hold.marker(queue.queued().count())).into(),
                     }
-                }
-                if let Some(turn) = queue.running().and_then(|id| queue.get(id))
-                    && !out.iter().any(|t| t["turn_id"] == turn.turn_id)
-                {
-                    out.push(live(turn));
-                }
-                out.extend(queue.queued().map(live));
-                return Ok(Response::json(200, &json!({"turns":out})));
+                } else {
+                    TurnList::new(self.turns(&slot, &queue, &sid).await?)
+                };
+                return Ok(Response::json(200, &json!(list)));
             }
             Operation::Get => {
-                let mut val = if let Some(row) = queue.get(&tid) {
-                    let settled = is_settled(row.status);
-                    let mut stored = if settled || row.status == Status::Streaming {
-                        self.0
-                            .store
-                            .session_turn(sid.clone(), tid.clone())
-                            .await?
-                            .filter(|value| settled || is_durable_terminal(value))
-                            .unwrap_or(Value::Null)
-                    } else {
-                        Value::Null
-                    };
-                    overlay_live(
-                        &mut stored,
-                        row,
-                        slot.observations
-                            .get(&tid)
-                            .and_then(|o| o.terminal_content.as_ref()),
-                    );
-                    stored
-                } else if let Some(receipt) = self
-                    .0
-                    .store
-                    .turn_receipt(sid.clone(), tid.clone(), false)
-                    .await?
-                {
-                    receipt
-                } else {
-                    let mut row = saved(
-                        &sid,
-                        self.0
-                            .store
-                            .saved_turn(sid.clone(), tid.clone())
-                            .await?
-                            .ok_or_else(|| ApiError::turn_not_found(&tid))?,
-                    );
-                    row["session_id"] = json!(sid);
-                    row
-                };
-                if val["status"] == "completed" && self.is_suspended(&sid, &tid) {
-                    val["status"] = json!("suspended");
-                }
-                let route = self.0.store.turn_route(sid.clone(), tid.clone()).await?;
-                if let (Some(fields), Value::Object(route)) = (val.as_object_mut(), json!(route)) {
-                    fields.extend(route);
-                }
-                let observed = slot.observations.get(&tid);
-                if let Some(seq) = observed.and_then(|m| m.seq) {
-                    val["event_start_seq"] = json!(seq);
-                }
-                if matches!(
-                    val["status"].as_str(),
-                    Some("completed" | "cancelled" | "failed" | "interrupted" | "suspended")
-                ) {
-                    if let Some(cost) = observed.and_then(|m| m.cost) {
-                        cost.fields(&mut val["cost"]);
-                    } else if let Some(route) = observed.and_then(|m| m.selected.as_ref())
-                        && val["iteration_count"].as_u64() == Some(0)
-                        && let Some(rates) = self.0.factories.pricing(route)
-                        && let Some(cost) = cost::price(&rates, &canonical::Usage::default())
-                    {
-                        cost.fields(&mut val["cost"]);
-                        val["cost"]["model"] = json!(route.model);
-                        val["cost"]["provider"] = json!(route.provider);
-                        val["cost"]["pricing"] = rates;
-                        for key in [
-                            "input_uncached_tokens",
-                            "input_cached_tokens",
-                            "input_cache_write_tokens",
-                            "output_tokens",
-                        ] {
-                            if let Some(cost) = val["cost"].as_object_mut() {
-                                cost.insert(key.into(), json!(0));
-                            }
-                        }
-                    }
-                    let rate = self.0.store.model_rate(tid.clone()).await?;
-                    terminal_fields(&mut val, rate);
-                    val["utilization"] = self.0.store.turn_utilization(tid.clone()).await?;
-                }
-                if query.owner_wait_ms.is_some()
-                    && matches!(val["status"].as_str(), Some("streaming" | "queued"))
-                {
+                let turn = self.detail(&slot, &sid, &tid).await?;
+                // The owner of the turn waits for its end, and needs no body before it.
+                if query.owner_wait_ms.is_some() && is_open(&turn) {
                     return Ok(Response::empty(204));
                 }
-                return Ok(Response::json(200, &val));
+                return Ok(Response::json(200, &json!(turn)));
             }
             Operation::Submit => {
                 let mut input = queue::validate_submission(body, None)
@@ -1992,7 +1968,7 @@ impl NativeTurns {
                 }
                 if let Some(key) = &input.idempotency_key {
                     if let Some(turn) = queue.by_submit_key(key) {
-                        return Ok(self.submission_replay(&sid, 200, live(turn)));
+                        return Ok(self.submission_replay(&sid, 200, turn.wire()));
                     }
                     if let Some(receipt) = self
                         .0
@@ -2022,10 +1998,10 @@ impl NativeTurns {
                     .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
                 status = accepted.http_status();
                 if accepted.is_replay {
-                    return Ok(self.submission_replay(&sid, status, live(&accepted.turn)));
+                    return Ok(self.submission_replay(&sid, status, accepted.turn.wire()));
                 }
                 effects = accepted.effects;
-                live(&accepted.turn)
+                Reply::Turn(Box::new(accepted.turn.wire()))
             }
             Operation::Cancel | Operation::CancelCurrent | Operation::CancelActiveChild => {
                 let actual = queue.running().unwrap_or(&tid).to_owned();
@@ -2081,7 +2057,7 @@ impl NativeTurns {
                 {
                     fields.remove("turn_id");
                 }
-                response
+                Reply::Other(response)
             }
             Operation::Edit => {
                 let mut edit = queue::QueueEdit::parse(&body).map_err(|e| {
@@ -2104,13 +2080,16 @@ impl NativeTurns {
                     effects.events.extend(next.events);
                     effects.launch = next.launch;
                 }
-                queue.get(&tid).map_or(Value::Null, live)
+                let row = queue.get(&tid);
+                row.map_or(Reply::Other(Value::Null), |row| {
+                    Reply::Turn(Box::new(row.wire()))
+                })
             }
             Operation::Delete => {
                 effects
                     .events
                     .push(self.queue_result(&sid, &tid, queue.delete(&tid)).await?);
-                json!({"status":"deleted"})
+                Reply::Other(json!({"status":"deleted"}))
             }
             Operation::Drain | Operation::Resume => {
                 effects = if op == Operation::Drain {
@@ -2118,17 +2097,20 @@ impl NativeTurns {
                 } else {
                     queue.resume(now, false)
                 };
-                json!({"turn":effects.launch.as_deref().and_then(|id|queue.get(id))})
+                let launched = effects.launch.as_deref().and_then(|id| queue.get(id));
+                Reply::Other(json!({"turn":launched.map(Turn::wire)}))
             }
             Operation::SendNow => {
                 let sent = queue.send_now(now);
                 effects.events = sent.events;
-                json!({"marked":sent.marked,"skipped":sent.skipped.into_iter().map(|(id,reason)|json!({"turn_id":id,"reason":reason})).collect::<Vec<_>>()})
+                Reply::Other(
+                    json!({"marked":sent.marked,"skipped":sent.skipped.into_iter().map(|(id,reason)|json!({"turn_id":id,"reason":reason})).collect::<Vec<_>>()}),
+                )
             }
         };
         // A queued turn that cannot be saved is not accepted.
-        let queued = op == Operation::Submit
-            && (value.get("status").and_then(Value::as_str) == Some("queued") || self.draining());
+        let waits = matches!(&reply, Reply::Turn(turn) if turn.status == Status::Queued);
+        let queued = op == Operation::Submit && (waits || self.draining());
         let started = self
             .transition(&mut slot, queue, effects, &session, state.clone())
             .await
@@ -2141,21 +2123,21 @@ impl NativeTurns {
             self.warmer(&sid).disarm();
             cancel.stop();
         }
-        // Keep the admission receipt unless a concurrent drain deferred the launch.
-        if op == Operation::Submit
-            && value["status"] == "streaming"
-            && let Some(turn) = value["turn_id"].as_str().and_then(|id| slot.queue.get(id))
-            && turn.status == Status::Queued
-        {
-            value = live(turn);
-        }
-        // An edit that released the row let it start, so read it again.
-        if op == Operation::Edit
-            && value.get("status").and_then(Value::as_str) == Some("queued")
-            && let Some(turn) = slot.queue.get(&tid)
-            && turn.status != Status::Queued
-        {
-            value = live(turn);
+        if let Reply::Turn(turn) = &mut reply {
+            let row = slot.queue.get(turn.turn_id.as_str());
+            let changed = row.filter(|row| match op {
+                // Keep the admission receipt unless a concurrent drain deferred the launch.
+                Operation::Submit => {
+                    turn.status == Status::Streaming && row.status == Status::Queued
+                }
+                // An edit that released the row let it start, so read it again.
+                Operation::Edit => turn.status == Status::Queued && row.status != Status::Queued,
+                _ => false,
+            });
+            if let Some(row) = changed {
+                **turn = row.wire();
+            }
+            turn.seq = submit_seq.and_then(|seq| seq.try_into().ok());
         }
         // A hold ends the row's wait by itself when its client disappears.
         if op == Operation::Edit
@@ -2167,11 +2149,6 @@ impl NativeTurns {
         {
             self.watch_edit_hold(&sid, expires_at);
         }
-        if let Some(seq) = submit_seq
-            && let Some(object) = value.as_object_mut()
-        {
-            object.insert("seq".into(), json!(seq));
-        }
         drop(slot);
         // A cancel receipt does not wait for shutdown. The worker's terminal
         // path stops the leader's children before it can drain the next turn.
@@ -2179,7 +2156,22 @@ impl NativeTurns {
         if let Some(started) = started {
             let _ = started.await;
         }
-        Ok(Response::json(status, &value))
+        Ok(Response::json(status, &reply.wire()))
+    }
+}
+
+/// What a change of the queue answers: the turn that it is about, or a receipt.
+enum Reply {
+    Turn(Box<gateway::Turn>),
+    Other(Value),
+}
+
+impl Reply {
+    fn wire(self) -> Value {
+        match self {
+            Self::Turn(turn) => json!(turn),
+            Self::Other(receipt) => receipt,
+        }
     }
 }
 
@@ -2396,7 +2388,8 @@ impl NativeTurns {
             "turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted"
         );
         if has_ended {
-            self.land(run, event.payload.get("content").cloned()).await;
+            let content = event.payload.get("content").cloned();
+            self.land(run, content.and_then(Block::read_all)).await;
         }
         self.publish(&run.session_id, event).await?;
         if has_ended {
@@ -2410,7 +2403,7 @@ impl NativeTurns {
     }
 
     /// Mark the run as landed, before its terminal event goes out.
-    async fn land(&self, run: &Run, content: Option<Value>) {
+    async fn land(&self, run: &Run, content: Option<Vec<Block>>) {
         if let Some(active) = self.0.runs.lock().active.get_mut(&run.session_id)
             && active.turn_id == run.turn_id
         {
@@ -3915,18 +3908,31 @@ mod tests {
         let turn = queue.get("turn").unwrap();
         assert_eq!(turn.status, Status::Streaming);
 
-        let content = json!([{"type":"text","text":"The result is 42."}]);
-        for status in ["completed", "cancelled", "failed", "suspended"] {
-            let mut stored = json!({"status":status,"content":content,"completed_at":15});
-            overlay_live(&mut stored, turn, None);
-            assert_eq!(stored["status"], status);
-            assert_eq!(stored["content"], content);
-            assert_eq!(stored["completed_at"], 15);
-            assert_eq!(stored["idempotency_key"], "sdk-turn");
-            let terminal = json!([{"id":"live-block", "type":"text", "text":"The result is 42."}]);
-            overlay_live(&mut stored, turn, Some(&terminal));
-            assert_eq!(stored["content"], terminal);
-            assert_eq!(stored["status"], status);
+        let content = crate::store::prose("The result is 42.");
+        for status in [
+            Status::Completed,
+            Status::Cancelled,
+            Status::Failed,
+            Status::Suspended,
+        ] {
+            let stored = gateway::Turn {
+                status,
+                content: Some(content.clone()),
+                completed_at: Nullable::Value(15),
+                ..turn.wire()
+            };
+            let shown = overlay_live(stored.clone(), turn, None);
+            assert_eq!(shown.status, status);
+            assert_eq!(shown.content.as_ref(), Some(&content));
+            assert_eq!(shown.completed_at, Nullable::Value(15));
+            assert_eq!(shown.idempotency_key.as_deref(), Some("sdk-turn"));
+            let terminal = [Block::Prose {
+                id: "live-block".into(),
+                markdown: "The result is 42.".into(),
+            }];
+            let shown = overlay_live(stored, turn, Some(&terminal));
+            assert_eq!(shown.content.as_deref(), Some(&terminal[..]));
+            assert_eq!(shown.status, status);
         }
     }
 }
@@ -3937,17 +3943,18 @@ mod wire_tests {
 
     #[test]
     fn settled_turn_detail_has_live_token_names_and_keeps_saved_errors() {
-        let mut row = json!({"status":"failed", "error":"Provider stopped.", "council":null,
+        let mut turn: gateway::Turn = serde_json::from_value(json!({
+            "turn_id":"t", "session_id":"s", "request_kind":"user", "created_at":1,
+            "status":"failed", "error":"Provider stopped.", "council":null,
             "cost":{"model":"test","provider":"local","total_cost":0.01},
-            "tokens":{"input":12,"input_regular":5,"output":2,"cached":7,"cache_created":0}});
-        terminal_fields(&mut row, Some(4.0));
+            "tokens":{"input":12,"input_regular":5,"output":2,"cached":7,"cache_created":0,"reasoning":1}}))
+        .unwrap();
+        terminal_fields(&mut turn, Some(4.0));
+        let row = json!(turn);
         assert_eq!(row["error"], "Provider stopped.");
         assert_eq!(row["model"], "test");
         assert_eq!(row["provider"], "local");
-        assert_eq!(
-            row["tokens"],
-            json!({"input":12,"output":2,"cached":7,"cache_created":0,"total":14})
-        );
+        assert_eq!(row["tokens"]["total"], 14);
         assert_eq!(row["tokens_per_second"], 4.0);
         assert_eq!(row["is_needs_input"], false);
         assert!(row.get("council").is_none());

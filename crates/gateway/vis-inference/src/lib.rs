@@ -22,7 +22,7 @@ pub use injection::install as install_injection;
 
 /// The built-in pin for an already installed classifier. Does not access the network.
 pub fn injection_pin() -> &'static str {
-    assets::field(catalog::injection(), "sha256")
+    &catalog::injection().sha256
 }
 mod edge;
 mod edge_prompt;
@@ -45,6 +45,7 @@ mod zonos;
 pub use resident::{Limits as SpeechLimits, ModelIdle};
 mod regions;
 mod speech;
+pub use speech::Transcribed;
 mod transcriber;
 mod transcript;
 pub mod transcription;
@@ -54,13 +55,17 @@ pub use transcriber::{SpeechDetector, Transcriber, TranscriptionStatus};
 pub use transcript::{AsrResult, ConfidenceMethod, TimedWord, TranscriptMode, TranscriptSegment};
 mod voice;
 
+use catalog::Asset;
 use jobs::Jobs;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::Instant,
+};
+use vis_contract::voice::{
+    ModelTerms, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit,
 };
 use vis_gateway_core::{
     ApiError,
@@ -140,12 +145,15 @@ impl NativeInference {
         id: String,
         pcm: Vec<i16>,
         session: vis_gateway_core::ports::DictationSession,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<Transcribed, ApiError> {
         let worker = self.work.clone();
         blocking(move || {
             let preview = worker.asr.take_preview(&id, pcm.len());
             if !pcm.iter().any(|v| v.unsigned_abs() > 3) {
-                return Ok(serde_json::json!({"text":"","speech_spans":[]}));
+                return Ok(Transcribed {
+                    speech_spans: Some(Vec::new()),
+                    ..Transcribed::default()
+                });
             }
             let samples: Vec<_> = pcm.into_iter().map(|n| f32::from(n) / 32768.).collect();
             let mut row = worker.transcribe_pcm(&samples, true, Some(&session), &mut |_| {})?;
@@ -161,7 +169,7 @@ impl NativeInference {
                 row.words = recovered.words;
             }
             worker.asr.languages.observe(&session, &row.text);
-            Ok(row.into_gateway())
+            Ok(row.into())
         })
         .await
     }
@@ -378,11 +386,8 @@ pub fn speech_licenses(markdown: bool) -> String {
     let rows = catalog::speech();
     let mut out = String::new();
     for row in rows {
-        let id = assets::field(&row, "id");
-        let license = assets::field(&row, "license");
-        let attribution = assets::field(&row, "attribution");
-        let _ = writeln!(out, "{id}  [{license}]\n  {attribution}");
-        if let Some(notice) = row["notice"].as_str() {
+        let _ = writeln!(out, "{}  [{}]\n  {}", row.id, row.license, row.attribution);
+        if let Some(notice) = row.notice {
             let _ = writeln!(out, "  Note: {notice}");
         }
         out.push('\n');
@@ -425,17 +430,17 @@ async fn blocking<T: Send + 'static>(
 /// A client reads the transcription model state when it shows a voice control.
 /// Start to open a ready recognition model then, so that the first recording does
 /// not wait for the load.
-fn preload(worker: &Arc<speech::Worker>, request: &SpeechModel, state: &Value) {
-    if request.engine == asr::ENGINE && state["status"] == "ready" {
+fn preload(worker: &Arc<speech::Worker>, request: &SpeechModel, state: &SpeechModelState) {
+    if request.engine == asr::ENGINE && state.status == SpeechModelStatus::Ready {
         worker.preload_recognizer();
     }
 }
 
-fn model(worker: &speech::Worker, request: &SpeechModel, prepare: bool) -> Value {
+fn model(worker: &speech::Worker, request: &SpeechModel, prepare: bool) -> SpeechModelState {
     let assets = &worker.assets;
     let needed = match worker.required(&request.engine, request.voice.as_deref()) {
         Ok(needed) => needed,
-        Err(err) => return json!({"status":"failed", "error":err}),
+        Err(err) => return assets::failed(err),
     };
     // An opt-in asset that is not on disk yet takes on new terms when it downloads, so a
     // client must read those terms and accept them in the call that starts the download.
@@ -444,50 +449,43 @@ fn model(worker: &speech::Worker, request: &SpeechModel, prepare: bool) -> Value
         if !request.license_accepted
             && let Some(row) = taking_terms.first()
         {
-            return json!({"status":"failed", "licenses":terms(&taking_terms),
-                "error":format!("Accept {} before downloading {}.", assets::field(row, "license"), assets::field(row, "id"))});
+            let error = format!("Accept {} before downloading {}.", row.license, row.id);
+            return SpeechModelState {
+                licenses: Some(terms(&taking_terms)),
+                ..assets::failed(error)
+            };
         }
         for row in &needed {
             assets.start(row);
         }
     }
     let mut state = assets.state(&needed, false);
-    if !taking_terms.is_empty()
-        && let Some(obj) = state.as_object_mut()
-    {
-        obj.insert("licenses".to_owned(), terms(&taking_terms));
+    if !taking_terms.is_empty() {
+        state.licenses = Some(terms(&taking_terms));
     }
     state
 }
 
 /// The opt-in assets that preparing now would download, whose terms this machine has not
 /// taken on yet.
-fn pending_terms<'a>(needed: &[&'a Value], installed: impl Fn(&Value) -> bool) -> Vec<&'a Value> {
+fn pending_terms<'a>(needed: &[&'a Asset], installed: impl Fn(&Asset) -> bool) -> Vec<&'a Asset> {
     needed
         .iter()
         .copied()
-        .filter(|row| row["is-opt-in"] == true && !installed(row))
+        .filter(|row| row.is_opt_in && !installed(row))
         .collect()
 }
 
 /// The terms of those downloads: what a client shows before the first byte arrives.
-fn terms(rows: &[&Value]) -> Value {
-    Value::Array(
-        rows.iter()
-            .map(|row| {
-                let mut term = json!({"asset": assets::field(row, "id"),
-                    "license": assets::field(row, "license")});
-                for (key, field) in [("notice", "notice"), ("source_url", "source-url")] {
-                    if let Some(value) = row.get(field).and_then(Value::as_str)
-                        && let Some(obj) = term.as_object_mut()
-                    {
-                        obj.insert(key.to_owned(), json!(value));
-                    }
-                }
-                term
-            })
-            .collect(),
-    )
+fn terms(rows: &[&Asset]) -> Vec<ModelTerms> {
+    rows.iter()
+        .map(|row| ModelTerms {
+            asset: row.id.clone(),
+            license: row.license.clone(),
+            notice: row.notice.clone(),
+            source_url: row.source_url.clone(),
+        })
+        .collect()
 }
 
 impl Inference for NativeInference {
@@ -569,10 +567,10 @@ impl Inference for NativeInference {
         })
     }
 
-    fn speech_readiness(&self, request: SpeechModel) -> ApiFuture<'_, Value> {
+    fn speech_readiness(&self, request: SpeechModel) -> ApiFuture<'_, SpeechModelState> {
         Box::pin(async move {
             if remote_engine(&request.engine) {
-                return Ok(json!({"status": "ready"}));
+                return Ok(SpeechModelState::new(SpeechModelStatus::Ready));
             }
             let state = model(&self.work, &request, false);
             preload(&self.work, &request, &state);
@@ -580,10 +578,10 @@ impl Inference for NativeInference {
         })
     }
 
-    fn prepare(&self, request: SpeechModel) -> ApiFuture<'_, Value> {
+    fn prepare(&self, request: SpeechModel) -> ApiFuture<'_, SpeechModelState> {
         Box::pin(async move {
             if remote_engine(&request.engine) {
-                return Ok(json!({"status": "ready"}));
+                return Ok(SpeechModelState::new(SpeechModelStatus::Ready));
             }
             let state = model(&self.work, &request, true);
             preload(&self.work, &request, &state);
@@ -595,7 +593,7 @@ impl Inference for NativeInference {
         Some(self.work.report())
     }
 
-    fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, Value> {
+    fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, SpeechJob> {
         Box::pin(async move {
             let engine = match &work {
                 SpeechBatch::Transcribe { engine, .. } => engine,
@@ -714,7 +712,7 @@ impl Inference for NativeInference {
         })
     }
 
-    fn speech_job(&self, id: String) -> ApiFuture<'_, Option<Value>> {
+    fn speech_job(&self, id: String) -> ApiFuture<'_, Option<SpeechJob>> {
         Box::pin(async move { Ok(self.jobs.row(&id)) })
     }
 
@@ -733,7 +731,7 @@ impl Inference for NativeInference {
         Box::pin(async move { Ok(self.jobs.updates(&id)) })
     }
 
-    fn voices(&self, engine: String) -> ApiFuture<'_, Vec<Value>> {
+    fn voices(&self, engine: String) -> ApiFuture<'_, Vec<SpeechVoice>> {
         Box::pin(async move {
             if remote_engine(&engine) {
                 return Ok(Vec::new());
@@ -742,10 +740,10 @@ impl Inference for NativeInference {
         })
     }
 
-    fn import_voice(&self, _engine: String, clip: VoiceClip) -> ApiFuture<'_, Value> {
+    fn import_voice(&self, _engine: String, clip: VoiceClip) -> ApiFuture<'_, SpeechVoice> {
         let work = self.work.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || work.voices.import(clip))
+            tokio::task::spawn_blocking(move || work.voices.import(&clip))
                 .await
                 .map_err(|_| failure("The voice worker failed"))?
                 .map_err(|message| ApiError::new(400, "invalid-voice-clip", &message))
@@ -756,10 +754,10 @@ impl Inference for NativeInference {
         &self,
         _engine: String,
         id: String,
-        changes: Value,
-    ) -> ApiFuture<'_, Option<Value>> {
+        changes: VoiceEdit,
+    ) -> ApiFuture<'_, Option<SpeechVoice>> {
         let work = self.work.clone();
-        Box::pin(async move { blocking(move || work.voices.update(&id, &changes)).await })
+        Box::pin(async move { blocking(move || work.voices.update(&id, changes)).await })
     }
 
     fn forget_voice(&self, _engine: String, id: String) -> ApiFuture<'_, bool> {
@@ -776,6 +774,7 @@ impl Inference for NativeInference {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// A download of an opt-in model that is not on disk yet takes on new terms; every
     /// other asset downloads on its own.
@@ -823,11 +822,10 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            let id = job["id"].as_str().unwrap().to_owned();
-            let mut row = Value::Null;
+            let mut row = job;
             for _ in 0..200 {
-                row = port.speech_job(id.clone()).await.unwrap().unwrap();
-                if row["is_done"] == true {
+                row = port.speech_job(row.id).await.unwrap().unwrap();
+                if row.is_done {
                     break;
                 }
                 tokio::task::yield_now().await;
@@ -835,8 +833,8 @@ mod tests {
             (spoken, row)
         });
         assert!(spoken.is_err());
-        assert_eq!(row["phase"], "failed");
-        assert_eq!(row["error"], "quota");
+        assert_eq!(row.phase, Some(vis_contract::voice::SpeechPhase::Failed));
+        assert_eq!(row.error.as_deref(), Some("quota"));
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -985,21 +983,29 @@ mod tests {
 
     #[test]
     fn only_an_uninstalled_opt_in_asset_asks_for_terms_first() {
-        let terms_row = json!({"id":"optional-3","license":"OpenRAIL-M",
-            "notice":"Preset voices only.","source-url":"https://example.com/optional",
-            "is-opt-in": true});
-        let installed = json!({"id":"optional-2","license":"OpenRAIL-M","is-opt-in": true});
-        let plain = json!({"id":"gigaam","license":"MIT"});
+        let row = |id: &str, license: &str, is_opt_in| Asset {
+            id: id.into(),
+            license: license.into(),
+            is_opt_in,
+            ..Asset::default()
+        };
+        let terms_row = Asset {
+            notice: Some("Preset voices only.".into()),
+            source_url: Some("https://example.com/optional".into()),
+            ..row("optional-3", "OpenRAIL-M", true)
+        };
+        let installed = row("optional-2", "OpenRAIL-M", true);
+        let plain = row("gigaam", "MIT", false);
         let needed = [&terms_row, &installed, &plain];
-        let asked = pending_terms(&needed, |row| row["id"] == "optional-2");
+        let asked = pending_terms(&needed, |row| row.id == "optional-2");
         assert_eq!(asked.len(), 1);
-        assert_eq!(assets::field(asked[0], "id"), "optional-3");
+        assert_eq!(asked[0].id, "optional-3");
         assert_eq!(
-            terms(&asked),
+            json!(terms(&asked)),
             json!([{"asset":"optional-3","license":"OpenRAIL-M",
                 "notice":"Preset voices only.","source_url":"https://example.com/optional"}])
         );
-        assert_eq!(terms(&[]), json!([]));
+        assert!(terms(&[]).is_empty());
     }
 
     #[test]

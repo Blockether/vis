@@ -9,6 +9,11 @@ pub(crate) use proxy::{Gate, Verdict, gateway_ports};
 pub(in crate::host::extensions) use shell::{ShellHost, Shells};
 
 use super::*;
+use crate::host::extensions::package::{
+    gateway_call::{GatewayCall, shaped},
+    manifest::Permissions,
+};
+use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -20,33 +25,15 @@ use vis_policy::Policy;
 
 const REQUESTS_PER_SECOND: u8 = 64;
 
-fn declared_env(declaration: &Value) -> impl Iterator<Item = &str> + Clone {
-    declaration
-        .pointer("/permissions/env")
-        .unwrap_or(&Value::Null)
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-}
-
 fn declared_requests<'a>(
     identity: &'a Identity,
     home: &'a Path,
     user: &'a Path,
-    declaration: &'a Value,
+    declared: &'a Permissions,
 ) -> impl Iterator<Item = Request> + 'a {
-    declared_env(declaration)
-        .map(|name| ("env", name))
-        .chain(
-            declaration
-                .pointer("/permissions/executables")
-                .unwrap_or(&Value::Null)
-                .as_object()
-                .into_iter()
-                .flatten()
-                .map(|(name, _)| ("exec", name.as_str())),
-        )
+    let env = declared.env.iter().flatten().map(|name| ("env", name));
+    let programs = declared.executables.0.keys().map(|name| ("exec", name));
+    env.chain(programs)
         .filter_map(|(kind, name)| identity.checked(user, home, kind, name).ok())
 }
 
@@ -67,7 +54,7 @@ impl Access {
         home: PathBuf,
         user: PathBuf,
         identity: Identity,
-        declaration: &Value,
+        declared: &Permissions,
         policy: &Policy,
         runtime: &vis_guest::native::Package,
         mut environment: Option<Environment>,
@@ -77,7 +64,7 @@ impl Access {
             network: policy.network.clone(),
             programs: BTreeMap::new(),
             environment: BTreeMap::new(),
-            declared: declared_env(declaration).map(str::to_owned).collect(),
+            declared: declared.env.iter().flatten().cloned().collect(),
             rate: Mutex::new((Instant::now(), 0)),
             home,
             user,
@@ -88,7 +75,7 @@ impl Access {
             &access.identity.runtime_digest,
         )?;
         access.grants =
-            declared_requests(&access.identity, &access.home, &access.user, declaration).collect();
+            declared_requests(&access.identity, &access.home, &access.user, declared).collect();
         for path in &policy.read_write {
             if let Some(name) = path.to_str() {
                 access.grants.insert(access.identity.checked(
@@ -99,16 +86,8 @@ impl Access {
                 )?);
             }
         }
-        let names = access
-            .grants
-            .iter()
-            .filter(|(kind, _)| kind == "exec")
-            .map(|(_, name)| (name.as_str(), "Declared executable."))
-            .collect::<BTreeMap<_, _>>();
-        if !names.is_empty() {
-            let programs = approval::review_programs(names.clone())?;
-            access.programs = approval::verify_programs(names, &json!({"executables":programs}))?;
-        }
+        let names = access.grants.iter().filter(|(kind, _)| kind == "exec");
+        access.programs = approval::find_programs(names.map(|(_, name)| name.as_str()))?;
         for (kind, name) in &access.grants {
             if kind == "env"
                 && let Some(value) = environment.as_mut().and_then(|env| env.resolve(name))
@@ -357,13 +336,12 @@ impl HostCalls for Services {
         }
         let result = match tool {
             "access-request" => {
-                let kind = payload["kind"].as_str().ok_or(HostFailure)?;
-                let name = payload["name"].as_str().ok_or(HostFailure)?;
-                if !matches!(kind, "exec" | "network" | "env" | "write") {
+                let ask: AccessRequest = shaped(payload.clone()).ok_or(HostFailure)?;
+                if !matches!(ask.kind.as_str(), "exec" | "network" | "env" | "write") {
                     Err("Invalid loose extension access request.".into())
                 } else {
                     self.access
-                        .request(kind, name)
+                        .request(&ask.kind, &ask.name)
                         .map(|approved| json!({"is_approved":approved}))
                         .map_err(|error| error.to_string())
                 }
@@ -378,20 +356,19 @@ impl HostCalls for Services {
                     Ok(Value::Null)
                 }
             }
-            "tool-call" if shell_tool(payload) => {
-                let command = payload[2]
-                    .get("command")
-                    .or_else(|| payload[1].get(0).and_then(|arg| arg.get("command")))
-                    .or_else(|| payload[1].as_array().and_then(|args| args.first()));
-                command
-                    .map(|value| self.shells.command(&self.access, value))
-                    .transpose()
-                    .and_then(|_| Err("Use the shell service to start a shell.".into()))
+            "tool-call" if is_shell_tool(payload) => {
+                Err("Use the shell service to start a shell.".into())
             }
-            "gateway-request" if shell_route(payload) => {
-                self.shells.route(&self.access, payload, &cancel)
+            "gateway-request" => {
+                // SDK requests never use the session's shell authority for a loose worker.
+                let call = GatewayCall::read(payload.clone()).ok();
+                let Some(call) = call.filter(GatewayCall::is_shell) else {
+                    return self.inner.call(request, cancel);
+                };
+                self.shells.route(&self.access, call, &cancel)
             }
             service if shell_service(service) => {
+                let payload = payload.clone();
                 self.shells.service(&self.access, service, payload, &cancel)
             }
             _ => return self.inner.call(request, cancel),
@@ -428,14 +405,21 @@ fn shell_service(name: &str) -> bool {
     )
 }
 
-fn shell_tool(payload: &Value) -> bool {
-    payload[0] == "bash" || payload["tool"] == "bash" || payload["target"] == "bash"
+/// The payload of `access-request_service` in `extension-host.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccessRequest {
+    /// The worker names itself here. The host knows which worker asks.
+    #[serde(rename = "extension")]
+    _extension: Option<String>,
+    kind: String,
+    name: String,
 }
 
-fn shell_route(payload: &Value) -> bool {
-    // SDK requests never use the session's shell authority for a loose worker.
-    let path = payload["route"].as_str().unwrap_or_default();
-    path.split('/').any(|part| matches!(part, "shell" | "bash"))
+/// A `tool-call` is the name, the arguments and the options of a tool.
+fn is_shell_tool(payload: &Value) -> bool {
+    let name = payload.as_array().and_then(|call| call.first());
+    name.is_some_and(|name| name == "bash")
 }
 
 #[cfg(test)]

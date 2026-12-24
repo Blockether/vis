@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde::de::IgnoredAny;
 use std::{
     future::{Future, poll_fn},
     pin::pin,
@@ -56,22 +56,22 @@ impl Body {
     }
 }
 
+/// The status and the JSON text of an answer. The text of a refusal is empty when it is not JSON.
 pub async fn json_request(
     http: &dyn HttpPort,
     timer: &dyn TimerPort,
     timeout: u64,
     request: HttpRequest,
-) -> Result<(u16, Value), PortError> {
+) -> Result<(u16, String), PortError> {
     before(timer, timeout, async {
         let mut body = Body(http.send(request).await?);
         let status = body.0.status;
-        let bytes = body.bytes().await?;
-        let value = match serde_json::from_slice(&bytes) {
-            Ok(value) => value,
-            Err(_) if !(200..300).contains(&status) => Value::Null,
-            Err(_) => return Err(PortError::Transport),
-        };
-        Ok((status, value))
+        let text = String::from_utf8(body.bytes().await?).ok();
+        match text.filter(|text| serde_json::from_str::<IgnoredAny>(text).is_ok()) {
+            Some(text) => Ok((status, text)),
+            None if (200..300).contains(&status) => Err(PortError::Transport),
+            None => Ok((status, String::new())),
+        }
     })
     .await
     .map_err(|()| PortError::Transport)?

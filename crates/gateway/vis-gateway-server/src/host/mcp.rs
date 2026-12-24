@@ -57,11 +57,14 @@ mod foreign;
 mod login;
 
 use foreign::{Block, Message, loose};
-use login::Remote;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigSources, Tier};
+use vis_contract::{
+    config::McpServer,
+    gateway::{McpAuthFlow, McpCallbackMode, McpTokenStatus},
+};
 use vis_gateway_core::{
     ApiError,
     mcp::{self, Connection, Definition, Registry},
@@ -170,15 +173,26 @@ impl Host {
         Ok((config, tier))
     }
 
+    fn expand_text(&self, text: &mut String) {
+        if let Some(next) = interpolate(text, |name| self.configuration.files.env(name)) {
+            *text = next;
+        }
+    }
+
     /// As Vis (`deep-interpolate`): replace each `${NAME}` in every string of the
     /// definition with the environment value. An unknown name stays as written.
+    fn expanded(&self, spec: &McpServer) -> Result<McpServer, ApiError> {
+        let mut spec = json!(spec);
+        self.expand(&mut spec);
+        McpServer::read(&spec).map_err(|_| {
+            let message = "Invalid MCP server definition";
+            mcp::fault(400, "mcp/invalid-server", message)
+        })
+    }
+
     fn expand(&self, value: &mut Value) {
         match value {
-            Value::String(text) => {
-                if let Some(next) = interpolate(text, |name| self.configuration.files.env(name)) {
-                    *text = next;
-                }
-            }
+            Value::String(text) => self.expand_text(text),
             Value::Array(items) => items.iter_mut().for_each(|v| self.expand(v)),
             Value::Object(fields) => fields.values_mut().for_each(|v| self.expand(v)),
             Value::Null | Value::Bool(_) | Value::Number(_) => {}
@@ -202,41 +216,41 @@ impl Host {
 
     /// A new token from the grant without a person of `server`, if it has one.
     async fn machine_grant(&self, owner: &SettingOwner, server: &Definition) -> Option<String> {
-        Remote::of(&server.spec).auth.grant?;
+        server.spec.remote()?.auth.as_ref()?.grant?;
         self.login.grant(owner, server, &self.http).await.ok()
     }
 
     async fn resolve_client_secret(&self, owner: &SettingOwner, server: &mut Definition) {
-        if *owner == SettingOwner::Global
-            && let Some(auth) = server.spec.get_mut("auth").and_then(Value::as_object_mut)
-        {
-            for key in [
-                "private_key",
-                "assertion",
-                "idp_client_secret",
-                "idp_id_token",
-            ] {
-                if let Some(value) = auth.get_mut(key) {
-                    self.expand(value);
-                }
-            }
-        }
-        if Remote::of(&server.spec).auth.client_secret.is_some() {
-            return;
-        }
-        let Some(path) = self.secret_path(owner, &server.name, &server.spec) else {
+        let path = self.secret_path(owner, &server.name, &server.spec);
+        let auth = server.spec.remote_mut().and_then(|r| r.auth.as_mut());
+        let Some(auth) = auth else {
             return;
         };
-        if let Ok(row) = login::read_vault::<ClientSecret>(path).await {
-            server.spec["auth"]["client_secret"] = row.client_secret.into();
+        if *owner == SettingOwner::Global {
+            let keys = [
+                &mut auth.private_key,
+                &mut auth.assertion,
+                &mut auth.idp_client_secret,
+                &mut auth.idp_id_token,
+            ];
+            keys.into_iter()
+                .flatten()
+                .for_each(|text| self.expand_text(text));
+        }
+        if let Some(path) = path.filter(|_| auth.client_secret.is_none())
+            && let Ok(row) = login::read_vault::<ClientSecret>(path).await
+        {
+            auth.client_secret = Some(row.client_secret);
         }
     }
 
-    fn secret_path(&self, owner: &SettingOwner, name: &str, spec: &Value) -> Option<PathBuf> {
-        let Remote { url, auth, .. } = Remote::of(spec);
-        let client = auth.client_id.filter(|id| !id.trim().is_empty())?;
+    fn secret_path(&self, owner: &SettingOwner, name: &str, spec: &McpServer) -> Option<PathBuf> {
+        let remote = spec.remote()?;
+        let auth = remote.auth.as_ref()?;
+        let client = auth.client_id.as_ref();
+        let client = client.filter(|id| !id.trim().is_empty())?;
         let scope = credential_scope(owner);
-        let key = json!([scope, name, url?, client, auth.issuer]);
+        let key = json!([scope, name, remote.url, client, auth.issuer]);
         let key = vis_codec::etag::sha256_hex(key.to_string().as_bytes());
         Some(
             PathBuf::from(&self.configuration.paths.home)
@@ -250,32 +264,6 @@ impl Host {
 #[derive(Deserialize, Serialize)]
 struct ClientSecret {
     client_secret: String,
-}
-
-/// The keys of a definition that start a server as a child process.
-#[derive(Deserialize)]
-struct Stdio {
-    command: String,
-    #[serde(default)]
-    args: Vec<String>,
-    cwd: Option<String>,
-    #[serde(default)]
-    env: BTreeMap<String, String>,
-}
-
-/// The keys of the global configuration that decide how a child process runs.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Admission {
-    #[serde(deserialize_with = "loose")]
-    jail: JailKeys,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct JailKeys {
-    #[serde(deserialize_with = "loose")]
-    mcp_stdio: bool,
 }
 
 /// The servers that a configuration file names. A hand-edited file can hold anything.
@@ -352,7 +340,7 @@ impl mcp::Host for Host {
                     }
                     Some(Definition {
                         name: name.clone(),
-                        spec: mcp::normalize_spec(&spec, None).ok()?,
+                        spec: McpServer::read(&spec).ok()?,
                         managed: managed.is_some_and(|servers| servers.contains_key(name)),
                     })
                 })
@@ -360,8 +348,14 @@ impl mcp::Host for Host {
         })
     }
 
-    fn write(&self, owner: SettingOwner, name: String, server: Option<Value>) -> ApiFuture<'_, ()> {
+    fn write(
+        &self,
+        owner: SettingOwner,
+        name: String,
+        server: Option<McpServer>,
+    ) -> ApiFuture<'_, ()> {
         Box::pin(async move {
+            let server = server.map(|server| json!(server));
             let (config, tier) = self.config(owner).await?;
             config
                 .update(tier, move |raw| put_server(raw, name, server))
@@ -381,8 +375,8 @@ impl mcp::Host for Host {
         mut server: Definition,
     ) -> ApiFuture<'_, Arc<dyn Connection>> {
         Box::pin(async move {
-            self.expand(&mut server.spec);
-            if server.spec["transport"] != "stdio" {
+            server.spec = self.expanded(&server.spec)?;
+            if server.spec.remote().is_some() {
                 self.resolve_client_secret(&owner, &mut server).await;
                 let Some(access) = self.login.bearer(&owner, &server, None).await else {
                     let conn = self.http.connect(&server).await?;
@@ -429,14 +423,13 @@ impl mcp::Host for Host {
                 )
                 .await
                 .map_err(|_| config_error())?;
-                let global = config.global_raw();
+                let sandboxes = config.sandboxes().map_err(|error| {
+                    mcp::fault(503, "mcp/config-unavailable", error.to_string())
+                })?;
                 let jail = process::Jail {
                     home: paths.home.into(),
                     root: paths.root.map(PathBuf::from),
-                    is_confined: Admission::deserialize(&global)
-                        .is_ok_and(|admission| admission.jail.mcp_stdio),
-                    global,
-                    raw: config.raw(),
+                    sandboxes,
                 };
                 vis_mcp::stdio::StdioMcp::new(Arc::new(jail), self.clock.clone())
                     .with_spawner(Arc::new(crate::server::NativeSpawner))
@@ -462,7 +455,7 @@ impl mcp::Host for Host {
         &'a self,
         owner: &'a SettingOwner,
         name: &'a str,
-        spec: &'a Value,
+        spec: &'a McpServer,
         secret: String,
     ) -> ApiFuture<'a, ()> {
         Box::pin(async move {
@@ -486,7 +479,11 @@ impl mcp::Host for Host {
         })
     }
 
-    fn token_status(&self, name: String, server: Option<Definition>) -> ApiFuture<'_, Value> {
+    fn token_status(
+        &self,
+        name: String,
+        server: Option<Definition>,
+    ) -> ApiFuture<'_, McpTokenStatus> {
         self.scoped_token_status(SettingOwner::Global, name, server)
     }
 
@@ -495,7 +492,7 @@ impl mcp::Host for Host {
         owner: SettingOwner,
         name: String,
         server: Option<Definition>,
-    ) -> ApiFuture<'_, Value> {
+    ) -> ApiFuture<'_, McpTokenStatus> {
         Box::pin(async move {
             validate_token_name(&name)?;
             Ok(self.login.status(&owner, &name, server.as_ref()).await)
@@ -506,12 +503,11 @@ impl mcp::Host for Host {
         &self,
         owner: SettingOwner,
         mut def: Definition,
-        mode: mcp::oauth::CallbackMode,
-    ) -> ApiFuture<'_, Value> {
+        mode: McpCallbackMode,
+    ) -> ApiFuture<'_, McpAuthFlow> {
         Box::pin(async move {
             self.resolve_client_secret(&owner, &mut def).await;
-            let flow = self.login.start(owner, def, mode, &self.http).await?;
-            Ok(json!(flow))
+            self.login.start(owner, def, mode, &self.http).await
         })
     }
 
@@ -519,7 +515,11 @@ impl mcp::Host for Host {
         self.login.owner(id)
     }
 
-    fn oauth_flow(&self, id: String, action: mcp::oauth::Action) -> ApiFuture<'_, Value> {
+    fn oauth_flow(
+        &self,
+        id: String,
+        action: mcp::oauth::Action,
+    ) -> ApiFuture<'_, mcp::oauth::Answer> {
         Box::pin(async move { self.login.action(&id, action).await })
     }
 
@@ -572,7 +572,7 @@ async fn restore_secrets(
         .effective(owners)
         .await?
         .get(server)
-        .and_then(|(_, def)| url_host(&Remote::of(&def.spec).url?))
+        .and_then(|(_, def)| url_host(&def.spec.remote()?.url))
         .map(|host| vec![host]);
     let tool = format!("mcp:{server}");
     super::callbacks::secrets::restore_value(&gw, sid, arguments, &tool, hosts.as_deref())

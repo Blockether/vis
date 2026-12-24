@@ -1,5 +1,7 @@
 //! Pull bytes from one session feed in gateway tasks.
 
+use crate::host::extensions::package::gateway_call::{given, shaped};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     future::poll_fn,
@@ -50,6 +52,29 @@ impl Door {
             },
         )
     }
+}
+
+/// The payload of `gateway-stream-open_service` in `extension-host.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Opening {
+    #[serde(default)]
+    cursor: u64,
+    #[serde(default, rename = "replay", deserialize_with = "given")]
+    _replay: Option<Replay>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Replay {
+    Full,
+}
+
+/// The payload of the services that read and close a stream.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamRef {
+    stream: u64,
 }
 
 fn value(value: Value) -> HostResult {
@@ -222,43 +247,27 @@ impl Streams {
         current: &(dyn Fn() -> bool + Send + Sync),
         source: impl FnOnce(i64) -> F,
     ) -> HostResult {
-        let Some(fields) = payload.as_object() else {
+        if matches!(door, Door::Open) {
+            let opening = shaped(payload).filter(|row: &Opening| row.cursor <= MAX_ID);
+            let Some(opening) = opening else {
+                return door.invalid();
+            };
+            return self
+                .open(call, current, source(opening.cursor as i64))
+                .await;
+        }
+        let row = shaped(payload).filter(|row: &StreamRef| (1..=MAX_ID).contains(&row.stream));
+        let Some(StreamRef { stream: id }) = row else {
             return door.invalid();
         };
-        match door {
-            Door::Open => {
-                let mut cursor = 0;
-                for (key, val) in fields {
-                    match key.as_str() {
-                        "cursor" => match val.as_u64().filter(|n| *n <= MAX_ID) {
-                            Some(n) => cursor = n as i64,
-                            None => return door.invalid(),
-                        },
-                        "replay" if val == "full" => (),
-                        _ => return door.invalid(),
-                    }
-                }
-                self.open(call, current, source(cursor)).await
-            }
-            door => {
-                let Some(id) = fields
-                    .get("stream")
-                    .and_then(Value::as_u64)
-                    .filter(|n| fields.len() == 1 && (1..=MAX_ID).contains(n))
-                else {
-                    return door.invalid();
-                };
-                if matches!(door, Door::Read) {
-                    self.read(call, id).await
-                } else {
-                    let mut table = self.0.lock();
-                    if table.row(id).is_some_and(|row| row.owner == call) {
-                        table.remove(id);
-                    }
-                    value(Value::Null)
-                }
-            }
+        if matches!(door, Door::Read) {
+            return self.read(call, id).await;
         }
+        let mut table = self.0.lock();
+        if table.row(id).is_some_and(|row| row.owner == call) {
+            table.remove(id);
+        }
+        value(Value::Null)
     }
 
     async fn open(

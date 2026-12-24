@@ -16,8 +16,8 @@ use vis_contract::{
     agents::{Agent, AgentCreate, AgentMoment, AgentPatch, SpawnedAgent, TeamClock},
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
-    council::{CouncilEntry, CouncilPing, CouncilThread},
-    gateway::Step,
+    council::{CouncilEntry, CouncilPing, CouncilPublication, CouncilThread},
+    gateway::{RequestKind, Step, Turn, TurnCost, TurnRole, TurnTokens},
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::RunFilter;
@@ -152,7 +152,7 @@ struct Worker {
     creates: BTreeMap<String, (Instant, SessionFacts)>,
     views: ViewStore,
     home: PathBuf,
-    council_publications: BTreeMap<(String, u64), Vec<Value>>,
+    council_publications: BTreeMap<(String, u64), Vec<CouncilPublication>>,
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -695,9 +695,7 @@ fn with_turns(
         .max()
         .unwrap_or(scoped.session.created_at);
     scoped.turn_count = turns.len() as i64;
-    let user_turns = turns
-        .iter()
-        .filter(|t| t.request_kind == db::RequestKind::User);
+    let user_turns = turns.iter().filter(|t| t.request_kind == RequestKind::User);
     let latest = user_turns.clone().next_back().map(|t| t.status);
     scoped.was_failed = latest == Some(db::TurnStatus::Error);
     scoped.was_interrupted = latest == Some(db::TurnStatus::Interrupted);
@@ -816,6 +814,15 @@ fn turn_request(row: &db::Turn) -> Option<String> {
     }
 }
 
+/// The answer of a test turn.
+#[cfg(test)]
+pub(crate) fn prose(text: &str) -> Vec<Block> {
+    vec![Block::Prose {
+        id: "block_1".into(),
+        markdown: text.into(),
+    }]
+}
+
 /// The error of an interrupted turn.
 pub(crate) const GATEWAY_STOPPED: &str = "The gateway stopped before the turn ended.";
 
@@ -830,40 +837,51 @@ pub(crate) fn turn_status(row: &db::Turn) -> Status {
     }
 }
 
-/// The words of a stored error: its message, or the error when it is text.
-pub(crate) fn error_text(error: &Value) -> Option<&str> {
-    error.get("message").unwrap_or(error).as_str()
-}
-
-pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Value {
+/// The stored turn as the routes give it.
+pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Turn {
+    let count = |value: i64| u64::try_from(value).unwrap_or_default();
     let status = turn_status(&row);
-    let mut cost = json!({"total_cost":row.total_cost});
-    if let Some(model) = &row.model {
-        cost["model"] = json!(model);
+    let created_at = count(row.meta.created_at);
+    let ended = row.meta.status != db::TurnStatus::Running;
+    let completed_at = ended.then(|| created_at.saturating_add(count(row.duration_ms)));
+    let is_asked = row.prior_outcome == Some(db::PriorOutcome::Complete);
+    let request = turn_request(&row);
+    let error = row.error.and_then(|error| error.message);
+    let stopped = status == Status::Interrupted;
+    Turn {
+        position: Some(count(row.meta.position)),
+        role: Some(TurnRole::Assistant),
+        request: request.into(),
+        council: row.council.into(),
+        content: Some(row.content),
+        iteration_count: Some(count(row.iteration_count)),
+        duration_ms: Some(count(row.duration_ms)),
+        tokens: Some(TurnTokens {
+            input: row.input_tokens,
+            input_regular: row.input_regular_tokens,
+            cache_created: row.input_cache_write_tokens,
+            cached: row.input_cache_read_tokens,
+            output: row.output_tokens,
+            reasoning: row.output_reasoning_tokens,
+            total: None,
+        }),
+        cost: Some(TurnCost {
+            provider: row.provider,
+            model: row.model,
+            ..TurnCost::new(row.total_cost)
+        }),
+        completed_at: completed_at.into(),
+        display_request: row.display_request,
+        error: error.or_else(|| stopped.then(|| GATEWAY_STOPPED.into())),
+        is_needs_input: is_asked.then_some(true),
+        ..Turn::new(
+            row.meta.id.into(),
+            sid.into(),
+            status,
+            row.meta.request_kind,
+            created_at,
+        )
     }
-    if let Some(provider) = &row.provider {
-        cost["provider"] = json!(provider);
-    }
-    let completed_at = (row.meta.status != db::TurnStatus::Running)
-        .then(|| row.meta.created_at.saturating_add(row.duration_ms));
-    let mut wire = json!({"turn_id":row.meta.id,"session_id":sid,"position":row.meta.position,
-        "role":"assistant","status":status,"request":turn_request(&row),
-        "request_kind":row.meta.request_kind,"council":row.council,
-        "content":row.content.as_array().cloned().unwrap_or_default(),
-        "iteration_count":row.iteration_count,"duration_ms":row.duration_ms,
-        "tokens":{"input":row.input_tokens,"input_regular":row.input_regular_tokens,
-        "cache_created":row.input_cache_write_tokens,"cached":row.input_cache_read_tokens,
-        "output":row.output_tokens,"reasoning":row.output_reasoning_tokens},
-        "cost":cost,"created_at":row.meta.created_at,"completed_at":completed_at});
-    if let Some(shown) = row.display_request {
-        wire["display_request"] = json!(shown);
-    }
-    if let Some(error) = row.error {
-        wire["error"] = error.get("message").cloned().unwrap_or(error);
-    } else if status == Status::Interrupted {
-        wire["error"] = json!(GATEWAY_STOPPED);
-    }
-    wire
 }
 
 impl Store for NativeStore {
@@ -1303,7 +1321,7 @@ impl Store for NativeStore {
             Ok(Some(answer))
         })
     }
-    fn session_turns(&self, id: String) -> StoreFuture<'_, Vec<Value>> {
+    fn session_turns(&self, id: String) -> StoreFuture<'_, Vec<Turn>> {
         self.read(move |r| {
             let turns = r.db.session_turns(&id)?;
             let keys = turns.iter().map(|t| t.meta.id.clone()).collect::<Vec<_>>();
@@ -1317,17 +1335,17 @@ impl Store for NativeStore {
             Ok(turns
                 .into_iter()
                 .map(|t| {
-                    let a = attachments.remove(&t.meta.id);
-                    let mut wire = turn_wire(&id, t);
-                    if let Some(a) = a.filter(|a| !a.is_empty()) {
-                        wire["attachments"] = json!(a);
+                    let files = attachments.remove(&t.meta.id).unwrap_or_default();
+                    let files: Vec<_> = files.into_iter().map(transcript::turn_file).collect();
+                    Turn {
+                        attachments: (!files.is_empty()).then_some(files),
+                        ..turn_wire(&id, t)
                     }
-                    wire
                 })
                 .collect())
         })
     }
-    fn session_turn(&self, id: String, turn: String) -> StoreFuture<'_, Option<Value>> {
+    fn session_turn(&self, id: String, turn: String) -> StoreFuture<'_, Option<Turn>> {
         self.read(move |r| Ok(r.db.session_turn(&id, &turn)?.map(|t| turn_wire(&id, t))))
     }
     fn turn_steps(&self, id: String, turn: String) -> StoreFuture<'_, Option<Vec<Step>>> {
@@ -1703,8 +1721,6 @@ fn changed<'a, T: 'a>(work: StoreFuture<'a, T>) -> StoreFuture<'a, T> {
 #[cfg(test)]
 #[test]
 fn app_notes_share_reads_and_expire_only_for_the_written_session() {
-    use vis_gateway_core::views::Owner;
-
     let home = tests::Shadow::new();
     let mut views = ViewStore::new(&home.0);
     let sid = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -1719,18 +1735,12 @@ fn app_notes_share_reads_and_expire_only_for_the_written_session() {
     assert_eq!(rows[0]["agent_note"], "first");
     assert!(page.ptr_eq(&views.app_notes(sid).unwrap().0));
 
-    let mut row = ViewRecord {
-        owner: Owner::Extension("build".into()),
-        view: json!({"id":id,"session_id":sid,"placement":"attachment","agent_note":"app"}),
-        result: None,
-        reload: None,
-        logs: BTreeMap::new(),
-    };
+    let mut row = crate::view_store::noted_app(id, sid, "app");
     views.put(&row).unwrap();
     assert!(page.upgrade().is_none());
     let (live, rows) = views.app_notes(sid).unwrap();
     assert_eq!(rows.len(), 2);
-    row.result = Some(json!({}));
+    row.result = Some(vis_contract::view::ViewEnding::Text("closed".into()));
     views.put(&row).unwrap();
     assert!(live.upgrade().is_none());
     assert_eq!(views.app_notes(sid).unwrap().1.len(), 1);

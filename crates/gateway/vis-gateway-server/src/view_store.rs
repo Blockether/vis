@@ -1,5 +1,7 @@
 //! View snapshots for this host. Do not write to the View journals of earlier Vis versions.
 
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
     collections::VecDeque,
     fs, io,
@@ -8,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::id::is_uuid;
+use vis_contract::{ids::SessionId, open::or_default};
 use vis_gateway_core::views::ViewRecord;
 use vis_store as db;
 
@@ -81,6 +84,39 @@ fn notes_fingerprint(dir: &Path) -> io::Result<u64> {
     Ok(fingerprint)
 }
 
+/// The note of a page in `page-notes.json`.
+#[derive(Serialize, Deserialize)]
+struct PageNote {
+    id: String,
+    #[serde(default, deserialize_with = "or_default")]
+    title: Option<String>,
+    agent_note: String,
+}
+
+/// A note for the model.
+#[derive(Serialize)]
+struct Note {
+    kind: &'static str,
+    id: String,
+    title: Option<String>,
+    agent_note: String,
+}
+
+/// The notes of the pages in `file`. An entry of another shape is left out.
+fn read_pages(file: &Path) -> db::Result<Vec<PageNote>> {
+    let rows: Vec<serde_json::Value> = match fs::read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(err) => return Err(err.into()),
+    };
+    let rows = rows.into_iter().map(serde_json::from_value);
+    Ok(rows.filter_map(Result::ok).collect())
+}
+
+fn session(row: &ViewRecord) -> Option<&str> {
+    row.view.session_id.as_ref().map(SessionId::as_str)
+}
+
 pub(crate) struct ViewStore {
     root: PathBuf,
     notes: VecDeque<CachedNotes>,
@@ -110,11 +146,14 @@ impl ViewStore {
         path.set_extension("json");
         match fs::read(&path) {
             Ok(bytes) => {
-                let row: ViewRecord = serde_json::from_slice(&bytes)?;
-                Ok(
-                    (row.view["id"].as_str() == Some(id) && row.view["session_id"].as_str() == sid)
-                        .then_some(row),
-                )
+                let row: ViewRecord = match serde_json::from_slice(&bytes) {
+                    Ok(row) => row,
+                    // A file of another shape hides one view, not the others.
+                    Err(err) if err.is_data() => return Ok(None),
+                    Err(err) => return Err(err.into()),
+                };
+                let is_asked = row.view.id == id && session(&row) == sid;
+                Ok(is_asked.then_some(row))
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err.into()),
@@ -179,38 +218,28 @@ impl ViewStore {
 
     /// Only notes from this session enter the model context, never the view tree.
     fn read_notes(&self, sid: &str, dir: &Path) -> db::Result<Vec<serde_json::Value>> {
-        use serde_json::{Value, json};
-        let pages: Vec<Value> = match fs::read(dir.join("page-notes.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => return Err(err.into()),
-        };
+        let pages = read_pages(&dir.join("page-notes.json"))?;
         let apps = self.list(Some(sid))?.into_iter().filter(|row| {
-            row.result.is_none()
-                && row.view.get("placement").and_then(Value::as_str) == Some("attachment")
-                && row.view.get("is_archived").and_then(Value::as_bool) != Some(true)
+            row.result.is_none() && row.view.is_app() && row.view.is_archived != Some(true)
         });
-        let mut notes = Vec::new();
-        for (kind, row) in pages
-            .into_iter()
-            .map(|row| ("page", row))
-            .chain(apps.map(|r| ("app", r.view)))
-        {
-            if let (Some(id), Some(note)) = (
-                row.get("id").and_then(Value::as_str),
-                row.get("agent_note").and_then(Value::as_str),
-            ) {
-                notes.push(
-                    json!({"kind":kind,"id":id,"title":row.get("title").and_then(Value::as_str),"agent_note":note}),
-                );
-            }
-        }
-        notes.sort_by(|a, b| {
-            a.get("id")
-                .and_then(Value::as_str)
-                .cmp(&b.get("id").and_then(Value::as_str))
+        let apps = apps.filter_map(|row| {
+            let note = row.view.agent_note?;
+            Some(Note {
+                kind: "app",
+                id: row.view.id,
+                title: Some(row.view.title),
+                agent_note: note,
+            })
         });
-        Ok(notes)
+        let pages = pages.into_iter().map(|page| Note {
+            kind: "page",
+            id: page.id,
+            title: page.title,
+            agent_note: page.agent_note,
+        });
+        let mut notes: Vec<_> = pages.chain(apps).collect();
+        notes.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(notes.iter().map(|note| json!(note)).collect())
     }
 
     pub(crate) fn note(
@@ -220,20 +249,19 @@ impl ViewStore {
         title: Option<String>,
         text: Option<String>,
     ) -> db::Result<()> {
-        use serde_json::{Value, json};
         self.invalidate(sid);
         let dir = self
             .scope(Some(sid))
             .ok_or(db::Error::Invalid("Invalid View session ID."))?;
         let target = dir.join("page-notes.json");
-        let mut rows: Vec<Value> = match fs::read(&target) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => return Err(err.into()),
-        };
-        rows.retain(|row| row["id"] != id);
-        if let Some(text) = text {
-            rows.push(json!({"id":id,"title":title,"agent_note":text}));
+        let mut rows = read_pages(&target)?;
+        rows.retain(|row| row.id != id);
+        if let Some(agent_note) = text {
+            rows.push(PageNote {
+                id: id.to_owned(),
+                title,
+                agent_note,
+            });
         }
         let first = rows.len().saturating_sub(8);
         fs::create_dir_all(&dir)?;
@@ -273,16 +301,14 @@ impl ViewStore {
     }
 
     pub(crate) fn put(&mut self, row: &ViewRecord) -> db::Result<()> {
-        if let Some(sid) = row.view["session_id"].as_str() {
+        let sid = session(row);
+        if let Some(sid) = sid {
             self.invalidate(sid);
         }
-        let id = row.view["id"]
-            .as_str()
-            .filter(|id| is_uuid(id))
-            .ok_or(db::Error::Invalid("Invalid View ID."))?;
-        let dir = self
-            .scope(row.view["session_id"].as_str())
-            .ok_or(db::Error::Invalid("Invalid View session ID."))?;
+        let id = Some(row.view.id.as_str()).filter(|id| is_uuid(id));
+        let id = id.ok_or(db::Error::Invalid("Invalid View ID."))?;
+        let dir = self.scope(sid);
+        let dir = dir.ok_or(db::Error::Invalid("Invalid View session ID."))?;
         Self::write_snapshot(&dir, id, row)
     }
 
@@ -306,11 +332,60 @@ impl ViewStore {
     }
 }
 
+/// An open app with a note for the model.
+#[cfg(test)]
+pub(crate) fn noted_app(id: &str, sid: &str, note: &str) -> ViewRecord {
+    use vis_contract::view::{LiveView, Placement};
+    let mut view = LiveView::new(id.into(), "App".into(), vec!["web".into()], vec![], 0, 1, 0);
+    view.session_id = Some(sid.into());
+    view.placement = Some(Placement::Attachment);
+    view.agent_note = Some(note.into());
+    ViewRecord {
+        owner: vis_gateway_core::views::Owner::Extension("build".into()),
+        view,
+        result: None,
+        reload: None,
+        logs: Default::default(),
+    }
+}
+
+/// A stored file of another shape hides its view and no other one.
+#[cfg(test)]
+#[test]
+fn a_view_file_of_another_shape_does_not_hide_the_others() {
+    use crate::server::NativeRandom;
+    use vis_gateway_core::ports::Random;
+
+    let home = std::env::temp_dir().join(format!("vis-views-{}", NativeRandom.uuid().unwrap()));
+    let mut store = ViewStore::new(&home);
+    let sid = "aaaaaaaa-0000-4000-8000-000000000001";
+    let (good, bad) = (
+        "bbbbbbbb-0000-4000-8000-000000000002",
+        "cccccccc-0000-4000-8000-000000000003",
+    );
+    store.put(&noted_app(good, sid, "app")).unwrap();
+    let mut row = json!(noted_app(bad, sid, "app"));
+    row["view"]["nodes"] = "none".into();
+    let dir = store.scope(Some(sid)).unwrap();
+    ViewStore::write_snapshot(&dir, bad, &row).unwrap();
+    assert!(store.get(Some(sid), bad).unwrap().is_none());
+    let rows = store.list(Some(sid)).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].view.id, good);
+    // One optional field of another shape is left out.
+    row["view"]["nodes"] = json!([]);
+    row["view"]["icon"] = json!({"name":7});
+    ViewStore::write_snapshot(&dir, bad, &row).unwrap();
+    let loaded = store.get(Some(sid), bad).unwrap().unwrap();
+    assert_eq!(loaded.view.agent_note.as_deref(), Some("app"));
+    fs::remove_dir_all(home).unwrap();
+}
+
 #[cfg(test)]
 #[test]
 fn cached_notes_follow_external_writes_and_deletion() {
     use crate::server::NativeRandom;
-    use vis_gateway_core::{ports::Random, views::Owner};
+    use vis_gateway_core::ports::Random;
 
     let home = std::env::temp_dir().join(format!("vis-notes-{}", NativeRandom.uuid().unwrap()));
     let mut reader = ViewStore::new(&home);
@@ -341,16 +416,10 @@ fn cached_notes_follow_external_writes_and_deletion() {
     assert!(!turn.is_current(due));
 
     let id = "bbbbbbbb-0000-4000-8000-000000000002";
-    let mut row = ViewRecord {
-        owner: Owner::Extension("build".into()),
-        view: serde_json::json!({"id":id,"session_id":sid,"placement":"attachment","agent_note":"app"}),
-        result: None,
-        reload: None,
-        logs: Default::default(),
-    };
+    let mut row = noted_app(id, sid, "app");
     writer.put(&row).unwrap();
     assert_eq!(reader.app_notes(sid).unwrap().1[0]["agent_note"], "app");
-    row.view["agent_note"] = "web".into();
+    row.view.agent_note = Some("web".into());
     writer.put(&row).unwrap();
     assert_eq!(reader.app_notes(sid).unwrap().1[0]["agent_note"], "web");
     fs::remove_dir_all(home).unwrap();

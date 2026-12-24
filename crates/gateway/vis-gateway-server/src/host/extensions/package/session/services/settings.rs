@@ -1,5 +1,10 @@
 //! Read only the setting IDs of the approved package.
 
+use crate::host::extensions::package::{
+    gateway_call::{given, shaped},
+    manifest::Manifest,
+};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -10,6 +15,7 @@ use vis_config::{
     Config, ConfigSources, SettingSpec, Tier,
     settings::{Layer, ToggleRow},
 };
+use vis_contract::settings::SettingScope;
 use vis_gateway_core::{Gateway, store::SettingOwner};
 use vis_guest::native::HostFailure;
 
@@ -20,27 +26,44 @@ pub(in super::super) struct Settings {
     reads: Option<mpsc::Sender<Read>>,
 }
 
+/// A setting that a worker reads, with its own default value.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    id: String,
+    #[serde(deserialize_with = "given")]
+    default: Option<Value>,
+}
+
+impl Wanted {
+    fn read(payload: Value) -> Option<Self> {
+        match payload {
+            Value::String(id) => Some(Self { id, default: None }),
+            payload => shaped(payload),
+        }
+    }
+}
+
 struct Read {
     spec: SettingSpec,
     reply: oneshot::Sender<Value>,
 }
 
-pub(in super::super) fn declarations(declaration: &Value, project: bool) -> Vec<SettingSpec> {
-    declaration["settings"]
-        .as_array()
-        .into_iter()
-        .flatten()
+pub(in super::super) fn declarations(declaration: &Manifest, project: bool) -> Vec<SettingSpec> {
+    declaration
+        .settings
+        .iter()
         .filter_map(|row| {
-            let external = row["read"].is_string() && row["write"].is_string();
-            let mut spec = SettingSpec::extension(row, declaration["name"].as_str()?, external)?;
+            let external = row.is_external();
+            let mut spec = SettingSpec::extension(&row.json, &declaration.name, external)?;
             if (project || external) && spec.is_secret {
                 return None;
             }
             if project {
                 let mut have_project = false;
                 spec.scopes.retain_mut(|scope| {
-                    if scope == "global" || scope == "project" {
-                        *scope = "project".into();
+                    if matches!(scope, SettingScope::Global | SettingScope::Project) {
+                        *scope = SettingScope::Project;
                         !std::mem::replace(&mut have_project, true)
                     } else {
                         true
@@ -112,23 +135,15 @@ impl Settings {
         )))
     }
 
-    pub(super) fn read(&self, payload: &Value) -> Result<Value, HostFailure> {
-        let (id, fallback) = if let Some(id) = payload.as_str() {
-            (id, None)
-        } else if let Some(row) = payload.as_object().filter(|row| row.len() == 2) {
-            (
-                row.get("id").and_then(Value::as_str).ok_or(HostFailure)?,
-                Some(row.get("default").ok_or(HostFailure)?),
-            )
-        } else {
-            return Err(HostFailure);
-        };
-        let Some(spec) = self.specs.iter().rev().find(|spec| spec.id == id) else {
+    pub(super) fn read(&self, payload: Value) -> Result<Value, HostFailure> {
+        let wanted = Wanted::read(payload).ok_or(HostFailure)?;
+        let Some(spec) = self.specs.iter().rev().find(|spec| spec.id == wanted.id) else {
             return Ok(Value::Null);
         };
         if spec.is_external {
-            return Ok(fallback
-                .and_then(|value| spec.coerce(value))
+            return Ok(wanted
+                .default
+                .and_then(|value| spec.coerce(&value))
                 .unwrap_or_else(|| spec.default.clone()));
         }
         let Some(reads) = &self.reads else {
@@ -162,10 +177,10 @@ async fn resolve(
     };
     let mut layers = vec![];
     for (scope, tier) in [
-        ("global", Tier::GlobalYaml),
-        ("global", Tier::State),
-        ("project", Tier::ProjectYaml),
-        ("project", Tier::Overlay),
+        (SettingScope::Global, Tier::GlobalYaml),
+        (SettingScope::Global, Tier::State),
+        (SettingScope::Project, Tier::ProjectYaml),
+        (SettingScope::Project, Tier::Overlay),
     ] {
         layers.push(Layer {
             scope,
@@ -184,7 +199,7 @@ async fn resolve(
     };
     if let Some(stored) = session.as_ref() {
         layers.push(Layer {
-            scope: "session",
+            scope: SettingScope::Session,
             raw: &Value::Null,
             stored: Some(stored),
         });
@@ -198,6 +213,7 @@ async fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::extensions::package::manifest::declared;
     use serde_json::json;
     use vis_testkit::assert_schema;
 
@@ -233,13 +249,13 @@ mod tests {
 
     #[test]
     fn only_declared_external_settings_accept_a_typed_fallback() {
-        let declaration = json!({"name":"fixture", "settings":[
+        let declaration = declared(json!({"name":"fixture", "settings":[
             {"id":"ordinary","label":"Ordinary","default":false},
             {"id":"external","label":"External","default":false,"read":"read","write":"write"}
-        ]});
+        ]}));
         let root = Path::new("/fixture");
         let specs = declarations(&declaration, true);
-        assert_eq!(specs[0].scopes, ["project"]);
+        assert_eq!(specs[0].scopes, [SettingScope::Project]);
         let settings = Settings::start(
             root,
             Some(root.to_owned()),
@@ -255,7 +271,7 @@ mod tests {
             (json!({"id":"external","default":"yes"}), json!(true)),
             (json!({"id":"external","default":[]}), json!(false)),
         ] {
-            assert_eq!(settings.read(&payload).unwrap(), result);
+            assert_eq!(settings.read(payload.clone()).unwrap(), result);
             assert_schema(
                 "extension-host",
                 "setting_service",
@@ -269,6 +285,6 @@ mod tests {
             &json!({"payload":null,"result":result}),
         );
         assert_eq!(result, "/fixture");
-        assert!(settings.read(&json!({"invalid":0,"default":true})).is_err());
+        assert!(settings.read(json!({"invalid":0,"default":true})).is_err());
     }
 }

@@ -5,12 +5,20 @@
 //! quota for that token. Nothing here does I/O; the host sends the requests.
 use crate::{
     auth::{encoded, form},
+    limits::{row, shown, window},
     ports::{Headers, HttpRequest, Method},
 };
 use base64::Engine as _;
-use serde_json::{Value, json};
-use std::fmt::Write as _;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::{borrow::Cow, fmt::Write as _};
 use vis_codec::etag::Sha256;
+use vis_contract::{
+    foreign::{flag, integer, number, object, read, rows, text, view},
+    provider::{
+        LimitKind, LimitPrecision, LimitRow, LimitScope, ReportStatus, WindowKind, WindowUnit,
+    },
+};
 
 pub mod oauth;
 
@@ -210,13 +218,27 @@ pub struct ConsoleToken {
     pub expires_at_ms: i64,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TokenReply<'a> {
+    #[serde(rename = "Success", deserialize_with = "flag")]
+    success: Option<bool>,
+    #[serde(rename = "cliAccessToken", borrow, deserialize_with = "text")]
+    token: Cow<'a, str>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Claims {
+    #[serde(deserialize_with = "integer")]
+    exp: Option<i64>,
+}
+
 /// The token of a `GenerateCLIAccessToken` answer. A JWT keeps its own `exp`.
-pub fn parse_token(status: u16, v: &Value, now_ms: i64) -> Option<ConsoleToken> {
-    if !(200..300).contains(&status) || v["Success"] == false {
-        return None;
-    }
-    let token = v["cliAccessToken"].as_str()?.trim();
-    if token.is_empty() {
+pub fn parse_token(status: u16, body: &str, now_ms: i64) -> Option<ConsoleToken> {
+    let reply: TokenReply<'_> = read(body).ok()?;
+    let token = reply.token.trim();
+    if !(200..300).contains(&status) || reply.success == Some(false) || token.is_empty() {
         return None;
     }
     let exp = token
@@ -227,8 +249,7 @@ pub fn parse_token(status: u16, v: &Value, now_ms: i64) -> Option<ConsoleToken> 
                 .decode(part.trim_end_matches('='))
                 .ok()
         })
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|claims| claims.get("exp").and_then(Value::as_i64))
+        .and_then(|bytes| read::<Claims>(str::from_utf8(&bytes).ok()?).ok()?.exp)
         .map(|exp| exp.saturating_mul(1000).saturating_sub(60_000));
     Some(ConsoleToken {
         token: token.into(),
@@ -276,7 +297,7 @@ pub fn usage_request(provider: &str, site: Site, token: &str) -> Option<HttpRequ
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     /// The quota rows, and a note when there are none.
-    Rows(Vec<Value>, Option<&'static str>),
+    Rows(Vec<LimitRow>, Option<&'static str>),
     /// The token is no longer signed in: mint a new one.
     SignedOut,
     /// `GenerateCLIAccessToken` refused the AccessKey pair with this HTTP status.
@@ -285,88 +306,140 @@ pub enum Answer {
     Failed(u16, Option<String>),
     /// The Alibaba Cloud sign-in is gone or refused: connect the account again.
     Unlinked,
+    /// The console gave no answer, or it has no quota for this provider.
+    Silent(ReportStatus),
+}
+
+/// One layer of the console envelope.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Envelope {
+    #[serde(deserialize_with = "flag")]
+    success: Option<bool>,
+    #[serde(rename = "errorCode")]
+    error_code: Value,
+    #[serde(rename = "DataV2")]
+    data_v2: Value,
+    data: Value,
 }
 
 /// The payload inside the console envelope, as `unwrapResponse` of the CLI reads it.
-fn unwrap(v: &Value) -> &Value {
-    let Some(data) = present(v, "data") else {
-        return v;
+/// A layer without an inner one is the payload.
+fn unwrap(reply: Value) -> Value {
+    let inner = |outer: Value| {
+        let data = view::<Envelope>(&outer).data;
+        if data.is_null() { outer } else { data }
     };
-    present(data, "DataV2").map_or_else(
-        || present(data, "data").unwrap_or(data),
-        |v2| present(v2, "data").map_or(v2, |inner| present(inner, "data").unwrap_or(inner)),
-    )
-}
-
-/// The field `key` of `v` when it is there and not null.
-fn present<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
-    v.get(key).filter(|d| !d.is_null())
-}
-
-fn number(v: &Value) -> Option<f64> {
-    v.as_f64().filter(|n| n.is_finite())
+    let data = view::<Envelope>(&reply).data;
+    if data.is_null() {
+        return reply;
+    }
+    let data_v2 = view::<Envelope>(&data).data_v2;
+    if data_v2.is_null() {
+        return inner(data);
+    }
+    let data = view::<Envelope>(&data_v2).data;
+    if data.is_null() { data_v2 } else { inner(data) }
 }
 
 /// One plan window. The amounts are `[used, limit]`.
-fn row(
-    (id, label, kind): (&str, &str, &str),
-    (unit, size, reset): (&str, u64, Option<i64>),
+fn plan_row(
+    (id, label, kind): (String, String, LimitKind),
+    (unit, size, reset): (WindowUnit, u64, Option<i64>),
     [used, limit]: [f64; 2],
-) -> Value {
-    let mut window = serde_json::Map::from_iter([
-        (
-            "kind".to_owned(),
-            json!(if unit == "month" {
-                "calendar"
-            } else {
-                "rolling"
-            }),
-        ),
-        ("unit".to_owned(), json!(unit)),
-        ("size".to_owned(), json!(size)),
-    ]);
-    if let Some(reset) = reset {
-        window.insert("resets_at".into(), json!(reset));
+) -> LimitRow {
+    let form = if unit == WindowUnit::Month {
+        WindowKind::Calendar
+    } else {
+        WindowKind::Rolling
+    };
+    LimitRow {
+        window: Some(window(form, Some(unit), Some(size), reset)),
+        used: Some(used),
+        limit: Some(limit),
+        remaining: Some((limit - used).max(0.0)),
+        ..row(id, label, LimitScope::Plan, kind, LimitPrecision::Exact)
     }
-    json!({"id":id,"label":label,"scope":"plan","kind":kind,"precision":"exact",
-           "source":"provider-api","is_unlimited":false,"window":window,
-           "used":used,"limit":limit,"remaining":(limit - used).max(0.0)})
 }
 
-fn coding_rows(v: &Value) -> (Vec<Value>, Option<&'static str>) {
-    let Some(plan) = v["codingPlanInstanceInfos"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|p| p["status"] == "VALID")
-    else {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodingPlans<'a> {
+    #[serde(rename = "codingPlanInstanceInfos", borrow, deserialize_with = "rows")]
+    plans: Vec<CodingPlan<'a>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodingPlan<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    status: Cow<'a, str>,
+    #[serde(rename = "codingPlanQuotaInfo", deserialize_with = "object")]
+    quota: CodingQuota,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct CodingQuota {
+    #[serde(deserialize_with = "number")]
+    per5_hour_used_quota: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    per5_hour_total_quota: Option<f64>,
+    #[serde(deserialize_with = "integer")]
+    per5_hour_quota_next_refresh_time: Option<i64>,
+    #[serde(deserialize_with = "number")]
+    per_week_used_quota: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    per_week_total_quota: Option<f64>,
+    #[serde(deserialize_with = "integer")]
+    per_week_quota_next_refresh_time: Option<i64>,
+    #[serde(deserialize_with = "number")]
+    per_bill_month_used_quota: Option<f64>,
+    #[serde(deserialize_with = "number")]
+    per_bill_month_total_quota: Option<f64>,
+    #[serde(deserialize_with = "integer")]
+    per_bill_month_quota_next_refresh_time: Option<i64>,
+}
+
+fn coding_rows(payload: &Value) -> (Vec<LimitRow>, Option<&'static str>) {
+    let plans = view::<CodingPlans<'_>>(payload).plans;
+    let Some(plan) = plans.iter().find(|plan| plan.status == "VALID") else {
         return (
             Vec::new(),
             Some("No active Alibaba Coding Plan subscription found."),
         );
     };
-    let quota = &plan["codingPlanQuotaInfo"];
-    let rows: Vec<Value> = [
-        ("per5Hour", "5h", "Alibaba Coding Plan 5h", "hour", 5),
-        ("perWeek", "7d", "Alibaba Coding Plan 7d", "day", 7),
+    let quota = &plan.quota;
+    let rows: Vec<_> = [
         (
-            "perBillMonth",
-            "month",
-            "Alibaba Coding Plan month",
-            "month",
-            1,
+            ("5h", WindowUnit::Hour, 5),
+            quota.per5_hour_used_quota,
+            quota.per5_hour_total_quota,
+            quota.per5_hour_quota_next_refresh_time,
+        ),
+        (
+            ("7d", WindowUnit::Day, 7),
+            quota.per_week_used_quota,
+            quota.per_week_total_quota,
+            quota.per_week_quota_next_refresh_time,
+        ),
+        (
+            ("month", WindowUnit::Month, 1),
+            quota.per_bill_month_used_quota,
+            quota.per_bill_month_total_quota,
+            quota.per_bill_month_quota_next_refresh_time,
         ),
     ]
     .into_iter()
-    .filter_map(|(key, tag, label, unit, size)| {
-        let field = |name: &str| quota.get(format!("{key}{name}"));
-        let used = number(field("UsedQuota")?)?;
-        let limit = number(field("TotalQuota")?).filter(|n| *n > 0.0)?;
-        let reset = field("QuotaNextRefreshTime").and_then(Value::as_i64);
-        Some(row(
-            (&format!("alibaba-coding-plan-{tag}"), label, "requests"),
+    .filter_map(|((tag, unit, size), used, limit, reset)| {
+        Some(plan_row(
+            (
+                format!("alibaba-coding-plan-{tag}"),
+                format!("Alibaba Coding Plan {tag}"),
+                LimitKind::Requests,
+            ),
             (unit, size, reset),
-            [used, limit],
+            [used?, limit.filter(|n| *n > 0.0)?],
         ))
     })
     .collect();
@@ -376,68 +449,64 @@ fn coding_rows(v: &Value) -> (Vec<Value>, Option<&'static str>) {
     (rows, note)
 }
 
-/// `per5Hour` -> (5, "hour"). The CLI reads the same names.
-fn token_window(key: &str) -> Option<(u64, &'static str)> {
+/// `per5Hour` -> (5, hour). The CLI reads the same names.
+fn token_window(key: &str) -> Option<(u64, WindowUnit)> {
     let rest = key.strip_prefix("per")?;
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     let (count, unit) = rest.split_at_checked(digits)?;
     let count = count.parse().ok().filter(|n| *n > 0)?;
     let unit = match unit {
-        "Hour" => "hour",
-        "Day" => "day",
-        "Week" => "week",
-        "Month" => "month",
+        "Hour" => WindowUnit::Hour,
+        "Day" => WindowUnit::Day,
+        "Week" => WindowUnit::Week,
+        "Month" => WindowUnit::Month,
         _ => return None,
     };
     Some((count, unit))
 }
 
-fn token_rows(v: &Value) -> (Vec<Value>, Option<&'static str>) {
-    let Some(fields) = v.as_object() else {
-        return (
-            Vec::new(),
-            Some("The Alibaba console returned no Token Plan quota."),
-        );
-    };
-    let mut windows: Vec<(u64, &str, f64, Option<i64>)> = fields
+fn token_rows(fields: &Map<String, Value>) -> (Vec<LimitRow>, Option<&'static str>) {
+    let mut windows: Vec<_> = fields
         .iter()
         .filter_map(|(k, value)| {
             let key = k.strip_suffix("Percentage")?;
             let (count, unit) = token_window(key)?;
-            let used = number(value)?;
-            let reset = fields
-                .get(&format!("{key}ResetTime"))
-                .and_then(Value::as_i64);
-            Some((count, unit, used, reset))
+            let reset = fields.get(&format!("{key}ResetTime"));
+            Some((
+                count,
+                unit,
+                value.as_f64().filter(|n| n.is_finite())?,
+                reset.and_then(Value::as_i64),
+            ))
         })
         .collect();
-    let hours = |unit: &str| match unit {
-        "hour" => 1,
-        "day" => 24,
-        "week" => 168,
+    let hours = |unit: WindowUnit| match unit {
+        WindowUnit::Hour => 1,
+        WindowUnit::Day => 24,
+        WindowUnit::Week => 168,
         _ => 720,
     };
-    windows.sort_by_key(|(count, unit, ..)| count.saturating_mul(hours(unit)));
-    let rows: Vec<Value> = windows
+    windows.sort_by_key(|(count, unit, ..)| count.saturating_mul(hours(*unit)));
+    let rows: Vec<_> = windows
         .into_iter()
         .map(|(count, unit, used, reset)| {
             // A week is seven days, as the coding plan counts it.
-            let (unit, size) = if unit == "week" {
-                ("day", count.saturating_mul(7))
+            let (unit, size) = if unit == WindowUnit::Week {
+                (WindowUnit::Day, count.saturating_mul(7))
             } else {
                 (unit, count)
             };
             let tag = match (size, unit) {
-                (1, "month") => "month".to_owned(),
-                (n, "hour") => format!("{n}h"),
-                (n, "day") => format!("{n}d"),
+                (1, WindowUnit::Month) => "month".to_owned(),
+                (n, WindowUnit::Hour) => format!("{n}h"),
+                (n, WindowUnit::Day) => format!("{n}d"),
                 (n, _) => format!("{n}mo"),
             };
-            row(
+            plan_row(
                 (
-                    &format!("alibaba-token-plan-{tag}"),
-                    &format!("Alibaba Token Plan {tag} quota (%)"),
-                    "rate",
+                    format!("alibaba-token-plan-{tag}"),
+                    format!("Alibaba Token Plan {tag} quota (%)"),
+                    LimitKind::Rate,
                 ),
                 (unit, size, reset),
                 [(used * 100.0).clamp(0.0, 100.0), 100.0],
@@ -450,14 +519,12 @@ fn token_rows(v: &Value) -> (Vec<Value>, Option<&'static str>) {
     (rows, note)
 }
 
-/// Read one console answer for `provider`.
-pub fn parse_usage(provider: &str, status: u16, v: &Value) -> Answer {
-    let data = &v["data"];
-    if data["success"] == false {
-        let code = present(data, "errorCode").map(|code| {
-            code.as_str()
-                .map_or_else(|| code.to_string(), str::to_owned)
-        });
+/// Read one console answer for `provider`. A `body` that is not JSON has no keys.
+pub fn parse_usage(provider: &str, status: u16, body: &str) -> Answer {
+    let reply: Value = serde_json::from_str(body).unwrap_or_default();
+    let data: Envelope = view(&view::<Envelope>(&reply).data);
+    if data.success == Some(false) {
+        let code = shown(&data.error_code);
         if code.as_deref().is_some_and(|c| c.contains("NotLogined")) {
             return Answer::SignedOut;
         }
@@ -469,9 +536,13 @@ pub fn parse_usage(provider: &str, status: u16, v: &Value) -> Answer {
     if !(200..300).contains(&status) {
         return Answer::Failed(status, None);
     }
-    let (rows, note) = match provider {
-        "alibaba-coding-plan" => coding_rows(unwrap(v)),
-        "alibaba-token-plan" => token_rows(unwrap(v)),
+    let (rows, note) = match (provider, unwrap(reply)) {
+        ("alibaba-coding-plan", payload) => coding_rows(&payload),
+        ("alibaba-token-plan", Value::Object(fields)) => token_rows(&fields),
+        ("alibaba-token-plan", _) => (
+            Vec::new(),
+            Some("The Alibaba console returned no Token Plan quota."),
+        ),
         _ => return Answer::Failed(status, None),
     };
     Answer::Rows(rows, note)

@@ -104,7 +104,8 @@ async fn handshake_headers_frames_and_abort() {
         .unwrap();
     let mut stream = Stream::new(&request, &facts);
     for _ in 0..3 {
-        stream.feed(socket_event(&event(&mut lease).await.unwrap().unwrap()).unwrap());
+        let frame = event(&mut lease).await.unwrap().unwrap();
+        stream.feed(socket_event(&frame).unwrap()).unwrap();
     }
     let result = stream.response();
     assert_eq!(
@@ -127,7 +128,8 @@ async fn handshake_headers_frames_and_abort() {
         .unwrap();
     let mut stream = Stream::new(&request, &facts);
     for _ in 0..3 {
-        stream.feed(socket_event(&event(&mut lease).await.unwrap().unwrap()).unwrap());
+        let frame = event(&mut lease).await.unwrap().unwrap();
+        stream.feed(socket_event(&frame).unwrap()).unwrap();
     }
     assert_eq!(
         stream.response().continuation.response_id.as_deref(),

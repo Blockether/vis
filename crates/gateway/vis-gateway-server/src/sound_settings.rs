@@ -1,6 +1,8 @@
 //! A preview starts the machine player without blocking the gateway.
 
 #[cfg(any(unix, windows))]
+use serde::Deserialize as _;
+#[cfg(any(unix, windows))]
 use serde_json::Value;
 use std::{
     env,
@@ -11,6 +13,8 @@ use std::{
 use tokio::task::JoinHandle;
 use vis_codec::lock::Lock;
 use vis_config::settings::SOUND_BUILTINS;
+#[cfg(any(unix, windows))]
+use vis_contract::settings::SoundPresets;
 use vis_gateway_core::{ApiError, services::ApiFuture};
 
 fn file_path(value: &str) -> Option<PathBuf> {
@@ -25,22 +29,18 @@ fn file_path(value: &str) -> Option<PathBuf> {
 
 #[cfg(any(unix, windows))]
 pub(crate) fn check_files(value: &Value) -> Result<(), ApiError> {
-    for preset in value["custom"].as_array().into_iter().flatten() {
-        for path in preset["slots"]
-            .as_object()
-            .into_iter()
-            .flat_map(|m| m.values())
-            .filter_map(Value::as_str)
-        {
+    // The setting refuses a value of another shape before this check.
+    let presets = SoundPresets::deserialize(value).map(|presets| presets.custom);
+    for preset in presets.unwrap_or_default() {
+        for path in preset.slots.values() {
             if !path.trim().is_empty()
-                && !SOUND_BUILTINS.contains(&path)
+                && !SOUND_BUILTINS.contains(&path.as_str())
                 && file_path(path).is_none()
             {
-                let name = preset["name"].as_str().unwrap_or_default();
                 return Err(ApiError::new(
                     400,
                     "invalid-setting",
-                    format!("Preset {name}: no sound file at {path}."),
+                    format!("Preset {}: no sound file at {path}.", preset.name),
                 )
                 .extra("id", "sound_presets"));
             }

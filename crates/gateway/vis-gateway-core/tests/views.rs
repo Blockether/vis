@@ -1059,7 +1059,7 @@ impl Store for CorruptViewStore {
         _: Option<String>,
         id: String,
     ) -> StoreFuture<'_, Option<vis_gateway_core::views::ViewRecord>> {
-        let row = self.0.lock().clone().filter(|row| row.view["id"] == id);
+        let row = self.0.lock().clone().filter(|row| row.view.id == id);
         Box::pin(async move { Ok(row) })
     }
 }
@@ -1099,13 +1099,8 @@ fn a_corrupt_stored_view_cannot_stop_a_patch_or_an_action() {
             },
         );
         let a = lease(&g);
-        *store.0.lock() = Some(vis_gateway_core::views::ViewRecord {
-            owner: Owner::Lease(a.clone()),
-            view: view.clone(),
-            result: None,
-            reload: None,
-            logs: Default::default(),
-        });
+        let row = json!({"owner":Owner::Lease(a.clone()),"view":view});
+        *store.0.lock() = serde_json::from_value(row).ok();
         let replace = json!({"nodes":nodes});
         let ops = json!({"ops":[{"op":"shortcuts","shortcuts":[{"key":"r","action":"refresh"}]}]});
         let valid = view["channel_ids"].is_array();

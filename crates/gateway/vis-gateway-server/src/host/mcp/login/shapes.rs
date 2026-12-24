@@ -1,102 +1,10 @@
-//! The JSON of a sign-in: the `auth` block of a server definition, the answers of an
-//! authorization server and the token file. Most of these types hold a secret, so none has
-//! `Debug`.
+//! The JSON of a sign-in: the answers of an authorization server and the token file. Most of
+//! these types hold a secret, so none has `Debug`.
 
 use crate::host::mcp::foreign::{loose, rows, word};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-
-/// A grant that needs no person.
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(in crate::host::mcp) enum Grant {
-    ClientCredentials,
-    JwtBearer,
-    EnterpriseManaged,
-}
-
-impl Grant {
-    pub(in crate::host::mcp) const fn wire(self) -> &'static str {
-        match self {
-            Self::ClientCredentials => "client_credentials",
-            Self::JwtBearer => "jwt_bearer",
-            Self::EnterpriseManaged => "enterprise_managed",
-        }
-    }
-}
-
-/// The value of `auth.client_metadata_url`.
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(super) enum ClientDocument {
-    Is(bool),
-    Url(String),
-}
-
-/// The `auth` block of a server definition.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(in crate::host::mcp) struct Auth {
-    #[serde(deserialize_with = "word")]
-    pub client_name: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub client_id: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub client_secret: Option<String>,
-    #[serde(deserialize_with = "loose")]
-    pub(super) client_metadata_url: Option<ClientDocument>,
-    #[serde(deserialize_with = "loose")]
-    pub callback_port: Option<u64>,
-    #[serde(deserialize_with = "word")]
-    pub scope: Option<String>,
-    /// The only authorization server that may get the client secret.
-    #[serde(deserialize_with = "word")]
-    pub issuer: Option<String>,
-    #[serde(deserialize_with = "loose")]
-    pub dpop: Option<bool>,
-    #[serde(deserialize_with = "loose")]
-    pub grant: Option<Grant>,
-    #[serde(deserialize_with = "word")]
-    pub private_key: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub private_key_file: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub signing_algorithm: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub assertion: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub assertion_file: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub idp_token_endpoint: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub idp_issuer: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub idp_client_id: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub idp_client_secret: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub idp_id_token: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub idp_id_token_file: Option<String>,
-}
-
-/// The keys of a definition that a remote server has.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(in crate::host::mcp) struct Remote {
-    #[serde(deserialize_with = "word")]
-    pub url: Option<String>,
-    #[serde(deserialize_with = "loose")]
-    pub headers: Map<String, Value>,
-    #[serde(deserialize_with = "loose")]
-    pub auth: Auth,
-}
-
-impl Remote {
-    pub(in crate::host::mcp) fn of(spec: &Value) -> Self {
-        Self::deserialize(spec).unwrap_or_default()
-    }
-}
+use serde_json::Value;
+use vis_contract::config::McpGrant;
 
 /// The protected resource metadata of an MCP server (RFC 9728).
 #[derive(Default, Deserialize)]
@@ -206,7 +114,7 @@ fn key_row<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<KeyRow>, 
 #[serde(default)]
 pub(super) struct SignIn {
     #[serde(deserialize_with = "loose", skip_serializing_if = "Option::is_none")]
-    pub grant: Option<Grant>,
+    pub grant: Option<McpGrant>,
     #[serde(deserialize_with = "word", skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
     /// Vis registered the client, or named its client document.

@@ -27,7 +27,7 @@ pub(super) fn summary(mut out: impl Write, review: &Review, insecure: bool) -> i
         writeln!(out, "Host programs: none")?;
     }
     for row in &review.executables {
-        write!(out, "{}", native_extension::describe_program(row))?;
+        write!(out, "{row}")?;
     }
     Ok(())
 }

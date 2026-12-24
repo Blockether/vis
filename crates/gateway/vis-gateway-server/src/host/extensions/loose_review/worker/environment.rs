@@ -1,21 +1,34 @@
 //! Resolve approved names without putting host configuration in the worker.
 
 use super::*;
-use crate::config::NativeConfigFiles;
+use crate::{config::NativeConfigFiles, host::extensions::package::gateway_call::shaped};
+use serde::Deserialize;
 use std::sync::Arc;
 use vis_config::{Config, ConfigPaths, ConfigSources};
+use vis_contract::open::or_default;
 
 const MAX_DOTENV_BYTES: u64 = 256 * 1024;
 
+/// Where the configuration takes a value from. It can hold a secret, so it has no `Debug`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Source {
+    #[serde(deserialize_with = "or_default")]
+    env: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    dotenv: Option<String>,
+    literal: Option<Value>,
+}
+
 pub(in crate::host::extensions) struct Environment {
-    declared: Value,
+    declared: BTreeMap<String, Source>,
     root: Option<PathBuf>,
     dotenv: Option<BTreeMap<String, String>>,
 }
 
 impl Environment {
     pub async fn load(home: &Path, root: Option<&Path>, sources: ConfigSources) -> Option<Self> {
-        let declared = Config::read(
+        let config = Config::read(
             Arc::new(NativeConfigFiles::default()),
             ConfigPaths {
                 home: home.to_str()?.into(),
@@ -24,11 +37,9 @@ impl Environment {
             sources,
         )
         .await
-        .ok()?
-        .raw()["environment"]
-            .take();
+        .ok()?;
         Some(Self {
-            declared,
+            declared: sources_of(&config.raw()["environment"]),
             root: root.map(Path::to_owned),
             dotenv: None,
         })
@@ -54,29 +65,43 @@ impl Environment {
     }
 
     pub(super) fn resolve(&mut self, name: &str) -> Option<String> {
-        let entry = self.declared.get(name).unwrap_or(&Value::Null);
-        let source = |key| {
-            entry[key]
-                .as_str()
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
+        let named = |key: &Option<String>| {
+            let key = key.as_deref().map(str::trim);
+            key.filter(|key| !key.is_empty()).map(str::to_owned)
         };
-        let value = if entry.is_null() || entry == false {
-            self.dotenv(name).or_else(|| host_value(name))
-        } else if let Some(key) = source("env") {
-            host_value(key)
-        } else if let Some(key) = source("dotenv").map(str::to_owned) {
-            self.dotenv(&key)
-        } else {
-            match &entry["literal"] {
-                Value::String(value) => Some(value.clone()),
-                value @ (Value::Bool(_) | Value::Number(_)) => Some(value.to_string()),
-                // No ambient fallback for an explicit source that this host cannot resolve.
-                _ => None,
+        let value = match self.declared.get(name) {
+            None => self.dotenv(name).or_else(|| host_value(name)),
+            Some(source) => {
+                if let Some(key) = named(&source.env) {
+                    host_value(&key)
+                } else if let Some(key) = named(&source.dotenv) {
+                    self.dotenv(&key)
+                } else {
+                    // No ambient fallback for an explicit source that this host cannot resolve.
+                    source.literal.as_ref().and_then(scalar)
+                }
             }
         }?;
         let value = value.trim();
         (!value.is_empty() && !value.contains('\0')).then(|| value.to_owned())
+    }
+}
+
+/// The names that the configuration gives a source. Null and false give none. An entry of
+/// another shape has no value, and no fallback.
+fn sources_of(environment: &Value) -> BTreeMap<String, Source> {
+    let entries = environment.as_object().into_iter().flatten();
+    entries
+        .filter(|(_, entry)| !entry.is_null() && **entry != false)
+        .map(|(name, entry)| (name.clone(), shaped(entry.clone()).unwrap_or_default()))
+        .collect()
+}
+
+fn scalar(value: &Value) -> Option<String> {
+    match value {
+        Value::String(value) => Some(value.clone()),
+        Value::Bool(_) | Value::Number(_) => Some(value.to_string()),
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
@@ -155,10 +180,11 @@ LOCAL=local
         )
         .unwrap();
         let mut env = Environment {
-            declared: json!({
+            declared: sources_of(&json!({
                 "DECLARED": {"literal": 3}, "MASK": {"dotenv": "MASK"},
                 "VALUE": {"dotenv": "ALIAS"}, "UNSET": {"command": ["not-run"]},
-            }),
+                "LOCAL": false, "ODD": ["LOCAL"],
+            })),
             root: Some(temp.0.clone()),
             dotenv: None,
         };
@@ -167,6 +193,7 @@ LOCAL=local
         assert_eq!(env.resolve("VALUE").as_deref(), Some("new#value"));
         assert_eq!(env.resolve("LOCAL").as_deref(), Some("local"));
         assert_eq!(env.resolve("UNSET"), None);
+        assert_eq!(env.resolve("ODD"), None);
         assert_eq!(env.dotenv("VALUE").as_deref(), Some("chosen#value"));
     }
 }

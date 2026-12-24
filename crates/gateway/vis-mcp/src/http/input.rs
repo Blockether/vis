@@ -9,17 +9,17 @@ pub(super) struct Inbox(Lock<Mail>);
 
 #[derive(Default)]
 struct Mail {
-    messages: VecDeque<(String, Value)>,
+    messages: VecDeque<(String, Message)>,
     reader: Option<Waker>,
 }
 
 impl Inbox {
-    pub(super) fn send(&self, endpoint: &str, frame: &Value) -> bool {
+    pub(super) fn send(&self, endpoint: &str, message: &Message) -> bool {
         let mut mail = self.0.lock();
         if mail.messages.len() == 16 {
             return false;
         }
-        mail.messages.push_back((endpoint.into(), frame.clone()));
+        mail.messages.push_back((endpoint.into(), message.clone()));
         let reader = mail.reader.take();
         drop(mail);
         if let Some(reader) = reader {
@@ -28,7 +28,7 @@ impl Inbox {
         true
     }
 
-    async fn next(&self) -> (String, Value) {
+    async fn next(&self) -> (String, Message) {
         poll_fn(|cx| {
             let mut mail = self.0.lock();
             if let Some(message) = mail.messages.pop_front() {
@@ -51,8 +51,8 @@ impl Active {
         callers.push(Arc::downgrade(inbox));
     }
 
-    pub(super) fn deliver(&self, endpoint: &str, frame: &Value, features: &Features) -> bool {
-        if !features.person_input(frame) {
+    pub(super) fn deliver(&self, endpoint: &str, message: &Message, features: &Features) -> bool {
+        if !features.person_input(message) {
             return false;
         }
         let mut callers = self.0.lock();
@@ -62,7 +62,7 @@ impl Active {
             _ => None,
         };
         drop(callers);
-        only.is_some_and(|inbox| inbox.send(endpoint, frame))
+        only.is_some_and(|inbox| inbox.send(endpoint, message))
     }
 }
 
@@ -82,12 +82,12 @@ impl HttpRpc {
     pub(super) async fn incoming(
         &self,
         endpoint: &str,
-        frame: Value,
+        message: Message,
         inbox: Option<&Inbox>,
     ) -> Result<(), ApiError> {
-        if let Some(reply) = unsolicited(&frame, &self.features) {
-            if self.features.person_input(&frame)
-                && inbox.is_some_and(|inbox| inbox.send(endpoint, &frame))
+        if let Some(reply) = unsolicited(&message, &self.features) {
+            if self.features.person_input(&message)
+                && inbox.is_some_and(|inbox| inbox.send(endpoint, &message))
             {
                 return Ok(());
             }

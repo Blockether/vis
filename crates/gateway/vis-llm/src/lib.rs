@@ -19,8 +19,10 @@ pub mod native;
 pub mod pricing;
 mod transport;
 
-pub use driver::thread::ThreadCursors;
-pub use driver::{ModelDriver, ModelDriverBuilder, Observer, RetryPolicy, Timeouts};
+pub use driver::thread::{ThreadCursor, ThreadCursors};
+pub use driver::{
+    ModelDriver, ModelDriverBuilder, NetworkTimeouts, Observer, RetryPolicy, Timeouts,
+};
 pub use fleet::{
     Account, Configured, CredentialError, Credentials, Definition, Resolved, TagsOwned,
 };

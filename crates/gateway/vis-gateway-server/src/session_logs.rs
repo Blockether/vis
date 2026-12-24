@@ -2,15 +2,17 @@
 //! `<home>/logs`, never the store.
 
 use crate::log_retention::{OUTPUT_DIR, now_ms, output_expired};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
+use vis_contract::open::{Object, or_default};
 use vis_gateway_core::{
     ApiError,
-    services::{HistoryLog, LogQuery},
+    services::{HistoryLog, HistoryLogKind, LogQuery, RoutingFailure, ShellEnd},
 };
 use vis_store::logs::{ROUTING, is_date, safe_name};
 
@@ -239,21 +241,38 @@ fn block_place(name: &str) -> Option<(&str, i64, i64, &str)> {
     Some((turn, step.parse().ok()?, form.parse().ok()?, rest))
 }
 
+/// A routing event as its log keeps it.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct RoutingEvent {
+    #[serde(rename = "event/type")]
+    kind: String,
+    #[serde(default, deserialize_with = "or_default")]
+    from_model: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    model: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    to_model: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    reason: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    error: Option<String>,
+}
+
 /// One routing failure of an iteration: what failed, where it went and why.
-fn routing_row(event: &Value) -> Option<Value> {
-    let kind = event["event/type"].as_str()?.strip_prefix("llm.routing/")?;
-    let text = |key: &str| event[key].as_str().map(str::to_owned);
-    Some(json!({
-        "kind": kind,
-        "from_model": text("from-model").or_else(|| text("model")),
-        "to_model": text("to-model"),
-        "reason": text("reason"),
-        "error": text("error"),
-    }))
+fn routing_row(event: Object) -> Option<RoutingFailure> {
+    let event = RoutingEvent::deserialize(Value::Object(event)).ok()?;
+    Some(RoutingFailure {
+        kind: event.kind.strip_prefix("llm.routing/")?.to_owned(),
+        from_model: event.from_model.or(event.model),
+        to_model: event.to_model,
+        reason: event.reason,
+        error: event.error,
+    })
 }
 
 /// The routing failures of the turns `turns`, by iteration id.
-fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String, Value)> {
+fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String, RoutingFailure)> {
     let mut found = Vec::new();
     for path in vis_store::logs::routing_files(root, sid) {
         let Ok(text) = fs::read_to_string(&path) else {
@@ -264,7 +283,7 @@ fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String
                 continue;
             };
             if turns.contains(&row.turn_id)
-                && let Some(failure) = routing_row(&row.event)
+                && let Some(failure) = routing_row(row.event)
             {
                 found.push((row.turn_id, row.iteration_id, failure));
             }
@@ -274,11 +293,11 @@ fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String
 }
 
 /// How a kept shell process ended, from the `.exit` file beside its log.
-fn shell_exit(log: &Path) -> Value {
+fn shell_exit(log: &Path) -> ShellEnd {
     fs::read_to_string(log.with_extension("exit"))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(|| json!({"state": null, "exit": null}))
+        .unwrap_or_default()
 }
 
 /// What `read_session` shows besides the store for the turns `turns`:
@@ -290,10 +309,9 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
     let mut out = Vec::new();
     for (turn, iteration, failure) in routing_rows(root, sid, turns) {
         out.push(HistoryLog {
-            kind: "routing".into(),
+            kind: HistoryLogKind::Routing(failure),
             turn_id: turn,
             iteration_id: Some(iteration),
-            facts: failure,
             ..HistoryLog::default()
         });
     }
@@ -312,7 +330,11 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
         };
         let shell = entry.kind == "shell";
         out.push(HistoryLog {
-            kind: entry.kind.into(),
+            kind: if shell {
+                HistoryLogKind::Shell(shell_exit(&entry.path))
+            } else {
+                HistoryLogKind::Runtime
+            },
             label: if shell {
                 rest.to_owned()
             } else {
@@ -325,11 +347,6 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
             chars: u64::try_from(text.chars().count()).unwrap_or(u64::MAX),
             lines: count_lines(&text),
             preview: preview(&text),
-            facts: if shell {
-                shell_exit(&entry.path)
-            } else {
-                Value::Null
-            },
             name: entry.name,
             ..HistoryLog::default()
         });
@@ -456,32 +473,42 @@ mod tests {
             "other",
         )
         .unwrap();
-        let line = |turn: &str, event| vis_store::logs::RoutingLine {
+        let line = |turn: &str, event: Value| vis_store::logs::RoutingLine {
             at_ms: 1_796_601_600_000,
             session_id: "s1".into(),
             turn_id: turn.into(),
             iteration_id: "i2".into(),
             position: 2,
-            event,
+            event: event.as_object().unwrap().clone(),
         };
         let fallback = json!({"event/type":"llm.routing/provider-fallback","from-model":"glm-5.3",
             "to-model":"kimi-k2","reason":"rate-limit","error":"429"});
         vis_store::logs::append_routing(&logs, &[line("t1", fallback), line("t9", json!({}))])
             .unwrap();
         let found = history(&logs, "s1", &["t1".to_owned()]);
-        let routing: Vec<_> = found.iter().filter(|log| log.kind == "routing").collect();
+        let routing: Vec<_> = found
+            .iter()
+            .filter_map(|log| match &log.kind {
+                HistoryLogKind::Routing(failure) => Some((log, failure)),
+                HistoryLogKind::Shell(_) | HistoryLogKind::Runtime => None,
+            })
+            .collect();
         assert_eq!(routing.len(), 1);
-        assert_eq!(routing[0].iteration_id.as_deref(), Some("i2"));
-        assert_eq!(routing[0].facts["to_model"], "kimi-k2");
-        assert_eq!(routing[0].facts["kind"], "provider-fallback");
-        let bash = found.iter().find(|log| log.kind == "shell").unwrap();
+        assert_eq!(routing[0].0.iteration_id.as_deref(), Some("i2"));
+        assert_eq!(routing[0].1.to_model.as_deref(), Some("kimi-k2"));
+        assert_eq!(routing[0].1.kind, "provider-fallback");
+        let ended = HistoryLogKind::Shell(ShellEnd {
+            state: Some("exited".into()),
+            exit: Some(101),
+        });
+        let bash = found.iter().find(|log| log.kind == ended).unwrap();
         assert_eq!(
             (bash.step, bash.block, bash.label.as_str()),
             (Some(2), Some(3), "bash-1")
         );
-        assert_eq!(bash.facts["exit"], 101);
         assert_eq!(bash.lines, 2);
-        let out = found.iter().find(|log| log.kind == "runtime").unwrap();
+        let output = HistoryLogKind::Runtime;
+        let out = found.iter().find(|log| log.kind == output).unwrap();
         assert_eq!((out.block, out.chars), (Some(1), 70_000));
         assert_eq!(found.len(), 3);
         assert_eq!(history_text(&logs, "s1", &out.name).unwrap().len(), 70_000);

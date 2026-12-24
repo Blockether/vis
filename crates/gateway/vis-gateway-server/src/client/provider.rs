@@ -1,4 +1,5 @@
 use super::*;
+use serde::Serialize;
 #[cfg(unix)]
 use std::io::Write as _;
 use std::{
@@ -6,6 +7,218 @@ use std::{
     fmt::Write as _,
     io::{BufRead, IsTerminal, Read as _},
 };
+use vis_contract::open::or_default;
+
+/// The part of a provider or of a preset that the commands show.
+#[derive(Deserialize)]
+struct Named {
+    id: String,
+    label: Option<String>,
+    base_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Catalog {
+    providers: Vec<Named>,
+}
+
+#[derive(Deserialize)]
+struct Presets {
+    presets: Vec<Named>,
+}
+
+#[derive(Clone, Copy, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AuthState {
+    Verified,
+    Rejected,
+    Degraded,
+    #[default]
+    #[serde(other)]
+    Unverified,
+}
+
+impl AuthState {
+    const fn wire(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Rejected => "rejected",
+            Self::Degraded => "degraded",
+            Self::Unverified => "unverified",
+        }
+    }
+}
+
+/// The part of a provider status that has a place of its own in the output.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Status {
+    #[serde(deserialize_with = "or_default")]
+    auth_state: AuthState,
+    #[serde(deserialize_with = "or_default")]
+    is_authenticated: bool,
+    #[serde(deserialize_with = "or_default")]
+    source: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    account_type: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    error: Option<String>,
+}
+
+/// The status with all its fields: each provider has others.
+#[derive(Deserialize)]
+struct StatusAnswer {
+    status: serde_json::Map<String, Value>,
+}
+
+/// What `--json` prints for one provider. It has no credentials.
+#[derive(Serialize)]
+struct Record {
+    provider: String,
+    label: String,
+    state: AuthState,
+    authenticated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+impl Record {
+    fn new(id: &str, label: &str, status: Status) -> Self {
+        let state = status.auth_state;
+        Self {
+            provider: id.to_owned(),
+            label: label.to_owned(),
+            state,
+            authenticated: state == AuthState::Verified
+                || (state != AuthState::Rejected && status.is_authenticated),
+            source: status.source,
+            account_type: status.account_type,
+            error: status.error,
+        }
+    }
+
+    /// The `Authenticated:` text.
+    const fn summary(&self) -> &'static str {
+        match self.state {
+            AuthState::Verified => "verified",
+            AuthState::Rejected => "rejected",
+            AuthState::Degraded => "usable; live check unavailable",
+            AuthState::Unverified if self.authenticated => "saved, not verified",
+            AuthState::Unverified => "not verified",
+        }
+    }
+
+    /// The exit code of `providers status ID`: 0 verified, 4 signed in but not verified,
+    /// 3 not signed in.
+    const fn code(&self) -> u8 {
+        match self.state {
+            AuthState::Verified => 0,
+            _ if self.authenticated => 4,
+            _ => 3,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ReportAnswer {
+    report: Report,
+}
+
+/// The part of a limit report that the commands show.
+#[derive(Default, Deserialize)]
+struct Report {
+    status: String,
+    #[serde(default, rename = "static")]
+    catalog: Rates,
+    #[serde(default)]
+    dynamic: Quotas,
+    error: Option<Problem>,
+}
+
+/// The rates of the model catalog, each a minute.
+#[derive(Default, Deserialize)]
+struct Rates {
+    rpm: Option<u64>,
+    tpm: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+struct Quotas {
+    limits: Vec<Quota>,
+    note: Option<String>,
+}
+
+/// One quota of an account. Amounts of money are not whole numbers and stay out.
+#[derive(Deserialize)]
+struct Quota {
+    #[serde(default)]
+    label: String,
+    scope: Option<String>,
+    kind: Option<String>,
+    window: Option<Window>,
+    #[serde(default)]
+    is_unlimited: bool,
+    #[serde(default, deserialize_with = "or_default")]
+    used: Option<i64>,
+    #[serde(default, deserialize_with = "or_default")]
+    limit: Option<i64>,
+    #[serde(default, deserialize_with = "or_default")]
+    remaining: Option<i64>,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Window {
+    kind: Option<String>,
+    unit: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    size: Option<i64>,
+    #[serde(default, deserialize_with = "or_default")]
+    resets_at: Option<i64>,
+}
+
+#[derive(Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum FlowKind {
+    Pkce,
+    Device,
+    ApiKey,
+    #[serde(other)]
+    Other,
+}
+
+/// The part of a sign-in flow that the command reads.
+#[derive(Deserialize)]
+struct Flow {
+    flow_id: String,
+    kind: FlowKind,
+    url: Option<String>,
+    user_code: Option<String>,
+    interval_ms: Option<u64>,
+    callback_mode: Option<String>,
+    purpose: Option<String>,
+    /// More inputs of an API key flow, such as an optional AccessKey pair.
+    #[serde(default)]
+    fields: Vec<Input>,
+}
+
+#[derive(Deserialize)]
+struct Input {
+    id: String,
+    label: String,
+    #[serde(default)]
+    optional: bool,
+}
+
+/// How a sign-in step ended.
+#[derive(Deserialize)]
+struct Verdict {
+    status: String,
+}
 
 /// `Available providers:` and one `id  label` line for each provider, as Vis prints them.
 fn available(known: &BTreeMap<&str, (&str, Option<&str>)>) -> String {
@@ -25,46 +238,22 @@ fn available(known: &BTreeMap<&str, (&str, Option<&str>)>) -> String {
     out
 }
 
-/// The `Authenticated:` reading of a status record.
-fn summary(record: &Value) -> &'static str {
-    match (
-        record["state"].as_str().unwrap_or("unverified"),
-        record["authenticated"] == true,
-    ) {
-        ("verified", _) => "verified",
-        ("rejected", _) => "rejected",
-        ("degraded", _) => "usable; live check unavailable",
-        (_, true) => "saved, not verified",
-        _ => "not verified",
-    }
-}
-
 const RULE: &str = "  ─────────────────────────────────\n";
 
 pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
     let endpoint = attached(globals, args)?;
     let selected = args.value("provider");
-    let catalog = endpoint.request(Method::GET, "/v1/models", None)?;
-    let presets = endpoint.request(Method::GET, "/v1/provider-presets", None)?;
-    let known: BTreeMap<_, _> = catalog["providers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let id = row["id"].as_str()?;
-            let preset = presets["presets"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|p| p["id"] == id);
-            let label = row["label"]
-                .as_str()
-                .or_else(|| preset.and_then(|p| p["label"].as_str()))
-                .unwrap_or(id);
-            let base = row["base_url"]
-                .as_str()
-                .or_else(|| preset.and_then(|p| p["base_url"].as_str()));
-            Some((id, (label, base)))
+    let Catalog { providers } = endpoint.get("/v1/models")?;
+    let Presets { presets } = endpoint.get("/v1/provider-presets")?;
+    let known: BTreeMap<_, _> = providers
+        .iter()
+        .map(|row| {
+            let id = row.id.as_str();
+            let preset = presets.iter().find(|preset| preset.id == id);
+            let label = row.label.as_deref();
+            let label = label.or_else(|| preset?.label.as_deref()).unwrap_or(id);
+            let base = row.base_url.as_deref();
+            (id, (label, base.or_else(|| preset?.base_url.as_deref())))
         })
         .collect();
     let quiet = args.flag("quiet");
@@ -78,11 +267,7 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
     if let Some(id) = selected
         && !known.contains_key(id)
     {
-        if op == "limits"
-            && presets["presets"]
-                .as_array()
-                .is_some_and(|p| p.iter().any(|r| r["id"] == id))
-        {
+        if op == "limits" && presets.iter().any(|preset| preset.id == id) {
             let mut out = String::new();
             limits(&endpoint, id, id, &mut out);
             return Ok(Output::stdout(out));
@@ -110,8 +295,9 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
         }
         match op {
             "logout" if args.flag("console") => {
-                let answer = send(&endpoint, id, "logout", Method::POST, Some(console()))?;
-                let text = if answer.get("status").and_then(Value::as_str) == Some("logged-out") {
+                let Verdict { status } =
+                    send(&endpoint, id, "logout", Method::POST, Some(console()))?;
+                let text = if status == "logged-out" {
                     "Disconnected the Alibaba Cloud account. The API key stays."
                 } else {
                     "No Alibaba Cloud account was connected."
@@ -119,7 +305,7 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
                 let _ = writeln!(out, "  {label}: {text}");
             }
             "logout" => {
-                send(&endpoint, id, "logout", Method::POST, None)?;
+                send::<IgnoredAny>(&endpoint, id, "logout", Method::POST, None)?;
                 let _ = writeln!(
                     out,
                     "  Logged out of {label}. Credentials cleared; provider stays configured."
@@ -128,21 +314,16 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
             "auth" => return login(&endpoint, id, label, args.flag("console")),
             "limits" => limits(&endpoint, id, label, &mut out),
             "status" | "list" => {
-                let value = send(&endpoint, id, "status", Method::GET, None)?;
-                let status = &value["status"];
-                let record = auth_record(id, label, status);
-                let state = record
-                    .get("state")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unverified");
-                let authenticated = record.get("authenticated") == Some(&Value::Bool(true));
+                let StatusAnswer { status } = send(&endpoint, id, "status", Method::GET, None)?;
+                let known = Status::deserialize(&status).map_err(io::Error::other)?;
+                let record = Record::new(id, label, known);
                 if selected.is_some() {
-                    code = status_code(state, authenticated);
+                    code = record.code();
                 }
                 if op == "list" {
-                    rows.push(list_row(&endpoint, id, label, state, base));
+                    rows.push(list_row(&endpoint, &record, base));
                 } else if !json_out && !quiet {
-                    status_text(&mut out, label, base, &record, status);
+                    status_text(&mut out, base, &record, &status);
                     limit_lines(&limit_report(&endpoint, id), &mut out);
                     out.push('\n');
                 }
@@ -175,7 +356,7 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
         out = format!(
             "{}\n",
             if selected.is_some() {
-                records.pop().unwrap_or(Value::Null)
+                json!(records.pop())
             } else {
                 json!(records)
             }
@@ -222,55 +403,33 @@ fn status_value(value: &Value) -> String {
     }
 }
 
-/// The exit code of `providers status ID`: 0 verified, 4 signed in but not
-/// verified, 3 not signed in.
-const fn status_code(state: &str, authenticated: bool) -> u8 {
-    if matches!(state.as_bytes(), b"verified") {
-        0
-    } else if authenticated {
-        4
-    } else {
-        3
-    }
-}
-
 /// A row of the `providers list` table.
-fn list_row(
-    endpoint: &Endpoint,
-    id: &str,
-    label: &str,
-    state: &str,
-    base: Option<&str>,
-) -> Vec<String> {
-    let report = limit_report(endpoint, id);
-    let number = |key: &str| {
-        report
-            .get("static")
-            .and_then(|s| s.get(key))
-            .and_then(Value::as_i64)
-            .map_or_else(|| "-".to_owned(), |n| n.to_string())
-    };
+fn list_row(endpoint: &Endpoint, record: &Record, base: Option<&str>) -> Vec<String> {
+    let Rates { rpm, tpm } = limit_report(endpoint, &record.provider).catalog;
+    let number = |rate: Option<u64>| rate.map_or_else(|| "-".to_owned(), |n| n.to_string());
     vec![
-        id.to_owned(),
-        label.to_owned(),
-        state.to_owned(),
-        number("rpm"),
-        number("tpm"),
+        record.provider.clone(),
+        record.label.clone(),
+        record.state.wire().to_owned(),
+        number(rpm),
+        number(tpm),
         base.unwrap_or("-").to_owned(),
     ]
 }
 
 /// The status text of one provider, without its limits.
-fn status_text(out: &mut String, label: &str, base: Option<&str>, record: &Value, status: &Value) {
-    let _ = write!(out, "\n  {label} Provider Status\n{RULE}");
+fn status_text(
+    out: &mut String,
+    base: Option<&str>,
+    record: &Record,
+    status: &serde_json::Map<String, Value>,
+) {
+    let _ = write!(out, "\n  {} Provider Status\n{RULE}", record.label);
     if let Some(base) = base {
         let _ = writeln!(out, "  Base URL:       {base}");
     }
-    let _ = writeln!(out, "  Authenticated:  {}", summary(record));
-    let Some(fields) = status.as_object() else {
-        return;
-    };
-    let mut fields: Vec<_> = fields.iter().collect();
+    let _ = writeln!(out, "  Authenticated:  {}", record.summary());
+    let mut fields: Vec<_> = status.iter().collect();
     fields.sort_by(|a, b| a.0.cmp(b.0));
     for (key, value) in fields {
         if matches!(
@@ -285,133 +444,102 @@ fn status_text(out: &mut String, label: &str, base: Option<&str>, record: &Value
 }
 
 /// The limit report of a provider. A failed request is a report with its error.
-fn limit_report(endpoint: &Endpoint, id: &str) -> Value {
+fn limit_report(endpoint: &Endpoint, id: &str) -> Report {
     match send(endpoint, id, "limits", Method::GET, None) {
-        Ok(data) => data["report"].clone(),
-        Err(error) => json!({
-            "status": "error",
-            "static": {},
-            "dynamic": {"limits": []},
-            "error": {"message": error.to_string()},
-        }),
+        Ok(ReportAnswer { report }) => report,
+        Err(error) => Report {
+            status: "error".into(),
+            error: Some(Problem::Text(error.to_string())),
+            ..Report::default()
+        },
     }
 }
 
-fn limit_window(window: &Value) -> Option<String> {
-    let kind = window["kind"].as_str()?;
-    let mut text = kind.to_owned();
-    if let Some(unit) = window["unit"].as_str() {
-        let size = window["size"].as_i64().unwrap_or(1);
-        let _ = write!(text, " {size}/{unit}");
+fn limit_window(window: &Window) -> Option<String> {
+    let mut text = window.kind.clone()?;
+    if let Some(unit) = &window.unit {
+        let _ = write!(text, " {}/{unit}", window.size.unwrap_or(1));
     }
-    if let Some(ms) = window["resets_at"].as_i64() {
+    if let Some(ms) = window.resets_at {
         let _ = write!(text, ", resets {}", table::date(ms));
     }
     Some(text)
 }
 
-fn limit_row(row: &Value) -> String {
-    let number = |key: &str| row[key].as_i64();
-    let quota = if row["is_unlimited"] == true {
+fn limit_row(row: &Quota) -> String {
+    let quota = if row.is_unlimited {
         Some("unlimited".to_owned())
-    } else if let Some(limit) = number("limit") {
+    } else if let Some(limit) = row.limit {
+        let used = row.used.map(|used| format!("{used}/"));
+        let left = row.remaining.map(|left| format!(" ({left} left)"));
         Some(format!(
             "{}{limit}{}",
-            number("used").map_or_else(String::new, |used| format!("{used}/")),
-            number("remaining").map_or_else(String::new, |left| format!(" ({left} left)"))
+            used.unwrap_or_default(),
+            left.unwrap_or_default()
         ))
     } else {
-        number("used").map(|used| format!("used {used}"))
+        row.used.map(|used| format!("used {used}"))
     };
     let attrs: Vec<String> = [
-        row["scope"].as_str().map(str::to_owned),
-        row["kind"].as_str().map(str::to_owned),
-        limit_window(&row["window"]),
+        row.scope.clone(),
+        row.kind.clone(),
+        row.window.as_ref().and_then(limit_window),
     ]
     .into_iter()
     .flatten()
     .collect();
-    let mut text = row["label"].as_str().unwrap_or_default().to_owned();
+    let mut text = row.label.clone();
     if !attrs.is_empty() {
         let _ = write!(text, " [{}]", attrs.join(", "));
     }
     if let Some(quota) = quota {
         let _ = write!(text, ": {quota}");
     }
-    if let Some(note) = row["note"].as_str() {
+    if let Some(note) = &row.note {
         let _ = write!(text, " - {note}");
     }
     text
 }
 
 /// The limit lines of `providers status` and `providers limits`.
-fn limit_lines(report: &Value, out: &mut String) {
-    let _ = writeln!(
-        out,
-        "  Limits status: {}",
-        report["status"].as_str().unwrap_or("error")
-    );
-    let catalog = report["static"].as_object().filter(|m| !m.is_empty());
-    for (key, name) in [("rpm", "RPM"), ("tpm", "TPM")] {
-        if let Some(value) = catalog.and_then(|m| m.get(key)).filter(|v| !v.is_null()) {
-            let _ = writeln!(out, "  Catalog {name}:    {}", status_value(value));
+fn limit_lines(report: &Report, out: &mut String) {
+    let _ = writeln!(out, "  Limits status: {}", report.status);
+    let Rates { rpm, tpm } = report.catalog;
+    for (rate, name) in [(rpm, "RPM"), (tpm, "TPM")] {
+        if let Some(rate) = rate {
+            let _ = writeln!(out, "  Catalog {name}:    {rate}");
         }
     }
-    match report["dynamic"]["limits"].as_array() {
-        Some(rows) if !rows.is_empty() => {
-            out.push_str("  Dynamic limits:\n");
-            for row in rows {
-                let _ = writeln!(out, "    - {}", limit_row(row));
-            }
+    if report.dynamic.limits.is_empty() {
+        out.push_str("  Dynamic limits: none reported\n");
+    } else {
+        out.push_str("  Dynamic limits:\n");
+        for row in &report.dynamic.limits {
+            let _ = writeln!(out, "    - {}", limit_row(row));
         }
-        _ => out.push_str("  Dynamic limits: none reported\n"),
     }
-    if let Some(note) = report["dynamic"]["note"].as_str() {
+    if let Some(note) = &report.dynamic.note {
         let _ = writeln!(out, "  Note:           {note}");
     }
-    if catalog.is_some() {
+    if rpm.or(tpm).is_some() {
         out.push_str(
             "  Catalog RPM / TPM come from catalog metadata, not live account quota usage.\n",
         );
     }
-    if let Some(message) = report["error"]["message"].as_str() {
-        let _ = writeln!(out, "  Error:          {message}");
+    if let Some(error) = &report.error {
+        let _ = writeln!(out, "  Error:          {}", error.message());
     }
 }
 
-fn auth_record(id: &str, label: &str, status: &Value) -> Value {
-    let state = status["auth_state"]
-        .as_str()
-        .filter(|s| matches!(*s, "verified" | "rejected" | "degraded" | "unverified"))
-        .unwrap_or("unverified");
-    let mut record = json!({"provider":id,"label":label,"state":state,"authenticated":state=="verified" || (state!="rejected" && status["is_authenticated"]==true)});
-    for key in ["source", "account_type", "error"] {
-        if let Some(s) = status[key].as_str()
-            && let Some(fields) = record.as_object_mut()
-        {
-            fields.insert(key.into(), s.into());
-        }
-    }
-    record
-}
-
-fn send(
+fn send<T: DeserializeOwned>(
     endpoint: &Endpoint,
     id: &str,
     route: &str,
     method: Method,
     body: Option<Value>,
-) -> io::Result<Value> {
-    let path = format!("/v1/providers/{}/{route}", history::escaped(id));
-    let data = endpoint.raw_request(
-        method,
-        &path,
-        body.map(|v| ("application/json", Bytes::from(v.to_string()))),
-        Duration::from_secs(30),
-        2_000_000,
-    )?;
-    serde_json::from_slice(&data)
-        .map_err(|_| io::Error::other("The provider returned an invalid answer."))
+) -> io::Result<T> {
+    let path = format!("/v1/providers/{}/{route}", escaped(id));
+    endpoint.request_for(SLOW, method, &path, body)
 }
 
 fn limits(endpoint: &Endpoint, id: &str, label: &str, out: &mut String) {
@@ -427,7 +555,7 @@ fn console() -> Value {
 
 /// Poll a sign-in that the gateway finishes itself, such as a browser callback.
 fn poll(
-    call: &dyn Fn(&str, Value) -> io::Result<Value>,
+    call: &dyn Fn(&str, Value) -> io::Result<Verdict>,
     key: &str,
     delay: Duration,
 ) -> io::Result<()> {
@@ -437,94 +565,74 @@ fn poll(
         if Instant::now() >= expires {
             return Err(argument("Provider sign-in expired."));
         }
-        let answer = call("auth/poll", json!({"flow_id":key}))?;
-        match answer.get("status").and_then(Value::as_str) {
-            Some("ok") => return Ok(()),
-            Some("pending") => {}
+        match call("auth/poll", json!({"flow_id":key}))?.status.as_str() {
+            "ok" => return Ok(()),
+            "pending" => {}
             _ => return Err(argument("Provider sign-in failed.")),
         }
     }
 }
 
 fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<Output> {
-    let flow = send(
+    let flow: Flow = send(
         endpoint,
         id,
         "auth/start",
         Method::POST,
         cloud.then(console),
     )?;
-    let key = flow["flow_id"]
-        .as_str()
-        .ok_or_else(|| argument("The provider did not return an auth flow."))?;
-    let call = |route: &str, body: Value| send(endpoint, id, route, Method::POST, Some(body));
+    let key = flow.flow_id.as_str();
+    let call = |route: &str, body: Value| -> io::Result<Verdict> {
+        send(endpoint, id, route, Method::POST, Some(body))
+    };
     let run = || -> io::Result<()> {
-        let kind = flow["kind"].as_str().unwrap_or_default();
-        if let Some(url) = flow["url"].as_str() {
+        if let Some(url) = &flow.url {
             println!("Open this URL in your browser: {url}");
         }
-        if kind == "device" {
-            let code = flow["user_code"]
-                .as_str()
+        if flow.kind == FlowKind::Device {
+            let code = flow
+                .user_code
+                .as_ref()
                 .ok_or_else(|| argument("The provider did not return a user code."))?;
             println!("Enter code: {code}");
-            let delay = Duration::from_millis(
-                flow["interval_ms"]
-                    .as_u64()
-                    .unwrap_or(5000)
-                    .clamp(1000, 60_000),
-            );
-            return poll(&call, key, delay);
+            let delay = flow.interval_ms.unwrap_or(5000).clamp(1000, 60_000);
+            return poll(&call, key, Duration::from_millis(delay));
         }
         // The gateway receives the Alibaba Cloud callback itself when its port is free.
-        if flow.get("purpose").and_then(Value::as_str) == Some("console")
-            && flow.get("callback_mode").and_then(Value::as_str) == Some("loopback")
+        if flow.purpose.as_deref() == Some("console")
+            && flow.callback_mode.as_deref() == Some("loopback")
         {
             return poll(&call, key, Duration::from_secs(1));
         }
-        if !matches!(kind, "pkce" | "api-key") {
-            return Err(argument("The provider sign-in mode is not supported."));
-        }
+        let (prompt, field) = match flow.kind {
+            FlowKind::Pkce => ("Paste the redirect URL: ", "redirect_url"),
+            FlowKind::ApiKey => ("Enter the API key: ", "api_key"),
+            FlowKind::Device | FlowKind::Other => {
+                return Err(argument("The provider sign-in mode is not supported."));
+            }
+        };
         if endpoint.local_pid.is_none() {
             // Do not send a pasted credential over a remote cleartext HTTP route.
             return Err(argument(
                 "Run this command on the machine that runs the gateway.",
             ));
         }
-        let value = secret_input(if kind == "pkce" {
-            "Paste the redirect URL: "
-        } else {
-            "Enter the API key: "
-        })?;
-        let field = if kind == "pkce" {
-            "redirect_url"
-        } else {
-            "api_key"
-        };
+        let value = secret_input(prompt)?;
         let mut body = serde_json::Map::new();
         body.insert("flow_id".into(), json!(key));
         body.insert(field.into(), json!(value.trim_end()));
-        // An api-key flow can ask for more inputs, such as an optional AccessKey pair.
-        let fields = flow.get("fields").and_then(Value::as_array);
-        for extra in fields.into_iter().flatten() {
-            let name = extra.get("id").and_then(Value::as_str);
-            let label = extra.get("label").and_then(Value::as_str);
-            let (Some(name), Some(label)) = (name, label) else {
-                continue;
-            };
-            let optional = extra.get("optional").and_then(Value::as_bool) == Some(true);
-            let prompt = if optional {
-                format!("Enter the {label} (optional, Enter skips): ")
+        for input in &flow.fields {
+            let prompt = if input.optional {
+                format!("Enter the {} (optional, Enter skips): ", input.label)
             } else {
-                format!("Enter the {label}: ")
+                format!("Enter the {}: ", input.label)
             };
             let value = secret_input(&prompt)?;
             if !value.trim().is_empty() {
-                body.insert(name.into(), json!(value.trim()));
+                body.insert(input.id.clone(), json!(value.trim()));
             }
         }
-        let answer = call("auth/complete", Value::Object(body))?;
-        if answer.get("status").and_then(Value::as_str) == Some("ok") {
+        if call("auth/complete", Value::Object(body))?.status == "ok" {
             Ok(())
         } else {
             Err(argument("Provider sign-in failed."))
@@ -594,10 +702,13 @@ mod tests {
             "Available providers:\n  anthropic-coding-plan  Anthropic (Subscription)\n  openai                 OpenAI\n"
         );
         let mut out = String::new();
+        let report = |report: Value| -> Report { serde_json::from_value(report).unwrap() };
         limit_lines(
-            &json!({"status":"ok","static":{"rpm":60},"dynamic":{"limits":[
+            &report(
+                json!({"status":"ok","static":{"rpm":60},"dynamic":{"limits":[
                 {"label":"Requests","scope":"account","used":3,"limit":10,"remaining":7}
             ],"note":"Live."}}),
+            ),
             &mut out,
         );
         assert_eq!(
@@ -606,7 +717,7 @@ mod tests {
         );
         let mut out = String::new();
         limit_lines(
-            &json!({"status":"unsupported","static":{},"dynamic":{"limits":[]}}),
+            &report(json!({"status":"unsupported","static":{},"dynamic":{"limits":[]}})),
             &mut out,
         );
         assert_eq!(
@@ -618,20 +729,18 @@ mod tests {
     }
     #[test]
     fn auth_projection_excludes_credentials_and_distinguishes_saved_keys() {
-        let saved = auth_record(
-            "test",
-            "Test",
-            &json!({"is_authenticated":true,"token":"not a real credential"}),
-        );
+        let record = |status: Value| {
+            json!(Record::new(
+                "test",
+                "Test",
+                Status::deserialize(status).unwrap()
+            ))
+        };
         assert_eq!(
-            saved,
+            record(json!({"is_authenticated":true,"token":"not a real credential"})),
             json!({"provider":"test","label":"Test","state":"unverified","authenticated":true})
         );
-        let rejected = auth_record(
-            "test",
-            "Test",
-            &json!({"is_authenticated":true,"auth_state":"rejected"}),
-        );
-        assert_eq!(rejected["authenticated"], false);
+        let rejected = json!({"is_authenticated":true,"auth_state":"rejected"});
+        assert_eq!(record(rejected)["authenticated"], false);
     }
 }

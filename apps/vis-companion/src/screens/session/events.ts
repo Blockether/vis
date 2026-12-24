@@ -383,7 +383,7 @@ export function useSessionEvents({
           case 'queue.paused':
             queuePausedRevisionRef.current += 1;
             setQueuePaused({
-              reason: eventString(event, 'reason') || 'turn_failed',
+              reason: event.reason === 'turn_interrupted' ? 'turn_interrupted' : 'turn_failed',
               held: Number(event.held ?? 0),
             });
             break;

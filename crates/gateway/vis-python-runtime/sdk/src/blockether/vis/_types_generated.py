@@ -19,14 +19,20 @@ from typing import (
 
 from blockether.vis._wire import JSONValue as JSONValue
 
+ViewInputReason: TypeAlias = Literal["submitted", "cancelled", "interrupted", "timeout"]
+
+
 CommonNonBlankString: TypeAlias = str
+
+
+ViewInputValue: TypeAlias = None | str | bool | float | list[str]
 
 
 class ViewAnswer(TypedDict):
     is_submitted: bool
-    reason: CommonNonBlankString
+    reason: ViewInputReason
     request_id: CommonNonBlankString
-    values: NotRequired[dict[str, None | str | bool | float | list[str]]]
+    values: NotRequired[dict[str, ViewInputValue]]
 
 
 class SdkInputWait(TypedDict):
@@ -37,7 +43,7 @@ class EmptyObject(TypedDict):
     """An empty acknowledgement."""
 
 
-ViewInputValue: TypeAlias = None | str | bool | float | list[str]
+ViewDiffSide: TypeAlias = Literal["old", "new"]
 
 
 class ViewAnchor(TypedDict):
@@ -48,8 +54,8 @@ class ViewAnchor(TypedDict):
     """
 
     path: CommonNonBlankString
-    side: Literal["old", "new"]
-    start_side: NotRequired[Literal["old", "new"]]
+    side: ViewDiffSide
+    start_side: NotRequired[ViewDiffSide]
     start_line: NotRequired[int]
     line: int
 
@@ -1513,18 +1519,23 @@ class ViewLiveResult(TypedDict):
     error: NotRequired[CommonNonBlankString]
 
 
+ViewEnding: TypeAlias = ViewLiveResult | str
+
+
 class SdkViewEvents(TypedDict):
     events: list[SdkViewEvent]
     cursor: int
     is_open: NotRequired[bool]
     seq: NotRequired[int]
-    result: NotRequired[ViewLiveResult | str]
+    result: NotRequired[ViewEnding]
+    is_stale: NotRequired[bool]
+    view_id: NotRequired[str]
 
 
 class SdkViewWatchReply(TypedDict):
     watch_id: NotRequired[str]
     readiness: NotRequired[Literal["changed", "event", "closed", "cancelled"]]
-    result: NotRequired[ViewLiveResult | str]
+    result: NotRequired[ViewEnding]
 
 
 AppDoorAnswer: TypeAlias = dict[str, JSONValue]
@@ -1534,7 +1545,7 @@ class SdkViewStatus(TypedDict):
     view_id: str
     is_open: bool
     seq: NotRequired[int]
-    result: NotRequired[ViewLiveResult | str]
+    result: NotRequired[ViewEnding]
 
 
 class ViewLiveOwner(TypedDict):
@@ -1689,7 +1700,7 @@ class SdkViewState(TypedDict):
     view_id: str
     is_open: bool
     view: NotRequired[ViewLiveView]
-    result: NotRequired[ViewLiveResult | str]
+    result: NotRequired[ViewEnding]
 
 
 class SdkShell(TypedDict):
@@ -2016,6 +2027,7 @@ class ViewOutcome(TypedDict):
             "disabled",
             "disconnected",
             "invalid",
+            "invalid_values",
             "missing_values",
             "not_cancellable",
             "not_reorderable",
@@ -2028,6 +2040,13 @@ class ViewOutcome(TypedDict):
         ]
         | None
     ]
+    action: NotRequired[str]
+    view_id: NotRequired[str]
+    submission: NotRequired[ViewSubmission]
+    item_ids: NotRequired[list[str]]
+    key: NotRequired[str]
+    thread_id: NotRequired[str]
+    errors: NotRequired[dict[str, str]]
 
 
 class ProtocolCompatibility(TypedDict):
@@ -2060,11 +2079,24 @@ class AttachmentCapabilities(TypedDict):
     max_audio_bytes: int
 
 
+class CapabilitySpeechModelLicensesItem(TypedDict):
+    asset: str
+    license: str
+    notice: NotRequired[str]
+    source_url: NotRequired[str]
+
+
 class CapabilitySpeechModel(TypedDict):
-    status: str
-    progress: NotRequired[float]
+    """Whether a speech model can work now. Without its files, POST on the model route
+    starts the download.
+    """
+
+    status: Literal["absent", "downloading", "ready", "failed", "unavailable"]
+    progress: NotRequired[int]
     phase: NotRequired[str]
+    reason: NotRequired[str]
     error: NotRequired[str | None]
+    licenses: NotRequired[list[CapabilitySpeechModelLicensesItem]]
 
 
 class CapabilityVoiceEngine(TypedDict):
@@ -2090,6 +2122,7 @@ class CapabilitySpeechVoice(TypedDict):
     id: str
     label: str
     language: NotRequired[str]
+    gender: NotRequired[Literal["female", "male"]]
     license: NotRequired[str]
     notice: NotRequired[str]
     source_url: NotRequired[str]
@@ -2228,22 +2261,48 @@ class ClientRelease(TypedDict):
     status: NotRequired[GatewayStatus]
 
 
+class Device(TypedDict):
+    """One registered device. Its token and grant never leave the gateway."""
+
+    token_preview: str
+    is_relayed: bool
+    relay_url: str | None
+    platform: str
+    environment: str
+    client: str
+    client_version: str | None
+    label: str | None
+    bundle_id: str | None
+    registered_at: int
+    last_seen: int
+
+
 class Devices(TypedDict):
-    devices: list[dict[str, JSONValue]]
-    push: dict[str, JSONValue]
+    devices: list[Device]
+    push: CapabilityPush
 
 
 class DeviceRegistered(TypedDict):
-    device: dict[str, JSONValue]
-    push: NotRequired[dict[str, JSONValue]]
+    device: Device
+    push: CapabilityPush
 
 
 class Removed(TypedDict):
     is_removed: bool
 
 
+class DeviceTestResultsItem(TypedDict):
+    """What the push service of one device answered."""
+
+    token_preview: str
+    status: int
+    reason: str
+    is_delivered: bool
+
+
 class DeviceTest(TypedDict):
-    results: list[dict[str, JSONValue]]
+    results: list[DeviceTestResultsItem]
+    push: CapabilityPush
 
 
 AttachSessionId: TypeAlias = str
@@ -2288,10 +2347,11 @@ class MachineOrder(TypedDict):
     machine_ids: list[str]
 
 
+ToggleScope: TypeAlias = Literal["global", "project", "group", "session"]
+
+
 class McpServer(TypedDict):
-    """One sanitized MCP inventory row. The row can also have command, args, cwd, url,
-    timeout_ms, source and is_override.
-    """
+    """One sanitized MCP inventory row."""
 
     name: str
     transport: Literal["stdio", "sse", "streamable_http"]
@@ -2314,6 +2374,13 @@ class McpServer(TypedDict):
     needs_auth: NotRequired[bool]
     header_names: NotRequired[list[str]]
     env_names: NotRequired[list[str]]
+    command: NotRequired[str]
+    args: NotRequired[list[str]]
+    cwd: NotRequired[str]
+    url: NotRequired[str]
+    timeout_ms: NotRequired[int]
+    source: NotRequired[ToggleScope]
+    is_override: NotRequired[bool]
 
 
 class McpServers(TypedDict):
@@ -2582,7 +2649,7 @@ class TurnCouncil(TypedDict):
     entries: NotRequired[list[TurnCouncilEntry]]
 
 
-TurnOpenStatus: TypeAlias = Literal["pending", "queued", "streaming"]
+TurnOpenStatus: TypeAlias = Literal["queued", "streaming"]
 
 
 TurnExecutionTerminalStatus: TypeAlias = Literal[
@@ -2594,8 +2661,11 @@ TurnExecutionTerminalStatus: TypeAlias = Literal[
 
 
 TurnSettledStatus: TypeAlias = (
-    TurnExecutionTerminalStatus | Literal["suspended", "error", "sent"]
+    TurnExecutionTerminalStatus | Literal["suspended", "sent"]
 )
+
+
+TurnStatus: TypeAlias = TurnOpenStatus | TurnSettledStatus
 
 
 VoiceSpeechText: TypeAlias = str
@@ -2718,16 +2788,30 @@ ContentContent: TypeAlias = list[ContentBlock]
 
 
 class TurnTokens(TypedDict):
+    """The tokens of all model calls of a turn."""
+
     cache_created: int
     cached: int
     input: int
     input_regular: int
     output: int
     reasoning: int
+    total: NotRequired[int]
 
 
 class TurnCost(TypedDict):
+    """The price of a turn in USD. The parts are there only while the gateway that ran
+    the turn still knows them.
+    """
+
     total_cost: float
+    provider: NotRequired[str]
+    model: NotRequired[str]
+    input_cost: NotRequired[float]
+    input_uncached_cost: NotRequired[float]
+    input_cached_cost: NotRequired[float]
+    input_cache_write_cost: NotRequired[float]
+    output_cost: NotRequired[float]
 
 
 AttachmentAudience: TypeAlias = Literal["both", "user", "model"]
@@ -2783,20 +2867,61 @@ class TurnAttachment(TypedDict):
     origin: NotRequired[AttachmentOrigin]
 
 
+TurnDelivery: TypeAlias = Literal["turn_end", "next_iteration"]
+
+
+class AttachmentPreview(TypedDict):
+    """A file of a message without its bytes, for a queue row or a chip."""
+
+    filename: str
+    media_type: str
+    size: int
+    size_label: str
+    reference: NotRequired[str]
+    path: NotRequired[str]
+
+
+class QueuedTurnEditHold(TypedDict):
+    """A client holds this queued turn in its editor. The row does not start while the
+    hold is live, and the hold names its end, never the token that owns it.
+    """
+
+    expires_at: int
+
+
+class ModelRoute(TypedDict):
+    """The provider and the model of a call."""
+
+    provider: str | None
+    model: str | None
+
+
+class TurnUtilization(TypedDict):
+    """The context use after the last model call of a turn."""
+
+    last_request_tokens: int
+    turn_total_tokens: int
+    model_input_limit: int
+    auto_compress_above: NotRequired[int]
+    saturation: int
+    headroom_tokens: int
+    prompt_cache: NotRequired[dict[str, JSONValue]]
+
+
 class TurnRecord(TypedDict):
-    """One turn of a session as the turn routes answer it. The engine can add fields."""
+    """One turn of a session as the turn routes answer it."""
 
     turn_id: str
     session_id: str
-    status: TurnOpenStatus | TurnSettledStatus
+    status: TurnStatus
     request: NotRequired[str | None]
     request_kind: RequestKind
-    role: NotRequired[str]
+    role: NotRequired[Literal["assistant"]]
     content: NotRequired[ContentContent]
     created_at: int
     position: NotRequired[int]
     completed_at: NotRequired[int | None]
-    duration_ms: NotRequired[int | None]
+    duration_ms: NotRequired[int]
     into_turn_id: NotRequired[str]
     iteration: NotRequired[int]
     sent_at: NotRequired[int]
@@ -2808,12 +2933,34 @@ class TurnRecord(TypedDict):
     display_request: NotRequired[str]
     error: NotRequired[str]
     attachments: NotRequired[list[TurnAttachment]]
+    queued_at: NotRequired[int]
+    started_at: NotRequired[int]
+    cancelling_at: NotRequired[int]
+    council_entry_id: NotRequired[int]
+    deliver: NotRequired[TurnDelivery]
+    idempotency_key: NotRequired[str]
+    request_preview: NotRequired[str]
+    attachment_previews: NotRequired[list[AttachmentPreview]]
+    edit: NotRequired[QueuedTurnEditHold]
+    event_start_seq: NotRequired[int]
+    provider: NotRequired[str | None]
+    model: NotRequired[str | None]
+    llm_selected: NotRequired[ModelRoute | None]
+    llm_actual: NotRequired[ModelRoute | None]
+    is_llm_fallback: NotRequired[bool]
+    llm_routing_trace: NotRequired[list[dict[str, JSONValue]] | None]
+    is_needs_input: NotRequired[bool]
+    tokens_per_second: NotRequired[float | None]
+    utilization: NotRequired[TurnUtilization | None]
+
+
+QueuePauseReason: TypeAlias = Literal["turn_failed", "turn_interrupted"]
 
 
 class QueuePausedMarker(TypedDict):
     """The live hold of the turn queue: held turns wait for reason."""
 
-    reason: str
+    reason: QueuePauseReason
     held: int
     gen: NotRequired[int]
     at: NotRequired[int]
@@ -2934,17 +3081,6 @@ class StepRevision(TypedDict):
     position: int
     revision: int
     status: StepStatus
-
-
-class AttachmentPreview(TypedDict):
-    """A file of a message without its bytes, for a queue row or a chip."""
-
-    filename: str
-    media_type: str
-    size: int
-    size_label: str
-    reference: NotRequired[str]
-    path: NotRequired[str]
 
 
 class StepUserInputItem(TypedDict):
@@ -3362,13 +3498,6 @@ class Step(TypedDict):
     run: NotRequired[TraceRun]
 
 
-class ModelRoute(TypedDict):
-    """The provider and the model of a call."""
-
-    provider: str | None
-    model: str | None
-
-
 class TranscriptTurn(TypedDict):
     """One turn of a session with its steps. A turn that runs sends the steps that it
     has so far.
@@ -3437,13 +3566,11 @@ class SessionModelRecord(TypedDict):
     default: SessionModelPair
 
 
-ToggleScope: TypeAlias = Literal["global", "project", "group", "session"]
+SettingSource: TypeAlias = Literal["default", "global", "project", "group", "session"]
 
 
-class SettingDecidedIn(TypedDict):
-    """The closest wider scope that decides this inherited row. The row is read-only
-    here.
-    """
+class SettingLevel(TypedDict):
+    """One scope on the way from the machine to the target of the settings."""
 
     scope: ToggleScope
     target_id: NotRequired[str]
@@ -3466,9 +3593,9 @@ class Setting(TypedDict):
     type: Literal["boolean", "enum", "string", "number", "array", "object"]
     scopes: NotRequired[list[ToggleScope]]
     scope: NotRequired[ToggleScope]
-    source: NotRequired[Literal["default", "global", "project", "group", "session"]]
+    source: NotRequired[SettingSource]
     is_override: NotRequired[bool]
-    decided_in: NotRequired[SettingDecidedIn]
+    decided_in: NotRequired[SettingLevel]
     overridden_by: NotRequired[SettingOverriddenBy]
     enabled: NotRequired[bool]
     value: NotRequired[SettingValue]
@@ -3500,9 +3627,7 @@ class Setting(TypedDict):
     ]
     own_value: NotRequired[JSONValue]
     inherited_value: NotRequired[SettingValue]
-    inherited_source: NotRequired[
-        Literal["default", "global", "project", "group", "session"]
-    ]
+    inherited_source: NotRequired[SettingSource]
     max_length: NotRequired[int]
     is_optional: NotRequired[bool]
     lock_reason: NotRequired[str]
@@ -3685,8 +3810,10 @@ ProviderAccountId: TypeAlias = str
 
 
 class ProviderStatusStatus(TypedDict):
-    auth_state: str
+    auth_state: Literal["degraded", "rejected", "signed_out", "unverified", "verified"]
     is_authenticated: bool
+    error: NotRequired[str]
+    detail: NotRequired[str]
     console: NotRequired[Literal["linked", "available"]]
 
 
@@ -3699,6 +3826,7 @@ class ProviderWindow(TypedDict):
     kind: Literal["calendar", "lifetime", "rolling"]
     unit: NotRequired[Literal["day", "hour", "minute", "month", "week", "year"]]
     size: NotRequired[int]
+    duration_ms: NotRequired[int]
     resets_at: NotRequired[int]
 
 
@@ -3758,10 +3886,14 @@ class ProviderReportDynamic(TypedDict):
     note: NotRequired[str]
 
 
+class ProviderReportErrorData(TypedDict):
+    status: NotRequired[int]
+
+
 class ProviderReportError(TypedDict):
     type: CommonNonBlankString
     message: CommonNonBlankString
-    data: NotRequired[dict[str, JSONValue]]
+    data: NotRequired[ProviderReportErrorData]
 
 
 class ProviderReport(TypedDict):
@@ -3802,7 +3934,7 @@ class ProviderAuthVariant1(TypedDict):
     expires_at: int
     url: NotRequired[str]
     redirect_uri: NotRequired[str]
-    callback_mode: NotRequired[str]
+    callback_mode: NotRequired[Literal["app", "loopback", "manual"]]
     purpose: NotRequired[Literal["console"]]
     user_code: NotRequired[str]
     verification_uri: NotRequired[str]
@@ -3818,7 +3950,15 @@ class ProviderAuthVariant2(TypedDict):
     person answers with `confirm` on `auth/complete`; nothing is saved before.
     """
 
-    status: str
+    status: Literal[
+        "pending",
+        "ok",
+        "error",
+        "confirm-account",
+        "cancelled",
+        "logged-out",
+        "not-authenticated",
+    ]
     account: NotRequired[str]
     label: NotRequired[str]
     message: NotRequired[str | None]
@@ -4501,7 +4641,7 @@ class SessionForkTurnsTurnsItem(TypedDict):
     request: NotRequired[str | None]
     request_kind: NotRequired[RequestKind]
     council: NotRequired[TurnCouncil | None]
-    status: str
+    status: TurnStatus
     created_at: int
     answer: NotRequired[str | None]
     is_forked: NotRequired[bool]
@@ -4800,16 +4940,41 @@ class VoiceJobSpeechSpansItem(TypedDict):
     end_ms: int
 
 
+class VoiceJobAudio(TypedDict):
+    """The audio of a synthesis. Read it with the audio route of the job."""
+
+    media_type: str
+    bytes: int
+    sample_rate: NotRequired[int]
+
+
+class VoiceJobFallback(TypedDict):
+    """The local engine that did the work after the provider failed."""
+
+    engine: str
+    error: str
+
+
 class VoiceJob(TypedDict):
-    speech_spans: NotRequired[list[VoiceJobSpeechSpansItem]]
+    """One transcription or synthesis. The result fields come with the end of the job."""
+
     id: str
-    direction: NotRequired[str]
+    direction: NotRequired[Literal["transcribe", "synthesize"]]
     engine: NotRequired[str]
-    phase: NotRequired[str]
-    progress: NotRequired[float]
+    phase: NotRequired[
+        Literal["queued", "preparing", "transcribing", "synthesizing", "done", "failed"]
+    ]
+    progress: NotRequired[int]
     is_done: bool
     created_at: NotRequired[int]
     updated_at: NotRequired[int]
+    voice: NotRequired[str]
+    text: NotRequired[str]
+    segments: NotRequired[list[TranscriptionSegment]]
+    speech_spans: NotRequired[list[VoiceJobSpeechSpansItem]]
+    audio: NotRequired[VoiceJobAudio]
+    error: NotRequired[str]
+    fallback: NotRequired[VoiceJobFallback]
 
 
 SessionSuggestions: TypeAlias = list[JSONValue]
@@ -5192,7 +5357,7 @@ class Settings(TypedDict):
     target_id: str | None
     label: NotRequired[str]
     revision: str
-    lineage: NotRequired[list[dict[str, JSONValue]]]
+    lineage: NotRequired[list[SettingLevel]]
     project_extensions: NotRequired[SettingsProjectExtensions]
     groups: list[SettingsGroupsItem]
 
@@ -5340,34 +5505,23 @@ class JobElidedPayload(TypedDict):
 JobEventPayload: TypeAlias = VoiceJob | JobElidedPayload
 
 
-class VoiceModelLicensesItem(TypedDict):
-    asset: str
-    license: str
-    notice: NotRequired[str]
-    source_url: NotRequired[str]
-
-
 class VoiceModel(TypedDict):
-    status: str
+    status: Literal["absent", "downloading", "ready", "failed", "unavailable"]
     engine: str
-    progress: NotRequired[float]
+    progress: NotRequired[int]
     phase: NotRequired[str]
+    reason: NotRequired[str]
     error: NotRequired[str | None]
-    licenses: NotRequired[list[VoiceModelLicensesItem]]
-
-
-class SpeechVoiceLabel(TypedDict):
-    id: str
-    label: NotRequired[str]
+    licenses: NotRequired[list[CapabilitySpeechModelLicensesItem]]
 
 
 class SpeechVoices(TypedDict):
-    engine: SpeechVoiceLabel
-    voices: list[SpeechVoiceLabel]
+    engine: CapabilityVoiceEngine
+    voices: list[CapabilitySpeechVoice]
 
 
 class SpeechVoice(TypedDict):
-    voice: dict[str, JSONValue]
+    voice: CapabilitySpeechVoice
 
 
 GenerationModelId: TypeAlias = str
@@ -5951,7 +6105,7 @@ class ProviderLimitsChangedData(TypedDict):
 class QueuePausedData(TypedDict):
     """The `data` of an event of type `queue.paused`."""
 
-    reason: str
+    reason: QueuePauseReason
     held: int
     schema: int
     ts: int
@@ -6465,7 +6619,7 @@ class TurnQueuedData(TypedDict):
     position: NotRequired[int]
     created_at: NotRequired[int]
     request: str
-    deliver: Literal["turn_end", "next_iteration"]
+    deliver: TurnDelivery
     idempotency_key: NotRequired[str]
     request_preview: NotRequired[str]
     attachment_previews: NotRequired[list[AttachmentPreview]]
@@ -6516,21 +6670,13 @@ class TurnQueuedSentData(TypedDict):
     ts: int
 
 
-class QueuedTurnEditHold(TypedDict):
-    """A client holds this queued turn in its editor. The row does not start while the
-    hold is live, and the hold names its end, never the token that owns it.
-    """
-
-    expires_at: int
-
-
 class TurnQueuedUpdatedData(TypedDict):
     """The `data` of an event of type `turn.queued.updated`."""
 
     position: NotRequired[int]
     created_at: NotRequired[int]
     request: str
-    deliver: Literal["turn_end", "next_iteration"]
+    deliver: TurnDelivery
     display_request: NotRequired[str]
     request_preview: NotRequired[str]
     attachment_previews: NotRequired[list[AttachmentPreview]]

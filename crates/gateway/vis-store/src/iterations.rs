@@ -1,7 +1,9 @@
 use crate::prelude::*;
 use vis_contract::{
     calls::StoredCall,
-    gateway::{Step, StepRevision, StepUserInput},
+    content::Block,
+    council::CouncilPublication,
+    gateway::{Step, StepError, StepRevision, StepUserInput},
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -27,8 +29,8 @@ pub struct NewIteration {
     pub forms: Vec<StoredCall>,
     pub thinking: Option<String>,
     pub assistant_prose: Option<String>,
-    pub answer: Option<Value>,
-    pub error: Option<Value>,
+    pub answer: Option<Vec<Block>>,
+    pub error: Option<StepError>,
     pub duration_ms: Option<i64>,
     pub llm_full_duration_ms: Option<i64>,
     pub tokens: Option<Tokens>,
@@ -38,7 +40,9 @@ pub struct NewIteration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm_account: Option<String>,
     pub user_input: Option<Vec<StepUserInput>>,
-    pub council_publications: Option<Value>,
+    /// The Council entries that this step published.
+    #[serde(default)]
+    pub council_publications: Vec<CouncilPublication>,
     pub request_health: Option<Value>,
     pub prompt_cache_reusable_tokens: Option<i64>,
     pub prompt_cache_continuity: Option<String>,
@@ -74,8 +78,6 @@ pub struct Iteration {
     pub finished_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_input: Option<Vec<StepUserInput>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub council_publications: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_health: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]

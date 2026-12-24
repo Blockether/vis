@@ -34,32 +34,136 @@ fn eligible(p: &Part) -> bool {
         Content::Text { .. } | Content::Image { .. } | Content::ToolResult { .. }
     )
 }
-fn cache(v: &mut Value) {
-    v["prompt_cache_breakpoint"] = json!({"mode":"explicit"});
+
+/// One item of the input. The field order is the order on the wire.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WireItem<'a> {
+    Message {
+        role: &'static str,
+        content: Vec<WirePart>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        phase: Option<&'static str>,
+    },
+    FunctionCall {
+        call_id: &'a str,
+        name: &'a str,
+        arguments: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<&'a str>,
+    },
+    FunctionCallOutput {
+        call_id: &'a str,
+        output: WireOutput,
+    },
 }
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum WireOutput {
+    Text(String),
+    Parts([WirePart; 1]),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WirePart {
+    OutputText {
+        text: String,
+    },
+    InputText {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        prompt_cache_breakpoint: Option<Breakpoint>,
+    },
+    InputImage {
+        image_url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        prompt_cache_breakpoint: Option<Breakpoint>,
+    },
+    InputAudio {
+        audio_url: String,
+    },
+    InputFile {
+        filename: String,
+        file_data: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+enum Breakpoint {
+    Explicit,
+}
+
+/// One item of the output. The model gets a reasoning item back as it came.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Item<'a> {
+    #[serde(rename = "type", borrow, deserialize_with = "text")]
+    kind: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "word")]
+    id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "text")]
+    phase: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "rows")]
+    summary: Vec<Passage<'a>>,
+    #[serde(deserialize_with = "values")]
+    content: Vec<Value>,
+    #[serde(borrow, deserialize_with = "text")]
+    result: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "text")]
+    call_id: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "text")]
+    name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "text")]
+    arguments: Cow<'a, str>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Passage<'a> {
+    #[serde(rename = "type", borrow, deserialize_with = "text")]
+    kind: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "word")]
+    text: Option<Cow<'a, str>>,
+}
+
+impl Passage<'_> {
+    fn is_refusal(&self) -> bool {
+        self.kind == "refusal"
+    }
+
+    fn text(&self) -> &str {
+        self.text.as_deref().unwrap_or_default()
+    }
+}
+
 fn reasoning_item(text: &str, signature: Option<String>, stateless: bool) -> Option<Value> {
     let mut item = signature
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(|v| v["type"] == "reasoning")
+        .filter(|item| view::<Item<'_>>(item).kind == "reasoning")
         .or_else(|| {
             (!text.trim().is_empty()).then(
                 || json!({"type":"reasoning","summary":[{"type":"summary_text","text":text}]}),
             )
         })?;
-    if let Some(id) = item["id"].as_str() {
+    let known: Item<'_> = view(&item);
+    let is_bare = known.summary.is_empty() && known.content.is_empty();
+    let id = known.id.map(Cow::into_owned);
+    let fields = item.as_object_mut()?;
+    if let Some(id) = id {
         if !id.starts_with("rs_") {
             return None;
         }
-        item["id"] = json!(normal_id(id));
+        fields.insert("id".into(), normal_id(&id).into());
     }
     if stateless {
-        obj(&mut item).remove("id");
-        obj(&mut item).remove("encrypted_content");
-        if !["summary", "content"].iter().any(|k| {
-            item.get(*k)
-                .and_then(Value::as_array)
-                .is_some_and(|a| !a.is_empty())
-        }) {
+        fields.remove("id");
+        fields.remove("encrypted_content");
+        if is_bare {
             return None;
         }
     }
@@ -68,7 +172,7 @@ fn reasoning_item(text: &str, signature: Option<String>, stateless: bool) -> Opt
 
 pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
     let (mut http, body) = request_parts(request, facts, None);
-    http.body = body.to_string().into_bytes();
+    http.body = encoded(body);
     http
 }
 
@@ -76,7 +180,7 @@ fn request_parts(
     request: &CanonicalRequest,
     facts: &ProviderFacts,
     tail: Option<Vec<Message>>,
-) -> (HttpRequest, Value) {
+) -> (HttpRequest, Object) {
     let path = facts.responses_path.as_deref().unwrap_or("/responses");
     let codex = facts.codex
         || facts.provider == "openai-codex"
@@ -121,15 +225,18 @@ fn request_parts(
         let mut outputs = Vec::new();
         for p in message.parts {
             let marked = explicit && p.cache.is_some() && role != Role::Assistant && eligible(&p);
-            let mut part = match p.content {
-                Content::Text { text } => {
-                    json!({"type":if role == Role::Assistant {"output_text"} else {"input_text"},"text":text})
-                }
-                Content::Image { url, detail } => {
-                    let mut image = json!({"type":"input_image","image_url":url});
-                    optional(&mut image, "detail", detail);
-                    image
-                }
+            let prompt_cache_breakpoint = marked.then_some(Breakpoint::Explicit);
+            content.push(match p.content {
+                Content::Text { text } if role == Role::Assistant => WirePart::OutputText { text },
+                Content::Text { text } => WirePart::InputText {
+                    text,
+                    prompt_cache_breakpoint,
+                },
+                Content::Image { url, detail } => WirePart::InputImage {
+                    image_url: url,
+                    detail,
+                    prompt_cache_breakpoint,
+                },
                 Content::Audio {
                     ref media_type,
                     ref data,
@@ -140,14 +247,19 @@ fn request_parts(
                     &p.content,
                 ) =>
                 {
-                    json!({"type":"input_audio","audio_url":format!("data:{media_type};base64,{data}")})
+                    WirePart::InputAudio {
+                        audio_url: format!("data:{media_type};base64,{data}"),
+                    }
                 }
                 Content::Document {
                     ref name,
                     ref media_type,
                     ref data,
                 } if accepts_input(crate::presets::ApiStyle::Responses, role, &p.content) => {
-                    json!({"type":"input_file","filename":name,"file_data":format!("data:{media_type};base64,{data}")})
+                    WirePart::InputFile {
+                        filename: name.clone(),
+                        file_data: format!("data:{media_type};base64,{data}"),
+                    }
                 }
                 Content::Audio { .. } | Content::Video { .. } | Content::Document { .. } => {
                     continue;
@@ -164,52 +276,53 @@ fn request_parts(
                     continue;
                 }
                 Content::ToolCall(call) => {
-                    let (id, item) = call
+                    let (call_id, id) = call
                         .id
                         .split_once('|')
                         .map_or((call.id.as_str(), None), |(a, b)| (a, Some(b)));
-                    let mut value = json!({"type":"function_call","call_id":id,"name":call.name,"arguments":call.input.to_string()});
-                    if !facts.stateless_items {
-                        optional(&mut value, "id", item);
-                    }
-                    calls.push(value);
+                    calls.push(json!(WireItem::FunctionCall {
+                        call_id,
+                        name: &call.name,
+                        arguments: call.input.to_string(),
+                        id: id.filter(|_| !facts.stateless_items),
+                    }));
                     continue;
                 }
                 Content::ToolResult { id, text, .. } => {
-                    let id = id.split_once('|').map_or(id.as_str(), |(a, _)| a);
                     let output = if marked {
-                        let mut p = json!({"type":"input_text","text":text});
-                        cache(&mut p);
-                        json!([p])
+                        WireOutput::Parts([WirePart::InputText {
+                            text,
+                            prompt_cache_breakpoint,
+                        }])
                     } else {
-                        json!(text)
+                        WireOutput::Text(text)
                     };
-                    outputs
-                        .push(json!({"type":"function_call_output","call_id":id,"output":output}));
+                    outputs.push(json!(WireItem::FunctionCallOutput {
+                        call_id: id.split_once('|').map_or(id.as_str(), |(call, _)| call),
+                        output,
+                    }));
                     continue;
                 }
-            };
-            if marked {
-                cache(&mut part);
-            }
-            content.push(part);
+            });
         }
         if !content.is_empty() {
-            let mut item = json!({"type":"message","role":role.as_str(),"content":content});
-            if role == Role::Assistant
+            let is_commentary = role == Role::Assistant
                 && !calls.is_empty()
                 && (codex || facts.provider == "openai")
-                && model_version >= (5, 3)
-            {
-                optional(&mut item, "phase", Some("commentary"));
-            }
-            input.push(item);
+                && model_version >= (5, 3);
+            input.push(json!(WireItem::Message {
+                role: role.as_str(),
+                content,
+                phase: is_commentary.then_some("commentary"),
+            }));
         }
         input.extend(calls);
         input.extend(outputs);
     }
-    let mut body = json!({"model":request.model});
-    obj(&mut body).insert("input".into(), Value::Array(input));
+    let mut body = Object::from_iter([
+        ("model".to_owned(), json!(request.model)),
+        ("input".to_owned(), Value::Array(input)),
+    ]);
     optional(
         &mut body,
         "instructions",
@@ -217,13 +330,15 @@ fn request_parts(
     );
     let stream = codex || stream_requested(request, facts);
     if stream {
-        body["stream"] = json!(true);
+        body.insert("stream".into(), true.into());
     }
     if codex {
-        body["store"] = json!(false);
-        body["include"] = json!(["reasoning.encrypted_content"]);
-        body["reasoning"] = json!({"summary":"auto"});
-        body["text"] = json!({"verbosity":"low"});
+        body.extend([
+            ("store".into(), json!(false)),
+            ("include".into(), json!(["reasoning.encrypted_content"])),
+            ("reasoning".into(), json!({"summary":"auto"})),
+            ("text".into(), json!({"verbosity":"low"})),
+        ]);
     }
     optional(&mut body, "prompt_cache_key", cache_key::cache_key(request));
     merge_extra(
@@ -242,60 +357,18 @@ fn request_parts(
             "messages",
         ],
     );
+    let extra: Extra<'_> = view(&facts.extra_body);
     if !codex {
-        optional(
-            &mut body,
-            "max_output_tokens",
-            facts
-                .extra_body
-                .get("max_output_tokens")
-                .or_else(|| facts.extra_body.get("max_tokens"))
-                .and_then(Value::as_u64)
-                .or(request.max_tokens),
-        );
+        let limit = extra.output_limit().or(request.max_tokens);
+        optional(&mut body, "max_output_tokens", limit);
     }
-    if let Some(effort) = facts
-        .extra_body
-        .get("reasoning_effort")
-        .and_then(Value::as_str)
-        .or(request.reasoning_effort.as_deref())
-    {
-        if !body["reasoning"].is_object() {
-            body["reasoning"] = json!({});
-        }
-        body["reasoning"]["effort"] = json!(effort);
+    let effort = extra.reasoning_effort.as_deref();
+    if let Some(effort) = effort.or(request.reasoning_effort.as_deref()) {
+        section(&mut body, "reasoning").insert("effort".into(), effort.into());
     }
-    let verbosity = facts
-        .extra_body
-        .get("verbosity")
-        .and_then(Value::as_str)
-        .or_else(|| body["text"]["verbosity"].as_str())
-        .map(str::to_ascii_lowercase)
-        .filter(|v| matches!(v.as_str(), "low" | "medium" | "high"));
-    let format = body["text"]["format"]
-        .as_object()
-        .map(|_| body["text"]["format"].clone())
-        .or_else(|| {
-            let format = facts.extra_body.get("response_format")?;
-            match str_at(format, "type") {
-                "json_schema" => {
-                    let mut value = format["json_schema"].as_object()?.clone();
-                    value.insert("type".into(), json!("json_schema"));
-                    Some(Value::Object(value))
-                }
-                "json_object" | "text" => Some(format.clone()),
-                _ => None,
-            }
-        });
-    if verbosity.is_some() || format.is_some() {
-        if !body["text"].is_object() {
-            body["text"] = json!({});
-        }
-        optional(&mut body["text"], "verbosity", verbosity);
-        optional(&mut body["text"], "format", format);
-    }
+    text_options(&mut body, extra.verbosity, extra.response_format);
     if codex {
-        body["stream"] = json!(true);
+        body.insert("stream".into(), true.into());
     }
     tools(
         request,
@@ -312,6 +385,57 @@ fn request_parts(
         inference_post_bytes(request, facts, path, Vec::new(), stream, defaults),
         body,
     )
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TextOptions<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    verbosity: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "given")]
+    format: Option<Value>,
+}
+
+/// The `response_format` of Chat Completions. The Responses API has it in `text.format`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ChatFormat<'a> {
+    #[serde(rename = "type", borrow, deserialize_with = "text")]
+    kind: Cow<'a, str>,
+    #[serde(deserialize_with = "given")]
+    json_schema: Option<Value>,
+}
+
+fn text_format(chat: Value) -> Option<Value> {
+    let format: ChatFormat<'_> = view(&chat);
+    match format.kind.as_ref() {
+        "json_schema" => {
+            let Some(Value::Object(mut fields)) = format.json_schema else {
+                return None;
+            };
+            fields.insert("type".into(), format.kind.into());
+            Some(fields.into())
+        }
+        "json_object" | "text" => Some(chat),
+        _ => None,
+    }
+}
+
+fn text_options(body: &mut Object, verbosity: Option<Cow<'_, str>>, chat: Option<Value>) {
+    let given: TextOptions<'_> = body.get("text").map(view).unwrap_or_default();
+    let verbosity = verbosity
+        .or(given.verbosity)
+        .map(|word| word.to_ascii_lowercase())
+        .filter(|word| matches!(word.as_str(), "low" | "medium" | "high"));
+    let format = given
+        .format
+        .filter(Value::is_object)
+        .or_else(|| text_format(chat?));
+    if verbosity.is_some() || format.is_some() {
+        let text = section(body, "text");
+        optional(text, "verbosity", verbosity);
+        optional(text, "format", format);
+    }
 }
 
 const TURN_STATE: &str = "x-codex-turn-state";
@@ -439,7 +563,7 @@ impl CodexSocketRequest {
         request: &CanonicalRequest,
         facts: &ProviderFacts,
         generation: u64,
-        (http, body): (HttpRequest, Value),
+        (http, mut stable): (HttpRequest, Object),
     ) -> Option<Self> {
         let url = if let Some(tail) = http.url.strip_prefix("https://") {
             format!("wss://{tail}")
@@ -464,9 +588,6 @@ impl CodexSocketRequest {
             disable_reasoning_echo: facts.disable_reasoning_echo,
             input_override: facts.extra_body.contains_key("input"),
             generation,
-        };
-        let Value::Object(mut stable) = body else {
-            return None;
         };
         let Value::Array(input) = stable.remove("input")? else {
             return None;
@@ -530,11 +651,7 @@ impl CodexSocketRequest {
         }
         body.insert("input".into(), json!(input));
         if let Some(turn_state) = turn_state {
-            let metadata = body.entry("client_metadata").or_insert_with(|| json!({}));
-            if !metadata.is_object() {
-                *metadata = json!({});
-            }
-            metadata[TURN_STATE] = json!(turn_state);
+            section(&mut body, "client_metadata").insert(TURN_STATE.into(), turn_state.into());
         }
         if warmup {
             body.insert("generate".into(), json!(false));
@@ -564,13 +681,13 @@ impl CodexSocketRequest {
 }
 
 /// Convert one complete WebSocket message into the existing Responses reducer input.
-pub fn socket_event(frame: &[u8]) -> Result<Event, crate::ports::PortError> {
+/// The reducer reads the JSON.
+pub fn socket_event(frame: &[u8]) -> Result<Event<'_>, crate::ports::PortError> {
     if frame.len() > crate::sse::MAX_EVENT_BYTES {
         return Err(crate::ports::PortError::LimitExceeded);
     }
-    let data: Value =
-        serde_json::from_slice(frame).map_err(|_| crate::ports::PortError::Transport)?;
-    if !data.is_object() {
+    let data = core::str::from_utf8(frame).map_err(|_| crate::ports::PortError::Transport)?;
+    if !data.trim_start().starts_with('{') {
         return Err(crate::ports::PortError::Transport);
     }
     Ok(Event::Json { name: None, data })
@@ -587,28 +704,93 @@ pub fn cursor_rejected(failure: &StreamFailure) -> bool {
         && (message.contains("previous_response") || message.contains("previous response")))
 }
 
-fn turn_state(data: &Value) -> Option<String> {
-    fn scalar(value: &Value) -> Option<String> {
-        let value = value
-            .as_array()
-            .and_then(|values| values.first())
-            .unwrap_or(value);
-        match value {
-            Value::Null | Value::Array(_) | Value::Object(_) => None,
-            Value::String(s) => (!s.is_empty()).then(|| s.clone()),
-            other => Some(other.to_string()),
-        }
+/// One stream event. `kind` says which of the other keys it has.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Frame<'a> {
+    #[serde(rename = "type", borrow, deserialize_with = "kind")]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    request_id: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "given")]
+    headers: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    turn_state: Option<Value>,
+    #[serde(rename = "turn-state", deserialize_with = "given")]
+    turn_state_header: Option<Value>,
+    #[serde(borrow, deserialize_with = "text")]
+    item_id: Cow<'a, str>,
+    #[serde(deserialize_with = "count")]
+    output_index: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    content_index: Option<u64>,
+    #[serde(deserialize_with = "count")]
+    summary_index: Option<u64>,
+    #[serde(borrow, deserialize_with = "text")]
+    delta: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "text")]
+    text: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "object")]
+    part: Passage<'a>,
+    #[serde(borrow, deserialize_with = "word")]
+    arguments: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    refusal: Option<Cow<'a, str>>,
+    item: Value,
+    #[serde(borrow, deserialize_with = "object")]
+    response: Reply<'a>,
+    #[serde(borrow, deserialize_with = "maybe")]
+    error: Option<Fault<'a>>,
+}
+
+/// The response in an event, or a whole reply without a stream.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Reply<'a> {
+    #[serde(borrow, deserialize_with = "word")]
+    id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    model: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "text")]
+    status: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "object")]
+    error: Fault<'a>,
+    #[serde(deserialize_with = "given")]
+    output: Option<Value>,
+    #[serde(deserialize_with = "maybe")]
+    usage: Option<OpenAiUsage>,
+    #[serde(deserialize_with = "given")]
+    incomplete_details: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    headers: Option<Value>,
+}
+
+impl Frame<'_> {
+    /// The routing token of the ChatGPT backend. The host sends it back in the same turn.
+    fn turn_state(&self) -> Option<String> {
+        [&self.headers, &self.response.headers]
+            .into_iter()
+            .flatten()
+            .flat_map(|headers| headers.as_object().into_iter().flatten())
+            .filter(|(key, _)| key.eq_ignore_ascii_case(TURN_STATE))
+            .map(|(_, value)| value)
+            .chain(&self.turn_state)
+            .chain(&self.turn_state_header)
+            .find_map(scalar)
     }
-    [&data["headers"], &data["response"]["headers"]]
-        .into_iter()
-        .flat_map(|headers| headers.as_object().into_iter().flatten())
-        .find_map(|(key, value)| {
-            key.eq_ignore_ascii_case(TURN_STATE)
-                .then(|| scalar(value))
-                .flatten()
-        })
-        .or_else(|| scalar(&data["turn_state"]))
-        .or_else(|| scalar(&data["turn-state"]))
+}
+
+/// A header value: a text or a number, or the first one of a list.
+fn scalar(value: &Value) -> Option<String> {
+    let value = value
+        .as_array()
+        .and_then(|values| values.first())
+        .unwrap_or(value);
+    match value {
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
+        Value::String(s) => (!s.is_empty()).then(|| s.clone()),
+        Value::Bool(_) | Value::Number(_) => Some(value.to_string()),
+    }
 }
 
 #[derive(Debug, Default)]
@@ -640,10 +822,10 @@ impl Stream {
         }
     }
 
-    fn item_index(&mut self, data: &Value, kind: &str) -> u64 {
-        if let Some(n) = data["output_index"]
-            .as_u64()
-            .or_else(|| self.item_ids.get(str_at(data, "item_id")).copied())
+    fn item_index(&mut self, frame: &Frame<'_>, kind: &str) -> u64 {
+        if let Some(n) = frame
+            .output_index
+            .or_else(|| self.item_ids.get(frame.item_id.as_ref()).copied())
         {
             return n;
         }
@@ -665,12 +847,12 @@ impl Stream {
         n
     }
 
-    fn summary(&mut self, n: u64, data: &Value, kind: &str, events: &mut Vec<StreamEvent>) {
+    fn summary(&mut self, n: u64, frame: &Frame<'_>, kind: &str, events: &mut Vec<StreamEvent>) {
         let i = index(n, 0);
         let added = kind == "response.reasoning_summary_part.added";
         let previous = self.summary.get(&n);
-        let number = data["summary_index"]
-            .as_u64()
+        let number = frame
+            .summary_index
             .unwrap_or_else(|| previous.map_or(0, |p| p.number.saturating_add(u64::from(added))));
         if previous.is_some_and(|p| number < p.number) {
             return;
@@ -691,11 +873,9 @@ impl Stream {
             );
         }
         let suffix = if kind.ends_with(".delta") {
-            str_at(data, "delta")
+            &frame.delta
         } else {
-            let full = data["part"]["text"]
-                .as_str()
-                .unwrap_or_else(|| str_at(data, "text"));
+            let full = frame.part.text.as_ref().unwrap_or(&frame.text);
             // Another item can take the slot after the summary starts. Then the start
             // is past the end of the slot text.
             let Some(current) = self
@@ -748,120 +928,113 @@ impl Stream {
         }
     }
 
-    fn item(&mut self, n: u64, item: &Value, complete: bool, events: &mut Vec<StreamEvent>) {
+    fn item(&mut self, n: u64, raw: &Value, complete: bool, events: &mut Vec<StreamEvent>) {
         let i = index(n, 0);
-        let id = str_at(item, "id");
+        let item: Item<'_> = view(raw);
+        let id = item.id.unwrap_or_default();
         if !id.is_empty() {
-            self.item_ids.insert(id.into(), n);
+            self.item_ids.insert(id.to_string(), n);
         }
-        match str_at(item, "type") {
-            "reasoning" => {
-                if complete {
-                    let summary: Vec<_> = array(item, "summary")
-                        .map(|v| str_at(v, "text"))
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    let text = if summary.is_empty() {
-                        array(item, "content")
-                            .map(|v| str_at(v, "text"))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    } else {
-                        let separate = self
-                            .summary
-                            .get(&n)
-                            .map_or_else(|| self.has_prior_thinking(i), |part| part.separate_item);
-                        let text = summary.join("\n\n");
-                        if separate {
-                            format!("\n\n{text}")
-                        } else {
-                            text
-                        }
-                    };
-                    self.output.fill_text(i, &text, true, events);
-                    self.output.signature(i, &item.to_string(), false, false);
-                }
+        match item.kind.as_ref() {
+            "reasoning" if complete => {
+                let text = self.reasoning_text(n, &item.summary, &item.content);
+                self.output.fill_text(i, &text, true, events);
+                self.output.signature(i, &raw.to_string(), false, false);
             }
             "message" => {
-                if item["phase"] == "commentary" {
+                if item.phase == "commentary" {
                     self.commentary.insert(i);
                 }
-                if complete {
-                    for (n, part) in array(item, "content").enumerate() {
-                        let i = index(i >> 32, n as u64);
-                        if part["type"] == "refusal" {
-                            self.output.data.continuation.stop_details = Some(part.clone());
-                        } else {
-                            self.message_text(i, str_at(part, "text"), true, events);
-                        }
+                let content = item.content.into_iter().filter(|_| complete);
+                for (part_index, raw) in (0_u64..).zip(content) {
+                    let part: Passage<'_> = view(&raw);
+                    if part.is_refusal() {
+                        self.output.data.continuation.stop_details = Some(raw);
+                    } else {
+                        self.message_text(index(n, part_index), part.text(), true, events);
                     }
                 }
             }
-            "image_generation_call" if complete => {
-                self.output.image("", str_at(item, "result"), events);
-            }
+            "image_generation_call" if complete => self.output.image("", &item.result, events),
             "function_call" => {
-                let call = str_at(item, "call_id");
-                let id = if id.is_empty() {
-                    call.into()
-                } else if call.is_empty() {
-                    id.into()
-                } else {
-                    format!("{call}|{id}")
+                let id = match (item.call_id.as_ref(), id.as_ref()) {
+                    (call, "") => call.to_owned(),
+                    ("", id) => id.to_owned(),
+                    (call, id) => format!("{call}|{id}"),
                 };
-                let args = str_at(item, "arguments");
                 let had_tool = self.output.slots.get(&i).is_some_and(|s| s.tool.is_some());
-                self.output.tool(
-                    i,
-                    &id,
-                    str_at(item, "name"),
-                    if had_tool { "" } else { args },
-                    events,
-                );
+                let args = if had_tool { "" } else { &item.arguments };
+                self.output.tool(i, &id, &item.name, args, events);
                 if complete {
-                    self.output.complete_tool(i, Some(args), events);
+                    self.output.complete_tool(i, Some(&item.arguments), events);
                 }
             }
             _ => {}
         }
     }
 
-    fn terminal_response(&mut self, kind: &str, response: &Value, events: &mut Vec<StreamEvent>) {
-        self.output.data.continuation.response_id = response["id"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| self.output.data.continuation.response_id.take());
-        self.output.served_model(response);
-        if kind == "response.failed" || response["status"] == "failed" {
-            self.output.failure(&response["error"], kind, events);
+    /// The whole text of a reasoning item: its summary, or its content when there is none.
+    fn reasoning_text(&self, n: u64, summary: &[Passage<'_>], content: &[Value]) -> String {
+        let summary: Vec<_> = summary
+            .iter()
+            .map(Passage::text)
+            .filter(|text| !text.is_empty())
+            .collect();
+        if summary.is_empty() {
+            let parts = content.iter().map(view::<Passage<'_>>);
+            let texts: Vec<_> = parts.map(|part| part.text.unwrap_or_default()).collect();
+            return texts.join("\n");
+        }
+        let text = summary.join("\n\n");
+        let separate = self.summary.get(&n).map_or_else(
+            || self.has_prior_thinking(index(n, 0)),
+            |part| part.separate_item,
+        );
+        if separate {
+            format!("\n\n{text}")
+        } else {
+            text
+        }
+    }
+
+    fn terminal_response(&mut self, kind: &str, reply: Reply<'_>, events: &mut Vec<StreamEvent>) {
+        let facts = &mut self.output.data.continuation;
+        if let Some(id) = reply.id {
+            facts.response_id = Some(id.into_owned());
+        }
+        self.output.served_model(reply.model.as_deref());
+        if kind == "response.failed" || reply.status == "failed" {
+            self.output.failure(&reply.error, kind, events);
             return;
         }
-        let incomplete = kind == "response.incomplete" || response["status"] == "incomplete";
-        for (i, item) in (0_u64..).zip(array(response, "output")) {
+        let incomplete = kind == "response.incomplete" || reply.status == "incomplete";
+        let output = match reply.output {
+            Some(Value::Array(items)) => items,
+            _ => Vec::new(),
+        };
+        let mut refused = false;
+        for (i, raw) in (0_u64..).zip(&output) {
+            let item: Item<'_> = view(raw);
+            let id = item.id.unwrap_or_default();
             let n = self
                 .item_ids
-                .get(str_at(item, "id"))
+                .get(id.as_ref())
                 .copied()
-                .or_else(|| self.inferred.remove(str_at(item, "type")))
+                .or_else(|| self.inferred.remove(item.kind.as_ref()))
                 .unwrap_or(i);
             // Calls that did not arrive whole settle with the finish reason.
-            let is_whole = !incomplete || item["type"] != "function_call";
-            self.item(n, item, is_whole, events);
+            let is_whole = !incomplete || item.kind != "function_call";
+            self.item(n, raw, is_whole, events);
+            let mut parts = item.content.iter().map(view::<Passage<'_>>);
+            refused |= parts.any(|part| part.is_refusal());
         }
-        if response["usage"].is_object() {
-            self.output.usage(openai_usage(&response["usage"]), events);
+        if let Some(usage) = reply.usage {
+            self.output.usage(usage.into(), events);
         }
-        if incomplete {
-            self.output.data.continuation.stop_details =
-                response.get("incomplete_details").cloned();
-        }
-        let refused = array(response, "output")
-            .any(|item| array(item, "content").any(|p| p["type"] == "refusal"));
+        let details = reply.incomplete_details;
+        let why: StopDetails<'_> = details.as_ref().map(view).unwrap_or_default();
         let raw = if incomplete {
-            response
-                .pointer("/incomplete_details/reason")
-                .and_then(Value::as_str)
-                .unwrap_or("incomplete")
+            why.reason.as_deref().unwrap_or("incomplete")
         } else if refused {
             "refusal"
         } else if self.output.slots.values().any(|slot| {
@@ -875,6 +1048,9 @@ impl Stream {
             "completed"
         };
         self.output.finish(raw, events);
+        if incomplete {
+            self.output.data.continuation.stop_details = details;
+        }
         self.output.terminal(
             if incomplete {
                 TerminalKind::Incomplete
@@ -887,90 +1063,95 @@ impl Stream {
 }
 
 impl StreamCodec for Stream {
-    fn feed(&mut self, event: Event) -> Vec<StreamEvent> {
+    fn feed(&mut self, event: Event<'_>) -> Result<Vec<StreamEvent>, Error> {
         let mut events = Vec::new();
-        if self.output.ended() {
-            return events;
-        }
-        let Event::Json { data, .. } = event else {
-            return events;
+        let Event::Json { name, data } = event else {
+            return Ok(events);
         };
-        if self.output.data.continuation.turn_state.is_none() {
-            self.output.data.continuation.turn_state = turn_state(&data);
+        let frame: Frame<'_> = read(data).map_err(|_| Error::InvalidJson)?;
+        if self.output.ended() {
+            return Ok(events);
         }
-        let kind = self.output.event(&data);
-        let n = self.item_index(&data, &kind);
-        let i = index(n, data["content_index"].as_u64().unwrap_or(0));
-        match kind.as_str() {
+        if self.output.data.continuation.turn_state.is_none() {
+            self.output.data.continuation.turn_state = frame.turn_state();
+        }
+        let kind = frame.kind.as_deref().or(name).unwrap_or_default();
+        self.output.event(kind, frame.request_id.as_deref());
+        let n = self.item_index(&frame, kind);
+        let i = index(n, frame.content_index.unwrap_or(0));
+        match kind {
             "response.created" | "response.in_progress" => {
-                self.output.data.continuation.response_id =
-                    data["response"]["id"].as_str().map(str::to_owned);
+                self.output.data.continuation.response_id = frame.response.id.map(Cow::into_owned);
             }
             "response.output_item.added" | "response.output_item.done" => {
-                self.item(n, &data["item"], kind.ends_with(".done"), &mut events);
+                self.item(n, &frame.item, kind.ends_with(".done"), &mut events);
                 if kind.ends_with(".added") && events.is_empty() {
                     events.push(StreamEvent::Progress);
                 }
             }
             "response.output_text.delta" => {
-                self.message_text(i, str_at(&data, "delta"), false, &mut events);
+                self.message_text(i, &frame.delta, false, &mut events);
             }
-            "response.output_text.done" => {
-                self.message_text(i, str_at(&data, "text"), true, &mut events);
-            }
+            "response.output_text.done" => self.message_text(i, &frame.text, true, &mut events),
             "response.reasoning_summary_part.added"
             | "response.reasoning_summary_part.done"
             | "response.reasoning_summary_text.delta"
             | "response.reasoning_summary_text.done"
             | "response.reasoning_summary.delta"
-            | "response.reasoning_summary.done" => self.summary(n, &data, &kind, &mut events),
+            | "response.reasoning_summary.done" => self.summary(n, &frame, kind, &mut events),
             "response.reasoning_text.delta" | "response.reasoning.delta" => {
                 self.output
-                    .text(index(n, 0), str_at(&data, "delta"), true, &mut events)
+                    .text(index(n, 0), &frame.delta, true, &mut events);
             }
             "response.reasoning_text.done" | "response.reasoning.done" => {
                 self.output
-                    .fill_text(index(n, 0), str_at(&data, "text"), true, &mut events)
+                    .fill_text(index(n, 0), &frame.text, true, &mut events);
             }
             "response.function_call_arguments.delta" => {
                 self.output
-                    .tool(index(n, 0), "", "", str_at(&data, "delta"), &mut events)
+                    .tool(index(n, 0), "", "", &frame.delta, &mut events);
             }
             "response.function_call_arguments.done" => {
                 // The complete item supplies the definitive ID, name and arguments.
-                let i = index(n, 0);
-                if let Some(tool) = self.output.slots.get_mut(&i).and_then(|s| s.tool.as_mut())
-                    && let Some(args) = data["arguments"].as_str()
+                let slot = self.output.slots.get_mut(&index(n, 0));
+                if let Some(tool) = slot.and_then(|slot| slot.tool.as_mut())
+                    && let Some(args) = frame.arguments
                 {
-                    tool.arguments = args.into();
+                    tool.arguments = args.into_owned();
                 }
             }
             "response.refusal.delta" | "response.refusal.done" => {
-                if let Some(text) = data["refusal"].as_str() {
+                if let Some(text) = frame.refusal {
                     self.output.data.continuation.stop_details = Some(json!({"reason":text}));
                 }
             }
             "response.completed" | "response.done" | "response.incomplete" | "response.failed" => {
-                self.terminal_response(&kind, &data["response"], &mut events)
+                self.terminal_response(kind, frame.response, &mut events);
             }
             "codex.rate_limits" => {
-                self.output.data.continuation.rate_limits = Some(data);
+                self.output.data.continuation.rate_limits = serde_json::from_str(data).ok();
             }
-            "error" => self.output.failure(
-                if data["error"].is_object() {
-                    &data["error"]
-                } else {
-                    &data
-                },
-                &kind,
-                &mut events,
-            ),
-            "" if data["output"].is_array() => {
-                self.terminal_response("response.completed", &data, &mut events)
+            "error" => {
+                // Some hosts put the fields of the error in the event itself.
+                let fault = match frame.error {
+                    Some(fault) => fault,
+                    None => Fault {
+                        kind: Some(kind.into()),
+                        ..read(data).map_err(|_| Error::InvalidJson)?
+                    },
+                };
+                self.output.failure(&fault, kind, &mut events);
+            }
+            "" => {
+                // A reply without a stream is this one frame.
+                let reply: Reply<'_> = read(data).map_err(|_| Error::InvalidJson)?;
+                if reply.output.as_ref().is_some_and(Value::is_array) {
+                    self.terminal_response("response.completed", reply, &mut events);
+                }
             }
             _ => {}
         }
-        events
+        Ok(events)
     }
 
     fn set_http_facts(&mut self, status: u16, headers: &Headers) {

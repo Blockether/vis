@@ -2,31 +2,42 @@
 
 use super::*;
 
+/// What a session worker does with its app.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Operation {
+    view_id: Sent<String>,
+    operation: Sent<String>,
+    options: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Options {
+    after: Sent<u64>,
+    after_seq: Sent<u64>,
+    public_only: Sent<bool>,
+    nodes: Sent<Vec<Value>>,
+    patch: Sent<Value>,
+    ending: Value,
+}
+
 impl ViewRegistry {
     pub async fn guest_app_open(
         &self,
         gw: &Gateway,
         sid: &str,
         generation_owner: &str,
-        mut view: Value,
+        view: Value,
     ) -> Result<Value, ApiError> {
-        if view.get("placement").and_then(Value::as_str) != Some("attachment")
-            || view.get("scope").and_then(Value::as_str) == Some("global")
-            || view.get("session_id").is_some_and(|id| id != sid)
-        {
-            return Err(invalid_view("Open a session app in the calling session."));
-        }
-        if let Some(fields) = view.as_object_mut() {
-            fields.remove("session_id");
-        }
-        self.open_live(
-            gw,
-            Some(sid),
-            guest_owner(generation_owner),
-            view,
-            &Value::Null,
-        )
-        .await
+        let opening = Opening::read(view).filter(|opening| {
+            opening.is_app() && !opening.is_global() && opening.is_for(Some(sid))
+        });
+        let mut opening =
+            opening.ok_or_else(|| invalid_view("Open a session app in the calling session."))?;
+        opening.validators = Sent::Absent;
+        self.open_live(gw, Some(sid), guest_owner(generation_owner), opening)
+            .await
     }
 
     pub async fn guest_app_operation(
@@ -39,59 +50,43 @@ impl ViewRegistry {
         recheck: &(dyn Fn() -> Result<(), ApiError> + Sync),
     ) -> Result<Value, ApiError> {
         let invalid = || invalid_patch("Invalid session app operation.");
-        let id = args.get("view_id").and_then(nonblank).ok_or_else(invalid)?;
+        let args: Operation = fields(args);
+        let id = args.view_id.text().ok_or_else(invalid)?;
         let entry = self.load_guest_app(gw, sid, generation_owner, id).await?;
         // Loading a stored view can outlive the worker's eval scope.
         recheck()?;
-        let opts = args.get("options").unwrap_or(&Value::Null);
-        let after = opts
-            .get("after")
-            .and_then(Value::as_u64)
-            .unwrap_or_default();
-        match args.get("operation").and_then(Value::as_str) {
-            Some("events")
-                if opts
-                    .get("public_only")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true) =>
-            {
+        let options: Options = fields(args.options);
+        let after = options.after.value().copied().unwrap_or_default();
+        match args.operation.value().map(String::as_str) {
+            Some("events") if options.public_only.value().copied().unwrap_or(true) => {
                 let mut page = entry.page(after, 0, true, &*gw.ports().clock).await;
-                if let Some(fields) = page.as_object_mut() {
-                    fields.insert("view_id".into(), id.into());
-                }
-                Ok(page)
+                page.view_id = Some(id.to_owned());
+                return Ok(json!(page));
             }
             Some("watch") => {
-                let seq = opts
-                    .get("after_seq")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default();
+                let after_seq = options.after_seq.into_value().unwrap_or_default();
+                let since = ViewWatch { after, after_seq };
                 let input = gw.services().turns.wait_for_input(sid, activation);
-                wait_app(&entry, &*gw.ports().clock, after, seq, waiting, input).await;
+                wait_app(&entry, &*gw.ports().clock, &since, waiting, input).await;
                 recheck()?;
-                Ok(entry.state())
             }
             Some("patch") => {
-                let patch = match (opts.get("nodes"), opts.get("patch")) {
-                    (Some(nodes), None) => json!({"nodes":nodes}),
-                    (None, Some(patch)) => patch.clone(),
-                    _ => return Err(invalid()),
+                let body = if options.patch.is_absent() && !options.nodes.is_absent() {
+                    PatchBody::nodes(options.nodes)
+                } else if options.nodes.is_absent() && !options.patch.is_absent() {
+                    fields(options.patch.into_value().unwrap_or_default())
+                } else {
+                    return Err(invalid());
                 };
-                self.patch(gw, &entry, patch).await?;
-                Ok(entry.state())
+                self.patch(gw, &entry, Patch::read(body)?).await?;
             }
             Some("close") => {
-                self.close(
-                    gw,
-                    &entry,
-                    opts.get("ending").unwrap_or(&Value::Null),
-                    false,
-                )
-                .await?;
-                Ok(entry.state())
+                let ending = Ending::read(options.ending)?;
+                self.close(gw, &entry, ending, false).await?;
             }
-            _ => Err(invalid()),
+            _ => return Err(invalid()),
         }
+        Ok(entry.state())
     }
 
     async fn load_guest_app(
@@ -121,15 +116,14 @@ fn guest_owner(owner: &str) -> Owner {
 async fn wait_app(
     entry: &Entry,
     clock: &dyn Clock,
-    after: u64,
-    seq: u64,
+    since: &ViewWatch,
     waiting: &(dyn Fn(bool) + Sync),
     mut input: crate::ports::BoxFuture<'_, ()>,
 ) {
     let start = clock.monotonic_ms();
     loop {
         let serial = entry.feed.signal.serial();
-        if readiness(entry, after, seq).is_some() {
+        if readiness(entry, since).is_some() {
             break;
         }
         let remaining = 30_000u64.saturating_sub(clock.monotonic_ms().saturating_sub(start));

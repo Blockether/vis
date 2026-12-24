@@ -1,3 +1,4 @@
+mod input;
 mod preflight;
 mod prompt_cache;
 #[cfg(any(test, feature = "websocket"))]
@@ -11,6 +12,8 @@ use crate::{
     Account, Configured, CredentialError, Credentials, Definition, Resolved,
     transport::{Body, before},
 };
+pub use input::NetworkTimeouts;
+use input::{Features, RateLimit, Refusal};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,6 +26,10 @@ use std::{
     task::{Context, Poll},
 };
 use vis_codec::lock::Lock;
+use vis_contract::{
+    foreign,
+    provider::{AuthState, AuthStatus, Pricing},
+};
 use vis_engine::{
     cache::Checkpoint,
     driver::{CallRequest, InputObserver, Provider, ProviderFrame, ProviderStream, Retry, Run},
@@ -42,7 +49,7 @@ use vis_llm_providers::{
     limits::{RateWindow, rate_windows},
     ports::{BoxFuture, ClockPort, Headers, HttpPort, HttpRequest, TimerPort},
     presets::{ApiStyle, CodexTier, prompt_cache_ttl},
-    router::{self, Admission, Health, Pick, ProbeCache, RoutePolicy},
+    router::{self, Admission, Health, Pick, ProbeCache, ProbeKey, RoutePolicy},
     sse::{Event, Reader},
 };
 
@@ -102,7 +109,8 @@ pub struct RetryPolicy {
     pub max_tokens: Option<u64>,
     pub max_cost: Option<f64>,
     /// `router.tokens.pricing`: rates per model name that replace the catalog rates.
-    pub pricing: Option<Value>,
+    /// `None` for rates without a price: such a model costs nothing.
+    pub pricing: BTreeMap<String, Option<Pricing>>,
 }
 
 impl Default for RetryPolicy {
@@ -116,7 +124,7 @@ impl Default for RetryPolicy {
             transient_status_codes: None,
             max_tokens: None,
             max_cost: None,
-            pricing: None,
+            pricing: BTreeMap::new(),
         }
     }
 }
@@ -125,16 +133,13 @@ impl RetryPolicy {
     /// Read the validated gateway router rate-limit block.
     #[must_use]
     pub fn overlay(mut self, config: &Value) -> Self {
-        if let Some(delays) = config["same_provider_delays_ms"].as_array() {
-            self.delays_ms = delays.iter().filter_map(Value::as_u64).collect();
-        }
-        if let Some(budget) = config["fallback_after_ms"].as_u64() {
-            self.budget_ms = budget;
-        }
-        if let Some(respect) = config["is_respect_retry_after"].as_bool() {
+        let given: RateLimit = foreign::view(config);
+        self.delays_ms = given.same_provider_delays_ms.unwrap_or(self.delays_ms);
+        self.budget_ms = given.fallback_after_ms.unwrap_or(self.budget_ms);
+        if let Some(respect) = given.is_respect_retry_after {
             self.respect_retry_after = respect;
         }
-        if let Some(fallback) = config["is_fallback_provider"].as_bool() {
+        if let Some(fallback) = given.is_fallback_provider {
             self.fallback_on_rate_limit = fallback;
         }
         self
@@ -164,31 +169,21 @@ impl RetryPolicy {
     #[must_use]
     pub fn router(mut self, router: &Value) -> Self {
         self.breaker = self.breaker.overlay(router);
-        if let Some(codes) = router
-            .get("transient_status_codes")
-            .and_then(Value::as_array)
-        {
-            self.transient_status_codes = Some(
-                codes
-                    .iter()
-                    .filter_map(Value::as_u64)
-                    .filter_map(|n| u16::try_from(n).ok())
-                    .collect(),
-            );
+        let given: input::Router = foreign::view(router);
+        if let Some(codes) = given.transient_status_codes {
+            let codes = codes.into_iter();
+            self.transient_status_codes = Some(codes.filter_map(|n| n.try_into().ok()).collect());
         }
-        self.pricing = router
-            .get("tokens")
-            .and_then(|t| t.get("pricing"))
-            .filter(|p| p.is_object())
-            .cloned();
-        let budget = router.get("budget");
-        self.max_tokens = budget
-            .and_then(|b| b.get("max_tokens"))
-            .and_then(Value::as_u64);
-        self.max_cost = budget
-            .and_then(|b| b.get("max_cost"))
-            .and_then(Value::as_f64);
+        self.pricing = given.tokens.pricing;
+        self.max_tokens = given.budget.max_tokens;
+        self.max_cost = given.budget.max_cost;
         self
+    }
+
+    /// The rates that `model` costs.
+    fn rates<'a>(&'a self, model: &'a Model) -> Option<&'a Pricing> {
+        let configured = self.pricing.get(&model.name);
+        configured.map_or(model.pricing.as_ref(), Option::as_ref)
     }
 
     fn delay(
@@ -238,21 +233,13 @@ impl Default for Timeouts {
 impl Timeouts {
     /// Apply only the timeout keys in a validated provider or router network entry.
     #[must_use]
-    pub fn overlay(self, network: &Value) -> Self {
-        let get = |key: &str, fallback| {
-            network[key].as_u64().unwrap_or_else(|| {
-                network[key]
-                    .as_f64()
-                    .filter(|n| *n >= 0.0)
-                    .map_or(fallback, |n| n as u64)
-            })
-        };
+    pub fn overlay(self, network: &NetworkTimeouts) -> Self {
         Self {
-            wall: get("timeout_ms", self.wall),
-            headers: get("ttft_timeout_ms", self.headers),
-            first_byte: get("first_byte_timeout_ms", self.first_byte),
-            idle: get("idle_timeout_ms", self.idle),
-            semantic: get("semantic_timeout_ms", self.semantic),
+            wall: network.timeout_ms.unwrap_or(self.wall),
+            headers: network.ttft_timeout_ms.unwrap_or(self.headers),
+            first_byte: network.first_byte_timeout_ms.unwrap_or(self.first_byte),
+            idle: network.idle_timeout_ms.unwrap_or(self.idle),
+            semantic: network.semantic_timeout_ms.unwrap_or(self.semantic),
         }
     }
 }
@@ -542,7 +529,7 @@ impl ModelDriver {
             .probes
             .lock()
             .cached(provider)
-            .is_some_and(|status| status["auth_state"] == "rejected")
+            .is_some_and(|status| status.auth_state == AuthState::Rejected)
     }
 
     #[cfg(feature = "native")]
@@ -717,15 +704,15 @@ impl ModelDriver {
     pub fn rate_windows(&self, id: &str) -> BTreeMap<&'static str, RateWindow> {
         self.0.windows.lock().get(id).cloned().unwrap_or_default()
     }
-    pub fn needs_probe(&self, id: &str, definition: &Value, mode: router::Probe) -> bool {
+    pub fn needs_probe(&self, id: &str, key: &ProbeKey, mode: router::Probe) -> bool {
         let now = self.0.clock.monotonic_ms();
-        self.0.probes.lock().needs_probe(id, definition, mode, now)
+        self.0.probes.lock().needs_probe(id, key, mode, now)
     }
-    pub fn record_probe(&self, id: String, definition: Value, status: Value) {
+    pub fn record_probe(&self, id: String, key: ProbeKey, status: AuthStatus) {
         let now = self.0.clock.monotonic_ms();
-        self.0.probes.lock().record(id, definition, status, now);
+        self.0.probes.lock().record(id, key, status, now);
     }
-    pub fn probe_status(&self, id: &str) -> Option<Value> {
+    pub fn probe_status(&self, id: &str) -> Option<AuthStatus> {
         self.0.probes.lock().cached(id).cloned()
     }
 }
@@ -970,12 +957,9 @@ impl Failed {
 
     fn from_evidence(e: Evidence<'_>, code: &str, clock: &dyn ClockPort) -> Self {
         let class = classify(&e, clock.wall_ms());
-        let raw = serde_json::from_str::<Value>(e.body).unwrap_or_default();
-        let message = raw
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .or_else(|| raw["message"].as_str())
-            .unwrap_or(e.message);
+        let refusal: Refusal<'_> = foreign::read(e.body).unwrap_or_default();
+        let message = refusal.error.message.or(refusal.message);
+        let message = message.as_deref().unwrap_or(e.message);
         let failure = StreamFailure {
             code: Some(e.error_type.unwrap_or(code).into()),
             message: message.chars().take(4000).collect(),
@@ -989,9 +973,11 @@ impl Failed {
             thread_refusal: false,
             recovery: None,
             overflow: None,
-            thread_repair: raw
-                .pointer("/error/details/error_code")
-                .and_then(Value::as_str)
+            thread_repair: refusal
+                .error
+                .details
+                .error_code
+                .as_deref()
                 .or(e.error_type)
                 .and_then(thread::Repair::from_code),
         }
@@ -1302,29 +1288,17 @@ impl ModelDriver {
         if let Some(route) = &call.route {
             self.offer(route, &config, &mut fleet);
         }
-        let features = call.turn_features.as_ref();
+        let features = Features::of(call);
         // A managed turn names its routes in priority order; only those run.
-        let models: Vec<_> = features
-            .and_then(|m| m.get("model_priority"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|v| {
-                Some(Pick {
-                    provider: v.get("provider")?.as_str()?.into(),
-                    account: v.get("account").and_then(Value::as_str).map(Into::into),
-                    model: v.get("model")?.as_str()?.into(),
-                })
-            })
-            .collect();
+        let models = features.priority();
         // The route runs on the pinned account, else on the account that the first
         // priority entry names for it: the account the session stays on (rule 3).
         // An account is a Vis account id; the primary's id means the primary.
         let pin = call.route.as_ref().map(|r| Pick {
             provider: r.provider.clone(),
             account: features
-                .and_then(|m| m.get("pin_account"))
-                .and_then(Value::as_str)
+                .pin_account
+                .as_deref()
                 .or_else(|| {
                     models
                         .first()
@@ -1335,16 +1309,8 @@ impl ModelDriver {
                 .map(Into::into),
             model: r.model.clone(),
         });
-        let fallback = features
-            .and_then(|m| m.get("provider_fallback"))
-            .and_then(Value::as_bool);
-        let preferred: Vec<_> = features
-            .and_then(|m| m.get("prefer_providers"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
+        let preferred = features.prefer_providers.iter();
+        let preferred: Vec<_> = preferred.map(String::as_str).collect();
         let excluded_models = self.media_exclusions(call, &config, &fleet);
         let projected = self
             .describe_images(call, &config, &fleet, pin.as_ref(), &models)
@@ -1364,7 +1330,7 @@ impl ModelDriver {
             config.tags.view(),
             &RoutePolicy {
                 pin: pin.as_ref(),
-                fallback,
+                fallback: features.provider_fallback,
                 prefer_providers: &preferred,
                 excluded_models,
                 models: &models,
@@ -1689,11 +1655,7 @@ impl ModelDriver {
             );
         }
         let effort = request.reasoning_effort.take();
-        let display = call
-            .turn_features
-            .as_ref()
-            .and_then(|features| features.get("thinking_display"))
-            .and_then(Value::as_str);
+        let features = Features::of(call);
         let facts_for = |style, resolved: &Resolved| {
             let controls = vis_llm_providers::reasoning::controls(
                 id,
@@ -1703,15 +1665,13 @@ impl ModelDriver {
                     .as_str()
                     .or(def.reasoning_level.as_deref()),
                 effort.as_deref().or(def.reasoning_effort.as_deref()),
-                display,
+                features.thinking_display.as_deref(),
             );
             let mut facts = def.facts(style, resolved);
             if !def.project
                 && style == ApiStyle::Messages
                 && messages::supports_server_fallback(id, &model.name)
-                && !call.turn_features.as_ref().is_some_and(|features| {
-                    features.get("refusal_fallback").and_then(Value::as_bool) == Some(false)
-                })
+                && features.refusal_fallback != Some(false)
             {
                 facts
                     .extra_body
@@ -1928,10 +1888,7 @@ impl ModelDriver {
                 .retry
                 .configured_transient(&failed.class)
                 .unwrap_or(failed.class.retryable);
-            let may_retry = !call.turn_features.as_ref().is_some_and(|features| {
-                features.get("retry").and_then(Value::as_bool) == Some(false)
-            });
-            if !retryable || !may_retry {
+            if !retryable || features.retry == Some(false) {
                 return give_up(failed);
             }
             let code = failed.failure.code.as_deref();
@@ -2033,14 +1990,8 @@ impl ModelDriver {
         let Some(usage) = usage else {
             return;
         };
-        let configured = self
-            .0
-            .retry
-            .pricing
-            .as_ref()
-            .and_then(|p| p.get(&model.name));
-        let cost = configured
-            .or(model.pricing.as_ref())
+        let rates = self.0.retry.rates(model);
+        let cost = rates
             .and_then(|rates| crate::pricing::price(rates, usage))
             .map_or(0.0, crate::pricing::Breakdown::total);
         let mut spend = self.0.spend.lock();
@@ -2088,7 +2039,7 @@ impl ModelDriver {
                 if facts.provider == "anthropic"
                     && facts.anthropic_identity.is_none()
                     && !session_id.is_empty()
-                    && body["messages"].is_array()
+                    && body.get("messages").is_some_and(Value::is_array)
                 {
                     plan = self
                         .0
@@ -2266,18 +2217,16 @@ impl ModelDriver {
                 .unwrap_or_default();
             slot.received(raw.len());
             let text = String::from_utf8_lossy(&raw);
-            let json = serde_json::from_slice::<Value>(&raw).unwrap_or_default();
-            let error_type = json
-                .pointer("/error/code")
-                .and_then(Value::as_str)
-                .or_else(|| json.pointer("/error/type").and_then(Value::as_str));
+            let refusal = str::from_utf8(&raw).ok();
+            let refusal = refusal.and_then(|text| foreign::read::<Refusal<'_>>(text).ok());
+            let error = refusal.unwrap_or_default().error;
             return Err(self.failed(
                 Evidence {
                     status: Some(status),
                     headers: Some(&headers),
                     body: &text,
                     message: "Provider HTTP request failed.",
-                    error_type,
+                    error_type: error.code.as_deref().or(error.kind.as_deref()),
                     ..Evidence::default()
                 },
                 "provider_http",
@@ -2347,8 +2296,10 @@ impl ModelDriver {
                     slot.received(chunk.len());
                     watchdog.received(self.now());
                     if sse {
-                        let framed =
-                            reader.feed(&chunk, |event| events.extend(decoder.feed(event)));
+                        let framed = reader.feed(&chunk, |event| {
+                            events.extend(decoder.feed(event)?);
+                            Ok(())
+                        });
                         if framed.is_err() {
                             // Events decoded before the bad frame still reach the
                             // caller, so `reached` shows the output it already saw.
@@ -2380,15 +2331,17 @@ impl ModelDriver {
                 Ok(Some(Ok(_))) => continue,
                 Ok(None) => {
                     if !sse {
-                        let data = serde_json::from_slice(&bytes).map_err(|_| {
+                        let reply = core::str::from_utf8(&bytes).ok();
+                        let reply = reply
+                            .and_then(|data| decoder.feed(Event::Json { name: None, data }).ok());
+                        events.extend(reply.ok_or_else(|| {
                             failure(
                                 Some(FailureKind::Truncated),
                                 "stream_truncated",
                                 "Provider response does not use valid JSON.",
                                 reached,
                             )
-                        })?;
-                        events.extend(decoder.feed(Event::Json { name: None, data }));
+                        })?);
                     }
                     events.extend(decoder.eof());
                     for event in events {
@@ -2690,13 +2643,13 @@ mod duplicate_tests {
             http,
         )
         .build();
-        let model = |name: &str, rate: u64| Model {
-            pricing: Some(serde_json::json!({"input":rate,"output":rate})),
+        let model = |name: &str, rate| Model {
+            pricing: Some(Pricing::new(rate, rate)),
             ..Model::from_name(name)
         };
         let def = Definition {
             id: "anthropic".into(),
-            models: vec![model("first", 4), model("second", 5)],
+            models: vec![model("first", 4.0), model("second", 5.0)],
             ..Default::default()
         };
         let target = Target {
@@ -2774,7 +2727,8 @@ mod duplicate_tests {
                 serde_json::json!({"type":"message_delta","delta":{"stop_reason":raw},"usage":{"output_tokens":13}}),
                 serde_json::json!({"type":"message_stop"}),
             ] {
-                stream.feed(vis_llm_providers::sse::Event::Json { name: None, data });
+                let data = &data.to_string();
+                stream.feed(Event::Json { name: None, data }).unwrap();
             }
             let reply = stream.response();
             assert!(
@@ -2803,7 +2757,7 @@ mod duplicate_tests {
             ..Default::default()
         };
         assert_eq!(driver.timeouts(&def).wall, 0);
-        def.network = serde_json::json!({"timeout_ms":5000});
+        def.network.timeout_ms = Some(5000);
         assert_eq!(driver.timeouts(&def).wall, 5000);
     }
 

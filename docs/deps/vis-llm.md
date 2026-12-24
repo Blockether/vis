@@ -2,8 +2,10 @@
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
+| serde | Read provider answers, saved cursors and route inputs as structs | Build-only derives. The workspace already has serde |
 | serde_json | Provider errors and request payloads | Shared workspace crate, unmeasured alone |
 | vis-codec | Hash thread identity and history without saving headers or messages. | Shared gateway SHA-256 |
+| vis-contract | Status, limits, price and sign-in types, and the tolerant readers of foreign JSON | Shared contract crate. The gateway already links it |
 | vis-engine | Turn and stream types. Scripted turn tests | Shared engine crate, unmeasured alone |
 | vis-llm-providers | Provider catalog, codecs and routing | Shared engine crate, unmeasured alone |
 | vis-gateway-core (`native`) | Supply the routing and provider route ports. | The gateway already links the core. |

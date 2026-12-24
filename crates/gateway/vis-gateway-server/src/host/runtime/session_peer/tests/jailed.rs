@@ -8,6 +8,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vis_contract::config::Sandbox;
 use vis_guest::native::session_peer::{
     supervise::{
         Call, CallHandler, CallReply, EvalKey, InterruptReason, Launch, Offer, Session,
@@ -93,13 +94,17 @@ fn launch_session(
 ) -> (Session, Codec, Arc<super::super::super::WorkerAuthority>) {
     let jailed = !probe_home || cfg!(target_os = "macos");
     let home = path("VIS_HOME");
+    let host = Sandbox::read(&json!({"jail":{"enabled":jailed}})).unwrap();
+    let sandboxes = vis_config::Sandboxes {
+        session: host.clone(),
+        host,
+    };
     let (jail, mut scope, authority, scratch) = prepare(
         &home,
         None,
         "peer-conformance".into(),
         &path("VIS_GATEWAY_RESOURCES"),
-        &json!({"jail":{"enabled":jailed}}),
-        &json!({"jail":{"enabled":jailed}}),
+        &sandboxes,
     )
     .unwrap();
     let found =

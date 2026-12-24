@@ -284,7 +284,10 @@ fn native_selection_prefers_project_and_refuses_a_changed_tree() {
     .unwrap();
     let reviewed = pick();
     assert_eq!(reviewed.failed.len(), 1);
-    assert_eq!(reviewed.snapshots[0].declaration["version"], "1.0.0");
+    assert_eq!(
+        reviewed.snapshots[0].declaration.version.as_deref(),
+        Some("1.0.0")
+    );
 }
 
 #[test]
@@ -342,7 +345,8 @@ async fn install_native_greet_for_language_and_session_only_runtimes() {
     assert_eq!(
         native::read(&home.0, &installed, &installed, target)
             .unwrap()
-            .0["name"],
+            .0
+            .name,
         "greet"
     );
     let language_runtime = Package::read_at(&path("VIS_TEST_NATIVE_RUNTIME"), target).unwrap();

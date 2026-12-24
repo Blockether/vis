@@ -169,8 +169,11 @@ impl SqliteStore {
                 if text(&soul,"request_kind") == Some("council") {
                     // Keep the messages, not live links into the source Council.
                     let first = crate::turns::read_council(db, &id)?.ok_or(INVALID)?;
-                    let entries = first.entries.as_deref().unwrap_or(std::slice::from_ref(&first));
-                    let request = entries.iter().map(|e| format!("[Council] {}", e.content))
+                    let contents: Vec<_> = first.entries.as_ref().map_or_else(
+                        || vec![first.content.as_str()],
+                        |entries| entries.iter().map(|entry| entry.content.as_str()).collect(),
+                    );
+                    let request = contents.iter().map(|content| format!("[Council] {content}"))
                         .collect::<Vec<_>>().join("\n\n");
                     set(&mut soul, &[("request_kind", s("user")), ("user_request", S::String(request)),
                         ("display_request", S::Null), ("council_entry_id", S::Null)]);

@@ -6,6 +6,7 @@ use tokio::{
     time::timeout,
 };
 use vis_codec::lock::Lock;
+use vis_contract::provider::{AuthState, AuthStatus, ReportStatus};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{ProviderBindings, ProviderCallback},
@@ -356,10 +357,10 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
                         ..Default::default()
                     },
                     auth: Some(vis_llm_providers::presets::AuthKind::OAuth),
-                    status: json!({"auth_state":"verified","is_authenticated":true}),
+                    status: AuthStatus::new(AuthState::Verified, true),
                     limits: vis_llm_providers::limits::empty_report(
                         "fixture-provider",
-                        "unsupported",
+                        ReportStatus::Unsupported,
                         0,
                     ),
                 }])
@@ -1180,9 +1181,9 @@ async fn rejected_refresh_during_limits_requests_reconnect() {
             200,
         )
         .await;
-        let status = host.driver.probe_status(ANTHROPIC).unwrap_or_default();
-        assert_eq!(status["auth_state"], "rejected");
-        assert_eq!(status["is_authenticated"], false);
+        let status = host.driver.probe_status(ANTHROPIC).unwrap();
+        assert_eq!(status.auth_state, AuthState::Rejected);
+        assert!(!status.is_authenticated);
         server.await.unwrap();
     }
     .await;

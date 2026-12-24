@@ -1,27 +1,19 @@
-use super::{Endpoint, Reply, argument, http_error};
+use super::{Endpoint, argument, escaped, read};
 use hyper::{Method, body::Bytes};
-use serde_json::{Value, json};
+use serde::de::IgnoredAny;
+use serde_json::json;
 use std::{
     fs,
     io::{self, Read},
     time::{Duration, Instant},
 };
 use vis_cli::{Arguments, Output};
+use vis_contract::{
+    gateway::DecisionModels,
+    voice::{ImportedVoice, SpeechJob, SpeechModelStatus, SpeechVoices, VoiceModel},
+};
 
 const MEDIA_LIMIT: usize = 64 * 1024 * 1024;
-
-fn encode(value: &str) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
-    for value in value.bytes() {
-        if value.is_ascii_alphanumeric() || matches!(value, b'-' | b'.' | b'_' | b'~') {
-            out.push(char::from(value));
-        } else {
-            let _ = write!(out, "%{value:02X}");
-        }
-    }
-    out
-}
 
 fn wav_upload(file: Option<&str>) -> io::Result<Bytes> {
     let mut bytes = Vec::new();
@@ -34,21 +26,13 @@ fn wav_upload(file: Option<&str>) -> io::Result<Bytes> {
     Ok(Bytes::from(bytes))
 }
 
-fn parse(bytes: &[u8]) -> io::Result<Value> {
-    serde_json::from_slice(bytes).map_err(io::Error::other)
-}
-
 fn request(
     endpoint: &Endpoint,
     method: Method,
     path: &str,
     body: Option<(&'static str, Bytes)>,
 ) -> io::Result<(Option<String>, Bytes)> {
-    let Reply {
-        status,
-        media,
-        body: bytes,
-    } = endpoint.exchange(
+    let reply = endpoint.exchange(
         method,
         path,
         body,
@@ -56,24 +40,18 @@ fn request(
         MEDIA_LIMIT,
         "application/json, audio/wav",
     )?;
-    if !status.is_success() {
-        return Err(http_error(status, &parse(&bytes).unwrap_or_default()));
-    }
-    Ok((media, bytes))
+    Ok((reply.media.clone(), reply.accepted()?))
 }
 
-fn poll(
-    read: impl Fn() -> io::Result<Value>,
-    complete: impl Fn(&Value) -> bool,
-) -> io::Result<Value> {
+/// Read a state each 300 ms until `end` gives a result.
+fn poll<T, R>(
+    read: impl Fn() -> io::Result<T>,
+    end: impl Fn(T) -> Option<io::Result<R>>,
+) -> io::Result<R> {
     let until = Instant::now() + Duration::from_secs(3600);
     loop {
-        let row = read()?;
-        if let Some(error) = row["error"].as_str() {
-            return Err(io::Error::other(error));
-        }
-        if complete(&row) {
-            return Ok(row);
+        if let Some(result) = end(read()?) {
+            return result;
         }
         if Instant::now() >= until {
             return Err(io::Error::new(
@@ -85,33 +63,30 @@ fn poll(
     }
 }
 
-fn batch(endpoint: &Endpoint, area: &str, response: &[u8]) -> io::Result<Value> {
-    let row = parse(response)?;
-    let id = row["id"]
-        .as_str()
-        .ok_or_else(|| io::Error::other("Missing speech job ID"))?;
-    let path = format!("/v1/{area}/jobs/{}", encode(id));
+/// Wait for the end of the job in `response`.
+fn finished(endpoint: &Endpoint, area: &str, response: &[u8]) -> io::Result<SpeechJob> {
+    let SpeechJob { id, .. } = read(response)?;
+    let path = format!("/v1/{area}/jobs/{}", escaped(&id));
     poll(
-        || endpoint.request(Method::GET, &path, None),
-        |row| row["is_done"] == true,
+        || endpoint.get(&path),
+        |job: SpeechJob| match &job.error {
+            Some(error) => Some(Err(io::Error::other(error.clone()))),
+            None => job.is_done.then_some(Ok(job)),
+        },
     )
 }
 
 fn decisions_status(endpoint: &Endpoint) -> io::Result<Output> {
     use std::fmt::Write;
-    let rows = endpoint.request(Method::GET, "/v1/decisions/models", None)?;
+    let DecisionModels { models } = endpoint.get("/v1/decisions/models")?;
     let mut out = String::new();
-    for row in rows["models"].as_array().into_iter().flatten() {
-        let (Some(model), Some(revision)) = (row["model_ref"].as_str(), row["revision"].as_str())
-        else {
-            continue;
-        };
-        let state = if row["installed"] == true {
+    for model in models {
+        let state = if model.installed {
             "installed"
         } else {
             "not installed"
         };
-        let _ = writeln!(out, "{model}@{revision}: {state}");
+        let _ = writeln!(out, "{}@{}: {state}", model.model_ref, model.revision);
     }
     Ok(Output::stdout(out))
 }
@@ -121,7 +96,7 @@ fn decisions_status(endpoint: &Endpoint) -> io::Result<Output> {
 fn model_path(area: &str, engine: &str, voice: Option<&str>, license_accepted: bool) -> String {
     let mut path = format!("/v1/{area}/model?engine={engine}");
     if let Some(voice) = voice {
-        path.push_str(&format!("&voice_id={}", encode(voice)));
+        path.push_str(&format!("&voice_id={}", escaped(voice)));
     }
     if license_accepted {
         path.push_str("&is_license_accepted=true");
@@ -129,12 +104,31 @@ fn model_path(area: &str, engine: &str, voice: Option<&str>, license_accepted: b
     path
 }
 
-fn license_hint(accepted: bool, row: &Value) -> &'static str {
-    if accepted || row.get("licenses").is_none() {
-        ""
-    } else {
-        " Pass --accept-license to accept them."
+/// Start the download of a model and wait until it is ready.
+fn download(endpoint: &Endpoint, path: &str, accepted: bool) -> io::Result<()> {
+    let model: VoiceModel = endpoint.request(Method::POST, path, None)?;
+    if let Some(error) = model.error.value() {
+        let hint = if accepted || model.licenses.is_none() {
+            ""
+        } else {
+            " Pass --accept-license to accept them."
+        };
+        return Err(io::Error::other(format!("{error}{hint}")));
     }
+    poll(
+        || endpoint.get(path),
+        |model: VoiceModel| match (model.error.value(), model.status) {
+            (Some(error), _) => Some(Err(io::Error::other(error.clone()))),
+            (None, SpeechModelStatus::Downloading) => None,
+            (None, SpeechModelStatus::Ready) => Some(Ok(())),
+            (
+                None,
+                SpeechModelStatus::Absent
+                | SpeechModelStatus::Failed
+                | SpeechModelStatus::Unavailable,
+            ) => Some(Err(io::Error::other("The model is not ready"))),
+        },
+    )
 }
 
 fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Output> {
@@ -152,18 +146,7 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
         let accepted = prepare && args.flag("accept-license");
         let path = model_path(area, engine, None, accepted);
         if prepare {
-            let row = endpoint.request(Method::POST, &path, None)?;
-            if let Some(error) = row["error"].as_str() {
-                let hint = license_hint(accepted, &row);
-                return Err(io::Error::other(format!("{error}{hint}")));
-            }
-            let end = poll(
-                || endpoint.request(Method::GET, &path, None),
-                |row| row["status"] != "downloading",
-            )?;
-            if end["status"] != "ready" {
-                return Err(io::Error::other("The model is not ready"));
-            }
+            download(endpoint, &path, accepted)?;
             let label = match *flag {
                 "gigaam" => "GigaAM ASR model",
                 _ => "ZONOS3-Mini voice cloning model",
@@ -172,21 +155,21 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
         } else {
             // A gateway that refuses one model reads as unavailable; a gateway
             // that does not answer is an error, as in Vis.
-            let row = match endpoint.request(Method::GET, &path, None) {
-                Ok(row) => row,
-                Err(error) if error.kind() == io::ErrorKind::Other => Value::Null,
+            let model = match endpoint.get(&path) {
+                Ok(model) => model,
+                Err(error) if error.kind() == io::ErrorKind::Other => {
+                    VoiceModel::new(SpeechModelStatus::Unavailable, (*engine).into())
+                }
                 Err(error) => return Err(error),
             };
-            let state = row["status"].as_str().unwrap_or("unavailable");
+            let state = model.status.wire();
             if *flag == "gigaam" {
                 let _ = writeln!(out, "GigaAM ASR model: {state}");
             } else {
-                let suffix = row["progress"]
-                    .as_u64()
-                    .map(|n| format!(" {n}%"))
-                    .unwrap_or_default();
+                let progress = model.progress.map(|n| format!(" {n}%"));
+                let suffix = progress.unwrap_or_default();
                 let _ = writeln!(out, "Speech ({flag}): {state}{suffix}");
-                if let Some(error) = row["error"].as_str() {
+                if let Some(error) = model.error.value() {
                     let _ = writeln!(out, "  {error}");
                 }
             }
@@ -203,37 +186,28 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
         ["speech", "voices"] => {
             use std::fmt::Write;
             let mut out = String::new();
-            {
-                let (family, id) = ("zonos", "zonos3-local");
-                let row = endpoint.request(
-                    Method::GET,
-                    &format!("/v1/speech/voices?engine={id}"),
-                    None,
-                )?;
-                let _ = writeln!(out, "{family}");
-                if let Some(voices) = row["voices"].as_array().filter(|v| !v.is_empty()) {
-                    for voice in voices {
-                        let lang = voice["language"]
-                            .as_str()
-                            .map(|lang| format!(" [{lang}]"))
-                            .unwrap_or_default();
-                        let imported = if voice["is_imported"] == true {
-                            " (imported)"
-                        } else {
-                            ""
-                        };
-                        let _ = writeln!(
-                            out,
-                            "  {}{lang}{imported}  {}",
-                            voice["id"].as_str().unwrap_or_default(),
-                            voice["label"].as_str().unwrap_or_default()
-                        );
-                    }
-                } else {
-                    let _ = writeln!(out, "  (none)");
-                }
-                out.push('\n');
+            let SpeechVoices { voices, .. } =
+                endpoint.get(&format!("/v1/speech/voices?{clone}"))?;
+            let _ = writeln!(out, "zonos");
+            if voices.is_empty() {
+                let _ = writeln!(out, "  (none)");
             }
+            for voice in voices {
+                let lang = voice.language.map(|lang| format!(" [{lang}]"));
+                let imported = if voice.is_imported == Some(true) {
+                    " (imported)"
+                } else {
+                    ""
+                };
+                let _ = writeln!(
+                    out,
+                    "  {}{}{imported}  {}",
+                    voice.id,
+                    lang.unwrap_or_default(),
+                    voice.label
+                );
+            }
+            out.push('\n');
             Ok(Output::stdout(out))
         }
         ["speech", "import"] => {
@@ -241,10 +215,10 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
                 .value("file")
                 .ok_or_else(|| argument("Specify a WAV file"))?;
             let name = args.value("name").unwrap_or(file);
-            let mut path = format!("/v1/speech/voices?{clone}&name={}", encode(name));
+            let mut path = format!("/v1/speech/voices?{clone}&name={}", escaped(name));
             for key in ["lang", "text"] {
                 if let Some(value) = args.value(key) {
-                    path.push_str(&format!("&{key}={}", encode(value)));
+                    path.push_str(&format!("&{key}={}", escaped(value)));
                 }
             }
             let (_, response) = request(
@@ -253,18 +227,15 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
                 &path,
                 Some(("audio/wav", wav_upload(Some(file))?)),
             )?;
-            let row = parse(&response)?;
-            Ok(Output::stdout(format!(
-                "imported {}\n",
-                row["voice"]["id"].as_str().unwrap_or_default()
-            )))
+            let ImportedVoice { voice } = read(&response)?;
+            Ok(Output::stdout(format!("imported {}\n", voice.id)))
         }
         ["speech", "forget"] => {
             let id = args
                 .value("name")
                 .ok_or_else(|| argument("Specify an imported voice"))?;
-            let path = format!("/v1/speech/voices/{}?{clone}", encode(id));
-            endpoint.request(Method::DELETE, &path, None)?;
+            let path = format!("/v1/speech/voices/{}?{clone}", escaped(id));
+            endpoint.request::<IgnoredAny>(Method::DELETE, &path, None)?;
             Ok(Output::stdout(format!("forgot {id}\n")))
         }
         ["speech", "transcribe"] => {
@@ -274,10 +245,10 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
                 "/v1/voice",
                 Some(("audio/wav", wav_upload(args.value("file"))?)),
             )?;
-            let done = batch(endpoint, "voice", &response)?;
+            let text = finished(endpoint, "voice", &response)?.text;
             Ok(Output::stdout(format!(
                 "{}\n",
-                done["text"].as_str().unwrap_or_default().trim()
+                text.unwrap_or_default().trim()
             )))
         }
         ["speech", "say"] => {
@@ -295,17 +266,9 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             {
                 response
             } else {
-                let row = batch(endpoint, "speech", &response)?;
-                let id = row["id"]
-                    .as_str()
-                    .ok_or_else(|| io::Error::other("Missing speech job ID"))?;
-                request(
-                    endpoint,
-                    Method::GET,
-                    &format!("/v1/speech/jobs/{}/audio", encode(id)),
-                    None,
-                )?
-                .1
+                let job = finished(endpoint, "speech", &response)?;
+                let path = format!("/v1/speech/jobs/{}/audio", escaped(&job.id));
+                request(endpoint, Method::GET, &path, None)?.1
             };
             let path = if let Some(path) = args.value("out") {
                 std::path::absolute(path)?

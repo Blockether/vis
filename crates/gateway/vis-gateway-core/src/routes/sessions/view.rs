@@ -2,16 +2,15 @@
 
 use super::{OpenSections, extensions, models, transcripts, views};
 use crate::{ApiError, Gateway, Request, store::SessionFacts};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use vis_contract::{
     agents::TeamCounts,
     gateway::{
         AttachCursor, ModelPref, RequestKind, SessionAgent, SessionGoal, SessionOrigin,
-        SessionRole, SessionStatus, TurnCouncil,
+        SessionRole, SessionStatus, Turn, TurnCouncil,
     },
     nullable::Nullable,
-    open::or_default,
 };
 
 /// The stored record of a session and its live gateway status.
@@ -111,7 +110,7 @@ pub(in crate::routes) fn soul(g: &Gateway, facts: &SessionFacts) -> SessionView 
         model_pref: session.model_pref,
         root: facts.root.clone(),
         modified_at: (facts.turn_count > 0).then_some(facts.last_activity_ms),
-        running: turn.map(Running::read).unwrap_or_default(),
+        running: turn.map(Running::from).unwrap_or_default(),
         unread_answers: None,
         is_unread: None,
         found: None,
@@ -135,39 +134,21 @@ struct Running {
     running_started_at: Option<u64>,
 }
 
-/// The fields of a live turn that a session shows.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct LiveTurn {
-    #[serde(deserialize_with = "or_default")]
-    request: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    request_kind: Option<RequestKind>,
-    #[serde(deserialize_with = "or_default")]
-    council: Option<TurnCouncil>,
-    #[serde(deserialize_with = "or_default")]
-    position: Option<u64>,
-    #[serde(deserialize_with = "or_default")]
-    created_at: Option<u64>,
-    #[serde(deserialize_with = "or_default")]
-    started_at: Option<u64>,
-}
-
-impl Running {
-    fn read(turn: Value) -> Self {
-        let turn = LiveTurn::deserialize(turn).unwrap_or_default();
+impl From<Turn> for Running {
+    fn from(turn: Turn) -> Self {
         let mut running = Self {
             running_position: turn.position,
-            running_created_at: turn.created_at,
+            running_created_at: Some(turn.created_at),
             running_started_at: turn.started_at,
             ..Self::default()
         };
-        if let Some(request) = turn.request {
+        if let Nullable::Value(request) = turn.request {
             // The person reads the entry, not the request that the gateway makes of it.
-            let entry = turn.council.as_ref().map(|council| council.content.clone());
+            let council = turn.council.given().flatten();
+            let entry = council.as_ref().map(|council| council.content.clone());
             running.running_request = Some(entry.unwrap_or(request));
-            running.running_request_kind = Some(turn.request_kind.unwrap_or(RequestKind::User));
-            running.running_council = turn.council.into();
+            running.running_request_kind = Some(turn.request_kind);
+            running.running_council = council.into();
         }
         running
     }
@@ -246,8 +227,8 @@ fn queue_sections(
             fields.insert("resume".into(), resume);
         }
         if include.has("queued") {
-            fields.insert("queued_turns".into(), queued);
-            fields.insert("queue_paused".into(), paused);
+            fields.insert("queued_turns".into(), json!(queued));
+            fields.insert("queue_paused".into(), json!(paused));
         }
     }
     if let Some(attach) = attach {
@@ -323,10 +304,12 @@ mod tests {
     #[test]
     fn a_running_turn_shows_the_entry_that_started_it() {
         let turn = |council: Value| {
-            json!(Running::read(json!({
-                "turn_id":"t1", "request":"Made text", "council":council, "position":2,
-                "created_at":5, "started_at":null
-            })))
+            let turn: Turn = serde_json::from_value(json!({
+                "turn_id":"t1", "session_id":"s1", "status":"streaming", "request_kind":"user",
+                "request":"Made text", "council":council, "position":2, "created_at":5
+            }))
+            .unwrap();
+            json!(Running::from(turn))
         };
         let entry = json!({"entry_id":1,"thread_id":1,"author_session_id":"s","source":"agent","content":"Entry"});
         assert_eq!(
@@ -336,7 +319,7 @@ mod tests {
         );
         assert_eq!(turn(Value::Null)["running_request"], "Made text");
         assert_eq!(turn(Value::Null).get("running_council"), Some(&Value::Null));
-        assert_eq!(json!(Running::read(json!({}))), json!({}));
+        assert_eq!(json!(Running::default()), json!({}));
     }
 
     #[test]

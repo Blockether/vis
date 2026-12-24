@@ -103,11 +103,8 @@ fn session(
             .map(Output::stdout)
             .map_err(io::Error::other),
         "delete" => {
-            attached(globals, args)?.request(
-                Method::DELETE,
-                &format!("/v1/sessions/{id}"),
-                None,
-            )?;
+            let path = format!("/v1/sessions/{id}");
+            attached(globals, args)?.request::<IgnoredAny>(Method::DELETE, &path, None)?;
             Ok(Output::stdout(format!("Deleted session {id}\n")))
         }
         "fork" => {
@@ -420,17 +417,14 @@ fn projects(
         .len();
     let recursive = args.flag("with-sessions");
     let query = if recursive { "?is_recursive=true" } else { "" };
-    let reply = attached(globals, args)?.request(
-        Method::DELETE,
-        &format!("/v1/projects/{}{query}", p.id),
-        None,
-    )?;
+    let path = format!("/v1/projects/{}{query}", p.id);
+    let reply: Option<Deleted> = attached(globals, args)?.request(Method::DELETE, &path, None)?;
     let mut out = format!("Deleted project {} ({})\n", p.id, p.name);
     if recursive {
         let _ = writeln!(
             out,
             "  {} session(s) deleted with it.",
-            reply["deleted_session_ids"].as_array().map_or(0, Vec::len)
+            reply.map_or(0, |reply| reply.deleted_session_ids.len())
         );
     } else if members != 0 {
         let _ = writeln!(
@@ -441,16 +435,18 @@ fn projects(
     Ok(Output::stdout(out))
 }
 
-pub(super) fn escaped(value: &str) -> String {
-    let mut text = String::new();
-    for b in value.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            text.push(char::from(b));
-        } else {
-            let _ = write!(text, "%{b:02X}");
-        }
-    }
-    text
+/// The part of the answer to a project delete that the command shows.
+#[derive(Deserialize)]
+struct Deleted {
+    #[serde(default)]
+    deleted_session_ids: Vec<IgnoredAny>,
+}
+
+/// The part of an imported session that the command shows.
+#[derive(Deserialize)]
+struct Imported {
+    id: String,
+    title: Option<String>,
 }
 
 fn import(globals: &Globals, args: &Arguments) -> io::Result<Output> {
@@ -496,15 +492,9 @@ fn import(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         LONG,
         2_000_000,
     )?;
-    let restored: Value = serde_json::from_slice(&reply)?;
-    let id = restored["id"]
-        .as_str()
-        .ok_or_else(|| io::Error::other("The imported session has no ID."))?;
-    let title = restored["title"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .map(|t| format!(" \"{t}\""))
-        .unwrap_or_default();
+    let Imported { id, title } = read(&reply)?;
+    let title = title.filter(|t| !t.is_empty());
+    let title = title.map_or_else(String::new, |t| format!(" \"{t}\""));
     Ok(Output::stdout(format!("Imported session {id}{title}\n")))
 }
 
@@ -554,13 +544,12 @@ fn export(globals: &Globals, args: &Arguments, id: &str) -> io::Result<Output> {
         let path = std::path::absolute(path)?;
         let mut out = format!("Exported {name}: {}", path.display());
         if snapshot.is_some() {
-            let counts = counts(&data)?;
-            let plural = |n, word| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+            let Counts { sessions, turns } = counts(&data)?;
             let _ = write!(
                 out,
                 " ({}, {})",
-                plural(counts["sessions"].as_u64().unwrap_or(0), "session"),
-                plural(counts["turns"].as_u64().unwrap_or(0), "turn")
+                peer::plural(sessions, "session"),
+                peer::plural(turns, "turn")
             );
             let _ = writeln!(
                 out,
@@ -579,7 +568,19 @@ fn export(globals: &Globals, args: &Arguments, id: &str) -> io::Result<Output> {
     }
 }
 
-fn counts(data: &[u8]) -> io::Result<Value> {
+/// The part of a snapshot manifest that the command shows.
+#[derive(Deserialize)]
+struct Manifest {
+    counts: Counts,
+}
+
+#[derive(Deserialize)]
+struct Counts {
+    sessions: u64,
+    turns: u64,
+}
+
+fn counts(data: &[u8]) -> io::Result<Counts> {
     let invalid = || io::Error::other("The gateway did not return a session snapshot.");
     if !data.starts_with(b"VISSNAP\0") {
         return Err(invalid());
@@ -589,8 +590,9 @@ fn counts(data: &[u8]) -> io::Result<Value> {
         .and_then(|b| b.try_into().ok())
         .map(u32::from_be_bytes)
         .ok_or_else(invalid)? as usize;
-    let manifest: Value = serde_json::from_slice(data.get(16..16 + len).ok_or_else(invalid)?)?;
-    Ok(manifest["counts"].clone())
+    let manifest = data.get(16..16 + len).ok_or_else(invalid)?;
+    let Manifest { counts } = serde_json::from_slice(manifest)?;
+    Ok(counts)
 }
 
 fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {

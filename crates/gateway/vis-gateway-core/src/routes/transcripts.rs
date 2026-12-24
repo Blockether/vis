@@ -3,8 +3,8 @@ use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
     store::{
-        ForkOutcome, ModelRoute, StoreError, TranscriptAttachments, TranscriptFind,
-        TranscriptQuery, TranscriptTurn,
+        ForkOutcome, StoreError, TranscriptAttachments, TranscriptFind, TranscriptQuery,
+        TranscriptTurn,
     },
 };
 use serde::Deserialize;
@@ -13,7 +13,7 @@ use std::{collections::VecDeque, fmt::Write as _};
 use vis_codec::wire::{canonical_json_len, canonical_json_str};
 use vis_contract::{
     content::{self, Block},
-    gateway::{ForkPoint, Step, StepRevision, TranscriptTurnStatus},
+    gateway::{self, ForkPoint, ModelRoute, Step, StepRevision, TranscriptTurnStatus},
     nullable::Nullable,
     open::or_default,
 };
@@ -476,31 +476,23 @@ pub(super) fn fork_points<'a>(
             .store
             .session_turns(id.to_ascii_lowercase())
             .await?;
-        let points = turns.iter().map(fork_point).collect::<Result<Vec<_>, _>>();
-        answer(
-            200,
-            json!({"turns":points.map_err(|_| StoreError::Failed)?}),
-        )
+        let points: Vec<_> = turns.into_iter().map(fork_point).collect();
+        answer(200, json!({"turns":points}))
     })
 }
 
-/// The answer of a stored turn.
-#[derive(Deserialize)]
-struct Answer {
-    #[serde(default, deserialize_with = "content::stored")]
-    content: Vec<Block>,
-}
-
-fn fork_point(turn: &Value) -> serde_json::Result<ForkPoint> {
-    let mut point = ForkPoint::deserialize(turn)?;
-    let blocks = Answer::deserialize(turn)?.content;
-    if let Some(excerpt) = fork_excerpt(&blocks) {
-        point.answer = Nullable::Value(excerpt);
-    }
+fn fork_point(turn: gateway::Turn) -> ForkPoint {
+    let blocks = turn.content.unwrap_or_default();
     let is_forked =
         |block: &Block| matches!(block, Block::Notice { code, .. } if code == "turn_forked");
-    point.is_forked = blocks.iter().any(is_forked).then_some(true);
-    Ok(point)
+    ForkPoint {
+        request: turn.request,
+        request_kind: Some(turn.request_kind),
+        council: turn.council,
+        answer: fork_excerpt(&blocks).map_or(Nullable::Absent, Nullable::Value),
+        is_forked: blocks.iter().any(is_forked).then_some(true),
+        ..ForkPoint::new(turn.turn_id, turn.status, turn.created_at)
+    }
 }
 
 fn fork_excerpt(blocks: &[Block]) -> Option<String> {

@@ -16,6 +16,33 @@ impl From<&Step> for StepRevision {
     }
 }
 
+/// A person starts a turn, unless the caller names an entry of the Council.
+impl Default for RequestKind {
+    fn default() -> Self {
+        Self::User
+    }
+}
+
+/// A queued message waits for its own turn, unless its sender asks for the next step.
+impl Default for TurnDelivery {
+    fn default() -> Self {
+        Self::TurnEnd
+    }
+}
+
+impl ModelRoute {
+    /// `provider/model`, or the model alone.
+    #[must_use]
+    pub fn label(&self) -> Option<String> {
+        let given = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+        let model = given(&self.model)?;
+        Some(match given(&self.provider) {
+            Some(provider) => format!("{provider}/{model}"),
+            None => model,
+        })
+    }
+}
+
 impl StepError {
     #[must_use]
     pub fn new(message: impl Into<String>) -> Self {

@@ -5,7 +5,9 @@ use super::{
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::{ApiFuture, FileAction, FileCall, FileContent},
+    views::{Sent, fields},
 };
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub(super) const ROUTES: super::Area = &[
@@ -36,6 +38,77 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/sessions/:sid/fs/actions/move", move_file),
 ];
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct NewFolder {
+    path: Sent<String>,
+    name: Sent<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OpenFile {
+    path: Sent<String>,
+    editor: Sent<String>,
+    line: Sent<u64>,
+}
+
+/// The part of a preview that decides if it gets a link to its content.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Previewed {
+    Media {
+        path: String,
+    },
+    #[serde(other)]
+    Shown,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SdkPath {
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SdkReadText {
+    path: String,
+    #[serde(default = "utf_8")]
+    encoding: String,
+}
+
+fn utf_8() -> String {
+    "UTF-8".into()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SdkWrite {
+    path: String,
+    data: String,
+    #[serde(default)]
+    encoding: DataEncoding,
+    #[serde(default)]
+    append: bool,
+}
+
+#[derive(Default, Deserialize, PartialEq)]
+enum DataEncoding {
+    #[default]
+    #[serde(rename = "utf-8")]
+    Utf8,
+    #[serde(rename = "base64")]
+    Base64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SdkMove {
+    src: String,
+    dst: String,
+}
+
 fn browse<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         answer(
@@ -55,9 +128,9 @@ fn browse<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
 }
 fn mkdir<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body = req.body_json().await?;
-        let path = body["path"].as_str().unwrap_or_default().into();
-        let name = body["name"].as_str().unwrap_or_default().trim();
+        let body: NewFolder = fields(req.body_json().await?);
+        let path = body.path.into_value().unwrap_or_default();
+        let name = body.name.text().unwrap_or_default();
         let public_error = |message| ApiError::new(400, "invalid-request", message).public(message);
         if name.is_empty() {
             return Err(public_error("name must be a non-blank string"));
@@ -97,14 +170,15 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             .files
             .files(req, Some(sid.clone()), FileCall::Preview { path, line })
             .await?;
-        if reply["kind"] == "media" {
-            let path = reply["path"].as_str().ok_or_else(tickets::invalid)?;
+        if let Previewed::Media { path } =
+            Previewed::deserialize(&reply).map_err(|_| tickets::invalid())?
+        {
             let expires = g.ports().clock.wall_ms().saturating_add(tickets::TTL);
-            let mac = tickets::signature(g, &[&sid, &expires.to_string(), path])
+            let mac = tickets::signature(g, &[&sid, &expires.to_string(), &path])
                 .ok_or_else(tickets::invalid)?;
             let url = format!(
                 "/v1/sessions/{sid}/fs/file/content?path={}&expires={expires}&ticket={mac}",
-                tickets::url_encode(path)
+                tickets::url_encode(&path)
             );
             reply["content_url"] = url.into();
             reply["expires_at"] = expires.into();
@@ -119,30 +193,22 @@ fn open<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         let facts = sessions::lookup(g, &raw)
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
-        let body = req.body_json().await?;
-        let path = path(&body, "path")
-            .filter(|p| !p.trim().is_empty())
+        let body: OpenFile = fields(req.body_json().await?);
+        let path = body.path.into_value();
+        let path = path
+            .filter(|path| !path.trim().is_empty())
             .ok_or_else(|| invalid("path must be a non-blank string"))?;
-        let editor = match &body["editor"] {
-            Value::Null => None,
-            Value::String(id) if is_opener_id(id) => Some(id.clone()),
-            Value::String(_)
-            | Value::Bool(_)
-            | Value::Number(_)
-            | Value::Array(_)
-            | Value::Object(_) => {
-                return Err(invalid("editor must be an opener id"));
-            }
+        let editor = match body.editor {
+            Sent::Absent | Sent::Null => None,
+            Sent::Value(id) if is_opener_id(&id) => Some(id),
+            Sent::Value(_) | Sent::Wrong => return Err(invalid("editor must be an opener id")),
         };
-        let line = &body["line"];
-        let line = if line.is_null() {
-            None
-        } else {
-            Some(
-                line.as_u64()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| invalid("line must be a positive whole number"))?,
-            )
+        let line = match body.line {
+            Sent::Absent | Sent::Null => None,
+            Sent::Value(line) if line > 0 => Some(line),
+            Sent::Value(_) | Sent::Wrong => {
+                return Err(invalid("line must be a positive whole number"));
+            }
         };
         root_required(facts.root.is_some())?;
         let call = FileCall::Open { path, editor, line };
@@ -246,12 +312,12 @@ fn content<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
     })
 }
 
-fn sdk<'a>(
+/// `build` gets the arguments, and answers `None` for a blank path.
+fn sdk<'a, T: DeserializeOwned>(
     g: &'a Gateway,
     req: &'a Request,
     p: Params<'a>,
-    keys: &'static [&'static str],
-    build: impl FnOnce(&Value) -> Option<FileAction> + Send + 'a,
+    build: impl FnOnce(T) -> Option<FileAction> + Send + 'a,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         if !g.has_named_lease(req) {
@@ -259,10 +325,10 @@ fn sdk<'a>(
             return Err(ApiError::new(403, "permission-denied", message).public(message));
         }
         let body = req.body_json().await?;
-        let action = body
-            .as_object()
-            .filter(|obj| obj.keys().all(|k| keys.contains(&k.as_str())))
-            .and_then(|_| build(&body))
+        let action = Some(body)
+            .filter(Value::is_object)
+            .and_then(|body| serde_json::from_value(body).ok())
+            .and_then(build)
             .ok_or_else(|| invalid("Check the SDK request arguments."))?;
         let sid = path_id(p, "sid").to_ascii_lowercase();
         if !valid_uuid(&sid) {
@@ -278,90 +344,72 @@ fn sdk<'a>(
         )
     })
 }
-fn path(body: &Value, k: &str) -> Option<String> {
-    body[k]
-        .as_str()
-        .filter(|x| !x.is_empty())
-        .map(str::to_owned)
+
+fn filled(path: String) -> Option<String> {
+    (!path.is_empty()).then_some(path)
+}
+
+/// An action that takes only a path.
+fn sdk_path<'a>(
+    g: &'a Gateway,
+    req: &'a Request,
+    p: Params<'a>,
+    build: impl FnOnce(String) -> FileAction + Send + 'a,
+) -> ApiFuture<'a, Response> {
+    sdk(g, req, p, |SdkPath { path }| filled(path).map(build))
 }
 fn read<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["path"], |b| {
-        Some(FileAction::Read {
-            path: path(b, "path")?,
-            encoding: None,
-        })
+    sdk_path(g, r, p, |path| FileAction::Read {
+        path,
+        encoding: None,
     })
 }
 fn read_text<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["path", "encoding"], |b| {
-        let encoding = match b.get("encoding") {
-            None => "UTF-8",
-            Some(encoding) => encoding.as_str().filter(|s| !s.is_empty())?,
-        };
+    sdk(g, r, p, |SdkReadText { path, encoding }| {
         Some(FileAction::Read {
-            path: path(b, "path")?,
-            encoding: Some(encoding.into()),
+            path: filled(path)?,
+            encoding: Some(filled(encoding)?),
         })
     })
 }
 fn write<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["path", "data", "encoding", "append"], |b| {
-        let append = b.get("append").map_or(Some(false), Value::as_bool)?;
-        let data = b["data"].as_str()?;
-        let base64 = match b.get("encoding") {
-            None => false,
-            Some(encoding) => match encoding.as_str()? {
-                "base64" => true,
-                "utf-8" => false,
-                _ => return None,
-            },
-        };
+    sdk(g, r, p, |write: SdkWrite| {
         Some(FileAction::Write {
-            path: path(b, "path")?,
-            data: data.into(),
-            base64,
-            append,
+            path: filled(write.path)?,
+            data: write.data,
+            base64: write.encoding == DataEncoding::Base64,
+            append: write.append,
         })
     })
 }
 fn list<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["path"], |b| {
-        Some(FileAction::List(path(b, "path")?))
-    })
+    sdk_path(g, r, p, FileAction::List)
 }
 fn stat<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["path"], |b| {
-        Some(FileAction::Stat(path(b, "path")?))
-    })
+    sdk_path(g, r, p, FileAction::Stat)
 }
 fn exists<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["path"], |b| {
-        Some(FileAction::Exists(path(b, "path")?))
-    })
+    sdk_path(g, r, p, FileAction::Exists)
 }
 fn sdk_mkdir<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["path"], |b| {
-        Some(FileAction::Mkdir(path(b, "path")?))
-    })
+    sdk_path(g, r, p, FileAction::Mkdir)
 }
 fn remove<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["path"], |b| {
-        Some(FileAction::Remove(path(b, "path")?))
-    })
+    sdk_path(g, r, p, FileAction::Remove)
 }
 fn copy<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["src", "dst"], |b| {
+    sdk(g, r, p, |SdkMove { src, dst }| {
         Some(FileAction::Copy {
-            from: path(b, "src")?,
-            to: path(b, "dst")?,
+            from: filled(src)?,
+            to: filled(dst)?,
         })
     })
 }
 fn move_file<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    sdk(g, r, p, &["src", "dst"], |b| {
+    sdk(g, r, p, |SdkMove { src, dst }| {
         Some(FileAction::Move {
-            from: path(b, "src")?,
-            to: path(b, "dst")?,
+            from: filled(src)?,
+            to: filled(dst)?,
         })
     })
 }

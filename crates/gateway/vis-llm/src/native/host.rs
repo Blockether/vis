@@ -1,13 +1,22 @@
 use crate::native::{NativeHttp, credentials::NativeCredentials, routes::Routes};
-use crate::{Configured, Definition, ModelDriver, Observer, RetryPolicy, TagsOwned, Timeouts};
-use serde_json::Value;
+use crate::{
+    Configured, Definition, ModelDriver, NetworkTimeouts, Observer, RetryPolicy, TagsOwned,
+    Timeouts,
+};
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
+use vis_contract::{
+    foreign::{flag, object, trimmed, word},
+    provider::{AuthStatus, LimitsReport, Pricing, PricingSource},
+};
 use vis_gateway_core::{
     ApiError,
     extensions::ProviderBindings,
@@ -15,7 +24,7 @@ use vis_gateway_core::{
     store::{ModelPin, SessionFacts},
 };
 use vis_llm_providers::{
-    catalog::Model,
+    catalog::{Model, configured_rates},
     ports::{BoxFuture, ClockPort, EntropyPort, HttpPort, PortError, TimerPort},
     presets::{ApiStyle, AuthKind, effective_style, preset},
     router::Provider,
@@ -41,7 +50,37 @@ pub struct ConfiguredProvider {
     pub models: Vec<ConfiguredModel>,
     pub reasoning_level: Option<String>,
     pub reasoning_effort: Option<String>,
-    pub options: BTreeMap<String, Value>,
+    pub options: ProviderOptions,
+}
+
+/// The settings that only some providers have.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ProviderOptions {
+    #[serde(deserialize_with = "string")]
+    pub responses_path: Option<String>,
+    #[serde(deserialize_with = "object")]
+    pub extra_body: Map<String, Value>,
+    #[serde(deserialize_with = "object")]
+    pub headers: Map<String, Value>,
+    #[serde(deserialize_with = "object")]
+    pub network: NetworkTimeouts,
+    #[serde(deserialize_with = "trimmed")]
+    pub cloud_project: Option<String>,
+    #[serde(deserialize_with = "string")]
+    pub access_key_id: Option<String>,
+    #[serde(deserialize_with = "string")]
+    pub access_key_secret: Option<String>,
+}
+
+impl std::fmt::Debug for ProviderOptions {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("ProviderOptions").finish_non_exhaustive()
+    }
+}
+
+fn string<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Ok(word(from)?.map(Cow::into_owned))
 }
 
 impl std::fmt::Debug for ConfiguredProvider {
@@ -59,7 +98,27 @@ pub struct ConfiguredModel {
     pub context: Option<u64>,
     pub input_limit: Option<u64>,
     pub output_limit: Option<u64>,
-    pub options: BTreeMap<String, Value>,
+    pub options: ModelOptions,
+}
+
+/// What a person wrote about a model.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ModelOptions {
+    #[serde(deserialize_with = "string")]
+    pub label: Option<String>,
+    #[serde(deserialize_with = "string")]
+    pub tokenizer: Option<String>,
+    #[serde(deserialize_with = "flag")]
+    pub is_reasoning_supported: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    pub is_tools_supported: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    pub is_parallel_tool_calls_supported: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    pub is_vision_supported: Option<bool>,
+    #[serde(deserialize_with = "configured_rates")]
+    pub pricing: Option<Pricing>,
 }
 
 #[derive(Clone, Default)]
@@ -76,7 +135,7 @@ impl std::fmt::Debug for OAuthClient {
 
 #[derive(Clone)]
 pub enum ConfigChange {
-    Add(ConfiguredProvider),
+    Add(Box<ConfiguredProvider>),
     Remove(String),
     Key(String, Option<String>),
     /// One more secret of a provider entry, such as an Alibaba AccessKey half.
@@ -96,8 +155,8 @@ impl std::fmt::Debug for ConfigChange {
 pub struct ProjectProviderRow {
     pub provider: Provider,
     pub auth: Option<AuthKind>,
-    pub status: Value,
-    pub limits: Value,
+    pub status: AuthStatus,
+    pub limits: LimitsReport,
 }
 
 /// The config owner keeps file keys and the store owner commits model pins.
@@ -355,15 +414,8 @@ fn style(value: Option<&str>) -> Option<ApiStyle> {
 
 impl ConfiguredProvider {
     pub fn definition(&self) -> Definition {
-        let option = |key: &str| self.options.get(key).and_then(Value::as_str);
-        let object = |key: &str| {
-            self.options
-                .get(key)
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default()
-        };
-        let responses_path = option("responses_path").map(str::to_owned);
+        let options = &self.options;
+        let responses_path = options.responses_path.clone();
         Definition {
             id: self.id.clone(),
             project: false,
@@ -384,46 +436,36 @@ impl ConfiguredProvider {
             },
             models: self.models.iter().map(ConfiguredModel::model).collect(),
             responses_path,
-            extra_body: object("extra_body"),
-            extra_headers: object("headers")
-                .into_iter()
+            extra_body: options.extra_body.clone(),
+            extra_headers: options
+                .headers
+                .iter()
                 .filter_map(|(k, v)| v.as_str().map(|s| (k.to_ascii_lowercase(), s.into())))
                 .collect(),
             reasoning_level: self.reasoning_level.clone(),
             reasoning_effort: self.reasoning_effort.clone(),
-            network: self.options.get("network").cloned().unwrap_or_default(),
+            network: options.network.clone(),
         }
     }
 }
 
 impl ConfiguredModel {
     fn model(&self) -> Model {
-        let flag = |name: &str| self.options.get(name).and_then(Value::as_bool);
-        let text = |name: &str| {
-            self.options
-                .get(name)
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
-        let pricing = self.options.get("pricing").filter(|p| {
-            ["input", "output"]
-                .iter()
-                .all(|key| p[*key].as_f64().is_some_and(|n| n.is_finite() && n >= 0.0))
-        });
+        let options = self.options.clone();
         Model {
             name: self.name.clone(),
-            label: text("label"),
+            label: options.label,
             style: style(self.api_style.as_deref()),
             context: self.context,
             input_limit: self.input_limit,
             output_limit: self.output_limit,
-            reasoning: flag("is_reasoning_supported"),
-            tool_call: flag("is_tools_supported"),
-            parallel_tools: flag("is_parallel_tool_calls_supported"),
-            vision: flag("is_vision_supported"),
-            tokenizer: text("tokenizer"),
-            pricing: pricing.cloned(),
-            pricing_source: pricing.map(|_| "provider"),
+            reasoning: options.is_reasoning_supported,
+            tool_call: options.is_tools_supported,
+            parallel_tools: options.is_parallel_tool_calls_supported,
+            vision: options.is_vision_supported,
+            tokenizer: options.tokenizer,
+            pricing_source: options.pricing.as_ref().map(|_| PricingSource::Provider),
+            pricing: options.pricing,
             ..Model::default()
         }
     }
@@ -447,17 +489,18 @@ pub(crate) fn sdk_error(code: &'static str, text: &str) -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::foreign;
 
     #[test]
     fn uses_valid_config_model_capability_keys() {
         let config = ConfiguredModel {
             name: "example".into(),
-            options: BTreeMap::from([
-                ("is_reasoning_supported".into(), true.into()),
-                ("is_tools_supported".into(), true.into()),
-                ("is_vision_supported".into(), true.into()),
-                ("is_parallel_tool_calls_supported".into(), false.into()),
-            ]),
+            options: foreign::view(serde_json::json!({
+                "is_reasoning_supported": true,
+                "is_tools_supported": true,
+                "is_vision_supported": true,
+                "is_parallel_tool_calls_supported": false,
+            })),
             ..ConfiguredModel::default()
         };
         let model = config.model();

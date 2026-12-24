@@ -710,6 +710,7 @@ dependencies = [
  "libfuzzer-sys",
  "serde_json",
  "vis-codec",
+ "vis-contract",
  "vis-crypto",
  "vis-gateway-core",
 ]
@@ -721,6 +722,7 @@ dependencies = [
  "serde",
  "serde_json",
  "vis-codec",
+ "vis-contract",
  "yaml-rust2",
 ]
 

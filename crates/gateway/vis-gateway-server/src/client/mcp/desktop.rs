@@ -2,7 +2,8 @@
 
 use super::{SERVERS, Words, files::Files, post};
 use crate::argument;
-use serde_json::{Value, json};
+use serde::{Deserialize, de::IgnoredAny};
+use serde_json::{Map, Value, json};
 use std::{
     collections::HashSet,
     env, fs,
@@ -10,6 +11,7 @@ use std::{
     path::PathBuf,
 };
 use vis_cli::{Arguments, Globals, Output};
+use vis_contract::open::or_default;
 
 /// The configuration file of Claude Desktop on this operating system.
 fn desktop_file() -> PathBuf {
@@ -31,20 +33,29 @@ fn desktop_file() -> PathBuf {
     }
 }
 
-/// The JSON object of the file, or an empty object when the file does not exist.
-fn read(path: &std::path::Path) -> io::Result<Value> {
+/// The part of the Claude Desktop configuration that Vis reads.
+#[derive(Default, Deserialize)]
+struct Desktop {
+    /// Each definition, as Claude Desktop writes it.
+    #[serde(default, rename = "mcpServers", deserialize_with = "or_default")]
+    servers: Map<String, Value>,
+}
+
+/// The configuration in the file, or an empty one when the file does not exist.
+fn read(path: &std::path::Path) -> io::Result<Desktop> {
     if !path.is_file() {
-        return Ok(json!({}));
+        return Ok(Desktop::default());
     }
-    let value: Value = serde_json::from_str(&fs::read_to_string(path)?)
-        .map_err(|error| argument(&format!("{} is not valid JSON: {error}", path.display())))?;
-    if !value.is_object() {
-        return Err(argument(&format!(
-            "{} does not hold a JSON object",
-            path.display()
-        )));
-    }
-    Ok(value)
+    let config: Map<String, Value> =
+        serde_json::from_str(&fs::read_to_string(path)?).map_err(|error| {
+            let problem = if error.is_data() {
+                "does not hold a JSON object".into()
+            } else {
+                format!("is not valid JSON: {error}")
+            };
+            argument(&format!("{} {problem}", path.display()))
+        })?;
+    Desktop::deserialize(config).map_err(io::Error::other)
 }
 
 /// The numbers of a selection answer. Separators are commas and white space; a
@@ -120,17 +131,10 @@ fn remote_names(
         "{SERVERS}?scope={gateway_scope}&target_id={}",
         super::escaped(id)
     );
-    let inventory = endpoint.request(hyper::Method::GET, &path, None)?;
-    let rows = inventory.get("servers").and_then(Value::as_array);
-    Ok(rows
-        .into_iter()
-        .flatten()
-        .filter(|row| row.get("source").and_then(Value::as_str) == Some(scope))
-        .map(|row| {
-            row.get("name")
-                .and_then(Value::as_str)
-                .and_then(vis_gateway_core::mcp::canonical_name)
-        })
+    let super::Inventory { servers } = endpoint.get(&path)?;
+    let own = servers.iter().filter(|row| row.source == scope);
+    Ok(own
+        .map(|row| vis_gateway_core::mcp::canonical_name(&row.name))
         .collect())
 }
 
@@ -148,7 +152,7 @@ fn save(
         )));
     }
     let body = json!({"name":name,"server":spec,"scope":scope,"target_id":target});
-    post(endpoint, SERVERS, body).map(drop)
+    post::<IgnoredAny>(endpoint, SERVERS, body).map(drop)
 }
 
 pub(super) fn run(globals: &Globals, args: &Arguments) -> io::Result<Output> {
@@ -159,13 +163,12 @@ pub(super) fn run(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     }
     parsed.no_more(0)?;
     let (scope, target) = super::target(&parsed, "add")?;
-    let config = read(&desktop_file())?;
-    let entries = config.get("mcpServers").and_then(Value::as_object);
-    let Some(entries) = entries.filter(|m| !m.is_empty()) else {
+    let Desktop { servers: entries } = read(&desktop_file())?;
+    if entries.is_empty() {
         return Ok(Output::stdout(
             "No MCP servers found in Claude Desktop configuration or configuration file does not exist.\n",
         ));
-    };
+    }
     let mut names: Vec<String> = entries.keys().cloned().collect();
     names.sort();
     let chosen = choose(names)?;

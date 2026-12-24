@@ -7,6 +7,11 @@ use vis_llm_providers::{
     sse::{Event, Reader},
 };
 
+fn feed(codec: &mut impl StreamCodec, data: &Value) {
+    let data = &data.to_string();
+    codec.feed(Event::Json { name: None, data }).unwrap();
+}
+
 /// The numbers follow Pi (`clampMaxTokensToContext`): the maximum of the model, less only when
 /// the input leaves less room in the window.
 #[test]
@@ -200,7 +205,10 @@ fn responses_progress_is_not_duplicate_output() {
         let mut events = Vec::new();
         for bytes in wire.chunks(chunk) {
             reader
-                .feed(bytes, |event| events.extend(codec.feed(event)))
+                .feed(bytes, |event| {
+                    events.extend(codec.feed(event)?);
+                    Ok(())
+                })
                 .unwrap();
         }
         events.extend(codec.eof());
@@ -280,10 +288,7 @@ fn anthropic_fallback_keeps_the_text_and_reports_the_serving_model() {
                     {"type":"fallback_message","model":served,"input_tokens":412,"output_tokens":264}
                 ]}) },
         });
-        codec.feed(Event::Json {
-            name: None,
-            data: message,
-        });
+        feed(&mut codec, &message);
         let response = codec.response();
         assert_eq!(response.route.unwrap().model, served);
         let fallback = response.continuation.model_fallback.unwrap();
@@ -323,7 +328,7 @@ fn anthropic_fallback_discards_the_first_models_tools_and_thinking() {
         json!({"type":"fallback","to":{"model":"claude-sonnet-5-5"}}),
         json!({"type":"tool_use","id":"new","name":"py3","input":{"code":"new"}}),
     ];
-    let mut feed = |data| codec.feed(Event::Json { name: None, data });
+    let mut feed = |data| feed(&mut codec, &data);
     feed(json!({"type":"message_start","message":{"model":"claude-opus-5-5"}}));
     for (index, block) in blocks.into_iter().enumerate() {
         feed(json!({"type":"content_block_start","index":index,"content_block":block}));
@@ -353,7 +358,10 @@ fn messages_keeps_the_hidden_thought_signature() {
     let mut events = Vec::new();
     for bytes in wire.chunks(7) {
         reader
-            .feed(bytes, |event| events.extend(codec.feed(event)))
+            .feed(bytes, |event| {
+                events.extend(codec.feed(event)?);
+                Ok(())
+            })
             .unwrap();
     }
     events.extend(codec.eof());
@@ -398,7 +406,7 @@ fn gemini_signatures_replay_on_the_originating_parts() {
         "../../../../tests/providers/gemini-signatures.json"
     ))
     .unwrap();
-    codec.feed(Event::Json { name: None, data });
+    feed(&mut codec, &data);
     codec.eof();
     let result = codec.response();
     assert_eq!(result.finish, Some(FinishReason::ToolCalls));
@@ -447,7 +455,7 @@ fn anthropic_partial_usage_updates_keep_inputs_and_apply_refusal_rules() {
             json!({"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"category":category}},"usage":{"output_tokens":0}}),
             json!({"type":"message_stop"}),
         ] {
-            codec.feed(Event::Json { name: None, data });
+            feed(&mut codec, &data);
         }
         let usage = codec.response().usage.unwrap();
         assert_eq!(usage.input, 421);

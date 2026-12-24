@@ -5,7 +5,11 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     task::{Context, Poll, Waker},
 };
-use vis_contract::activity::{Projection, Row, Signal};
+use vis_contract::{
+    activity::{Projection, Row, Signal},
+    gateway::{QueuePauseReason, RequestKind, TurnCouncil},
+    nullable::Nullable,
+};
 use vis_events::{Sleep, Sse, StreamClock, Subscription};
 use vis_gateway_core::{
     events::ByteStream, ports::Random, store::NewSession, testing::ManualClock,
@@ -325,7 +329,7 @@ async fn metrics_count_finished_turns_and_their_persisted_usage() {
         .await
         .unwrap();
     assert_eq!(native.metrics()["replay_events_retained"], 2);
-    native.set_queue(sid, vec![json!({"turn_id":"queued"})], None);
+    native.set_queue(sid, vec![turn(sid, "queued")], None);
     assert_eq!(native.metrics()["turns_queued"], 1);
     native.set_queue(sid, vec![], None);
     assert_eq!(native.metrics()["turns_queued"], 0);
@@ -637,8 +641,8 @@ async fn a_dead_turn_ends_with_its_closed_steps_and_its_stored_end() {
         assert_eq!(end["steps"][0]["status"], step, "{end}");
         let row = store.session_turn(sid.clone(), tid.clone()).await.unwrap();
         let row = row.unwrap();
-        assert_eq!(row["status"], status);
-        assert_eq!(row.get("error"), end.get("error"));
+        assert_eq!(row.status.wire(), status);
+        assert_eq!(json!(row).get("error"), end.get("error"));
     }
 }
 
@@ -968,12 +972,20 @@ async fn inline_view_events_replay_but_app_events_do_not_enter_the_journal() {
     assert_eq!(rows[0].event.as_wire()["view"], live);
 }
 
+fn turn(sid: &str, id: &str) -> Turn {
+    Turn::new(id.into(), sid.into(), Status::Queued, RequestKind::User, 1)
+}
+
 #[tokio::test]
 async fn live_council_start_carries_the_sending_session_title() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
-    let council = json!({"author_session_id":"parent", "author_title":"Parser work"});
-    native.set_running_turn(sid, json!({"turn_id":"task", "council":council}));
+    let parent = "parent".into();
+    let mut council = TurnCouncil::new(1, 1, parent, "agent".into(), "Entry".into());
+    council.author_title = Some("Parser work".into());
+    let mut running = turn(sid, "task");
+    running.council = Nullable::Value(council.clone());
+    native.set_running_turn(sid, running);
     native
         .publish(
             sid,
@@ -989,7 +1001,7 @@ async fn live_council_start_carries_the_sending_session_title() {
         .hub
         .subscribe_raw((sid.clone(), cursor as i64), 900, None);
     assert_eq!(next(&mut stream)["type"], "subscription.ready");
-    assert_eq!(next(&mut stream)["council"], council);
+    assert_eq!(next(&mut stream)["council"], json!(council));
 }
 
 #[tokio::test]
@@ -1021,25 +1033,29 @@ async fn a_terminal_event_takes_precedence_over_a_stale_fleet_turn() {
 async fn session_queue_snapshot_is_scoped_and_replaced() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
-    assert_eq!(native.queued(sid), json!([]));
+    assert!(native.queued(sid).is_empty());
     native.set_queue(
         sid,
-        vec![json!({"turn_id":"one"}), json!({"turn_id":"two"})],
+        vec![turn(sid, "one"), turn(sid, "two")],
         Some(vis_engine::queue::Hold {
             reason: vis_engine::queue::HoldReason::TurnFailed,
             generation: 1,
             at: 7,
         }),
     );
-    assert_eq!(native.queued(sid)[1]["turn_id"], "two");
+    assert_eq!(native.queued(sid)[1].turn_id.as_str(), "two");
     assert_eq!(
         native.queue_paused(sid),
-        json!({"reason":"turn_failed","held":2,"gen":1,"at":7})
+        Some(QueuePaused {
+            r#gen: Some(1),
+            at: Some(7),
+            ..QueuePaused::new(QueuePauseReason::TurnFailed, 2)
+        })
     );
-    assert_eq!(native.queued("other"), json!([]));
+    assert!(native.queued("other").is_empty());
     native.set_queue(sid, vec![], None);
-    assert_eq!(native.queued(sid), json!([]));
-    assert_eq!(native.queue_paused(sid), Value::Null);
+    assert!(native.queued(sid).is_empty());
+    assert_eq!(native.queue_paused(sid), None);
 }
 
 // A client ignores each task event up to `tasks_seq`, because the rows contain it.

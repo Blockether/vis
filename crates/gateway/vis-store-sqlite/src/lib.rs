@@ -233,7 +233,10 @@ fn new_id(db: &Connection) -> Result<String> {
         .query_row([], |r| r.get(0))?)
 }
 
-fn json_col(r: &Row<'_>, column: &str) -> rusqlite::Result<Option<serde_json::Value>> {
+fn json_col<T: serde::de::DeserializeOwned>(
+    r: &Row<'_>,
+    column: &str,
+) -> rusqlite::Result<Option<T>> {
     let raw: Option<String> = r.get(column)?;
     raw.as_deref()
         .map(serde_json::from_str)

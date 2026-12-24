@@ -920,10 +920,6 @@ class _Renderer:
         agents = self.documents["agents.json"]["$defs"]
         if title != "AgentsModelPair" and node == agents["model_pair"]:
             return self.named("model_pair", "agents.json")
-        speech = self.gateway["$defs"]["speech_voices"]["properties"]
-        voice = speech["voices"]["items"]
-        if title in {"SpeechVoicesEngine", "SpeechVoicesVoicesItem"} and node == voice:
-            return self.typed_dict("SpeechVoiceLabel", voice)
         name = self.written(title)
         shape = _shape(node)
         if self.shapes.setdefault(title, shape) != shape:
@@ -1223,6 +1219,7 @@ _OPEN = {
     """,
     "The engine adds fields, so a client reads only the fields that it knows.": """
         gateway.json#/$defs/context_updated_payload/properties/utilization
+        gateway.json#/$defs/turn_utilization/properties/prompt_cache
     """,
     "Another standard owns this shape.": """
         gateway.json#/$defs/mcp_app_rpc_answer/oneOf/0/properties/result
@@ -1260,11 +1257,6 @@ _OPEN = {
         gateway.json#/$defs/client_lease/properties/extensions/properties/packages
         gateway.json#/$defs/decision_answer/properties/answers
         gateway.json#/$defs/decision_answer/properties/usage
-        gateway.json#/$defs/device_registered/properties/device
-        gateway.json#/$defs/device_registered/properties/push
-        gateway.json#/$defs/device_test/properties/results/items
-        gateway.json#/$defs/devices/properties/devices/items
-        gateway.json#/$defs/devices/properties/push
         gateway.json#/$defs/models_catalog/properties/models/items
         gateway.json#/$defs/provider_presets/properties/presets/items
         gateway.json#/$defs/router_fleet/properties/providers/items
@@ -1276,16 +1268,14 @@ _OPEN = {
         gateway.json#/$defs/session_resources/properties/resources/items
         gateway.json#/$defs/session_suggestions/items
         gateway.json#/$defs/setting/properties/editor_options
-        gateway.json#/$defs/settings/properties/lineage/items
-        gateway.json#/$defs/speech_voice/properties/voice
         gateway.json#/$defs/step_block/properties/render_segments
         gateway.json#/$defs/step_block/properties/result_detail
         gateway.json#/$defs/step_error/properties/data
         gateway.json#/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items
+        gateway.json#/$defs/turn/properties/llm_routing_trace/anyOf/0/items
         gateway.json#/$defs/turn_queued_deleted_payload/properties/attachments/items
         gateway.json#/$defs/view_requests/properties/requests/items
         provider.json#/$defs/limit_row/properties/subject
-        provider.json#/$defs/report/properties/error/properties/data
     """,
 }
 

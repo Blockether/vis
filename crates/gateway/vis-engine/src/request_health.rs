@@ -8,6 +8,7 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
+use vis_contract::gateway::TurnUtilization;
 use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, ExactInputCount, Message, MessageKind, Role, Route,
@@ -600,21 +601,21 @@ pub fn health(
     health
 }
 
-pub fn utilization(health: &Value, input: u64, total: u64) -> Value {
-    let Some(limit) = health["model_input_limit"]
-        .as_u64()
-        .filter(|n| *n > 0 && input > 0)
-    else {
-        return Value::Null;
-    };
-    let mut view = json!({"last_request_tokens":input,"turn_total_tokens":total,
-        "auto_compress_above":health["budget_tokens"],"model_input_limit":limit,
-        "saturation":(100.0 * input as f64 / limit as f64).round() as u64,
-        "headroom_tokens":limit.saturating_sub(input)});
-    if let Some(cache) = health.get("prompt_cache") {
-        view["prompt_cache"] = cache.clone();
-    }
-    view
+/// The context use that a stored request health and its measured input tell. `None` without a
+/// measurement or a known limit.
+pub fn utilization(health: &Value, input: u64, total: u64) -> Option<TurnUtilization> {
+    let number = |key: &str| health.get(key).and_then(Value::as_u64);
+    let limit = number("model_input_limit").filter(|limit| *limit > 0 && input > 0)?;
+    let saturation = (100.0 * input as f64 / limit as f64).round() as u64;
+    let headroom = limit.saturating_sub(input);
+    Some(TurnUtilization {
+        auto_compress_above: number("budget_tokens"),
+        prompt_cache: health
+            .get("prompt_cache")
+            .and_then(Value::as_object)
+            .cloned(),
+        ..TurnUtilization::new(input, total, limit, saturation, headroom)
+    })
 }
 
 #[cfg(test)]

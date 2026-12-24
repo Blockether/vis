@@ -1,6 +1,5 @@
 //! The automations of the store, on its worker.
 use super::{NativeStore, db};
-use serde_json::json;
 use std::collections::BTreeMap;
 use vis_contract::{
     automations::{
@@ -8,6 +7,7 @@ use vis_contract::{
         RunStatus,
     },
     content::{Block, BlockError},
+    gateway::StepError,
 };
 use vis_gateway_core::{
     automation::{Declared, RunFilter, owned_definition},
@@ -127,19 +127,19 @@ impl NativeStore {
         outcome: Result<String, String>,
     ) -> StoreFuture<'_, bool> {
         self.call(move |w| {
-            let (status, block) = match outcome {
+            let (status, block, error) = match outcome {
                 Ok(markdown) => {
                     let id = format!("{turn}:answer");
-                    (db::TurnStatus::Done, Block::Prose { id, markdown })
+                    (db::TurnStatus::Done, Block::Prose { id, markdown }, None)
                 }
                 Err(message) => {
                     let id = format!("{turn}:error");
+                    let reason = StepError::new(message.as_str());
                     let mut error = BlockError::new(id, "automation_failed".into(), message);
                     error.retryable = Some(false);
-                    (db::TurnStatus::Error, error.into())
+                    (db::TurnStatus::Error, error.into(), Some(reason))
                 }
             };
-            let error = matches!(block, Block::Error(_)).then(|| json!(block));
             w.db.turn_finish_run(
                 &turn,
                 &attempt,
@@ -147,7 +147,7 @@ impl NativeStore {
                     status: Some(status),
                     iteration_count: Some(1),
                     duration_ms: Some(duration),
-                    content: Some(json!([block])),
+                    content: Some(vec![block]),
                     error,
                     ..Default::default()
                 },

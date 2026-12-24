@@ -1,13 +1,21 @@
 //! The client features that a server definition turns on: roots and sampling.
 
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 use std::{
     future::poll_fn,
     sync::Arc,
     task::{Poll, Waker},
 };
 use vis_codec::lock::Lock;
-use vis_gateway_core::{mcp::CallInput, ports::Clock};
+use vis_contract::{
+    config::McpServer,
+    foreign::{self, fields, filled},
+};
+use vis_gateway_core::{
+    mcp::{CallInput, rpc::Message},
+    ports::Clock,
+};
 
 /// How long a call waits for a server to read roots that changed.
 const ROOTS_GRACE_MS: u64 = 500;
@@ -22,6 +30,28 @@ pub(crate) struct Features {
     clock: Arc<dyn Clock>,
 }
 
+/// What the client tells a server that it can do.
+#[derive(Serialize)]
+pub(crate) struct Capabilities {
+    elicitation: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roots: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sampling: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) extensions: Option<Value>,
+}
+
+/// The answer of the person to a form.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct FormAnswer {
+    #[serde(deserialize_with = "filled")]
+    pub(crate) action: Option<String>,
+    #[serde(deserialize_with = "fields")]
+    pub(crate) content: Option<Map<String, Value>>,
+}
+
 /// One list for each connection: with calls from two sessions at the same
 /// time, the server sees the list of the newest call.
 #[derive(Default)]
@@ -34,30 +64,22 @@ struct Roots {
 impl Features {
     /// Roots default to on for a stdio server only: a remote server has no use
     /// for local paths. Sampling defaults to off.
-    pub(crate) fn new(spec: &Value, clock: Arc<dyn Clock>) -> Arc<Self> {
-        let option = |key: &str, default: bool| match spec.get(key) {
-            None | Some(Value::Null) => default,
-            Some(value) => *value == true,
-        };
-        let stdio = spec.get("transport").and_then(Value::as_str) == Some("stdio");
+    pub(crate) fn new(spec: &McpServer, clock: Arc<dyn Clock>) -> Arc<Self> {
+        let roots = spec.roots.unwrap_or_else(|| spec.stdio().is_some());
         Arc::new(Self {
-            roots: option("roots", stdio).then(Lock::default),
-            sampling: option("sampling", false),
+            roots: roots.then(Lock::default),
+            sampling: spec.sampling == Some(true),
             clock,
         })
     }
 
-    pub(crate) fn capabilities(&self) -> Value {
-        let mut capabilities = json!({"elicitation":{"form":{}}});
-        if let Some(fields) = capabilities.as_object_mut() {
-            if self.roots.is_some() {
-                fields.insert("roots".into(), json!({"listChanged":true}));
-            }
-            if self.sampling {
-                fields.insert("sampling".into(), json!({}));
-            }
+    pub(crate) fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            elicitation: json!({"form":{}}),
+            roots: self.roots.as_ref().map(|_| json!({"listChanged":true})),
+            sampling: self.sampling.then(|| json!({})),
+            extensions: None,
         }
-        capabilities
     }
 
     /// Whether the client declared the input request `method`.
@@ -70,17 +92,11 @@ impl Features {
         }
     }
 
-    /// Whether `frame` is a request for an input that only a call with a
+    /// Whether `message` is a request for an input that only a call with a
     /// person can give.
-    pub(crate) fn person_input(&self, frame: &Value) -> bool {
-        frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
-            && frame
-                .get("method")
-                .and_then(Value::as_str)
-                .is_some_and(|method| method == ELICITATION || method == SAMPLING && self.sampling)
-            && frame
-                .get("id")
-                .is_some_and(|id| id.is_string() || id.is_number())
+    pub(crate) fn person_input(&self, message: &Message) -> bool {
+        let method = message.request().map(|(method, _)| method);
+        method == Some(ELICITATION) || method == Some(SAMPLING) && self.sampling
     }
 
     /// The result of `roots/list`, or `None` when the client has no roots.
@@ -133,12 +149,12 @@ pub(crate) fn refused_sampling(id: &Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":-1,"message":"User rejected sampling request"}})
 }
 
-/// The reply of the calling turn to the person input `frame`: a form answer
+/// The reply of the calling turn to the person input `message`: a form answer
 /// for an elicitation, or a model answer that the person allowed.
-pub(crate) async fn answer(input: &dyn CallInput, mut frame: Value) -> Value {
-    let id = frame.get("id").cloned().unwrap_or_default();
-    let params = frame.get_mut("params").map(Value::take).unwrap_or_default();
-    if frame.get("method").and_then(Value::as_str) == Some(SAMPLING) {
+pub(crate) async fn answer(input: &dyn CallInput, mut message: Message) -> Value {
+    let params = message.params.take();
+    let (method, id) = message.request().unwrap_or(("", &Value::Null));
+    if method == SAMPLING {
         let result = if params.is_object() {
             input.sample(params).await.unwrap_or_default()
         } else {
@@ -147,17 +163,15 @@ pub(crate) async fn answer(input: &dyn CallInput, mut frame: Value) -> Value {
         return if result.is_object() {
             json!({"jsonrpc":"2.0","id":id,"result":result})
         } else {
-            refused_sampling(&id)
+            refused_sampling(id)
         };
     }
     let mut answer = input
         .form(params)
         .await
         .unwrap_or_else(|_| json!({"action":"cancel"}));
-    if !matches!(
-        answer.get("action").and_then(Value::as_str),
-        Some("accept" | "decline" | "cancel")
-    ) {
+    let action = foreign::view::<FormAnswer>(&answer).action;
+    if !matches!(action.as_deref(), Some("accept" | "decline" | "cancel")) {
         answer = json!({"action":"cancel"});
     }
     json!({"jsonrpc":"2.0","id":id,"result":answer})
@@ -171,7 +185,9 @@ mod tests {
     #[test]
     fn a_read_before_the_wait_counts() {
         let clock = Arc::new(ManualClock::default());
-        let features = Features::new(&json!({"transport":"stdio"}), clock);
+        let server = json!({"transport":"stdio","command":"fixture"});
+        let server = McpServer::read(&server).expect("a definition");
+        let features = Features::new(&server, clock);
         features.read_roots();
         let before = features.set_roots(vec![json!("new")]).expect("a new list");
         assert_eq!(features.read_roots(), Some(json!({"roots":["new"]})));

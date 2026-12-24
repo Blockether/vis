@@ -2,7 +2,7 @@
 use super::{id, now, webhook};
 use crate::{
     ApiError, Gateway,
-    devices::{Alert, answer_banner},
+    devices::{Alert, AlertData, answer_banner},
     services::ApiFuture,
 };
 use serde_json::{Value, json};
@@ -94,10 +94,13 @@ async fn push(g: &Gateway, name: &str, run: &Run) -> Result<(), ApiError> {
             .or(run.error.as_deref())
             .or(run.reason.as_deref());
         let (title, body) = answer_banner(Some(name), answer, is_failed);
-        let mut data = json!({"type":"automation.run","automation_id":run.automation_id,"run_id":run.id,"status":run.status,"gateway_id":g.instance_id()});
-        if let Some(session_id) = &run.session_id {
-            data["session_id"] = json!(session_id);
-        }
+        let data = AlertData::AutomationRun {
+            automation_id: run.automation_id.clone(),
+            run_id: run.id.clone(),
+            status: run.status,
+            gateway_id: g.instance_id().to_owned(),
+            session_id: run.session_id.clone(),
+        };
         let alert = Alert { title, body, data };
         for mut device in devices.devices().await? {
             if let Ok(verdict) = sender.send(device.clone(), alert.clone()).await {

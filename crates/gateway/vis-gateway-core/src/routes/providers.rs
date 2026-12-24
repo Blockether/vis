@@ -1,8 +1,10 @@
-use super::common::{field, invalid, path_id, with_account};
+use super::common::{invalid, path_id, with_account};
 use crate::{
-    Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Params, Request, Response,
     services::{ApiFuture, ProviderOp},
+    views::{Sent, fields},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub(super) const ROUTES: super::Area = &[
@@ -116,38 +118,22 @@ fn dispatch<'a>(
         let account = p.get("account-id").map(account_id).transpose()?;
         let provider = p.get("provider-id").map(|_| path_id(p, "provider-id"));
         let input = match op {
-            ProviderOp::AddAccount => {
-                json!({"label": label(field(&req.body_json().await?, "label"))?})
-            }
-            ProviderOp::Add => {
-                let body = req.body_json().await?;
-                let id = nonblank(&body["id"])
-                    .ok_or_else(|| invalid("id must be a non-blank provider id"))?;
-                let base = nonblank(&body["base_url"])
-                    .map(|url| url.trim_end_matches('/'))
-                    .filter(|url| !url.is_empty());
-                let mut entry = json!({"id": id, "base_url": base});
-                for key in ["api_style", "models"] {
-                    if let Some(value) = body.get(key) {
-                        entry[key] = value.clone();
-                    }
-                }
-                entry
-            }
-            ProviderOp::AuthComplete | ProviderOp::AuthPoll | ProviderOp::AuthCancel => {
-                auth_input(req, op == ProviderOp::AuthComplete).await?
+            ProviderOp::AddAccount => json!({"label": label(fields(req.body_json().await?))?}),
+            ProviderOp::Add => new_provider(fields(req.body_json().await?))?,
+            ProviderOp::AuthComplete => auth_answer(req, fields(req.body_json().await?))?,
+            ProviderOp::AuthPoll | ProviderOp::AuthCancel => {
+                let body: AuthBody = fields(req.body_json().await?);
+                json!({"flow_id": flow(req, body.flow_id)})
             }
             ProviderOp::ResetCredits => {
-                let body = req.body_json().await?;
-                json!({"account_id":body["account_id"],"idempotency_key":body["idempotency_key"]})
+                let body: ResetBody = fields(req.body_json().await?);
+                json!({"account_id": body.account_id, "idempotency_key": body.idempotency_key})
             }
-            ProviderOp::Select => router_patch(req.body_json().await?)?,
+            ProviderOp::Select => router_patch(fields(req.body_json().await?))?,
             ProviderOp::AuthStart | ProviderOp::Logout => {
-                let body = req.body_json().await?;
-                match body.get("purpose") {
-                    None | Some(Value::Null) => Value::Null,
-                    Some(purpose) => json!({"purpose": purpose}),
-                }
+                let body: PurposeBody = fields(req.body_json().await?);
+                let purpose = body.purpose;
+                purpose.map_or(Value::Null, |purpose| json!({"purpose": purpose}))
             }
             _ => Value::Null,
         };
@@ -164,46 +150,102 @@ fn dispatch<'a>(
     })
 }
 
-/// The input of an auth flow step. Completing a flow also takes the pasted answer.
-async fn auth_input(req: &Request, complete: bool) -> Result<Value, crate::ApiError> {
-    let body = req.body_json().await?;
-    let flow = field(&body, "flow_id")
-        .as_str()
-        .map(str::to_owned)
-        .or_else(|| req.query_str("flow_id"));
-    if !complete {
-        return Ok(json!({"flow_id": flow}));
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LabelBody {
+    label: Sent<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ProviderBody {
+    id: Sent<String>,
+    base_url: Sent<String>,
+    #[serde(deserialize_with = "given")]
+    api_style: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    models: Option<Value>,
+}
+
+/// One step of a sign-in. The answer of the person has the name that its page shows.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AuthBody {
+    flow_id: Sent<String>,
+    redirect_url: Sent<String>,
+    api_key: Sent<String>,
+    code: Sent<String>,
+    confirm: Sent<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ResetBody {
+    account_id: Value,
+    idempotency_key: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PurposeBody {
+    purpose: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RouterBody {
+    role: Sent<String>,
+    provider: Sent<String>,
+    setting: Value,
+    value: Value,
+}
+
+/// A value that the provider host checks. Null is not absent.
+fn given<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(from).map(Some)
+}
+
+fn new_provider(body: ProviderBody) -> Result<Value, ApiError> {
+    let id = body.id.text();
+    let id = id.ok_or_else(|| invalid("id must be a non-blank provider id"))?;
+    let base = body.base_url.text().map(|url| url.trim_end_matches('/'));
+    let mut entry = json!({"id": id, "base_url": base.filter(|url| !url.is_empty())});
+    if let Some(style) = body.api_style {
+        entry["api_style"] = style;
     }
-    let input = ["redirect_url", "api_key", "code"]
-        .iter()
-        .find_map(|k| field(&body, k).as_str())
-        .map(str::to_owned)
+    if let Some(models) = body.models {
+        entry["models"] = models;
+    }
+    Ok(entry)
+}
+
+fn flow(req: &Request, sent: Sent<String>) -> Option<String> {
+    sent.into_value().or_else(|| req.query_str("flow_id"))
+}
+
+/// The end of a sign-in, with the pasted answer.
+fn auth_answer(req: &Request, body: AuthBody) -> Result<Value, ApiError> {
+    let answer = [body.redirect_url, body.api_key, body.code]
+        .into_iter()
+        .find_map(Sent::into_value)
         .or_else(|| req.query_str("redirect_url"));
-    let confirm = body
-        .get("confirm")
-        .filter(|answer| !answer.is_null())
-        .map(|answer| {
-            answer
-                .as_str()
-                .filter(|answer| matches!(*answer, "same" | "new"))
-                .ok_or_else(|| invalid("confirm must be same or new"))
-        })
-        .transpose()?;
-    let mut out = serde_json::Map::new();
-    out.insert("flow_id".into(), json!(flow));
-    out.insert("input".into(), json!(input));
-    if let Some(answer) = confirm {
-        out.insert("confirm".into(), json!(answer));
+    let mut input = json!({"flow_id": flow(req, body.flow_id), "input": answer});
+    match body.confirm {
+        Sent::Absent | Sent::Null => {}
+        Sent::Value(confirm) if matches!(confirm.as_str(), "same" | "new") => {
+            input["confirm"] = json!(confirm);
+        }
+        Sent::Value(_) | Sent::Wrong => return Err(invalid("confirm must be same or new")),
     }
-    Ok(Value::Object(out))
+    Ok(input)
 }
 
 /// A Vis account id: a lowercase UUID. Any other text names no account.
-fn account_id(id: &str) -> Result<String, crate::ApiError> {
+fn account_id(id: &str) -> Result<String, ApiError> {
     if vis_codec::id::is_uuid(id) && !id.bytes().any(|b| b.is_ascii_uppercase()) {
         Ok(id.to_owned())
     } else {
-        Err(crate::ApiError::new(
+        Err(ApiError::new(
             404,
             "unknown-account",
             "The provider has no account with this id.",
@@ -213,25 +255,21 @@ fn account_id(id: &str) -> Result<String, crate::ApiError> {
 
 /// An account label: up to 64 characters, not blank, without `/` or `@`,
 /// so pin text `provider@label/model` stays plain.
-fn label(value: &Value) -> Result<&str, crate::ApiError> {
-    value
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.chars().count() <= 64 && !s.contains(['/', '@']))
+fn label(body: LabelBody) -> Result<String, ApiError> {
+    body.label
+        .text()
+        .filter(|s| s.chars().count() <= 64 && !s.contains(['/', '@']))
+        .map(str::to_owned)
         .ok_or_else(|| invalid("label must be 1 to 64 characters without / or @"))
 }
 
-fn nonblank(value: &Value) -> Option<&str> {
-    value.as_str().map(str::trim).filter(|s| !s.is_empty())
-}
-
-fn router_patch(body: Value) -> Result<Value, crate::ApiError> {
-    if body["role"] != "thinking" {
+fn router_patch(body: RouterBody) -> Result<Value, ApiError> {
+    if body.role.value().map(String::as_str) != Some("thinking") {
         return Err(invalid("Use model_routing in settings to choose models."));
     }
-    let provider = nonblank(&body["provider"])
-        .ok_or_else(|| invalid("provider must be a non-blank string"))?;
+    let provider = body.provider.text();
+    let provider = provider.ok_or_else(|| invalid("provider must be a non-blank string"))?;
     Ok(
-        json!({"role":"thinking","provider":provider,"setting":body["setting"],"value":body["value"]}),
+        json!({"role": "thinking", "provider": provider, "setting": body.setting, "value": body.value}),
     )
 }

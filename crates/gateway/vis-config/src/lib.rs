@@ -16,6 +16,7 @@ mod legacy;
 mod notices;
 mod patterns;
 mod providers;
+mod sandbox;
 mod schema;
 pub mod settings;
 pub mod yaml;
@@ -27,6 +28,7 @@ pub use files::{
 pub use legacy::model_key;
 pub use notices::{Notice, Severity, report, root_alias_valid};
 pub use providers::{Command, ConfiguredModel, ConfiguredProvider, ProviderConfig};
+pub use sandbox::Sandboxes;
 pub use schema::{Problem, distribution_runtime, validate, validate_setting_value};
 
 pub use settings::SettingSpec;

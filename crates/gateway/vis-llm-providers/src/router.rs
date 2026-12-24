@@ -1,8 +1,16 @@
 //! Pure fleet selection, probe decisions and request health.
-use crate::catalog::{Model, offered, offered_models};
-use crate::presets::preset;
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use crate::catalog::{Model, ModelDetail, offered, offered_models};
+use crate::presets::{ApiStyle, preset};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, VecDeque},
+};
+use vis_contract::{
+    foreign::{count, view},
+    provider::{AuthState, AuthStatus, LimitsReport, ProviderAccount},
+};
 
 pub const HEALTH_WINDOW_MS: u64 = 60_000;
 pub const MAX_ROUTE_WAIT_MS: u64 = 30_000;
@@ -257,10 +265,18 @@ pub enum Probe {
 /// not hold: the next read shows whether the person repaired it.
 pub const VERDICT_FRESH_MS: u64 = crate::limits::REFRESH_MS;
 
+/// What a check of a provider depends on. Another key asks for a new check.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ProbeKey {
+    pub base_url: Option<String>,
+    pub style: Option<ApiStyle>,
+    pub models: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 struct Verdict {
-    definition: Value,
-    status: Value,
+    key: ProbeKey,
+    status: AuthStatus,
     checked_ms: u64,
 }
 
@@ -268,31 +284,29 @@ struct Verdict {
 pub struct ProbeCache(BTreeMap<String, Verdict>);
 
 impl ProbeCache {
-    /// A definition is comparable provider data, with opaque functions replaced by a stable marker.
-    /// It must not include plaintext credentials.
-    pub fn needs_probe(&self, id: &str, definition: &Value, mode: Probe, now_ms: u64) -> bool {
-        let known = self.0.get(id).filter(|v| v.definition == *definition);
+    pub fn needs_probe(&self, id: &str, key: &ProbeKey, mode: Probe, now_ms: u64) -> bool {
+        let known = self.0.get(id).filter(|v| v.key == *key);
         match mode {
             Probe::Live => true,
             Probe::Cached => false,
             Probe::Changed => known.is_none(),
             Probe::Recent => !known.is_some_and(|v| {
-                v.status["auth_state"] == "verified"
+                v.status.auth_state == AuthState::Verified
                     && now_ms.saturating_sub(v.checked_ms) < VERDICT_FRESH_MS
             }),
         }
     }
-    pub fn record(&mut self, id: String, definition: Value, status: Value, now_ms: u64) {
+    pub fn record(&mut self, id: String, key: ProbeKey, status: AuthStatus, now_ms: u64) {
         self.0.insert(
             id,
             Verdict {
-                definition,
+                key,
                 status,
                 checked_ms: now_ms,
             },
         );
     }
-    pub fn cached(&self, id: &str) -> Option<&Value> {
+    pub fn cached(&self, id: &str) -> Option<&AuthStatus> {
         self.0.get(id).map(|v| &v.status)
     }
     pub fn forget(&mut self, id: &str) {
@@ -303,42 +317,76 @@ impl ProbeCache {
     }
 }
 
-pub fn fleet_row(
-    p: &Provider,
-    root: Option<&Pick>,
-    fallback: Option<&Pick>,
-    status: &Value,
-    limits: &Value,
-) -> Value {
-    let preset = preset(&p.id);
-    let root = root.filter(|v| v.provider == p.id);
-    let fallback = fallback.filter(|v| v.provider == p.id);
-    let managed = p.managed || p.shared.is_some();
-    let auth_kind = if p.shared.is_some() {
-        "managed"
-    } else {
-        preset.map_or(if managed { "managed" } else { "api-key" }, |p| {
-            p.auth.wire()
-        })
+/// One provider of the fleet, as clients see it.
+#[derive(Debug, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clients read three separate facts"
+)]
+pub struct FleetRow<'a> {
+    pub id: &'a str,
+    pub label: &'a str,
+    pub is_managed: bool,
+    pub auth_kind: &'static str,
+    pub base_url: Option<&'a str>,
+    pub models: Vec<&'a str>,
+    pub model_details: Vec<ModelDetail<'a>>,
+    pub is_default: bool,
+    pub default_model: Option<&'a str>,
+    pub is_fallback: bool,
+    pub fallback_model: Option<&'a str>,
+    pub reasoning_level: Option<&'a str>,
+    pub reasoning_effort: Option<&'a str>,
+    pub status: Cow<'a, AuthStatus>,
+    pub limits: Cow<'a, LimitsReport>,
+    /// Only a provider of this machine has accounts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Vec<ProviderAccount>>,
+}
+
+pub fn fleet_row<'a>(
+    p: &'a Provider,
+    root: Option<&'a Pick>,
+    fallback: Option<&'a Pick>,
+    status: Cow<'a, AuthStatus>,
+    limits: Cow<'a, LimitsReport>,
+) -> FleetRow<'a> {
+    let preset = preset(&p.id).copied();
+    let default_model = root.filter(|v| v.provider == p.id);
+    let fallback_model = fallback.filter(|v| v.provider == p.id);
+    let is_managed = p.managed || p.shared.is_some();
+    let auth_kind = match preset {
+        Some(preset) if p.shared.is_none() => preset.auth.wire(),
+        None if !is_managed => "api-key",
+        _ => "managed",
     };
-    let default_status;
-    let status = if let Some(detail) = &p.shared {
-        default_status =
-            json!({"is_authenticated":false,"auth_state":"unverified","detail":detail});
-        &default_status
-    } else {
-        status
+    let status = match &p.shared {
+        Some(detail) => Cow::Owned(AuthStatus {
+            detail: Some(detail.clone()),
+            ..AuthStatus::new(AuthState::Unverified, false)
+        }),
+        None => status,
     };
-    let offered = offered_models(preset.copied(), &p.models);
-    let model_details: Vec<_>=offered.iter().map(|m|preset.map_or_else(||json!({"name":m.name,"is_reasoning_effort_configurable":m.effort_configurable.unwrap_or_default(),"reasoning_effort_options":m.effort_options,"verbosity_style":null,"thinking_display_style":null,"modalities":{"input":m.inputs(),"output":m.output_modalities}}),|preset|m.detail(*preset))).collect();
-    let names: Vec<_> = offered.iter().map(|m| &m.name).collect();
-    let mut row = json!({"id":p.id,"label":p.label,"is_managed":managed,"auth_kind":auth_kind,"base_url":p.base_url.as_deref().or_else(||preset.map(|p|p.base_url)),
-        "models":names,"model_details":null,
-        "is_default":root.is_some(),"default_model":root.map(|p|&p.model),"is_fallback":fallback.is_some(),"fallback_model":fallback.map(|p|&p.model),
-        "reasoning_level":p.reasoning_level,"reasoning_effort":p.reasoning_effort,"status":status,"limits":limits});
-    // `json!` copies each value. A catalog can have hundreds of models: move them.
-    row["model_details"] = Value::Array(model_details);
-    row
+    let offered = offered_models(preset, &p.models);
+    let base_url = p.base_url.as_deref();
+    FleetRow {
+        id: &p.id,
+        label: &p.label,
+        is_managed,
+        auth_kind,
+        base_url: base_url.or_else(|| preset.map(|preset| preset.base_url)),
+        models: offered.iter().map(|m| m.name.as_str()).collect(),
+        model_details: offered.iter().map(|m| m.detail(preset)).collect(),
+        is_default: default_model.is_some(),
+        default_model: default_model.map(|pick| pick.model.as_str()),
+        is_fallback: fallback_model.is_some(),
+        fallback_model: fallback_model.map(|pick| pick.model.as_str()),
+        reasoning_level: p.reasoning_level.as_deref(),
+        reasoning_effort: p.reasoning_effort.as_deref(),
+        status,
+        limits,
+        accounts: None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -403,22 +451,33 @@ impl Default for Breaker {
 impl Breaker {
     /// Read the validated `router:` block. Absent keys keep their defaults.
     #[must_use]
-    pub fn overlay(mut self, router: &Value) -> Self {
-        let number = |key: &str| router.get(key).and_then(Value::as_u64).filter(|n| *n > 0);
-        if let Some(n) = number("failure_threshold").and_then(|n| usize::try_from(n).ok()) {
-            self.failure_threshold = n;
+    pub fn overlay(self, router: &Value) -> Self {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Options {
+            #[serde(deserialize_with = "count")]
+            failure_threshold: Option<u64>,
+            #[serde(deserialize_with = "count")]
+            recovery_ms: Option<u64>,
+            #[serde(deserialize_with = "count")]
+            cooldown_ms: Option<u64>,
+            #[serde(deserialize_with = "count")]
+            window_ms: Option<u64>,
+            #[serde(deserialize_with = "count")]
+            max_wait_ms: Option<u64>,
         }
-        for (key, slot) in [
-            ("recovery_ms", &mut self.recovery_ms),
-            ("cooldown_ms", &mut self.cooldown_ms),
-            ("window_ms", &mut self.window_ms),
-            ("max_wait_ms", &mut self.max_wait_ms),
-        ] {
-            if let Some(n) = number(key) {
-                *slot = n;
-            }
+        let options: Options = view(router);
+        let or = |count: Option<u64>, default| count.filter(|n| *n > 0).unwrap_or(default);
+        let failures = options.failure_threshold.filter(|n| *n > 0);
+        Self {
+            failure_threshold: failures
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(self.failure_threshold),
+            recovery_ms: or(options.recovery_ms, self.recovery_ms),
+            cooldown_ms: or(options.cooldown_ms, self.cooldown_ms),
+            window_ms: or(options.window_ms, self.window_ms),
+            max_wait_ms: or(options.max_wait_ms, self.max_wait_ms),
         }
-        self
     }
 }
 

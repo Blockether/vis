@@ -2,10 +2,14 @@
 
 mod automations;
 
-use crate::{Options, argument, build_id, discovery, nonblank, release_version};
+use crate::{Options, argument, discovery, nonblank, release_version};
 use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request, Uri, body::Bytes};
 use hyper_util::rt::TokioIo;
+use serde::{
+    Deserialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use serde_json::{Value, json};
 use std::{
     env, fs, io,
@@ -19,23 +23,94 @@ use vis_cli::{Arguments, GatewayClient, GatewayCommand, Globals, Output};
 use vis_codec::id::is_uuid;
 
 mod media;
+mod peer;
+
+use peer::{Lease, Peer, Stopping, build_label};
 
 /// The wire protocol of this client. It is the protocol of the gateway in this binary.
 pub(crate) const PROTOCOL: i64 = 26;
 
-fn http_error(status: hyper::StatusCode, value: &Value) -> io::Error {
-    let error = value.get("error").unwrap_or(value);
-    let message = error["message"]
-        .as_str()
-        .or_else(|| error.as_str())
-        .unwrap_or("request failed");
+/// The time that the gateway gets for an answer.
+const QUICK: Duration = Duration::from_millis(1_500);
+/// The same for work that can take longer, such as a call to a provider.
+const SLOW: Duration = Duration::from_secs(30);
+const ANSWER_LIMIT: usize = 2_000_000;
+
+/// The error in an answer: a text, or an object with a message.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Problem {
+    Text(String),
+    Full { message: String },
+}
+
+impl Problem {
+    fn message(&self) -> &str {
+        match self {
+            Self::Text(message) | Self::Full { message } => message,
+        }
+    }
+}
+
+/// The body of an answer that is no success.
+#[derive(Deserialize)]
+struct Refusal {
+    error: Problem,
+}
+
+/// The message in an answer that is no success.
+pub(crate) fn refusal(answer: &Value) -> Option<String> {
+    let refusal = Refusal::deserialize(answer).ok()?;
+    Some(refusal.error.message().to_owned())
+}
+
+/// Text for one part of a URL.
+pub(crate) fn escaped(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            text.push(char::from(b));
+        } else {
+            let _ = write!(text, "%{b:02X}");
+        }
+    }
+    text
+}
+
+fn http_error(status: hyper::StatusCode, problem: Option<&Problem>) -> io::Error {
+    let message = problem.map_or("request failed", Problem::message);
     io::Error::other(format!("Gateway HTTP {status}: {message}"))
+}
+
+/// Read an answer. An empty one reads as null.
+fn read<T: DeserializeOwned>(body: &[u8]) -> io::Result<T> {
+    let body = if body.is_empty() { b"null" } else { body };
+    serde_json::from_slice(body).map_err(|error| {
+        io::Error::other(if error.is_data() {
+            format!("This client cannot read the answer of the gateway: {error}")
+        } else {
+            "The gateway did not return JSON.".into()
+        })
+    })
 }
 
 struct Reply {
     status: hyper::StatusCode,
     body: Bytes,
     media: Option<String>,
+}
+
+impl Reply {
+    /// The body of a success.
+    fn accepted(self) -> io::Result<Bytes> {
+        if self.status.is_success() {
+            return Ok(self.body);
+        }
+        let refusal: Option<Refusal> = serde_json::from_slice(&self.body).ok();
+        let problem = refusal.map(|refusal| refusal.error);
+        Err(http_error(self.status, problem.as_ref()))
+    }
 }
 
 pub(crate) struct Client {
@@ -125,54 +200,82 @@ impl Endpoint {
         format!("http://{}{}", self.authority, self.prefix)
     }
 
-    fn health(&self) -> io::Result<Value> {
-        let data = self.request(Method::GET, "/healthz", None)?;
-        if data["status"] != "ok"
-            || (self.local_pid.is_some()
-                && (data["pid"].as_i64() != self.local_pid || data["secret_match"] != true))
-        {
+    fn health(&self) -> io::Result<Peer> {
+        let peer: Peer = self.get("/healthz")?;
+        let is_expected =
+            self.local_pid.is_none() || (peer.pid == self.local_pid && peer.secret_match);
+        if peer.status != "ok" || !is_expected {
             return Err(io::Error::other(
                 "The listener did not confirm the gateway identity.",
             ));
         }
-        Ok(data)
+        Ok(peer)
+    }
+
+    fn status(&self) -> io::Result<Peer> {
+        self.get("/v1/admin/status")
+    }
+
+    /// Tell the gateway about this process, so that it stays up. Gives the id of the client.
+    fn register(&self) -> io::Result<String> {
+        let mut client = json!({"kind": "cli-client"});
+        if self.local_pid.is_some() {
+            client["pid"] = json!(process::id());
+        }
+        let lease: Lease = self.request(Method::POST, "/v1/clients", Some(client))?;
+        Some(lease.client_id)
+            .filter(|id| is_uuid(id))
+            .ok_or_else(|| io::Error::other("The gateway did not return a client ID."))
+    }
+
+    fn release(&self, client: &str) {
+        let path = format!("/v1/clients/{client}");
+        let _ = self.request::<IgnoredAny>(Method::DELETE, &path, None);
     }
 
     /// A new daemon answers health before its store is open. Wait for the store.
     fn await_ready(&self, limit: Duration) -> io::Result<()> {
         let deadline = Instant::now() + limit;
         loop {
-            let Reply { status, body, .. } = self.exchange(
+            let reply = self.exchange(
                 Method::GET,
                 "/readyz",
                 None,
-                Duration::from_millis(1_500),
-                2_000_000,
+                QUICK,
+                ANSWER_LIMIT,
                 "application/json",
             )?;
-            if status.is_success() {
-                return Ok(());
-            }
-            if status != hyper::StatusCode::SERVICE_UNAVAILABLE || Instant::now() >= deadline {
-                return Err(http_error(
-                    status,
-                    &serde_json::from_slice(&body).unwrap_or_default(),
-                ));
+            if reply.status != hyper::StatusCode::SERVICE_UNAVAILABLE || Instant::now() >= deadline
+            {
+                return reply.accepted().map(drop);
             }
             thread::sleep(Duration::from_millis(100));
         }
     }
 
-    fn request(&self, method: Method, path: &str, body: Option<Value>) -> io::Result<Value> {
-        let reply = self.raw_request(
-            method,
-            path,
-            body.map(|v| ("application/json", Bytes::from(v.to_string()))),
-            Duration::from_millis(1_500),
-            2_000_000,
-        )?;
-        serde_json::from_slice(&reply)
-            .map_err(|_| io::Error::other("The gateway did not return JSON."))
+    fn get<T: DeserializeOwned>(&self, path: &str) -> io::Result<T> {
+        self.request(Method::GET, path, None)
+    }
+
+    /// Call the gateway and read its answer. `T` is `IgnoredAny` when the answer says nothing.
+    fn request<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> io::Result<T> {
+        self.request_for(QUICK, method, path, body)
+    }
+
+    fn request_for<T: DeserializeOwned>(
+        &self,
+        timeout: Duration,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> io::Result<T> {
+        let body = body.map(|body| ("application/json", Bytes::from(body.to_string())));
+        read(&self.raw_request(method, path, body, timeout, ANSWER_LIMIT)?)
     }
 
     fn raw_request(
@@ -183,15 +286,8 @@ impl Endpoint {
         timeout: Duration,
         limit: usize,
     ) -> io::Result<Bytes> {
-        let Reply { status, body, .. } =
-            self.exchange(method, path, body, timeout, limit, "application/json")?;
-        if !status.is_success() {
-            return Err(http_error(
-                status,
-                &serde_json::from_slice(&body).unwrap_or_default(),
-            ));
-        }
-        Ok(body)
+        self.exchange(method, path, body, timeout, limit, "application/json")?
+            .accepted()
     }
 
     fn exchange(
@@ -324,23 +420,28 @@ impl<'a> Target<'a> {
             .join(format!("{}{suffix}", self.key))
     }
 
-    fn discover(&self) -> io::Result<Option<(Endpoint, Value)>> {
-        let entry = discovery::Registry::read(&self.path(".json"));
-        let (Some(pid), Some(host), Some(port), Some(secret), Some(db)) = (
-            entry["pid"].as_i64(),
-            entry["host"].as_str(),
-            entry["port"].as_u64().and_then(|p| u16::try_from(p).ok()),
-            entry["secret"].as_str(),
-            entry["db"].as_str(),
-        ) else {
+    fn entry(&self) -> Option<discovery::Entry> {
+        discovery::read(&self.path(".json"))
+    }
+
+    fn discover(&self) -> io::Result<Option<(Endpoint, Peer)>> {
+        let Some(discovery::Entry {
+            pid,
+            port: Some(port),
+            host: Some(host),
+            secret: Some(secret),
+            db: Some(db),
+            ..
+        }) = self.entry()
+        else {
             return Ok(None);
         };
-        if !discovery::pid_alive(pid) || port == 0 || secret.is_empty() || self.db != Path::new(db)
+        if !discovery::pid_alive(pid) || port == 0 || secret.is_empty() || self.db != Path::new(&db)
         {
             return Ok(None);
         }
         // Every concrete native bind serves loopback too, which also avoids routing the credential off this host.
-        let host = if crate::server::host_name(host) == "::" {
+        let host = if crate::server::host_name(&host) == "::" {
             "[::1]"
         } else {
             "127.0.0.1"
@@ -348,25 +449,25 @@ impl<'a> Target<'a> {
         let mut endpoint = Endpoint {
             authority: format!("{host}:{port}"),
             prefix: String::new(),
-            token: Some(secret.into()),
+            token: Some(secret),
             local_pid: Some(pid),
             lifecycle_min: None,
             lease: None,
         };
-        let health = endpoint.health()?;
-        let health_db = health["db"]
-            .as_str()
+        let peer = endpoint.health()?;
+        let db = peer
+            .db
+            .as_ref()
             .ok_or_else(|| io::Error::other("Gateway health did not name its database"))?;
-        if discovery::canonical_db(Path::new(health_db))? != self.db {
+        if discovery::canonical_db(Path::new(db))? != self.db {
             return Err(io::Error::other("The gateway serves another DB."));
         }
-        endpoint.lifecycle_min = health["protocol"]["protocol"]
-            .as_i64()
-            .filter(|n| (1..PROTOCOL).contains(n));
-        Ok(Some((endpoint, health)))
+        let protocol = peer.protocol.protocol;
+        endpoint.lifecycle_min = protocol.filter(|n| (1..PROTOCOL).contains(n));
+        Ok(Some((endpoint, peer)))
     }
 
-    fn start(&self, globals: &Globals) -> io::Result<(Endpoint, Value)> {
+    fn start(&self, globals: &Globals) -> io::Result<(Endpoint, Peer)> {
         let lock = self.path(".lock");
         fs::create_dir_all(
             lock.parent()
@@ -391,13 +492,11 @@ impl<'a> Target<'a> {
             // for it to answer instead of replacing its registry entry.
             Err(_) => Some(self.await_start(None)?),
         };
-        if let Some((endpoint, health)) = found {
-            if !should_upgrade(&health)
-                || !idle(&endpoint.request(Method::GET, "/v1/admin/status", None)?)
-            {
-                return Ok((endpoint, health));
+        if let Some((endpoint, peer)) = found {
+            if !peer.should_upgrade() || !endpoint.status()?.is_idle() {
+                return Ok((endpoint, peer));
             }
-            endpoint.request(Method::POST, "/v1/admin/stop", None)?;
+            endpoint.request::<IgnoredAny>(Method::POST, "/v1/admin/stop", None)?;
             let deadline = Instant::now() + Duration::from_secs(8);
             while (endpoint.local_pid.is_some_and(discovery::pid_alive)
                 || listening(&endpoint.authority))
@@ -412,9 +511,8 @@ impl<'a> Target<'a> {
             }
         }
         let boot = self.path(".boot.json");
-        let live_boot = discovery::Registry::read(&boot)["pid"]
-            .as_i64()
-            .is_some_and(discovery::pid_alive);
+        let live_boot = discovery::read(&boot)
+            .is_some_and(|boot: discovery::Boot| discovery::pid_alive(boot.pid));
         let port = nonblank("VIS_GATEWAY_START_PORT")
             .map(|v| v.parse())
             .transpose()
@@ -442,7 +540,7 @@ impl<'a> Target<'a> {
         self.await_start(child)
     }
 
-    fn await_start(&self, mut child: Option<Child>) -> io::Result<(Endpoint, Value)> {
+    fn await_start(&self, mut child: Option<Child>) -> io::Result<(Endpoint, Peer)> {
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut delay = Duration::from_millis(2);
         while Instant::now() < deadline {
@@ -513,14 +611,17 @@ impl<'a> Target<'a> {
             cmd.process_group(0);
         }
         let mut child = cmd.spawn()?;
-        let data = json!({"pid": child.id(), "started_at": started_at});
-        if let Err(err) = discovery::write_atomic(boot, data.to_string().as_bytes()) {
+        let record = discovery::Boot {
+            pid: child.id().into(),
+            started_at: Some(started_at),
+        };
+        if let Err(err) = discovery::write_atomic(boot, json!(record).to_string().as_bytes()) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(err);
         }
         // The daemon can publish before this launcher writes the boot record.
-        if discovery::Registry::read(&self.path(".json"))["pid"] == child.id() {
+        if self.entry().is_some_and(|entry| entry.pid == record.pid) {
             let _ = fs::remove_file(boot);
         }
         Ok(child)
@@ -535,140 +636,16 @@ fn listening(authority: &str) -> bool {
 
 pub(crate) use vis_gateway_core::snapshot::trajectory::utc_date;
 
-fn idle(status: &Value) -> bool {
-    status["status"] == "running"
-        && status["managed"] == true
-        && status["clients"].as_u64() == Some(0)
-        && status["running_turns"].as_u64() == Some(0)
-}
-
-fn release(v: &str) -> Option<Vec<i64>> {
-    let mut parts: Vec<_> = v
-        .trim()
-        .split(['-', '+'])
-        .next()?
-        .split('.')
-        .map(|s| {
-            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| s.parse::<i64>().ok())
-                .flatten()
-        })
-        .collect::<Option<_>>()?;
-    while parts.last() == Some(&0) {
-        parts.pop();
-    }
-    Some(parts)
-}
-
-fn should_upgrade(status: &Value) -> bool {
-    let protocol = &status["protocol"];
-    let ours = release(release_version());
-    let peer = protocol["version"].as_str().and_then(release);
-    if let Some((ours, peer)) = ours.zip(peer)
-        && ours != peer
-    {
-        return ours > peer;
-    }
-    build_id()
-        .zip(protocol["build"].as_str())
-        .is_some_and(|(ours, peer)| ours != peer)
-}
-
-fn build_label(version: &str, build: Option<&str>) -> String {
-    match build {
-        Some(b) if version == "dev" => format!("{version} ({b})"),
-        _ => version.into(),
-    }
-}
-
-fn status_line(data: &Value) -> String {
-    let host = data["host"].as_str().unwrap_or_default();
-    let host = if host.contains(':') {
-        format!("[{}]", crate::server::host_name(host))
-    } else {
-        host.into()
-    };
-    let auth = if data["require_token"] == true {
-        "token"
-    } else {
-        "loopback-disabled"
-    };
-    let number = |name| {
-        data[name]
-            .as_i64()
-            .map(|n| n.to_string())
-            .unwrap_or_default()
-    };
-    let version = data["protocol"]["version"].as_str().unwrap_or("unknown");
-    let build = data["protocol"]["build"]
-        .as_str()
-        .map_or_else(String::new, |s| format!(" build={s}"));
-    format!(
-        "gateway running pid={} url=http://{host}:{} db={} clients={} running-turns={} auth={auth} version={version}{build}\n",
-        number("pid"),
-        number("port"),
-        data["db"].as_str().unwrap_or_default(),
-        number("clients"),
-        number("running_turns")
-    )
-}
-
-fn status_report(data: &Value, local: bool) -> String {
-    if data["status"] != "running" {
-        return data["db"].as_str().map_or_else(
-            || "gateway stopped\n".to_owned(),
-            |db| format!("gateway stopped db={db}\n"),
-        );
-    }
-    let mut report = status_line(data);
-    let version = data["protocol"]["version"].as_str().unwrap_or("unknown");
-    let ours = build_label(release_version(), build_id().as_deref());
-    if release(version)
-        .zip(release(release_version()))
-        .is_some_and(|(peer, our)| peer > our)
-    {
-        report.push_str(&format!("a newer Vis is running the gateway: {version} - this build is {ours} - install it here with: vis-agent update\n"));
-    } else if local && should_upgrade(data) {
-        let note = if idle(data) {
-            "the next session starts on it".to_owned()
-        } else if data["managed"] == false {
-            let pid = data["pid"]
-                .as_i64()
-                .map_or_else(String::new, |p| format!(" (pid {p})"));
-            format!(
-                "the running daemon is user-owned{pid} - stop and start it yourself to pick it up"
-            )
-        } else if let Some((clients, turns)) =
-            data["clients"].as_u64().zip(data["running_turns"].as_u64())
-        {
-            format!(
-                "it is picked up once nothing is using this one ({}, {})",
-                plural(clients, "client"),
-                plural(turns, "running turn")
-            )
-        } else {
-            "it is picked up once this one is no longer in use".to_owned()
-        };
-        report.push_str(&format!("this build is {ours} - {note}\n"));
-    }
-    report
-}
-
 fn await_registry_exit(target: &Target<'_>, endpoint: &Endpoint) -> bool {
     let deadline = Instant::now() + Duration::from_secs(8);
-    let registry = target.path(".json");
     while Instant::now() < deadline {
-        let entry = discovery::Registry::read(&registry);
-        if entry["pid"].as_i64() != endpoint.local_pid && !listening(&endpoint.authority) {
+        let pid = target.entry().map(|entry| entry.pid);
+        if pid != endpoint.local_pid && !listening(&endpoint.authority) {
             return true;
         }
         thread::sleep(Duration::from_millis(50));
     }
     false
-}
-
-fn plural(n: u64, unit: &str) -> String {
-    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
 fn stop(target: &Target<'_>, if_idle: bool) -> io::Result<Output> {
@@ -679,82 +656,65 @@ fn stop(target: &Target<'_>, if_idle: bool) -> io::Result<Output> {
             Output::stdout("gateway stopped\n")
         });
     };
-    let status = if if_idle {
-        endpoint.request(Method::GET, "/v1/admin/status", None)?
-    } else {
-        health
-    };
+    let peer = if if_idle { endpoint.status()? } else { health };
     let pid = endpoint
         .local_pid
         .ok_or_else(|| io::Error::other("The gateway is not local."))?;
-    let clients = status["clients"].as_u64().unwrap_or(0);
-    let turns = status["running_turns"].as_u64().unwrap_or(0);
-    let version = build_label(release_version(), build_id().as_deref());
-    let output = if if_idle && !idle(&status) {
-        if status["managed"] == false {
+    let version = build_label();
+    if if_idle && !peer.is_idle() {
+        return Ok(Output::stdout(if peer.managed == Some(false) {
             format!(
                 "gateway is user-owned (pid {pid}) - restart it yourself when ready:\n  vis-agent gateway stop && vis-agent gateway start\n"
             )
         } else {
             format!(
                 "gateway still running ({}, {}) - left alone, still serving the old build.\n  Quit those sessions and the next vis picks up {version} by itself; to bounce it now:\n  vis-agent gateway stop\n",
-                plural(clients, "client"),
-                plural(turns, "running turn")
+                peer.client_count(),
+                peer.turn_count()
             )
-        }
+        }));
+    }
+    let answer: Stopping = endpoint.request(Method::POST, "/v1/admin/stop", None)?;
+    if !answer.stopping {
+        return Err(io::Error::other("The gateway did not confirm stop."));
+    }
+    let is_clear = await_registry_exit(target, &endpoint);
+    Ok(Output::stdout(match (is_clear, if_idle) {
+        (true, true) => format!("gateway stopped - next session starts on {version}\n"),
+        (true, false) => "gateway stopped\n".to_owned(),
+        (false, _) => format!("gateway stopping (pid {pid}){}\n", stop_cost(&peer)),
+    }))
+}
+
+/// The clients and the turns that a stop ends.
+fn stop_cost(peer: &Peer) -> String {
+    let mut cost = Vec::new();
+    if peer.clients.is_some_and(|n| n > 0) {
+        cost.push(format!("releasing {}", peer.client_count()));
+    }
+    if peer.running_turns.is_some_and(|n| n > 0) {
+        cost.push(format!("draining {}", peer.turn_count()));
+    }
+    if cost.is_empty() {
+        String::new()
     } else {
-        let response = endpoint.request(Method::POST, "/v1/admin/stop", None)?;
-        if response["stopping"] != true {
-            return Err(io::Error::other("The gateway did not confirm stop."));
-        }
-        let clear = await_registry_exit(target, &endpoint);
-        if if_idle && clear {
-            format!("gateway stopped - next session starts on {version}\n")
-        } else if clear {
-            "gateway stopped\n".to_owned()
-        } else {
-            let mut cost = Vec::new();
-            if clients > 0 {
-                cost.push(format!("releasing {}", plural(clients, "client")));
-            }
-            if turns > 0 {
-                cost.push(format!("draining {}", plural(turns, "running turn")));
-            }
-            let cost = if cost.is_empty() {
-                String::new()
-            } else {
-                format!(" - {}", cost.join(", "))
-            };
-            format!("gateway stopping (pid {pid}){cost}\n")
-        }
-    };
-    Ok(Output::stdout(output))
+        format!(" - {}", cost.join(", "))
+    }
 }
 
 fn with_child(
-    endpoint: Endpoint,
-    health: Value,
+    endpoint: &Endpoint,
+    peer: &Peer,
     globals: &Globals,
     args: &[String],
     temp: Option<&Path>,
 ) -> io::Result<Output> {
-    let protocol = &health["protocol"];
-    if protocol["protocol"].as_i64().is_none_or(|n| n < PROTOCOL)
-        || protocol["min_client"].as_i64().is_none_or(|n| n > PROTOCOL)
-    {
+    if !peer.is_compatible() {
         return Err(io::Error::other(
             "The gateway protocol is incompatible with this engine.",
         ));
     }
-    let mut register = json!({"kind": "cli-client"});
-    if endpoint.local_pid.is_some() {
-        register["pid"] = json!(process::id());
-    }
-    let lease = endpoint.request(Method::POST, "/v1/clients", Some(register))?;
-    let id = lease["client_id"]
-        .as_str()
-        .filter(|s| is_uuid(s))
-        .ok_or_else(|| io::Error::other("Gateway response omitted the client id"))?;
+    let client = endpoint.register()?;
     let (program, rest) = args
         .split_first()
         .ok_or_else(|| io::Error::other("Missing client command."))?;
@@ -771,7 +731,7 @@ fn with_child(
         child.env("TMPDIR", temp);
     }
     let result = child.status();
-    let _ = endpoint.request(Method::DELETE, &format!("/v1/clients/{id}"), None);
+    endpoint.release(&client);
     let status = result?;
     #[cfg(unix)]
     let code = status.code().unwrap_or_else(|| {
@@ -927,8 +887,7 @@ fn execute(
         GatewayCommand::Status => {
             if let Some(endpoint) = remote {
                 endpoint.health()?;
-                let data = endpoint.request(Method::GET, "/v1/admin/status", None)?;
-                return Ok(Output::stdout(status_report(&data, false)));
+                return Ok(Output::stdout(endpoint.status()?.report(false)));
             }
             let opt = Options::new(globals, args)?;
             if crate::store::backend::is_memory(&opt.db) {
@@ -936,8 +895,7 @@ fn execute(
             }
             let local = Target::new(&opt)?;
             if let Some((endpoint, _)) = local.discover()? {
-                let data = endpoint.request(Method::GET, "/v1/admin/status", None)?;
-                Ok(Output::stdout(status_report(&data, true)))
+                Ok(Output::stdout(endpoint.status()?.report(true)))
             } else {
                 Ok(Output::stdout(format!(
                     "gateway stopped db={}\n",
@@ -961,9 +919,9 @@ fn execute(
             if argv.is_empty() {
                 return Err(argument("desktop executable is required"));
             }
-            let (endpoint, health) = if let Some(endpoint) = remote {
-                let health = endpoint.health()?;
-                (endpoint, health)
+            let (endpoint, peer) = if let Some(endpoint) = remote {
+                let peer = endpoint.health()?;
+                (endpoint, peer)
             } else {
                 let opt = Options::new(globals, args)?;
                 if let Some(refusal) = crate::config::refusal(
@@ -975,7 +933,7 @@ fn execute(
                 }
                 Target::new(&Options::new(globals, args)?)?.start(globals)?
             };
-            with_child(endpoint, health, globals, argv, temp)
+            with_child(&endpoint, &peer, globals, argv, temp)
         }
         _ => Ok(Output::unimplemented()),
     }
@@ -1006,20 +964,13 @@ mod tests {
         assert_eq!(handshake["min_gateway"]["const"], PROTOCOL);
     }
 
-    #[test]
-    fn release_order_matches_numeric_dotted_segments() {
-        assert_eq!(release(" 0.2-rc1 "), release("0.2.0+build"));
-        assert!(release("0.1.10") > release("0.1.9"));
-        assert!(release("dev").is_none());
-        assert!(release("0..2").is_none());
-    }
+    const STARTING: &str = r#"{"error":{"message":"The gateway is starting."}}"#;
 
-    fn answer(listener: &std::net::TcpListener, status: &str) {
+    fn answer(listener: &std::net::TcpListener, status: &str, body: &str) {
         use std::io::{Read as _, Write as _};
         let (mut stream, _) = listener.accept().unwrap();
         let mut request = [0; 4096];
         let _ = stream.read(&mut request).unwrap();
-        let body = r#"{"error":{"message":"The gateway is starting."}}"#;
         write!(
             stream,
             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1041,20 +992,24 @@ mod tests {
 
     #[test]
     fn client_waits_for_the_store_until_the_deadline() {
-        const STARTING: &str = "503 Service Unavailable";
+        const BUSY: &str = "503 Service Unavailable";
         for (replies, timeout, expected) in [
             (
-                &[STARTING, STARTING, STARTING, "200 OK"][..],
+                &[BUSY, BUSY, BUSY, "200 OK"][..],
                 Duration::from_secs(10),
                 Ok(()),
             ),
-            (&[STARTING][..], Duration::ZERO, Err("503")),
+            (
+                &[BUSY][..],
+                Duration::ZERO,
+                Err("Gateway HTTP 503 Service Unavailable: The gateway is starting."),
+            ),
         ] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let endpoint = endpoint(&listener);
             let server = thread::spawn(move || {
                 for reply in replies {
-                    answer(&listener, reply);
+                    answer(&listener, reply, STARTING);
                 }
             });
             let ready = endpoint.await_ready(timeout);
@@ -1062,10 +1017,20 @@ mod tests {
                 Ok(()) => ready.unwrap_or_else(|error| panic!("{replies:?}: {error}")),
                 Err(status) => {
                     let error = ready.unwrap_err();
-                    assert!(error.to_string().contains(status), "{replies:?}: {error}");
+                    assert_eq!(error.to_string(), status, "{replies:?}");
                 }
             }
             server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn an_empty_answer_is_a_success() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = endpoint(&listener);
+        let server = thread::spawn(move || answer(&listener, "204 No Content", ""));
+        let deleted = endpoint.request::<IgnoredAny>(Method::DELETE, "/v1/sessions/1", None);
+        deleted.unwrap();
+        server.join().unwrap();
     }
 }

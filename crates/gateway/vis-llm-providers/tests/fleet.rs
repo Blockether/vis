@@ -1,11 +1,16 @@
 use serde_json::json;
+use std::borrow::Cow;
+use vis_contract::provider::{
+    AuthState, AuthStatus, LimitsReport, ReportError, ReportErrorData, ReportStatus,
+    ResetCreditsStatus,
+};
 use vis_llm_providers::{
     catalog::{CODEX_MODELS, Catalog, Model, model_names, model_request, parse_models},
-    limits::{parse_usage, present_report, rate_windows, reset_credit_detail},
+    limits::{empty_report, parse_usage, present_report, rate_windows, reset_credit_detail},
     presets::{ApiStyle, PRESETS, effective_base, picker, preset},
     router::{
-        Admission, Health, Pick, Probe, ProbeCache, Provider, RoutePolicy, Tags, VERDICT_FRESH_MS,
-        candidates, fleet_row, model_key, selections,
+        Admission, Health, Pick, Probe, ProbeCache, ProbeKey, Provider, RoutePolicy, Tags,
+        VERDICT_FRESH_MS, candidates, fleet_row, model_key, selections,
     },
 };
 use vis_testkit::assert_schema;
@@ -13,7 +18,7 @@ use vis_testkit::assert_schema;
 #[test]
 fn picker_and_model_metadata_have_contract_shape() {
     assert_eq!(PRESETS.len(), 37);
-    let rows = picker(&["openai"], &["github-copilot"]);
+    let rows = json!(picker(&["openai", "github-copilot"]));
     assert_schema("gateway", "provider_presets", &rows);
     let rows = rows["presets"].as_array().unwrap();
     assert_eq!(rows.len(), PRESETS.len() - 2);
@@ -29,22 +34,22 @@ fn picker_and_model_metadata_have_contract_shape() {
     let m = catalog.lookup(openai, "gpt-6.2-sol");
     assert_eq!(m.style, Some(ApiStyle::Responses));
     assert_eq!(
-        m.detail(openai)["reasoning_effort_options"],
-        json!(["low", "medium", "high", "xhigh", "max"])
+        m.detail(Some(openai)).reasoning_effort_options,
+        ["low", "medium", "high", "xhigh", "max"]
     );
     assert_schema(
         "provider",
         "model",
-        &m.wire(
+        &json!(m.wire(
             openai,
             true,
             true,
-            &vis_llm_providers::limits::empty_report("openai", "unsupported", 17),
-        ),
+            &empty_report("openai", ReportStatus::Unsupported, 17),
+        )),
     );
     let anthropic = *preset("anthropic").unwrap();
     let haiku = catalog.lookup(anthropic, "claude-haiku-5-5");
-    assert_schema("provider", "pricing", haiku.pricing.as_ref().unwrap());
+    assert_schema("provider", "pricing", &json!(haiku.pricing.unwrap()));
 }
 
 #[test]
@@ -62,7 +67,7 @@ fn listing_uses_vendor_path_and_live_caps() {
         "http://localhost:9000/api/v0/models"
     );
     let body = json!({"data":[{"id":"local-id","loaded_context_length":16000,"max_context_length":262144,"capabilities":["vision","tool_use"],"state":"loaded"}]});
-    let rows = parse_models(lm.catalog, 200, &body).unwrap();
+    let rows = parse_models(lm.catalog, 200, &body.to_string()).unwrap();
     assert_eq!(rows[0].context, Some(16000));
     assert_eq!(rows[0].vision, Some(true));
     assert_eq!(rows[0].loaded, Some(true));
@@ -86,7 +91,7 @@ fn listing_uses_vendor_path_and_live_caps() {
         .url,
         "https://api.business.githubcopilot.com/models"
     );
-    let rows=parse_models(cp.catalog,200,&json!({"data":[{"id":"new-model","supported_endpoints":["/v1/responses"]},{"id":"gpt-5.2-codex"},{"id":"other-model","supported_endpoints":["/chat/completions"]}]})).unwrap();
+    let rows=parse_models(cp.catalog,200,&json!({"data":[{"id":"new-model","supported_endpoints":["/v1/responses"]},{"id":"gpt-5.2-codex"},{"id":"other-model","supported_endpoints":["/chat/completions"]}]}).to_string()).unwrap();
     assert_eq!(
         cp.model_style(&rows[0].name, rows[0].style, &rows[0].endpoints),
         ApiStyle::Responses
@@ -114,6 +119,12 @@ fn anthropic_model_probe_sends_api_version() {
         assert_eq!(request.url, "https://api.anthropic.com/v1/models");
         assert_eq!(request.headers["anthropic-version"], "2023-06-01");
     }
+}
+
+fn row(provider: &Provider) -> serde_json::Value {
+    let status = Cow::Owned(AuthStatus::new(AuthState::Verified, true));
+    let limits = Cow::Owned(empty_report(&provider.id, ReportStatus::Unsupported, 17));
+    json!(fleet_row(provider, None, None, status, limits))
 }
 
 fn provider(id: &str, models: &[&str]) -> Provider {
@@ -193,11 +204,18 @@ fn custom_models_need_no_capability_declaration_to_offer_tools() {
     assert!(ordered.iter().all(|p| p.provider == "private-api"));
 }
 
+fn probe_key(model: &str) -> ProbeKey {
+    ProbeKey {
+        models: vec![model.into()],
+        ..ProbeKey::default()
+    }
+}
+
 /// A plain read of the fleet asked every provider each time, so it took as long as the
 /// slowest one.
 #[test]
 fn a_recent_probe_asks_again_after_a_bad_check_or_a_long_time() {
-    let definition = json!({"models":["one"]});
+    let definition = probe_key("one");
     let mut cache = ProbeCache::default();
     let recent =
         |cache: &ProbeCache, now| cache.needs_probe("openai", &definition, Probe::Recent, now);
@@ -205,46 +223,42 @@ fn a_recent_probe_asks_again_after_a_bad_check_or_a_long_time() {
     cache.record(
         "openai".into(),
         definition.clone(),
-        json!({"auth_state":"verified"}),
+        AuthStatus::new(AuthState::Verified, true),
         5,
     );
     assert!(!recent(&cache, 5));
     assert!(!recent(&cache, 4 + VERDICT_FRESH_MS));
     assert!(recent(&cache, 5 + VERDICT_FRESH_MS));
-    assert!(cache.needs_probe("openai", &json!({"models":["two"]}), Probe::Recent, 5));
-    for state in ["rejected", "degraded", "unverified", "signed_out"] {
+    assert!(cache.needs_probe("openai", &probe_key("two"), Probe::Recent, 5));
+    use AuthState::{Degraded, Rejected, SignedOut, Unverified};
+    for state in [Rejected, Degraded, Unverified, SignedOut] {
         cache.record(
             "openai".into(),
             definition.clone(),
-            json!({"auth_state":state}),
+            AuthStatus::new(state, false),
             5,
         );
-        assert!(recent(&cache, 5), "{state}");
+        assert!(recent(&cache, 5), "{state:?}");
     }
 }
 
 #[test]
 fn changed_probe_keeps_verdict_for_same_definition_until_auth_change() {
-    let definition = json!({"models":["one"],"hook":"opaque"});
-    let status = json!({"auth_state":"authenticated","is_authenticated":true});
+    let definition = probe_key("one");
+    let status = AuthStatus::new(AuthState::Verified, true);
     let mut cache = ProbeCache::default();
     assert!(cache.needs_probe("openai", &definition, Probe::Changed, 0));
     cache.record("openai".into(), definition.clone(), status.clone(), 0);
     assert!(!cache.needs_probe("openai", &definition, Probe::Changed, 0));
     assert!(cache.needs_probe("openai", &definition, Probe::Live, 0));
-    assert!(cache.needs_probe(
-        "openai",
-        &json!({"models":["two"],"hook":"opaque"}),
-        Probe::Changed,
-        0
-    ));
-    assert!(!cache.needs_probe("openai", &json!({}), Probe::Cached, 0));
+    assert!(cache.needs_probe("openai", &probe_key("two"), Probe::Changed, 0));
+    assert!(!cache.needs_probe("openai", &ProbeKey::default(), Probe::Cached, 0));
     assert_eq!(cache.cached("openai"), Some(&status));
     cache.forget("openai");
     assert!(cache.needs_probe("openai", &definition, Probe::Changed, 0));
     let mut p = provider("openai", &["one"]);
     p.shared = Some("Two projects register this provider.".into());
-    let row = fleet_row(&p, None, None, &status, &json!(null));
+    let row = row(&p);
     assert_eq!(row["auth_kind"], "managed");
     assert_eq!(row["status"]["auth_state"], "unverified");
     assert_schema("gateway", "router_fleet", &json!({"providers":[row]}));
@@ -284,9 +298,9 @@ fn half_open_claim_and_auth_health_are_independent() {
 #[test]
 fn quota_rows_without_display_value_are_dropped() {
     let value = json!({"usage":{"rolling":{"status":"ok","percent":0,"resetsAt":"2026-11-02T03:04:05.321Z"},"weekly":{"status":"ok","resetsAt":"2026-11-08T03:04:05Z"}}});
-    let report = parse_usage("opencode-go", 200, &value, None, None, 17);
-    assert_eq!(report["dynamic"]["limits"].as_array().unwrap().len(), 2);
-    let presented = present_report("OpenCode Go", report);
+    let report = parse_usage("opencode-go", 200, &value.to_string(), None, None, 17);
+    assert_eq!(report.dynamic.limits.len(), 2);
+    let presented = json!(present_report("OpenCode Go", report));
     let rows = presented["dynamic"]["limits"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["presentation"]["value"], "100% left");
@@ -297,41 +311,49 @@ fn quota_rows_without_display_value_are_dropped() {
 #[test]
 fn quota_pool_lowest_and_codex_spark_are_not_guesses() {
     let value = json!({"models":{"gemini-a":{"quotaInfo":{"remainingFraction":0.72}},"gemini-b":{"quotaInfo":{"remainingFraction":0.15,"resetTime":"2026-11-08T03:04:05Z"}},"gemini-c-disabled":{"quotaInfo":{"remainingFraction":0.0}}}});
-    let report = parse_usage("antigravity", 200, &value, None, None, 17);
+    let report = json!(parse_usage(
+        "antigravity",
+        200,
+        &value.to_string(),
+        None,
+        None,
+        17
+    ));
     assert_eq!(report["dynamic"]["limits"][0]["remaining"], 15.0);
     assert_eq!(report["dynamic"]["limits"].as_array().unwrap().len(), 1);
     let usage = json!({"rateLimit":{"primaryWindow":{"usedPercent":78}},"additionalRateLimits":[{"limitName":"GPT-5.3-Codex-Spark","rateLimit":{"secondaryWindow":{"usedPercent":3,"limitWindowSeconds":18000,"resetAfterSeconds":2}}}],"rateLimitResetCredits":{"availableCount":0}});
-    let report = parse_usage(
+    let report = json!(parse_usage(
         "openai-codex",
         200,
-        &usage,
+        &usage.to_string(),
         Some("gpt-5.3-codex-spark"),
         Some("acct"),
         17,
-    );
+    ));
     assert_eq!(report["dynamic"]["limits"][0]["id"], "codex-5h");
     assert_eq!(report["dynamic"]["limits"][0]["used"], 3.0);
     assert_eq!(report["dynamic"]["limits"][0]["window"]["resets_at"], 2017);
     assert_eq!(report["dynamic"]["reset_credits"]["available_count"], 0);
     assert_eq!(
-        reset_credit_detail(200, &json!({}), "acct")["status"],
-        "error"
+        reset_credit_detail(200, "{}", "acct").status,
+        ResetCreditsStatus::Error
     );
     assert_eq!(
-        reset_credit_detail(404, &json!({}), "acct")["status"],
-        "unsupported"
+        reset_credit_detail(404, "{}", "acct").status,
+        ResetCreditsStatus::Unsupported
     );
     assert_schema("provider", "report", &report);
     assert_eq!(
         parse_usage(
             "zai-coding-plan",
             200,
-            &json!({"success":false,"code":401}),
+            r#"{"success":false,"code":401}"#,
             None,
             None,
             17
-        )["status"],
-        "unauthenticated"
+        )
+        .status,
+        ReportStatus::Unauthenticated
     );
     let rates = rate_windows(
         &[
@@ -448,29 +470,41 @@ fn alibaba_token_plan_checks_key_without_claiming_quota() {
     assert_eq!(request.headers["authorization"], "Bearer offline");
     assert_eq!(timeout, 30_000);
     assert!(usage_request(&facts(coding), None, None).is_none());
-    for (status, verdict) in [(200, "ok"), (401, "unauthenticated"), (500, "error")] {
-        let report = parse_usage(token.id, status, &serde_json::Value::Null, None, None, 42);
-        assert_eq!(report["status"], verdict);
-        assert_eq!(report["dynamic"]["limits"], json!([]));
+    for (status, verdict) in [
+        (200, ReportStatus::Ok),
+        (401, ReportStatus::Unauthenticated),
+        (500, ReportStatus::Error),
+    ] {
+        let report = parse_usage(token.id, status, "", None, None, 42);
+        assert_eq!(report.status, verdict);
+        assert_eq!(report.dynamic.limits, []);
         assert_schema("gateway", "provider_limits", &json!({"report":report}));
     }
     assert_eq!(
-        key_plan_report(coding.id, true, Some(200), 42).unwrap()["status"],
-        "unsupported"
+        key_plan_report(coding.id, true, Some(200), 42)
+            .unwrap()
+            .status,
+        ReportStatus::Unsupported
     );
     assert_eq!(
-        key_plan_report(token.id, false, None, 42).unwrap()["status"],
-        "unauthenticated"
+        key_plan_report(token.id, false, None, 42).unwrap().status,
+        ReportStatus::Unauthenticated
     );
 }
 
 #[test]
 fn a_refused_usage_check_backs_off_behind_the_last_good_report() {
     use vis_llm_providers::limits::{RETRY_MS, settle};
-    let good = json!({"status":"ok","dynamic":{"limits":[],"note":"live usage"}});
-    let refused = |status: u16| {
-        json!({"status":"error","dynamic":{"limits":[]},
-               "error":{"type":"provider/limits-request-failed","data":{"status":status}}})
+    let mut good = empty_report("openrouter", ReportStatus::Ok, 17);
+    good.dynamic.note = Some("live usage".into());
+    let refused = |status: u16| LimitsReport {
+        error: Some(ReportError {
+            data: Some(ReportErrorData {
+                status: Some(status.into()),
+            }),
+            ..ReportError::new("provider/limits-request-failed".into(), "Refused.".into())
+        }),
+        ..empty_report("openrouter", ReportStatus::Error, 17)
     };
     let fresh = settle(good.clone(), 1_000, None);
     assert_eq!(fresh.report, good);
@@ -478,10 +512,12 @@ fn a_refused_usage_check_backs_off_behind_the_last_good_report() {
 
     let throttled = settle(refused(429), 181_000, fresh.last_good.clone());
     assert!(throttled.is_fresh(360_999) && !throttled.is_fresh(361_000));
-    assert_eq!(throttled.report["status"], "ok");
+    assert_eq!(throttled.report.status, ReportStatus::Ok);
     assert_eq!(
-        throttled.report["dynamic"]["note"],
-        "Showing the last known usage; the provider's usage endpoint returned HTTP 429, so Vis is backing off."
+        throttled.report.dynamic.note.as_deref(),
+        Some(
+            "Showing the last known usage; the provider's usage endpoint returned HTTP 429, so Vis is backing off."
+        )
     );
     // The stand-in keeps the original good report for the next refusal.
     assert_eq!(throttled.last_good, Some(good.clone()));
@@ -493,7 +529,7 @@ fn a_refused_usage_check_backs_off_behind_the_last_good_report() {
 
     // A rejected credential is no refusal: ask again soon, show it as it is.
     let mut rejected = refused(401);
-    rejected["status"] = json!("unauthenticated");
+    rejected.status = ReportStatus::Unauthenticated;
     let signed_out = settle(rejected.clone(), 0, Some(good.clone()));
     assert_eq!(signed_out.report, rejected);
     assert_eq!(signed_out.expires_at_ms, RETRY_MS);
@@ -576,19 +612,16 @@ fn anthropic_subscription_offers_only_curated_models() {
         "claude-sonnet-4-6",
     ]);
     let fleet = provider(plan.id, &names);
-    let row = fleet_row(&fleet, None, None, &json!({}), &json!({}));
-    assert_eq!(row["models"], json!(picks));
-    assert_eq!(row["model_details"].as_array().unwrap().len(), picks.len());
+    let shown = row(&fleet);
+    assert_eq!(shown["models"], json!(picks));
     assert_eq!(
-        model_names(plan, &fleet.models, false)["models"],
-        json!(picks)
+        shown["model_details"].as_array().unwrap().len(),
+        picks.len()
     );
+    assert_eq!(model_names(plan, &fleet.models, false).models, picks);
     assert_eq!(plan.defaults, picks);
     let api = provider("anthropic", &names);
-    assert_eq!(
-        fleet_row(&api, None, None, &json!({}), &json!({}))["models"],
-        json!(names)
-    );
+    assert_eq!(row(&api)["models"], json!(names));
 }
 
 #[test]
@@ -598,22 +631,30 @@ fn recording_inputs_follow_the_model_and_transport() {
     let openai = *preset("openai").unwrap();
     let name = "gpt-6.3-astra";
     assert_eq!(
-        catalog.lookup(codex, name).detail(codex)["recording_inputs"],
-        json!(["audio"])
+        catalog
+            .lookup(codex, name)
+            .detail(Some(codex))
+            .recording_inputs,
+        Some(vec!["audio"])
     );
     assert_eq!(
-        catalog.lookup(openai, name).detail(openai)["recording_inputs"],
-        json!([])
+        catalog
+            .lookup(openai, name)
+            .detail(Some(openai))
+            .recording_inputs,
+        Some(vec![])
     );
     let live = parse_models(
         codex.catalog,
         200,
-        &json!({"models":[{"slug":name,"input_modalities":["text","image"]}]}),
+        &json!({"models":[{"slug":name,"input_modalities":["text","image"]}]}).to_string(),
     )
     .unwrap();
     assert_eq!(
-        catalog.hydrate(codex, &[], &live)[0].detail(codex)["recording_inputs"],
-        json!([])
+        catalog.hydrate(codex, &[], &live)[0]
+            .detail(Some(codex))
+            .recording_inputs,
+        Some(vec![])
     );
 }
 
@@ -622,20 +663,28 @@ fn model_details_name_what_a_model_reads() {
     let catalog = Catalog::default();
     let codex = *preset("openai-codex").unwrap();
     assert_eq!(
-        catalog.lookup(codex, "gpt-6.3-astra").detail(codex)["modalities"],
+        json!(
+            catalog
+                .lookup(codex, "gpt-6.3-astra")
+                .detail(Some(codex))
+                .modalities
+        ),
         json!({"input":["audio","image","text"],"output":["text"]})
     );
     let plan = *preset("anthropic-coding-plan").unwrap();
     assert_eq!(
-        catalog.lookup(plan, "claude-fable-5-2").detail(plan)["modalities"]["input"],
-        json!(["image", "pdf", "text"])
+        catalog
+            .lookup(plan, "claude-fable-5-2")
+            .detail(Some(plan))
+            .modalities
+            .input,
+        ["image", "pdf", "text"]
     );
     // A provider without a preset says them too.
     let mut custom = provider("local", &["m"]);
     custom.models[0].vision = Some(true);
-    let row = fleet_row(&custom, None, None, &json!({}), &json!({}));
     assert_eq!(
-        row["model_details"][0]["modalities"]["input"],
+        row(&custom)["model_details"][0]["modalities"]["input"],
         json!(["image"])
     );
 }
@@ -651,32 +700,25 @@ fn codex_lists_only_its_three_chat_models() {
             {"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gpt-6-luna"},
             {"id":"gpt-6.2-astra"},{"id":"codex-auto-review"},{"id":"gpt-reserve"},
             {"id":"gpt-5.3-codex-spark"},{"id":"gpt-image-1"}
-        ]}),
+        ]})
+        .to_string(),
     )
     .unwrap();
     let listed = model_names(codex, &live, false);
     assert_eq!(
-        listed["models"],
-        json!(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"])
+        listed.models,
+        ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
     );
-    assert_eq!(listed["hidden_count"], 5);
-    assert_eq!(
-        model_names(codex, &live, true)["models"]
-            .as_array()
-            .unwrap()
-            .len(),
-        8
-    );
+    assert_eq!(listed.hidden_count, Some(5));
+    assert_eq!(model_names(codex, &live, true).models.len(), 8);
 
     let mut fleet = provider("openai-codex", &[]);
     fleet.models = live;
-    let status = json!({"is_authenticated":true});
     // The live list may come in any order; the picker shows the strongest first.
     let mut shuffled = fleet.clone();
     shuffled.models.swap(0, 1);
-    let row = fleet_row(&shuffled, None, None, &status, &json!({}));
-    assert_eq!(row["models"], json!(CODEX_MODELS));
-    let row = fleet_row(&fleet, None, None, &status, &json!({}));
+    assert_eq!(row(&shuffled)["models"], json!(CODEX_MODELS));
+    let row = row(&fleet);
     assert_schema(
         "gateway",
         "router_fleet",

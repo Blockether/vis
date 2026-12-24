@@ -1,7 +1,8 @@
 //! Stable credentials and the shared native daemon registry.
 
 use crate::server::{NativeRandom, host_name};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::json;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -9,10 +10,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use vis_codec::{
-    etag::sha256_hex,
-    wire::{canonical_json_str, parse_json},
-};
+use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 use vis_gateway_core::ports::Random;
 
 fn parent(path: &Path) -> &Path {
@@ -281,11 +279,34 @@ pub(crate) fn owner_alive(pid: i64, started_at: Option<i64>) -> bool {
 #[cfg(not(any(unix, windows)))]
 compile_error!("This platform does not provide native gateway process observation");
 
+/// How to reach a running gateway. It has the token, so it has no `Debug`.
+#[derive(PartialEq, Serialize, Deserialize)]
+pub(crate) struct Entry {
+    pub pid: i64,
+    pub port: Option<u16>,
+    pub host: Option<String>,
+    pub secret: Option<String>,
+    pub db: Option<String>,
+    pub created_at: Option<u64>,
+}
+
+/// A daemon that a launcher started and that is not in the registry yet.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Boot {
+    pub pid: i64,
+    pub started_at: Option<u64>,
+}
+
+/// The record in the file `path`. `None` when there is none, or when it has another shape.
+pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
 pub(crate) struct Registry {
     path: PathBuf,
     lock_path: PathBuf,
     boot_path: PathBuf,
-    entry: Value,
+    entry: Entry,
 }
 
 impl Registry {
@@ -309,46 +330,55 @@ impl Registry {
             path: dir.join(format!("{key}.json")),
             lock_path: dir.join(format!("{key}.registry.lock")),
             boot_path: dir.join(format!("{key}.boot.json")),
-            entry: json!({"db": db, "created_at": now, "pid": std::process::id(), "port": port, "host": host, "secret": token}),
+            entry: Entry {
+                pid: std::process::id().into(),
+                port: Some(port),
+                host: Some(host.into()),
+                secret: Some(token.into()),
+                db: Some(db.into()),
+                created_at: Some(now),
+            },
         };
         registry.publish()?;
         Ok(Some(registry))
     }
 
-    pub(crate) fn read(path: &Path) -> Value {
-        fs::read_to_string(path)
-            .ok()
-            .and_then(|text| parse_json(&text))
-            .unwrap_or_default()
-    }
-
-    fn owner_is_live(&self, current: &Value) -> bool {
-        current["pid"] != self.entry["pid"] && current["pid"].as_i64().is_some_and(pid_alive)
+    fn is_live_other(&self, current: &Entry) -> bool {
+        current.pid != self.entry.pid && pid_alive(current.pid)
     }
 
     fn publish(&self) -> io::Result<()> {
         let _lock = lock(&self.lock_path)?;
-        let current = Self::read(&self.path);
-        if self.owner_is_live(&current) && endpoint_listening(&current) {
+        let current: Option<Entry> = read(&self.path);
+        if current.is_some_and(|entry| self.is_live_other(&entry) && endpoint_listening(&entry)) {
             return Err(io::Error::new(
                 io::ErrorKind::AddrInUse,
                 "A gateway already serves this DB",
             ));
         }
         self.write_entry()?;
-        if Self::read(&self.boot_path)["pid"] == self.entry["pid"] {
+        let boot: Option<Boot> = read(&self.boot_path);
+        if boot.is_some_and(|boot| boot.pid == self.entry.pid) {
             let _ = fs::remove_file(&self.boot_path);
         }
         Ok(())
     }
 
     fn write_entry(&self) -> io::Result<()> {
-        write_atomic(&self.path, canonical_json_str(&self.entry).as_bytes())
+        write_atomic(
+            &self.path,
+            canonical_json_str(&json!(self.entry)).as_bytes(),
+        )
+    }
+
+    /// The file has this entry, or the one of another live gateway.
+    fn is_settled(&self) -> bool {
+        let current: Option<Entry> = read(&self.path);
+        current.is_some_and(|entry| entry == self.entry || self.is_live_other(&entry))
     }
 
     pub(crate) fn repair(&self) -> io::Result<()> {
-        let current = Self::read(&self.path);
-        if current == self.entry || self.owner_is_live(&current) {
+        if self.is_settled() {
             return Ok(());
         }
         // A probe must still answer if another process owns the mutation lock.
@@ -356,8 +386,7 @@ impl Registry {
         let Some(_lock) = try_lock(&self.lock_path)? else {
             return Ok(());
         };
-        let current = Self::read(&self.path);
-        if current == self.entry || self.owner_is_live(&current) {
+        if self.is_settled() {
             return Ok(());
         }
         self.write_entry()
@@ -367,22 +396,18 @@ impl Registry {
 impl Drop for Registry {
     fn drop(&mut self) {
         if let Ok(_lock) = lock(&self.lock_path)
-            && Self::read(&self.path) == self.entry
+            && read(&self.path).as_ref() == Some(&self.entry)
         {
             let _ = fs::remove_file(&self.path);
         }
     }
 }
 
-fn endpoint_listening(value: &Value) -> bool {
-    let Some(host) = value["host"].as_str() else {
+fn endpoint_listening(entry: &Entry) -> bool {
+    let Some(host) = entry.host.as_deref() else {
         return false;
     };
-    let Some(port) = value["port"]
-        .as_u64()
-        .and_then(|p| u16::try_from(p).ok())
-        .filter(|p| *p != 0)
-    else {
+    let Some(port) = entry.port.filter(|port| *port != 0) else {
         return false;
     };
     let host = match host_name(host) {

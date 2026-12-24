@@ -2,8 +2,10 @@
 use super::*;
 mod prefix;
 pub(super) use prefix::Prefixes;
+use serde::Deserialize;
 use serde_json::json;
-use std::num::Saturating;
+use std::{borrow::Cow, num::Saturating};
+use vis_contract::foreign::{self, filled, given, object, text};
 
 #[derive(Default)]
 pub(super) struct Traffic {
@@ -24,6 +26,60 @@ pub(super) struct Traffic {
     history: Saturating<usize>,
 }
 
+/// The parts of a request that the report measures. Each API has its own names for them.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Payload {
+    #[serde(deserialize_with = "given")]
+    previous_response_id: Option<Value>,
+    #[serde(deserialize_with = "object")]
+    thread: Thread,
+    #[serde(deserialize_with = "given")]
+    model: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    tools: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    tool_choice: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    instructions: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    system: Option<Value>,
+    #[serde(rename = "systemInstruction", deserialize_with = "given")]
+    system_instruction: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    messages: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    input: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    contents: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Thread {
+    #[serde(rename = "type", deserialize_with = "filled")]
+    kind: Option<String>,
+}
+
+/// A row of the history: a message, or an item of the Responses API.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Turn<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    role: Cow<'a, str>,
+}
+
+impl Turn<'_> {
+    fn role(&self) -> Option<&'static str> {
+        match &*self.role {
+            "user" => Some("user"),
+            "assistant" => Some("assistant"),
+            "system" | "developer" => Some("system"),
+            _ => None,
+        }
+    }
+}
+
 impl Traffic {
     pub(super) fn new(detail: bool) -> Self {
         Self {
@@ -40,26 +96,28 @@ impl Traffic {
         self.sent += sent;
         self.compressed += usize::from(sent < bytes.len());
         if self.detail
-            && let Ok(body) = serde_json::from_slice::<Value>(bytes)
+            && let Ok(text) = str::from_utf8(bytes)
+            && let Ok(body) = foreign::read::<Payload>(text)
         {
-            let delta = body.get("previous_response_id").is_some()
-                || body.pointer("/thread/type").and_then(Value::as_str) == Some("continue");
+            let delta = body.previous_response_id.is_some()
+                || body.thread.kind.as_deref() == Some("continue");
             self.continuation += usize::from(delta);
-            let size = |key: &str| Saturating(body.get(key).map_or(0, |v| v.to_string().len()));
-            self.system += size("instructions") + size("system") + size("systemInstruction");
-            self.tools += size("tools");
-            let embedded = body
-                .get("input")
-                .or_else(|| body.get("messages"))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|m| matches!(m["role"].as_str(), Some("developer" | "system")))
-                .map(|m| Saturating(m.to_string().len()))
+            let size = |field: &Option<Value>| {
+                Saturating(field.as_ref().map_or(0, |v| v.to_string().len()))
+            };
+            self.system +=
+                size(&body.instructions) + size(&body.system) + size(&body.system_instruction);
+            self.tools += size(&body.tools);
+            let turns = body.input.as_ref().or(body.messages.as_ref());
+            let turns = turns.and_then(Value::as_array).into_iter().flatten();
+            let embedded = turns
+                .filter(|turn| foreign::view::<Turn<'_>>(*turn).role() == Some("system"))
+                .map(|turn| Saturating(turn.to_string().len()))
                 .sum::<Saturating<usize>>();
             self.system += embedded;
-            self.history += size("messages") + size("input") + size("contents") - embedded;
-            self.prefix = Some(prefix::Prefix::from_body(body, delta));
+            self.history += size(&body.messages) + size(&body.input) + size(&body.contents);
+            self.history -= embedded;
+            self.prefix = Some(prefix::Prefix::of(body, delta));
         }
     }
 

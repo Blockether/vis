@@ -73,17 +73,32 @@ fn controlled(
     (cache, review, removed, epoch)
 }
 
+/// Change one key of the declaration, also in the installed file.
+fn declare(frozen: &mut Snapshot, field: &str, value: Value) {
+    let mut json = frozen.declaration.json.clone();
+    json[field] = value;
+    fs::write(&frozen.installed, json.to_string()).unwrap();
+    frozen.declaration = manifest::declared(json);
+}
+
 fn reject_other_bindings(resources: &Path, probe: &Path, raw: &[u8]) {
     for (field, value) in [
         ("tools", json!([{"id":"echo"},{"id":"private-tool"}])),
-        ("groups", json!([{"namespace":"private"}])),
+        (
+            "groups",
+            json!([{"namespace":"private","methods":[{"id":"hidden"}]}]),
+        ),
         ("hooks", json!([{"id":"private"}])),
         ("context", json!({"handler":"context"})),
-        ("prompt", json!({"handler":"prompt"})),
+        ("activation", json!({"handler":"activation"})),
+        ("network_filters", json!([{"handler":"filter"}])),
+        (
+            "settings",
+            json!([{"id":"secret","read":"read","write":"write"}]),
+        ),
     ] {
         let mut frozen = snapshot(probe);
-        frozen.declaration[field] = value;
-        fs::write(&frozen.installed, frozen.declaration.to_string()).unwrap();
+        declare(&mut frozen, field, value);
         let (cache, review) = approved(&frozen, Boundary::OtherUserLocal);
         assert!(
             dispatch::queue(target(), &cache, review, &frozen, resources, raw).is_err(),
@@ -285,9 +300,8 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
     for layer in [None, Some(Layer::Council), Some(Layer::Export)] {
         for trace in REVOCATION {
             let mut frozen = snapshot(probe);
-            frozen.declaration["prompt"] = json!("canary");
+            declare(&mut frozen, "prompt", json!("canary"));
             frozen.prepared.insert("secret".into(), json!("canary"));
-            fs::write(&frozen.installed, frozen.declaration.to_string()).unwrap();
             let (mut cache, review, removed, epoch) =
                 controlled(&frozen, Boundary::OtherUserLocal, layer);
             let withdraw = |cache: &mut Cache| {

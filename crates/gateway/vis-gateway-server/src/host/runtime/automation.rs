@@ -1,7 +1,9 @@
 //! Start a durable turn for one model-free extension callback.
 
 use super::*;
-use crate::host::extensions::{AutomationCall, InstalledContext, run_automation};
+use crate::host::extensions::{
+    AutomationCall, InstalledContext, package::manifest::Declaration, run_automation,
+};
 use serde::Deserialize;
 use vis_contract::{automations::AutomationOwner, open::or_default};
 use vis_gateway_core::{
@@ -46,7 +48,7 @@ impl Installed {
     pub(super) async fn sync_automations(
         &self,
         root: Option<&Path>,
-        catalog: BTreeMap<String, (String, Value)>,
+        catalog: BTreeMap<String, (String, Declaration)>,
         complete: bool,
     ) -> Result<(), ApiError> {
         let root = root
@@ -56,7 +58,7 @@ impl Installed {
         let mut rows = BTreeMap::new();
         for (name, (runtime, extension)) in catalog {
             runtimes.insert(name.clone(), runtime);
-            rows.insert(name, declared(&extension));
+            rows.insert(name, declared(&extension.json));
         }
         let owned: Vec<_> = rows
             .iter()

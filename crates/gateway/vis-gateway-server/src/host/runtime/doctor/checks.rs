@@ -1,12 +1,15 @@
 //! The host checks: system, mounts, providers, speech and foundation.
 
 use super::{Get, Level, Message};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
 };
+use vis_config::{ConfiguredProvider, ProviderConfig};
+use vis_contract::{config::Sandbox, open::or_default};
 
 /// Byte counts with a space: `441 B`, `1.2 KB`, `150 KB`, `2.4 GB`.
 pub(super) fn format_bytes(n: u64) -> String {
@@ -126,7 +129,7 @@ pub(super) fn jail(
 }
 
 #[cfg(unix)]
-pub(super) fn rootless_jail(config: &Value, cwd: &Path, home: &Path) -> Vec<Message> {
+pub(super) fn rootless_jail(config: &Sandbox, cwd: &Path, home: &Path) -> Vec<Message> {
     use std::os::unix::fs::FileTypeExt;
 
     let mut messages = vec![vis(
@@ -134,7 +137,7 @@ pub(super) fn rootless_jail(config: &Value, cwd: &Path, home: &Path) -> Vec<Mess
         "jail",
         "Linux rootless shell: no AF_UNIX endpoints, no /proc reads (ps is unavailable), and no explicit bind.".into(),
     )];
-    if config.pointer("/jail/enabled").and_then(Value::as_bool) != Some(true) {
+    if !config.jail.enabled {
         return messages;
     }
     let roots = crate::policy_settings::declared_roots(config, cwd, home, true).unwrap_or_default();
@@ -181,37 +184,6 @@ fn expand_home(path: &str, user: &Path) -> PathBuf {
     }
 }
 
-fn os_matches(declared: &Value, os: &str) -> bool {
-    let wanted: Option<BTreeSet<String>> = match declared {
-        Value::String(one) => Some([one.clone()].into()),
-        Value::Array(rows) => Some(
-            rows.iter()
-                .map(|row| row.as_str().map_or_else(|| row.to_string(), str::to_owned))
-                .collect(),
-        ),
-        _ => None,
-    };
-    wanted.is_none_or(|wanted| wanted.contains(os) || os == "wsl" && wanted.contains("linux"))
-}
-
-fn clause_text(declared: &Value) -> String {
-    match declared {
-        Value::String(one) => one.clone(),
-        Value::Array(rows) => rows
-            .iter()
-            .map(|row| row.as_str().map_or_else(|| row.to_string(), str::to_owned))
-            .collect::<Vec<_>>()
-            .join(", "),
-        other => other.to_string(),
-    }
-}
-
-fn text(value: &Value) -> String {
-    value
-        .as_str()
-        .map_or_else(|| value.to_string(), str::to_owned)
-}
-
 /// One message for each configuration value that Vis rejects or ignores.
 pub(super) fn config(notices: &[vis_config::Notice]) -> Vec<Message> {
     notices
@@ -226,46 +198,39 @@ pub(super) fn config(notices: &[vis_config::Notice]) -> Vec<Message> {
 }
 
 /// One message for each `filesystem.roots` root that did not mount as written.
-pub(super) fn mounts(config: &Value, cwd: &Path, user: &Path) -> Vec<Message> {
+pub(super) fn mounts(config: &Sandbox, cwd: &Path, user: &Path) -> Vec<Message> {
     let os = host_os();
-    let exists = |value: &Value| {
-        value
-            .as_str()
-            .filter(|path| !path.is_empty())
-            .is_some_and(|path| {
-                let path = expand_home(path, user);
-                cwd.join(path).exists()
-            })
+    let exists = |path: &str| !path.is_empty() && cwd.join(expand_home(path, user)).exists();
+    let runs_here = |names: &[String]| {
+        let has = |os: &str| names.iter().any(|name| name == os);
+        has(os) || os == "wsl" && has("linux")
     };
     let mut out = Vec::new();
-    for entry in config["filesystem"]["roots"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        let (id, path) = (text(&entry["id"]), text(&entry["path"]));
-        let clause = &entry["when"];
-        let (level, message, fix) = if !os_matches(&clause["os"], os) {
+    for entry in &config.filesystem.roots {
+        let id = entry.id.as_deref().unwrap_or_default();
+        let path = entry.path.as_deref().unwrap_or_default();
+        let systems = entry.when.os.as_deref().filter(|names| !runs_here(names));
+        let marker = entry.when.exists.as_deref().filter(|path| !exists(path));
+        let (level, message, fix) = if let Some(names) = systems {
             (
                 Level::Info,
                 format!(
                     "filesystem root '{id}' is not mounted: when.os is {} and this host is {os}.",
-                    clause_text(&clause["os"])
+                    names.join(", ")
                 ),
                 "Nothing to do — the root is meant for another platform.",
             )
-        } else if clause.get("exists").is_some() && !exists(&clause["exists"]) {
+        } else if let Some(marker) = marker {
             (
                 Level::Info,
                 format!(
-                    "filesystem root '{id}' is not mounted: when.exists path {} does not exist.",
-                    text(&clause["exists"])
+                    "filesystem root '{id}' is not mounted: when.exists path {marker} does not exist."
                 ),
                 "Create that path, or drop the when.exists clause.",
             )
-        } else if exists(&entry["path"]) {
+        } else if exists(path) {
             continue;
-        } else if entry["optional"] == true {
+        } else if entry.optional {
             (
                 Level::Info,
                 format!("optional filesystem root '{id}' is not mounted: {path} does not exist."),
@@ -283,48 +248,56 @@ pub(super) fn mounts(config: &Value, cwd: &Path, user: &Path) -> Vec<Message> {
     out
 }
 
-fn provider_id(value: &Value) -> Option<String> {
-    let text = match value {
-        Value::String(text) => text.trim().trim_start_matches(':').to_owned(),
-        Value::Null => return None,
-        other => other.to_string(),
-    };
-    (!text.is_empty()).then_some(text)
+fn provider_id(text: &str) -> Option<String> {
+    let text = text.trim().trim_start_matches(':');
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn model_names(models: &Value) -> BTreeSet<String> {
-    models
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|model| model.as_str().or_else(|| model["name"].as_str()))
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
+/// The provider rows of `/v1/router`, as far as the check reads them.
+#[derive(Deserialize)]
+struct Fleet {
+    providers: Vec<FleetRow>,
+}
+
+#[derive(Deserialize)]
+struct FleetRow {
+    id: String,
+    #[serde(default, deserialize_with = "or_default")]
+    models: Vec<FleetModel>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FleetModel {
+    Name(String),
+    Row { name: String },
+}
+
+/// The models of each provider that a model picker shows: the router fleet of the running
+/// gateway, else the configured providers.
+fn fleet(config: &ProviderConfig, gateway: Option<&Get<'_>>) -> BTreeMap<String, BTreeSet<String>> {
+    let answer = gateway.and_then(|get| get("/v1/router?probe=changed").ok());
+    let Some(fleet) = answer.and_then(|answer| Fleet::deserialize(answer).ok()) else {
+        let rows = config.providers.iter();
+        let names = |row: &ConfiguredProvider| row.models.iter().map(|m| m.name.clone()).collect();
+        return rows.map(|row| (row.id.clone(), names(row))).collect();
+    };
+    let name = |model| match model {
+        FleetModel::Name(name) | FleetModel::Row { name } => name,
+    };
+    let rows = fleet.providers.into_iter();
+    rows.map(|row| (row.id, row.models.into_iter().map(name).collect()))
         .collect()
 }
 
-/// The provider rows a model picker shows: the running gateway's router fleet, else the
-/// configured providers.
-fn fleet(config: &Value, gateway: Option<&Get<'_>>) -> Vec<Value> {
-    if let Some(rows) = gateway
-        .and_then(|get| get("/v1/router?probe=changed").ok())
-        .and_then(|answer| answer["providers"].as_array().cloned())
-    {
-        return rows;
-    }
-    config["providers"].as_array().cloned().unwrap_or_default()
-}
-
 /// Check that each router root in the configuration names a provider the picker shows.
-pub(super) fn providers(config: &Value, gateway: Option<&Get<'_>>) -> Vec<Message> {
-    let roles = [
-        ("default", "default_provider", "default_model"),
-        ("fallback", "fallback_provider", "fallback_model"),
-    ];
-    if roles
-        .iter()
-        .all(|(_, key, _)| provider_id(&config[*key]).is_none())
-    {
+pub(super) fn providers(config: &ProviderConfig, gateway: Option<&Get<'_>>) -> Vec<Message> {
+    let named = |text: &Option<String>| text.as_deref().and_then(provider_id);
+    let default = named(&config.default_provider).map(|id| ("default", id, &config.default_model));
+    let fallback =
+        named(&config.fallback_provider).map(|id| ("fallback", id, &config.fallback_model));
+    let roles: Vec<_> = default.into_iter().chain(fallback).collect();
+    if roles.is_empty() {
         return vec![];
     }
     let fleet = fleet(config, gateway);
@@ -333,24 +306,12 @@ pub(super) fn providers(config: &Value, gateway: Option<&Get<'_>>) -> Vec<Messag
         .into_iter()
         .map(|id| (id.to_owned(), true))
         .collect();
-    let configured: BTreeSet<String> = config["providers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| provider_id(&row["id"]))
-        .collect();
+    let configured: BTreeSet<&String> = config.providers.iter().map(|row| &row.id).collect();
     let mut out = Vec::new();
-    for (role, provider_key, model_key) in roles {
-        let Some(pid) = provider_id(&config[provider_key]) else {
-            continue;
-        };
-        let model = provider_id(&config[model_key]);
-        let row = fleet
-            .iter()
-            .find(|row| provider_id(&row["id"]).as_deref() == Some(&pid));
-        let models = row.map(|row| model_names(&row["models"]));
-        let message = match (row, &model, &models) {
-            (Some(_), Some(model), Some(models)) if !models.is_empty() && !models.contains(model) => {
+    for (role, pid, model) in roles {
+        let model = named(model);
+        let message = match (fleet.get(&pid), &model) {
+            (Some(models), Some(model)) if !models.is_empty() && !models.contains(model) => {
                 vis(
                     Level::Warn,
                     "providers",
@@ -361,7 +322,7 @@ pub(super) fn providers(config: &Value, gateway: Option<&Get<'_>>) -> Vec<Messag
                     models.iter().cloned().collect::<Vec<_>>().join(", ")
                 ))
             }
-            (Some(_), _, _) => vis(
+            (Some(_), _) => vis(
                 Level::Info,
                 "providers",
                 format!(
@@ -394,12 +355,8 @@ pub(super) fn providers(config: &Value, gateway: Option<&Get<'_>>) -> Vec<Messag
                     "Authenticate it (vis-agent auth / provider login) or declare '{pid}' under providers: in vis.yml."
                 )),
                 None => {
-                    let known: BTreeSet<String> = configured
-                        .iter()
-                        .cloned()
-                        .chain(registered.keys().cloned())
-                        .chain(fleet.iter().filter_map(|row| provider_id(&row["id"])))
-                        .collect();
+                    let known = configured.iter().copied().chain(registered.keys());
+                    let known: BTreeSet<&str> = known.chain(fleet.keys()).map(String::as_str).collect();
                     let head = if known.is_empty() {
                         "No provider is currently available. ".to_owned()
                     } else {
@@ -554,7 +511,10 @@ pub(super) fn provider_env(config: &Value) -> Vec<Message> {
     for provider in config["providers"].as_array().into_iter().flatten() {
         let mut names = BTreeSet::new();
         env_refs(provider, &mut names);
-        if let (Some(id), false) = (provider_id(&provider["id"]), names.is_empty()) {
+        if let (Some(id), false) = (
+            provider["id"].as_str().and_then(provider_id),
+            names.is_empty(),
+        ) {
             gaps.insert(id, names.into_iter().collect::<Vec<_>>());
         }
     }
@@ -624,6 +584,7 @@ mod tests {
             "jail": {"enabled": true, "filesystem": {"allow": ["agent"]}},
             "filesystem": {"roots": [{"id": "agent", "path": socket}]}
         });
+        let config = Sandbox::read(&config).unwrap();
         let messages = rootless_jail(&config, &root, &root);
         drop(listener);
         std::fs::remove_dir_all(root).unwrap();
@@ -646,6 +607,7 @@ mod tests {
             {"id":"maybe","path":"/no/such/optional","optional":true},
             {"id":"gone","path":"/no/such/root"}
         ]}});
+        let config = Sandbox::read(&config).unwrap();
         let rows: Vec<_> = mounts(&config, &base, &base)
             .into_iter()
             .map(|m| (m.level, m.message, m.remediation.unwrap()))
@@ -666,7 +628,7 @@ mod tests {
             "fallback_provider":"nowhere",
             "providers":[{"id":"mine","models":["one",{"name":"two"}]}]
         });
-        let rows: Vec<_> = providers(&config, None)
+        let rows: Vec<_> = providers(&ProviderConfig::read(&config), None)
             .into_iter()
             .map(|m| (m.level, m.message, m.remediation.unwrap()))
             .collect();
@@ -691,14 +653,14 @@ mod tests {
             Ok(json!({"providers":[{"id":"mine","models":["missing"]}]}))
         };
         let rows = providers(
-            &json!({"default_provider":"mine","default_model":"missing"}),
+            &ProviderConfig::read(&json!({"default_provider":"mine","default_model":"missing"})),
             Some(&fleet),
         );
         assert_eq!(
             rows[0].message,
             "default provider 'mine' resolves (model 'missing')"
         );
-        assert!(providers(&json!({}), None).is_empty());
+        assert!(providers(&ProviderConfig::read(&json!({})), None).is_empty());
     }
 
     #[test]

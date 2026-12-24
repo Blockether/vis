@@ -2,7 +2,9 @@
 
 use super::fault;
 use crate::ApiError;
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use serde_json::{Value, json};
+use vis_contract::foreign::{self, filled, given, integer, present, word};
 
 pub fn request(id: u64, method: &str, params: Value) -> Value {
     let mut message = notification(method, params);
@@ -18,30 +20,83 @@ pub fn notification(method: &str, params: Value) -> Value {
     message
 }
 
-pub fn response(frame: &Value, id: u64) -> Result<Value, ApiError> {
-    if frame["jsonrpc"] != "2.0" || frame["id"].as_u64() != Some(id) {
-        return Err(invalid_response());
+/// A message of a server: an answer, a request or a notification. JSON that is not an object is
+/// a message without fields.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Message {
+    #[serde(deserialize_with = "filled")]
+    jsonrpc: Option<String>,
+    #[serde(deserialize_with = "given")]
+    id: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    method: Option<Value>,
+    pub params: Value,
+    #[serde(deserialize_with = "given")]
+    result: Option<Value>,
+    #[serde(deserialize_with = "present")]
+    error: Option<Refusal>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct Refusal {
+    #[serde(deserialize_with = "integer")]
+    code: Option<i64>,
+    #[serde(deserialize_with = "maybe_text")]
+    message: Option<IgnoredAny>,
+}
+
+fn maybe_text<'de, D: Deserializer<'de>>(from: D) -> Result<Option<IgnoredAny>, D::Error> {
+    Ok(word(from)?.map(|_| IgnoredAny))
+}
+
+impl Message {
+    /// `None` when `text` is not JSON.
+    pub fn parse(text: &str) -> Option<Self> {
+        foreign::read(text).ok()
     }
-    match (frame.get("result"), frame.get("error")) {
-        (Some(result), None) => Ok(result.clone()),
-        (None, Some(error)) => match (error["code"].as_i64(), error["message"].as_str()) {
-            (Some(code), Some(_)) => {
-                Err(
-                    fault(400, "mcp/rpc-error", "MCP server refused the request")
-                        .extra("rpc_code", code),
-                )
-            }
+
+    /// The number of the request that this message answers.
+    pub fn answers(&self) -> Option<u64> {
+        self.id.as_ref().filter(|_| self.method.is_none())?.as_u64()
+    }
+
+    /// The method and the ID when the server asks for an answer.
+    pub fn request(&self) -> Option<(&str, &Value)> {
+        let id = self.id.as_ref()?;
+        let is_valid = self.jsonrpc.as_deref() == Some("2.0") && (id.is_string() || id.is_number());
+        is_valid.then_some((self.method.as_ref()?.as_str()?, id))
+    }
+
+    /// The result for the request `id`.
+    pub fn result(self, id: u64) -> Result<Value, ApiError> {
+        if self.jsonrpc.as_deref() != Some("2.0")
+            || self.id.and_then(|given| given.as_u64()) != Some(id)
+        {
+            return Err(invalid_response());
+        }
+        match (self.result, self.error) {
+            (Some(result), None) => Ok(result),
+            (
+                None,
+                Some(Refusal {
+                    code: Some(code),
+                    message: Some(_),
+                }),
+            ) => Err(
+                fault(400, "mcp/rpc-error", "MCP server refused the request")
+                    .extra("rpc_code", code),
+            ),
             _ => Err(invalid_response()),
-        },
-        _ => Err(invalid_response()),
+        }
     }
 }
 
-pub fn decode(frame: &str, id: u64) -> Result<Value, ApiError> {
-    response(
-        &vis_codec::wire::parse_json(frame).ok_or_else(invalid_response)?,
-        id,
-    )
+pub fn decode(text: &str, id: u64) -> Result<Value, ApiError> {
+    Message::parse(text)
+        .ok_or_else(invalid_response)?
+        .result(id)
 }
 
 /// 400 `mcp/rpc-invalid-response`: the server reply is not a valid JSON-RPC response.
@@ -67,6 +122,10 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":2,"result":null}"#,
             r#"{"jsonrpc":"2.0","id":1,"result":{},"error":{}}"#,
             r#"{"jsonrpc":"1.0","id":1,"result":{}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":null}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":1}}"#,
+            r#"{"jsonrpc":"2.0","id":1}"#,
+            "[]",
         ] {
             assert!(decode(reply, 1).is_err(), "{reply}");
         }
@@ -77,5 +136,24 @@ mod tests {
         .unwrap_err();
         assert_eq!(e.envelope()["error"]["rpc_code"], -32601);
         assert!(!e.message().contains("private"));
+    }
+
+    #[test]
+    fn tells_an_answer_from_a_request() {
+        let message = |text| Message::parse(text).unwrap();
+        assert_eq!(message(r#"{"id":2,"result":{}}"#).answers(), Some(2));
+        for other in [r#"{"id":2,"method":null}"#, r#"{"id":"2"}"#, "1"] {
+            assert_eq!(message(other).answers(), None, "{other}");
+        }
+        let ask = message(r#"{"jsonrpc":"2.0","id":"a","method":"ping"}"#);
+        assert_eq!(ask.request(), Some(("ping", &json!("a"))));
+        for other in [
+            r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":2}"#,
+            r#"{"jsonrpc":"2.0","method":"ping"}"#,
+            r#"{"id":1,"method":"ping"}"#,
+        ] {
+            assert_eq!(message(other).request(), None, "{other}");
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! Batch speech. Shared handlers also serve batch voice.
 
-use super::common::{invalid, not_found, path_id};
+use super::common::{answer, invalid, not_found, path_id};
 use crate::{
     ApiError, Body, Gateway, Method, Params, Request, Response,
     ports::{
@@ -8,10 +8,19 @@ use crate::{
         SpeechModel, SpeechWork, VoiceClip,
     },
     services::ApiFuture,
+    views::{Exact, Sent, fields},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::task::Poll;
 use vis_codec::sse;
+use vis_contract::{
+    nullable::Nullable,
+    voice::{
+        ImportedVoice, SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus,
+        SpeechVoices, SynthesisEngine, VoiceEdit, VoiceEngine, VoiceModel,
+    },
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/speech", submit),
@@ -66,12 +75,12 @@ fn batch_event(dir: Direction) -> &'static str {
     }
 }
 
-fn public_engine(engine: &SpeechEngine) -> Value {
-    let mut row = json!({"id": engine.id, "label": engine.label});
-    if engine.voice_import {
-        row["is_voice_import"] = json!(true);
+fn public_engine(engine: &SpeechEngine) -> VoiceEngine {
+    VoiceEngine {
+        id: engine.id.clone(),
+        label: Some(engine.label.clone()),
+        is_voice_import: engine.voice_import.then_some(true),
     }
-    row
 }
 
 fn selected(cat: &SpeechCatalog) -> Option<&SpeechEngine> {
@@ -84,9 +93,9 @@ fn selected(cat: &SpeechCatalog) -> Option<&SpeechEngine> {
 pub(super) async fn caps(g: &Gateway, dir: Direction) -> Value {
     let mut engines = vec![];
     let mut chosen = None;
-    let mut model = json!({"status": "unavailable"});
+    let mut model = SpeechModelState::new(SpeechModelStatus::Unavailable);
     if g.services().inference.is_none() {
-        model["reason"] = json!(INFERENCE_UNAVAILABLE);
+        model.reason = Some(INFERENCE_UNAVAILABLE.into());
     }
     if let Some(port) = g.services().inference.as_deref()
         && let Ok(cat) = port.speech_catalog(dir).await
@@ -96,13 +105,21 @@ pub(super) async fn caps(g: &Gateway, dir: Direction) -> Value {
             model = read_model(port, model_query(dir, engine, None), false).await;
         }
         for engine in &cat.engines {
-            let mut view = public_engine(engine);
-            if dir == Direction::Synthesize
-                && let Ok(voices) = port.voices(engine.id.clone()).await
-            {
-                view["voices"] = json!(voices);
-            }
-            engines.push(view);
+            let voices = match dir {
+                Direction::Synthesize => port.voices(engine.id.clone()).await.ok(),
+                Direction::Transcribe => None,
+            };
+            let VoiceEngine {
+                id,
+                label,
+                is_voice_import,
+            } = public_engine(engine);
+            engines.push(SynthesisEngine {
+                id,
+                label,
+                is_voice_import,
+                voices,
+            });
         }
     }
     let synthesis = dir == Direction::Synthesize;
@@ -221,13 +238,28 @@ fn model_query(dir: Direction, engine: &SpeechEngine, req: Option<&Request>) -> 
     }
 }
 
-async fn read_model(port: &dyn Inference, query: SpeechModel, prepare: bool) -> Value {
+async fn read_model(port: &dyn Inference, query: SpeechModel, prepare: bool) -> SpeechModelState {
     let state = if prepare {
         port.prepare(query).await
     } else {
         port.speech_readiness(query).await
     };
-    state.unwrap_or_else(|e| json!({"status": "failed", "error": e.message()}))
+    state.unwrap_or_else(|e| SpeechModelState {
+        error: Nullable::Value(e.message().to_owned()),
+        ..SpeechModelState::new(SpeechModelStatus::Failed)
+    })
+}
+
+fn model_of(engine: String, state: SpeechModelState) -> VoiceModel {
+    VoiceModel {
+        status: state.status,
+        engine,
+        progress: state.progress,
+        phase: state.phase,
+        reason: state.reason,
+        error: state.error,
+        licenses: state.licenses,
+    }
 }
 
 pub(super) fn model<'a>(
@@ -244,37 +276,40 @@ pub(super) fn model<'a>(
             // A failed state stops the client's prepare loop. A passive GET
             // can still show the built-in catalog but cannot prepare it.
             if let Ok(engine) = absent::engine(req, dir) {
-                return Ok(Response::json(
-                    200,
-                    &json!({"engine":engine.id,"status":"failed",
-                    "reason":INFERENCE_UNAVAILABLE,"error":"Local speech inference is unavailable."}),
-                ));
+                let state = SpeechModelState {
+                    reason: Some(INFERENCE_UNAVAILABLE.into()),
+                    error: Nullable::Value("Local speech inference is unavailable.".into()),
+                    ..SpeechModelState::new(SpeechModelStatus::Failed)
+                };
+                return answer(200, model_of(engine.id, state));
             }
         }
         let (port, engine) = engine(g, req, dir).await?;
-        let mut state = read_model(
+        let state = read_model(
             port,
             model_query(dir, &engine, Some(req)),
             req.method == "POST",
         )
         .await;
-        state["engine"] = json!(engine.id);
-        Ok(Response::json(200, &state))
+        answer(200, model_of(engine.id, state))
     })
 }
 
-fn not_ready(dir: Direction, model: Value) -> ApiError {
-    let msg = model["error"]
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            format!(
-                "the {} engine is not ready ({})",
-                noun(dir),
-                model["status"].as_str().unwrap_or("unavailable")
-            )
-        });
-    ApiError::new(425, "engine-not-ready", msg).extra("model", model)
+/// The engine can work only when its model is ready.
+async fn check_model(port: &dyn Inference, query: SpeechModel) -> Result<(), ApiError> {
+    let dir = query.direction;
+    let model = read_model(port, query, false).await;
+    if model.status == SpeechModelStatus::Ready {
+        return Ok(());
+    }
+    let msg = model.error.value().cloned().unwrap_or_else(|| {
+        format!(
+            "the {} engine is not ready ({})",
+            noun(dir),
+            model.status.wire()
+        )
+    });
+    Err(ApiError::new(425, "engine-not-ready", msg).extra("model", json!(model)))
 }
 
 fn wav(bytes: &[u8]) -> bool {
@@ -293,18 +328,56 @@ fn audio_response(audio: Audio) -> Response {
     response
 }
 
-// Convert any value to text before trimming text and voice. Do not check the type.
-fn string(value: &Value) -> String {
-    value.as_str().map_or_else(
-        || {
-            if value.is_null() {
-                String::new()
-            } else {
-                value.to_string()
-            }
-        },
-        str::to_owned,
-    )
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SpeechBody {
+    text: Sent<String>,
+    voice: Sent<String>,
+    seed: Sent<u32>,
+    language: Sent<String>,
+}
+
+/// The checked text to speak, for `engine`.
+fn speech_work(engine: String, body: SpeechBody) -> Result<SpeechWork, ApiError> {
+    let text = body.text.value().map(String::as_str).and_then(keyword);
+    let text = text.ok_or_else(|| invalid("body must be JSON with a non-empty \"text\""))?;
+    let seed = match body.seed {
+        Sent::Absent | Sent::Null => None,
+        Sent::Value(seed) if seed <= i32::MAX.unsigned_abs() => Some(seed),
+        Sent::Value(_) | Sent::Wrong => {
+            return Err(invalid("\"seed\" must be an integer from 0 to 2147483647"));
+        }
+    };
+    let language = match body.language {
+        Sent::Absent | Sent::Null => None,
+        Sent::Value(tag) if tag == "auto" => None,
+        Sent::Value(tag) if super::voice::speech_tag(&tag) => Some(tag),
+        Sent::Value(_) => {
+            return Err(invalid(
+                "\"language\" must be a lowercase BCP 47 tag such as pl or pt-br, or auto",
+            ));
+        }
+        Sent::Wrong => return Err(invalid("\"language\" must be a string")),
+    };
+    let voice = match body.voice {
+        Sent::Absent | Sent::Null => None,
+        Sent::Value(voice) => keyword(&voice).map(str::to_owned),
+        Sent::Wrong => return Err(invalid("\"voice\" must be a string")),
+    };
+    if text.encode_utf16().count() > TEXT_LIMIT {
+        return Err(ApiError::new(
+            413,
+            "text-too-long",
+            format!("text is longer than {TEXT_LIMIT} characters"),
+        ));
+    }
+    Ok(SpeechWork {
+        engine,
+        voice,
+        text: text.to_owned(),
+        seed,
+        language,
+    })
 }
 
 pub(super) fn submit<'a>(
@@ -320,12 +393,10 @@ pub(super) fn submit<'a>(
         };
         let dir = direction(req);
         let (port, engine) = engine(g, req, dir).await?;
-        let reply = match dir {
+        let query = model_query(dir, &engine, None);
+        let job = match dir {
             Direction::Transcribe => {
-                let model = read_model(port, model_query(dir, &engine, None), false).await;
-                if model["status"] != "ready" {
-                    return Err(not_ready(dir, model));
-                }
+                check_model(port, query).await?;
                 let bytes = req.body_bytes().await?;
                 if !wav(bytes) {
                     return Err(ApiError::new(
@@ -348,58 +419,8 @@ pub(super) fn submit<'a>(
                 .map_err(|e| ApiError::new(400, "transcription-failed", e.message()))?
             }
             Direction::Synthesize => {
-                let body = req.body_json().await?;
-                let text = string(&body["text"]);
-                let text = text.trim_matches(|c| c <= '\u{20}');
-                if text.is_empty() {
-                    return Err(invalid("body must be JSON with a non-empty \"text\""));
-                }
-                let seed = if body["seed"].is_null() {
-                    None
-                } else {
-                    Some(
-                        body["seed"]
-                            .as_u64()
-                            .filter(|seed| *seed <= i32::MAX as u64)
-                            .ok_or_else(|| {
-                                invalid("\"seed\" must be an integer from 0 to 2147483647")
-                            })? as u32,
-                    )
-                };
-                let language = match body.get("language").and_then(Value::as_str) {
-                    None | Some("auto") => None,
-                    Some(tag) if super::voice::speech_tag(tag) => Some(tag.to_owned()),
-                    Some(_) => {
-                        return Err(invalid(
-                            "\"language\" must be a lowercase BCP 47 tag such as pl or pt-br, or auto",
-                        ));
-                    }
-                };
-                if body
-                    .get("language")
-                    .is_some_and(|v| !v.is_null() && !v.is_string())
-                {
-                    return Err(invalid("\"language\" must be a string"));
-                }
-                let len = text.encode_utf16().count();
-                if len > TEXT_LIMIT {
-                    return Err(ApiError::new(
-                        413,
-                        "text-too-long",
-                        format!("text is longer than {TEXT_LIMIT} characters"),
-                    ));
-                }
-                let model = read_model(port, model_query(dir, &engine, None), false).await;
-                if model["status"] != "ready" {
-                    return Err(not_ready(dir, model));
-                }
-                let work = SpeechWork {
-                    engine: engine.id,
-                    voice: keyword(&string(&body["voice"])).map(str::to_owned),
-                    text: text.into(),
-                    seed,
-                    language,
-                };
+                let work = speech_work(engine.id, fields(req.body_json().await?))?;
+                check_model(port, query).await?;
                 let failure = |e: ApiError| {
                     if e.status == 400 {
                         e
@@ -407,7 +428,7 @@ pub(super) fn submit<'a>(
                         ApiError::new(500, "synthesis-failed", e.message())
                     }
                 };
-                if len <= INLINE_LIMIT {
+                if work.text.encode_utf16().count() <= INLINE_LIMIT {
                     return Ok(audio_response(
                         port.synthesize(work).await.map_err(failure)?,
                     ));
@@ -417,7 +438,7 @@ pub(super) fn submit<'a>(
                     .map_err(failure)?
             }
         };
-        Ok(Response::json(202, &reply))
+        answer(202, job)
     })
 }
 
@@ -425,19 +446,19 @@ fn missing_job(dir: Direction, id: &str) -> ApiError {
     ApiError::new(404, "job-not-found", format!("unknown {} job", noun(dir))).extra("job_id", id)
 }
 
-async fn job_row(g: &Gateway, id: &str) -> Result<Option<Value>, ApiError> {
+async fn job_row(g: &Gateway, id: &str) -> Result<Option<SpeechJob>, ApiError> {
     match g.services().inference.as_deref() {
         Some(port) => port.speech_job(id.into()).await,
         None => Ok(None),
     }
 }
 
-fn owns(row: &Value, dir: Direction) -> bool {
-    row["direction"]
-        == match dir {
-            Direction::Synthesize => "synthesize",
-            Direction::Transcribe => "transcribe",
-        }
+fn owns(job: &SpeechJob, dir: Direction) -> bool {
+    let own = match dir {
+        Direction::Synthesize => SpeechDirection::Synthesize,
+        Direction::Transcribe => SpeechDirection::Transcribe,
+    };
+    job.direction == Some(own)
 }
 
 pub(super) fn job<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -454,7 +475,7 @@ pub(super) fn job<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFut
         let row = row
             .filter(|row| owns(row, dir))
             .ok_or_else(|| missing_job(dir, &id))?;
-        Ok(Response::json(200, &row))
+        answer(200, row)
     })
 }
 
@@ -474,13 +495,12 @@ fn audio<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
             .job_audio(id)
             .await?;
         let audio = if let Some(mut audio) = audio {
-            audio.media_type = row["audio"]["media_type"].as_str().map(str::to_owned);
+            audio.media_type = row.audio.map(|audio| audio.media_type);
             audio
         } else {
-            let msg = row["error"]
-                .as_str()
-                .unwrap_or("the speech synthesis job has no audio yet");
-            return Err(ApiError::new(425, "audio-not-ready", msg).extra("job", row));
+            let error = row.error.as_deref();
+            let msg = error.unwrap_or("the speech synthesis job has no audio yet");
+            return Err(ApiError::new(425, "audio-not-ready", msg).extra("job", json!(row)));
         };
         Ok(audio_response(audio))
     })
@@ -520,10 +540,10 @@ pub(super) fn events<'a>(
                 return Poll::Ready(None);
             }
             match updates.as_mut().poll_next(cx) {
-                Poll::Ready(Some(row)) => {
-                    done = row["is_done"] == true;
+                Poll::Ready(Some(job)) => {
+                    done = job.is_done;
                     tick = None;
-                    return Poll::Ready(sse::encode_job_frame(batch_event(dir), &row).ok());
+                    return Poll::Ready(sse::encode_job_frame(batch_event(dir), &json!(job)).ok());
                 }
                 Poll::Ready(None) => return Poll::Ready(None),
                 Poll::Pending => {}
@@ -574,10 +594,8 @@ fn voices<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let (port, engine) = engine(g, req, Direction::Synthesize).await?;
         if req.method == "GET" {
             let voices = port.voices(engine.id.clone()).await?;
-            return Ok(Response::json(
-                200,
-                &json!({"engine": public_engine(&engine), "voices": voices}),
-            ));
+            let engine = public_engine(&engine);
+            return answer(200, SpeechVoices { engine, voices });
         }
         let bytes = req.body_bytes().await?;
         if !engine.voice_import {
@@ -593,7 +611,7 @@ fn voices<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             text: req.query_str("text"),
         };
         let voice = port.import_voice(engine.id, clip).await?;
-        Ok(Response::json(201, &json!({"voice": voice})))
+        answer(201, ImportedVoice { voice })
     })
 }
 
@@ -603,26 +621,23 @@ fn voice<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let id = path_id(p, "voice-id");
         let missing = || ApiError::new(404, "voice-not-found", "no imported voice with that id");
         if req.method == "PATCH" {
-            let body = req.body_json().await?;
-            if !body.as_object().is_some_and(|obj| {
-                !obj.is_empty()
-                    && obj.iter().all(|(k, v)| {
-                        matches!(k.as_str(), "name" | "language" | "text")
-                            && (v.is_null() || v.is_string())
-                    })
-            }) {
-                return Err(invalid(
-                    "body must be a JSON object with string \"name\", \"language\" or \"text\"",
-                ));
-            }
+            let changes = serde_json::from_value(req.body_json().await?)
+                .map(|Exact(changes)| changes)
+                .ok()
+                .filter(|changes| *changes != VoiceEdit::default())
+                .ok_or_else(|| {
+                    invalid(
+                        "body must be a JSON object with string \"name\", \"language\" or \"text\"",
+                    )
+                })?;
             if !engine.voice_import {
                 return Err(cannot_import(&engine, "does not keep voices of its own"));
             }
             let voice = port
-                .update_voice(engine.id, id, body)
+                .update_voice(engine.id, id, changes)
                 .await?
                 .ok_or_else(missing)?;
-            Ok(Response::json(200, &json!({"voice": voice})))
+            answer(200, ImportedVoice { voice })
         } else {
             if !engine.voice_import {
                 return Err(cannot_import(&engine, "does not keep voices of its own"));
