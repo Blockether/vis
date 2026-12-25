@@ -303,9 +303,7 @@ impl Table {
             let mut next = self.slots.get(slot(*start)).copied().unwrap_or(NONE);
             while let Some(needle) = self.needles.get(usize::from(next)) {
                 next = needle.next;
-                if !has(mask, needle.signal) && needle.sits_at(text, at) {
-                    mask |= needle.signal;
-                }
+                mask |= needle.raises(mask, text, at);
             }
         }
         mask
@@ -313,9 +311,17 @@ impl Table {
 }
 
 impl Needle {
-    fn sits_at(&self, text: &[u8], at: usize) -> bool {
-        text.get(at..)
-            .is_some_and(|rest| rest.starts_with(self.text.as_bytes()))
+    /// The signal of this needle if `mask` lacks it and the needle sits at this place.
+    fn raises(&self, mask: u32, text: &[u8], at: usize) -> u32 {
+        let sits_here = || {
+            text.get(at..)
+                .is_some_and(|rest| rest.starts_with(self.text.as_bytes()))
+        };
+        if !has(mask, self.signal) && sits_here() {
+            self.signal
+        } else {
+            0
+        }
     }
 }
 
