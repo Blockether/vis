@@ -544,7 +544,7 @@ class Wire:
                     EXIT(1)
 
     def send_bulk(self, ident, chunks, remaining):
-        # The checkpoint encoder yields small JSON tokens. Keep one partial frame.
+        # The checkpoint encoder yields one text for each variable. Keep one partial frame.
         pending = bytearray()
         for chunk in chunks:
             remaining -= len(chunk)

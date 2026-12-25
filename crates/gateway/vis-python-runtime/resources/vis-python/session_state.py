@@ -324,9 +324,8 @@ def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=(
                 ) from error
             omissions.append(omission)
             continue
-        for chunk in encoder.iterencode([name, entry]):
-            yield chunk.encode("utf-8")
-        yield b"\n"
+        # One text for each variable: json writes it in C, but iterencode does not.
+        yield encoder.encode([name, entry]).encode("utf-8") + b"\n"
 
 
 def restore(payload, reserved):
