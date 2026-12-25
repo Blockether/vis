@@ -71,7 +71,7 @@ describe('a windowed turn trace', () => {
     expect(turnTrace).not.toHaveBeenCalled();
     near(true);
     near(true);
-    expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't1', expect.any(AbortSignal));
+    expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't1', expect.any(AbortSignal), true);
     const updated = { ...newest, revision: 2, assistant_prose: 'Newer streamed progress' };
     view.rerender(<AssistantMessage turn={{ ...turn, steps: [updated], revisions: stepRevisions([earliest, updated]) }} client={client} sid="s1" />);
     await act(async () => resolve([earliest, newest]));
@@ -79,6 +79,32 @@ describe('a windowed turn trace', () => {
     expect(screen.getByText('Newer streamed progress')).toBeVisible();
     expect(screen.queryByText('Latest progress')).toBeNull();
     expect(view.container.querySelector('[data-anchor="skip"]')).toBeNull();
+  });
+
+  // Regression: the loading sheet of a long turn waits for this read, and the read stood
+  // behind the polls that the same session switch started.
+  it('reads the steps in view ahead of waiting polls, and gives the slots back to them', async () => {
+    const near = stubNearness();
+    const paths: string[] = [];
+    const held: (() => void)[] = [];
+    vi.stubGlobal('fetch', vi.fn((input: string) => new Promise<Response>((resolve) => {
+      const { pathname } = new URL(input);
+      paths.push(pathname);
+      held.push(() => resolve(pathname.endsWith('/steps') ? stepsAnswer([earliest, newest]) : Response.json({})));
+    })));
+    const client = new GatewayClient({ url: 'http://trace-urgent.example.com' });
+    const polls = Array.from({ length: 6 }, () => client.status().catch(() => null));
+    render(<AssistantMessage turn={turn} client={client} sid="s1" />);
+
+    near(true);
+
+    // Two polls are on the wire and four wait. The steps take a slot that polls may not use.
+    expect(paths.slice(2)).toEqual(['/v1/sessions/s1/turns/t1/steps']);
+    held[2]!();
+    expect(await screen.findByText('Earlier progress')).toBeVisible();
+    await act(async () => { for (let next = 0; next < held.length; next += 1) { held[next]!(); await new Promise((done) => setTimeout(done, 0)); } });
+    await Promise.all(polls);
+    expect(paths).toHaveLength(7);
   });
 
   it('keeps visible steps and offers a retry when the gateway cannot read the steps', async () => {

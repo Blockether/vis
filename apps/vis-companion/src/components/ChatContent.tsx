@@ -5495,7 +5495,8 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
     reading.current = true;
     setHistoryError('');
     try {
-      const rows = await props.client.turnSteps(props.sid, turn.turn_id, signal);
+      // The reader waits for these steps, so their read goes ahead of the polls.
+      const rows = await props.client.turnSteps(props.sid, turn.turn_id, signal, true);
       // The steps land above the reader, so wait until the transcript stops moving.
       if (!searching) await untilScrollRests(signal);
       if (!signal.aborted) setHistory(rows);
