@@ -7,11 +7,15 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Component, Path, PathBuf},
+    time::SystemTime,
 };
+use tokio::sync::Semaphore;
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
-use vis_lang::{Diagnostic, FormatResult, Level, LintResult, OneOrMany, line_changes, run};
+use vis_lang::{
+    Diagnostic, FormatResult, Level, LintResult, OneOrMany, ToolRun, join_all, line_changes, run,
+};
 
 pub(crate) async fn directory(cx: &CallContext, cwd: &str) -> Result<PathBuf, Error> {
     Ok(cx
@@ -85,6 +89,14 @@ fn file_target(cwd: &Path, name: &str) -> Result<PathBuf, Error> {
     Ok(resolved)
 }
 
+/// A file to format and its text, read after the time it was last written.
+struct Target<'a> {
+    name: &'a String,
+    path: PathBuf,
+    written: Option<SystemTime>,
+    before: String,
+}
+
 struct FileEdit {
     path: PathBuf,
     before: String,
@@ -110,12 +122,20 @@ fn apply_edits(edits: Vec<FileEdit>, dry: bool) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// Files that one call formats at the same time.
+/// Formatters that one call runs at the same time.
 const FORMAT_JOBS: usize = 8;
+/// Files that one formatter takes at most. The list stays far below the length limit of a command.
+const FORMAT_TOGETHER: usize = 64;
+/// Changed files whose lines a preview reads.
+const PREVIEW_FILES: usize = 8;
 
 struct Formatted {
     command: Vec<String>,
     text: String,
+}
+
+fn rustfmt(edition: &str) -> [&str; 5] {
+    ["rustfmt", "--edition", edition, "--emit", "stdout"]
 }
 
 fn record(result: &mut FormatResult, before: &str, done: Formatted) -> String {
@@ -132,10 +152,7 @@ async fn format_text(
     edition: &str,
     text: &str,
 ) -> Result<Formatted, Error> {
-    let done = run(cx, ["rustfmt", "--edition", edition, "--emit", "stdout"])
-        .cwd(cwd)
-        .stdin(text)
-        .await?;
+    let done = run(cx, rustfmt(edition)).cwd(cwd).stdin(text).await?;
     if !done.is_ok() || (done.out.is_empty() && !text.trim().is_empty()) {
         return Err(failed(format!("rustfmt failed: {}", done.err.trim())));
     }
@@ -143,6 +160,114 @@ async fn format_text(
         command: done.command,
         text: done.out,
     })
+}
+
+/// Whether the text can name a module in another file, as `mod name;`. rustfmt on a named file
+/// follows these. A `mod` in a comment counts too.
+fn has_module_files(text: &str) -> bool {
+    let in_word = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices("mod").any(|(at, word)| {
+        let rest = at.checked_add(word.len()).and_then(|end| text.get(end..));
+        let (Some(before), Some(rest)) = (text.get(..at), rest) else {
+            return true;
+        };
+        let name = rest.trim_start();
+        let after = name.trim_start_matches(|c| in_word(c) || c == '#');
+        !before.ends_with(in_word)
+            && !rest.starts_with(in_word)
+            && !after.trim_start().starts_with('{')
+    })
+}
+
+/// The text of each file in the output of `rustfmt --emit stdout`: for each file its path with a
+/// colon, an empty line and the text. `None` unless each path is there once, in this order.
+fn split_texts(output: &str, paths: &[String]) -> Option<Vec<String>> {
+    let mut texts = Vec::with_capacity(paths.len());
+    let mut rest = output;
+    for path in paths {
+        let head = format!("{path}:\n\n");
+        if output.matches(&head).count() != 1 {
+            return None;
+        }
+        let (text, next) = rest.split_once(&head)?;
+        texts.push(text.to_owned());
+        rest = next;
+    }
+    texts.push(rest.to_owned());
+    texts.remove(0).is_empty().then_some(texts)
+}
+
+/// Format the files of one directory in one rustfmt. It prints the texts and writes no file.
+///
+/// `None` if the answer could differ from one run for each file on stdin: a file that does not
+/// parse or that rustfmt skips, or a file that someone wrote meanwhile.
+async fn format_together(
+    cx: &CallContext,
+    cwd: &Path,
+    edition: &str,
+    files: &[(usize, &Target<'_>)],
+) -> Option<Vec<Formatted>> {
+    let paths = files
+        .iter()
+        .map(|(_, file)| file.path.to_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()?;
+    let argv = rustfmt(edition).map(str::to_owned).into_iter();
+    let done = run(cx, argv.chain(paths.iter().cloned())).cwd(cwd).await;
+    let texts = split_texts(&done.ok().filter(ToolRun::is_ok)?.out, &paths)?;
+    let is_usable = |((_, file), text): (&(usize, &Target<'_>), &String)| {
+        (!text.is_empty() || file.before.trim().is_empty())
+            && file.written.is_some()
+            && file.written == last_write(&file.path)
+    };
+    if !files.iter().zip(&texts).all(is_usable) {
+        return None;
+    }
+    let formatted = |text| Formatted {
+        command: rustfmt(edition).map(str::to_owned).to_vec(),
+        text,
+    };
+    Some(texts.into_iter().map(formatted).collect())
+}
+
+fn last_write(path: &Path) -> Option<SystemTime> {
+    vis_lang::fs::metadata(path).ok()?.modified().ok()
+}
+
+/// Format each file. Files of one directory share a run where possible: to start a run in the
+/// jail takes longer than to format a file.
+async fn format_targets(
+    cx: &CallContext,
+    edition: &str,
+    files: &[Target<'_>],
+) -> Vec<Result<Formatted, Error>> {
+    let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (at, file) in files.iter().enumerate() {
+        let parent = file.path.parent().unwrap_or(&file.path);
+        let alone = has_module_files(&file.before).then_some(at);
+        groups.entry((parent, alone)).or_default().push((at, file));
+    }
+    let slots = &Semaphore::new(FORMAT_JOBS);
+    let groups = groups.iter().flat_map(|((parent, _), group)| {
+        let groups = group.chunks(FORMAT_TOGETHER);
+        groups.map(move |group| (*parent, group))
+    });
+    let runs = groups.map(async |(parent, group)| {
+        if group.len() > 1 {
+            let _slot = slots.acquire().await;
+            if let Some(done) = format_together(cx, parent, edition, group).await {
+                let places = group.iter().map(|(at, _)| *at);
+                return places.zip(done.into_iter().map(Ok)).collect();
+            }
+        }
+        let each = group.iter().map(async |(at, file)| {
+            let _slot = slots.acquire().await;
+            (*at, format_text(cx, parent, edition, &file.before).await)
+        });
+        join_all(each).await
+    });
+    let mut done: Vec<_> = join_all(runs).await.into_iter().flatten().collect();
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, one)| one).collect()
 }
 
 /// What `cargo fmt` would change: the files relative to `cwd`, the differences and the command.
@@ -275,21 +400,21 @@ impl Tool for FormatTool {
                         if !seen.insert(path.clone()) {
                             continue;
                         }
+                        let written = last_write(&path);
                         let before = vis_lang::fs::read_to_string(&path)?;
-                        files.push((name, path, before));
+                        files.push(Target {
+                            name,
+                            path,
+                            written,
+                            before,
+                        });
                     }
-                    let mut done = Vec::new();
-                    for batch in files.chunks(FORMAT_JOBS) {
-                        done.extend(
-                            vis_lang::join_all(batch.iter().map(|(_, path, before)| {
-                                let parent = path.parent().unwrap_or(&cwd);
-                                format_text(cx, parent, edition, before)
-                            }))
-                            .await,
-                        );
-                    }
+                    let done = format_targets(cx, edition, &files).await;
                     let mut edits = Vec::new();
-                    for ((name, path, before), done) in files.into_iter().zip(done) {
+                    for (file, done) in files.into_iter().zip(done) {
+                        let Target {
+                            name, path, before, ..
+                        } = file;
                         let after = record(&mut result, &before, done?);
                         if before == after {
                             result.unchanged.push(name.clone());
@@ -303,8 +428,8 @@ impl Tool for FormatTool {
                         }
                     }
                     if args.dry {
-                        let named = result.changed.iter().zip(&edits).take(FORMAT_JOBS);
-                        let shown = vis_lang::join_all(
+                        let named = result.changed.iter().zip(&edits).take(PREVIEW_FILES);
+                        let shown = join_all(
                             named.map(|(name, edit)| file_differences(cx, edition, name, edit)),
                         );
                         for one in shown.await {
@@ -484,6 +609,53 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(cwd.join("dir.rs")).unwrap();
         std::fs::remove_dir(cwd).unwrap();
+    }
+
+    #[test]
+    fn a_text_that_can_name_a_module_file_is_formatted_alone() {
+        for text in [
+            "mod a;",
+            "pub(crate) mod a ;",
+            "mod r#async;",
+            "mod /* note */ a;",
+            "mod a // note\n;",
+            "mod tests { mod inner; }",
+            "cfg_if! { if #[cfg(unix)] { mod unix; } }",
+            "// the mod operator",
+        ] {
+            assert!(has_module_files(text), "{text}");
+        }
+        for text in [
+            "",
+            "fn a() {}",
+            "mod tests { fn a() {} }",
+            "mod r#async\n{}",
+            "let model = modulo(mod_a, a_mod);",
+        ] {
+            assert!(!has_module_files(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn one_output_gives_the_text_of_each_file() {
+        let paths = ["/p/a.rs", "/p/b.rs"].map(str::to_owned);
+        let split = |output: &str| split_texts(output, &paths);
+        assert_eq!(
+            split("/p/a.rs:\n\nfn a() {}\n/p/b.rs:\n\n").unwrap(),
+            ["fn a() {}\n", ""]
+        );
+        for output in [
+            "",
+            // rustfmt skipped a file.
+            "/p/a.rs:\n\nfn a() {}\n",
+            // Another order, another file or a line before the first path.
+            "/p/b.rs:\n\n/p/a.rs:\n\n",
+            "note\n/p/a.rs:\n\n/p/b.rs:\n\n",
+            // A text has the line that starts a file.
+            "/p/a.rs:\n\n// /p/b.rs:\n\n/p/b.rs:\n\n",
+        ] {
+            assert_eq!(split(output), None, "{output:?}");
+        }
     }
 
     #[test]
