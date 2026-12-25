@@ -214,6 +214,7 @@ enum ActorCall {
     Work(WorkCall),
     SampleShells,
     ShellIdle,
+    ShellRuns(String),
 }
 
 struct Sdk {
@@ -614,6 +615,7 @@ fn serve_sdk(
             cancelled.load(Ordering::Acquire)
         }),
         ActorCall::ShellIdle => Ok(Value::Bool(processes.is_none_or(NativeProcesses::is_idle))),
+        ActorCall::ShellRuns(id) => dispatcher.sdk_shell_runs(&caller, id).map(Value::Bool),
         ActorCall::SampleShells => {
             sample(dispatcher, false);
             Ok(Value::Null)
@@ -810,6 +812,12 @@ impl ShellActor {
 
     pub async fn shell(&self, call: ShellCall) -> Result<Value, ApiError> {
         self.0.request(ActorCall::Shell(call)).await
+    }
+
+    /// Whether the process with this id still runs. This reads no output.
+    pub async fn runs(&self, id: &str) -> Result<bool, ApiError> {
+        let answer = self.0.request(ActorCall::ShellRuns(id.to_owned())).await?;
+        Ok(answer == Value::Bool(true))
     }
 
     pub async fn work(&self, call: WorkCall) -> Result<Value, ApiError> {

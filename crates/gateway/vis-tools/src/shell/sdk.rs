@@ -119,6 +119,17 @@ fn launch(tools: &Tools<'_>, caller: &Caller, body: ShellStart) -> Result<Task, 
         .map_err(|error| start_error(error, &command, has_cwd))
 }
 
+/// Whether a process still runs. This reads no output.
+pub(crate) fn runs(tools: &Tools<'_>, caller: &Caller, id: &str) -> Result<bool, ApiError> {
+    let (_, processes) = wall_and_processes(tools).map_err(sdk_error)?;
+    tools.policy.tool(caller, "bash").map_err(sdk_error)?;
+    let task = find(tools, caller, id, true)?;
+    let state = processes
+        .process_state(&task.started.process)
+        .map_err(sdk_error)?;
+    Ok(matches!(state, ProcessState::Running))
+}
+
 pub(crate) fn call(
     tools: &Tools<'_>,
     caller: &Caller,

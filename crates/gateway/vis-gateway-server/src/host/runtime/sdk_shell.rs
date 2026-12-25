@@ -466,6 +466,37 @@ mod native {
         Ok(body)
     }
 
+    /// The longest wait of one read.
+    const READ_WAIT: Duration = Duration::from_secs(10);
+    /// The end of a process wakes its reader. This is for an end that nobody told.
+    const LOOK: Duration = Duration::from_secs(1);
+
+    /// Make a call on an actor, which serves one call at a time. A read waits here: a wait in
+    /// the actor holds each other start, stop and read of the same caller.
+    async fn ask(
+        host: &dyn ShellHost,
+        actor: &ShellActor,
+        call: ShellCall,
+    ) -> Result<Value, ApiError> {
+        let ShellCall::Read { id, wait_ms } = call else {
+            return actor.shell(call).await;
+        };
+        let started = Instant::now();
+        let wait = Duration::from_millis(wait_ms).min(READ_WAIT);
+        loop {
+            // Listen before the look, so that an end between them counts.
+            let ended = host.next_shell_end();
+            let left = wait.saturating_sub(started.elapsed());
+            if left.is_zero() || !actor.runs(&id).await? {
+                return actor.shell(ShellCall::Read { id, wait_ms: 0 }).await;
+            }
+            tokio::select! {
+                () = ended => {},
+                () = tokio::time::sleep(left.min(LOOK)) => {},
+            }
+        }
+    }
+
     pub(super) async fn dispatch(
         host: &Installed,
         gateway: &Gateway,
@@ -479,7 +510,7 @@ mod native {
         let ShellCall::Start(body) = call else {
             let saved = host.shells.get(&key);
             return if let Some(entry) = saved {
-                entry.actor.shell(call).await
+                ask(host, &entry.actor, call).await
             } else {
                 idle(call)
             };
@@ -536,7 +567,7 @@ mod native {
         let ShellCall::Start(mut body) = call else {
             let saved = host.shells.get(&key);
             return if let Some(entry) = saved {
-                entry.actor.shell(call).await
+                ask(host, &entry.actor, call).await
             } else {
                 idle(call)
             };
@@ -781,6 +812,47 @@ mod native {
         for root in &roots {
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    // `py.check` took 5.3 s and not 35 ms while `py.run_tests` ran in the same session.
+    #[cfg(all(test, unix))]
+    #[tokio::test]
+    async fn a_waiting_read_does_not_hold_another_call() {
+        struct Silent;
+        impl ShellHost for Silent {}
+        let (_, root) = turn_scratch().unwrap();
+        let root = root.canonicalize().unwrap();
+        let entry = test_entry(&root, Instant::now());
+        let start = |id: &str, command: &str| {
+            ask(
+                &Silent,
+                &entry.actor,
+                ShellCall::Start(ShellStart {
+                    id: Some(id.into()),
+                    ..ShellStart::new(command)
+                }),
+            )
+        };
+        let slow = start("slow", "while [ ! -f go ]; do sleep 0.05; done")
+            .await
+            .unwrap();
+        let id = slow["id"].as_str().unwrap().to_owned();
+        let read = |wait_ms| {
+            let id = id.clone();
+            ask(&Silent, &entry.actor, ShellCall::Read { id, wait_ms })
+        };
+        let go = root.join("go");
+        let (end, ()) = tokio::join!(read(8_000), async {
+            // The read waits already.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let quick = start("quick", "true").await.unwrap();
+            assert_eq!(quick["name"], "quick");
+            assert_eq!(read(0).await.unwrap()["status"], "running");
+            std::fs::write(&go, b"").unwrap();
+        });
+        // The read ended with the process, so the other calls did not wait for it.
+        assert_eq!(end.unwrap()["exit"], 0);
+        drop(entry);
     }
 
     #[cfg(all(test, unix))]

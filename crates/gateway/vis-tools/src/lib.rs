@@ -386,6 +386,15 @@ impl<'a> Tools<'a> {
         answer
     }
 
+    /// Whether an SDK process still runs. The rules of [`Self::sdk_shell`] hold here too.
+    pub fn sdk_shell_runs(
+        &self,
+        caller: &Caller,
+        id: &str,
+    ) -> Result<bool, vis_gateway_core::ApiError> {
+        shell::sdk::runs(self, caller, id)
+    }
+
     /// The caller of this host-only entry point owns the session registry.
     pub fn managed_work(
         &self,
