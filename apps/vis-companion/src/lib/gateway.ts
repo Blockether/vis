@@ -1057,6 +1057,23 @@ export function onSettingsChanged(base: string, receive: () => void): () => void
   };
 }
 
+/** Mounted Space lists per gateway base URL, told when a head carries other Spaces. */
+const headSpacesListeners = new Map<string, Set<() => void>>();
+
+/** Hear each new answer of `headSpaces()` of the gateway at `base`. Returns the unsubscribe. */
+export function onHeadSpaces(base: string, receive: () => void): () => void {
+  let listeners = headSpacesListeners.get(base);
+  if (!listeners) {
+    listeners = new Set();
+    headSpacesListeners.set(base, listeners);
+  }
+  listeners.add(receive);
+  return () => {
+    listeners.delete(receive);
+    if (!listeners.size) headSpacesListeners.delete(base);
+  };
+}
+
 /** Mounted provider lists per gateway base URL, given the fleet after an extension reload. */
 const routerRefreshListeners = new Map<string, Set<(rows: RouterProvider[], sid?: string) => void>>();
 const extensionReloadListeners = new Map<string, Set<(sid?: string) => void>>();
@@ -5184,6 +5201,7 @@ export class GatewayClient {
     if (head.spaces !== this.headSpaceRows) {
       this.headSpaceRows = head.spaces;
       this.headWall = null;
+      for (const receive of headSpacesListeners.get(this.base) ?? []) receive();
     }
     // Active work warms in the background. A row that FINISHED while this run watched
     // is different: wait for its newest page before returning it, so NEW never outruns

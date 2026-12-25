@@ -73,7 +73,7 @@ function settled(
 const NO_SPACES: Space[] = [];
 
 export function useProjectRows(
-  { isSpaces, sessions, conn, ownRows, getClient }: ReturnType<typeof useProjectSource>,
+  { isSpaces, sessions, conn, getClient }: ReturnType<typeof useProjectSource>,
   { isSpaceRevealing, isSessionRevealing, spacesArchived, paged }: ReturnType<typeof usePageWindow>,
   { presentedSpaces, spaceArchive }: ReturnType<typeof useSpacePages>,
   { searching }: ReturnType<typeof useDisclosure>,
@@ -142,7 +142,7 @@ export function useProjectRows(
       .map((session) => settled(session, local, refiled, retitled))
       .filter(paints);
     return parked.length === 0 ? shown : [...parked, ...shown];
-  }, [searching, painting, local, refiled, retitled, paints, paged, getClient, conn, ownRows]);
+  }, [searching, painting, local, refiled, retitled, paints, paged, getClient, conn]);
   return {
     local, refiled, setRefiled, retitled, setRetitled, shownSpaces, setPendingBulk,
     setPendingArchives, paints, rows,

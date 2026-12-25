@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { machineKey } from '../../lib/fleet';
-import { ALL_SPACES, type ProjectWindows, type ShelfRest } from '../../lib/gateway';
+import { ALL_SPACES, onHeadSpaces, type ProjectWindows, type ShelfRest } from '../../lib/gateway';
 import { projectFoldKey, projectRevealKey, readProjectFold, writeProjectFold } from '../../lib/project-fold';
 import type { Session, Space, SpacePage } from '../../lib/wire.generated';
 import type { BandWindow, ArchiveView } from '../../lib/types';
@@ -66,7 +66,7 @@ export function useProjectSource(
       ? rowActions.deletion.target.session.id
       : null;
   return {
-    isSpaces, project, root, sessions, tally, conn, ownRows, getClient, drafts, needle, rowActions, openRow, previewId,
+    isSpaces, project, root, sessions, tally, conn, getClient, drafts, needle, rowActions, openRow, previewId,
     preview, readFloors, pageSize, isVisible, revision, pageCheck, reads, creating, onNewSession,
     importSnapshot, base, pendingDeleteId,
   };
@@ -361,7 +361,9 @@ export function useProjectPage(
   // The head of the fleet carries the live Spaces. A machine without one has no page to
   // read, until a later head names the first Space. After a change on this device that head
   // is old, so the page is read.
-  const hasNoSpaces = isSpaces && spacesRead === 0 && archived === 'exclude' && getClient(conn).headSpaces()?.total === 0;
+  const subscribeHead = useCallback((receive: () => void) => onHeadSpaces(getClient(conn).base, receive), [getClient, conn]);
+  const isHeadEmpty = useSyncExternalStore(subscribeHead, () => isSpaces && getClient(conn).headSpaces()?.total === 0);
+  const hasNoSpaces = isHeadEmpty && spacesRead === 0 && archived === 'exclude';
   const [answeredWall, setAnsweredWall] = useState<{
     page: SpacePage | null;
     view: ArchiveView;
