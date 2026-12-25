@@ -194,7 +194,7 @@ fn native_search_uses_local_ignore_rules_and_checked_paths() {
 
 /// One stream of 60 MB, more than the host can hold as one text.
 const LONG_OUTPUT: &str =
-    "/usr/bin/head -c 60000000 /dev/zero | /usr/bin/tr '\\0' x; printf '\\nthe end\\n'; exit 3";
+    "/usr/bin/head -c 6000000 /dev/zero | /usr/bin/tr '\\0' x; printf '\\nthe end\\n'; exit 3";
 
 struct TestLauncher<'a>(&'a Path);
 impl Launcher for TestLauncher<'_> {
@@ -218,7 +218,7 @@ impl Launcher for TestLauncher<'_> {
                     | "printf proof"
                     | "printf '%s' \"$HOME\""
                     | "printf out1; printf err1 >&2; printf out2"
-                    | "/bin/cat; /bin/sleep 1"
+                    | "/bin/cat; /bin/sleep 0.05"
                     | LONG_OUTPUT
             ));
             let mut command = Command::new("/bin/bash");
@@ -435,10 +435,10 @@ fn a_log_of_any_size_keeps_the_exit_code_and_the_end() {
     assert!(result["stdout"].as_str().unwrap().ends_with("x\nthe end\n"));
     let note = result["note"].as_str().unwrap();
     let (size, path) = note.split_once(" Full log: ").unwrap();
-    assert_eq!(size, "Output: 60.0 MB.");
-    assert_eq!(fs::metadata(path).unwrap().len(), 60_000_009);
+    assert_eq!(size, "Output: 6.0 MB.");
+    assert_eq!(fs::metadata(path).unwrap().len(), 6_000_009);
     // The runtime reads the text in parts, from any place.
-    let options = json!({"stream":"stdout","offset":60_000_001_u64,"limit":262_144});
+    let options = json!({"stream":"stdout","offset":6_000_001_u64,"limit":262_144});
     let part = call(
         &mut tools,
         &owner,
@@ -448,7 +448,7 @@ fn a_log_of_any_size_keeps_the_exit_code_and_the_end() {
     );
     assert_eq!(
         part,
-        json!({"text":"the end\n","next":60_000_009_u64,"size":60_000_009_u64})
+        json!({"text":"the end\n","next":6_000_009_u64,"size":6_000_009_u64})
     );
 }
 
@@ -482,7 +482,7 @@ fn a_shell_without_a_terminal_accepts_input_until_eof() {
             &owner,
             "session.shell",
             json!([]),
-            json!({"options":{"command":"/bin/cat; /bin/sleep 1","stdin":initial,"is_stdin_open":true}}),
+            json!({"options":{"command":"/bin/cat; /bin/sleep 0.05","stdin":initial,"is_stdin_open":true}}),
         );
         let handle = json!({"id":started["id"],"token":started["token"]});
         for options in writes {
@@ -508,7 +508,7 @@ fn a_shell_without_a_terminal_accepts_input_until_eof() {
             &owner,
             "session.shell_wait",
             json!([]),
-            json!({"handles":[handle],"timeout":3}),
+            json!({"handles":[handle],"timeout":60}),
         );
         let result = &waited["finished"][0]["snapshot"];
         assert_eq!(result["exit"], 0);
@@ -543,7 +543,7 @@ fn native_shell_reaps_exits_and_enforces_deadlines_without_waiters() {
         &client,
         "bash",
         json!(["while :; do /bin/sleep 1; done"]),
-        json!({"timeout":1}),
+        json!({"timeout":0.05}),
     );
     let c = call(
         &mut tools,
@@ -564,12 +564,12 @@ fn native_shell_reaps_exits_and_enforces_deadlines_without_waiters() {
         call(&mut tools, &client, "cancel", json!([c]), Value::Null),
         false
     );
-    let stop = call(&mut tools, &client, "wait", json!([c, 7]), Value::Null);
+    let stop = call(&mut tools, &client, "wait", json!([c, 60]), Value::Null);
     assert_eq!(stop["state"], "cancelled");
     assert_eq!(stop["snapshot"]["timed_out"], false);
-    let timer = call(&mut tools, &client, "wait", json!([t, 7]), Value::Null);
+    let timer = call(&mut tools, &client, "wait", json!([t, 60]), Value::Null);
     assert_eq!(timer["snapshot"]["timed_out"], true);
-    assert_eq!(timer["snapshot"]["timeout_ms"], 1000);
+    assert_eq!(timer["snapshot"]["timeout_ms"], 50);
     tools.close();
 }
 

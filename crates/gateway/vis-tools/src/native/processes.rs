@@ -516,9 +516,28 @@ fn log_error(e: io::Error) -> Error {
     Error::tool(format!("Bash log is not available: {e}"))
 }
 
+/// Give the processes time to clean up, and go on as soon as the last one ended.
+#[cfg(unix)]
+fn await_group(leader: u32, grace: Duration) {
+    let started = Instant::now();
+    let mut wait = FIRST_WAIT;
+    while process_usage::group_runs(leader) && started.elapsed() < grace {
+        thread::sleep(wait);
+        wait = next_wait(wait, false);
+    }
+}
+
+/// The first signal already ended the whole job.
+#[cfg(windows)]
+fn await_group(_leader: u32, _grace: Duration) {}
+
 fn stop(child: &mut dyn OwnedShell, timed_out: bool) -> ProcessState {
+    stop_within(child, timed_out, GRACE)
+}
+
+fn stop_within(child: &mut dyn OwnedShell, timed_out: bool, grace: Duration) -> ProcessState {
     if child.signal_tree(false).is_ok() {
-        thread::sleep(GRACE);
+        await_group(child.id(), grace);
     }
     // Do not reap the leader before the group signals. Its PID still owns the
     // group identity even if the leader exited while its children were live.
@@ -1273,6 +1292,45 @@ mod wait_tests {
         assert!(!Exit::watch(live.id()).wait(Duration::from_millis(5)));
         live.kill().unwrap();
         live.wait().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_waits_for_the_cleanup_and_no_longer() {
+        use std::os::unix::process::CommandExt as _;
+        let shell = |script: &str| {
+            let mut command = std::process::Command::new("/bin/sh");
+            command
+                .args(["-c", script])
+                .stdout(std::process::Stdio::piped());
+            let mut child = command.process_group(0).spawn().unwrap();
+            // The script writes one byte when it is ready for the signal.
+            let mut output = child.stdout.take().unwrap();
+            output.read_exact(&mut [0]).unwrap();
+            (ShellChild::from_group(child).unwrap().child, output)
+        };
+        let stopped = |script: &str, grace: Duration| {
+            let (mut child, mut output) = shell(script);
+            let started = Instant::now();
+            let state = stop_within(child.as_mut(), false, grace);
+            let is_early = started.elapsed() < grace;
+            let mut rest = String::new();
+            output.read_to_string(&mut rest).unwrap();
+            let ProcessState::Stopped { exit, .. } = state else {
+                panic!("{state:?}");
+            };
+            (exit, rest, is_early)
+        };
+        let long = Duration::from_secs(60);
+        let ends = "printf r; exec sleep 90";
+        assert_eq!(stopped(ends, long), (Some(143), String::new(), true));
+        // The leader ends at once. Its child still cleans up.
+        let cleans = "(trap 'sleep 0.1; printf bye; exit' TERM; printf r; while :; do sleep 0.01; done) & \
+                      trap 'exit 7' TERM; wait";
+        assert_eq!(stopped(cleans, long), (Some(7), "bye".into(), true));
+        let ignores = "trap '' TERM; printf r; while :; do sleep 0.01; done";
+        let short = Duration::from_millis(50);
+        assert_eq!(stopped(ignores, short), (Some(137), String::new(), false));
     }
 
     #[test]

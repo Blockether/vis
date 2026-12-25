@@ -90,9 +90,29 @@ fn partition(rows: &str, roots: &[u32], gateway: u32, ps: u32) -> ResourceTable 
 
 #[cfg(unix)]
 pub(super) fn snapshot() -> Option<(u32, String)> {
+    ps("pid=,ppid=,rss=,pcpu=,time=")
+}
+
+/// Does `leader` or a process in its group still run? One that waits for its reap does not.
+/// True too when the system does not tell.
+#[cfg(unix)]
+pub(crate) fn group_runs(leader: u32) -> bool {
+    let Some((_, rows)) = ps("pid=,pgid=,stat=") else {
+        return true;
+    };
+    rows.lines().any(|line| {
+        let mut cells = line.split_ascii_whitespace();
+        let mut id = || cells.next().and_then(|id| id.parse().ok());
+        let is_ours = [id(), id()].contains(&Some(leader));
+        is_ours && cells.next().is_some_and(|state| !state.starts_with('Z'))
+    })
+}
+
+#[cfg(unix)]
+fn ps(columns: &str) -> Option<(u32, String)> {
     let deadline = Instant::now().checked_add(Duration::from_millis(750))?;
     let mut child = Command::new("/bin/ps")
-        .args(["-axo", "pid=,ppid=,rss=,pcpu=,time="])
+        .args(["-axo", columns])
         .env_clear()
         .env("LC_ALL", "C")
         .stdin(Stdio::null())

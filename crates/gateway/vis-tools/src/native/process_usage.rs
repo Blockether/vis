@@ -1,6 +1,8 @@
 //! Best-effort measurements for owned live process trees.
 
 mod table;
+#[cfg(unix)]
+pub(crate) use table::group_runs;
 pub(crate) use table::resource_table;
 
 #[derive(Debug, Default)]
