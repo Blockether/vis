@@ -1,7 +1,6 @@
 //! The CPU time of the gateway threads, of its processes and of the whole computer.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 /// One reading. The difference of two readings gives the use between them.
@@ -33,7 +32,7 @@ type Processes = BTreeMap<u32, (u32, f64)>;
 
 impl Reading {
     pub(super) fn take(gateway: u32) -> Self {
-        let table = processes();
+        let table = system::processes();
         let sum = |pids: &BTreeSet<u32>| {
             let rows = pids.iter().filter_map(|pid| table.get(pid));
             rows.map(|(_, cpu)| cpu).sum::<f64>()
@@ -94,15 +93,8 @@ fn tree(table: &Processes, root: u32) -> BTreeSet<u32> {
     }
 }
 
-fn processes() -> Processes {
-    let output = Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,time="])
-        .output()
-        .map(|output| output.stdout)
-        .unwrap_or_default();
-    parse_processes(&String::from_utf8_lossy(&output))
-}
-
+/// Read the output of `ps -o pid=,ppid=,time=`.
+#[cfg(any(test, target_os = "macos"))]
 fn parse_processes(text: &str) -> Processes {
     let row = |line: &str| {
         let mut words = line.split_whitespace();
@@ -119,6 +111,19 @@ fn parse_processes(text: &str) -> Processes {
         ))
     };
     text.lines().filter_map(row).collect()
+}
+
+/// Read `/proc/<pid>/stat`. The name of the program can hold spaces and brackets.
+#[cfg(any(test, not(target_os = "macos")))]
+fn parse_stat(text: &str) -> Option<(u32, f64)> {
+    const TICKS_PER_SECOND: f64 = 100.0;
+    let (_, rest) = text.rsplit_once(')')?;
+    let mut words = rest.split_whitespace().skip(1);
+    let parent = words.next()?.parse().ok()?;
+    // User and system time are the fields 14 and 15.
+    let user: f64 = words.nth(9)?.parse().ok()?;
+    let kernel: f64 = words.next()?.parse().ok()?;
+    Some((parent, (user + kernel) / TICKS_PER_SECOND))
 }
 
 /// The group of a thread, from its name.
@@ -150,6 +155,15 @@ fn round(value: f64) -> f64 {
 mod system {
     use std::collections::BTreeMap;
     use std::ffi::{CStr, c_int, c_void};
+
+    pub(super) fn processes() -> super::Processes {
+        let output = std::process::Command::new("ps")
+            .args(["-A", "-o", "pid=,ppid=,time="])
+            .output()
+            .map(|output| output.stdout)
+            .unwrap_or_default();
+        super::parse_processes(&String::from_utf8_lossy(&output))
+    }
 
     /// `PROC_PIDLISTTHREADS` of `sys/proc_info.h`.
     const LIST_THREADS: c_int = 6;
@@ -222,6 +236,17 @@ mod system {
     use std::collections::BTreeMap;
     use std::fs;
 
+    /// `ps` of Linux gives whole seconds only.
+    pub(super) fn processes() -> super::Processes {
+        let folder = fs::read_dir("/proc").into_iter().flatten();
+        let row = |entry: fs::DirEntry| {
+            let pid = entry.file_name().to_str()?.parse().ok()?;
+            let text = fs::read_to_string(entry.path().join("stat")).ok()?;
+            Some((pid, super::parse_stat(&text)?))
+        };
+        folder.flatten().filter_map(row).collect()
+    }
+
     pub(super) fn threads(pid: u32) -> BTreeMap<u64, (&'static str, f64)> {
         let folder = fs::read_dir(format!("/proc/{pid}/task"))
             .into_iter()
@@ -264,6 +289,13 @@ mod tests {
         assert_eq!(table[&1], (0, 86_401.0));
         assert_eq!(table[&20], (1, 62.5));
         assert_eq!(tree(&table, 20), BTreeSet::from([20, 21]));
+    }
+
+    #[test]
+    fn the_stat_of_a_process_gives_its_parent_and_seconds() {
+        let text = "42 (my (odd) name) S 7 42 42 0 -1 4194560 1 2 3 4 150 25 9 9 20 0 1 0 5";
+        assert_eq!(parse_stat(text), Some((7, 1.75)));
+        assert_eq!(parse_stat("42 (short) S 7"), None);
     }
 
     #[test]
