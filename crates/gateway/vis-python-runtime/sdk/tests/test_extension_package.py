@@ -4,6 +4,7 @@ import contextlib
 import copy
 import errno
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -452,29 +453,18 @@ def test_skill_paths_and_resources_stay_inside_package(tmp_path):
 
 @pytest.fixture(scope="module")
 def release_repository(tmp_path_factory):
-    """One Git repository with three releases. Tests only read it."""
-    root = tmp_path_factory.mktemp("releases") / "repository"
-    repository = project(root / "plugins/greeting").parents[1]
-
-    def git(*args):
-        return subprocess.run(
-            ["git", "-C", str(repository), *args],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-
-    git("init")
+    """The files of three releases by commit, and their catalog rows. Tests only read them."""
+    source = project(tmp_path_factory.mktemp("releases") / "greeting")
+    folder = Path("plugins/greeting")
+    commits = {}
     metadata = []
     for version in ("1.0.0", "1.1.0", "2.0.0rc1"):
-        (repository / "plugins/greeting/pyproject.toml").write_text(
+        (source / "pyproject.toml").write_text(
             MANIFEST.replace('version = "1.0.0"', f'version = "{version}"')
         )
-        (repository / "plugins/greeting/src/greeter.py").write_text(
-            f'VERSION = "{version}"'
-        )
+        (source / "src/greeter.py").write_text(f'VERSION = "{version}"')
         if version != "1.0.0":
-            (repository / "plugins/greeting/vis-extension.json").write_text(
+            (source / "vis-extension.json").write_text(
                 json.dumps(
                     {
                         "contract_version": 2,
@@ -487,54 +477,74 @@ def release_repository(tmp_path_factory):
                     }
                 )
             )
-        git("add", ".")
-        git(
-            "-c",
-            "user.name=Test Author",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "-m",
-            version,
-        )
+        revision = hashlib.sha1(version.encode()).hexdigest()
+        commits[revision] = {
+            folder / path.relative_to(source): path.read_bytes()
+            for path in source.rglob("*")
+            if path.is_file()
+        }
         metadata.append(
             {
                 "name": "vis-greeter",
                 "version": version,
-                "revision": git("rev-parse", "HEAD"),
+                "revision": revision,
                 "repository_url": REPOSITORY,
-                "subdirectory": "plugins/greeting",
+                "subdirectory": str(folder),
                 "release_tag": "v" + version,
                 "prerelease": "rc" in version,
             }
         )
-    return repository, metadata
+    return commits, metadata
+
+
+class MemoryGit:
+    """Answers the Git commands of a checkout from memory.
+
+    `test_real_git_checkout_is_pinned_and_installs_only_selected_project` runs real Git.
+    """
+
+    def __init__(self, commits):
+        self.commits = commits
+        self.real = subprocess.run
+        self.commands = []
+        self.fetched = {}
+
+    def run(self, args, **options):
+        command = args[1:]
+        while command[0] == "-c":
+            command = command[2:]
+        answer = ""
+        match command:
+            case ["init", "--quiet", directory]:
+                (Path(directory) / ".git").mkdir(parents=True)
+            case ["-C", directory, "fetch", *_, repository, revision]:
+                assert repository == REPOSITORY
+                if revision == "HEAD":
+                    revision = list(self.commits)[-1]
+                if revision not in self.commits:
+                    self.commands.append(args)
+                    raise subprocess.CalledProcessError(128, args)
+                self.fetched[directory] = revision
+            case ["-C", directory, "checkout", *_]:
+                for path, data in self.commits[self.fetched[directory]].items():
+                    file = Path(directory) / path
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_bytes(data)
+            case ["-C", directory, "rev-parse", "HEAD"]:
+                answer = self.fetched[directory] + "\n"
+            case _:
+                return self.real(args, **options)
+        self.commands.append(args)
+        return subprocess.CompletedProcess(args, 0, answer, "")
 
 
 @pytest.fixture
 def releases(release_repository, tmp_path, monkeypatch):
-    repository = release_repository[0]
+    git = MemoryGit(release_repository[0])
     metadata = copy.deepcopy(release_repository[1])
-    original = subprocess.run
-    commands = []
-
-    def transport(args, **kwargs):
-        commands.append(args)
-        return original(
-            [
-                str(repository)
-                if arg == REPOSITORY
-                else "protocol.file.allow=always"
-                if arg == "protocol.file.allow=never"
-                else arg
-                for arg in args
-            ],
-            **kwargs,
-        )
-
-    monkeypatch.setattr(package.subprocess, "run", transport)
+    monkeypatch.setattr(package.subprocess, "run", git.run)
     monkeypatch.setattr(package, "_catalog", lambda *_: {"releases": metadata})
-    return metadata, tmp_path / "installed", commands
+    return metadata, tmp_path / "installed", git.commands
 
 
 @pytest.fixture
@@ -1157,7 +1167,7 @@ def test_do_not_track_skips_the_download_report(monkeypatch, value, sent):
 
 
 def test_only_fetched_approved_releases_count_as_downloads(
-    releases, release_repository, counted_downloads, tmp_path
+    releases, counted_downloads, tmp_path
 ):
     metadata, target, _ = releases
     folder = "plugins/greeting"
@@ -1178,7 +1188,7 @@ def test_only_fetched_approved_releases_count_as_downloads(
         subdirectory=folder,
         revision=metadata[0]["revision"],
     )
-    package.install(release_repository[0] / folder, tmp_path / "linked", trust=True)
+    package.install(project(tmp_path / "local"), tmp_path / "linked", trust=True)
     metadata[1] = {**metadata[1], "version": "1.0.1"}
     with pytest.raises(ValueError, match="does not match the approved release"):
         package.install(

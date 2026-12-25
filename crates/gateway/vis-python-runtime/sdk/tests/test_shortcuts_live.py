@@ -11,7 +11,6 @@ import shutil
 import subprocess
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
-from threading import Thread
 
 import pytest
 from local_http import LocalHTTPServer
@@ -65,15 +64,8 @@ def scripted_model():
             self.end_headers()
             self.wfile.write(data)
 
-    server = LocalHTTPServer(("127.0.0.1", 0), Model)
-    thread = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}/v1"
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(2)
+    with LocalHTTPServer(("127.0.0.1", 0), Model).running() as server:
+        yield f"http://127.0.0.1:{server.server_port}/v1"
 
 
 def test_swift_shortcut_actions_against_a_real_gateway(tmp_path, monkeypatch):

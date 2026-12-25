@@ -106,7 +106,7 @@ jobs:
           venv=target/ci-venv/bin/python
           if [[ "$RUNNER_OS" == Windows ]]; then venv=target/ci-venv/Scripts/python.exe; fi
           echo "VENV_PYTHON=$venv" >> "$GITHUB_ENV"
-          "$venv" -m pip install pytest ruff pyright==1.1.414
+          "$venv" -m pip install pytest pytest-xdist ruff pyright==1.1.414
       - name: Build the SDK wheel from the sdist and check both distributions
         if: matrix.platform == 'linux-x64'
         run: |
@@ -130,7 +130,7 @@ jobs:
             # The full SDK suite also tests POSIX launchers, signals and permissions.
             sdk_tests=(sdk/tests/test_{client,async_client,contracts,extension_bindings,ui_builder_table}.py)
           fi
-          "$VENV_PYTHON" -m pytest -q "${sdk_tests[@]}" test
+          "$VENV_PYTHON" -m pytest -q -n 4 --dist worksteal "${sdk_tests[@]}" test
       - name: Check the SDK against the gateway and manual
         if: matrix.platform == 'linux-x64'
         run: '"$VENV_PYTHON" sdk/check_sdk.py'

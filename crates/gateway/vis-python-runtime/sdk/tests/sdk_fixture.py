@@ -7,7 +7,6 @@ import signal
 import socket
 import subprocess
 import tempfile
-import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
@@ -166,15 +165,8 @@ def model_endpoint(*, tool_code=None, before_reply=None, refuse=None, stall=None
             self.end_headers()
             self.wfile.write(data)
 
-    server = LocalHTTPServer(("127.0.0.1", 0), Model)
-    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
-    thread.start()
-    try:
+    with LocalHTTPServer(("127.0.0.1", 0), Model).running() as server:
         yield f"http://127.0.0.1:{server.server_port}/v1", requests
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(2)
 
 
 @contextmanager

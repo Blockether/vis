@@ -107,15 +107,8 @@ def endpoint(respond, *, handshake=False):
 
         do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = handle_request
 
-    server = LocalHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
-    thread.start()
-    try:
+    with LocalHTTPServer(("127.0.0.1", 0), Handler).running() as server:
         yield f"http://127.0.0.1:{server.server_port}", calls
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(2)
 
 
 def _session(client, sid):

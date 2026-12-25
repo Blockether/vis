@@ -9,10 +9,10 @@ from __future__ import annotations
 import base64
 import http.server
 import json
-import threading
 
 import pytest
 from blockether.vis import Client, _contracts
+from local_http import LocalHTTPServer
 from test_client import compatible, endpoint
 
 _FIXTURE = json.loads(
@@ -89,9 +89,7 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
 
 
 def _serve(handler):
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
+    return LocalHTTPServer(("127.0.0.1", 0), handler).running()
 
 
 def test_the_opener_sends_only_covered_links_through_the_gateway():
@@ -101,8 +99,7 @@ def test_the_opener_sends_only_covered_links_through_the_gateway():
     class Direct(_Recorder):
         seen = []
 
-    gateway, direct = _serve(Gateway), _serve(Direct)
-    try:
+    with _serve(Gateway) as gateway, _serve(Direct) as direct:
         group = {
             "allowed_domains": ["corp.internal"],
             "denied_domains": [],
@@ -122,6 +119,3 @@ def test_the_opener_sends_only_covered_links_through_the_gateway():
             )
         ]
         assert Direct.seen == [("GET /x HTTP/1.1", None)]
-    finally:
-        gateway.shutdown()
-        direct.shutdown()
