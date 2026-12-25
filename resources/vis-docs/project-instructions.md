@@ -93,7 +93,7 @@ Project templates override `~/.vis/prompts/`. [Extension commands](extension-api
 
 | Control | What it shows |
 |---|---|
-| **Goal blocked · 32s** in Companion's header | Status and active time. A phone shows an icon and the time. Click it for all goals of the session, newest first. After your next message, an ended goal leaves only the icon. |
+| Row below Companion's header | Status icon, objective, iterations and active time. A phone omits the iterations. Click it for all goals of the session, newest first. After your next message, an ended goal leaves only an icon in the header. |
 
 [Control goals from your code](project-instructions-api.md#set-a-goal).
 

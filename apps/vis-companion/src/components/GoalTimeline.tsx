@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Check, CircleAlert, CircleX, Pause, Play, TimerOff } from 'lucide-react';
 import type { GoalTransition, SessionGoal } from '../lib/wire.generated';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
+import { GOAL_MARKS } from './goal-marks';
+import { StateIcon } from './StateIcon';
 import { TraceRow, traceGrid } from './TraceRow';
 import { Button } from './ui/button';
 import { JustifiedProse } from './JustifiedProse';
@@ -23,10 +24,6 @@ const reasons: Record<GoalTransition['reason'], string> = {
   turn_cancelled: 'Turn cancelled',
 };
 const actors = { user: 'User', model: 'Model', gateway: 'Gateway' };
-const icons = {
-  active: Play, paused: Pause, blocked: CircleAlert, budget_limited: TimerOff,
-  complete: Check, cleared: CircleX,
-};
 const stamp = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 
 export function GoalObjective({ text }: { text: string }) {
@@ -66,8 +63,9 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
     const next = history[index + 1];
     const ended = ['complete', 'cleared', 'budget_limited'].includes(entry.status);
     const ms = ended ? 0 : Math.max(0, (next?.changed_at ?? now) - entry.changed_at);
-    const ink = entry.status === 'active' || entry.status === 'complete' ? 'text-ok'
-      : entry.status === 'paused' || entry.status === 'budget_limited' ? 'text-warn' : 'text-err-ink';
+    const { ink } = GOAL_MARKS[entry.status];
+    // Active and paused have the same amber. In the bar a pause is grey, as a wait is in Team.
+    const barInk = entry.status === 'paused' ? 'text-dialog-hint' : ink;
     const date = new Date(entry.changed_at);
     const reason = entry.reason === 'iteration_limit' && goal.iteration_budget
       ? `Limit of ${goal.iteration_budget} iterations reached` : reasons[entry.reason];
@@ -76,15 +74,15 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
     const id = entry.turn_id;
     const note = id && entry.actor === 'model' ? excerpt?.(id)?.trim() : undefined;
     const key = JSON.stringify([entry.changed_at, entry.turn_id, entry.reason]);
-    return { key, entry, ms, ink, date, label, note, open: id && jump ? () => jump(id) : undefined };
+    return { key, entry, ms, ink, barInk, date, label, note, open: id && jump ? () => jump(id) : undefined };
   });
   return (
     <div className="mt-(--layout-sm)">
       <div aria-label="Goal intervals" role="group" className="flex h-5 items-stretch">
-        {rows.map(({ key, ms, ink, label, open }) => (
+        {rows.map(({ key, ms, barInk, label, open }) => (
           <Button key={key} variant="plain" title={label} aria-label={label} tabIndex={-1}
             disabled={!open} onClick={open} style={{ flexGrow: ms, flexBasis: 0 }}
-            className={`group flex min-w-px items-center disabled:opacity-100 ${ink}`}>
+            className={`group flex min-w-px items-center disabled:opacity-100 ${barInk}`}>
             <span className="block h-1.5 w-full bg-current group-hover:h-2" />
           </Button>
         ))}
@@ -110,13 +108,12 @@ function GoalRow({ entry, date, ink, label, onJump, note }: {
   note?: string;
 }) {
   const [expanded, setExpanded] = useState(true);
-  const Icon = icons[entry.status];
   return (
     <li className={traceGrid} title={label}>
       <TraceRow trailingChevron open={expanded} toggle={() => setExpanded(value => !value)}
         action={`Go to message · ${label}`} onJump={onJump}
         preview={note ? () => <TraceProse className="text-dialog-hint">{note}</TraceProse> : undefined}>
-        <Icon className={`size-(--vis-icon-row) shrink-0 ${ink}`} aria-label={entry.status} />
+        <span role="img" aria-label={entry.status} className={`shrink-0 ${ink}`}><StateIcon state={GOAL_MARKS[entry.status].state} /></span>
         <TimeLabel className="text-dialog-hint">{stamp.format(date)}</TimeLabel>
       </TraceRow>
     </li>

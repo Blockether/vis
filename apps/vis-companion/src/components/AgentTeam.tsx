@@ -5,8 +5,8 @@ import { TraceProse } from './TraceProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
 import { stageGraph, stageLayout, useTeamStages, type StageControl } from './team-stages';
-import { Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Workflow, Wrench } from 'lucide-react';
-import { type ComponentType, type CSSProperties, type ReactNode, useContext, useId, useState, useLayoutEffect, useRef, useMemo } from 'react';
+import { Eye, Search, User, Users, Workflow, Wrench } from 'lucide-react';
+import { type CSSProperties, type ReactNode, useContext, useId, useState, useLayoutEffect, useRef, useMemo } from 'react';
 import type { AgentsAgent, AgentsTeamClock } from '@/lib/wire.generated';
 import { councilMarkdown } from '../lib/council-markdown';
 import { useChunkDisclosure } from '../lib/chunk-hold';
@@ -14,7 +14,8 @@ import { useClock } from '../lib/clock';
 import { FOOTER_TITLE } from './ui/classes';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/time-axis';
 import { InlineMarkdown, Markdown } from './ChatContent';
-import { ChevronIcon, CircleCheckIcon, CircleSlashIcon, CircleXIcon, MARK_NUDGE, TimelineIcon } from './icons';
+import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
+import { StateIcon } from './StateIcon';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -101,15 +102,6 @@ function TeamProgress({ agents }: { agents: readonly AgentsAgent[] }) {
     </span>
     <span className={done === states.length ? 'text-ok-ink' : ''}>{done}/{states.length} done</span>
   </span>;
-}
-
-const stateIcons: Record<string, ComponentType<{ className?: string }>> = {
-  done: CircleCheckIcon, running: LoaderCircle, failed: CircleXIcon, cancelled: CircleSlashIcon, stopped: CircleSlashIcon, blocked: Lock, queued: Clock,
-};
-
-function StateIcon({ state }: { state: string }) {
-  const Icon = stateIcons[state] ?? Hourglass;
-  return <Icon aria-hidden="true" className={state === 'running' ? 'size-(--vis-icon-row) motion-safe:animate-spin' : 'size-(--vis-icon-row)'} />;
 }
 
 function MixProgress({ agents }: { agents: readonly AgentsAgent[] }) {
