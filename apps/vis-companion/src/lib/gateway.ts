@@ -765,12 +765,26 @@ function takeGatewaySlot(base: string, urgent = false): (() => void) | null {
  * the reader is waiting on, such as the transcript of the session being opened: it
  * goes ahead of every waiting poll, and it may also use the `URGENT_RESERVE` slots.
  * It still counts against the cap, so the streams keep their sockets.
+ *
+ * A caller that gives up leaves the queue at once. A gateway that answers nothing holds
+ * its slots for the whole request budget, and the callers behind them have shorter limits.
  */
-async function awaitGatewaySlot(base: string, urgent = false): Promise<() => void> {
+async function awaitGatewaySlot(base: string, urgent: boolean, signal?: AbortSignal): Promise<() => void> {
   const gate = slotsOf(base);
-  await new Promise<void>((resume) => {
-    (urgent ? gate.urgent : gate.waiting).push(resume);
-  });
+  const queue = urgent ? gate.urgent : gate.waiting;
+  let resume = () => {};
+  const turn = new Promise<void>((resolve) => { resume = resolve; });
+  queue.push(resume);
+  try {
+    await (signal ? raceAbort(turn, signal) : turn);
+  } catch (cause) {
+    const at = queue.indexOf(resume);
+    // Not in the queue: the slot is counted for this request already, and it gives it back.
+    if (at >= 0) {
+      queue.splice(at, 1);
+      throw new GatewayError(0, `network error: ${(cause as Error).message}`);
+    }
+  }
   // `admitWaiting` already counted this slot; the release only gives it back.
   return releaseGatewaySlot(gate, urgent);
 }
@@ -2354,7 +2368,7 @@ export class GatewayClient {
     // wait is this app's own backpressure, not a slow gateway, and reporting it
     // as a timeout would blame the machine for the app's own burst.
     const release =
-      takeGatewaySlot(this.base, urgent) ?? (await awaitGatewaySlot(this.base, urgent));
+      takeGatewaySlot(this.base, urgent) ?? (await awaitGatewaySlot(this.base, urgent, signal));
     if (prepareBody) {
       try {
         body = prepareBody();

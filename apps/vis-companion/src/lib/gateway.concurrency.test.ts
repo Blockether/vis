@@ -111,6 +111,54 @@ describe('requests to one gateway', () => {
     await poll;
   });
 
+  // Regression: a phone whose main gateway was silent showed no session list for 60 s. Two
+  // reads held both slots for 30 s each, and the list read behind them could not give up
+  // after its own 9 s, because it was not on the wire yet.
+  it('lets a waiting request leave when its caller gives up', async () => {
+    const gateway = heldGateway();
+    const client = new GatewayClient(conn);
+    const polls = Array.from({ length: 3 }, () => client.status().catch(() => null));
+    const caller = new AbortController();
+    const left = client.generationModels(caller.signal).then(() => 'answered', () => 'left');
+    const last = client.status().catch(() => null);
+    await settle();
+    expect(gateway.started).toBe(2);
+
+    caller.abort();
+    expect(await Promise.race([left, settle().then(() => 'waiting')])).toBe('left');
+
+    // It never reached the wire, and it took no slot with it.
+    await gateway.answerAll();
+    expect(gateway.started).toBe(4);
+    await Promise.all([...polls, last]);
+  });
+
+  it('keeps every slot when callers give up at any moment', async () => {
+    const gateway = heldGateway();
+    const client = new GatewayClient(conn);
+    for (let round = 0; round < 6; round += 1) {
+      const callers = Array.from({ length: 7 }, () => new AbortController());
+      const reads = callers.map((caller) => client.generationModels(caller.signal).catch(() => null));
+      await settle();
+      // In the queue, on the wire, and in the same tick as the answer that frees a slot.
+      callers[(round + 2) % 7].abort();
+      callers[round % 2].abort();
+      const answer = gateway.answerOne();
+      callers[(round + 4) % 7].abort();
+      await answer;
+      await gateway.answerAll();
+      await Promise.all(reads);
+    }
+
+    const before = gateway.started;
+    const burst = Array.from({ length: 5 }, () => client.status().catch(() => null));
+    await settle();
+    expect(gateway.started - before).toBe(2);
+    await gateway.answerAll();
+    expect(gateway.started - before).toBe(5);
+    await Promise.all(burst);
+  });
+
   it('opens the gate again once the burst is over', async () => {
     const gateway = heldGateway();
     const client = new GatewayClient(conn);
