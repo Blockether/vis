@@ -32,10 +32,22 @@ pub(crate) fn hold(home: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn try_exclusive(path: &Path) -> io::Result<Option<File>> {
+/// An exclusive lock. A close alone keeps it while a new process has a copy of the file.
+#[derive(Debug)]
+pub(super) struct Exclusive(File);
+
+impl Drop for Exclusive {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            glog!("Cannot release a runtime store lock: {error}");
+        }
+    }
+}
+
+fn try_exclusive(path: &Path) -> io::Result<Option<Exclusive>> {
     let file = open_lock(path)?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(Exclusive(file))),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(error)) => Err(error),
     }
@@ -53,7 +65,7 @@ pub(super) fn entries(dir: &Path) -> io::Result<Option<ReadDir>> {
     }
 }
 
-pub(super) fn exclusive(home: &Path) -> io::Result<File> {
+pub(super) fn exclusive(home: &Path) -> io::Result<Exclusive> {
     let lock = try_exclusive(&home.join(".runtime-store.lock"))?
         .ok_or_else(|| io::Error::other("Stop the gateway before changing installed runtimes."))?;
     Ok(lock)
@@ -428,5 +440,18 @@ mod tests {
         assert!(old.root().is_dir());
         let selected = selected_packages(&home.0, Some(&bundle)).unwrap();
         assert_eq!(selected[0].descriptor().version, "2.0.0");
+    }
+
+    /// A process that another thread starts holds a copy of each open file until its exec.
+    #[cfg(unix)]
+    #[test]
+    fn a_released_lock_is_free_while_a_copy_of_its_file_is_open() {
+        let path = std::env::temp_dir().join(format!("vis-store-lock-{}", std::process::id()));
+        let lock = try_exclusive(&path).unwrap().unwrap();
+        let _copy = lock.0.try_clone().unwrap();
+        assert!(try_exclusive(&path).unwrap().is_none());
+        drop(lock);
+        assert!(try_exclusive(&path).unwrap().is_some());
+        fs::remove_file(path).unwrap();
     }
 }
