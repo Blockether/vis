@@ -169,6 +169,8 @@ pub trait TurnStore {
     fn session_turns_meta(&self, id: &str) -> Result<Vec<TurnMeta>>;
     /// `session_turns_meta` of many sessions, in one read.
     fn sessions_turns_meta(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<TurnMeta>>>;
+    /// The facts that a session list shows of `sessions_turns_meta`, for each of `ids`.
+    fn sessions_turn_summary(&self, ids: &[String]) -> Result<BTreeMap<String, TurnSummary>>;
     fn session_turn(&self, id: &str, turn: &str) -> Result<Option<Turn>>;
     fn session_read_turns(&self, id: &str, turns: &[String]) -> Result<BTreeMap<String, Turn>>;
     fn session_turn_window(&self, id: &str, limit: i64, offset: Option<i64>) -> Result<TurnWindow>;

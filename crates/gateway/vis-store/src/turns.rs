@@ -164,6 +164,19 @@ pub struct TurnMeta {
     pub request_kind: RequestKind,
 }
 
+/// What a session list shows of the turns of one session. `TurnStats` differs: it counts all
+/// branches, and its time is the time of the last reply.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TurnSummary {
+    pub turn_count: i64,
+    /// The turns of a person that do not run.
+    pub answer_count: i64,
+    /// The status of the last turn of a person.
+    pub last_status: Option<TurnStatus>,
+    /// The time when the newest turn was created.
+    pub newest_turn_at: Option<i64>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Turn {
     #[serde(flatten)]

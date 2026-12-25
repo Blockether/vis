@@ -1,7 +1,7 @@
-//! A read that a turn start or an open makes must cost the same in a small and in a large
-//! account. SQLite counts its virtual machine steps, so this test needs no clock.
+//! A read that a turn start, a session list or an open makes must cost the same in a small and
+//! in a large account. SQLite counts its virtual machine steps, so these tests need no clock.
 //! A few steps depend on the place of a random id in an index.
-use crate::{SqliteStore, agents, attachments, steps, turns, usage};
+use crate::{SqliteStore, agents, attachments, sql, steps, turns, usage};
 use rusqlite::{StatementStatus::VmStep, ToSql};
 use vis_contract::gateway::StepRecord;
 use vis_store::*;
@@ -86,6 +86,7 @@ fn the_other_sessions_do_not_make_a_read_longer() {
     let store = SqliteStore::memory().unwrap();
     let (leader, turn) = add_team(&store);
     let ids = serde_json::to_string(&[&turn]).unwrap();
+    let sessions = serde_json::to_string(&[&leader]).unwrap();
     let none = Option::<String>::None;
     let branch = store.session_latest_state_id(&leader).unwrap();
     let measure = || {
@@ -104,6 +105,10 @@ fn the_other_sessions_do_not_make_a_read_longer() {
                 cost(&store, &agents::list_sql(true), &[&leader]),
             ),
             (
+                "turn summary",
+                cost(&store, sql::TURN_SUMMARIES, &[&sessions]),
+            ),
+            (
                 "calls around a call",
                 cost(
                     &store,
@@ -118,7 +123,7 @@ fn the_other_sessions_do_not_make_a_read_longer() {
         ]
     };
     let small = measure();
-    assert_eq!(small.map(|(_, (_, rows))| rows), [1; 5]);
+    assert_eq!(small.map(|(_, (_, rows))| rows), [1; 6]);
     for _ in 0..20 {
         add_team(&store);
     }
@@ -126,4 +131,25 @@ fn the_other_sessions_do_not_make_a_read_longer() {
         assert_eq!(rows, 1, "{name}");
         assert!(after < before + 20, "{name}: {before} steps, then {after}");
     }
+}
+
+#[test]
+fn a_turn_summary_does_not_read_each_turn() {
+    let store = SqliteStore::memory().unwrap();
+    let session = add_session(&store);
+    let sessions = serde_json::to_string(&[&session]).unwrap();
+    let measure = || cost(&store, sql::TURN_SUMMARIES, &[&sessions]);
+    add_turn(&store, &session);
+    let short = measure();
+    for _ in 0..20 {
+        add_turn(&store, &session);
+    }
+    assert!(measure().0 < short.0 + 20);
+    assert_eq!(
+        store
+            .sessions_turn_summary(std::slice::from_ref(&session))
+            .unwrap()[&session]
+            .turn_count,
+        21
+    );
 }

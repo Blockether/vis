@@ -20,6 +20,7 @@ mod context_reopen;
 mod council_changed;
 mod council_pings;
 mod council_scope;
+mod session_facts;
 
 #[test]
 fn full_disk_explains_how_to_retry() {

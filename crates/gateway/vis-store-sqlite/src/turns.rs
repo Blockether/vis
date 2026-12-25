@@ -16,6 +16,8 @@ use vis_contract::{
 
 mod events;
 mod facts;
+#[cfg(test)]
+mod summary_tests;
 pub(crate) use facts::pressure_stale;
 
 fn fold_head(db: &Connection, sid: &str) -> Result<FoldHead> {
@@ -87,6 +89,62 @@ fn meta(r: &Row<'_>) -> rusqlite::Result<TurnMeta> {
         created_at: r.get("created_at")?,
         request_kind: request_kind(r)?,
     })
+}
+
+fn turns_meta_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, Vec<TurnMeta>>> {
+    let wanted = serde_json::to_string(ids)?;
+    let mut found = BTreeMap::<String, Vec<TurnMeta>>::new();
+    for (id, turn) in rows(db, sql::TURN_METAS, [wanted], |r| {
+        Ok((r.get::<_, String>("sid")?, meta(r)?))
+    })? {
+        found.entry(id).or_default().push(turn);
+    }
+    Ok(found)
+}
+
+fn turn_summaries_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, TurnSummary>> {
+    let wanted = serde_json::to_string(ids)?;
+    let mut found = rows(db, sql::TURN_SUMMARIES, [wanted], |r| {
+        let status: Option<String> = r.get("status")?;
+        let summary = TurnSummary {
+            turn_count: r.get("turn_count")?,
+            answer_count: r.get("answer_count")?,
+            last_status: status
+                .map(|_| crate::turn_status(r, "status"))
+                .transpose()?,
+            newest_turn_at: r.get("newest_turn_at")?,
+        };
+        Ok((r.get("sid")?, summary))
+    })?
+    .into_iter()
+    .collect::<BTreeMap<String, _>>();
+    let rest: Vec<String> = ids
+        .iter()
+        .filter(|id| !found.contains_key(*id))
+        .cloned()
+        .collect();
+    if !rest.is_empty() {
+        let mut turns = turns_meta_on(db, &rest)?;
+        for id in rest {
+            let summary = summary(&turns.remove(&id).unwrap_or_default());
+            found.insert(id, summary);
+        }
+    }
+    Ok(found)
+}
+
+/// Count turns in the order of the transcript.
+fn summary(turns: &[TurnMeta]) -> TurnSummary {
+    let mut total = TurnSummary::default();
+    for turn in turns {
+        total.turn_count += 1;
+        total.newest_turn_at = total.newest_turn_at.max(Some(turn.created_at));
+        if turn.request_kind == RequestKind::User {
+            total.last_status = Some(turn.status);
+            total.answer_count += i64::from(turn.status != TurnStatus::Running);
+        }
+    }
+    total
 }
 
 fn request_kind(r: &Row<'_>) -> rusqlite::Result<RequestKind> {
@@ -546,16 +604,14 @@ impl TurnStore for SqliteStore {
         &self,
         ids: &[String],
     ) -> vis_store::Result<BTreeMap<String, Vec<TurnMeta>>> {
-        let wanted = serde_json::to_string(ids)?;
-        self.read(|db| {
-            let mut found = BTreeMap::<String, Vec<TurnMeta>>::new();
-            for (id, turn) in rows(db, sql::TURN_METAS, [wanted], |r| {
-                Ok((r.get::<_, String>("sid")?, meta(r)?))
-            })? {
-                found.entry(id).or_default().push(turn);
-            }
-            Ok(found)
-        })
+        self.read(|db| turns_meta_on(db, ids))
+    }
+
+    fn sessions_turn_summary(
+        &self,
+        ids: &[String],
+    ) -> vis_store::Result<BTreeMap<String, TurnSummary>> {
+        self.read(|db| turn_summaries_on(db, ids))
     }
 
     fn session_turn(&self, id: &str, turn: &str) -> vis_store::Result<Option<Turn>> {

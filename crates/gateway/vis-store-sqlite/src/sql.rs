@@ -172,6 +172,18 @@ pub const TURN_METAS: &str = "WITH RECURSIVE chain(sid,id,parent_state_id,depth)
     SELECT q.id,q.position,q.created_at,q.request_kind,ts.status,c.sid FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
     JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
     ORDER BY c.depth DESC,q.position,q.created_at";
+/// The `TurnSummary` of each session in a JSON array. A session with one state has the counts of
+/// its statistics row, so its turns stay unread. The other sessions have no row here: the
+/// statistics count all branches, and an imported turn can be without a state.
+pub const TURN_SUMMARIES: &str = "SELECT w.value sid,coalesce(t.turn_count,0) turn_count,coalesce(t.answer_count,0) answer_count,
+    (SELECT (SELECT status FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
+        FROM session_turn_soul q WHERE q.session_state_id=x.id AND q.request_kind='user' ORDER BY q.position DESC LIMIT 1) status,
+    (SELECT max(created_at) FROM session_turn_soul WHERE session_state_id=x.id) newest_turn_at
+    FROM json_each(?1) w CROSS JOIN session_soul s ON s.id=w.value
+    CROSS JOIN session_state x ON x.session_soul_id=s.id
+    LEFT JOIN session_turn_stats t ON t.session_soul_id=s.id
+    WHERE s.imported_from IS NULL AND x.parent_state_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM session_state o WHERE o.session_soul_id=s.id AND o.id<>x.id)";
 pub const ROOTS: &str =
     "SELECT id,root FROM session_root WHERE id IN (SELECT value FROM json_each(?1))";
 

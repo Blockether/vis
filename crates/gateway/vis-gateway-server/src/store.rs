@@ -17,7 +17,7 @@ use vis_contract::{
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
     council::{CouncilEntry, CouncilPing, CouncilPublication, CouncilThread},
-    gateway::{RequestKind, Step, Turn, TurnCost, TurnRole, TurnTokens},
+    gateway::{Step, Turn, TurnCost, TurnRole, TurnTokens},
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::RunFilter;
@@ -679,29 +679,28 @@ fn facts(
     page: db::SessionPageFacts,
     is_claimed: bool,
 ) -> db::Result<SessionFacts> {
-    let turns = store.session_turns_meta(&page.session.id)?;
-    with_turns(page, is_claimed, &turns)
+    let id = page.session.id.clone();
+    let turns = store.sessions_turn_summary(std::slice::from_ref(&id))?;
+    with_turns(
+        page,
+        is_claimed,
+        turns.get(&id).copied().unwrap_or_default(),
+    )
 }
 
 fn with_turns(
     page: db::SessionPageFacts,
     is_claimed: bool,
-    turns: &[db::TurnMeta],
+    turns: db::TurnSummary,
 ) -> db::Result<SessionFacts> {
     let mut scoped = scope(page, is_claimed)?;
-    scoped.last_activity_ms = turns
-        .iter()
-        .map(|turn| turn.created_at)
-        .max()
-        .unwrap_or(scoped.session.created_at);
-    scoped.turn_count = turns.len() as i64;
-    let user_turns = turns.iter().filter(|t| t.request_kind == RequestKind::User);
-    let latest = user_turns.clone().next_back().map(|t| t.status);
-    scoped.was_failed = latest == Some(db::TurnStatus::Error);
-    scoped.was_interrupted = latest == Some(db::TurnStatus::Interrupted);
-    scoped.answer_count = user_turns
-        .filter(|t| t.status != db::TurnStatus::Running)
-        .count() as i64;
+    if let Some(at) = turns.newest_turn_at {
+        scoped.last_activity_ms = at;
+    }
+    scoped.turn_count = turns.turn_count;
+    scoped.answer_count = turns.answer_count;
+    scoped.was_failed = turns.last_status == Some(db::TurnStatus::Error);
+    scoped.was_interrupted = turns.last_status == Some(db::TurnStatus::Interrupted);
     Ok(scoped)
 }
 
@@ -1260,10 +1259,10 @@ impl Store for NativeStore {
             let list = r.db.session_list(filter.channel.as_deref())?;
             let ids = list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
             let mut pages = r.db.session_page_facts(&ids)?;
-            let turns = r.db.sessions_turns_meta(&ids)?;
+            let turns = r.db.sessions_turn_summary(&ids)?;
             list.into_iter()
                 .filter_map(|s| {
-                    let turns = turns.get(&s.id).map_or(&[][..], Vec::as_slice);
+                    let turns = turns.get(&s.id).copied().unwrap_or_default();
                     pages
                         .remove(&s.id)
                         .map(|page| with_turns(page, s.claimed_at != 0, turns))
