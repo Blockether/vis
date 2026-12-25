@@ -374,16 +374,15 @@ pub(crate) const HISTORY_FIELDS: &str = "q.id,q.created_at,ts.status,q.user_requ
         AND i.llm_actual_provider IS NULL AND i.code LIKE '/%') is_local_command,
     (SELECT count(*) FROM session_turn_iteration WHERE session_turn_state_id=ts.id) iteration_count";
 
+pub(crate) fn history_sql() -> String {
+    format!(
+        "{CHAIN} SELECT {HISTORY_FIELDS} FROM chain c
+        CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"
+    )
+}
+
 pub(crate) fn turn_history_on(db: &Connection, id: &str) -> Result<Vec<TurnHistory>> {
-    let mut result = rows(
-        db,
-        &format!(
-            "{CHAIN} SELECT {HISTORY_FIELDS} FROM chain c
-        JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"
-        ),
-        [id],
-        read_history,
-    )?;
+    let mut result = rows(db, &history_sql(), [id], read_history)?;
     for (i, row) in result.iter_mut().enumerate() {
         row.turn_pos = i;
     }

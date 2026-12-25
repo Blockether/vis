@@ -178,6 +178,22 @@ pub(crate) fn turns_steps_on(
     Ok(found)
 }
 
+/// The steps without a saved model call of the latest attempt of each turn in a JSON array.
+/// The `CROSS JOIN` sets the order. For the `EXCEPT` alone, SQLite reads the calls of all sessions.
+pub(crate) const UNFINISHED: &str =
+    "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
+        WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
+    open AS MATERIALIZED (
+        SELECT p.session_turn_state_id state,p.position FROM latest
+        JOIN session_turn_step p ON p.session_turn_state_id=latest.state
+        EXCEPT SELECT i.session_turn_state_id,i.position FROM latest
+        CROSS JOIN session_turn_iteration i ON i.session_turn_state_id=latest.state
+        WHERE i.status!='interrupted')
+    SELECT latest.turn,p.position,p.revision,p.status,p.view FROM open
+    JOIN latest ON latest.state=open.state
+    JOIN session_turn_step p ON p.session_turn_state_id=open.state AND p.position=open.position
+    WHERE p.iteration_id IS NULL ORDER BY p.position";
+
 /// The steps of the latest attempt of each turn that have no saved model call. The positions
 /// come from the short columns, so that no other step view is read.
 pub(crate) fn unfinished_on(
@@ -186,27 +202,11 @@ pub(crate) fn unfinished_on(
 ) -> Result<BTreeMap<String, Vec<ReplayIteration>>> {
     let mut found = BTreeMap::<String, Vec<ReplayIteration>>::new();
     for batch in ids.chunks(500) {
-        for (turn, step) in rows(
-            db,
-            "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
-                 WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
-             open AS MATERIALIZED (
-                 SELECT p.session_turn_state_id state,p.position FROM latest
-                 JOIN session_turn_step p ON p.session_turn_state_id=latest.state
-                 EXCEPT SELECT i.session_turn_state_id,i.position FROM latest
-                 JOIN session_turn_iteration i ON i.session_turn_state_id=latest.state
-                 WHERE i.status!='interrupted')
-             SELECT latest.turn,p.position,p.revision,p.status,p.view FROM open
-             JOIN latest ON latest.state=open.state
-             JOIN session_turn_step p ON p.session_turn_state_id=open.state AND p.position=open.position
-             WHERE p.iteration_id IS NULL ORDER BY p.position",
-            [serde_json::to_string(batch)?],
-            |r| {
-                let turn: String = r.get(0)?;
-                let step = unfinished(r.get(1)?, record(r, &turn)?);
-                Ok((turn, step))
-            },
-        )? {
+        for (turn, step) in rows(db, UNFINISHED, [serde_json::to_string(batch)?], |r| {
+            let turn: String = r.get(0)?;
+            let step = unfinished(r.get(1)?, record(r, &turn)?);
+            Ok((turn, step))
+        })? {
             found.entry(turn).or_default().push(step);
         }
     }

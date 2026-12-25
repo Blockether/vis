@@ -210,7 +210,6 @@ pub(crate) const COUNCIL_INTERRUPT: &str = "UPDATE council_ping SET state='inter
 pub const COUNCIL_SOURCE_TURN: &str = "SELECT t.id AS session_turn_soul_id,t.session_state_id,(SELECT s.id FROM session_turn_state s WHERE s.session_turn_soul_id=t.id ORDER BY s.version DESC LIMIT 1) AS session_turn_state_id FROM session_turn_soul t JOIN session_state ss ON ss.id=t.session_state_id WHERE ss.session_soul_id=?1 AND (t.id=?2 OR (?2 IS NULL AND t.session_state_id=?3 AND t.position=?4))";
 
 pub const AGENT_INFO: &str = "SELECT * FROM session_agent WHERE session_id=?1";
-pub const AGENT_LIST: &str = "SELECT * FROM session_agent WHERE ?1 IS NULL OR leader_id=?1 ORDER BY created_at,ordinal,session_id";
 pub const AGENT_ROOT: &str = "INSERT INTO session_root(id,root,created_at)
     SELECT ?2,r.root,?3 FROM session_root r JOIN session_state st ON st.root_id=r.id WHERE st.id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)";
 pub const AGENT_SOUL: &str = "INSERT INTO session_soul(id,channel,runtime_id,owner_id,created_at,claimed_at,project_id,project_position,parent_state_id,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model)

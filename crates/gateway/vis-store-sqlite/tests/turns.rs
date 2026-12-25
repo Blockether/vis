@@ -817,6 +817,73 @@ fn a_large_step_is_read_back_and_closed() {
 }
 
 #[test]
+fn unfinished_steps_are_the_steps_of_the_last_attempt_without_a_saved_call() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let put = |turn: &str, position| {
+        let step = packed(&running_step(turn, position, 1));
+        assert!(db.step_put(turn, None, &step).unwrap());
+    };
+    let save = |turn: &str, step_position| {
+        db.iteration_append(&NewIteration {
+            turn_id: turn.into(),
+            step_position,
+            ..Default::default()
+        })
+        .unwrap();
+    };
+    // Steps 1 and 3 have a saved call. The save of step 3 fills the gap at step 2.
+    let mixed = turn(&db, &sid, "mixed");
+    (1..=4).for_each(|position| put(&mixed, position));
+    save(&mixed, Some(1));
+    save(&mixed, Some(3));
+    let saved = turn(&db, &sid, "saved");
+    put(&saved, 1);
+    save(&saved, Some(1));
+    // A call that does not name its step is found by its position.
+    let unnamed = turn(&db, &sid, "unnamed");
+    (1..=2).for_each(|position| put(&unnamed, position));
+    save(&unnamed, None);
+    // Only the last attempt counts: the first one left step 2, the second one steps 2 and 3.
+    let retried = turn(&db, &sid, "retried");
+    (1..=2).for_each(|position| put(&retried, position));
+    save(&retried, Some(1));
+    db.turn_retry(&retried, None, None, None).unwrap();
+    (1..=3).for_each(|position| put(&retried, position));
+    save(&retried, Some(1));
+    let restarted = turn(&db, &sid, "restarted");
+    put(&restarted, 1);
+    db.turn_retry(&restarted, None, None, None).unwrap();
+    let other = turn(&db, &session(&db), "other session");
+    put(&other, 1);
+
+    let open = |ids: &[&String]| {
+        let ids: Vec<String> = ids.iter().map(|id| (*id).clone()).collect();
+        db.unfinished_steps(&ids)
+            .unwrap()
+            .into_iter()
+            .map(|(turn, steps)| {
+                assert!(steps.iter().all(|step| step.is_unfinished));
+                let calls = steps.iter().map(|step| step.forms.len());
+                assert!(calls.eq(steps.iter().map(|_| 3)));
+                (turn, steps.iter().map(|step| step.position).collect())
+            })
+            .collect::<std::collections::BTreeMap<String, Vec<i64>>>()
+    };
+    assert_eq!(
+        open(&[&retried, &mixed, &saved, &restarted, &unnamed]),
+        [
+            (mixed.clone(), vec![2, 4]),
+            (retried.clone(), vec![2, 3]),
+            (unnamed.clone(), vec![2]),
+        ]
+        .into()
+    );
+    assert_eq!(open(&[&other]), [(other.clone(), vec![1])].into());
+    assert!(open(&[&saved, &restarted]).is_empty());
+}
+
+#[test]
 fn a_stopped_gateway_leaves_no_open_step_and_a_cancel_closes_it() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);

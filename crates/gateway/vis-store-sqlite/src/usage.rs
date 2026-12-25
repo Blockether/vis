@@ -97,6 +97,21 @@ fn health_details(db: &Connection, details: Option<&Value>) -> Result<BTreeMap<S
     Ok(details)
 }
 
+/// The number of the call at a turn position and step of a branch, and whether a later one exists.
+pub(crate) fn calls_around_sql() -> String {
+    format!(
+        "{CHAIN} SELECT count(i.id) FILTER (WHERE (-c.depth,q.position,i.position)
+                   <= (-m.depth,?3,?4)),
+           max((-c.depth,q.position,coalesce(i.position,0)) > (-m.depth,?3,?4))
+         FROM chain m CROSS JOIN chain c
+         CROSS JOIN session_state st ON st.id=c.id
+         CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
+         {TURN_JOIN}
+         LEFT JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
+         WHERE m.id=?2 AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)"
+    )
+}
+
 fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
     let measured = one(
         db,
@@ -123,17 +138,7 @@ fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
     };
     // Positions start over on each branch. Empty later turns also age the reading.
     let (call, later) = db.query_row(
-        &format!(
-            "{CHAIN} SELECT count(i.id) FILTER (WHERE (-c.depth,q.position,i.position)
-                       <= (-m.depth,?3,?4)),
-               max((-c.depth,q.position,coalesce(i.position,0)) > (-m.depth,?3,?4))
-             FROM chain m CROSS JOIN chain c
-             JOIN session_state st ON st.id=c.id
-             JOIN session_turn_soul q ON q.session_state_id=c.id
-             {TURN_JOIN}
-             LEFT JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
-             WHERE m.id=?2 AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)"
-        ),
+        &calls_around_sql(),
         params![sid, branch, turn, iteration],
         |r| Ok((r.get(0)?, r.get::<_, bool>(1)?)),
     )?;

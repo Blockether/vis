@@ -390,6 +390,29 @@ pub(crate) fn insert_sent(db: &Connection, sent: &SentAttachments, now: i64) -> 
     Ok(())
 }
 
+/// The user attachments of the turns in a JSON array, or of messages sent into turns of a session.
+/// The unary plus keeps the index of the iterations away: it holds the user attachments of all turns.
+pub(crate) fn user_attachments_sql(is_sent: bool) -> String {
+    let (prefix, source, join) = if is_sent {
+        (
+            format!("{CHAIN},"),
+            "SELECT oldest.queued_turn_id sid,oldest.session_turn_soul_id turn FROM session_attachment oldest WHERE oldest.rowid IN (
+          SELECT min(a.rowid) FROM session_attachment a JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
+          JOIN chain c ON c.id=q.session_state_id WHERE a.queued_turn_id IN (SELECT value FROM json_each(?2)) GROUP BY a.queued_turn_id)",
+            "a.queued_turn_id=source.sid AND a.session_turn_soul_id=source.turn",
+        )
+    } else {
+        (
+            "WITH".to_owned(),
+            "SELECT DISTINCT session_turn_soul_id sid FROM session_attachment WHERE +session_turn_iteration_id IS NULL AND queued_turn_id IS NULL
+          AND session_turn_soul_id IN (SELECT value FROM json_each(?2))",
+            "a.session_turn_soul_id=source.sid AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL",
+        )
+    };
+    format!("{prefix} source AS ({source}) SELECT source.sid,{INFO},CASE WHEN ?3 IS NULL OR a.size_bytes<=?3 THEN a.bytes END bytes,a.storage_codec
+       FROM source LEFT JOIN session_attachment a ON {join} AND (?4 IS NULL OR a.id=?4) {METADATA} ORDER BY source.sid,a.position")
+}
+
 fn grouped_user_attachments(
     db: &Connection,
     ids: &[String],
@@ -401,26 +424,7 @@ fn grouped_user_attachments(
         return Ok(result);
     }
     let ids = serde_json::to_string(ids)?;
-    let (source, join) = if session.is_some() {
-        (
-        "SELECT oldest.queued_turn_id sid,oldest.session_turn_soul_id turn FROM session_attachment oldest WHERE oldest.rowid IN (
-          SELECT min(a.rowid) FROM session_attachment a JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
-          JOIN chain c ON c.id=q.session_state_id WHERE a.queued_turn_id IN (SELECT value FROM json_each(?2)) GROUP BY a.queued_turn_id)",
-        "a.queued_turn_id=source.sid AND a.session_turn_soul_id=source.turn"
-    )
-    } else {
-        (
-        "SELECT DISTINCT session_turn_soul_id sid FROM session_attachment WHERE session_turn_iteration_id IS NULL AND queued_turn_id IS NULL
-          AND session_turn_soul_id IN (SELECT value FROM json_each(?2))", "a.session_turn_soul_id=source.sid AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL"
-    )
-    };
-    let prefix = if session.is_some() {
-        format!("{CHAIN},")
-    } else {
-        "WITH".into()
-    };
-    let sql=format!("{prefix} source AS ({source}) SELECT source.sid,{INFO},CASE WHEN ?3 IS NULL OR a.size_bytes<=?3 THEN a.bytes END bytes,a.storage_codec
-       FROM source LEFT JOIN session_attachment a ON {join} AND (?4 IS NULL OR a.id=?4) {METADATA} ORDER BY source.sid,a.position");
+    let sql = user_attachments_sql(session.is_some());
     for (id, value) in rows(
         db,
         &sql,

@@ -1,7 +1,7 @@
 use crate::sql;
 use crate::types::*;
 use crate::{Result, SqliteStore, column_error, json_col, new_id, now_ms, one, read_word, rows};
-use rusqlite::{Connection, Row, params, types::ValueRef};
+use rusqlite::{Connection, Row, params, params_from_iter, types::ValueRef};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -128,6 +128,16 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
         elapsed_ms: elapsed_ms(worked_ms, busy_started_at, now()),
         status,
     })
+}
+
+/// The agents of one leader, or of all leaders. One statement for both would read the whole table.
+pub(crate) fn list_sql(is_one_leader: bool) -> String {
+    let only = if is_one_leader {
+        "WHERE leader_id=?1"
+    } else {
+        ""
+    };
+    format!("SELECT {COLUMNS} FROM session_agent {only} ORDER BY created_at,ordinal,session_id")
 }
 
 fn agent_info(db: &Connection, sid: &str) -> Result<Option<AgentRow>> {
@@ -284,7 +294,10 @@ impl AgentStore for SqliteStore {
     }
 
     fn agent_list(&self, leader: Option<&str>) -> vis_store::Result<Vec<AgentRow>> {
-        self.read(|db| rows(db, sql::AGENT_LIST, [leader], agent_row))
+        self.read(|db| {
+            let sql = list_sql(leader.is_some());
+            rows(db, &sql, params_from_iter(leader), agent_row)
+        })
     }
 
     fn agent_latest_notes(

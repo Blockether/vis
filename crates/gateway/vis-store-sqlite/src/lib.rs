@@ -285,6 +285,9 @@ mod schema;
 mod sql;
 
 #[cfg(test)]
+mod read_cost_tests;
+
+#[cfg(test)]
 mod query_tests {
     use super::*;
 
