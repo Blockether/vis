@@ -116,6 +116,8 @@ struct ChildProgress {
     team: Option<TeamCounts>,
     note: Option<String>,
     activity: Option<String>,
+    /// The prose that streams now. It becomes the note when it is complete.
+    prose: String,
     last_full: u64,
 }
 
@@ -833,11 +835,15 @@ pub async fn child_started(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
     changed_row(gw, row).await
 }
 
-/// What the team row of a running child shows now.
+/// What an event of a running child changes in its team row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Progress {
+    /// A part of the streamed prose at the UTF-16 `offset`. It changes no row yet.
+    Prose { offset: u64, text: String },
+    /// The prose of a step that stopped, whole.
     Note(String),
-    Activity(String),
+    /// A tool call, so the streamed prose is complete. It has the Activity line, if any.
+    Block(Option<String>),
 }
 
 /// The part of a row that `Progress` replaces, cut to its bound. `None` without text.
@@ -846,12 +852,14 @@ fn hint(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(300).collect())
 }
 
-/// The progress in an event of a child. Only prose and Activity events have some.
+/// The progress in an event of a child. Only prose and block events have some.
 pub fn progress(event: &Payload) -> Option<Progress> {
-    // The driver publishes accepted progress prose in one delta before running its code.
     if let Payload::StepText(delta) = event {
-        let is_prose = delta.field == StepTextField::AssistantProse && delta.offset == 0;
-        return hint(&delta.text).filter(|_| is_prose).map(Progress::Note);
+        let is_prose = delta.field == StepTextField::AssistantProse;
+        return is_prose.then(|| Progress::Prose {
+            offset: delta.offset,
+            text: delta.text.clone(),
+        });
     }
     if let Payload::StepUpdated(StepUpdated { step, .. }) = event {
         let prose = step.assistant_prose.as_deref();
@@ -861,14 +869,32 @@ pub fn progress(event: &Payload) -> Option<Progress> {
     let Payload::BlockUpdated(BlockUpdated { block, .. }) = event else {
         return None;
     };
-    let rows = &block.activity.as_ref()?.rows;
-    let row = rows
-        .iter()
-        .rfind(|row| row.state == State::Running)
-        .or(rows.last())?;
-    let view = row.presentation.as_ref()?;
-    let line = [view.headline.trim(), view.summary.trim()].join(" ");
-    hint(&line).map(Progress::Activity)
+    let line = block.activity.as_ref().and_then(|activity| {
+        let rows = &activity.rows;
+        let row = rows
+            .iter()
+            .rfind(|row| row.state == State::Running)
+            .or(rows.last())?;
+        let view = row.presentation.as_ref()?;
+        hint(&[view.headline.trim(), view.summary.trim()].join(" "))
+    });
+    Some(Progress::Block(line))
+}
+
+/// Put `tail` at the UTF-16 `offset` of `text`. A gap drops the text, because a part of it is lost.
+fn splice(text: &mut String, offset: u64, tail: &str) {
+    let mut units = 0;
+    let end = text.char_indices().find_map(|(at, c)| {
+        let is_end = units >= offset;
+        units += c.len_utf16() as u64;
+        is_end.then_some(at)
+    });
+    match end {
+        Some(at) => text.truncate(at),
+        None if units != offset => return text.clear(),
+        None => {}
+    }
+    text.push_str(tail);
 }
 
 impl Team {
@@ -885,15 +911,31 @@ pub async fn child_progress(gw: &Gateway, sid: &str, progress: Progress) -> Resu
         let Some(child) = children.get_mut(sid) else {
             return Ok(());
         };
-        let (shown, sent, text) = match progress {
-            Progress::Note(text) => (&mut child.note, &mut change.note, text),
-            Progress::Activity(text) => (&mut child.activity, &mut change.activity, text),
+        let (note, activity) = match progress {
+            Progress::Prose { offset, text } => {
+                splice(&mut child.prose, offset, &text);
+                return Ok(());
+            }
+            Progress::Note(note) => {
+                child.prose.clear();
+                (Some(note), None)
+            }
+            Progress::Block(activity) => (hint(&std::mem::take(&mut child.prose)), activity),
         };
-        if shown.as_ref() == Some(&text) {
+        let mut is_changed = false;
+        for (shown, sent, text) in [
+            (&mut child.note, &mut change.note, note),
+            (&mut child.activity, &mut change.activity, activity),
+        ] {
+            if let Some(text) = text.filter(|text| shown.as_ref() != Some(text)) {
+                *shown = Some(text.clone());
+                *sent = Nullable::Value(text);
+                is_changed = true;
+            }
+        }
+        if !is_changed {
             return Ok(());
         }
-        *shown = Some(text.clone());
-        *sent = Nullable::Value(text);
         let age = gw
             .ports()
             .clock
@@ -2839,11 +2881,40 @@ mod tests {
             ready(child_progress(&gw, "a", progress.clone())).unwrap();
             ready(child_progress(&gw, "a", progress)).unwrap();
         }
-        assert_eq!(hub.head("leader"), Some(start + 2));
+        // The block completes the prose, so one change has the note and the Activity line.
+        assert_eq!(hub.head("leader"), Some(start + 1));
         let (agents, clocks) = ready(team_frame(&gw, "leader")).unwrap();
         assert_eq!(agents[0].note.as_deref(), Some("Checking workers."));
         assert_eq!(agents[0].activity.as_deref(), Some("Reading src.rs"));
         assert_eq!(clocks[0].turn_id, "t1".into());
+    }
+
+    #[test]
+    fn a_streamed_note_is_the_whole_prose_not_its_first_delta() {
+        use crate::testing::ready;
+        use vis_events::Kind;
+        let row = child("a", "t1", AgentStatus::Running);
+        let gw = team_gateway(rows(vec![row.clone()]));
+        ready(child_started(&gw, &row)).unwrap();
+        let send = |kind, body: Value| {
+            if let Some(progress) = progress(&Payload::read(kind, &body).unwrap()) {
+                ready(child_progress(&gw, "a", progress)).unwrap();
+            }
+        };
+        let delta = |offset: u64, text: &str| {
+            json!({"turn_id":"t","step_id":"t:1","base_revision":1,"revision":2,
+                "field":"assistant_prose","offset":offset,"text":text})
+        };
+        let note = || ready(team_frame(&gw, "leader")).unwrap().0[0].note.clone();
+        send(Kind::StepText, delta(0, "`"));
+        send(Kind::StepText, delta(1, "clippy` is 🙂"));
+        send(Kind::StepText, delta(14, " clean."));
+        // The text still grows, so the row does not show a part of it.
+        assert_eq!(note(), None);
+        let block = json!({"turn_id":"t","step_id":"t:1","base_revision":4,"revision":5,
+            "block":{"id":"t:1:0","index":0,"status":"running"}});
+        send(Kind::BlockUpdated, block);
+        assert_eq!(note().as_deref(), Some("`clippy` is 🙂 clean."));
     }
 
     #[test]
