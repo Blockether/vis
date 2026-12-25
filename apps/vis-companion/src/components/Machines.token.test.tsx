@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { mockGateway, reply } from '../test-gateway';
 import { AddMachine } from './Machines';
 
 // Regression: refreshing an open session showed only "missing or invalid bearer
@@ -13,24 +14,13 @@ import { AddMachine } from './Machines';
 const URL_ONLY = 'http://10.0.0.5:7890';
 
 beforeEach(() => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: string, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname;
-      if (path === '/healthz') return new Response(JSON.stringify({ status: 'ok' }), { status: 200 });
-      const auth = new Headers(init?.headers).get('authorization');
-      if (auth !== 'Bearer right-token')
-        return new Response(
-          JSON.stringify({ error: { type: 'unauthorized', message: 'missing or invalid bearer token' } }),
-          { status: 401 },
-        );
-      return new Response(JSON.stringify({ version: 1, addresses: [URL_ONLY] }), { status: 200 });
-    }),
-  );
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
+  mockGateway({
+    health: { status: 'ok' },
+    capabilities: ({ headers }) =>
+      headers.get('authorization') === 'Bearer right-token'
+        ? { version: 1, addresses: [URL_ONLY] }
+        : reply(401, { error: { type: 'unauthorized', message: 'missing or invalid bearer token' } }),
+  });
 });
 
 async function pair(payload: string, onAdd = vi.fn(async () => {})) {

@@ -7,9 +7,13 @@ const startGatewayRequestDiagnostic = vi.hoisted(() =>
 );
 vi.mock('./diagnostics', () => ({ startGatewayRequestDiagnostic }));
 
+import { mockGateway, reply, ROUTES, type RouteName } from '../test-gateway';
 import { GatewayClient, GatewayError } from './gateway';
 
 const conn = { url: 'https://gateway.example.com', token: 'private-token' };
+
+/** The path of a route as sent. The session id is already encoded. */
+const pathOf = (route: RouteName, sid = '') => ROUTES[route].split(' ')[1]!.replace(':sid', sid);
 
 describe('gateway request diagnostics', () => {
   beforeEach(() => {
@@ -18,23 +22,14 @@ describe('gateway request diagnostics', () => {
   });
 
   it('records an explicit session id without credentials or payloads', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response('{"deleted":true}', {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          }),
-      ),
-    );
+    mockGateway({ deleteSession: { deleted: true } });
 
     await new GatewayClient(conn).deleteSession('session /42');
 
     expect(startGatewayRequestDiagnostic).toHaveBeenCalledWith({
       gateway: 'https://gateway.example.com',
       method: 'DELETE',
-      path: '/v1/sessions/session%20%2F42',
+      path: pathOf('deleteSession', 'session%20%2F42'),
       session_id: 'session /42',
       transport: 'fetch',
     });
@@ -51,10 +46,7 @@ describe('gateway request diagnostics', () => {
   });
 
   it('times a fully consumed binary response without logging its request body', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 })),
-    );
+    mockGateway({ speakInSession: new Response(new Uint8Array([1, 2, 3]), { status: 200 }) });
 
     const result = await new GatewayClient(conn).speakText('session-audio', 'private spoken text');
 
@@ -62,7 +54,7 @@ describe('gateway request diagnostics', () => {
     expect(startGatewayRequestDiagnostic).toHaveBeenCalledWith({
       gateway: 'https://gateway.example.com',
       method: 'POST',
-      path: '/v1/sessions/session-audio/speech',
+      path: pathOf('speakInSession', 'session-audio'),
       session_id: 'session-audio',
       transport: 'fetch',
     });
@@ -76,10 +68,7 @@ describe('gateway request diagnostics', () => {
   });
 
   it('preserves exact transcript text while recording its session request', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('123', { status: 200 })),
-    );
+    mockGateway({ transcriptMarkdown: new Response('123', { status: 200 }) });
 
     const markdown = await new GatewayClient(conn).transcriptMd('session-md');
 
@@ -87,7 +76,7 @@ describe('gateway request diagnostics', () => {
     expect(startGatewayRequestDiagnostic).toHaveBeenCalledWith({
       gateway: 'https://gateway.example.com',
       method: 'GET',
-      path: '/v1/sessions/session-md/transcript.md',
+      path: pathOf('transcriptMarkdown', 'session-md'),
       session_id: 'session-md',
       transport: 'fetch',
     });
@@ -98,27 +87,23 @@ describe('gateway request diagnostics', () => {
   });
 
   it('identifies the attach stream and records its cancellation', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        (_input: RequestInfo | URL, init?: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            const signal = init?.signal;
-            signal?.addEventListener(
-              'abort',
-              () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError')),
-              { once: true },
-            );
-          }),
-      ),
-    );
+    mockGateway({
+      streamAttach: ({ init: { signal } }) =>
+        new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener(
+            'abort',
+            () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError')),
+            { once: true },
+          );
+        }),
+    });
     const stop = new GatewayClient(conn).streamAttach(() => undefined);
 
     await vi.waitFor(() =>
       expect(startGatewayRequestDiagnostic).toHaveBeenCalledWith({
         gateway: 'https://gateway.example.com',
         method: 'GET',
-        path: '/v1/attach',
+        path: pathOf('streamAttach'),
         transport: 'sse',
         stream: 'sessions',
         attempt: 1,
@@ -135,16 +120,9 @@ describe('gateway request diagnostics', () => {
   });
 
   it('records failed HTTP exchanges before surfacing the gateway error', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response('{"error":{"type":"unavailable","message":"the gateway is unavailable"}}', {
-            status: 503,
-            headers: { 'Content-Type': 'application/json' },
-          }),
-      ),
-    );
+    mockGateway({
+      status: reply(503, { error: { type: 'unavailable', message: 'the gateway is unavailable' } }),
+    });
 
     await expect(new GatewayClient(conn).status()).rejects.toBeInstanceOf(GatewayError);
     expect(finishRequestDiagnostic).toHaveBeenCalledWith('error', {
@@ -156,10 +134,9 @@ describe('gateway request diagnostics', () => {
   });
 
   it('shows a folder refusal from a gateway without public error markers', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ error: { type: 'not-a-directory', message: 'no such directory' } }),
-      { status: 404, headers: { 'Content-Type': 'application/json' } },
-    )));
+    mockGateway({
+      createDirectory: reply(404, { error: { type: 'not-a-directory', message: 'no such directory' } }),
+    });
     await expect(new GatewayClient(conn).createDirectory('/gone', 'new')).rejects.toThrow('no such directory');
   });
 

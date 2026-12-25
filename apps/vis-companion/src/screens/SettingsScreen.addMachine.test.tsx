@@ -8,30 +8,21 @@ import { renderOpenBands } from '../test-settings';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { mockGateway, reply } from '../test-gateway';
 import { SettingsDialog } from './SettingsScreen';
 import type { GatewayConn } from '../lib/types';
 
 const MACHINE: GatewayConn = { url: 'http://10.0.0.5:7890', token: 't', label: 'tower' };
 
-/** A machine that answers every read with an empty body, so the bands can paint. */
-const quiet = () =>
-  Promise.resolve(
-    new Response(JSON.stringify({}), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }),
-  );
+let gateway: ReturnType<typeof mockGateway>;
 
-let previousFetch: typeof fetch;
-
+/** A machine that answers each read with an empty body, so the bands can paint. */
 beforeEach(() => {
-  previousFetch = globalThis.fetch;
-  globalThis.fetch = vi.fn(quiet) as unknown as typeof fetch;
+  gateway = mockGateway({ health: {}, capabilities: {}, settings: {} });
 });
 
 afterEach(() => {
   cleanup();
-  globalThis.fetch = previousFetch;
   globalThis.localStorage?.clear();
   vi.restoreAllMocks();
 });
@@ -63,9 +54,7 @@ describe('adding a machine from the settings dialog', () => {
   });
 
   it('accepts a replacement token or pairing link at the rejected machine', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).includes('/v1/settings')
-      ? Response.json({ error: { type: 'unauthorized', message: 'Token refused' } }, { status: 401 })
-      : quiet());
+    gateway.answer({ settings: reply(401, { error: { type: 'unauthorized', message: 'Token refused' } }) });
     renderOpenBands(<SettingsDialog gateways={[MACHINE]} machineUrl={MACHINE.url} onAddMachine={async () => {}} />);
     await screen.findByText('Token missing or invalid.');
     expect(field()).toHaveValue(MACHINE.url);
@@ -78,7 +67,7 @@ describe('adding a machine from the settings dialog', () => {
     await userEvent.clear(field()!);
     await userEvent.type(field()!, 'vis://gateway?url=http%3A%2F%2F10.0.0.5%3A7890&token=other');
     expect(screen.queryByLabelText('Bearer token')).toBeNull();
-    globalThis.fetch = vi.fn(quiet);
+    gateway.answer({ settings: {} });
     await userEvent.click(screen.getByRole('button', { name: 'Pair' }));
     expect(await screen.findByText(/Connected to/)).toBeVisible();
   });
