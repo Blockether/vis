@@ -3475,7 +3475,7 @@ function DeliveredMessage({
   );
 }
 
-const requestBand = '-mx-(--layout-sm) min-w-0 rounded-none bg-code px-(--layout-sm) py-(--layout-sm) text-you-message-foreground';
+const requestBand = 'min-w-0 rounded-none bg-code px-(--layout-gutter) py-(--layout-sm) text-you-message-foreground';
 const requestArticle = `${requestBand} mt-(--layout-xxl) mouse:mt-(--layout-double-line)`;
 const requestText = `block whitespace-pre-wrap break-words type-request ${PROSE}`;
 

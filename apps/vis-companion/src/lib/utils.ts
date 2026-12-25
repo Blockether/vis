@@ -14,7 +14,7 @@ const merge = extendTailwindMerge({
       tracking: [{ spacing: [() => true] }],
       leading: [{ rhythm: [() => true] }],
       // The edge utilities of `layout.css` set the padding they stand for.
-      px: ['edge-inner', 'edge-frame'],
+      px: ['edge-inner'],
       pl: ['edge-start'],
       pr: ['edge-end'],
     },

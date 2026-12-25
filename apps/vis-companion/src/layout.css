@@ -128,19 +128,11 @@
 @utility pb-layout-bottom-extra { padding-bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + var(--layout-sm)); }
 @utility pb-layout-bottom-minimum { padding-bottom: max(var(--layout-sm), var(--safe-bottom, env(safe-area-inset-bottom))); }
 
-/* THE EDGE: the one distance from the side of a container to its content. A container that
-   needs a wider one sets `--layout-edge` (`edge-reading`); what stands in it only reads it. */
+/* THE EDGE: the one distance from the side of a pane to its icons, its text and its boxes.
+   What stands in a box is one gutter further in; the box's border counts as part of it. */
 @utility edge-start { padding-left: max(var(--layout-edge), env(safe-area-inset-left)); }
 @utility edge-end { padding-right: max(var(--layout-edge), env(safe-area-inset-right)); }
-@utility edge-reading {
-  @variant sm { --layout-edge: --spacing(6); }
-}
-/* A boxed control splits the edge: half to its frame, half inside, so its ink lands on it. */
-@utility edge-frame {
-  padding-left: max(calc(var(--layout-edge) / 2), env(safe-area-inset-left));
-  padding-right: max(calc(var(--layout-edge) / 2), env(safe-area-inset-right));
-}
-@utility edge-inner { padding-inline: calc(var(--layout-edge) / 2 - var(--layout-pixel)); }
+@utility edge-inner { padding-inline: calc(var(--layout-gutter) - var(--layout-pixel)); }
 
 /* The frame supplies the top border. Keep the fold divider inside the row. */
 @utility footer-row-height {

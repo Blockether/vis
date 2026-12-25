@@ -151,7 +151,7 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
         the caret and the queued turns survive a look at what the session made. */}
       <footer
         style={safeBottomStyle}
-        className={`relative z-10 shrink-0 ${isArchived && !isSubagent ? 'bg-panel-2' : 'bg-ink'} ${isSubagent || isArchived ? 'pb-layout-bottom pl-(--layout-safe-left) pr-(--layout-safe-right)' : 'border-t border-edge pt-(--layout-sm) pb-layout-bottom-extra edge-frame'} ${artifactsOpen ? 'hidden' : ''}`}
+        className={`relative z-10 shrink-0 ${isArchived && !isSubagent ? 'bg-panel-2' : 'bg-ink'} ${isSubagent || isArchived ? 'pb-layout-bottom pl-(--layout-safe-left) pr-(--layout-safe-right)' : 'border-t border-edge pt-(--layout-sm) pb-layout-bottom-extra edge-start edge-end'} ${artifactsOpen ? 'hidden' : ''}`}
       >
         {/* The composer fills the footer edge to edge and top to bottom. The footer's
           top line is its one border; focus shows as an accent line inside it. It takes the

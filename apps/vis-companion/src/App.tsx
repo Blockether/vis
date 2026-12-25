@@ -138,8 +138,8 @@ function sessionListBox({ screen, isVisible, canSplit, isSplit }: SessionListSta
   if (canSplit) return { className: sidebarRailClass(false) };
   return { className: screen === 'session' ? PHONE_LIST_CLASS : PARKED_LIST_CLASS };
 }
-const PHONE_PANE_CLASS = 'edge-reading isolate absolute inset-0 bg-ink';
-const DESK_PANE_CLASS = 'edge-reading h-full min-h-0 min-w-0 flex-1 bg-ink';
+const PHONE_PANE_CLASS = 'isolate absolute inset-0 bg-ink';
+const DESK_PANE_CLASS = 'h-full min-h-0 min-w-0 flex-1 bg-ink';
 
 const MemoSessionsScreen = memo(SessionsScreen);
 
@@ -726,7 +726,6 @@ function AppShell(state: ShellState) {
           {(canSplit || shellView === 'sessions') && client && sessionConn && (
             <UsageBar
               compact={!canSplit}
-              isUnderList={canSplit && layout.isSidebarUp}
               key={JSON.stringify([client.base, visibleSid])}
               client={client}
               sessionId={visibleSid}
