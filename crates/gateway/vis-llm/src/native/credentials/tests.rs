@@ -108,10 +108,7 @@ fn only_custom_loopback_can_resolve_without_a_credential() {
 
 #[tokio::test]
 async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
-    use std::{
-        sync::atomic::{AtomicUsize, Ordering},
-        time::Instant,
-    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use vis_llm_providers::ports::{HttpRequest, HttpResponse, PortError};
 
     struct NoHttp;
@@ -139,7 +136,7 @@ async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
             None,
             Some(read),
             Arc::new(NoHttp),
-            Arc::new(NativeTime(Instant::now())),
+            Arc::new(NativeTime::new(Duration::ZERO)),
         );
         for _ in 0..2 {
             assert_eq!(

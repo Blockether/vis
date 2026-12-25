@@ -283,7 +283,6 @@ fn a_second_account_takes_over_and_the_session_stays_on_it() {
         );
         let h = Harness::start_with(
             &home,
-            "accounts",
             Driven(driver.clone()),
             "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n",
             |store| {

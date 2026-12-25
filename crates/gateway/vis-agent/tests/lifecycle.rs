@@ -1,8 +1,8 @@
 //! Install, update (with self-update), roll back and uninstall from a
 //! local release folder, in a temporary home. No network, no real gateway.
 //!
-//! The fake releases contain this test's own `vis-agent` binary as the engine,
-//! with a marker appended, so each version is a different file that still runs.
+//! The fake releases contain `tests/launcher` as the engine, with a marker appended,
+//! so each version is a different file that still runs.
 #[path = "../../../../tools/testenv/workspace.rs"]
 mod workspace;
 
@@ -10,6 +10,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    sync::LazyLock,
     thread,
 };
 
@@ -44,9 +45,28 @@ fn sha256(path: &Path) -> String {
         .collect()
 }
 
-/// One engine version: this test's binary with a marker at the end.
+/// The launcher without debug data where `strip` exists. The tests pack, hash and start it
+/// many times.
+fn launcher() -> &'static [u8] {
+    static BYTES: LazyLock<Vec<u8>> = LazyLock::new(|| {
+        let full = env!("CARGO_BIN_EXE_vis-agent-launcher");
+        let small = env::temp_dir().join(format!("vis-agent-small-{}", std::process::id()));
+        let strip = Command::new("strip")
+            .arg("-o")
+            .arg(&small)
+            .arg(full)
+            .output();
+        let is_small = strip.is_ok_and(|output| output.status.success());
+        let bytes = fs::read(if is_small { &small } else { Path::new(full) });
+        let _ = fs::remove_file(small);
+        bytes.unwrap()
+    });
+    &BYTES
+}
+
+/// One engine version: the launcher with a marker at the end.
 fn engine(marker: &str) -> Vec<u8> {
-    let mut bytes = fs::read(env!("CARGO_BIN_EXE_vis-agent")).unwrap();
+    let mut bytes = launcher().to_vec();
     bytes.extend(format!("\nVIS-TEST-MARKER {marker}\n").as_bytes());
     bytes
 }
@@ -323,7 +343,7 @@ impl Drop for World {
 #[test]
 fn install_update_rollback_uninstall() {
     let world = World::new("main");
-    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent-launcher"));
     // Build the later releases while the test runs. Each one appears at its step.
     let beta = format!("beta-{COMMIT_BETA}");
     let v020 = world.build_later("v0.2.0", "0.2.0", COMMIT_B, "release");
@@ -496,7 +516,7 @@ fn install_update_rollback_uninstall() {
 #[test]
 fn keep_data_uninstall_and_a_fresh_path_entry() {
     let world = World::new("keep");
-    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent-launcher"));
     world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
     fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
     let _ = bootstrap;
@@ -624,7 +644,7 @@ fn install_sh_refuses_an_intel_mac() {
 #[test]
 fn dev_track_builds_from_source() {
     let world = World::new("dev");
-    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent-launcher"));
     world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
     fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
     world.ok(
@@ -762,19 +782,26 @@ fn build_desktop(root: &Path, version: &str) -> PathBuf {
              <key>CFBundleExecutable</key><string>pake-vis</string></dict></plist>\n",
         )
         .unwrap();
+        // `create` alone would mount a volume first: five seconds, not one.
+        let volume = root.join("stage").join(format!("desktop-{version}.dmg"));
         let status = Command::new("hdiutil")
             .args([
-                "create",
+                "makehybrid",
                 "-quiet",
-                "-ov",
-                "-format",
-                "UDZO",
-                "-volname",
+                "-hfs",
+                "-default-volume-name",
                 "Vis",
-                "-srcfolder",
             ])
+            .arg("-o")
+            .arg(&volume)
             .arg(&stage)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let status = Command::new("hdiutil")
+            .args(["convert", "-quiet", "-format", "UDZO", "-o"])
             .arg(&asset)
+            .arg(&volume)
             .status()
             .unwrap();
         assert!(status.success());
@@ -792,16 +819,12 @@ fn build_desktop(root: &Path, version: &str) -> PathBuf {
 
 #[cfg(unix)]
 impl World {
-    /// Build and publish one image at a time: concurrent hdiutil builds can hang.
-    fn publish_desktop(&self, version: &str) -> PathBuf {
-        let built = build_desktop(&self.root, version);
+    fn publish_desktop(&self, built: &Path) {
         let tag = built.file_name().unwrap().to_string_lossy().into_owned();
         let releases = self.root.join("desktop-releases");
         fs::create_dir_all(&releases).unwrap();
-        let out = releases.join(&tag);
-        fs::rename(&built, &out).unwrap();
+        fs::rename(built, releases.join(&tag)).unwrap();
         fs::write(releases.join("latest"), format!("{tag}\n")).unwrap();
-        out
     }
 
     fn desktop_dir(&self) -> PathBuf {
@@ -824,11 +847,11 @@ impl World {
 #[test]
 fn desktop_component_installs_updates_and_opens() {
     let world = World::new("desktop");
-    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent-launcher"));
     world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
     fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
     fs::create_dir_all(world.root.join("apps")).unwrap();
-    world.publish_desktop("0.9.1");
+    world.publish_desktop(&build_desktop(&world.root, "0.9.1"));
     let text = world.ok(
         &bootstrap,
         &["install", "--components", "desktop", "--no-modify-path"],
@@ -846,7 +869,7 @@ fn desktop_component_installs_updates_and_opens() {
     }
 
     // An engine update refreshes the app, also when the engine is current.
-    world.publish_desktop("0.9.2");
+    world.publish_desktop(&build_desktop(&world.root, "0.9.2"));
     let text = world.ok(&world.command(), &["update"]);
     assert!(
         text.contains("updated the desktop app: 0.9.1 -> 0.9.2"),
@@ -855,10 +878,14 @@ fn desktop_component_installs_updates_and_opens() {
     assert_eq!(world.desktop_current(), "0.9.2");
 
     // A changed download is refused and the installed app stays.
-    let bad = world.publish_desktop("0.9.3");
-    let sums = bad.join("SHA256SUMS");
-    let line = fs::read_to_string(&sums).unwrap();
-    fs::write(&sums, format!("{}{}", "0".repeat(64), &line[64..])).unwrap();
+    let (platform, extension) = desktop_platform();
+    let asset = format!("vis-companion-0.9.3-{platform}.{extension}");
+    let bad = world.root.join("built/desktop/v0.9.3");
+    fs::create_dir_all(&bad).unwrap();
+    fs::write(bad.join(&asset), "changed").unwrap();
+    let sums = format!("{}  {asset}\n", "0".repeat(64));
+    fs::write(bad.join("SHA256SUMS"), sums).unwrap();
+    world.publish_desktop(&bad);
     let text = world.ok(&world.command(), &["update"]);
     assert!(text.contains("checksum mismatch"), "{text}");
     assert!(text.contains("kept the installed app 0.9.2"), "{text}");

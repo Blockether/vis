@@ -19,7 +19,6 @@ async fn measured_session(home: &Home, input: u64) -> (Harness, Arc<Script>, Str
     script.measured.set(Some(input));
     let h = Harness::start(
         home,
-        "compact.db",
         Scripted {
             script: script.clone(),
             titles: false,
@@ -28,7 +27,7 @@ async fn measured_session(home: &Home, input: u64) -> (Harness, Arc<Script>, Str
     )
     .await;
     let sid = h.session(Some("Test results")).await;
-    let db = vis_store_sqlite::SqliteStore::open(home.0.join("compact.db")).unwrap();
+    let db = home.db();
     seed_two_pairs(&db, &sid);
     // Measure the full replay through the provider before testing the next send.
     script.reply("Clean.");
@@ -108,7 +107,7 @@ async fn check_compaction(input: u64) {
         complete(&h, &sid, request).await;
     }
     let saved = h.store.saved_folds(sid.clone()).await.unwrap().unwrap();
-    let db = vis_store_sqlite::SqliteStore::open(home.0.join("compact.db")).unwrap();
+    let db = home.db();
     let usage = db.session_usage(&sid, false).unwrap().unwrap();
     h.stop().await;
 
@@ -196,7 +195,6 @@ fn a_manual_fold_can_follow_emergency_compaction_without_losing_either_gist() {
         script.measured.set(Some(500));
         let h = Harness::start(
             &home,
-            "compact.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -205,7 +203,7 @@ fn a_manual_fold_can_follow_emergency_compaction_without_losing_either_gist() {
         )
         .await;
         let sid = h.session(Some("Test results")).await;
-        let db = vis_store_sqlite::SqliteStore::open(home.0.join("compact.db")).unwrap();
+        let db = home.db();
         seed_two_pairs(&db, &sid);
         script.hold("Done.");
         let receipt = h.submit(&sid, json!({"request":REQUEST})).await;
@@ -295,7 +293,6 @@ fn one_summary_takes_in_many_manual_gists_and_literal_user_markers_stay() {
         script.measured.set(Some(500));
         let h = Harness::start(
             &home,
-            "many.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -304,7 +301,7 @@ fn one_summary_takes_in_many_manual_gists_and_literal_user_markers_stay() {
         )
         .await;
         let sid = h.session(Some("Many folds")).await;
-        let db = vis_store_sqlite::SqliteStore::open(home.0.join("many.db")).unwrap();
+        let db = home.db();
         let turn = db
             .turn_create(&vis_store::NewTurn {
                 session_id: sid.clone(),

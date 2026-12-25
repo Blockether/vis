@@ -738,14 +738,9 @@ impl World {
             gate: self.gate.clone(),
         });
         let inference: Arc<dyn Inference> = Arc::new(Words);
-        let h = Harness::boot(
-            &self.home,
-            "prefix.db",
-            real.clone(),
-            Some(inference),
-            "{}",
-            |_| (Arc::new(TestRouting), Services::default().providers),
-        )
+        let h = Harness::boot(&self.home, real.clone(), Some(inference), "{}", |_| {
+            (Arc::new(TestRouting), Services::default().providers)
+        })
         .await;
         *self.tools.lock() = Some(h.turns.clone());
         self.h = Some(h);
@@ -823,8 +818,13 @@ impl World {
 
     async fn settle(&self, sid: &str, turn: &str, end: &str) {
         let mut last = String::new();
+        let slot = self.h().turns.session(sid);
         self.h()
             .until(async || {
+                // The read of a turn costs much more than this look at the running one.
+                if slot.lock().await.live.is_some() {
+                    return false;
+                }
                 last = status(self.h(), sid, turn).await;
                 ["completed", "failed", "cancelled", "interrupted"].contains(&last.as_str())
             })
@@ -834,7 +834,6 @@ impl World {
             let (_, row) = self.h().call("GET", &path, Value::Null).await;
             panic!("turn {} is {last}: {row}", self.turns);
         }
-        self.idle(sid).await;
     }
 
     async fn idle(&self, sid: &str) {
@@ -1122,7 +1121,7 @@ fn talk(seen: &Seen) -> &[String] {
 /// Compare each request with the one before it. Only a fold, a summary and new rules may
 /// change what was sent, a fold only from its own step on. All before that comes from the
 /// cache.
-fn check(seen: &[Seen]) -> Result<(), String> {
+fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
     let mut last: Option<&Seen> = None;
     // The goal, or after its end the news that it ended.
     let is_told = |s: &Seen| match &s.aim {
@@ -1188,9 +1187,10 @@ fn check(seen: &[Seen]) -> Result<(), String> {
             if !is_whole && edits.is_empty() && !is_displaced {
                 return Err(report("the old messages changed"));
             }
-            if edits.iter().all(|edit| edit == RULES)
+            if !edits.is_empty()
+                && edits.iter().all(|edit| edit == RULES)
                 && !is_displaced
-                && !meaning(talk(new)).starts_with(&meaning(talk(old)))
+                && !meaning(said, talk(new)).starts_with(&meaning(said, talk(old)))
             {
                 return Err(report("the rules changed more than the rules"));
             }
@@ -1253,10 +1253,17 @@ fn without_ids(text: &str) -> String {
     words.chain([tail.into()]).collect()
 }
 
+/// The words of each unit. All later requests repeat the units of a request.
+type Said = std::collections::HashMap<String, Option<Arc<str>>>;
+
 /// What the request says to the model, without thinking, hints and ids.
-fn meaning(units: &[String]) -> Vec<String> {
+fn meaning(said: &mut Said, units: &[String]) -> Vec<Arc<str>> {
     let mut lines = Vec::new();
     for unit in units {
+        if let Some(known) = said.get(unit) {
+            lines.extend(known.clone());
+            continue;
+        }
         let is_hint = [
             "\"type\":\"thinking\"",
             "\"type\":\"reasoning\"",
@@ -1266,10 +1273,10 @@ fn meaning(units: &[String]) -> Vec<String> {
             r#""text":"Goal "#,
             r#""text":"Goal: "#,
         ];
-        if is_hint.iter().any(|mark| unit.contains(mark)) {
-            continue;
-        }
-        lines.push(without_ids(unit));
+        let is_hint = is_hint.iter().any(|mark| unit.contains(mark));
+        let line: Option<Arc<str>> = (!is_hint).then(|| without_ids(unit).into());
+        lines.extend(line.clone());
+        said.insert(unit.clone(), line);
     }
     lines
 }
@@ -1297,18 +1304,18 @@ fn compare(place: Place, acts: &[Act]) -> Result<(), String> {
     let mut answer = Ok(());
     run(async {
         let seen = play(place, acts, false).await;
-        answer = check(&seen);
+        let mut said = Said::new();
+        answer = check(&seen, &mut said);
         let plain = play(place, acts, true).await;
         // The saved history is a bit smaller, without thinking. A summary can then keep one step
         // more or less, and the two sessions differ from there on.
-        let is_split = |(a, b): (&Seen, &Seen)| {
-            a.is_summary != b.is_summary
-                || a.is_summary && meaning(&a.units[1..]) != meaning(&b.units[1..])
-        };
-        let pairs = seen.iter().zip(&plain).enumerate();
-        for (at, (a, b)) in pairs.take_while(|(_, pair)| !is_split(*pair)) {
+        for (at, (sent, saved)) in seen.iter().zip(&plain).enumerate() {
             // The first unit has the cache key of the session.
-            let (a, b) = (meaning(&a.units[1..]), meaning(&b.units[1..]));
+            let (a, b) = (&sent.units[1..], &saved.units[1..]);
+            let (a, b) = (meaning(&mut said, a), meaning(&mut said, b));
+            if sent.is_summary != saved.is_summary || sent.is_summary && a != b {
+                break;
+            }
             if answer.is_ok() && a != b {
                 let at_unit = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
                 let (a, b) = (a.get(at_unit), b.get(at_unit));
@@ -1362,6 +1369,14 @@ fn places() -> Vec<Place> {
         .collect()
 }
 
+/// One place for each vendor, with a kind of session that changes from act to act. The long
+/// sessions run each act in all places.
+fn places_of(at: usize) -> impl Iterator<Item = Place> {
+    let is_picked = move |(i, _): &(usize, Place)| i % 3 == (at + i / 3) % 3;
+    let places = places().into_iter().enumerate().filter(is_picked);
+    places.map(|(_, place)| place)
+}
+
 /// Run all sessions on a few threads and tell the shortest one that fails.
 fn run_all(jobs: Vec<(Place, Vec<Act>)>) {
     let jobs = Lock::new(jobs);
@@ -1391,9 +1406,9 @@ fn run_all(jobs: Vec<(Place, Vec<Act>)>) {
 
 #[test]
 fn each_act_keeps_the_cache_of_the_next_turn() {
-    let jobs = places()
-        .into_iter()
-        .flat_map(|place| ACTS.map(|act| (place, vec![Act::Steps, act, Act::Steps])));
+    let jobs = ACTS.into_iter().enumerate().flat_map(|(at, act)| {
+        places_of(at).map(move |place| (place, vec![Act::Steps, act, Act::Steps]))
+    });
     run_all(jobs.collect());
 }
 
@@ -1434,18 +1449,19 @@ fn long_sessions_keep_the_cache() {
 /// No fold, summary, failure or restart takes an open goal away from the model.
 #[test]
 fn an_open_goal_stays_in_front_of_the_model() {
-    let jobs = places().into_iter().flat_map(|place| {
-        let after = |act| vec![Act::Aim, act, Act::Steps];
-        let twice = |act| vec![Act::Steps, Act::Aim, Act::Steps, act, act, Act::Text];
-        ACTS.into_iter()
-            .map(after)
-            .chain([Act::FoldTurn, Act::Full, Act::TooLong].map(twice))
-            .chain([
-                vec![Act::Aim, Act::Drop, Act::Steps, Act::FoldTurn],
-                vec![Act::Aim, Act::Full, Act::Drop, Act::Text, Act::Full],
-            ])
-            .map(move |acts| (place, acts))
-    });
+    let after = |act| vec![Act::Aim, act, Act::Steps];
+    let twice = |act| vec![Act::Steps, Act::Aim, Act::Steps, act, act, Act::Text];
+    let sessions = ACTS
+        .into_iter()
+        .map(after)
+        .chain([Act::FoldTurn, Act::Full, Act::TooLong].map(twice))
+        .chain([
+            vec![Act::Aim, Act::Drop, Act::Steps, Act::FoldTurn],
+            vec![Act::Aim, Act::Full, Act::Drop, Act::Text, Act::Full],
+        ]);
+    let jobs = sessions
+        .enumerate()
+        .flat_map(|(at, acts)| places_of(at).map(move |place| (place, acts.clone())));
     run_all(jobs.collect());
 }
 

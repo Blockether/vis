@@ -266,6 +266,24 @@ impl NativeStore {
         backend: backend::Backend,
         home: PathBuf,
     ) -> io::Result<(Self, Opened, thread::JoinHandle<()>)> {
+        let persistent = !matches!(backend, backend::Backend::SqliteMemory);
+        Self::open_with(move || backend.open(), persistent, home)
+    }
+
+    /// Open a store in memory that the test also holds. It outlives this gateway.
+    #[cfg(test)]
+    pub(crate) fn shared(
+        db: vis_store_sqlite::SqliteStore,
+        home: PathBuf,
+    ) -> io::Result<(Self, Opened, thread::JoinHandle<()>)> {
+        Self::open_with(move || Ok(Box::new(db)), false, home)
+    }
+
+    fn open_with(
+        open: impl FnOnce() -> db::Result<Box<dyn db::Store>> + Send + 'static,
+        persistent: bool,
+        home: PathBuf,
+    ) -> io::Result<(Self, Opened, thread::JoinHandle<()>)> {
         let (jobs, mut inbox) = mpsc::channel::<Job>(64);
         let (opened, ready) = oneshot::channel();
         let store = Self::handle(jobs, home.clone());
@@ -276,12 +294,11 @@ impl NativeStore {
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
-                let persistent = !matches!(backend, backend::Backend::SqliteMemory);
                 let startup = tokio::runtime::Builder::new_current_thread()
                     .enable_time()
                     .build()
                     .map_err(db::Error::from)
-                    .and_then(|clock| backend.open().map(|db| (clock, db)));
+                    .and_then(|clock| open().map(|db| (clock, db)));
                 let (clock, db) = match startup {
                     Ok(pair) => pair,
                     Err(error) => {

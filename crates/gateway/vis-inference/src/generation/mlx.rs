@@ -289,7 +289,7 @@ mod tests {
         for program in [
             r#"read -r _; echo invalid"#,
             r#"read -r _; echo '{"error":"private"}'"#,
-            r#"read -r _; while [ $((n+=1)) -le 20000 ]; do printf %064d "$n"; done"#,
+            "read -r _; /usr/bin/head -c 1280000 /dev/zero",
         ] {
             let mut process = mock(program);
             let err = process

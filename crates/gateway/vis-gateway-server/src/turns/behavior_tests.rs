@@ -427,12 +427,30 @@ impl Routing for TestRouting {
     }
 }
 
-pub(super) struct Home(pub(super) PathBuf);
+/// The home folder of a test gateway, and its database. The database is in memory, and a
+/// second gateway on the same home finds it again.
+pub(super) struct Home(pub(super) PathBuf, Option<vis_store_sqlite::SqliteStore>);
 impl Home {
     pub(super) fn new() -> Self {
+        let mut home = Self::on_disk();
+        home.1 = Some(vis_store_sqlite::SqliteStore::memory().unwrap());
+        home
+    }
+
+    /// With a database file and its reader threads, as in production. Only for a test that
+    /// is about them.
+    pub(super) fn on_disk() -> Self {
         let home = std::env::temp_dir().join(format!("vis-turns-{}", NativeRandom.uuid().unwrap()));
         std::fs::create_dir(&home).unwrap();
-        Self(home)
+        Self(home, None)
+    }
+
+    /// The database, to seed it or to look inside.
+    pub(super) fn db(&self) -> vis_store_sqlite::SqliteStore {
+        match &self.1 {
+            Some(db) => db.share(),
+            None => vis_store_sqlite::SqliteStore::open(self.0.join("db")).unwrap(),
+        }
     }
 }
 impl Drop for Home {
@@ -483,10 +501,10 @@ pub(super) struct Harness {
 }
 
 impl Harness {
-    /// A gateway on the SQLite file `db` in `home`, with the merged config `config`.
-    pub(super) async fn start(home: &Home, db: &str, factories: Scripted, config: &str) -> Self {
+    /// A gateway on the database of `home`, with the merged config `config`.
+    pub(super) async fn start(home: &Home, factories: Scripted, config: &str) -> Self {
         let inference = factories.script.inference.clone();
-        Self::boot(home, db, Arc::new(factories), inference, config, |_| {
+        Self::boot(home, Arc::new(factories), inference, config, |_| {
             (Arc::new(TestRouting), Services::default().providers)
         })
         .await
@@ -496,27 +514,26 @@ impl Harness {
     /// that `host` makes from the store.
     pub(super) async fn start_with(
         home: &Home,
-        db: &str,
         factories: impl Factories + 'static,
         config: &str,
         host: impl FnOnce(Arc<NativeStore>) -> (Arc<dyn Routing>, Arc<dyn ProviderRoutes>),
     ) -> Self {
-        Self::boot(home, db, Arc::new(factories), None, config, host).await
+        Self::boot(home, Arc::new(factories), None, config, host).await
     }
 
     async fn boot(
         home: &Home,
-        db: &str,
         factories: Arc<dyn Factories>,
         inference: Option<Arc<dyn Inference>>,
         config: &str,
         host: impl FnOnce(Arc<NativeStore>) -> (Arc<dyn Routing>, Arc<dyn ProviderRoutes>),
     ) -> Self {
-        let (store, opened, worker) = NativeStore::start(
-            home.0.join(db).to_string_lossy().into_owned(),
-            home.0.clone(),
-        )
-        .unwrap();
+        let dir = home.0.clone();
+        let started = match &home.1 {
+            Some(db) => NativeStore::shared(db.share(), dir),
+            None => NativeStore::start(dir.join("db").to_string_lossy().into_owned(), dir),
+        };
+        let (store, opened, worker) = started.unwrap();
         opened.await.unwrap().unwrap();
         // The store reads the configuration from disk, as the gateway does in production.
         std::fs::write(home.0.join("config.yml"), config).unwrap();
@@ -603,11 +620,13 @@ impl Harness {
 
     /// Wait until `check` holds. Each try lets the turn tasks run.
     pub(super) async fn until<F: AsyncFnMut() -> bool>(&self, mut check: F) {
-        for _ in 0..500 {
+        // The limit is long because a busy machine runs many tests at once.
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while std::time::Instant::now() < end {
             if check().await {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         panic!("The condition did not hold in time.");
     }
@@ -687,7 +706,6 @@ fn ordinary_audio_unsupported_by_the_local_engine_finishes_unavailable() {
         });
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -734,7 +752,6 @@ fn ordinary_audio_reaches_the_model_and_the_saved_attachment() {
         });
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -783,7 +800,6 @@ fn livevoice_guidance_reaches_the_model_only_on_voice_turns() {
         let script = Arc::new(Script::default());
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -831,7 +847,7 @@ fn unpinned_turns_get_the_saved_order_at_launch() {
     run(async {
         let home = Home::new();
         let script = Arc::new(Script::default());
-        let h = Harness::start(&home, "priority", Scripted { script: script.clone(), titles:false },
+        let h = Harness::start(&home, Scripted { script: script.clone(), titles:false },
             "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: second}, {provider: test, model: first}]}\n").await;
         let sid = h.session(Some("Priority")).await;
         script.reply("answer");
@@ -850,7 +866,7 @@ fn an_unpinned_session_stays_on_the_route_it_ran_on() {
     run(async {
         let home = Home::new();
         let script = Arc::new(Script::default());
-        let h = Harness::start(&home, "sticky", Scripted { script: script.clone(), titles:false },
+        let h = Harness::start(&home, Scripted { script: script.clone(), titles:false },
             "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
         let sid = h.session(Some("Sticky")).await;
         script.reply("one");
@@ -880,7 +896,7 @@ fn choosing_auto_starts_at_the_top_of_the_order() {
     run(async {
         let home = Home::new();
         let script = Arc::new(Script::default());
-        let h = Harness::start(&home, "auto", Scripted { script: script.clone(), titles:false },
+        let h = Harness::start(&home, Scripted { script: script.clone(), titles:false },
             "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
         let sid = h.session(Some("Auto")).await;
         script.reply("one");
@@ -927,7 +943,7 @@ fn a_child_follow_up_stays_on_the_route_it_ran_on() {
     run(async {
         let home = Home::new();
         let script = Arc::new(Script::default());
-        let h = Harness::start(&home, "sticky-child", Scripted { script: script.clone(), titles:false },
+        let h = Harness::start(&home, Scripted { script: script.clone(), titles:false },
             "toggles:\n  subagent_models: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
         let parent = h.session(Some("Parent")).await;
         let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![text_message(
@@ -979,7 +995,7 @@ fn a_pinned_child_runs_on_its_pin() {
     run(async {
         let home = Home::new();
         let script = Arc::new(Script::default());
-        let h = Harness::start(&home, "pinned-child", Scripted { script: script.clone(), titles:false },
+        let h = Harness::start(&home, Scripted { script: script.clone(), titles:false },
             "toggles:\n  subagent_models: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
         let parent = h.session(Some("Parent")).await;
         let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![text_message(
@@ -1047,7 +1063,6 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
         script.hold("CI passed.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -1092,7 +1107,7 @@ async fn team(home: &Home, script: &Arc<Script>) -> (Harness, String) {
         script: script.clone(),
         titles: false,
     };
-    let h = Harness::start(home, "vis.db", factories, "{}").await;
+    let h = Harness::start(home, factories, "{}").await;
     let leader = h.session(Some("Leader")).await;
     let checkpoint = serde_json::to_value(DelegationCheckpoint::from_messages(&[])).unwrap();
     let child = child_of(&h, &leader, checkpoint).await;
@@ -1193,7 +1208,6 @@ fn check_tool_fields(automation: bool) {
         });
         let h = Harness::start(
             &home,
-            "progress",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -1260,7 +1274,6 @@ fn a_retry_and_a_follow_up_of_a_child_keep_its_spawn_context() {
         let script = Arc::new(Script::default());
         let h = Harness::start(
             &home,
-            "retry",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -1342,7 +1355,6 @@ async fn check_parent_error(checkpoint: Value, fail_read: bool) {
     script.reply("Should not run.");
     let h = Harness::start(
         &home,
-        "malformed",
         Scripted {
             script: script.clone(),
             titles: false,
@@ -1387,7 +1399,6 @@ fn a_page_note_reaches_the_provider_once_and_clears_after_deletion() {
         });
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -1440,7 +1451,6 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
         let script = Arc::new(Script::default());
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -1449,7 +1459,7 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
         )
         .await;
         let sid = h.session(Some("pressure")).await;
-        let db = vis_store_sqlite::SqliteStore::open(home.0.join("vis.db")).unwrap();
+        let db = home.db();
         for (used, expected) in [
             (675, None),
             (675, Some("FOLD SOON")),
@@ -1552,7 +1562,6 @@ fn a_tool_result_is_checked_before_the_next_provider_call_even_without_a_jail() 
         script.hold("Done");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -1592,7 +1601,6 @@ fn first_request_titles_the_session_locally() {
         script.reply("Hi there.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -1630,7 +1638,6 @@ fn prediction_samples_the_last_send_and_reply_without_changing_the_thread() {
         script.reply("Done");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: true,
@@ -1698,7 +1705,6 @@ fn a_model_title_replaces_the_local_title_once() {
         script.reply("Again.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: true,
@@ -1762,7 +1768,6 @@ fn title_after_cancellation_keeps_the_opening_topic() {
         script.reply(r#"{"title":"Frozen session"}"#);
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: true,
@@ -1799,7 +1804,6 @@ fn a_given_title_and_a_disabled_mode_keep_the_session_name() {
         script.reply("Two.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: true,
@@ -1841,7 +1845,6 @@ fn livevoice_steers_a_running_text_turn() {
         script.reply("Done.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -1929,7 +1932,6 @@ fn send_now_wakes_a_task_wait_without_stopping_the_child() {
         script.hold("Leader done.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -1997,7 +1999,6 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
         script.reply("Done.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2087,7 +2088,6 @@ fn a_queued_image_turn_lists_its_attachment_chips() {
         script.reply("Second.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2152,7 +2152,7 @@ fn a_restart_keeps_the_queued_times_and_the_pause_marker() {
             script: script.clone(),
             titles: false,
         };
-        let h = Harness::start(&home, "vis.db", factories(&script), config).await;
+        let h = Harness::start(&home, factories(&script), config).await;
         let sid = h.session(Some("Queue")).await;
         let first = h.submit(&sid, json!({"request":"work"})).await;
         let first = first["turn_id"].as_str().unwrap().to_owned();
@@ -2181,7 +2181,7 @@ fn a_restart_keeps_the_queued_times_and_the_pause_marker() {
         h.stop().await;
 
         let again = Arc::new(Script::default());
-        let h = Harness::start(&home, "vis.db", factories(&again), config).await;
+        let h = Harness::start(&home, factories(&again), config).await;
         h.clock.0.store(9_000, Ordering::SeqCst);
         Turns::restore(&h.turns).await.unwrap();
         let (_, after) = h.call("GET", &path, Value::Null).await;
@@ -2200,7 +2200,6 @@ fn a_queued_turn_keeps_numbers_above_i64() {
         script.hold("First.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2238,7 +2237,6 @@ fn a_created_session_can_be_filed_and_opened_in_one_call() {
         let home = Home::new();
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: Arc::new(Script::default()),
                 titles: false,
@@ -2273,7 +2271,6 @@ fn a_broken_fold_ledger_stops_before_the_provider() {
         script.reply("Should not run");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2290,7 +2287,7 @@ fn a_broken_fold_ledger_stops_before_the_provider() {
         let run_id = h.store.lost_run(turn_id.clone()).await.unwrap().unwrap();
         {
             use vis_store::TurnStore;
-            let db = vis_store_sqlite::SqliteStore::open(home.0.join("vis.db")).unwrap();
+            let db = home.db();
             assert!(
                 db.save_folds(&turn_id, &run_id, 0, &json!(["bad"]))
                     .unwrap()
@@ -2325,7 +2322,6 @@ fn a_history_read_error_stops_before_the_provider() {
         script.reply("Should not run");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2365,7 +2361,6 @@ fn a_provider_failure_keeps_the_request_for_the_next_turn() {
         let script = Arc::new(Script::default());
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2413,7 +2408,6 @@ fn a_message_after_a_stored_failure_is_not_held() {
         script.reply("Answer");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2468,7 +2462,6 @@ fn a_turn_read_waits_for_settlement() {
         script.hold_then_fail();
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2524,7 +2517,7 @@ fn queue_routes_edit_delete_resume_drain_and_send_now() {
             script: script.clone(),
             titles: false,
         };
-        let h = Harness::start(&home, "vis.db", factories, config).await;
+        let h = Harness::start(&home, factories, config).await;
         let sid = h.session(Some("Queue")).await;
         let id = |reply: Value| reply["turn_id"].as_str().unwrap().to_owned();
         let first = id(h.submit(&sid, json!({"request":"work"})).await);
@@ -2611,7 +2604,6 @@ fn a_released_session_answers_turn_retries_from_durable_receipts() {
         script.reply("Saved reply.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2661,7 +2653,6 @@ fn cancel_ends_a_turn_that_its_run_left_running() {
         let home = Home::new();
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: Arc::new(Script::default()),
                 titles: false,
@@ -2697,7 +2688,7 @@ fn a_turn_counts_as_running_from_its_admission_to_its_end() {
             script.reply("Done.");
         }
         let titles = false;
-        let h = Harness::start(&home, "vis.db", Scripted { script, titles }, "{}").await;
+        let h = Harness::start(&home, Scripted { script, titles }, "{}").await;
         let sid = h.session(Some("Counted")).await;
         let done = Arc::new(AtomicBool::new(false));
         let watch = std::thread::spawn({
@@ -2729,7 +2720,7 @@ fn a_drain_parks_the_running_turn_and_admits_no_other() {
         let script = Arc::new(Script::default());
         script.hold("Slow reply.");
         let titles = false;
-        let h = Harness::start(&home, "vis.db", Scripted { script, titles }, "{}").await;
+        let h = Harness::start(&home, Scripted { script, titles }, "{}").await;
         let sid = h.session(Some("Drained")).await;
         h.submit(&sid, json!({"request":"a slow turn"})).await;
         let early = h.turns.claim().unwrap();
@@ -2753,7 +2744,7 @@ fn retention_never_takes_the_slot_of_a_request() {
         let home = Home::new();
         let script = Arc::new(Script::default());
         let titles = false;
-        let h = Harness::start(&home, "vis.db", Scripted { script, titles }, "{}").await;
+        let h = Harness::start(&home, Scripted { script, titles }, "{}").await;
         let done = Arc::new(AtomicBool::new(false));
         let reaper = std::thread::spawn({
             let (turns, done) = (h.turns.clone(), done.clone());
@@ -2786,7 +2777,6 @@ fn retention_never_reaps_an_unwatched_running_turn() {
         script.hold("Slow reply.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2825,7 +2815,6 @@ fn idle_reaping_preserves_a_watched_session_then_repairs_from_the_store() {
         script.reply("Saved reply.");
         let h = Harness::start(
             &home,
-            "vis.db",
             Scripted {
                 script,
                 titles: false,
@@ -2935,7 +2924,6 @@ fn image_rescue(compact: Option<&'static str>) {
         script.measured.set(Some(500));
         let h = Harness::start(
             &home,
-            "images.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -2945,9 +2933,7 @@ fn image_rescue(compact: Option<&'static str>) {
         .await;
         let sid = h.session(Some("Image retry")).await;
         {
-            let db =
-                vis_store_sqlite::SqliteStore::open(home.0.join("images.db").to_str().unwrap())
-                    .unwrap();
+            let db = home.db();
             let turn = db
                 .turn_create(&vis_store::NewTurn {
                     session_id: sid.clone(),
@@ -3103,7 +3089,6 @@ fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
             let script = Arc::new(Script::default());
             let h = Harness::start(
                 &home,
-                "images.db",
                 Scripted {
                     script: script.clone(),
                     titles: false,
@@ -3115,9 +3100,7 @@ fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
             let session_id = sid.clone();
             {
                 use vis_store::{IterationStore, TurnStore};
-                let db =
-                    vis_store_sqlite::SqliteStore::open(home.0.join("images.db").to_str().unwrap())
-                        .unwrap();
+                let db = home.db();
                 let turn = db
                     .turn_create(&vis_store::NewTurn {
                         session_id,
@@ -3209,7 +3192,6 @@ fn a_secret_of_a_request_is_a_marker_for_the_store_and_the_model() {
         script.reply("done");
         let h = Harness::start(
             &home,
-            "secrets",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -3258,7 +3240,6 @@ fn a_session_without_the_jail_is_not_masked() {
         script.reply("done");
         let h = Harness::start(
             &home,
-            "secrets",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -3298,7 +3279,6 @@ fn a_secret_stored_later_is_masked_in_the_history_sent_to_the_model() {
         script.reply("two");
         let h = Harness::start(
             &home,
-            "secrets-later",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -3377,7 +3357,6 @@ fn a_held_queued_turn_saves_its_text_and_uploaded_attachments() {
         script.reply("Last reply.");
         let h = Harness::start(
             &home,
-            "queued-hold",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -3549,7 +3528,6 @@ fn a_lost_editor_holds_no_row() {
         script.reply("Second reply.");
         let h = Harness::start(
             &home,
-            "queued-hold-lost",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -3610,7 +3588,6 @@ fn a_short_stored_value_is_a_marker_for_the_model_and_the_store() {
         script.reply("two");
         let h = Harness::start(
             &home,
-            "secrets-short",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -3665,9 +3642,9 @@ fn a_short_stored_value_is_a_marker_for_the_model_and_the_store() {
 }
 
 /// One settled tool pair in an earlier turn: the evidence a summary reads.
-fn seed_settled_tool_pair(home: &Home, db: &str, sid: &str) {
+fn seed_settled_tool_pair(home: &Home, sid: &str) {
     use vis_store::{IterationStore, TurnStore};
-    let store = vis_store_sqlite::SqliteStore::open(home.0.join(db).to_str().unwrap()).unwrap();
+    let store = home.db();
     let turn = store
         .turn_create(&vis_store::NewTurn {
             session_id: sid.to_owned(),
@@ -3721,7 +3698,6 @@ fn emergency_summary_is_charged_beside_the_measured_request() {
         script.rates.replace(Some(Pricing::new(3.0, 15.0)));
         let h = Harness::start(
             &home,
-            "summary-usage.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -3730,17 +3706,14 @@ fn emergency_summary_is_charged_beside_the_measured_request() {
         )
         .await;
         let sid = h.session(None).await;
-        seed_settled_tool_pair(&home, "summary-usage.db", &sid);
+        seed_settled_tool_pair(&home, &sid);
         script.reply("Done.");
         let receipt = h.submit(&sid, json!({"request":"Keep going"})).await;
         let tid = receipt["turn_id"].as_str().unwrap().to_owned();
         h.until(async || status(&h, &sid, &tid).await == "completed")
             .await;
         let usage = {
-            let db = vis_store_sqlite::SqliteStore::open(
-                home.0.join("summary-usage.db").to_str().unwrap(),
-            )
-            .unwrap();
+            let db = home.db();
             db.session_usage(&sid, false)
                 .unwrap()
                 .expect("session usage")
@@ -3796,7 +3769,6 @@ fn stopped_retry(cancel: bool) {
         script.rates.replace(Some(Pricing::new(3.0, 15.0)));
         let h = Harness::start(
             &home,
-            "summary-failed.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -3805,7 +3777,7 @@ fn stopped_retry(cancel: bool) {
         )
         .await;
         let sid = h.session(None).await;
-        seed_settled_tool_pair(&home, "summary-failed.db", &sid);
+        seed_settled_tool_pair(&home, &sid);
         if cancel {
             script.hold("Done.");
         }
@@ -3830,10 +3802,7 @@ fn stopped_retry(cancel: bool) {
         })
         .await;
         let turn = {
-            let db = vis_store_sqlite::SqliteStore::open(
-                home.0.join("summary-failed.db").to_str().unwrap(),
-            )
-            .unwrap();
+            let db = home.db();
             let usage = db.session_usage(&sid, false).unwrap().unwrap();
             assert!(usage.iteration_count <= 2);
             assert!(

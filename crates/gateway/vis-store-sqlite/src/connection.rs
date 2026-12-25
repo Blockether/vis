@@ -266,6 +266,14 @@ impl SqliteStore {
         .into())
     }
 
+    /// Another handle of the same database. A test starts a second gateway on a store in memory.
+    pub fn share(&self) -> Self {
+        Self {
+            pool: self.pool.clone(),
+            own: None,
+        }
+    }
+
     /// The database file, or none for a store in memory.
     pub fn path(&self) -> Option<&Path> {
         self.pool.as_ref()?.path.as_deref()

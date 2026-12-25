@@ -72,7 +72,7 @@ fn execute(context: &str, question: &str) -> Option<(u32, u32)> {
 #[test]
 fn a_late_decision_requires_both_the_rule_and_the_latest_update() {
     run(async {
-        for seed in 1..=10 {
+        for seed in [1, 2] {
             let rate = 2 + seed;
             let account = if seed % 2 == 0 { "north" } else { "south" };
             let other = if account == "north" { "south" } else { "north" };

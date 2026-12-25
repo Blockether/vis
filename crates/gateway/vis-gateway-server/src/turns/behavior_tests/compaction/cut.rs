@@ -46,7 +46,6 @@ async fn start(script: Script) -> Case {
     script.measured.set(Some(500));
     let h = Harness::start(
         &home,
-        "cut.db",
         Scripted {
             script: script.clone(),
             titles: false,
@@ -55,7 +54,7 @@ async fn start(script: Script) -> Case {
     )
     .await;
     let sid = h.session(Some("Rename")).await;
-    let db = vis_store_sqlite::SqliteStore::open(home.0.join("cut.db")).unwrap();
+    let db = home.db();
     Case {
         h,
         script,

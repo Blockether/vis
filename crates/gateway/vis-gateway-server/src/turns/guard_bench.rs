@@ -178,7 +178,6 @@ async fn score(case: &Case, mode: Mode, classifier: Option<&Classifier>) -> Outc
     script.hold("Here is the summary.");
     let h = Harness::start(
         &home,
-        "vis.db",
         Scripted {
             script: script.clone(),
             titles: false,

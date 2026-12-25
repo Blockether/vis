@@ -2682,18 +2682,19 @@ mod tests {
                 inputs.push(p.iter().copied().cycle().take(64).collect());
             }
         }
+        // Many literals share their first bytes. Look for each needle once.
+        inputs.sort_unstable();
+        inputs.dedup();
+        let needles: std::collections::BTreeSet<&[u8]> = lits
+            .iter()
+            .flat_map(|l| [1, 2, l.len()].map(|k| &l[..k.min(l.len())]))
+            .collect();
         for s in &inputs {
             let text = String::from_utf8_lossy(s);
             let _ = super::Scanner::new(text.as_bytes(), true).run_keep();
-            for l in &lits {
-                for k in [1, 2, l.len()] {
-                    let needle = &l[..k.min(l.len())];
-                    assert_eq!(
-                        super::find(s, needle),
-                        find_naive(s, needle),
-                        "{s:?} {needle:?}"
-                    );
-                }
+            for needle in &needles {
+                let found = super::find(s, needle);
+                assert_eq!(found, find_naive(s, needle), "{s:?} {needle:?}");
             }
         }
     }

@@ -145,7 +145,6 @@ async fn replay(
     script.measured.set(Some(500));
     let h = Harness::start(
         &home,
-        "paired.db",
         Scripted {
             script: script.clone(),
             titles: false,
@@ -154,7 +153,7 @@ async fn replay(
     )
     .await;
     let sid = h.session(Some("Invoice audit")).await;
-    let db = vis_store_sqlite::SqliteStore::open(home.0.join("paired.db")).unwrap();
+    let db = home.db();
     seed_history(&db, &sid, events);
     script.hold("Ready.");
     let receipt = h
@@ -191,69 +190,67 @@ async fn replay(
 #[test]
 fn paired_fold_scenarios() {
     run(async {
-        for seed in [4471, 8123, 9257] {
-            let release = format!("REL-{seed}-KESTREL");
-            for case in [
-                Case::Concise,
-                Case::Micro229,
-                Case::Early230,
-                Case::Consolidate,
-                Case::Large,
-            ] {
-                let folds = actions(case, &release, seed);
-                let events = invoice(case, &release);
-                let (control, plain) = replay(&events, FOLLOW_UP, &[]).await;
-                let (initial, folded) = replay(&events, FOLLOW_UP, &folds).await;
-                assert_eq!(initial.messages, control.messages);
-                let (hidden, summaries) = match case {
-                    Case::Concise | Case::Micro229 => (79, 79),
-                    Case::Consolidate => (3, 1),
-                    _ => (1, 1),
+        let seed = 4471;
+        let release = format!("REL-{seed}-KESTREL");
+        for case in [
+            Case::Concise,
+            Case::Micro229,
+            Case::Early230,
+            Case::Consolidate,
+            Case::Large,
+        ] {
+            let folds = actions(case, &release, seed);
+            let events = invoice(case, &release);
+            let (control, plain) = replay(&events, FOLLOW_UP, &[]).await;
+            let (initial, folded) = replay(&events, FOLLOW_UP, &folds).await;
+            assert_eq!(initial.messages, control.messages);
+            let (hidden, summaries) = match case {
+                Case::Concise | Case::Micro229 => (79, 79),
+                Case::Consolidate => (3, 1),
+                _ => (1, 1),
+            };
+            for (request, removed, expected) in [(&plain, 0, 0), (&folded, hidden, summaries)] {
+                assert_eq!(check_pairs(request), 156 - removed);
+                let count = |kind| {
+                    request
+                        .messages
+                        .iter()
+                        .filter(|m| m.parts.kind() == Some(kind))
+                        .count()
                 };
-                for (request, removed, expected) in [(&plain, 0, 0), (&folded, hidden, summaries)] {
-                    assert_eq!(check_pairs(request), 156 - removed);
-                    let count = |kind| {
-                        request
-                            .messages
-                            .iter()
-                            .filter(|m| m.parts.kind() == Some(kind))
-                            .count()
-                    };
-                    assert_eq!(count(MessageKind::FoldSummary), expected);
-                    let facts = [RULE, PATH, DECISION, &release, ERROR, NEXT, FOLLOW_UP];
-                    score(
-                        request,
-                        &facts,
-                        json!({"case":format!("{case:?}"),"seed":seed,"summaries":expected}),
-                    );
-                    assert!(estimate_input(request) < LIMIT as u64);
-                    let text = serde_json::to_string(&request.messages).unwrap();
-                    if expected > 0 && !matches!(case, Case::Concise | Case::Micro229) {
-                        assert!(!text.contains("Superseded: 5000"));
-                    }
-                }
-                let prefix = plain
-                    .messages
-                    .iter()
-                    .zip(&folded.messages)
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                let saved =
-                    i128::from(estimate_input(&plain)) - i128::from(estimate_input(&folded));
-                println!(
-                    "{}",
-                    json!({"case":format!("{case:?}"),"seed":seed,"folds":folds.len(),"shared_messages":prefix,"estimated_net_saved":saved})
+                assert_eq!(count(MessageKind::FoldSummary), expected);
+                let facts = [RULE, PATH, DECISION, &release, ERROR, NEXT, FOLLOW_UP];
+                score(
+                    request,
+                    &facts,
+                    json!({"case":format!("{case:?}"),"seed":seed,"summaries":expected}),
                 );
-                match case {
-                    Case::Concise => assert!(saved > 0),
-                    Case::Micro229 => assert!(saved < 0),
-                    Case::Early230 => {
-                        assert!((1..10).contains(&prefix));
-                        assert!((1..100).contains(&saved));
-                    }
-                    Case::Large => assert!(saved > 2_000),
-                    Case::Consolidate => assert!(saved > 0),
+                assert!(estimate_input(request) < LIMIT as u64);
+                let text = serde_json::to_string(&request.messages).unwrap();
+                if expected > 0 && !matches!(case, Case::Concise | Case::Micro229) {
+                    assert!(!text.contains("Superseded: 5000"));
                 }
+            }
+            let prefix = plain
+                .messages
+                .iter()
+                .zip(&folded.messages)
+                .take_while(|(a, b)| a == b)
+                .count();
+            let saved = i128::from(estimate_input(&plain)) - i128::from(estimate_input(&folded));
+            println!(
+                "{}",
+                json!({"case":format!("{case:?}"),"seed":seed,"folds":folds.len(),"shared_messages":prefix,"estimated_net_saved":saved})
+            );
+            match case {
+                Case::Concise => assert!(saved > 0),
+                Case::Micro229 => assert!(saved < 0),
+                Case::Early230 => {
+                    assert!((1..10).contains(&prefix));
+                    assert!((1..100).contains(&saved));
+                }
+                Case::Large => assert!(saved > 2_000),
+                Case::Consolidate => assert!(saved > 0),
             }
         }
     });

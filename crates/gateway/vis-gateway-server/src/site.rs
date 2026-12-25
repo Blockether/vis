@@ -163,32 +163,23 @@ async fn the_gateway_serves_the_bundled_web_app() {
         assert_eq!(get("/").await, [Some("no-cache".into()), None]);
         return;
     }
-    // Run a copy so no other test sees the bundle or a changed environment.
     let bundle = std::env::temp_dir().join(format!("vis-export-{}", std::process::id()));
     let web = bundle.join("vis-web");
     fs::create_dir_all(web.join("assets")).unwrap();
     fs::write(web.join("assets/app-C9xK2_aB.js"), "let a;".repeat(1000)).unwrap();
     fs::write(web.join("index.html"), "ready").unwrap();
     fs::write(web.join("transcript-export.html"), "page").unwrap();
-    let engine = bundle
-        .join("gateway-test")
-        .with_extension(std::env::consts::EXE_EXTENSION);
-    fs::copy(std::env::current_exe().unwrap(), &engine).unwrap();
-    let mut copy = std::process::Command::new(engine);
-    copy.arg("the_gateway_serves_the_bundled_web_app")
-        .env_remove("VIS_WEB_DIR")
-        .env("VIS_TEST_BUNDLED_EXPORT", "1");
-    // On Linux, a child that another test forks during the copy can hold the file
-    // open for writing until it runs its own program.
-    let mut status = copy.status();
-    for _ in 0..100 {
-        match &status {
-            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
-            _ => break,
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        status = copy.status();
-    }
+    let engine = bundle.join("vis-agent");
+    assert_eq!(bundled_web(&engine), Some(web.clone()));
+    // A second process, so no other test sees the changed environment.
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("the_gateway_serves_the_bundled_web_app")
+        .env("VIS_WEB_DIR", web)
+        .env("VIS_TEST_BUNDLED_EXPORT", "1")
+        .status();
+    fs::create_dir(bundle.join("vis-web-dev")).unwrap();
+    fs::write(bundle.join("vis-web-dev/index.html"), "dev").unwrap();
+    assert_eq!(bundled_web(&engine), Some(bundle.join("vis-web-dev")));
     fs::remove_dir_all(bundle).unwrap();
     assert!(status.unwrap().success());
 }

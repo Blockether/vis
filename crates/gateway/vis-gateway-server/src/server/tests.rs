@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn a_store_that_is_away_for_a_moment_is_not_lost() {
+    let mut watch = StoreWatch::default();
+    let mut lost_after = |looks: &[bool]| {
+        looks.iter().for_each(|is_missing| watch.look(*is_missing));
+        watch.is_lost()
+    };
+    assert!(!lost_after(&[false, true, true, true, false]));
+    assert!(!lost_after(&[true, true, true]));
+    assert!(lost_after(&[true]));
+}
+
+#[test]
 fn credential_headers_must_be_single_and_readable() {
     for name in ["authorization", "x-vis-gateway-secret", "x-vis-client-id"] {
         let mut headers = hyper::HeaderMap::new();

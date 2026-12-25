@@ -857,7 +857,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         }
         crate::store::backend::Backend::SqliteMemory => None,
     };
-    let mut missing = 0_u8;
+    let mut store_watch = StoreWatch::default();
     if !notices.is_empty() {
         let report = vis_config::report(&notices);
         let _ = io::stderr().write_all(report.as_bytes());
@@ -1078,18 +1078,17 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                     glog!("Gateway owner {pid} exited. Shutting down.");
                     break;
                 }
-                // SQLite keeps an open handle after unlink. Allow brief moves
-                // and count only confirmed missing files.
+                // SQLite keeps an open handle after unlink. Count only confirmed missing files.
                 if !store_starting && let Some(file) = &store_file {
-                    if matches!(file.try_exists(), Ok(false)) {
-                        missing = missing.saturating_add(1);
-                        if missing >= 4 {
-                            glog!("Gateway store {} is missing. Shutting down.", file.display());
-                            break;
-                        }
+                    let is_missing = matches!(file.try_exists(), Ok(false));
+                    store_watch.look(is_missing);
+                    if store_watch.is_lost() {
+                        glog!("Gateway store {} is missing. Shutting down.", file.display());
+                        break;
+                    }
+                    if is_missing {
                         continue;
                     }
-                    missing = 0;
                 }
                 let now = gateway.ports().clock.monotonic_ms();
                 pids.trim(now);
@@ -1147,7 +1146,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     // writes turn state, which cannot succeed after the store is gone.
     match shutdown {
         Err(error)
-            if missing >= 4
+            if store_watch.is_lost()
                 && error
                     .envelope()
                     .pointer("/error/type")
@@ -1159,6 +1158,24 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         result => {
             result.map_err(|error| io::Error::other(format!("Cannot end active turns: {error:?}")))
         }
+    }
+}
+
+/// Looks at the store file once a second. A file that is away for a moment is not lost.
+#[derive(Default)]
+struct StoreWatch(u8);
+
+impl StoreWatch {
+    fn look(&mut self, is_missing: bool) {
+        self.0 = if is_missing {
+            self.0.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    fn is_lost(&self) -> bool {
+        self.0 >= 4
     }
 }
 

@@ -270,6 +270,9 @@ pub struct NativeOptions {
     /// A machine-selected GitHub Enterprise Server domain, not a provider URL.
     pub copilot_enterprise_domain: Option<String>,
     pub copilot_keychain: Option<CopilotKeychain>,
+    /// The longest wait between two questions of a device sign-in. The provider names the
+    /// wait, and a test does not take that long.
+    pub longest_poll: Duration,
 }
 impl NativeOptions {
     pub fn new(vis_home: PathBuf) -> Self {
@@ -283,6 +286,7 @@ impl NativeOptions {
             app_callbacks: BTreeSet::new(),
             copilot_enterprise_domain: None,
             copilot_keychain: None,
+            longest_poll: Duration::MAX,
             bind_callback: Arc::new(|port| {
                 Box::pin(async move {
                     TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
@@ -338,7 +342,7 @@ pub(crate) fn native_routes(
     options: NativeOptions,
     http: Arc<dyn HttpPort>,
 ) -> (ModelDriver, Arc<Routes>) {
-    let time = Arc::new(NativeTime(Instant::now()));
+    let time = Arc::new(NativeTime::new(options.longest_poll));
     let threads = Arc::new(crate::native::threads::ThreadFiles::new(&options.vis_home));
     let saved = calibration::load(&options.vis_home);
     let learned = Arc::new(CalibrationFile::new(&options.vis_home, time.clone()));
@@ -380,7 +384,22 @@ pub(crate) fn native_routes(
 }
 
 #[derive(Debug)]
-pub(crate) struct NativeTime(pub(crate) Instant);
+pub(crate) struct NativeTime {
+    start: Instant,
+    longest_poll: Duration,
+}
+impl NativeTime {
+    pub(crate) fn new(longest_poll: Duration) -> Self {
+        Self {
+            start: Instant::now(),
+            longest_poll,
+        }
+    }
+    /// Wait as long as a device sign-in asks for.
+    pub(crate) async fn poll_wait(&self, asked_ms: u64) {
+        tokio::time::sleep(Duration::from_millis(asked_ms).min(self.longest_poll)).await;
+    }
+}
 impl ClockPort for NativeTime {
     fn wall_ms(&self) -> i64 {
         SystemTime::now()
@@ -390,7 +409,11 @@ impl ClockPort for NativeTime {
             .unwrap_or_default()
     }
     fn monotonic_ms(&self) -> u64 {
-        self.0.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
+        self.start
+            .elapsed()
+            .as_millis()
+            .try_into()
+            .unwrap_or(u64::MAX)
     }
 }
 impl TimerPort for NativeTime {

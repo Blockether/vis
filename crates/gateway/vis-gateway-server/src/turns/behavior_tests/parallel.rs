@@ -484,13 +484,13 @@ impl Life {
 #[test]
 fn many_sessions_run_at_once_and_lose_nothing() {
     crate::gateway_runtime().unwrap().block_on(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let factories = Talkers(Scripted {
             script: Arc::default(),
             titles: false,
         });
         let h = Arc::new(
-            Harness::start_with(&home, "vis.db", factories, "{}", |_| {
+            Harness::start_with(&home, factories, "{}", |_| {
                 (Arc::new(TestRouting), Services::default().providers)
             })
             .await,

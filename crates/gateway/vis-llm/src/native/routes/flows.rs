@@ -202,9 +202,10 @@ impl Routes {
         listener: Option<TcpListener>,
     ) -> Option<Job> {
         let weak = self.weak.clone();
+        let time = self.time.clone();
         let job_id = flow_id.to_owned();
         match (kind, listener) {
-            (Kind::Device(..), _) => Some(Job(tokio::spawn(device_loop(weak, job_id, wait)))),
+            (Kind::Device(..), _) => Some(Job(tokio::spawn(device_loop(weak, time, job_id, wait)))),
             (Kind::Pkce(a, _), Some(listener)) => redirect_uri(*a).map(|redirect| {
                 Job(tokio::spawn(callback_loop(
                     weak, job_id, redirect, listener,
@@ -783,9 +784,9 @@ impl Routes {
     }
 }
 
-async fn device_loop(routes: Weak<Routes>, id: String, mut wait: u64) {
+async fn device_loop(routes: Weak<Routes>, time: Arc<NativeTime>, id: String, mut wait: u64) {
     loop {
-        tokio::time::sleep(Duration::from_millis(wait)).await;
+        time.poll_wait(wait).await;
         let Some(routes) = routes.upgrade() else {
             break;
         };

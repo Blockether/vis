@@ -74,7 +74,7 @@ async fn cancel(h: &Harness, sid: &str, tid: &str) {
 #[test]
 fn a_message_sent_into_a_turn_stays_in_every_later_request() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let script = Arc::new(Script {
             inference: Some(Arc::new(Speech)),
             tool_output: Some("read".into()),
@@ -127,7 +127,7 @@ fn a_message_sent_into_a_turn_stays_in_every_later_request() {
 #[test]
 fn a_message_of_a_stopped_step_stays_in_the_next_turn() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let script = Arc::new(Script {
             tool_output: Some("read".into()),
             ..Default::default()
@@ -156,7 +156,7 @@ fn a_message_of_a_stopped_step_stays_in_the_next_turn() {
 /// The disk of a gateway that dies in a held call, and the ids of its session and turn.
 async fn dead_gateway(home: &Home) -> (Home, String, String) {
     let (h, tools, sid, tid) = held_turn(home).await;
-    let dead = Home::new();
+    let dead = Home::on_disk();
     copy_dir(&home.0, &dead.0);
     tools.release.notify_one();
     h.until(async || status(&h, &sid, &tid).await == "completed")
@@ -168,7 +168,7 @@ async fn dead_gateway(home: &Home) -> (Home, String, String) {
 #[test]
 fn a_resumed_turn_and_the_next_one_name_the_call_that_a_restart_cut() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let (dead, sid, tid) = dead_gateway(&home).await;
         let script = Arc::new(Script {
             measured: Lock::new(Some(100)),
@@ -198,7 +198,7 @@ fn a_resumed_turn_and_the_next_one_name_the_call_that_a_restart_cut() {
 #[test]
 fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let script = Arc::new(Script {
             tool_output: Some("read".into()),
             ..Default::default()
@@ -220,7 +220,7 @@ fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
         .await;
         script.release.notify_one();
         h.until(async || script.calls.lock().len() == 2).await;
-        let dead = Home::new();
+        let dead = Home::on_disk();
         copy_dir(&home.0, &dead.0);
         let live = request(&script, 1);
         cancel(&h, &sid, &tid).await;
@@ -237,7 +237,7 @@ fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
         let resumed = request(&script, 0);
         let at = only(&resumed, "use port 8080");
         assert_eq!(resumed[at], live[only(&live, "use port 8080")]);
-        let again = Home::new();
+        let again = Home::on_disk();
         copy_dir(&dead.0, &again.0);
         cancel(&h, &sid, &tid).await;
         h.stop().await;
@@ -263,7 +263,7 @@ fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
 #[test]
 fn the_next_turn_names_the_call_that_a_cancel_cut() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let tools = Arc::<Held>::default();
         let script = Arc::new(Script {
             tool_output: Some("read".into()),

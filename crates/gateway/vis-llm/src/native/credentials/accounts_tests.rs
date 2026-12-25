@@ -16,7 +16,7 @@ fn credentials(home: &Path) -> NativeCredentials {
         None,
         None,
         Arc::new(NoHttp),
-        Arc::new(NativeTime(std::time::Instant::now())),
+        Arc::new(NativeTime::new(std::time::Duration::ZERO)),
     )
 }
 

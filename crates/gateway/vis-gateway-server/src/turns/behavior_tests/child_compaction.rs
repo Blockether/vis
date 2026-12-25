@@ -42,7 +42,6 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
         script.measured.set(Some(300));
         let h = Harness::start(
             &home,
-            "child.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -115,7 +114,7 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
             assert!(hints[0].starts_with(warning), "{hints:?}");
             assert!(hints[0].contains("of 900 compaction budget"), "{hints:?}");
         }
-        let db = vis_store_sqlite::SqliteStore::open(home.0.join("child.db")).unwrap();
+        let db = home.db();
         assert!(db.session_pressure(&parent).unwrap().measurement.is_none());
         let measurement = db.session_pressure(&child).unwrap().measurement.unwrap();
         assert_eq!(measurement["latest_measured_input_tokens"], 300);
@@ -137,7 +136,6 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
         script.measured.set(Some(300));
         let h = Harness::start(
             &home,
-            "rescue.db",
             Scripted {
                 script: script.clone(),
                 titles: false,
@@ -148,7 +146,7 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
         let parent = h.session(Some("Parent")).await;
         let checkpoint = json!([text_message(Role::User, "PARENT_CHECKPOINT_ONLY")]);
         let child = child_of(&h, &parent, checkpoint).await;
-        let db = vis_store_sqlite::SqliteStore::open(home.0.join("rescue.db")).unwrap();
+        let db = home.db();
         let turn = db
             .turn_create(&NewTurn {
                 session_id: child.clone(),

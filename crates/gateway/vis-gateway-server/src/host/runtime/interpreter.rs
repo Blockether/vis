@@ -1300,9 +1300,9 @@ fn main() {
 
     #[test]
     #[cfg(unix)]
-    fn a_slow_first_start_is_not_a_timeout() {
+    fn a_probe_waits_for_its_answer() {
         let mut command = Command::new("sh");
-        command.args(["-c", "sleep 3; echo ready"]);
+        command.args(["-c", "sleep 0.05; echo ready"]);
         assert_eq!(probe_output(&mut command).unwrap(), "ready");
     }
 

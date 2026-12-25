@@ -48,7 +48,7 @@ pub(super) async fn harness(home: &Home, script: Arc<Script>) -> Harness {
         script,
         titles: false,
     };
-    Harness::start(home, "vis.db", factories, "{}").await
+    Harness::start(home, factories, "{}").await
 }
 
 async fn read(h: &Harness, sid: &str, tid: &str, query: &str) -> Value {
@@ -124,7 +124,7 @@ fn collect(sub: &mut vis_events::Subscription, kind: &str) -> Vec<Value> {
 #[test]
 fn a_live_step_is_the_stored_step() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let (h, tools, sid, tid) = held_turn(&home).await;
         let live = read(&h, &sid, &tid, "").await;
         assert_eq!(statuses(&live["steps"][0]), ("running", vec!["running"]));
@@ -189,7 +189,7 @@ fn a_live_step_is_the_stored_step() {
 #[test]
 fn a_cancel_closes_the_block_and_the_step_that_run() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let (h, _tools, sid, tid) = held_turn(&home).await;
         let open = read(&h, &sid, &tid, "").await["steps"][0]["revision"].clone();
         let path = format!("/v1/sessions/{sid}/turns/{tid}/cancel");
@@ -230,11 +230,11 @@ pub(super) fn copy_dir(from: &Path, to: &Path) {
 #[test]
 fn a_crash_in_a_block_leaves_no_open_step_at_the_next_start() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let (h, tools, sid, tid) = held_turn(&home).await;
         let open = read(&h, &sid, &tid, "").await["steps"][0]["revision"].clone();
         // The disk of a gateway that dies now.
-        let dead = Home::new();
+        let dead = Home::on_disk();
         copy_dir(&home.0, &dead.0);
         tools.release.notify_one();
         h.until(async || !sent(&h, &sid, "turn.completed").is_empty())
@@ -259,7 +259,7 @@ fn a_crash_in_a_block_leaves_no_open_step_at_the_next_start() {
 #[test]
 fn a_resumed_turn_opens_a_new_step() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let (h, _tools, sid, tid) = held_turn(&home).await;
         h.stop().await;
 
@@ -301,7 +301,7 @@ fn a_resumed_turn_opens_a_new_step() {
 #[test]
 fn every_read_shows_a_turn_of_a_stopped_gateway_as_interrupted() {
     run(async {
-        let home = Home::new();
+        let home = Home::on_disk();
         let h = harness(&home, Arc::default()).await;
         let sid = h.session(Some("Stopped")).await;
         let gone = i64::from(i32::MAX);

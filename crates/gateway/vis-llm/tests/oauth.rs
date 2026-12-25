@@ -3,6 +3,7 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    sync::Semaphore,
     time::timeout,
 };
 use vis_codec::lock::Lock;
@@ -36,6 +37,8 @@ struct Script {
     urls: Lock<VecDeque<&'static str>>,
     sent: Lock<Vec<HttpRequest>>,
     http: NativeHttp,
+    /// How many requests may still go out. Without it no request waits.
+    pass: Option<Semaphore>,
 }
 impl HttpPort for Script {
     fn send(&self, mut req: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
@@ -52,7 +55,12 @@ impl HttpPort for Script {
         let url = format!("{}/{}", self.root, path);
         self.sent.lock().push(req.clone());
         req.url = url;
-        self.http.send(req)
+        Box::pin(async {
+            if let Some(pass) = &self.pass {
+                pass.acquire().await.unwrap().forget();
+            }
+            self.http.send(req).await
+        })
     }
 }
 
@@ -85,6 +93,11 @@ async fn read_head(socket: &mut TcpStream) -> String {
 async fn scripted(
     replies: Vec<(&'static str, u16, Value)>,
 ) -> (Arc<Script>, tokio::task::JoinHandle<()>) {
+    let (script, task) = script(replies).await;
+    (Arc::new(script), task)
+}
+
+async fn script(replies: Vec<(&'static str, u16, Value)>) -> (Script, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let root = format!("http://{}", listener.local_addr().unwrap());
     let urls = replies.iter().map(|(url, _, _)| *url).collect();
@@ -121,12 +134,13 @@ async fn scripted(
         }
     });
     (
-        Arc::new(Script {
+        Script {
             root,
             urls: Lock::new(urls),
             sent: Lock::default(),
             http: NativeHttp::default(),
-        }),
+            pass: None,
+        },
         task,
     )
 }
@@ -163,7 +177,8 @@ fn gateway_with_callback(
     provider_gateway(options, http)
 }
 
-fn provider_gateway(options: NativeOptions, http: Arc<Script>) -> Gateway {
+fn provider_gateway(mut options: NativeOptions, http: Arc<Script>) -> Gateway {
+    options.longest_poll = Duration::from_millis(5);
     gateway_for_host(native_providers_with_http(
         ProviderConfig::default(),
         options,
@@ -392,6 +407,7 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
         urls: Lock::default(),
         sent: Lock::default(),
         http: NativeHttp::default(),
+        pass: None,
     });
     let config = ProviderConfig {
         providers: vec![ConfiguredProvider {
@@ -642,7 +658,7 @@ async fn app_callback_binds_the_uri_and_state_to_the_exchange() {
 async fn codex_device_worker_retains_verdict_and_does_not_need_client_polling() {
     timeout(Duration::from_secs(8), async {
         let home = tempfile::tempdir().unwrap();
-        let (script, server) = scripted(vec![
+        let (mut script, server) = script(vec![
             (
                 CODEX_START,
                 200,
@@ -661,6 +677,9 @@ async fn codex_device_worker_retains_verdict_and_does_not_need_client_polling() 
             ),
         ])
         .await;
+        // The second question waits until the client saw the pending state.
+        script.pass = Some(Semaphore::new(2));
+        let script = Arc::new(script);
         let g = gateway(home.path(), script.clone(), None);
         let flow = auth(&g, CODEX, "start", Value::Null).await;
         assert_eq!(flow["kind"], "device");
@@ -671,6 +690,7 @@ async fn codex_device_worker_retains_verdict_and_does_not_need_client_polling() 
             auth(&g, CODEX, "poll", input.clone()).await["status"],
             "pending"
         );
+        script.pass.as_ref().unwrap().add_permits(2);
         server.await.unwrap();
         let saved = auth_path(home.path(), "openai-codex");
         while !saved.exists() {
