@@ -36,7 +36,7 @@ pub use attachments::{ATTACHMENT_LIMIT, AttachmentData, AttachmentDraft, Attachm
 pub use file::{MAX_TEXT_BYTES, spelling};
 pub use glob::Pattern as PathGlob;
 pub use listing::{Entry, Listing, Search, WalkOptions};
-pub use search::{Candidate, Candidates, GrepSpec};
+pub use search::{Candidate, Candidates, GrepSpec, Skip, Skipped};
 pub use shell::{
     ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, ShellDoor,
     ShellEnvironment, ShellMode, ShellRequest, ShellSession, Started, powershell,

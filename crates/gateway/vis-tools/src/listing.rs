@@ -484,6 +484,10 @@ pub trait Search {
         roots: &[PathGrant],
         options: &crate::GrepSpec,
     ) -> Result<crate::Candidates, Error>;
+    /// The binary files that the last call of `candidates` left out.
+    fn binary(&self, _options: &crate::GrepSpec) -> Vec<crate::Candidate> {
+        Vec::new()
+    }
     /// The model opened or attached this file. A host can rank it higher.
     fn accessed(&self, _path: &str) {}
     /// A tool wrote this file. A host index must show the change to the next search.

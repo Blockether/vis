@@ -570,6 +570,55 @@ fn grep_shows_few_file_names_only_without_line_hits() {
 }
 
 #[test]
+fn grep_cuts_a_long_line_around_its_match() {
+    // The lowercase of `İ` is one byte longer, so the match is at another byte there.
+    let long = format!("{}Needle{}", "İ".repeat(3_000), "ż".repeat(3_000));
+    let short = "ż".repeat(1_000);
+    let bytes = format!("{short}\n{long}\n{long}").into_bytes();
+    let file = TestFile(Lock::new(bytes), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    for (query, literal) in [("needle", true), ("Needle", true), ("n[e]{2}dle", false)] {
+        let page = call(
+            &mut tools,
+            &caller("session"),
+            "grep",
+            json!([{"query": query, "is_literal": literal, "limit": 1, "before": 1, "after": 1}]),
+            Value::Null,
+        );
+        let text = page["__vis_page__"]["text"].as_str().unwrap();
+        let rows: Vec<_> = text
+            .lines()
+            .filter_map(|row| row.split_once("│ "))
+            .collect();
+        assert_eq!(rows[0], ("1", short.as_str()));
+        for (_, row) in &rows[1..] {
+            assert!(row.contains("İNeedleż"), "{query}: {row}");
+            assert!(row.ends_with(" … [line cut: bytes 5500-7500 of 12006]"));
+            assert_eq!(
+                row.len(),
+                2_000 + " … [line cut: bytes 5500-7500 of 12006]".len()
+            );
+        }
+        assert_eq!(rows.len(), 3);
+    }
+}
+
+#[test]
+fn grep_names_a_file_that_it_cannot_read() {
+    let file = TestFile(Lock::new(Vec::new()), Some(Error::tool("No access.")));
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    let spec = json!([{"query": "needle"}]);
+    let page = call(&mut tools, &caller("session"), "grep", spec, Value::Null);
+    let text = page["__vis_page__"]["text"].as_str().unwrap();
+    assert!(
+        text.ends_with("\nnot searched: a.txt (not readable)"),
+        "{text}"
+    );
+}
+
+#[test]
 fn grep_refuses_is_regex_and_names_is_literal() {
     let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();

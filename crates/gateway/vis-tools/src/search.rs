@@ -3,14 +3,21 @@ use crate::{
 };
 use regex_automata::meta::Regex;
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::BTreeMap,
+    fmt::{self, Write},
+};
 
 const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_RESULT_BYTES: usize = 50 * 1024;
 const BUDGET_MS: u64 = 20_000;
 const EXTRA_FILES: usize = 5_000;
-/// File names shown when no line matches.
+/// File names shown when no line matches, and names of files that were not searched.
 const NAME_LIMIT: usize = 5;
+/// Most bytes shown of one line. A minified file is one line of many megabytes.
+const MAX_LINE_BYTES: usize = 2_000;
+/// Bytes shown before the match of a cut line.
+const LEAD_BYTES: usize = 500;
 
 #[derive(Clone, Debug)]
 pub struct GrepSpec {
@@ -43,14 +50,41 @@ pub struct Candidate {
     pub display: String,
 }
 
+/// Why a search does not know the text of a file.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Skip {
+    Binary,
+    /// The file has more bytes than this limit.
+    Over(usize),
+    /// The host could not read the file.
+    Unreadable,
+}
+
+impl fmt::Display for Skip {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Binary => out.write_str("binary"),
+            Self::Over(limit) => write!(out, "over {} MB", limit >> 20),
+            Self::Unreadable => out.write_str("not readable"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Skipped {
+    pub file: Candidate,
+    pub why: Skip,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Candidates {
     /// A superset of content candidates. False positives are filtered by the matcher.
     pub content: Vec<Candidate>,
     /// Ranked fuzzy names, before applying `offset` or `limit`.
     pub names: Vec<Candidate>,
+    /// Files that the search did not read, but not the binary files that it found.
+    pub skipped: Vec<Skipped>,
     pub timed_out: bool,
-    pub hint: Option<String>,
 }
 
 fn string_list(
@@ -161,6 +195,114 @@ impl<'a> LineMatcher<'a> {
             }
         }
     }
+
+    /// The byte where the first match starts.
+    fn find(&self, row: &str) -> Option<usize> {
+        match self {
+            Self::Regex(tests) => {
+                let found = tests.iter().filter_map(|r| r.find(row));
+                found.map(|hit| hit.start()).min()
+            }
+            Self::Literal { exact, folded } => {
+                let lower = row.to_lowercase();
+                let folded = folded.iter().filter_map(|s| lower.find(s.as_str()));
+                let folded = folded.min().map(|at| unfold(row, at));
+                exact
+                    .iter()
+                    .filter_map(|&s| row.find(s))
+                    .chain(folded)
+                    .min()
+            }
+        }
+    }
+}
+
+/// The byte of `row` for the byte `at` of its lowercase text. A new case can have another length.
+fn unfold(row: &str, at: usize) -> usize {
+    let mut folded = 0_usize;
+    let start = row.char_indices().find(|(_, c)| {
+        let here = folded >= at;
+        folded = c
+            .to_lowercase()
+            .fold(folded, |sum, c| sum.saturating_add(c.len_utf8()));
+        here
+    });
+    start.map_or(row.len(), |(byte, _)| byte)
+}
+
+/// A long line is cut to the part around the byte `at`, and says so.
+fn cut(row: &str, at: impl FnOnce() -> Option<usize>) -> String {
+    let Some(last) = row.len().checked_sub(MAX_LINE_BYTES).filter(|n| *n > 0) else {
+        return row.to_owned();
+    };
+    let start = at()
+        .unwrap_or_default()
+        .saturating_sub(LEAD_BYTES)
+        .min(last);
+    let start = row.floor_char_boundary(start);
+    let end = row.floor_char_boundary(start.saturating_add(MAX_LINE_BYTES));
+    let shown = row.get(start..end).unwrap_or_default();
+    format!("{shown} … [line cut: bytes {start}-{end} of {}]", row.len())
+}
+
+/// Name the files that were not searched: "0 hits" does not speak for them. Many `binary`
+/// files are only counted.
+fn skip_note(
+    mut skipped: Vec<Skipped>,
+    mut binary: Vec<Candidate>,
+    label: impl Fn(&Candidate) -> Option<String>,
+) -> String {
+    if binary.len() <= NAME_LIMIT {
+        let why = Skip::Binary;
+        skipped.extend(binary.drain(..).map(|file| Skipped { file, why }));
+    }
+    skipped.sort_by(|a, b| a.file.display.cmp(&b.file.display));
+    skipped.dedup_by(|a, b| a.file.display == b.file.display);
+    // A file that `paths` names has a larger limit than a file that a walk finds.
+    let can_name = skipped
+        .iter()
+        .any(|skip| matches!(skip.why, Skip::Over(limit) if limit < MAX_FILE_BYTES));
+    let mut skipped = skipped.into_iter();
+    let mut parts: Vec<String> = skipped
+        .by_ref()
+        .filter_map(|skip| Some(format!("{} ({})", label(&skip.file)?, skip.why)))
+        .take(NAME_LIMIT)
+        .collect();
+    for (count, unit) in [
+        (skipped.count(), "more file"),
+        (binary.len(), "binary file"),
+    ] {
+        if count > 0 {
+            parts.push(format_count(count, unit));
+        }
+    }
+    if parts.is_empty() {
+        return String::new();
+    }
+    let advice = if can_name {
+        ". Name a large file in \"paths\" to search it."
+    } else {
+        ""
+    };
+    format!("\nnot searched: {}{advice}", parts.join(", "))
+}
+
+/// The bytes of one text file, or why the search leaves the file out.
+fn read(
+    files: &dyn crate::Files,
+    caller: &Caller,
+    path: &crate::PathGrant,
+) -> Result<Vec<u8>, Skip> {
+    let bytes = files
+        .read(caller, path, MAX_FILE_BYTES)
+        .map_err(|_| Skip::Unreadable)?;
+    if bytes.len() > MAX_FILE_BYTES {
+        Err(Skip::Over(MAX_FILE_BYTES))
+    } else if bytes.contains(&0) {
+        Err(Skip::Binary)
+    } else {
+        Ok(bytes)
+    }
 }
 
 struct Scan<'a> {
@@ -179,9 +321,6 @@ struct Scan<'a> {
 
 impl Scan<'_> {
     fn add(&mut self, clock: &dyn crate::Clock, display: String, bytes: &[u8]) -> bool {
-        if bytes.contains(&0) {
-            return false;
-        }
         let text = String::from_utf8_lossy(bytes);
         let mut rows = Vec::new();
         let mut hits = Vec::new();
@@ -252,8 +391,9 @@ impl Scan<'_> {
             let lo = hit.saturating_sub(self.spec.before);
             let hi = hit.saturating_add(self.spec.after).min(rows.len() - 1);
             for (i, row) in rows.iter().enumerate().take(hi + 1).skip(lo) {
-                self.bytes = self.bytes.saturating_add(row.len());
-                shown.context.entry(i).or_insert_with(|| (*row).to_owned());
+                self.bytes = self.bytes.saturating_add(row.len().min(MAX_LINE_BYTES));
+                let context = shown.context.entry(i);
+                context.or_insert_with(|| cut(row, || self.tests.find(row)));
             }
             if self.kept == self.spec.limit {
                 self.cap = Some("limit");
@@ -271,7 +411,7 @@ impl Scan<'_> {
         mut self,
         tools: &crate::Tools<'_>,
         names: Vec<Candidate>,
-        hint: Option<String>,
+        note: &str,
         query: &[String],
     ) -> (String, Option<usize>) {
         let spec = self.spec;
@@ -375,9 +515,7 @@ impl Scan<'_> {
         for name in names.into_iter().take(NAME_LIMIT) {
             let _ = write!(out, "\n~ {}", tools.path_label(&name.display));
         }
-        if let Some(hint) = hint.filter(|h| !h.is_empty()) {
-            let _ = write!(out, "\nhint: {hint}");
-        }
+        out.push_str(note);
         (out, next)
     }
 }
@@ -465,6 +603,7 @@ fn grep_page(
         (includes.is_empty() || hits(&includes)) && !hits(&excludes)
     };
     candidates.content.retain(&visible);
+    candidates.skipped.retain(|skip| visible(&skip.file));
     // Pages need one fixed order, not the UTF-16 order of the wire. The index
     // gives long sorted runs, which the stable sort only merges.
     candidates.content.sort_by(|a, b| a.display.cmp(&b.display));
@@ -500,11 +639,11 @@ fn grep_page(
             let Ok(path) = tools.policy.path(caller, Access::Read, &f.path) else {
                 continue;
             };
-            let Ok(bytes) = tools.files.read(caller, &path, MAX_FILE_BYTES) else {
-                continue;
-            };
-            if bytes.len() <= MAX_FILE_BYTES {
-                scan.add(clock, f.display, &bytes);
+            match read(tools.files, caller, &path) {
+                Ok(bytes) => {
+                    scan.add(clock, f.display, &bytes);
+                }
+                Err(why) => candidates.skipped.push(Skipped { file: f, why }),
             }
         }
     }
@@ -517,7 +656,23 @@ fn grep_page(
     } else {
         Vec::new()
     };
-    Ok(scan.render(tools, names, candidates.hint, &terms))
+    let note = if terms.is_empty() || spec.offset > 0 {
+        String::new()
+    } else {
+        let mut binary = if scan.total_files == 0 {
+            search.binary(&spec)
+        } else {
+            Vec::new()
+        };
+        binary.retain(visible);
+        skip_note(candidates.skipped, binary, |file| {
+            let grant = tools.policy.path(caller, Access::Read, &file.path);
+            grant
+                .is_ok()
+                .then(|| tools.path_label(&file.display).into_owned())
+        })
+    };
+    Ok(scan.render(tools, names, &note, &terms))
 }
 
 pub(crate) fn grep(

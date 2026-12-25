@@ -12,9 +12,9 @@
 //! that the user gives by name is not filtered.
 
 use fff_search::{
-    Casing, ContentCacheBudget, FFFMode, FFFQuery, FilePicker, FilePickerOptions, FuzzyQuery,
-    FuzzySearchOptions, GrepMode, GrepSearchOptions, PaginationArgs, QueryParser, SharedFilePicker,
-    SharedFrecency,
+    Casing, ContentCacheBudget, FFFMode, FFFQuery, FileItem, FilePicker, FilePickerOptions,
+    FuzzyQuery, FuzzySearchOptions, GrepMode, GrepSearchOptions, PaginationArgs, QueryParser,
+    SharedFilePicker, SharedFrecency,
     frecency::FrecencyTracker,
     ignore::{GlobalExcludes, IgnoreOverlay},
 };
@@ -28,11 +28,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The largest file that a search reads.
-pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// The largest file that a search of a folder reads. Each search thread holds one whole file.
+pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const SLOTS: usize = 24;
 const CONTENT_BYTES: u64 = 8 * 1024 * 1024;
-const CONTENT_FILE_BYTES: u64 = 1024 * 1024;
 const CONTENT_FILES: usize = 4000;
 const REFRESH: Duration = Duration::from_secs(2);
 
@@ -144,6 +143,8 @@ pub struct File {
 #[derive(Debug)]
 pub struct Matched {
     pub files: Vec<String>,
+    /// The text files over [`MAX_FILE_BYTES`], which the search did not read.
+    pub large: Vec<String>,
     /// False when the time budget stopped the search.
     pub complete: bool,
 }
@@ -194,7 +195,8 @@ impl Index {
         let budget = ContentCacheBudget {
             max_bytes: CONTENT_BYTES,
             max_files: CONTENT_FILES,
-            max_file_size: CONTENT_FILE_BYTES,
+            // FFF skips a larger file and does not say so. `Matched::large` names it.
+            max_file_size: MAX_FILE_BYTES,
             ..ContentCacheBudget::zero()
         };
         FilePicker::new_with_shared_state(
@@ -351,7 +353,7 @@ impl Index {
             if found.regex_fallback_error.is_some() || found.literal_fallback {
                 return None;
             }
-            Self::matched(picker, &found, "")
+            Self::matched(picker, &found, prefix)
         } else {
             let patterns: Vec<&str> = terms.iter().map(String::as_str).collect();
             let found = picker.multi_grep(&patterns, &[], &options);
@@ -368,8 +370,43 @@ impl Index {
                 .map(|item| item.relative_path(picker))
                 .filter(|relative| relative.starts_with(prefix))
                 .collect(),
+            large: Self::select(picker, prefix, |item| {
+                !item.is_binary() && item.size > MAX_FILE_BYTES
+            }),
             complete: found.next_file_offset == 0,
         }
+    }
+
+    /// The files below `prefix` that this index takes for text.
+    pub fn text(&self, prefix: &str) -> Vec<String> {
+        self.select_all(prefix, |item| !item.is_binary())
+    }
+
+    /// The files below `prefix` that no search reads, by their extension or a NUL byte.
+    pub fn binary(&self, prefix: &str) -> Vec<String> {
+        self.select_all(prefix, FileItem::is_binary)
+    }
+
+    fn select_all(&self, prefix: &str, wanted: impl Fn(&FileItem) -> bool) -> Vec<String> {
+        let Ok(guard) = self.picker.read() else {
+            return Vec::new();
+        };
+        let picker = guard.as_ref();
+        picker.map_or_else(Vec::new, |picker| Self::select(picker, prefix, wanted))
+    }
+
+    fn select(
+        picker: &FilePicker,
+        prefix: &str,
+        wanted: impl Fn(&FileItem) -> bool,
+    ) -> Vec<String> {
+        picker
+            .get_files()
+            .iter()
+            .filter(|item| !item.is_deleted() && wanted(item))
+            .map(|item| item.relative_path(picker))
+            .filter(|relative| relative.starts_with(prefix))
+            .collect()
     }
 
     // An edit replaces a regular file at the same path. Refresh its content
@@ -807,8 +844,7 @@ mod tests {
         let budget = picker.as_ref().unwrap().cache_budget();
         assert_eq!(budget.max_bytes, CONTENT_BYTES);
         assert_eq!(budget.max_files, CONTENT_FILES);
-        assert_eq!(budget.max_file_size, CONTENT_FILE_BYTES);
-        assert_eq!(MAX_FILE_BYTES, 256 * 1024 * 1024);
+        assert_eq!(budget.max_file_size, MAX_FILE_BYTES);
     }
 
     #[test]

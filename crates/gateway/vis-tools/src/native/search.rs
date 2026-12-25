@@ -1,7 +1,7 @@
 use super::index::{self, Global, Index, Kind as Walk, Settings};
 use crate::{
     Access, Caller, Candidate, Candidates, Clock, Entry, Error, Files, GrepSpec, Listing,
-    PathGrant, Policy, Search, WalkOptions,
+    PathGrant, Policy, Search, Skip, Skipped, WalkOptions,
 };
 use fff_search::{ListEntry, ListOptions, list_directory_with};
 use std::{
@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use vis_codec::lock::Lock;
 
 #[cfg(unix)]
 use super::file_port::{open_dir, path_error};
@@ -56,6 +57,8 @@ pub struct NativeSearch<'a> {
     policy: &'a dyn Policy,
     clock: &'a dyn Clock,
     settings: Option<Settings>,
+    /// The sources of the last content search.
+    searched: Lock<Vec<Source>>,
 }
 
 impl fmt::Debug for NativeSearch<'_> {
@@ -84,6 +87,7 @@ impl<'a> NativeSearch<'a> {
             policy,
             clock,
             settings: None,
+            searched: Lock::default(),
         }
     }
 
@@ -338,6 +342,8 @@ impl Search for NativeSearch<'_> {
     ) -> Result<Candidates, Error> {
         let settings = self.settings();
         let mut content = Vec::new();
+        let mut skipped = Vec::new();
+        let mut searched = Vec::new();
         let mut listing = Vec::new();
         let mut ranked: BTreeMap<(usize, String), Candidate> = BTreeMap::new();
         let mut timed_out = false;
@@ -382,13 +388,21 @@ impl Search for NativeSearch<'_> {
                 timed_out = true;
             }
             // A search that used the index already names its files. Do not read all paths then.
-            let files = matched.map_or_else(
-                || {
-                    let files = source.index.files(&source.prefix);
-                    files.into_iter().map(|file| file.relative).collect()
-                },
-                |found| found.files,
-            );
+            let files = if let Some(found) = matched {
+                let large = found
+                    .large
+                    .iter()
+                    .filter_map(|file| self.candidate(&source, file, opts.hidden));
+                let limit = usize::try_from(index::MAX_FILE_BYTES);
+                let why = Skip::Over(limit.unwrap_or(usize::MAX));
+                skipped.extend(large.map(|file| Skipped { file, why }));
+                found.files
+            } else if opts.terms.is_empty() {
+                let files = source.index.files(&source.prefix);
+                files.into_iter().map(|file| file.relative).collect()
+            } else {
+                source.index.text(&source.prefix)
+            };
             let found = files
                 .iter()
                 .filter_map(|file| self.candidate(&source, file, opts.hidden));
@@ -407,7 +421,9 @@ impl Search for NativeSearch<'_> {
                     }
                 }
             }
+            searched.push(source);
         }
+        self.searched.replace(searched);
         listing.sort_by(|a, b| a.display.cmp(&b.display));
         let mut seen = HashSet::new();
         let names = listing
@@ -417,10 +433,20 @@ impl Search for NativeSearch<'_> {
             .collect();
         Ok(Candidates {
             content,
+            skipped,
             names,
             timed_out,
-            hint: None,
         })
+    }
+
+    fn binary(&self, opts: &GrepSpec) -> Vec<Candidate> {
+        let mut found = Vec::new();
+        for source in self.searched.lock().iter() {
+            let files = source.index.binary(&source.prefix);
+            let files = files.iter();
+            found.extend(files.filter_map(|file| self.candidate(source, file, opts.hidden)));
+        }
+        found
     }
 
     fn accessed(&self, path: &str) {
@@ -431,3 +457,6 @@ impl Search for NativeSearch<'_> {
         index::edited(Path::new(path));
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests;
