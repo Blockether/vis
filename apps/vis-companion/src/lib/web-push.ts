@@ -61,7 +61,9 @@ export async function registerWebServiceWorker(
 export async function getExistingWebPushSubscription(
   gatewayUrl?: string,
 ): Promise<PushSubscription | null> {
-  if (!isWebPushSupported()) return null;
+  // Without the permission there is no subscription. The question can also stop the page: WebKit waits
+  // for its push service, and the WebKit of Playwright has none.
+  if (webPushPermission() !== 'granted') return null;
   try {
     const registration = await registerWebServiceWorker(gatewayUrl);
     return registration?.pushManager.getSubscription() ?? null;
