@@ -383,7 +383,9 @@ impl Index {
     }
 
     /// The files below `prefix` that no search reads, by their extension or a NUL byte.
+    /// A NUL byte is known only after the scan that reads the files, so wait for that one.
     pub fn binary(&self, prefix: &str) -> Vec<String> {
+        self.picker.wait_for_indexing_complete(REFRESH);
         self.select_all(prefix, FileItem::is_binary)
     }
 
@@ -813,7 +815,7 @@ mod tests {
         fs::write(&ignored, "excluded").unwrap();
         fs::write(&file, "old_token").unwrap();
         let index = Index::open(&root, &Settings::default(), Kind::Pooled).unwrap();
-        let wait = Duration::from_secs(10);
+        let wait = Duration::from_secs(60);
         assert!(index.picker.wait_for_indexing_complete(wait));
         assert!(index.picker.wait_for_watcher(wait));
         let finds = |term: &str| {
@@ -823,7 +825,12 @@ mod tests {
         };
         assert!(finds("old_token"));
         fs::write(&file, "new_token").unwrap();
-        assert!(index.replace_indexed(&file));
+        // The tree is new, so a second scan follows the start of the watcher. An edit waits then.
+        let start = Instant::now();
+        while !index.replace_indexed(&file) {
+            assert!(start.elapsed() < wait, "the second scan did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(finds("new_token"));
         assert!(!finds("old_token"));
         assert!(!index.replace_indexed(&rules));

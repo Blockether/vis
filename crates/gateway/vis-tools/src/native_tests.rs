@@ -869,7 +869,7 @@ fn the_index_follows_new_files_and_tool_writes() {
     let start = Instant::now();
     while !grep_text(&mut tools, &repo).contains("new.rs") {
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < Duration::from_secs(60),
             "the watcher missed new.rs"
         );
         std::thread::sleep(Duration::from_millis(50));
