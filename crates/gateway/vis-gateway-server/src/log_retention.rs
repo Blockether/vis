@@ -15,6 +15,8 @@ const MB: u64 = 1024 * 1024;
 /// Keep files that changed in the last ten minutes. A process can still write them.
 const ACTIVE_MS: u64 = 600_000;
 pub(crate) const DEFAULT_DAYS: u64 = 14;
+/// Full tool output is large and rarely read again. The transcript keeps its shortened text.
+pub(crate) const OUTPUT_DAYS: u64 = 3;
 pub(crate) const OUTPUT_DIR: &str = "tool-output";
 /// The session events of older gateways. Nothing writes or reads them now. They can be the
 /// last trace of a deleted session, so only `doctor --purge` deletes them.
@@ -22,10 +24,7 @@ const OLD_EVENTS: [&str; 3] = ["gateway/events", "gateway/live", "gateway/waitin
 
 fn output_policy() -> Policy {
     Policy {
-        days: number(
-            std::env::var("VIS_OUTPUT_RETENTION_DAYS").ok(),
-            DEFAULT_DAYS,
-        ),
+        days: number(std::env::var("VIS_OUTPUT_RETENTION_DAYS").ok(), OUTPUT_DAYS),
         max_bytes: 0,
     }
 }
@@ -168,7 +167,8 @@ fn prune(root: &Path) {
 }
 
 /// Delete the log files older than the age limit, then the oldest files until the tree is
-/// under the size limit. A file that changed in the last ten minutes stays.
+/// under the size limit. A file that changed in the last ten minutes stays, and so does the log
+/// of a process that still runs.
 pub(crate) fn sweep(root: &Path, policy: Policy, now: u64, dry_run: bool) -> Sweep {
     let mut all = files(root);
     all.sort_by(|a, b| {
@@ -191,6 +191,9 @@ pub(crate) fn sweep(root: &Path, policy: Policy, now: u64, dry_run: bool) -> Swe
         } else {
             continue;
         };
+        if vis_tools::native::is_log_in_use(&file.path) {
+            continue;
+        }
         if dry_run || fs::remove_file(&file.path).is_ok() {
             total = total.saturating_sub(file.bytes);
             removed.push(Removed {
@@ -326,6 +329,37 @@ mod tests {
         assert_eq!(left, (false, false, true, true));
         assert!(!emptied, "a dated folder without files goes");
         assert!(again.removed.is_empty());
+    }
+
+    // A server can run for days without a word. Its next line must still find the log.
+    #[test]
+    #[cfg(unix)]
+    fn the_log_of_a_running_process_stays_at_any_age() {
+        let root = temp();
+        let now = now_ms() + 30 * DAY_MS;
+        let (quiet, writer) =
+            vis_tools::native::open_process_log(&root, &["day"], "quiet.log").unwrap();
+        let ended = root.join("day/ended.log");
+        write(&ended, 10, 0, now_ms());
+        let copy = writer.try_clone().unwrap();
+        drop(writer);
+        sweep_output(&root, now);
+        let while_running = (quiet.exists(), ended.exists());
+        drop(copy);
+        sweep_output(&root, now);
+        let after = quiet.exists();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!((while_running, after), ((true, false), false));
+    }
+
+    #[test]
+    fn full_output_goes_after_three_days() {
+        let now = now_ms();
+        let modified = |days: u64| UNIX_EPOCH + Duration::from_millis(now - days * DAY_MS - 1);
+        assert_eq!(
+            [2, 3].map(|days| output_expired(modified(days), now)),
+            [false, true]
+        );
     }
 
     #[test]

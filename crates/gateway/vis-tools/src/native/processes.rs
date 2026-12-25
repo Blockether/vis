@@ -602,20 +602,20 @@ impl Exit {
     }
 }
 
+/// Wait for the end of the process, and say how it ended. The caller settles the state.
 fn supervise(
     mut child: Box<dyn OwnedShell>,
     state: &Mutex<Life>,
     timeout_ms: Option<u64>,
     mut bridge: Option<(Bridge, Input)>,
-) {
+) -> ProcessState {
     let started = Instant::now();
     let mut wait = FIRST_WAIT;
     let mut ended = Exit::watch(child.id());
     loop {
         {
             let Ok(mut current) = state.lock() else {
-                let _ = stop(child.as_mut(), false);
-                return;
+                return stop(child.as_mut(), false);
             };
             let cancelled = matches!(*current, Life::StopRequested);
             let timed = !cancelled
@@ -623,32 +623,25 @@ fn supervise(
             if timed || cancelled {
                 *current = Life::StopRequested;
                 drop(current);
-                let settled = stop(child.as_mut(), timed);
-                if let Ok(mut current) = state.lock() {
-                    *current = Life::Settled(settled);
-                }
-                return;
+                return stop(child.as_mut(), timed);
             }
             match poll_shell(child.as_mut(), &mut current) {
                 Ok(None) => {}
                 Ok(Some(status)) => {
-                    *current = Life::Settled(ProcessState::Exited {
+                    *current = Life::Draining;
+                    return ProcessState::Exited {
                         exit: exit(status),
                         finished_at: now(),
-                    });
-                    return;
+                    };
                 }
                 Err(error) => {
                     *current = Life::StopRequested;
                     drop(current);
                     let _ = stop(child.as_mut(), false);
-                    if let Ok(mut current) = state.lock() {
-                        *current = Life::Settled(ProcessState::Failed {
-                            message: error.to_string(),
-                            finished_at: now(),
-                        });
-                    }
-                    return;
+                    return ProcessState::Failed {
+                        message: error.to_string(),
+                        finished_at: now(),
+                    };
                 }
             }
         }
@@ -667,8 +660,20 @@ fn supervise(
     }
 }
 
-/// Write how a process ended next to its log: `{"state": ..., "exit": ...}`.
-fn record_exit(path: &std::path::Path, state: &ProcessState) {
+fn is_empty_file(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.len() == 0)
+}
+
+/// Drop the output files that an ended process left empty. A file that is gone reads as empty.
+fn drop_empty_files(files: &[PathBuf]) {
+    for file in files.iter().filter(|file| is_empty_file(file)) {
+        std::fs::remove_file(file).ok();
+    }
+}
+
+/// Write how a process ended next to its log: `{"state": ..., "exit": ..., "is_silent": ...}`.
+/// The log of a silent process goes, so this file is all that stays of it.
+fn record_exit(path: &std::path::Path, state: &ProcessState, is_silent: bool) {
     let (name, exit) = match state {
         ProcessState::Running => return,
         ProcessState::Exited { exit, .. } => ("exited", Some(*exit)),
@@ -680,7 +685,7 @@ fn record_exit(path: &std::path::Path, state: &ProcessState) {
         ProcessState::Stopped { exit, .. } => ("stopped", *exit),
         ProcessState::Failed { .. } => ("failed", None),
     };
-    let row = serde_json::json!({"state": name, "exit": exit});
+    let row = serde_json::json!({"state": name, "exit": exit, "is_silent": is_silent});
     let _ = std::fs::write(path, row.to_string());
 }
 
@@ -777,7 +782,7 @@ fn stream_file(log: &std::path::Path, stream: &str) -> io::Result<(PathBuf, File
     super::open_process_log(dir, &[], &format!("{name}.{stream}"))
 }
 
-/// A stream file that is gone reads as empty, like a log of a quiet child.
+/// A file that is gone reads as empty: the end of a process drops its empty files.
 fn stream_log(path: &std::path::Path) -> Result<StreamLog, Error> {
     match open_log(path) {
         Ok(file) => StreamLog::file(file, path.to_owned()).map_err(log_error),
@@ -828,13 +833,11 @@ impl NativeProcesses<'_> {
         };
         let waiting_for_input = live && sample.is_some_and(Sample::waiting_for_input);
         let usage = sample.map(|sample| sample.usage);
-        let file = open_log(&path).map_err(log_error)?;
-        let last_output_at = file
-            .metadata()
+        let last_output_at = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
             .ok()
-            .and_then(|meta| meta.modified().ok())
             .map(epoch_ms);
-        let log = StreamLog::file(file, path).map_err(log_error)?;
+        let log = stream_log(&path)?;
         // A terminal merges both streams into the log.
         let (stdout, stderr) = if tty {
             (log.clone(), StreamLog::empty())
@@ -979,6 +982,7 @@ impl Processes for NativeProcesses<'_> {
         let worker = Arc::clone(&state);
         // A kept log gets its outcome beside it, for read_session.
         let exit_file = self.log_files.map(|_| path.with_extension("exit"));
+        let files = [path.clone(), streams[0].clone(), streams[1].clone()];
         let timeout = request.timeout_ms;
         // Keep ownership if a process cannot create its supervisor thread.
         let slot = Arc::new(Mutex::new(Some(child)));
@@ -989,11 +993,14 @@ impl Processes for NativeProcesses<'_> {
                 let _watch = watch;
                 let child = thread_slot.lock().ok().and_then(|mut slot| slot.take());
                 if let Some(child) = child {
-                    supervise(child, &worker, timeout, bridge);
-                    if let Some(path) = &exit_file
-                        && let Ok(Life::Settled(state)) = worker.lock().as_deref()
-                    {
-                        record_exit(path, state);
+                    let state = supervise(child, &worker, timeout, bridge);
+                    if let Some(path) = &exit_file {
+                        record_exit(path, &state, is_empty_file(&files[0]));
+                    }
+                    drop_empty_files(&files);
+                    // Its files are ready before anybody sees the end.
+                    if let Ok(mut current) = worker.lock() {
+                        *current = Life::Settled(state);
                     }
                 }
             });
@@ -1219,11 +1226,14 @@ mod wait_tests {
             ),
         ];
         for (state, name, exit) in cases {
-            record_exit(&path, &state);
-            assert_eq!(read(), serde_json::json!({"state": name, "exit": exit}));
+            record_exit(&path, &state, exit.is_none());
+            assert_eq!(
+                read(),
+                serde_json::json!({"state": name, "exit": exit, "is_silent": exit.is_none()})
+            );
         }
         std::fs::remove_file(&path).unwrap();
-        record_exit(&path, &ProcessState::Running);
+        record_exit(&path, &ProcessState::Running, false);
         assert!(!path.exists());
     }
 
@@ -1326,8 +1336,9 @@ mod wait_tests {
         let ends = "printf r; exec sleep 90";
         assert_eq!(stopped(ends, long), (Some(143), String::new(), true));
         // The leader ends at once. Its child still cleans up.
-        let cleans = "(trap 'sleep 0.1; printf bye; exit' TERM; printf r; while :; do sleep 0.01; done) & \
-                      trap 'exit 7' TERM; wait";
+        let cleans = "trap 'exit 7' TERM; \
+                      (trap 'sleep 0.1; printf bye; exit' TERM; printf r; while :; do sleep 0.01; done) & \
+                      wait";
         assert_eq!(stopped(cleans, long), (Some(7), "bye".into(), true));
         let ignores = "trap '' TERM; printf r; while :; do sleep 0.01; done";
         let short = Duration::from_millis(50);

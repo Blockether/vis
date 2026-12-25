@@ -367,6 +367,8 @@ pub struct ShellEnd {
     pub state: Option<String>,
     #[serde(deserialize_with = "or_default")]
     pub exit: Option<i64>,
+    /// It printed nothing, so it has no log.
+    pub is_silent: bool,
 }
 
 /// One routing failure, runtime output or shell log of a turn, for `read_session`.

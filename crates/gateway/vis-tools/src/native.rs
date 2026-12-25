@@ -29,7 +29,7 @@ pub use library::{
     NativeLibrary, SkillGate, SkillView, discover as discover_skills, keep_nested_projects_in,
     manual_dir, nested_changed, on_nested_projects,
 };
-pub use process_log::open_process_log;
+pub use process_log::{is_log_in_use, open_process_log};
 pub use processes::{
     Launcher, NativeProcesses, Output, OwnedShell, ProcessLog, ShellChild, spawn_copied,
     track_workers,

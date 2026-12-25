@@ -216,6 +216,7 @@ impl Launcher for TestLauncher<'_> {
                 "printf 'first\\n'; exit 3"
                     | "while :; do /bin/sleep 1; done"
                     | "printf proof"
+                    | "exit 3"
                     | "printf '%s' \"$HOME\""
                     | "printf out1; printf err1 >&2; printf out2"
                     | "/bin/cat; /bin/sleep 0.05"
@@ -319,8 +320,8 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     assert_eq!(updates[1].1, home);
 }
 
-#[test]
-fn a_closed_session_keeps_one_log_per_command() {
+/// The files that stay after a session ran `command` and closed.
+fn kept_files(command: &str) -> Vec<(String, String)> {
     let root = Scratch::new();
     let ids = Ids::default();
     let clock = Time(Instant::now());
@@ -341,7 +342,7 @@ fn a_closed_session_keeps_one_log_per_command() {
         &owner,
         "session.shell",
         json!([]),
-        json!({"options":{"command":"printf out1; printf err1 >&2; printf out2"}}),
+        json!({"options":{"command":command}}),
     );
     let handle = json!({"id":started["id"],"token":started["token"]});
     call(
@@ -353,13 +354,37 @@ fn a_closed_session_keeps_one_log_per_command() {
     );
     drop(tools);
     drop(processes);
-    let mut names: Vec<_> = fs::read_dir(&logs)
+    let mut kept: Vec<_> = fs::read_dir(&logs)
         .unwrap()
-        .map(|row| row.unwrap().file_name().into_string().unwrap())
+        .map(|row| {
+            let row = row.unwrap();
+            let name = row.file_name().into_string().unwrap();
+            (name, fs::read_to_string(row.path()).unwrap())
+        })
         .collect();
-    names.sort();
-    assert_eq!(names, ["both.exit", "both.log"]);
-    assert_eq!(fs::read(logs.join("both.log")).unwrap().len(), 12);
+    kept.sort();
+    kept
+}
+
+#[test]
+fn a_closed_session_keeps_one_log_per_command() {
+    let kept = kept_files("printf out1; printf err1 >&2; printf out2");
+    let [(exit, _), (log, text)] = kept.as_slice() else {
+        panic!("{kept:?}");
+    };
+    assert_eq!((exit.as_str(), log.as_str()), ("both.exit", "both.log"));
+    assert_eq!(text.len(), 12);
+}
+
+#[test]
+fn a_silent_command_keeps_only_how_it_ended() {
+    let kept = kept_files("exit 3");
+    let [(name, end)] = kept.as_slice() else {
+        panic!("{kept:?}");
+    };
+    let end: Value = serde_json::from_str(end).unwrap();
+    assert_eq!(name, "both.exit");
+    assert_eq!(end, json!({"state":"exited","exit":3,"is_silent":true}));
 }
 
 #[test]
@@ -1007,9 +1032,10 @@ fn partial_remove_retries_only_the_files_still_owned() {
     );
     assert_eq!(handle["snapshot"]["exit"], 0);
     let remove = json!({"operation":"remove","options":{"id":handle["id"]}});
+    // The log and the copy of stdout. The empty copy of stderr is gone.
     let paths = bash_files(&root.0);
-    assert_eq!(paths.len(), 3);
-    let blocked = &paths[2];
+    assert_eq!(paths.len(), 2);
+    let blocked = &paths[1];
     fs::remove_file(blocked).unwrap();
     fs::create_dir(blocked).unwrap();
     assert!(matches!(
@@ -1079,11 +1105,11 @@ fn removal_deletes_only_the_files_of_that_shell() {
         assert_eq!(waited["finished"][0]["snapshot"]["exit"], 3);
         finished.push(started["id"].as_str().unwrap().to_owned());
     }
-    assert_eq!(bash_files(&root.0).len(), 6);
+    assert_eq!(bash_files(&root.0).len(), 4);
     let unrelated = root.0.join("notes.txt");
     fs::write(&unrelated, b"keep me").unwrap();
     let before = bash_files(&root.0);
-    // Removing one generation deletes its own log and the two stream copies.
+    // Removing one generation deletes its own log and the copy of its stream.
     assert_eq!(
         call(
             &mut tools,
@@ -1096,7 +1122,7 @@ fn removal_deletes_only_the_files_of_that_shell() {
     );
     let after = bash_files(&root.0);
     let deleted: Vec<_> = before.iter().filter(|f| !after.contains(f)).collect();
-    assert_eq!(deleted.len(), 3, "{deleted:?}");
+    assert_eq!(deleted.len(), 2, "{deleted:?}");
     let stem = deleted[0].file_name().unwrap().to_str().unwrap().to_owned();
     let stem = stem.split(".log").next().unwrap().to_owned();
     for file in &deleted {
@@ -1110,7 +1136,7 @@ fn removal_deletes_only_the_files_of_that_shell() {
         );
     }
     // The other live generation and the unrelated file are untouched.
-    assert_eq!(after.len(), 3);
+    assert_eq!(after.len(), 2);
     assert_eq!(fs::read(&unrelated).unwrap(), b"keep me");
     // A repeated remove cannot reach another task.
     assert!(matches!(

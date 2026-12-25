@@ -7,7 +7,7 @@ use rustix::{
     process::geteuid,
 };
 use std::{
-    fs::File,
+    fs::{File, TryLockError},
     io,
     path::{Component, Path, PathBuf},
 };
@@ -15,6 +15,14 @@ use std::{
 fn segment(name: &str) -> bool {
     let mut parts = Path::new(name).components();
     matches!(parts.next(), Some(Component::Normal(os)) if os == name) && parts.next().is_none()
+}
+
+/// Does a process still write this log of `open_process_log`? A quiet process can write to it
+/// after days. Windows has no answer here, but it does not delete a log in use.
+pub fn is_log_in_use(path: &Path) -> bool {
+    cfg!(unix)
+        && File::open(path)
+            .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
 /// Start a private file, and never replace the log of an earlier process.
@@ -44,13 +52,17 @@ pub fn open_process_log(root: &Path, dirs: &[&str], name: &str) -> io::Result<(P
         }
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let file = openat(&here, name, flags, Mode::from_bits_truncate(0o600))?;
-        Ok((path.join(name), File::from(file)))
+        let file = File::from(openat(&here, name, flags, Mode::from_bits_truncate(0o600))?);
+        // The lock lasts until the last writer closes the file: see `is_log_in_use`.
+        // A file system without locks still keeps the log.
+        file.try_lock_shared().ok();
+        Ok((path.join(name), file))
     }
     #[cfg(windows)]
     {
         use super::file_windows::{open_dir, options, valid_name};
-        use std::{ffi::OsStr, fs};
+        use std::{ffi::OsStr, fs, os::windows::fs::OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
 
         let safe = |name| segment(name) && valid_name(OsStr::new(name));
         if !safe(name) || dirs.iter().any(|dir| !safe(dir)) {
@@ -68,7 +80,12 @@ pub fn open_process_log(root: &Path, dirs: &[&str], name: &str) -> io::Result<(P
             here = open_dir(&path)?;
         }
         path.push(name);
-        let file = options().write(true).create_new(true).open(&path)?;
+        // Without FILE_SHARE_DELETE, nobody can delete the log while a writer has it open.
+        let file = options()
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
         drop(here);
         Ok((path, file))
     }

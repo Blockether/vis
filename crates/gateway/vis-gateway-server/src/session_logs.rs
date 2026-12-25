@@ -232,9 +232,12 @@ fn count_lines(text: &str) -> u64 {
 
 /// Turn, step, block and the rest of a file named after its block:
 /// `turn-<turn>-step-<step>-form-<block>-<rest>.log`. Runtime output ends in
-/// an id, a shell log in its alias.
+/// an id, a shell log in its alias. A silent shell has only `.exit` in place of `.log`.
 fn block_place(name: &str) -> Option<(&str, i64, i64, &str)> {
-    let file = name.rsplit('/').next()?.strip_suffix(".log")?;
+    let file = name.rsplit('/').next()?;
+    let file = file
+        .strip_suffix(".log")
+        .or_else(|| file.strip_suffix(EXIT_FILE))?;
     let (turn, rest) = file.strip_prefix("turn-")?.split_once("-step-")?;
     let (step, rest) = rest.split_once("-form-")?;
     let (form, rest) = rest.split_once('-')?;
@@ -292,6 +295,9 @@ fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String
     found
 }
 
+/// The end of the name of the file that says how a shell process ended.
+const EXIT_FILE: &str = ".exit";
+
 /// How a kept shell process ended, from the `.exit` file beside its log.
 fn shell_exit(log: &Path) -> ShellEnd {
     fs::read_to_string(log.with_extension("exit"))
@@ -325,13 +331,22 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
         if !turns.iter().any(|id| id == turn) {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&entry.path) else {
+        let shell = entry.kind == "shell";
+        let end = if shell {
+            shell_exit(&entry.path)
+        } else {
+            ShellEnd::default()
+        };
+        let is_exit_file = entry.name.ends_with(EXIT_FILE);
+        if is_exit_file && !end.is_silent {
+            continue;
+        }
+        let Some(text) = log_text(&entry) else {
             continue;
         };
-        let shell = entry.kind == "shell";
         out.push(HistoryLog {
             kind: if shell {
-                HistoryLogKind::Shell(shell_exit(&entry.path))
+                HistoryLogKind::Shell(end)
             } else {
                 HistoryLogKind::Runtime
             },
@@ -343,7 +358,7 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
             turn_id: turn.to_owned(),
             step: Some(step),
             block: Some(block),
-            bytes: entry.bytes,
+            bytes: if is_exit_file { 0 } else { entry.bytes },
             chars: u64::try_from(text.chars().count()).unwrap_or(u64::MAX),
             lines: count_lines(&text),
             preview: preview(&text),
@@ -352,6 +367,14 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
         });
     }
     out
+}
+
+/// The text of a log. The `.exit` file stands for the log of a silent shell.
+fn log_text(entry: &Entry) -> Option<String> {
+    if entry.name.ends_with(EXIT_FILE) {
+        return Some(String::new());
+    }
+    fs::read_to_string(&entry.path).ok()
 }
 
 /// The whole text of one log that `history` listed for this session.
@@ -363,7 +386,7 @@ pub(crate) fn history_text(root: &Path, sid: &str, name: &str) -> Option<String>
     let entry = entries(root, sid)
         .into_iter()
         .find(|entry| entry.name == name)?;
-    fs::read_to_string(entry.path).ok()
+    log_text(&entry)
 }
 
 #[cfg(test)]
@@ -467,6 +490,14 @@ mod tests {
             r#"{"state":"exited","exit":101}"#,
         )
         .unwrap();
+        // A shell that printed nothing has no log. Without the log of another one, its text is gone.
+        for (name, end) in [
+            ("rm-1", r#"{"state":"exited","exit":1,"is_silent":true}"#),
+            ("ls-1", r#"{"state":"exited","exit":0,"is_silent":false}"#),
+        ] {
+            let path = format!("shell/s1/turn-t1-step-2-form-3-{name}.exit");
+            fs::write(output.join(path), end).unwrap();
+        }
         // Another turn stays out.
         fs::write(
             output.join("shell/s1/turn-t9-step-1-form-1-bash-2.log"),
@@ -500,7 +531,16 @@ mod tests {
         let ended = HistoryLogKind::Shell(ShellEnd {
             state: Some("exited".into()),
             exit: Some(101),
+            is_silent: false,
         });
+        let shells: Vec<_> = found
+            .iter()
+            .filter(|log| matches!(log.kind, HistoryLogKind::Shell(_)))
+            .map(|log| (log.label.as_str(), log.chars))
+            .collect();
+        assert_eq!(shells, [("rm-1", 0), ("bash-1", 14)]);
+        let silent = found.iter().find(|log| log.label == "rm-1").unwrap();
+        assert_eq!(history_text(&logs, "s1", &silent.name).as_deref(), Some(""));
         let bash = found.iter().find(|log| log.kind == ended).unwrap();
         assert_eq!(
             (bash.step, bash.block, bash.label.as_str()),
@@ -510,7 +550,7 @@ mod tests {
         let output = HistoryLogKind::Runtime;
         let out = found.iter().find(|log| log.kind == output).unwrap();
         assert_eq!((out.block, out.chars), (Some(1), 70_000));
-        assert_eq!(found.len(), 3);
+        assert_eq!(found.len(), 4);
         assert_eq!(history_text(&logs, "s1", &out.name).unwrap().len(), 70_000);
         assert_eq!(history_text(&logs, "s2", &out.name), None);
         fs::remove_dir_all(home).unwrap();
