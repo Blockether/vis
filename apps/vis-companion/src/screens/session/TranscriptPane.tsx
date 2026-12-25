@@ -7,7 +7,7 @@ import { NoticeToast } from '../../components/NoticeToast';
 import { SessionAppSlot } from '../../components/SessionAppSlot';
 import { transcriptColumnClass } from '../../components/transcript-column';
 import { WelcomeProjectPicker } from '../../components/WelcomeProjectPicker';
-import { TraceGrowthContext } from '../../components/trace-growth';
+import { TraceGrowthContext, TraceOpeningContext } from '../../components/trace-growth';
 import { dockTeams } from '../../components/agent-team';
 import { TRANSCRIPT_SCROLLER_CLASS } from '../../components/transcript-layout';
 import { TurnRows } from './TurnRows';
@@ -80,7 +80,7 @@ function TranscriptFeed({ model }: { model: SessionViewModel }) {
   const { loading, runningTurn } = model.turnState;
   const { loadingEarlier, earlierFailed, setEarlierFailed } = model.historyRequest;
   const { scrollRef, transcriptRef, ballastRef } = model.followState;
-  const { jumpTarget, revealTarget } = model.readingPlace;
+  const { jumpTarget, revealTarget, isOpeningAtEnd } = model.readingPlace;
   const { followTraceGrowth, releasePin } = model.transcriptFollow;
   const { handleDisclosureClick, handleScroll } = model.transcriptGestures;
   const { earlierTotal, runningTurnId } = model.visibleTurns;
@@ -151,7 +151,9 @@ function TranscriptFeed({ model }: { model: SessionViewModel }) {
             )}
 
             <TraceGrowthContext.Provider value={followTraceGrowth}>
-              <TurnRows model={model} />
+              <TraceOpeningContext.Provider value={isOpeningAtEnd && jumpTarget === null}>
+                <TurnRows model={model} />
+              </TraceOpeningContext.Provider>
             </TraceGrowthContext.Provider>
           </>
         </div>

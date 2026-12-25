@@ -41,6 +41,7 @@ export function useSessionVisit({
   runningTurnState: { runningTurnRef, runningTurnSidRef },
   readingPlace: {
     placeKey, setReadingPlace, setJumpTarget, setSearchHit, initialScrollPendingRef, placedVisitRef,
+    setOpeningAtEnd,
   },
   responseSettings: { setDefaultPref },
 }: Pick<SessionParts,
@@ -104,6 +105,7 @@ export function useSessionVisit({
     setEditingPaste(null);
     setLoading(!fresh && cached === null);
     setReadingPlace(savedPlace);
+    setOpeningAtEnd(!fresh && !savedPlace);
     setVisibleTurnCount(INITIAL_VISIBLE_TURNS);
     setHydratedTurnCount(FIRST_PAINT_TURNS);
     setShowJump(false);

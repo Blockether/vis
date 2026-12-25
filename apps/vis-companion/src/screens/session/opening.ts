@@ -16,7 +16,7 @@ export function useOpeningWindow({
   turnState: { loading, setLoading, runningTurn, openingTurn },
   transcriptWindow: { visibleTurnCount, hydratedTurnCount, setHydratedTurnCount },
   followState: { jumpPagingRef, scrollRef, submitScrollActiveRef, followingRef },
-  readingPlace: { restoring, initialScrollPendingRef },
+  readingPlace: { restoring, initialScrollPendingRef, isOpeningAtEnd, setOpeningAtEnd },
   sessionVisit: { changingVisit },
   transcriptFollow: { scrollToEnd, pinToEnd },
 }: Pick<SessionParts,
@@ -107,6 +107,11 @@ export function useOpeningWindow({
       window.clearTimeout(overdue);
     };
   }, [hydratedTurnCount, visibleTurnCount, turns.length, setHydratedTurnCount]);
+
+  useEffect(() => {
+    if (isOpeningAtEnd && openingReady && hydratedTurnCount >= Math.min(visibleTurnCount, turns.length))
+      setOpeningAtEnd(false);
+  }, [isOpeningAtEnd, openingReady, hydratedTurnCount, visibleTurnCount, turns.length, setOpeningAtEnd]);
 
   // The opening ramp repaints the transcript on every frame it hydrates; the
   // reader should meet it settled, not mid-whip. The mounted turn COUNT is not

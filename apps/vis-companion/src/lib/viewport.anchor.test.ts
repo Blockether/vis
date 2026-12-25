@@ -43,6 +43,19 @@ describe('applyScrollAnchorGrowth', () => {
     expect(line.getBoundingClientRect().top - 100).toBe(40 + 60);
   });
 
+  // Regression: WebKit handles a wheel apart from the page. A write to `scrollTop` dropped the
+  // wheel moves that it had not reported yet: 300 to 720 px were left of 1 200.
+  it('moves by the growth, so a wheel move that is under way stays', () => {
+    const { viewport, line, anchor } = scene(1_000, 1_040);
+    const scrollBy = vi.fn(({ top }: { top: number }) => { viewport.scrollTop += top; });
+    line.position += 2_651;
+
+    expect(applyScrollAnchorGrowth(Object.assign(viewport, { scrollBy }), anchor)).toBe(true);
+
+    expect(scrollBy.mock.calls).toEqual([[{ top: 2_651, behavior: 'instant' }]]);
+    expect(viewport.scrollTop).toBe(3_651);
+  });
+
   it('reports an unmounted anchor and moves nothing', () => {
     const { viewport, line, anchor } = scene(1_000, 1_040);
     line.isConnected = false;

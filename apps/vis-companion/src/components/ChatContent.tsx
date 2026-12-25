@@ -5,7 +5,7 @@ import { useStepDisclosure } from '../lib/step-disclosure';
 import { showPanelStart } from '../lib/step-heading';
 import { createTimer } from '../lib/timers';
 import { keyed } from '../lib/keyed';
-import { TraceGrowthContext } from './trace-growth';
+import { TraceGrowthContext, TraceOpeningContext } from './trace-growth';
 import { flushSync } from 'react-dom';
 import {
   Children,
@@ -2851,8 +2851,10 @@ export const AttachmentRail = memo(function AttachmentRail({
 // the rest a chunk per frame, holding the reader's pixel while the page grows
 // above them (`overflow-anchor` is off on this scroller, so nobody else will).
 const SEGMENT_FIRST_PAINT = 8;
-// Bound synchronous top-ups even when some steps render no visible content.
+// Bound synchronous top-ups even when some steps render no visible content. A taller view
+// gets a higher bound, so it is full too: the shortest step row takes more than 24 px.
 const SEGMENT_VIEWPORT_LIMIT = 64;
+const SEGMENT_MIN_HEIGHT_PX = 24;
 // Ramp whole trace segments with a measured end-to-end budget. Grow quickly under the
 // target and halve only after a genuinely long step.
 const SEGMENT_RAMP_START = 16;
@@ -3926,18 +3928,24 @@ export const StepTrace = memo(function StepTrace({
   const mounted = segments.length - hidden;
   const onGrowth = useContext(TraceGrowthContext);
   const previousHidden = useRef(hidden);
+  const oldestShown = useRef<Element | null>(null);
   useLayoutEffect(() => {
-    if (hidden < previousHidden.current || shifted) onGrowth?.();
+    const list = rail.current;
+    const was = oldestShown.current;
+    if (onGrowth && (hidden < previousHidden.current || shifted))
+      onGrowth(list && was?.isConnected ? was.getBoundingClientRect().top - list.getBoundingClientRect().top : 0);
     previousHidden.current = hidden;
+    oldestShown.current = list?.firstElementChild ?? null;
   }, [hidden, onGrowth, shifted]);
   useLayoutEffect(() => {
     let held = hidden;
-    if (held && mounted < SEGMENT_VIEWPORT_LIMIT && rail.current) {
+    if (held && rail.current) {
       const port = scrollerOf(rail.current)?.clientHeight ?? 0;
-      const height = port && rail.current.offsetHeight;
+      const limit = Math.max(SEGMENT_VIEWPORT_LIMIT, Math.ceil(port / SEGMENT_MIN_HEIGHT_PX));
+      const height = port && mounted < limit ? rail.current.offsetHeight : 0;
       if (height > 0 && height < port) {
         const need = Math.max(SEGMENT_FIRST_PAINT, Math.ceil(mounted * (port / height - 1)));
-        held = Math.max(0, held - Math.min(need, SEGMENT_VIEWPORT_LIMIT - mounted));
+        held = Math.max(0, held - Math.min(need, limit - mounted));
       }
     }
     if (shifted || held !== ramp.held) {
@@ -5485,9 +5493,14 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
   const [history, setHistory] = useState(() =>
     props.client && props.sid ? props.client.heldTurnSteps(props.sid, turn) : null);
   const [cachedAtMount] = useState(history !== null);
+  // A visit that opens at the end paints the newest steps over the whole view first. The older
+  // ones mount above it in batches, as on a first visit: 300 steps in one task held the click
+  // for 460 ms. A reader who comes back to a place in the turn, or scrolls to it, needs it whole.
+  const opensAtEnd = useContext(TraceOpeningContext);
+  const [mountsWhole] = useState(cachedAtMount && (!opensAtEnd || !!props.live));
   const onGrowth = useContext(TraceGrowthContext);
   useLayoutEffect(() => {
-    if (history && !cachedAtMount) onGrowth?.();
+    if (history && !cachedAtMount) onGrowth?.(0);
   }, [history, cachedAtMount, onGrowth]);
   const [historyError, setHistoryError] = useState('');
   const markRef = useRef<HTMLDivElement>(null);
@@ -5552,7 +5565,7 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
       )}
       {canRead && !isArmed && <EarlierStepsButton failed={!!historyError} onClick={() => void readHistory()} />}
       {historyError && <p role="alert" className="type-trace-detail text-err-ink">{historyError}</p>}
-      <StepTrace {...props} steps={steps} whole={props.whole || cachedAtMount} />
+      <StepTrace {...props} steps={steps} whole={props.whole || mountsWhole} />
     </>
   );
 }

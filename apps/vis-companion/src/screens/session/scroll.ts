@@ -9,7 +9,7 @@ import { glideTo } from '../../lib/scroll-glide';
 import { holdWidthWhileResizing } from '../../lib/settled-width';
 import {
   applyScrollAnchor, applyScrollAnchorGrowth, ballastHeight, isViewportRotating, onViewportRotation,
-  resizeBallast, scrollAnchorFor, seatScroller,
+  resizeBallast, scrollAnchorFor, seatScroller, shiftScroller,
 } from '../../lib/viewport';
 import { onWake } from '../../lib/wake';
 import type { SessionParts } from './model';
@@ -142,8 +142,10 @@ export function useTranscriptFollow({
       onMove: (box) => {
         // Our own step. `handleScroll` must not read it as the reader's.
         correctedTopRef.current = box.scrollTop;
+        // The lowest end counts from the same reading, or the reader's next move up counts
+        // as the browser's clamp to the end before this growth.
         seenTopRef.current = box.scrollTop;
-        seenBottomRef.current = bottomOf(box);
+        seenBottomRef.current = lowestEndRef.current = bottomOf(box);
       },
     });
     const newest = transcriptRef.current?.lastElementChild;
@@ -157,21 +159,32 @@ export function useTranscriptFollow({
   ]);
   useEffect(() => () => endFollowRef.current?.stop(), []);
 
-  // A trace can grow in a child commit before the resize observer runs.
-  const followTraceGrowth = useCallback(() => {
+  // Moves the view by the growth above the reader's line, and keeps the reader's own motion.
+  // `above` is that growth, for a reader who began to scroll before a line was taken.
+  const billGrowth = useCallback((viewport: HTMLElement, above = 0) => {
+    const before = viewport.scrollTop;
+    if (!applyScrollAnchorGrowth(viewport, scrollAnchorRef.current, ballastRef.current) &&
+        followingRef.current && above > 0) shiftScroller(viewport, above);
+    const moved = viewport.scrollTop - before;
+    if (moved === 0) return;
+    correctedTopRef.current = viewport.scrollTop;
+    // The last readings move with the view, so `handleScroll` measures only the reader's
+    // own move. Else it reads this move as the reader's arrival at the end, and follows again.
+    for (const reading of [seenTopRef, seenBottomRef, lowestEndRef, aimedEndRef])
+      if (reading.current > 0) reading.current += moved;
+  }, [scrollAnchorRef, ballastRef, followingRef]);
+
+  // A trace can grow in a child commit before the resize observer runs. `above` is the
+  // height that it put above the steps that stood there.
+  const followTraceGrowth = useCallback((above: number) => {
     const viewport = scrollRef.current;
     if (!viewport || submitScrollActiveRef.current || outlineGlidingRef.current ||
         isViewportRotating() || rotationRestorePendingRef.current) return;
-    if (!followingRef.current) {
-      // The next animation frame can run before ResizeObserver. Account for
-      // the new steps in this commit, preserving any motion from the reader.
-      const before = viewport.scrollTop;
-      applyScrollAnchorGrowth(viewport, scrollAnchorRef.current, ballastRef.current);
-      if (viewport.scrollTop !== before) correctedTopRef.current = viewport.scrollTop;
-    } else if (!readerOwnsScroll()) followGrowth(viewport);
+    if (followingRef.current && !readerOwnsScroll()) followGrowth(viewport);
+    else billGrowth(viewport, above);
   }, [
-    followGrowth, scrollRef, submitScrollActiveRef, outlineGlidingRef, rotationRestorePendingRef, followingRef,
-    scrollAnchorRef, ballastRef,
+    followGrowth, billGrowth, scrollRef, submitScrollActiveRef, outlineGlidingRef, rotationRestorePendingRef,
+    followingRef,
   ]);
 
   // A reader who is following when a turn ENDS has to be carried across the whole
@@ -253,12 +266,16 @@ export function useTranscriptFollow({
   const releasePin = useCallback(() => {
     jumpToEndRef.current = false;
     outlineLandingRef.current = null;
-  }, [outlineLandingRef]);
+    // A follower holds no line. Take one as the gesture begins: until `handleScroll` has seen
+    // the move, content that mounts above the reader is billed against it.
+    if (followingRef.current && !scrollAnchorRef.current && scrollRef.current && transcriptRef.current)
+      scrollAnchorRef.current = scrollAnchorFor(scrollRef.current, transcriptRef.current);
+  }, [outlineLandingRef, followingRef, scrollAnchorRef, scrollRef, transcriptRef]);
 
   return {
     syncJump, correctedTopRef, seenTopRef, seenBottomRef, aimedEndRef, lowestEndRef, markLowestEnd,
     layoutChangedRef, scrollToEnd, followGrowth, isFollowMoving,
-    followTraceGrowth, handoverFollowFrameRef, followThroughHandover,
+    followTraceGrowth, billGrowth, handoverFollowFrameRef, followThroughHandover,
     pinToEnd, jumpToEndRef, releasePin,
   };
 }
@@ -268,7 +285,9 @@ export function useScrollAnchors({
     outlineLandingRef, scrollAnchorRef, scrollRef, outlineGlidingRef, transcriptRef, submitScrollActiveRef,
     rotationRestorePendingRef, flushRunningTurnEventsBeforeRotationRestoreRef, followingRef, ballastRef,
   },
-  transcriptFollow: { syncJump, correctedTopRef, markLowestEnd, layoutChangedRef, scrollToEnd, followGrowth, jumpToEndRef },
+  transcriptFollow: {
+    syncJump, correctedTopRef, markLowestEnd, layoutChangedRef, scrollToEnd, followGrowth, billGrowth, jumpToEndRef,
+  },
 }: Pick<SessionParts, 'followState' | 'transcriptFollow'>) {
   // Rotation reflows the whole transcript: every wrapped line changes width, so
   // the pixel `scrollTop` you were reading at stops pointing at the same turn
@@ -288,6 +307,12 @@ export function useScrollAnchors({
     const viewport = scrollRef.current;
     const transcript = transcriptRef.current;
     if (!viewport || !transcript) return;
+    // Following the running turn needs no anchor: the bottom IS the anchor, but not under a
+    // hand. A reader who begins to leave the end stands on a line before the follow drops.
+    if (followingRef.current && !readerOwnsScroll()) {
+      scrollAnchorRef.current = null;
+      return;
+    }
     // A scroller sitting exactly where the corrector left it means nothing the
     // reader did moved it: every scroll event since was the echo of a
     // correction, and re-reading the fold there re-anchors onto history that
@@ -299,22 +324,20 @@ export function useScrollAnchors({
     // row mounts: re-reading the fold there is how the reader's line was lost at
     // the end of a turn (BLO-170). Connected or not, a scroller sitting where the
     // corrector left it has not been touched by the reader.
-    if (scrollAnchorRef.current && isCorrectionEcho(viewport, correctedTopRef.current)) return;
+    const isEcho = scrollAnchorRef.current && isCorrectionEcho(viewport, correctedTopRef.current);
     // A gesture moves the scroller between two readings, and history that a commit
     // landed above the reader in between is in the next reading already. Bill that
     // growth from the held anchor first, or no corrector ever sees it.
     // Momentum is the reader's motion too, long after the gesture grace.
-    if (!followingRef.current && (readerOwnsScroll() || scrollInMotion()))
-      applyScrollAnchorGrowth(viewport, scrollAnchorRef.current, ballastRef.current);
-    // Following the running turn needs no anchor: the bottom IS the anchor.
-    scrollAnchorRef.current = followingRef.current ? null : scrollAnchorFor(viewport, transcript);
-  }, [scrollRef, transcriptRef, scrollAnchorRef, correctedTopRef, followingRef, ballastRef]);
+    if (readerOwnsScroll() || scrollInMotion()) billGrowth(viewport);
+    if (!isEcho) scrollAnchorRef.current = scrollAnchorFor(viewport, transcript);
+  }, [scrollRef, transcriptRef, scrollAnchorRef, correctedTopRef, followingRef, billGrowth]);
 
   const restoreScrollAnchor = useCallback(() => {
     const viewport = scrollRef.current;
     if (!viewport) return;
-    if (applyScrollAnchor(viewport, scrollAnchorRef.current, ballastRef.current)) return;
     if (followingRef.current) scrollToEnd('auto');
+    else applyScrollAnchor(viewport, scrollAnchorRef.current, ballastRef.current);
   }, [scrollToEnd, scrollRef, scrollAnchorRef, ballastRef, followingRef]);
 
   // Sizes the ballast for the earlier turns that are left, and removes it after the

@@ -6,6 +6,7 @@ import { stepRevisions, storySteps, type StoryStep } from '../dev/story-steps';
 
 
 const { AssistantMessage, StepTrace } = await import('./ChatContent');
+const { TraceOpeningContext } = await import('./trace-growth');
 
 // Regression, user report ("scrolling up, the python blocks are still white"):
 // pressing "Load earlier" on a big session left the transcript filling in for
@@ -131,6 +132,25 @@ describe('a trace backfilling the turns a reader is scrolling into', () => {
     view.unmount();
   });
 
+  // Regression: the first paint had at most 64 steps. In a window of 2,400 px they left 71 px at
+  // the top, where the reader saw the start of the turn until the next frame.
+  it('fills a tall view before paint', () => {
+    const rows = Array.from({ length: 300 }, (_, index) => iteration(index + 1));
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(2400);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function height(this: HTMLElement) {
+      return this.children.length * 30;
+    });
+    const view = render(
+      <div data-keeps-reading-position="">
+        <StepTrace steps={storySteps(rows)} client={client} sid="s1" />
+      </div>,
+    );
+    const count = view.container.firstElementChild!.firstElementChild!.children.length;
+    expect(count * 30).toBeGreaterThanOrEqual(2400);
+    expect(count).toBeLessThan(120);
+    view.unmount();
+  });
+
   it('ramps a newly fetched history page instead of treating it as a cached trace', async () => {
     vi.stubGlobal('IntersectionObserver', undefined);
     const rows = Array.from({ length: 120 }, (_, index) => iteration(index + 1));
@@ -151,6 +171,49 @@ describe('a trace backfilling the turns a reader is scrolling into', () => {
     pump();
     expect(count()).toBe(120);
     view.unmount();
+  });
+
+  // Regression: a return visit mounted all steps of a long turn in the task of the click.
+  // 0deed1829 mounts them whole, so that the turn never grows in view. That still holds for
+  // a reader who comes back to a place in the turn, or scrolls to it.
+  it('ramps the read steps of a turn only when the visit opens at the end', () => {
+    const full = storySteps(Array.from({ length: 120 }, (_, index) => iteration(index + 1)));
+    const gateway = { heldTurnSteps: () => full, turnSteps: vi.fn() } as never;
+    const visit = (opensAtEnd: boolean, streaming = false) => render(
+      <TraceOpeningContext.Provider value={opensAtEnd}>
+        <AssistantMessage
+          turn={{ turn_id: 't1', status: streaming ? 'running' : 'done', steps: full.slice(-2), revisions: stepRevisions(full) }}
+          streaming={streaming} client={gateway} sid="s1"
+        />
+      </TraceOpeningContext.Provider>,
+    );
+    const count = (view: ReturnType<typeof render>) => view.container.querySelectorAll('section[data-search-parts]').length;
+    let mounted = () => 0;
+    const pump = frameQueue(() => mounted());
+
+    const placed = visit(false);
+    expect(count(placed)).toBe(120);
+    placed.unmount();
+    const running = visit(true, true);
+    expect(count(running)).toBe(120);
+    running.unmount();
+
+    const atEnd = visit(true);
+    mounted = () => count(atEnd);
+    expect(count(atEnd)).toBe(8);
+    // The opening is over before the ramp is. The rest still comes in batches.
+    atEnd.rerender(
+      <TraceOpeningContext.Provider value={false}>
+        <AssistantMessage
+          turn={{ turn_id: 't1', status: 'done', steps: full.slice(-2), revisions: stepRevisions(full) }}
+          client={gateway} sid="s1"
+        />
+      </TraceOpeningContext.Provider>,
+    );
+    expect(count(atEnd)).toBe(8);
+    pump();
+    expect(count(atEnd)).toBe(120);
+    atEnd.unmount();
   });
 
   it('keeps the first paint small, so opening a session is not the whole turn', () => {

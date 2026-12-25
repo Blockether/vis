@@ -174,6 +174,8 @@ describe('a windowed turn trace', () => {
     near(true);
     expect(await screen.findByText('History is offline')).toBeVisible();
     expect(screen.getByText('The answer is ready.')).toBeVisible();
+    // The error is on screen before the effect that drops the observer.
+    await act(async () => {});
     near(true);
     expect(turnTrace).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Try loading earlier steps again' }));

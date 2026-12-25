@@ -2,6 +2,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { stepRevisions } from '../dev/story-steps';
 import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
 import { noteReaderGesture } from '../lib/reader-gesture';
 
@@ -56,8 +57,8 @@ function installFrames() {
     return frames.length;
   });
   vi.stubGlobal('cancelAnimationFrame', () => {});
-  return async () => {
-    for (let round = 0; round < 4; round += 1) {
+  return async (rounds = 4) => {
+    for (let round = 0; round < rounds; round += 1) {
       const due = frames.splice(0);
       if (!due.length) return;
       await act(async () => {
@@ -561,5 +562,119 @@ describe('a reader reaching the end of a turn that is still being written', () =
     await paint();
 
     expect(latestOffered()).toBe(false);
+  });
+});
+
+describe('a reader who scrolls while the older steps of a turn mount', () => {
+  const STEP = 30;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** A return at the end of a turn of 72 steps, 24 of them mounted. Each step takes STEP px. */
+  async function openInRamp(sid: string) {
+    const paint = installFrames();
+    const resize = installObserver();
+    const clock = { now: Date.now(), above: 0, below: 0 };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    const steps = Array.from({ length: 72 }, (_, at) => turnStep('t-long', at + 1, {
+      status: 'done', assistant_prose: `Step ${at + 1}`,
+    }));
+    const row = turnRow({
+      turn_id: 't-long', request: 'Go on', status: 'completed', steps: steps.slice(-1), revisions: stepRevisions(steps),
+    });
+    const view = renderSessionScreen({
+      session: sessionFixture({ id: sid }),
+      client: { cachedTranscript: () => [row], heldTurnSteps: () => steps, transcript: async () => [row] },
+    });
+    const sections = () => [...view.container.querySelectorAll('section[data-search-parts]')];
+    const viewport = screen.getByRole('region', { name: 'Transcript' });
+    const height = () => 640 + clock.above + sections().length * STEP + clock.below;
+    measure(viewport, { get height() { return height(); } }, []);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function rect(this: Element) {
+      if (this === viewport) return DOMRect.fromRect({ width: 400, height: SHELL });
+      const section = this.closest('section[data-search-parts]');
+      if (section) return DOMRect.fromRect({
+        y: clock.above + sections().indexOf(section) * STEP - viewport.scrollTop, width: 400, height: STEP,
+      });
+      return this.querySelector('section[data-search-parts]')
+        ? DOMRect.fromRect({ y: -viewport.scrollTop, width: 400, height: height() }) : new DOMRect();
+    });
+    viewport.scrollTop = viewport.scrollHeight - SHELL;
+    fireEvent.scroll(viewport);
+    await paint(1);
+    expect(sections()).toHaveLength(24);
+    return {
+      paint, clock, sections, viewport,
+      toEnd: () => viewport.scrollHeight - SHELL - viewport.scrollTop,
+      grow: () => act(() => resize(viewport.querySelector(':scope > :not([data-scroll-ballast])')!)),
+    };
+  }
+
+  // Regression: the wheel owns the scroller before the scroll handler has seen the move. A batch
+  // of steps that mounted in between moved the reader up by its height: measured in Chromium, a
+  // wheel of 120 px after a return left the view 1 672 px above the end.
+  it('keeps the distance to the end between the gesture and its first scroll event', async () => {
+    const { paint, clock, sections, viewport, toEnd, grow } = await openInRamp('wheel-in-ramp');
+    expect(toEnd()).toBe(0);
+
+    noteReaderGesture();
+    await paint(1);
+    expect(sections()).toHaveLength(72);
+    expect(toEnd()).toBe(0);
+
+    viewport.scrollTop -= 40;
+    fireEvent.scroll(viewport);
+    await paint();
+    clock.now += 301;
+    grow();
+    expect(toEnd()).toBe(40);
+  });
+
+  // Regression: a chunk of older turns that mounted there was billed to nobody. In a session of
+  // 60 turns, 7 of 20 readers who scrolled after a return stood in the wrong place.
+  it('keeps the distance to the end when older turns mount after the gesture', async () => {
+    const { paint, clock, viewport, toEnd, grow } = await openInRamp('wheel-over-turns');
+    await paint();
+    await paint();
+    fireEvent.scroll(viewport);
+    await paint();
+    expect(toEnd()).toBe(0);
+
+    noteReaderGesture();
+    fireEvent.wheel(viewport);
+    clock.above = 2_100;
+    grow();
+    expect(toEnd()).toBe(0);
+
+    viewport.scrollTop -= 40;
+    fireEvent.scroll(viewport);
+    await paint();
+    clock.now += 301;
+    grow();
+    expect(toEnd()).toBe(40);
+  });
+
+  // Regression: the steps moved the view, and the handler took that for a move down to the end.
+  // It followed again, and the next growth of the turn pulled the reader off the line.
+  it('does not follow again after steps mount above a reader near the end', async () => {
+    const { paint, clock, sections, viewport, toEnd, grow } = await openInRamp('line-in-ramp');
+
+    noteReaderGesture();
+    viewport.scrollTop -= 40;
+    fireEvent.scroll(viewport);
+    await paint(1);
+    expect(sections()).toHaveLength(72);
+    expect(toEnd()).toBe(40);
+
+    fireEvent.scroll(viewport);
+    await paint();
+    const line = viewport.scrollTop;
+    clock.now += 301;
+    clock.below = 40;
+    grow();
+    expect(viewport.scrollTop).toBe(line);
   });
 });

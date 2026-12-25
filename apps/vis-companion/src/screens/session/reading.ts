@@ -197,6 +197,8 @@ export function useReadingPlace({
   const placeKey = JSON.stringify(['transcript', client.base, sid]);
   const [restoring, setReadingPlace] = useState<TranscriptPlace | null>(() => fresh ? null : readPlace(placeKey));
   const [jumpTarget, setJumpTarget] = useState<string | null>(() => restoring?.id ?? null);
+  // Until the opening window is mounted. A turn that mounts later mounts near a reader's line.
+  const [isOpeningAtEnd, setOpeningAtEnd] = useState(!fresh && !restoring);
   // A highlighted range needs its row even after the async reveal has finished.
   const [searchHit, setSearchHit] = useState<{ id: string; pending: boolean } | null>(null);
   const revealTarget = searchHit?.pending ? searchHit.id : null;
@@ -207,6 +209,6 @@ export function useReadingPlace({
 
   return {
     placeKey, restoring, setReadingPlace, jumpTarget, setJumpTarget, searchHit, setSearchHit, revealTarget,
-    initialScrollPendingRef, placedVisitRef,
+    initialScrollPendingRef, placedVisitRef, isOpeningAtEnd, setOpeningAtEnd,
   };
 }

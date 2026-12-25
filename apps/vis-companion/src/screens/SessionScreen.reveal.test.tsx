@@ -6,6 +6,7 @@ import { stepRevisions } from '../dev/story-steps';
 import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
 import { OPENING_RAMP_MAX_MS } from './session/reading';
 import { sessionRow } from '../test-wire';
+import { writeParked } from '../lib/parked';
 
 // Regression, session 617d3b77-8522-4866-b4b4-01cc8253bf1a: an image-heavy traced
 // answer stayed hidden behind "Loading session…" while the off-screen history
@@ -36,6 +37,32 @@ describe('returning to a cached session', () => {
 
     expect(screen.getByText('Already in memory')).toBeInTheDocument();
     expect(screen.queryByLabelText('Loading recent turns')).not.toBeInTheDocument();
+  });
+
+  // Regression: a return to a session with a long turn mounted all its steps in one task.
+  // Only a visit that opens at the end may mount the older steps after the first paint.
+  it.each([
+    ['the end', null, 8],
+    ['a saved place', { id: 't-return', index: 0, offset: -400 }, 60],
+  ])('mounts the read steps of a long turn for a return to %s', async (_name, place, first) => {
+    const key = JSON.stringify(['transcript', 'http://gateway.example.com', 'return']);
+    writeParked(key, place);
+    const steps = Array.from({ length: 60 }, (_, at) => turnStep('t-return', at + 1, {
+      status: 'done', assistant_prose: `Step ${at + 1}`,
+    }));
+    const row = turnRow({ turn_id: 't-return', request: 'Go on', status: 'completed', steps: steps.slice(-1), revisions: stepRevisions(steps) });
+    const view = renderSessionScreen({
+      session: sessionFixture({ id: 'return' }),
+      client: { cachedTranscript: () => [row], heldTurnSteps: () => steps, transcript: async () => [row] },
+    });
+    const mounted = () => view.container.querySelectorAll('section[data-search-parts]').length;
+    try {
+      expect(mounted()).toBe(first);
+      await waitFor(() => expect(mounted()).toBe(60));
+    } finally {
+      writeParked(key, null);
+      view.unmount();
+    }
   });
 
   it('treats a cached empty transcript as ready rather than cold', () => {

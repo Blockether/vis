@@ -371,6 +371,7 @@ type AnchorScroller = {
   getBoundingClientRect(): AnchorRect;
   style?: { overflowY: string };
   readonly offsetHeight?: number;
+  scrollBy?(options: ScrollToOptions): void;
 };
 
 /**
@@ -396,6 +397,17 @@ export function seatScroller(viewport: AnchorScroller, top: number): void {
   void viewport.offsetHeight;
   style.overflowY = overflowY;
 }
+
+/**
+ * Moves the scroller by content that landed above the reader. WebKit handles a wheel apart
+ * from the page, and a position write drops the moves that it has not reported yet. Measured
+ * in WebKit: 300 to 720 px were left of a wheel of 1 200 px, and 1 080 or more with this move.
+ */
+export function shiftScroller(viewport: AnchorScroller, by: number): void {
+  if (viewport.scrollBy && !isIosBrowser()) viewport.scrollBy({ top: by, behavior: 'instant' });
+  else seatScroller(viewport, Math.max(0, viewport.scrollTop + by));
+}
+
 /**
  * Empty room above a transcript that holds earlier turns which are not mounted yet.
  *
@@ -648,7 +660,7 @@ function moveAnchored(
     if (Math.abs(delta) <= 0.5) return;
   }
   const before = viewport.scrollTop;
-  seatScroller(viewport, Math.max(0, before + delta));
+  shiftScroller(viewport, delta);
   anchor.top += viewport.scrollTop - before;
 }
 
