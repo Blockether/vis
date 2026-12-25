@@ -39,12 +39,14 @@ vi.mock('@capacitor/preferences', () => ({
 import {
   clearDraftMessage,
   dirtySessionIds,
+  draftContent,
   draftMessageHasUnsent,
   draftMessageKey,
   flushDraftMessages,
   holdSending,
   hydrateDraftMessages,
   peekDraftMessage,
+  returnToDraft,
   type DraftMessage,
   subscribe,
   writeDraftMessage,
@@ -148,6 +150,22 @@ describe('draft message attachments', () => {
     reloaded.clearDraftMessage(key);
     await reloaded.flushDraftMessages();
     expect(native.files.size).toBe(0);
+  });
+
+  it('keeps the key of a send without an answer when the app starts again', async () => {
+    const draft = { text: 'Fix the bug', pastes: [], attachments: [] };
+    const attempt = { key: 'companion:1', content: draftContent(draft), comments: '[]' };
+    returnToDraft(key, { ...draft, attempt });
+    await flushDraftMessages();
+    vi.resetModules();
+    const reloaded = await import('./draft-messages');
+    await reloaded.hydrateDraftMessages();
+    expect(reloaded.peekDraftMessage(key)).toMatchObject({ text: 'Fix the bug', attempt });
+    expect(reloaded.draftHoldsSend(key, 'companion:1')).toBe(true);
+    // The next draft is another message.
+    reloaded.clearDraftMessage(key);
+    reloaded.writeDraftMessage(key, { text: 'Fix the bug' });
+    expect(reloaded.peekDraftMessage(key).attempt).toBeUndefined();
   });
 
   it('warns the active composer on a failed recording write and keeps the recording in memory', async () => {
