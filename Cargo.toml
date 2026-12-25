@@ -253,6 +253,23 @@ opt-level = 2
 [profile.dev.package.vis-llm-providers]
 opt-level = 1
 
+# A development gateway reads real accounts. SQLite and the scan of tool results took most of
+# its time in lists, searches and the first turn after a start.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.dev.package.vis-injection-guard]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.aho-corasick]
+opt-level = 2
+
+[profile.dev.package.memchr]
+opt-level = 2
+
 # Keep path checks and tool replies short on shared development gateways.
 [profile.dev.package.vis-tools]
 opt-level = 1
