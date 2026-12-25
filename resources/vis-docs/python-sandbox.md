@@ -216,7 +216,8 @@ A wait timeout leaves the command running. A command timeout such as
 
 | To | Use |
 | --- | --- |
-| Read the output | `sh.stdout` and `sh.stderr` are the whole text so far, also while the command runs. |
+| Read the output | `sh.stdout` and `sh.stderr` are the whole text so far, also while the command runs. Over 16 MB, each keeps its first 4 MB and last 12 MB and says how much it leaves out. |
+| Find a long log | Over 1 MiB of output, a print of `sh` names the size and the file of the whole log. |
 | Read current state | `await sh.snapshot()` returns a dict without the output. Live reads omit `timed_out` and `timeout_ms`. |
 | Read the last 50 lines | `sh.stdout.splitlines()[-50:]` |
 | Read a long text in parts | `sh.stdout[8000:16000]`. When Vis cuts a print, it names the position of the next part. |

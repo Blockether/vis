@@ -948,6 +948,48 @@ class ShellSummaryTest(unittest.TestCase):
         )
         self.assertEqual("✗ timed out · 1.50s · killed after 1s", repr(task))
 
+    def test_a_very_long_output_shows_its_end_and_its_log(self):
+        note = f"Output: 60.0 MB. Full log: ~/{'long/' * 50}job.log"
+        cut = f"… 44.0 {session_display.LEFT_OUT}"
+        lines = [f"first {n}" for n in range(30)] + [cut]
+        lines += [f"last {n}" for n in range(30)]
+        task = shell_task(
+            {
+                "status": "exited",
+                "exit": 3,
+                "pid": 1,
+                "duration_ms": 10,
+                "note": note,
+                "stdout": "\n".join(lines),
+                "stderr": "one\ntwo\nthree",
+            }
+        )
+        shown = repr(task).splitlines()
+        self.assertEqual(
+            ["✗ exit 3 · 10ms", note, "one", "two", "three", cut], shown[:6]
+        )
+        self.assertEqual("last 29", shown[-1])
+        self.assertEqual(session_display.MAX_LINES, len(shown))
+
+    def test_a_long_output_of_a_stopped_command_names_its_log_and_the_rest(self):
+        note = f"Output: 2.0 MB. Full log: ~/{'long/' * 50}job.log"
+        task = shell_task(
+            {
+                "status": "stopped",
+                "exit": 143,
+                "pid": 1,
+                "duration_ms": 1500,
+                "timed_out": True,
+                "note": note,
+                "stdout": "line\n" * 40,
+            }
+        )
+        shown = repr(task).splitlines()
+        self.assertTrue(shown[0].startswith("✗ timed out · 1.50s · Output: 2.0 MB."))
+        self.assertEqual([note, "line"], shown[1:3])
+        self.assertEqual("… 23 more lines in .stdout", shown[-1])
+        self.assertEqual(session_display.MAX_LINES, len(shown))
+
     def test_a_long_output_names_the_lines_it_left_out(self):
         task = shell_task(
             {

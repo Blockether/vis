@@ -18,6 +18,8 @@ SHELL, WAIT, OPERATION = (
 WAIT_STEP = 600
 PIPE_CHUNK = 64 * 1024
 TEXT_CHUNK = 256 * 1024
+# The most text of one stream that a task holds: its start and its end.
+TEXT_HEAD, TEXT_TAIL = 4_000_000, 12_000_000
 DEFAULT_WAIT = 10
 _DEFAULT = object()
 _native_run = subprocess.run
@@ -176,15 +178,30 @@ class _ShellTask:
         is_live = self.is_live(self.snapshot)
         if not is_live and not self.snapshot.get(f"{stream}_omitted_chars"):
             return self.snapshot.get(stream) or ""
-        text = _host(
-            OPERATION,
-            **self.operation(
-                "logs", stream=stream, offset=0, limit=TEXT_CHUNK, max_pages=1_000_000
-            ),
-        )
+        text = self.read_text(stream)
         if not is_live:
             self.texts[stream] = text
         return text
+
+    def read_text(self, stream):
+        """Read the log in parts: one answer of the host cannot hold a long text."""
+        parts, offset, end, tail = [], 0, None, 0
+        while end is None or offset < end:
+            options = {"stream": stream, "offset": offset, "limit": TEXT_CHUNK}
+            page = _host(OPERATION, **self.operation("read_text", **options))
+            parts.append(page["text"])
+            if end is None:
+                # A running command can write faster than this reads.
+                end = page["size"]
+                tail = end - TEXT_TAIL
+            if page["next"] <= offset:
+                break
+            offset = page["next"]
+            if TEXT_HEAD <= offset < tail:
+                gap = (tail - offset) / 1e6
+                parts.append(f"\n… {gap:.1f} {session_display.LEFT_OUT}\n")
+                offset = tail
+        return "".join(parts)
 
     def read_request(self, stream, offset):
         return self.operation("read_bytes", stream=stream, offset=offset)
@@ -880,6 +897,7 @@ class ShellTask:
     """A session-owned command. Waiting never stops it.
 
     `stdout` and `stderr` are the whole text so far, also while the command runs.
+    A text over 16 MB keeps its start and its end, and says how much it leaves out.
     Filter or slice them in Python: `r.stdout[8000:16000]`.
     """
 

@@ -853,10 +853,10 @@ except PermissionError:
                 "stream": "stdout",
                 "offset": 0,
                 "limit": 256 * 1024,
-                "max_pages": 1_000_000,
             },
         )
-        host.send({"id": logs["id"], "value": "the page"})
+        page = {"text": "the page", "next": 8, "size": 8}
+        host.send({"id": logs["id"], "value": page})
         outputs = []
         removed = self.read_past_output(host, 5, outputs)
         self.assertEqual(
@@ -1721,7 +1721,8 @@ print(job.returncode,job.stdout)
         )
         logs = host.read()
         self.assertEqual(logs["args"]["options"]["stream"], "stdout")
-        host.send({"id": logs["id"], "value": "so far"})
+        page = {"text": "so far", "next": 6, "size": 6}
+        host.send({"id": logs["id"], "value": page})
         wait = host.read()
         self.assertEqual(wait["args"]["timeout"], 2)
         host.send(

@@ -1,5 +1,14 @@
 //! A shell log cursor is a byte offset; the display is terminal text.
 
+use crate::StreamLog;
+use std::io;
+
+/// The most bytes that a final result decodes. It reads a longer log only at both ends.
+pub(crate) const FINAL_BYTES: usize = 1024 * 1024;
+const FINAL_HEAD: usize = FINAL_BYTES / 4;
+/// A window starts to follow the terminal state this far before its first byte.
+const LOOK_BACK: usize = 64 * 1024;
+
 #[derive(Debug)]
 pub(crate) struct Chunk {
     pub text: String,
@@ -51,22 +60,30 @@ impl Default for Reader {
 
 #[cfg(test)]
 pub(crate) fn chunk(raw: &[u8], offset: Option<i64>, lines: i64, limit: Option<usize>) -> Chunk {
-    Reader::default().chunk(raw, offset, lines, limit)
+    let log = raw.to_vec().into();
+    Reader::default().chunk(&log, offset, lines, limit).unwrap()
 }
 
 impl Reader {
     pub(crate) fn chunk(
         &mut self,
-        raw: &[u8],
+        log: &StreamLog,
         offset: Option<i64>,
         lines: i64,
         limit: Option<usize>,
-    ) -> Chunk {
-        let len = raw.len();
+    ) -> io::Result<Chunk> {
         let limit = limit.unwrap_or(16384).clamp(1, 262144);
         let anchor = offset
             .filter(|i| *i >= 0)
-            .map_or(len, |n| count(n).min(len));
+            .map_or(log.len(), |n| count(n).min(log.len()));
+        // The window starts at the anchor, or in the `limit` bytes before it.
+        let base = match (offset, lines) {
+            (Some(0..), 0..) => anchor,
+            _ => anchor.saturating_sub(limit),
+        };
+        let raw = &log.read(base, limit.saturating_mul(2).saturating_add(1))?;
+        let len = log.len().saturating_sub(base);
+        let anchor = anchor.saturating_sub(base);
         let mut start = match (offset, lines) {
             (_, n) if n < 0 => tail_offset(raw, anchor, limit, count(n)),
             (Some(n), _) if n < 0 => tail_offset(raw, len, limit, count(n)),
@@ -94,23 +111,27 @@ impl Reader {
                 }
             }
         }
-        Chunk {
-            text: self.window(raw, start, end),
-            offset: start,
-            next: end,
+        let shown = raw.get(start..end).unwrap_or_default();
+        Ok(Chunk {
+            text: self.window(log, base.saturating_add(start), shown)?,
+            offset: base.saturating_add(start),
+            next: base.saturating_add(end),
             eof: end >= len,
-        }
+        })
     }
 
-    fn window(&mut self, raw: &[u8], start: usize, end: usize) -> String {
-        if self.offset > start {
-            *self = Self::default();
+    fn window(&mut self, log: &StreamLog, start: usize, shown: &[u8]) -> io::Result<String> {
+        let near = start.saturating_sub(LOOK_BACK);
+        if self.offset > start || self.offset < near {
+            self.mode = Mode::Plain;
+            self.offset = near;
         }
-        for c in String::from_utf8_lossy(raw.get(self.offset..start).unwrap_or_default()).chars() {
+        let before = log.read(self.offset, start.saturating_sub(self.offset))?;
+        for c in String::from_utf8_lossy(&before).chars() {
             self.mode.step(c);
         }
-        self.offset = end;
-        terminal_window(&mut self.mode, raw.get(start..end).unwrap_or_default())
+        self.offset = start.saturating_add(shown.len());
+        Ok(terminal_window(&mut self.mode, shown))
     }
 }
 
@@ -181,8 +202,17 @@ fn terminal_window(mode: &mut Mode, raw: &[u8]) -> String {
     out
 }
 
-pub(crate) fn bounded(raw: &[u8]) -> (String, usize) {
-    let text = terminal_window(&mut Mode::Plain, raw);
+/// The text of a whole log within the size of a result, and how much of it is left out.
+pub(crate) fn bounded(log: &StreamLog) -> io::Result<(String, usize)> {
+    let terminal = |raw: &[u8]| terminal_window(&mut Mode::Plain, raw);
+    let skipped = log.len().saturating_sub(FINAL_BYTES);
+    let text = if skipped == 0 {
+        terminal(&log.read(0, FINAL_BYTES)?)
+    } else {
+        let head = terminal(&log.read(0, FINAL_HEAD)?);
+        let tail = terminal(&log.read(FINAL_HEAD.saturating_add(skipped), FINAL_BYTES)?);
+        format!("{head}\n… stdout clipped …\n{tail}")
+    };
     let (inline, omitted) = vis_gateway_core::tool_output::inline(&text);
-    (inline.into_owned(), omitted)
+    Ok((inline.into_owned(), omitted.saturating_add(skipped)))
 }

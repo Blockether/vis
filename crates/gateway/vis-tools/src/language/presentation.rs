@@ -386,7 +386,7 @@ pub fn syntax_presentation(label: &str, result: &SyntaxResult) -> Value {
     clippy::as_conversions,
     reason = "The size label deliberately shows one decimal place"
 )]
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     if bytes < 1000 {
         format!("{bytes} B")
     } else if bytes < 1_000_000 {

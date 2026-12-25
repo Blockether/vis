@@ -93,9 +93,9 @@ impl Processes for Fake<'_> {
         }
         Ok(ProcessSnapshot {
             state: self.process_state(process)?,
-            log: self.log.clone(),
-            stdout: self.stdout.clone(),
-            stderr: Vec::new(),
+            log: self.log.clone().into(),
+            stdout: self.stdout.clone().into(),
+            stderr: StreamLog::empty(),
             cpu_ms: None,
             cpu_percent: None,
             rss_bytes: None,
@@ -189,15 +189,17 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
 fn terminal_log_keeps_the_last_frame_and_tracks_escape_state_across_pages() {
     let text =
         b"\x1b[?1h\x1b=first longer\rlast\x08\x1b[m\r\n\r\x1b[K\x1b[?1l\x1b>--- status ---\r";
-    assert_eq!(shell_log::bounded(text), ("last\n--- status ---".into(), 0));
-    let log = b"\x1b]title\x1b\\shown";
+    let shown = shell_log::bounded(&text.to_vec().into()).unwrap();
+    assert_eq!(shown, ("last\n--- status ---".into(), 0));
+    let raw = b"\x1b]title\x1b\\shown";
+    let log = &raw.to_vec().into();
     let mut reader = shell_log::Reader::default();
-    let first = reader.chunk(log, Some(0), 0, Some(4));
-    let second = reader.chunk(log, Some(4), 0, Some(4));
-    let third = reader.chunk(log, Some(8), 0, None);
+    let first = reader.chunk(log, Some(0), 0, Some(4)).unwrap();
+    let second = reader.chunk(log, Some(4), 0, Some(4)).unwrap();
+    let third = reader.chunk(log, Some(8), 0, None).unwrap();
     assert!(first.text.is_empty() && second.text.is_empty());
     assert_eq!(third.text, "shown");
-    assert_eq!(shell_log::chunk(log, Some(4), 0, None).text, "shown");
+    assert_eq!(shell_log::chunk(raw, Some(4), 0, None).text, "shown");
 }
 
 #[test]
@@ -206,12 +208,63 @@ fn shell_result_is_bounded_without_limiting_log_reads() {
         "head {} tail",
         "x".repeat(vis_gateway_core::tool_output::MAX_INLINE_BYTES)
     );
-    let (output, omitted) = shell_log::bounded(raw.as_bytes());
+    let (output, omitted) = shell_log::bounded(&raw.clone().into_bytes().into()).unwrap();
     assert!(output.len() <= vis_gateway_core::tool_output::MAX_INLINE_BYTES && omitted > 0);
     assert!(output.starts_with("head ") && output.ends_with(" tail"));
     let first = shell_log::chunk(raw.as_bytes(), Some(0), 0, Some(8));
     assert_eq!(first.text, "head xxx");
     assert_eq!(first.next, 8);
+}
+
+#[test]
+fn a_long_log_is_read_at_both_ends_only() {
+    let raw = format!("first\n{}last\n", "middle\n".repeat(1 << 20));
+    let len = raw.len();
+    let (text, omitted) = shell_log::bounded(&raw.into_bytes().into()).unwrap();
+    assert!(text.len() <= vis_gateway_core::tool_output::MAX_INLINE_BYTES);
+    assert!(text.starts_with("first\n") && text.ends_with("middle\nlast\n"));
+    assert!(omitted > len - 70_000 && omitted < len, "{omitted}/{len}");
+}
+
+#[test]
+fn a_long_log_is_named_and_read_in_parts() {
+    use super::tests::{TestFile, call};
+    let owner = caller("owner");
+    let clock = Time(AtomicU64::new(0));
+    let log = format!("{}the end\n", "line\n".repeat(400_000)).into_bytes();
+    let mut processes = rig(&clock, log.clone());
+    processes.stdout = log;
+    processes.exits_at = 0;
+    let file = TestFile(Lock::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    let task = call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!(["job"]),
+        json!({"wait":1}),
+    );
+    let result = &task["snapshot"];
+    assert_eq!(result["exit"], 7);
+    let stdout = result["stdout"].as_str().unwrap();
+    assert!(stdout.ends_with("line\nthe end\n"));
+    assert_eq!(result["note"], "Output: 2.0 MB.");
+    // The answer for all pages stops below the limit of the wire and says where to go on.
+    let logs = |tools: &mut Tools<'_>, offset: usize| {
+        let options = json!({"offset":offset,"max_pages":1_000_000});
+        let text = call(tools, &owner, "logs", json!([task]), options);
+        assert!(text.to_string().len() <= 1024 * 1024);
+        text.as_str().unwrap().to_owned()
+    };
+    let text = logs(&mut tools, 0);
+    let (shown, rest) = text.rsplit_once("\n… ").unwrap();
+    let at = shown.len();
+    assert_eq!(rest, format!("1.2 MB more. Go on from offset {at}."));
+    let next = logs(&mut tools, at);
+    assert_eq!(next[..100], "line\n".repeat(400_000)[at..at + 100]);
+    let last = logs(&mut tools, 1_900_000);
+    assert!(last.ends_with("line\nthe end\n"));
 }
 
 #[test]

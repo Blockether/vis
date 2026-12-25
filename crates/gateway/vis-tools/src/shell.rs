@@ -15,7 +15,10 @@ pub(crate) mod context;
 pub(crate) mod options;
 pub mod powershell;
 pub(crate) mod sdk;
+mod stream_log;
 pub(crate) mod work;
+
+pub use stream_log::StreamLog;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShellDoor {
@@ -104,11 +107,11 @@ pub enum ProcessState {
 pub struct ProcessSnapshot {
     pub state: ProcessState,
     /// Both streams in the order they arrived.
-    pub log: Vec<u8>,
+    pub log: StreamLog,
     /// Only standard output; for a terminal, the whole log.
-    pub stdout: Vec<u8>,
+    pub stdout: StreamLog,
     /// Only standard error; empty for a terminal.
-    pub stderr: Vec<u8>,
+    pub stderr: StreamLog,
     pub cpu_ms: Option<u64>,
     pub cpu_percent: Option<f64>,
     pub rss_bytes: Option<u64>,
@@ -351,6 +354,22 @@ fn wide(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
 
+fn log_error(error: &std::io::Error) -> Error {
+    Error::tool(format!("Bash log is not available: {error}"))
+}
+
+/// Name the file of a log that a result does not hold as a whole.
+fn long_log(log: &StreamLog) -> Option<String> {
+    if log.len() <= shell_log::FINAL_BYTES {
+        return None;
+    }
+    let size = crate::language::presentation::size(wide(log.len()));
+    let file = log
+        .path()
+        .map(|path| format!(" Full log: {}", path.display()));
+    Some(format!("Output: {size}.{}", file.unwrap_or_default()))
+}
+
 fn stage(
     task: &Task,
     snapshot: &ProcessSnapshot,
@@ -369,16 +388,24 @@ fn stage(
     let now = finished_at.unwrap_or_else(|| clock.wall_ms());
     let uptime_ms = now.saturating_sub(started_at);
     let last_output = snapshot.last_output_at.unwrap_or(started_at);
-    let final_text = |bytes: &[u8]| {
+    let mut notes: Vec<String> = note.into_iter().collect();
+    let mut final_text = |log: &StreamLog| {
         if is_live || stage != ShellStage::Run {
             return (String::new(), 0);
         }
-        let (text, omitted) = shell_log::bounded(bytes);
+        // The state and the exit code are still true when the log cannot be read.
+        let (text, omitted) = shell_log::bounded(log).unwrap_or_else(|error| {
+            notes.push(log_error(&error).message);
+            (String::new(), log.len())
+        });
         (text, wide(omitted))
     };
     let (out, out_omitted_chars) = final_text(&snapshot.log);
     let (stdout, stdout_omitted) = final_text(&snapshot.stdout);
     let (stderr, stderr_omitted) = final_text(&snapshot.stderr);
+    if !is_live && stage == ShellStage::Run {
+        notes.extend(long_log(&snapshot.log));
+    }
     let has_limit = !is_live || stage != ShellStage::Run;
     let limit = task.request.timeout_ms.filter(|_| is_timeout);
     ShellResult {
@@ -397,7 +424,7 @@ fn stage(
         is_eof: !is_live,
         keys: None,
         next_offset: if is_live { 0 } else { wide(snapshot.log.len()) },
-        note,
+        note: (!notes.is_empty()).then(|| notes.join(" ")),
         offset: 0,
         out,
         out_omitted_chars,
@@ -676,9 +703,9 @@ fn launch(
 const fn just_started() -> ProcessSnapshot {
     ProcessSnapshot {
         state: ProcessState::Running,
-        log: Vec::new(),
-        stdout: Vec::new(),
-        stderr: Vec::new(),
+        log: StreamLog::empty(),
+        stdout: StreamLog::empty(),
+        stderr: StreamLog::empty(),
         cpu_ms: None,
         cpu_percent: None,
         rss_bytes: None,
@@ -752,16 +779,28 @@ fn log_page(
     clock: &dyn crate::Clock,
     range: &LogRange,
     reader: &mut shell_log::Reader,
-) -> ShellResult {
+) -> Result<ShellResult, Error> {
     let source = range.stream.of(snapshot);
-    let window = reader.chunk(source, range.offset, range.lines, range.limit);
-    ShellResult {
+    let window = reader
+        .chunk(source, range.offset, range.lines, range.limit)
+        .map_err(|error| log_error(&error))?;
+    Ok(ShellResult {
         out: window.text,
         offset: wide(window.offset),
         next_offset: wide(window.next),
         is_eof: window.eof,
         ..stage(task, snapshot, clock, ShellStage::Logs)
-    }
+    })
+}
+
+/// The most log text in one answer. The wire refuses a result over 1 MiB.
+const LOG_TEXT_BYTES: usize = 1_000_000;
+
+/// The size of `text` in JSON. A log window has no other characters that JSON escapes.
+fn json_bytes(text: &str) -> usize {
+    let escaped = |b: &u8| matches!(b, b'"' | b'\\' | b'\n' | b'\t');
+    let escapes = text.as_bytes().iter().filter(|b| escaped(b)).count();
+    text.len().saturating_add(escapes)
 }
 
 fn logs(
@@ -776,19 +815,26 @@ fn logs(
     let mut range = LogRange::read(&options)?;
     let snap = processes.snapshot(&task.started.process)?;
     let mut reader = shell_log::Reader::default();
-    let mut read = |range: &LogRange| {
-        let page = log_page(task, &snap, clock, range, &mut reader);
-        tools.tasks.mark_read(task, page.next_offset);
-        page
-    };
-    let page = read(&range);
+    let mut read = |range: &LogRange| log_page(task, &snap, clock, range, &mut reader);
+    let page = read(&range)?;
+    tools.tasks.mark_read(task, page.next_offset);
     let mut cursor = range.after(&page);
     if is_text {
+        let mut room = LOG_TEXT_BYTES.saturating_sub(json_bytes(&page.out));
         let mut text = page.out;
         let mut pages = 1;
         while let Some(at) = cursor.filter(|_| count.is_none_or(|n| pages < n)) {
             range.offset = Some(i64::try_from(at).unwrap_or(i64::MAX));
-            let page = read(&range);
+            let page = read(&range)?;
+            let bytes = json_bytes(&page.out);
+            if bytes > room {
+                let rest = wide(range.stream.of(&snap).len()).saturating_sub(at);
+                let rest = crate::language::presentation::size(rest);
+                text.push_str(&format!("\n… {rest} more. Go on from offset {at}."));
+                break;
+            }
+            room = room.saturating_sub(bytes);
+            tools.tasks.mark_read(task, page.next_offset);
             text.push_str(&page.out);
             cursor = range.after(&page);
             pages += 1;
@@ -922,14 +968,39 @@ fn keys_label(payload: &[u8]) -> Option<String> {
 /// The launch error of a program that is not on the child `PATH`.
 pub(crate) const PROGRAM_NOT_FOUND: &str = "Program not found.";
 
+/// One window of the text of a stream.
+#[derive(Serialize)]
+struct TextPage {
+    text: String,
+    /// The offset after this window.
+    next: u64,
+    /// The bytes of the whole stream.
+    size: u64,
+}
+
+fn read_text(snap: &ProcessSnapshot, range: &LogRange) -> Result<TextPage, Error> {
+    let log = range.stream.of(snap);
+    let page = shell_log::Reader::default()
+        .chunk(log, range.offset, range.lines, range.limit)
+        .map_err(|error| log_error(&error))?;
+    Ok(TextPage {
+        text: page.text,
+        next: wide(page.next),
+        size: wide(log.len()),
+    })
+}
+
 fn read_bytes(snap: &ProcessSnapshot, range: &ByteRange) -> Result<Value, Error> {
     use base64::Engine as _;
     let stream = range.stream.of(snap);
-    let next = range.offset.saturating_add(STREAM_CHUNK).min(stream.len());
-    let eof = next == stream.len() && !matches!(snap.state, ProcessState::Running);
+    if range.offset > stream.len() {
+        return Err(options::bad_offset());
+    }
     let chunk = stream
-        .get(range.offset..next)
-        .ok_or_else(options::bad_offset)?;
+        .read(range.offset, STREAM_CHUNK)
+        .map_err(|error| log_error(&error))?;
+    let next = range.offset.saturating_add(chunk.len());
+    let eof = next == stream.len() && !matches!(snap.state, ProcessState::Running);
     let encoded = base64::engine::general_purpose::STANDARD.encode(chunk);
     Ok(json!({"base64":encoded,"next":next,"eof":eof}))
 }
@@ -1216,6 +1287,13 @@ fn handle_operation(
     let value = match operation {
         Some("logs") => return logs(tools, caller, task, options),
         Some("snapshot") => json!(Shown::of(tools, look(tools, caller, task)?)),
+        Some("read_text") => {
+            let range = LogRange::read(&options)?;
+            let (_, adapter) = wall_and_processes(tools)?;
+            let page = read_text(&adapter.snapshot(&task.started.process)?, &range)?;
+            tools.tasks.mark_read(task, page.next);
+            json!(page)
+        }
         Some("read_bytes") => {
             let range = ByteRange::read(&options)?;
             let (_, adapter) = wall_and_processes(tools)?;

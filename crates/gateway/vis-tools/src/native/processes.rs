@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     Caller, ContextSnapshot, Error, ProcessSnapshot, ProcessState, Processes, Removal,
-    ShellRequest, Started,
+    ShellRequest, Started, StreamLog,
 };
 mod workers;
 #[cfg(unix)]
@@ -33,7 +33,6 @@ use std::{
     os::unix::{fs::OpenOptionsExt, process::ExitStatusExt},
 };
 
-const MAX_SNAPSHOT_BYTES: u64 = 48 * 1024 * 1024;
 const GRACE: Duration = Duration::from_secs(2);
 const COPY_GRACE: Duration = Duration::from_millis(500);
 const USAGE_TTL: Duration = Duration::from_secs(2);
@@ -759,24 +758,11 @@ fn stream_file(log: &std::path::Path, stream: &str) -> io::Result<(PathBuf, File
     super::open_process_log(dir, &[], &format!("{name}.{stream}"))
 }
 
-fn read_bounded(file: File) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
-    file.take(MAX_SNAPSHOT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(log_error)?;
-    if bytes.len() as u64 > MAX_SNAPSHOT_BYTES {
-        return Err(Error::tool(
-            "The raw bash log is too large for this host to read.",
-        ));
-    }
-    Ok(bytes)
-}
-
 /// A stream file that is gone reads as empty, like a log of a quiet child.
-fn read_stream(path: &std::path::Path) -> Result<Vec<u8>, Error> {
+fn stream_log(path: &std::path::Path) -> Result<StreamLog, Error> {
     match open_log(path) {
-        Ok(file) => read_bounded(file),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Ok(file) => StreamLog::file(file, path.to_owned()).map_err(log_error),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(StreamLog::empty()),
         Err(error) => Err(log_error(error)),
     }
 }
@@ -790,7 +776,7 @@ fn open_log(path: &std::path::Path) -> io::Result<File> {
 
 impl NativeProcesses<'_> {
     fn read_snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
-        let (log, streams, state, pid, tty, usage) = {
+        let (path, streams, state, pid, tty, usage) = {
             let active = self.active.lock().map_err(|_| unavailable())?;
             let found = active.get(process).ok_or_else(missing)?;
             (
@@ -823,19 +809,19 @@ impl NativeProcesses<'_> {
         };
         let waiting_for_input = live && sample.is_some_and(Sample::waiting_for_input);
         let usage = sample.map(|sample| sample.usage);
-        let file = open_log(&log).map_err(log_error)?;
+        let file = open_log(&path).map_err(log_error)?;
         let last_output_at = file
             .metadata()
             .ok()
             .and_then(|meta| meta.modified().ok())
             .map(epoch_ms);
-        let log = read_bounded(file)?;
+        let log = StreamLog::file(file, path).map_err(log_error)?;
         // A terminal merges both streams into the log.
         let (stdout, stderr) = if tty {
-            (log.clone(), Vec::new())
+            (log.clone(), StreamLog::empty())
         } else {
             let [out, err] = &streams;
-            (read_stream(out)?, read_stream(err)?)
+            (stream_log(out)?, stream_log(err)?)
         };
         Ok(ProcessSnapshot {
             state,

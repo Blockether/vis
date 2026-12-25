@@ -3,7 +3,8 @@
 
 use super::{
     Ask, Call, Input, Launch, LogRange, PROGRAM_NOT_FOUND, ProcessState, ShellDoor, Task, cancel,
-    log_page, observe_one, report, sdk_error, send, stage, start, wall_and_processes, wide,
+    log_error, log_page, observe_one, report, sdk_error, send, stage, start, wall_and_processes,
+    wide,
 };
 use crate::{Caller, Error, Tools, shell_log};
 use serde::Serialize;
@@ -61,7 +62,9 @@ fn snapshot(
     let mut result = stage(task, &snapshot, clock, ShellStage::Run);
     if matches!(snapshot.state, ProcessState::Running) {
         let mut reader = shell_log::Reader::default();
-        let log = reader.chunk(&snapshot.log, None, 0, Some(MAX_INLINE_BYTES));
+        let log = reader
+            .chunk(&snapshot.log, None, 0, Some(MAX_INLINE_BYTES))
+            .map_err(|error| sdk_error(log_error(&error)))?;
         result.out = inline(&log.text).0.into_owned();
         result.offset = wide(log.offset);
         result.next_offset = wide(log.next);
@@ -166,7 +169,7 @@ pub(crate) fn call(
                 .snapshot(&task.started.process)
                 .map_err(sdk_error)?;
             let mut reader = shell_log::Reader::default();
-            let page = log_page(&task, &snap, clock, &range, &mut reader);
+            let page = log_page(&task, &snap, clock, &range, &mut reader).map_err(sdk_error)?;
             Ok(json!(ShellResult { id, ..page }))
         }
         ShellCall::Input {

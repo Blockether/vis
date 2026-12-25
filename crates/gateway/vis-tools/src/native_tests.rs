@@ -192,6 +192,10 @@ fn native_search_uses_local_ignore_rules_and_checked_paths() {
     );
 }
 
+/// One stream of 60 MB, more than the host can hold as one text.
+const LONG_OUTPUT: &str =
+    "/usr/bin/head -c 60000000 /dev/zero | /usr/bin/tr '\\0' x; printf '\\nthe end\\n'; exit 3";
+
 struct TestLauncher<'a>(&'a Path);
 impl Launcher for TestLauncher<'_> {
     fn launch(
@@ -215,6 +219,7 @@ impl Launcher for TestLauncher<'_> {
                     | "printf '%s' \"$HOME\""
                     | "printf out1; printf err1 >&2; printf out2"
                     | "/bin/cat; /bin/sleep 1"
+                    | LONG_OUTPUT
             ));
             let mut command = Command::new("/bin/bash");
             command.arg("-c").arg(&request.command);
@@ -407,6 +412,53 @@ fn a_finished_shell_reports_each_stream_and_the_merged_log() {
         );
         assert_eq!(page, result[stream]);
     }
+}
+
+#[test]
+fn a_log_of_any_size_keeps_the_exit_code_and_the_end() {
+    let root = Scratch::new();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let launcher = TestLauncher(&root.0);
+    let processes = NativeProcesses::new(&launcher, root.0.clone());
+    let files = NativeFiles::new(&root, &ids);
+    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    let owner = caller("owner");
+    let started = call(
+        &mut tools,
+        &owner,
+        "session.shell",
+        json!([]),
+        json!({"options":{"command":LONG_OUTPUT}}),
+    );
+    let handle = json!({"id":started["id"],"token":started["token"]});
+    let waited = call(
+        &mut tools,
+        &owner,
+        "session.shell_wait",
+        json!([]),
+        json!({"handles":[handle],"timeout":60}),
+    );
+    let result = &waited["finished"][0]["snapshot"];
+    assert_eq!(result["exit"], 3, "{}", result["note"]);
+    assert!(result["stdout"].as_str().unwrap().ends_with("x\nthe end\n"));
+    let note = result["note"].as_str().unwrap();
+    let (size, path) = note.split_once(" Full log: ").unwrap();
+    assert_eq!(size, "Output: 60.0 MB.");
+    assert_eq!(fs::metadata(path).unwrap().len(), 60_000_009);
+    // The runtime reads the text in parts, from any place.
+    let options = json!({"stream":"stdout","offset":60_000_001_u64,"limit":262_144});
+    let part = call(
+        &mut tools,
+        &owner,
+        "session.shell_operation",
+        json!([]),
+        json!({"handle":handle,"operation":"read_text","options":options}),
+    );
+    assert_eq!(
+        part,
+        json!({"text":"the end\n","next":60_000_009_u64,"size":60_000_009_u64})
+    );
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use super::{
-    Canceller, ProcessSnapshot, ProcessState, Task, command_label, context::end_and_exit, sdk_error,
+    Canceller, ProcessSnapshot, ProcessState, Task, command_label, context::end_and_exit,
+    log_error, sdk_error,
 };
 use crate::Tools;
 use serde_json::{Value, json};
@@ -65,9 +66,11 @@ fn row(task: &Task, state: &ProcessState) -> contract::Task {
     }
 }
 
-fn lines(snapshot: &ProcessSnapshot) -> Value {
-    let log = crate::shell_log::Reader::default().chunk(&snapshot.log, None, 0, None);
-    json!(log.text.lines().collect::<Vec<_>>())
+fn lines(snapshot: &ProcessSnapshot) -> Result<Value, ApiError> {
+    let log = crate::shell_log::Reader::default()
+        .chunk(&snapshot.log, None, 0, None)
+        .map_err(|error| sdk_error(log_error(&error)))?;
+    Ok(json!(log.text.lines().collect::<Vec<_>>()))
 }
 
 pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Result<Value, ApiError> {
@@ -143,7 +146,7 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
                     continue;
                 }
                 if matches!(request, WorkCall::ResourceLogs(_)) {
-                    return Ok(json!({"lines":lines(&snap)}));
+                    return Ok(json!({"lines":lines(&snap)?}));
                 }
                 if processes.cancel(&task.started.process).map_err(sdk_error)? {
                     task.cancel = Some(Canceller::Person);
@@ -163,7 +166,7 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             let snap = snapshot(task)?;
             match request {
                 WorkCall::Task { .. } => Ok(json!({"task":row(task,&snap.state)})),
-                WorkCall::TaskLog(_) => Ok(json!({"lines":lines(&snap)})),
+                WorkCall::TaskLog(_) => Ok(json!({"lines":lines(&snap)?})),
                 WorkCall::TaskAcknowledge(_) => {
                     let ended = !running(&snap);
                     task.ack |= ended;

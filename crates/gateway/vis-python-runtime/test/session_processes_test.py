@@ -490,7 +490,12 @@ class ShellTextTest(unittest.TestCase):
     def test_a_running_command_shows_its_text_so_far(self):
         job = self.task(status="running", stdout="", stderr="")
         with patch.object(
-            processes, "_host", side_effect=["one\n", "one\ntwo\n", "warn\n"]
+            processes,
+            "_host",
+            side_effect=[
+                {"text": text, "next": len(text), "size": len(text)}
+                for text in ("one\n", "one\ntwo\n", "warn\n")
+            ],
         ) as host:
             self.assertEqual(job.stdout, "one\n")
             self.assertEqual(job.stdout, "one\ntwo\n")
@@ -501,7 +506,7 @@ class ShellTextTest(unittest.TestCase):
         )
         call = host.call_args_list[0]
         self.assertEqual(call.args, (processes.OPERATION,))
-        self.assertEqual(call.kwargs["operation"], "logs")
+        self.assertEqual(call.kwargs["operation"], "read_text")
         self.assertEqual(call.kwargs["handle"], {"id": "t1", "token": "k"})
         self.assertEqual(call.kwargs["options"]["offset"], 0)
 
@@ -515,12 +520,43 @@ class ShellTextTest(unittest.TestCase):
             stderr="short",
             stderr_omitted_chars=0,
         )
-        with patch.object(processes, "_host", return_value=whole) as host:
+        page = {"text": whole, "next": len(whole), "size": len(whole)}
+        with patch.object(processes, "_host", return_value=page) as host:
             self.assertEqual(job.stderr, "short")
             host.assert_not_called()
             self.assertEqual(job.stdout, whole)
             self.assertEqual(job.stdout[150_000:], "a" * 50_000)
             host.assert_called_once()
+
+    def log(self, size):
+        """A host with one log of this size. Each byte tells its place."""
+        log = (b"%07d\n" * (size // 8)) % tuple(range(size // 8))
+
+        def host(_operation, *, handle, operation, options):
+            self.assertEqual(operation, "read_text")
+            start, end = options["offset"], options["offset"] + options["limit"]
+            # One answer of the host has less than 1 MiB.
+            self.assertLessEqual(options["limit"], 256 * 1024)
+            text = log[start:end].decode()
+            return {"text": text, "next": start + len(text), "size": len(log)}
+
+        return log.decode(), host
+
+    def test_a_text_over_one_answer_of_the_host_is_whole(self):
+        log, host = self.log(2_000_000)
+        job = self.task(status="exited", exit=3, stdout_omitted_chars=1)
+        with patch.object(processes, "_host", side_effect=host):
+            self.assertEqual(job.stdout, log)
+
+    def test_a_very_long_text_keeps_its_start_and_its_end(self):
+        log, host = self.log(20_000_000)
+        job = self.task(status="exited", exit=3, stdout_omitted_chars=1)
+        with patch.object(processes, "_host", side_effect=host):
+            head, tail = job.stdout.split("\n… ")
+        gap, tail = tail.split(" MB left out of the middle …\n")
+        self.assertTrue(log.startswith(head) and log.endswith(tail))
+        self.assertEqual(len(tail), processes.TEXT_TAIL)
+        self.assertEqual(gap, f"{(len(log) - len(head) - len(tail)) / 1e6:.1f}")
 
     def test_a_shell_task_has_one_way_to_its_output(self):
         job = self.task(status="exited", exit=0, stdout="ok", stderr="")

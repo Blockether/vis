@@ -1,6 +1,8 @@
 //! What a call asks of a shell. The arguments come as open JSON, and each is read once, here.
 
-use super::{ProcessSnapshot, ShellEnvironment, ShellMode, ShellSession, Task, keys_label};
+use super::{
+    ProcessSnapshot, ShellEnvironment, ShellMode, ShellSession, StreamLog, Task, keys_label,
+};
 use crate::{Error, Replay};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -352,7 +354,7 @@ impl Stream {
         }
     }
 
-    pub(crate) fn of(self, snapshot: &ProcessSnapshot) -> &[u8] {
+    pub(crate) fn of(self, snapshot: &ProcessSnapshot) -> &StreamLog {
         match self {
             Self::Out => &snapshot.log,
             Self::Stdout => &snapshot.stdout,

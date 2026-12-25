@@ -18,6 +18,8 @@ from reprlib import recursive_repr
 SEPARATOR = " · "
 MAX_LINES = 20
 MAX_LINE = 200
+# The end of the line that stands for the middle of a very long output.
+LEFT_OUT = "MB left out of the middle …"
 PREVIEW_LIMIT = 120
 
 
@@ -891,6 +893,10 @@ def stream(text, field, room):
     lines = text_of(text).splitlines()
     if len(lines) <= room:
         return lines
+    cut = next((n for n, line in enumerate(lines) if line.endswith(LEFT_OUT)), None)
+    if cut is not None:
+        # The end of a very long output says how the command finished.
+        return [lines[cut], *lines[max(cut + 1, len(lines) - room) :]]
     return lines[:room] + [f"… {len(lines) - room} more lines in {field}"]
 
 
@@ -904,10 +910,16 @@ def shell(facts):
     first, second = (
         ("stderr", "stdout") if head.startswith("✗") else ("stdout", "stderr")
     )
+    # The note of a long output ends with the path of its log. Do not cut it.
+    note = "" if facts.get("status") == "failed" else text_of(facts.get("note"))
+    if note in clipped(head):
+        note = ""
     lines = [head]
     for key in (first, second):
-        lines.extend(stream(facts.get(key), f".{key}", MAX_LINES - 2))
-    return clipped("\n".join(lines))
+        room = max(2, MAX_LINES - 1 - len(lines) - bool(note))
+        lines.extend(stream(facts.get(key), f".{key}", room))
+    head, *rest = clipped("\n".join(lines)).splitlines()
+    return "\n".join([head, *filter(None, [note]), *rest])
 
 
 def shell_wait(done, pending):

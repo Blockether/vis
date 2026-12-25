@@ -39,7 +39,7 @@ pub use listing::{Entry, Listing, Search, WalkOptions};
 pub use search::{Candidate, Candidates, GrepSpec, Skip, Skipped};
 pub use shell::{
     ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, ShellDoor,
-    ShellEnvironment, ShellMode, ShellRequest, ShellSession, Started, powershell,
+    ShellEnvironment, ShellMode, ShellRequest, ShellSession, Started, StreamLog, powershell,
 };
 pub use vis_gateway_core::ports::{Clock, Random};
 pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};
