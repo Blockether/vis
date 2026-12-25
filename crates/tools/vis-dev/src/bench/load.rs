@@ -9,7 +9,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -384,21 +383,11 @@ fn open(client: &mut Client, id: &str) -> io::Result<()> {
 struct Bench<'a> {
     model: &'a Model,
     gateway: &'a Gateway,
-    turns: Mutex<u64>,
 }
 
 impl Bench<'_> {
-    fn next_turn(&self) -> u64 {
-        let mut turns = self
-            .turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *turns = turns.saturating_add(1);
-        *turns
-    }
-
     fn turn(&self, session: &mut Session, plan: Plan) -> io::Result<Turn> {
-        let number = self.next_turn();
+        let number = self.model.next_turn();
         let begin = Instant::now();
         let reply = session
             .client
@@ -675,7 +664,6 @@ fn seed(setup: &Setup, model: &Model, home: &Path) -> io::Result<Vec<String>> {
     let bench = Bench {
         model,
         gateway: &gateway,
-        turns: Mutex::default(),
     };
     let fast = |steps| Plan {
         steps,
@@ -722,7 +710,6 @@ fn repeat(
     let bench = Bench {
         model,
         gateway: &gateway,
-        turns: Mutex::default(),
     };
     // Start each runtime before the first cell.
     let first = Plan { steps: 2, ..TOOLS };

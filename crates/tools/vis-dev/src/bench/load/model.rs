@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -91,6 +91,7 @@ struct Shared {
     turns: Mutex<BTreeMap<u64, Requests>>,
     connections: AtomicU32,
     requests: AtomicU32,
+    turn: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -126,6 +127,11 @@ impl Model {
             connections: self.shared.connections.load(Ordering::Relaxed),
             requests: self.shared.requests.load(Ordering::Relaxed),
         }
+    }
+
+    /// The number of a new turn. One model serves all gateways, so no two of them share a number.
+    pub(super) fn next_turn(&self) -> u64 {
+        self.shared.turn.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Take the requests of `turn`.
@@ -175,12 +181,14 @@ fn serve(stream: TcpStream, epoch: Instant, shared: &Shared) -> io::Result<()> {
             epoch,
             begin,
             found.map(|(_, plan, step)| (plan, step)),
+            || {
+                if let Some((turn, ..)) = found {
+                    let turns = &shared.turns;
+                    let mut turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
+                    turns.entry(turn).or_default().push((begin, Instant::now()));
+                }
+            },
         )?;
-        if let Some((turn, ..)) = found {
-            let turns = &shared.turns;
-            let mut turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
-            turns.entry(turn).or_default().push((begin, Instant::now()));
-        }
         writer.write_all(b"0\r\n\r\n")?;
     }
 }
@@ -212,11 +220,13 @@ fn event(out: &mut impl Write, choice: &Value) -> io::Result<()> {
     out.flush()
 }
 
+/// Stream one reply. `keep` runs before the client can see the end of the reply.
 fn reply(
     out: &mut impl Write,
     epoch: Instant,
     begin: Instant,
     plan: Option<(Plan, u64)>,
+    keep: impl FnOnce(),
 ) -> io::Result<()> {
     let delta = |delta: Value| json!({"index":0,"delta":delta,"finish_reason":null});
     event(out, &delta(json!({"role":"assistant"})))?;
@@ -246,6 +256,7 @@ fn reply(
         )?;
     }
     let finish = if last { "stop" } else { "tool_calls" };
+    keep();
     event(out, &json!({"index":0,"delta":{},"finish_reason":finish}))?;
     done(out)
 }
@@ -258,6 +269,7 @@ fn done(out: &mut impl Write) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     const PLAN: Plan = Plan {
         steps: 3,
@@ -285,11 +297,35 @@ mod tests {
         let epoch = Instant::now();
         let text = |results| {
             let mut out = Vec::new();
-            reply(&mut out, epoch, epoch, Some((PLAN, results))).unwrap();
+            reply(&mut out, epoch, epoch, Some((PLAN, results)), || ()).unwrap();
             String::from_utf8(out).unwrap()
         };
         assert_eq!(stamps(&text(0)).count(), 2);
         assert!(text(1).contains("tool_calls"));
         assert!(!text(2).contains("tool_calls"));
+    }
+
+    /// The gateway can end the turn at the finish reason, and the client then takes the requests.
+    #[test]
+    fn a_request_is_kept_before_the_client_can_see_the_end_of_its_reply() {
+        struct Client<'a>(&'a Cell<bool>);
+        impl Write for Client<'_> {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                let text = String::from_utf8_lossy(bytes);
+                let is_end = text.contains("\"stop\"") || text.contains("[DONE]");
+                assert!(!is_end || self.0.get());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let kept = Cell::new(false);
+        let epoch = Instant::now();
+        reply(&mut Client(&kept), epoch, epoch, Some((PLAN, 2)), || {
+            kept.set(true)
+        })
+        .unwrap();
+        assert!(kept.get());
     }
 }
