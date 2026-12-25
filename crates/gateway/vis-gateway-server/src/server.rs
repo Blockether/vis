@@ -1196,10 +1196,24 @@ async fn settle_old_owners(store: Arc<NativeStore>, events: Arc<NativeEvents>) {
 async fn accept(
     listeners: &(TcpListener, Option<TcpListener>),
 ) -> io::Result<(TcpStream, SocketAddr)> {
-    tokio::select! {
+    let (socket, peer) = tokio::select! {
         a = listeners.0.accept() => a,
         a = async { match &listeners.1 { Some(listener) => listener.accept().await, None => pending().await } } => a,
-    }
+    }?;
+    // Live text goes out in small writes. Without this, each one waits for the far side to
+    // confirm the one before it. A socket that is already closed ends in its own connection.
+    socket.set_nodelay(true).ok();
+    Ok((socket, peer))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn small_writes_do_not_wait_for_the_far_side() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let _client = TcpStream::connect(address).await.unwrap();
+    let (socket, _) = accept(&(listener, None)).await.unwrap();
+    assert!(socket.nodelay().unwrap());
 }
 
 #[allow(clippy::too_many_arguments)]
