@@ -28,6 +28,12 @@ if (-not (Get-Command -Name $p -CommandType Application -ErrorAction Ignore)) { 
 \"${p}: command not found\" > $env:VIS_LANG_ERR; exit 127 }; \
 & $p @r > $env:VIS_LANG_OUT 2> $env:VIS_LANG_ERR; exit $LASTEXITCODE }; vis-run";
 
+/// The last `limit` characters: what a stopped run did at the end.
+fn ending(text: &str, limit: usize) -> &str {
+    let start = text.char_indices().rev().nth(limit.saturating_sub(1));
+    start.and_then(|(at, _)| text.get(at..)).unwrap_or(text)
+}
+
 /// A finished toolchain run. The output is complete, not clipped.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ToolRun {
@@ -86,13 +92,30 @@ impl ToolRun {
     }
 }
 
+/// The end of both streams of a stopped run. A host fault holds at most 4,096 characters.
+fn endings(out: &str, err: &str) -> String {
+    let mut text = String::new();
+    for (label, stream) in [("stderr", err), ("stdout", out)] {
+        let stream = stream.trim();
+        if !stream.is_empty() {
+            text.push_str(&format!("\n{label}: {}", ending(stream, 1_500)));
+        }
+    }
+    text
+}
+
 /// Why a toolchain run gave no result.
 #[derive(Debug)]
 pub enum RunError {
     /// The program is not installed or not on `PATH`.
     Missing(String),
     /// The run passed its time limit and was stopped.
-    Timeout { program: String, limit: Duration },
+    Timeout {
+        program: String,
+        limit: Duration,
+        /// The end of both streams, for the reader of the error.
+        output: String,
+    },
     /// The host refused or lost the run.
     Host(Error),
 }
@@ -101,10 +124,14 @@ impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Missing(program) => write!(f, "{program} is not installed or not on PATH."),
-            Self::Timeout { program, limit } => {
+            Self::Timeout {
+                program,
+                limit,
+                output,
+            } => {
                 write!(
                     f,
-                    "{program} ran longer than {} s and was stopped.",
+                    "{program} ran longer than {} s and was stopped.{output}",
                     limit.as_secs()
                 )
             }
@@ -226,18 +253,19 @@ impl Run<'_> {
         let started = Instant::now();
         let task = shell.await?;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        if task.timed_out() {
-            return Err(RunError::Timeout {
-                program,
-                limit: self.timeout,
-            });
-        }
         let read = |path: &PathBuf| {
             crate::fs::read(path)
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()
         };
         let (out, err) = (read(&out), read(&err));
+        if task.timed_out() {
+            return Err(RunError::Timeout {
+                program,
+                limit: self.timeout,
+                output: endings(&out, &err),
+            });
+        }
         let exit_code = task.returncode().unwrap_or(-1);
         if exit_code == 127 && err.contains("not found") {
             return Err(RunError::Missing(program));
@@ -296,6 +324,31 @@ impl Drop for Work {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_run_shows_the_end_of_its_output() {
+        let stopped = |out: &str, err: &str| {
+            RunError::Timeout {
+                program: "cargo".into(),
+                limit: Duration::from_secs(900),
+                output: endings(out, err),
+            }
+            .to_string()
+        };
+        let quiet = "cargo ran longer than 900 s and was stopped.";
+        assert_eq!(stopped("", " \n"), quiet);
+        let shown = stopped("test a ... ok\ntest slow ... ", "Compiling fixture\n");
+        assert_eq!(
+            shown,
+            format!("{quiet}\nstderr: Compiling fixture\nstdout: test a ... ok\ntest slow ...")
+        );
+        let long = stopped(
+            &format!("{}last test", "ż".repeat(9_000)),
+            &"ƛ".repeat(9_000),
+        );
+        assert!(long.ends_with("last test"));
+        assert!(long.chars().count() < 4_000);
+    }
 
     #[test]
     fn runner_evidence_keeps_the_cause_and_end_of_both_streams() {

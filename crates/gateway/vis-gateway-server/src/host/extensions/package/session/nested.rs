@@ -10,8 +10,13 @@ use vis_codec::lock::Lock;
 use vis_gateway_core::ApiError;
 use vis_guest::HostResult;
 use vis_guest::native::{CallbackCancel, HostFailure};
+use vis_guest::runtime::Fault;
 
 const MAX_DEPTH: usize = 16;
+/// The time of a tool on top of the limit that it sets for its programs.
+pub(super) const BASE: Duration = Duration::from_secs(300);
+/// The arguments that hold the limit of a tool, in seconds. Clojure has the second name.
+pub(super) const LIMITS: [&str; 2] = ["timeout", "timeout_s"];
 type Chain = Vec<(usize, CallId)>;
 pub(super) type Chains = Arc<Lock<HashMap<CallId, Chain>>>;
 
@@ -19,6 +24,14 @@ pub(super) struct Scope<'a> {
     pub session: Option<&'a str>,
     pub active: &'a Active,
     pub chains: &'a Chains,
+    /// The time of the tool on top of its own limit.
+    pub base: Duration,
+}
+
+/// The limit in the complete arguments of a call, with the defaults of the tool.
+pub(super) fn own_timeout(input: &Object) -> Option<Duration> {
+    let seconds = LIMITS.iter().find_map(|name| input.get(*name)?.as_f64())?;
+    Duration::try_from_secs_f64(seconds).ok()
 }
 
 pub(super) async fn invoke(
@@ -71,6 +84,9 @@ pub(super) async fn invoke(
     ancestors.push((export.worker, call.clone()));
     scope.chains.lock().insert(call.clone(), ancestors);
     let _guard = ChainGuard(scope.chains, call.clone());
+    // The time after which the host gives up a tool that does not end by itself.
+    let own = own_timeout(&input).unwrap_or_default();
+    let budget = own.saturating_add(scope.base);
     let mut shells = worker
         .shells
         .as_ref()
@@ -89,11 +105,15 @@ pub(super) async fn invoke(
         context,
     };
     let timer = (!worker.discovered && built_in::reserved(&worker.owner)).then(Instant::now);
-    let mut reply = if nested {
-        worker.peer.nested_call(request, parent).await
+    let work = if nested {
+        worker.peer.nested_call(request, parent)
     } else {
-        worker.peer.call(request).await
+        worker.peer.call(request)
     };
+    // A dropped call is cancelled, and a worker without another call stops.
+    let mut reply = tokio::time::timeout(budget, work)
+        .await
+        .unwrap_or_else(|_| Err(late(budget)));
     if reply.is_ok()
         && let Some(shells) = &mut shells
     {
@@ -132,6 +152,14 @@ pub(super) async fn invoke(
             error.message,
         )
     })
+}
+
+fn late(budget: Duration) -> Fault {
+    Fault {
+        code: "runtime-timeout".into(),
+        message: format!("The tool did not end within {} s.", budget.as_secs()),
+        data: None,
+    }
 }
 
 struct ChainGuard<'a>(&'a Chains, CallId);
@@ -307,6 +335,7 @@ impl Session {
                 session: self.sid.as_deref(),
                 active: &self.active,
                 chains: &self.chains,
+                base: BASE,
             },
             chain,
         )
@@ -345,6 +374,25 @@ fn result_to_host(result: Result<Value, ApiError>) -> HostResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_has_a_limit_of_its_own_only_when_its_timeout_is_one() {
+        let cases = [
+            (json!({"timeout":900.0}), Some(900)),
+            (json!({"timeout_s":60}), Some(60)),
+            (json!({"timeout":"soon"}), None),
+            (json!({"timeout":-1}), None),
+            (json!({}), None),
+        ];
+        for (input, own) in cases {
+            let input = input.as_object().unwrap();
+            assert_eq!(
+                own_timeout(input),
+                own.map(Duration::from_secs),
+                "{input:?}"
+            );
+        }
+    }
 
     #[test]
     fn nested_call_moves_argument_buffers() {

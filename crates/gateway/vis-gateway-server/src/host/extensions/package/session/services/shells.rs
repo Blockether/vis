@@ -288,7 +288,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stopped_tool_call_stops_its_shell_and_a_finished_one_does_not() {
+    async fn a_tool_call_that_is_stopped_or_hangs_stops_its_shell_and_a_finished_one_does_not() {
         struct Peer(Arc<Shells>);
         impl RuntimeWorker for Peer {
             fn abort(&self) {}
@@ -321,6 +321,12 @@ mod tests {
                 .await
                 .is_err()
         );
+        assert_eq!(stopped.recv().await.unwrap(), ["hang"]);
+
+        // Nobody stops this one, so the host does.
+        let late = extensions.call_within("fixture/hang", none, limit).await;
+        let late = late.unwrap_err().envelope().to_string();
+        assert!(late.contains("did not end within"), "{late}");
         assert_eq!(stopped.recv().await.unwrap(), ["hang"]);
         assert!(stopped.try_recv().is_err());
     }

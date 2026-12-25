@@ -48,6 +48,8 @@ const MAX_FRAME_BURST: u32 = 4096;
 const CALL_DEPTH: usize = 16;
 const MAX_ID: u64 = 9_007_199_254_740_991;
 const REQUEST: Duration = Duration::from_secs(5);
+/// The host ends a tool call by its own limit. This is only the longest life of a block.
+const TOOL: Duration = Duration::from_secs(2110);
 const EXTENSION_START: Duration = Duration::from_secs(30);
 const CANCEL: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(50);
@@ -529,7 +531,7 @@ impl CallMode {
             Self::Timed(limit) => *limit,
             Self::Root | Self::Nested(_) => {
                 if kind == CallKind::Tool {
-                    Duration::from_secs(300)
+                    TOOL
                 } else {
                     REQUEST
                 }
@@ -1499,6 +1501,17 @@ mod tests {
             "the reader retained the host after abort"
         );
         assert_eq!(peer.join().unwrap(), 0);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    #[test]
+    fn a_tool_call_can_live_as_long_as_its_block() {
+        use crate::native::session_peer::clock::{FOREGROUND, MAX_CREDIT};
+        let longest = FOREGROUND.saturating_add(MAX_CREDIT);
+        for mode in [CallMode::Root, CallMode::Nested(None)] {
+            assert_eq!(mode.budget(CallKind::Tool), longest);
+            assert_eq!(mode.budget(CallKind::Callback), REQUEST);
+        }
     }
 
     #[test]

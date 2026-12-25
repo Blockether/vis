@@ -221,8 +221,26 @@ impl HostCalls for Echo {
     }
 }
 
+struct NoNative;
+impl HostCalls for NoNative {
+    fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
+        Err(HostFailure)
+    }
+}
+
 fn setup(gw: &Arc<Gateway>, native: Arc<dyn HostCalls>) -> (Bridge, ScopeControl, Arc<Catalog>) {
-    let bindings = Bindings::from_client(gw, "session");
+    setup_with(gw, native, None)
+}
+
+fn setup_with(
+    gw: &Arc<Gateway>,
+    native: Arc<dyn HostCalls>,
+    installed: Option<Arc<crate::host::extensions::Installed>>,
+) -> (Bridge, ScopeControl, Arc<Catalog>) {
+    let bindings = Bindings {
+        installed,
+        ..Bindings::from_client(gw, "session")
+    };
     let catalog = crate::host::runtime::catalog::CatalogCache::default()
         .resolve(
             &bindings,
@@ -385,6 +403,77 @@ async fn only_a_stop_ends_the_shell_that_the_block_awaits() {
     }
     ended.sort();
     assert_eq!(ended, ["p1", "p2"]);
+}
+
+/// User report: a test run of more than 300 s was cut and its result was lost.
+#[tokio::test]
+async fn a_tool_with_its_own_timeout_holds_the_block_clock() {
+    use crate::host::extensions::Installed;
+    use vis_guest::runtime::{Operation, RuntimeFuture, RuntimeWorker};
+    struct Runner(Arc<Notify>);
+    impl RuntimeWorker for Runner {
+        fn abort(&self) {}
+        fn request(&self, _: Operation) -> RuntimeFuture<'_, Value> {
+            Box::pin(async {
+                self.0.notified().await;
+                Ok(json!("passed"))
+            })
+        }
+    }
+    let (turn, ended) = (Arc::new(ActiveTurn::default()), Arc::new(Notify::new()));
+    let (gw, _, _) = gateway_with_turn(Arc::new(StoreStub), turn.clone());
+    let tools = json!([
+        {"id":"run_tests","parameters":[{"name":"timeout","type":"number","default":900}]},
+        {"id":"format","parameters":[]},
+    ]);
+    let (bridge, scope, catalog) = setup_with(
+        &gw,
+        Arc::new(NoNative),
+        Some(Arc::new(Installed::fixture(
+            tools,
+            Box::new(Runner(ended.clone())),
+        ))),
+    );
+    scope.set(Some(EvalScope {
+        ticket: TICKET,
+        block: CallId("block".into()),
+        catalog,
+        current: Arc::new(|| true),
+        stopped: Arc::new(|| false),
+    }));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    // The clock stands still until the tool ends.
+    send(&bridge, &tx, 1, "fixture/run_tests", json!({}));
+    assert!(matches!(event(&mut rx).await, Event::Park(1, true)));
+    ended.notify_one();
+    assert!(matches!(event(&mut rx).await, Event::Park(1, false)));
+    assert_eq!(finish(&mut rx).await.1.unwrap(), "passed");
+
+    // It runs again when the tool is past its limit or a message waits for the turn.
+    send(
+        &bridge,
+        &tx,
+        2,
+        "fixture/run_tests",
+        json!({"timeout":0.05}),
+    );
+    assert!(matches!(event(&mut rx).await, Event::Park(2, true)));
+    assert!(matches!(event(&mut rx).await, Event::Park(2, false)));
+    ended.notify_one();
+    assert_eq!(finish(&mut rx).await.1.unwrap(), "passed");
+    send(&bridge, &tx, 3, "fixture/run_tests", json!({}));
+    assert!(matches!(event(&mut rx).await, Event::Park(3, true)));
+    turn.0.notify_one();
+    assert!(matches!(event(&mut rx).await, Event::Park(3, false)));
+    ended.notify_one();
+    assert_eq!(finish(&mut rx).await.1.unwrap(), "passed");
+
+    // A tool without a limit of its own gets the time of the block.
+    send(&bridge, &tx, 4, "fixture/format", json!({}));
+    ended.notify_one();
+    assert!(matches!(event(&mut rx).await, Event::Park(4, false)));
+    assert_eq!(finish(&mut rx).await.1.unwrap(), "passed");
 }
 
 #[tokio::test]

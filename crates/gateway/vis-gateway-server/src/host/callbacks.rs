@@ -727,7 +727,9 @@ async fn dispatch(
                 .await;
         }
         if !client && let Some(extension) = extension {
-            return extension.call(name, args).await;
+            let own = extension.own_timeout(name, &args);
+            let message = gw.services().turns.wait_for_input(sid, activation);
+            return on_own_time(control.waiting, own, message, extension.call(name, args)).await;
         }
         return super::extensions::call(gw, bindings.client.as_ref(), name, args).await;
     }
@@ -792,6 +794,31 @@ async fn dispatch(
             Ok(json!({"id":watch.id,"token":token}))
         }
         _ => Ok(response),
+    }
+}
+
+/// Stop the clock of the block while a tool works on a time limit of its own, as a wait
+/// for a command does. The clock runs again when the tool is past that limit, or when a
+/// message waits for the turn.
+async fn on_own_time<T>(
+    waiting: &(dyn Fn(bool) + Sync),
+    own: Option<Duration>,
+    message: impl Future<Output = ()>,
+    call: impl Future<Output = T>,
+) -> T {
+    let Some(own) = own else { return call.await };
+    let mut call = std::pin::pin!(call);
+    waiting(true);
+    let ended = tokio::select! {
+        biased;
+        reply = &mut call => Some(reply),
+        () = message => None,
+        () = tokio::time::sleep(own) => None,
+    };
+    waiting(false);
+    match ended {
+        Some(reply) => reply,
+        None => call.await,
     }
 }
 

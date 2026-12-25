@@ -1733,6 +1733,12 @@ async fn greet(
 }
 
 impl Extensions {
+    /// The tools of a package `fixture`, served by a peer that starts no shell.
+    #[cfg(test)]
+    pub(in crate::host) fn fixture(tools: Value, peer: Box<dyn RuntimeWorker>) -> Self {
+        Self::with_tools(tools, peer, None)
+    }
+
     /// The tools of a package `fixture`, served by `peer`.
     #[cfg(test)]
     fn with_tools(
@@ -2287,10 +2293,34 @@ impl Extensions {
         self.export(name).is_some()
     }
 
+    /// The time limit that a call of this tool sets itself, or `None` for a tool without one.
+    pub(in crate::host) fn own_timeout(
+        &self,
+        name: &str,
+        args: &HostArguments,
+    ) -> Option<Duration> {
+        let parameters = &self.export(name)?.declaration.parameters;
+        parameters
+            .iter()
+            .any(|row| nested::LIMITS.contains(&row.name.as_str()))
+            .then(|| arguments(parameters, args.clone()))
+            .flatten()
+            .and_then(|input| nested::own_timeout(&input))
+    }
+
     pub(in crate::host) async fn call(
         &self,
         name: &str,
         args: HostArguments,
+    ) -> Result<Value, vis_gateway_core::ApiError> {
+        self.call_within(name, args, nested::BASE).await
+    }
+
+    async fn call_within(
+        &self,
+        name: &str,
+        args: HostArguments,
+        base: Duration,
     ) -> Result<Value, vis_gateway_core::ApiError> {
         use vis_gateway_core::ApiError;
         let unavailable = || {
@@ -2309,6 +2339,7 @@ impl Extensions {
                 session: self.session.as_deref(),
                 active: &self.active,
                 chains: &self.chains,
+                base,
             },
             Vec::new(),
         )
