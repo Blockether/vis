@@ -812,12 +812,11 @@ vis-agent mcp add --transport http --client-id <CLIENT_ID> --client-secret \
 `serve` logs messages to standard error with `-d`, `--debug`, or `--verbose`. Invalid commands
 exit with code 2 in Vis and 1 in Claude Code.
 
-`serve` offers two resources. Subscribe to one, and the client gets
+`serve` offers one resource. Subscribe to it, and the client gets
 `notifications/resources/updated` when it changes. Vis checks once a second.
 
 | Resource | Read result |
 | --- | --- |
-| `vis://workspace/changes` | `computed_at` of the last file scan. A hint to check changed paths. |
 | `vis://council/changes` | `session_id`, `after` and `pings`: the [Council](council.md) entries that ping this session since the last read. The first read starts at the newest entry. Answer with `council.publish(..., reply_to=entry_id)` in the tool. |
 
 Other sessions reach the client by its `session_id`, when Council is on and the sessions share a Private Space.

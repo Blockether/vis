@@ -464,23 +464,6 @@ pub trait SessionHost: Send + Sync {
         self.canonical_root(root)
     }
 
-    /// Answer at once from the version-control cache of the session root. Start
-    /// a background status read when the cache is cold or stale.
-    fn session_vc(
-        &self,
-        _session: String,
-        _root: String,
-    ) -> ApiFuture<'_, vis_contract::event::SessionVc> {
-        Box::pin(async {
-            Ok(vis_contract::event::SessionVc::new(
-                "none".into(),
-                None,
-                false,
-                false,
-            ))
-        })
-    }
-
     /// Build the prompt inputs of a new session in the background.
     /// Never fail and never delay the caller.
     fn warm_prompt(&self, _session: &SessionFacts) {}

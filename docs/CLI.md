@@ -72,7 +72,7 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `decisions models status`, `download` | Native | `status` reads the gateway. `download` installs a pinned bundle locally with `vis`. |
 | `extension list`, `install`, `remove`, `sync`, `versions`, `update`, `rollback` | Native package store on macOS and Linux | Extension package host |
 | `mcp add`, `add-json`, `get`, `list`, `remove`, `test` | Native. `local` writes `.vis/config.yml` and `project` writes `.mcp.json`, as `claude mcp` does; the other scopes use the gateway | MCP host |
-| `mcp serve` | Native: MCP over stdio with the tool of the selected runtime; each call runs a block in one session (`POST /v1/sessions/:sid/run`). Subscribers to `vis://workspace/changes` and `vis://council/changes` get notified of file scans and Council pings | MCP host |
+| `mcp serve` | Native: MCP over stdio with the tool of the selected runtime; each call runs a block in one session (`POST /v1/sessions/:sid/run`). Subscribers to `vis://council/changes` get notified of Council pings | MCP host |
 | `mcp add-from-claude-desktop` | Native: reads `claude_desktop_config.json` of Claude Desktop under `HOME` (`APPDATA` on Windows). In a terminal, you select the servers by number; without a terminal, all servers are imported. A used name gets the suffix `_1`. `local` and `project` write the files; the other scopes use the gateway | MCP host |
 | `mcp enable`, `disable`, `start`, `kill`, `auth-start`, `auth-complete`, `auth-poll`, `auth-cancel`, `auth-logout` | Native client over HTTP | MCP host |
 

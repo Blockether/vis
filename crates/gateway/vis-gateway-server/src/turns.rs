@@ -367,15 +367,10 @@ struct Inner {
     owner: vis_store::PendingOwner,
     waiting_for_owner: AtomicBool,
     titling: Arc<vis_engine::title::Titling>,
-    vc: Arc<crate::host::vc::VcWatch>,
 }
 #[derive(Clone)]
 pub(crate) struct NativeTurns(Arc<Inner>);
 impl NativeTurns {
-    pub(crate) fn vc(&self) -> &Arc<crate::host::vc::VcWatch> {
-        &self.0.vc
-    }
-
     pub(crate) fn with_factories(
         store: Arc<NativeStore>,
         events: Arc<NativeEvents>,
@@ -384,7 +379,6 @@ impl NativeTurns {
     ) -> Self {
         Self(Arc::new(Inner {
             store,
-            vc: crate::host::vc::VcWatch::new(events.clone()),
             events,
             owner: vis_store::PendingOwner {
                 owner_pid: Some(i64::from(std::process::id())),
@@ -2387,16 +2381,10 @@ impl NativeTurns {
             return Err(RunError::StaleRun);
         }
         let has_started = matches!(event, Payload::TurnStarted(_));
-        let end = event.turn_end();
-        let has_ended = end.is_some();
-        if let Some(end) = end {
+        if let Some(end) = event.turn_end() {
             self.land(run, end.content.clone()).await;
         }
         self.publish(&run.session_id, event).await?;
-        if has_ended {
-            // Tools can change the work tree. The refresher waits for quiet time.
-            self.0.vc.turn_ended(&run.session_id);
-        }
         if has_started {
             self.observe_start(run).await;
         }

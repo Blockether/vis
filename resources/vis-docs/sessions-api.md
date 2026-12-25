@@ -254,8 +254,7 @@ print(moved["root"])
 
 A session without a directory has no `root`. The new root must be an existing directory, or the
 gateway returns 400. The session moves to the project of the new root. The change works like
-[`/cd`](sessions.md#change-the-directory-of-a-session). `GET /v1/sessions/:sid/vc` gives the
-version-control state.
+[`/cd`](sessions.md#change-the-directory-of-a-session).
 
 ## Send a message and wait
 

@@ -1664,7 +1664,6 @@ export type SessionEventType =
   | 'session.status'
   | 'session.team_updated'
   | 'session.title_updated'
-  | 'session.vc'
   | 'settings.changed'
   | 'speech.committed'
   | 'speech.invalidated'
@@ -4568,30 +4567,6 @@ export interface ReviewSnapshot {
   summary?: string;
   log?: string[];
   message?: string;
-}
-
-/** The cached version-control state of a session, and the payload of session.vc. */
-export interface SessionVc {
-  /** Open string: git or none today. */
-  kind: string;
-  repo?: string;
-  branch?: string;
-  modified?: number;
-  created?: number;
-  deleted?: number;
-  is_upstream?: boolean;
-  ahead?: number;
-  behind?: number;
-  computed_at: number | null;
-  stale: boolean;
-  computing: boolean;
-}
-
-export interface SessionVcBranches {
-  /** Checked-out branch; null when HEAD is detached or the session root is not a git repository. */
-  branch: string | null;
-  /** Local branches, most recently committed first; empty outside git. */
-  branches: string[];
 }
 
 export interface SessionAttachCursor {

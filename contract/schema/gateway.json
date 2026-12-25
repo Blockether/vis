@@ -7235,26 +7235,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "session_vc",
-          "tag": "observation",
-          "summary": "Read the cached version-control state of the session",
-          "description": "Answer at once from the version-control cache of the session root. This request never waits for a version-control process. A cold cache answers computing: true with a null state and starts a status read in the background. The session then gets a session.vc event when the state changes. Sessions on the same root share one cache. A session without a root returns 409.",
-          "section": "Version control",
-          "statuses": {
-            "200": {
-              "description": "The cached version-control state."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/vc"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
         "post": {
           "request": "json",
           "response": "json",
@@ -9324,7 +9304,7 @@
     },
     {
       "name": "Version control",
-      "description": "The version-control state and the branches of the root of a session."
+      "description": "The changes that a session made."
     },
     {
       "name": "Shell",
@@ -14700,10 +14680,6 @@
         {
           "const": "session.title_updated",
           "x-vis-payload": "session_title_updated_payload"
-        },
-        {
-          "const": "session.vc",
-          "x-vis-payload": "session_vc"
         },
         {
           "const": "settings.changed",
@@ -25467,97 +25443,6 @@
           "type": "string"
         }
       }
-    },
-    "session_vc": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "The cached version-control state of a session, and the payload of session.vc. The gateway answers at once and never waits for a version-control process. repo, branch and the counts are absent until the first status read ends. computed_at is the wall time in milliseconds of that read. stale is true when the work tree changed after computed_at. computing is true while a status read runs or waits to run.",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Open string: git or none today. none when the session root has no known version control or the status read failed. The same value as session_vc.kind in the session context, except after a failed read."
-        },
-        "repo": {
-          "type": "string",
-          "minLength": 1
-        },
-        "branch": {
-          "type": "string",
-          "minLength": 1
-        },
-        "modified": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "created": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "deleted": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "is_upstream": {
-          "type": "boolean"
-        },
-        "ahead": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "behind": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "computed_at": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "stale": {
-          "type": "boolean"
-        },
-        "computing": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "kind",
-        "computed_at",
-        "stale",
-        "computing"
-      ]
-    },
-    "session_vc_branches": {
-      "type": "object",
-      "properties": {
-        "branch": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Checked-out branch; null when HEAD is detached or the session root is not a git repository."
-        },
-        "branches": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "description": "Local branches, most recently committed first; empty outside git."
-        }
-      },
-      "required": [
-        "branch",
-        "branches"
-      ]
     },
     "session_attach_cursor": {
       "type": "object",

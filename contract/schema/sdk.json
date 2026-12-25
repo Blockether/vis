@@ -3813,7 +3813,6 @@
       "GET /v1/sessions/:sid/turns/:tid/attachments/:aid",
       "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link",
       "GET /v1/sessions/:sid/usage",
-      "GET /v1/sessions/:sid/vc",
       "DELETE /v1/sessions/:sid/views/live/:view-id",
       "DELETE /v1/apps/:view-id",
       "POST /v1/sessions/:sid/apps",

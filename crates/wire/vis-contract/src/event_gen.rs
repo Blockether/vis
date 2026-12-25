@@ -43,7 +43,6 @@ crate::vocab::vocabulary! {
         /// the child that changed, when one did.
         SessionTeamUpdated => "session.team_updated",
         SessionTitleUpdated => "session.title_updated",
-        SessionVc => "session.vc",
         /// Live only, on the fleet feed. A setting changed. target names its owner and id names the
         /// setting, when one setting changed. A client reads its open settings again.
         SettingsChanged => "settings.changed",
@@ -477,63 +476,6 @@ pub struct SessionStatus {
     pub is_awaiting_input: bool,
     pub awaiting_input_count: u64,
     pub current_turn_id: Option<crate::ids::TurnId>,
-}
-
-/// The cached version-control state of a session, and the payload of session.vc. The gateway
-/// answers at once and never waits for a version-control process. repo, branch and the counts are
-/// absent until the first status read ends. computed_at is the wall time in milliseconds of that
-/// read. stale is true when the work tree changed after computed_at. computing is true while a
-/// status read runs or waits to run.
-/// `gateway.json` `/$defs/session_vc`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SessionVc {
-    /// Open string: git or none today. none when the session root has no known version control or
-    /// the status read failed. The same value as session_vc.kind in the session context, except
-    /// after a failed read.
-    /// Bounds: `minLength` 1.
-    pub kind: String,
-    /// Bounds: `minLength` 1.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
-    /// Bounds: `minLength` 1.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub modified: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub created: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub deleted: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub is_upstream: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ahead: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub behind: Option<u64>,
-    pub computed_at: Option<u64>,
-    pub stale: bool,
-    pub computing: bool,
-}
-
-impl SessionVc {
-    /// The required fields. Each other field is absent.
-    #[must_use]
-    pub const fn new(kind: String, computed_at: Option<u64>, stale: bool, computing: bool) -> Self {
-        Self {
-            kind,
-            repo: None,
-            branch: None,
-            modified: None,
-            created: None,
-            deleted: None,
-            is_upstream: None,
-            ahead: None,
-            behind: None,
-            computed_at,
-            stale,
-            computing,
-        }
-    }
 }
 
 /// The payload of settings.changed: a setting of target changed. id names the setting when the
@@ -1632,7 +1574,6 @@ pub enum Payload {
     SessionStatus(SessionStatus),
     SessionTeamUpdated(crate::agents::TeamUpdate),
     SessionTitleUpdated(TitleUpdated),
-    SessionVc(SessionVc),
     SettingsChanged(SettingsChanged),
     SpeechCommitted(SpeechCommitted),
     SpeechInvalidated(SpeechInvalidated),
@@ -1690,7 +1631,6 @@ impl Payload {
             Self::SessionStatus(_) => Kind::SessionStatus,
             Self::SessionTeamUpdated(_) => Kind::SessionTeamUpdated,
             Self::SessionTitleUpdated(_) => Kind::SessionTitleUpdated,
-            Self::SessionVc(_) => Kind::SessionVc,
             Self::SettingsChanged(_) => Kind::SettingsChanged,
             Self::SpeechCommitted(_) => Kind::SpeechCommitted,
             Self::SpeechInvalidated(_) => Kind::SpeechInvalidated,
@@ -1763,7 +1703,6 @@ impl Payload {
             Kind::SessionTitleUpdated => {
                 Self::SessionTitleUpdated(Deserialize::deserialize(frame)?)
             }
-            Kind::SessionVc => Self::SessionVc(Deserialize::deserialize(frame)?),
             Kind::SettingsChanged => Self::SettingsChanged(Deserialize::deserialize(frame)?),
             Kind::SpeechCommitted => Self::SpeechCommitted(Deserialize::deserialize(frame)?),
             Kind::SpeechInvalidated => Self::SpeechInvalidated(Deserialize::deserialize(frame)?),

@@ -54,7 +54,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Delete, "/v1/sessions/:sid", delete),
     (Method::Get, "/v1/sessions/:sid/context", context),
     (Method::Get, "/v1/sessions/:sid/prompt", prompt),
-    (Method::Get, "/v1/sessions/:sid/vc", working_tree::vc),
     (Method::Post, "/v1/sessions/:sid/release", release),
     (Method::Put, "/v1/sessions/:sid/read", read),
 ];

@@ -82,7 +82,6 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/session_title_updated_payload",
         "TitleUpdated",
     ),
-    event("gateway", "/$defs/session_vc", "SessionVc"),
     event(
         "gateway",
         "/$defs/settings_changed_payload",

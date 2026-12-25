@@ -4,12 +4,12 @@
 //! The one tool runs code in a Vis session for the current folder. The first call
 //! creates the session and later calls use it again. The gateway runs each block
 //! (`POST /v1/sessions/:sid/run`), and no model is called. Logs go to stderr.
-//! Two resources tell the client to read again: workspace changes and Council pings.
+//! One resource tells the client to read again: Council pings.
 
 use super::super::{Endpoint, Refusal, Reply, attached, read, set};
 use crate::argument;
 use hyper::{Method, body::Bytes};
-use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Write},
@@ -48,7 +48,6 @@ struct Server<'a> {
     council_after: Option<u64>,
 }
 
-const CHANGES: &str = "vis://workspace/changes";
 const COUNCIL: &str = "vis://council/changes";
 
 /// Council entries after the cursor that ping `sid`, and the cursor after the last entry.
@@ -71,12 +70,6 @@ fn pings(endpoint: &Endpoint, sid: &str, mut after: u64) -> io::Result<(Vec<Coun
 
 fn has_ping(entry: &CouncilEntry, sid: &str) -> bool {
     entry.ping.iter().any(|id| id == sid)
-}
-
-/// A refresh hint, not a revision. Ask the language journal for the scoped delta.
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
-struct Hint {
-    computed_at: Option<u64>,
 }
 
 /// A message of the MCP client. A field of another type counts as absent.
@@ -341,11 +334,7 @@ impl Server<'_> {
             self.subscriptions.remove(uri);
             return Ok(json!({}));
         }
-        let (text, changed) = if uri == COUNCIL {
-            self.council(method == "resources/read")?
-        } else {
-            self.workspace()?
-        };
+        let (text, changed) = self.council(method == "resources/read")?;
         if method == "resources/read" {
             return Ok(
                 json!({"contents":[{"uri":uri,"mimeType":"application/json","text":text.to_string()}]}),
@@ -356,22 +345,6 @@ impl Server<'_> {
                 .insert(uri, Subscription::start(uri, changed)?);
         }
         Ok(json!({}))
-    }
-
-    /// The workspace hint and a poll that sees a new one.
-    fn workspace(&mut self) -> io::Result<(Value, Box<dyn FnMut() -> bool + Send>)> {
-        let path = format!("/v1/sessions/{}/vc", self.session()?);
-        let endpoint = self.shared_endpoint()?;
-        let hint: Hint = endpoint.get(&path)?;
-        let mut previous = hint;
-        let changed = move || match endpoint.get(&path) {
-            Ok(current) if current != previous => {
-                previous = current;
-                true
-            }
-            _ => false,
-        };
-        Ok((json!(hint), Box::new(changed)))
     }
 
     /// The pings to this session since the last read, and a poll that sees a new ping.
@@ -413,14 +386,15 @@ impl Server<'_> {
             }
             "ping" => Ok(json!({})),
             "resources/list" => Ok(json!({"resources":[
-                {"uri":CHANGES,"name":"Workspace changes","description":"Refresh hint only. Check affected paths before using loaded code.","mimeType":"application/json"},
                 {"uri":COUNCIL,"name":"Council pings","description":"Council entries that ping this session since the last read. Answer with council.publish(reply_to=entry_id) in the tool.","mimeType":"application/json"}]})),
             "resources/templates/list" => Ok(json!({"resourceTemplates":[]})),
             method @ ("resources/read" | "resources/subscribe" | "resources/unsubscribe") => {
-                [CHANGES, COUNCIL].into_iter().find(|uri| params.uri == *uri).map_or_else(
-                    || Err((-32002,"Unknown resource".into())),
-                    |uri| self.resource(uri, method).map_err(|e|(-32603,e.to_string())),
-                )
+                if params.uri == COUNCIL {
+                    self.resource(COUNCIL, method)
+                        .map_err(|e| (-32603, e.to_string()))
+                } else {
+                    Err((-32002, "Unknown resource".into()))
+                }
             }
             "tools/list" => self
                 .tool()
@@ -580,14 +554,9 @@ mod tests {
         let list = s
             .answer(r#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#)
             .unwrap();
-        assert_eq!(
-            list["result"]["resources"][0]["uri"],
-            "vis://workspace/changes"
-        );
-        assert_eq!(
-            list["result"]["resources"][1]["uri"],
-            "vis://council/changes"
-        );
+        let resources = list["result"]["resources"].as_array().unwrap();
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0]["uri"], "vis://council/changes");
         assert_eq!(
             s.answer(r#"{"jsonrpc":"2.0","id":7,"method":"resources/subscribe","params":{"uri":"vis://another"}}"#).unwrap()["error"]["code"],
             -32002

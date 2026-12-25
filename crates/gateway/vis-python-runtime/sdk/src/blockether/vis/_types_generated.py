@@ -4581,7 +4581,6 @@ SessionEventType: TypeAlias = Literal[
     "session.status",
     "session.team_updated",
     "session.title_updated",
-    "session.vc",
     "settings.changed",
     "speech.committed",
     "speech.invalidated",
@@ -5096,29 +5095,6 @@ class SessionUsageUsage(TypedDict):
 
 class SessionUsage(TypedDict):
     usage: SessionUsageUsage | None
-
-
-class SessionVc(TypedDict):
-    """The cached version-control state of a session, and the payload of session.vc.
-    The gateway answers at once and never waits for a version-control process. repo,
-    branch and the counts are absent until the first status read ends. computed_at
-    is the wall time in milliseconds of that read. stale is true when the work tree
-    changed after computed_at. computing is true while a status read runs or waits
-    to run.
-    """
-
-    kind: str
-    repo: NotRequired[str]
-    branch: NotRequired[str]
-    modified: NotRequired[int]
-    created: NotRequired[int]
-    deleted: NotRequired[int]
-    is_upstream: NotRequired[bool]
-    ahead: NotRequired[int]
-    behind: NotRequired[int]
-    computed_at: int | None
-    stale: bool
-    computing: bool
 
 
 class SdkInputCreated(TypedDict):
@@ -6369,25 +6345,6 @@ class SessionTitleUpdatedData(TypedDict):
     ts: int
 
 
-class SessionVcData(TypedDict):
-    """The `data` of an event of type `session.vc`."""
-
-    kind: str
-    repo: NotRequired[str]
-    branch: NotRequired[str]
-    modified: NotRequired[int]
-    created: NotRequired[int]
-    deleted: NotRequired[int]
-    is_upstream: NotRequired[bool]
-    ahead: NotRequired[int]
-    behind: NotRequired[int]
-    computed_at: int | None
-    stale: bool
-    computing: bool
-    schema: int
-    ts: int
-
-
 class SettingsTarget(TypedDict):
     scope: ToggleScope
     target_id: NotRequired[str]
@@ -6924,7 +6881,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link": "TurnAttachmentLink",
     "GET /v1/sessions/:sid/turns/:tid/steps": "TurnSteps",
     "GET /v1/sessions/:sid/usage": "SessionUsage",
-    "GET /v1/sessions/:sid/vc": "SessionVc",
     "GET /v1/sessions/:sid/views/input/:view-id": "SdkInputWait",
     "GET /v1/sessions/:sid/views/live/:view-id": "AppView",
     "GET /v1/sessions/:sid/views/live/:view-id/events": "SdkViewEvents",
@@ -7228,13 +7184,6 @@ if TYPE_CHECKING:
         seq: int
         data: SessionTitleUpdatedData
 
-    class SessionVcEvent(Event):
-        """An event of type `session.vc`."""
-
-        type: Literal["session.vc"]
-        seq: int
-        data: SessionVcData
-
     class SettingsChangedEvent(Event):
         """An event of type `settings.changed`."""
 
@@ -7486,7 +7435,6 @@ if TYPE_CHECKING:
         | SessionStatusEvent
         | SessionTeamUpdatedEvent
         | SessionTitleUpdatedEvent
-        | SessionVcEvent
         | SettingsChangedEvent
         | SpeechCommittedEvent
         | SpeechInvalidatedEvent

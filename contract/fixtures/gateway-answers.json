@@ -1718,20 +1718,6 @@
         }
       ]
     },
-    "GET /v1/sessions/:sid/vc": {
-      "kind": "git",
-      "repo": "vis",
-      "branch": "main",
-      "modified": 2,
-      "created": 1,
-      "deleted": 0,
-      "is_upstream": true,
-      "ahead": 0,
-      "behind": 1,
-      "computed_at": 1767225600000,
-      "stale": false,
-      "computing": false
-    },
     "GET /v1/sessions/actions/search": {
       "query": "",
       "sessions": [
