@@ -24,7 +24,7 @@ export function CommandChip({ command, editing = false, suggestion = false }: { 
       title={suggestion ? command.name : command.doc}
       className={inlineChip({ editing, tone: tone(command.name), className: suggestion ? 'min-w-0 justify-self-start' : undefined })}
     >
-      <SlashIcon name={command.name} className="size-3" />
+      <SlashIcon name={command.name} className="size-(--vis-icon-mark)" />
       <span className="truncate">{suggestion ? command.name : commandLabel(command.name)}</span>
     </span>
   );

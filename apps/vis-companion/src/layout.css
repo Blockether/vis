@@ -88,11 +88,8 @@
     --layout-field-inset: var(--layout-gutter);
     --layout-field-block: var(--layout-compact);
     --layout-icon-gap: var(--layout-md);
-    /* A header holds the main controls of a phone, so it has a touch height there. */
-    --layout-header: --spacing(11);
-    @variant mouse {
-      --layout-header: var(--layout-field);
-    }
+    --layout-header: var(--vis-header-height);
+    --layout-action-gap: var(--vis-action-gap);
     @variant mouse {
       --layout-menu-row: --spacing(6);
       --layout-menu-padding: --spacing(0.5);

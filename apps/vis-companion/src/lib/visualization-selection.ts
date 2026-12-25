@@ -82,7 +82,7 @@ export const VISUALIZATION_SELECTION = `
     }
     if (typeof event.data?.visualPicking !== 'boolean') return;
     active = event.data.visualPicking;
-    document.documentElement.style.setProperty('--vis-pick-color', event.data.accent || 'Highlight');
+    document.documentElement.style.setProperty('--pick-color', event.data.accent || 'Highlight');
     document.body.toggleAttribute('data-vis-picking', active);
     highlight();
     picked.forEach(({mark}) => mark.remove());

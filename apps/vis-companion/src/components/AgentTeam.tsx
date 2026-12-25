@@ -108,7 +108,7 @@ const stateIcons: Record<string, ComponentType<{ className?: string }>> = {
 
 function StateIcon({ state }: { state: string }) {
   const Icon = stateIcons[state] ?? Hourglass;
-  return <Icon aria-hidden="true" className={state === 'running' ? 'size-3.5 motion-safe:animate-spin' : 'size-3.5'} />;
+  return <Icon aria-hidden="true" className={state === 'running' ? 'size-(--vis-icon-row) motion-safe:animate-spin' : 'size-(--vis-icon-row)'} />;
 }
 
 function MixProgress({ agents }: { agents: readonly AgentsAgent[] }) {
@@ -151,7 +151,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
           onToggle();
         }}
         className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
-        <Users className="size-3.5 shrink-0 text-white" />
+        <Users className="size-(--vis-icon-row) shrink-0 text-white" />
         <span id={label} className="text-code-duration">Team</span>
       </CollapsibleTrigger>
       {hasGraph && (
@@ -162,7 +162,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
             stages.setOpen(!expanded);
             if (!open) onToggle();
           }}>
-          <Workflow aria-hidden="true" className="size-3.5" />
+          <Workflow aria-hidden="true" className="size-(--vis-icon-row)" />
           <span className="hidden @min-[18rem]/team:inline">Graph</span>
         </Button>
       )}
@@ -630,9 +630,9 @@ function AgentReply({ agent, label, onSelect, dock, children }: {
 }
 
 const ROLE_ICONS = new Map([
-  ['research', <Search key="research" aria-hidden="true" className="size-3" />],
-  ['implement', <Wrench key="implement" aria-hidden="true" className="size-3" />],
-  ['verify', <Eye key="verify" aria-hidden="true" className="size-3" />],
+  ['research', <Search key="research" aria-hidden="true" className="size-(--vis-icon-mark)" />],
+  ['implement', <Wrench key="implement" aria-hidden="true" className="size-(--vis-icon-mark)" />],
+  ['verify', <Eye key="verify" aria-hidden="true" className="size-(--vis-icon-mark)" />],
 ]);
 
 function AgentRoleIcon({ agent }: { agent: AgentsAgent }) {
@@ -641,7 +641,7 @@ function AgentRoleIcon({ agent }: { agent: AgentsAgent }) {
   return <>
     <span aria-hidden="true" className="h-3.5 shrink-0 border-l border-field-edge" />
     <span role="img" aria-label={role.text} className={role.ink}>
-      {ROLE_ICONS.get(role.text) ?? <User aria-hidden="true" className="size-3" />}
+      {ROLE_ICONS.get(role.text) ?? <User aria-hidden="true" className="size-(--vis-icon-mark)" />}
     </span>
   </>;
 }
@@ -1028,7 +1028,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
         if (!isTimelineOn) setOpen(true);
       }}
     >
-      <TimelineIcon className="size-3.5" />
+      <TimelineIcon className="size-(--vis-icon-row)" />
     </Button>
   ) : undefined;
   if (placement === 'dock') return table;
@@ -1055,7 +1055,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
             variant="team-fold"
           />
           <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
-            <ChevronIcon open={isOpen} className={`size-3 shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
+            <ChevronIcon open={isOpen} className={`size-(--vis-icon-mark) shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
             <TeamLine agents={rows} clock={clock} action={toggle} labelId={line} />
           </span>
         </div>

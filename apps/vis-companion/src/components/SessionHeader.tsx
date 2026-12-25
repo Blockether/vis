@@ -105,13 +105,13 @@ function GoalMark({ goal, isPast, commands }: {
       {isPast ? (
         <Button ref={trigger} size="icon" variant="ghost" title={label} aria-label={label}
           aria-haspopup="dialog" aria-expanded={!!at} onClick={open}>
-          <GoalIcon className={iconSize.header} />
+          <GoalIcon className={iconSize.action} />
         </Button>
       ) : (
         <Button ref={trigger} variant="plain" title={label} aria-label={label}
           aria-haspopup="dialog" aria-expanded={!!at}
           className={`flex items-center gap-(--layout-xs) ${titleTypography} hover:text-accent-ink ${ink}`} onClick={open}>
-          <Icon aria-hidden="true" strokeWidth={1.8} className="size-3.5" />
+          <Icon aria-hidden="true" strokeWidth={1.8} className="size-(--vis-icon-row)" />
           {/* A phone has room for the icon and the time only. */}
           <span className="whitespace-nowrap max-sm:hidden">{`${words} · `}</span>
           <TimeLabel inheritTypography>{duration}</TimeLabel>
@@ -152,7 +152,7 @@ function EarlierGoal({ goal, ...details }: Omit<Parameters<typeof GoalTimeline>[
             <GoalTimeline goal={goal} {...details} />
           </>
         )}>
-        <Icon className={`size-3.5 shrink-0 ${ink}`} aria-label={words} />
+        <Icon className={`size-(--vis-icon-row) shrink-0 ${ink}`} aria-label={words} />
         <span className="min-w-0 flex-1 truncate text-left">{expanded ? words : goal.objective}</span>
         <TimeLabel className="text-dialog-hint">{goalDuration(goal, details.now)}</TimeLabel>
       </TraceRow>
@@ -384,7 +384,7 @@ export function SessionHeader({
           className="shrink-0"
           onClick={openMenu}
         >
-          <DropdownChevronIcon className="size-4 mouse:size-3" />
+          <DropdownChevronIcon className="size-(--vis-icon-row)" />
         </Button>
         </div>
         {model.route && (
@@ -393,12 +393,12 @@ export function SessionHeader({
           </div>
         )}
       </div>
-      <div className="edge-end flex min-w-0 shrink items-center gap-(--layout-gap) self-center pl-(--layout-xs)">
+      <div className="edge-end flex min-w-0 shrink items-center gap-(--layout-action-gap) self-center pl-(--layout-xs)">
         {model.goal && <GoalMark key={model.goal.id} goal={model.goal} isPast={model.isGoalPast} commands={commands} />}
         {panel && (
           <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
-            <LivePanelIcon className={iconSize.header} />
+            <LivePanelIcon className={iconSize.action} />
           </Button>
         )}
       </div>
@@ -423,7 +423,7 @@ function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
     <>
       {commands.pin && (
         <DropdownMenuItem size="sm" title={commands.pin.isPinned ? 'Unpin' : 'Pin'} meta="P"
-          icon={<PinIcon filled={commands.pin.isPinned} className="size-3.5" />}
+          icon={<PinIcon filled={commands.pin.isPinned} className="size-(--vis-icon-row)" />}
           onSelect={() => { closeMenu(); commands.pin?.toggle(); }} />
       )}
       {commands.spaces && (
@@ -434,7 +434,7 @@ function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
         />
       )}
       {commands.rename && (
-        <DropdownMenuItem size="sm" title="Rename" meta="R" icon={<PencilIcon className="size-3.5" />}
+        <DropdownMenuItem size="sm" title="Rename" meta="R" icon={<PencilIcon className="size-(--vis-icon-row)" />}
           onSelect={() => { closeMenu(); setRenaming(true); }} />
       )}
       {(commands.pin || commands.rename) && <DropdownMenuSeparator />}
@@ -448,7 +448,7 @@ function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
             key={app.id}
             title={app.title}
             badge={isOpen ? 'open' : isRefused ? appStateWord(app) : undefined}
-            icon={<AppIcon name={app.icon} className="size-3.5" />}
+            icon={<AppIcon name={app.icon} className="size-(--vis-icon-row)" />}
             disabled={isRefused}
             onSelect={() => {
               if (isRefused) return;
@@ -481,7 +481,7 @@ function SessionMenuArtifacts({ model, produced, closeMenu, commands, shortId, c
           // rather than a badge: "Artifacts" with a bare "3" welded to it is what a
           // screen reader would have read out as one token.
           title={`${model.artifacts.isOpen ? 'Hide' : 'Open'} artifacts${produced ? ` (${produced})` : ''}`}
-          icon={<ClipIcon className="size-3.5" />}
+          icon={<ClipIcon className="size-(--vis-icon-row)" />}
           onSelect={() => {
             closeMenu();
             commands.toggleArtifacts();
@@ -497,11 +497,11 @@ function SessionMenuArtifacts({ model, produced, closeMenu, commands, shortId, c
         meta={shortId}
         icon={
           copy === 'copied' ? (
-            <CheckIcon className="size-3.5 text-ok" />
+            <CheckIcon className="size-(--vis-icon-row) text-ok" />
           ) : copy === 'failed' ? (
-            <AlertIcon className="size-3.5 text-err-ink" />
+            <AlertIcon className="size-(--vis-icon-row) text-err-ink" />
           ) : (
-            <CopyIcon className="size-3.5" />
+            <CopyIcon className="size-(--vis-icon-row)" />
           )
         }
         onSelect={() => {
@@ -530,7 +530,7 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
         <DropdownMenuItem
           size="sm"
           title="Export"
-          icon={<DownloadIcon className="size-3.5" />}
+          icon={<DownloadIcon className="size-(--vis-icon-row)" />}
           isNavigation
           onSelect={() => {
             // The formats hang from the same control as this menu, which stays on screen.
@@ -543,7 +543,7 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
       {commands.fork && (
         <>
           <DropdownMenuSeparator />
-          <DropdownMenuItem size="sm" title="Fork" icon={<ForkIcon className="size-3.5" />}
+          <DropdownMenuItem size="sm" title="Fork" icon={<ForkIcon className="size-(--vis-icon-row)" />}
             onSelect={() => { closeMenu(); commands.fork?.(); }} />
         </>
       )}
@@ -552,7 +552,7 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
         <DropdownMenuItem
           size="sm"
           title="Prompt audit"
-          icon={<LogIcon className="size-3.5" />}
+          icon={<LogIcon className="size-(--vis-icon-row)" />}
           onSelect={() => {
             closeMenu();
             commands.promptAudit?.();
@@ -560,19 +560,19 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
         />
       )}
       {commands.settings && (
-        <DropdownMenuItem size="sm" title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
+        <DropdownMenuItem size="sm" title="Settings" icon={<SettingsIcon className="size-(--vis-icon-row)" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
       )}
       {(commands.archive || commands.remove) && <DropdownMenuSeparator />}
       {commands.archive && (
         <DropdownMenuItem size="sm" title={commands.archive.isArchived ? 'Unarchive' : 'Archive'} meta="A"
-          icon={<ArchiveIcon className="size-3.5" />}
+          icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
           onSelect={() => { closeMenu(); commands.archive?.toggle(); }} />
       )}
       {/* Delete asks twice in place: the first press arms it, the second deletes. */}
       {commands.remove && (
         <DropdownMenuItem size="sm" variant="destructive"
           title={deleteArmed ? 'Delete for good?' : 'Delete'}
-          icon={<TrashIcon className="size-3.5" />}
+          icon={<TrashIcon className="size-(--vis-icon-row)" />}
           onSelect={() => {
             if (!deleteArmed) { setDeleteArmed(true); return; }
             closeMenu();

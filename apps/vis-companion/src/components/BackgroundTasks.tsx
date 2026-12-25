@@ -268,7 +268,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
               {ended ? <span className="text-dialog-hint">ended</span> : (
                 <Button variant="outline" size="sm" className="inline-flex shrink-0 items-center gap-(--layout-compact) border-err-ink/40 text-err-ink enabled:hover:bg-err-surface"
                   aria-label={`Stop ${name}`} aria-keyshortcuts={selected ? 'x' : undefined} disabled={stopping} onClick={() => void cancel(task)}>
-                  <StopIcon className={iconSize.sm} />{stopping ? 'Stopping…' : 'Stop'}
+                  <StopIcon className={iconSize.mark} />{stopping ? 'Stopping…' : 'Stop'}
                 </Button>
               )}
             </div>

@@ -313,7 +313,7 @@ export function ReferenceCard({
       data-attachment-reference
     >
       <div className="flex min-w-0 items-center gap-(--layout-compact)">
-        <ArrowOutIcon className="size-3 shrink-0 opacity-70" />
+        <ArrowOutIcon className="size-(--vis-icon-mark) shrink-0 opacity-70" />
         {openName ? (
           <Button variant="link-token" aria-label={`Open ${name}`} className="flex-1" onClick={openName}>
             {name}

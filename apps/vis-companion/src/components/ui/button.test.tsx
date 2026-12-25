@@ -65,7 +65,7 @@ it('allows the next tap when WebKit skips the previous click', () => {
 });
 
 // User report: on a phone, the header icons were as small as the ones for a mouse.
-it('draws a larger sidebar glyph on a phone than for a mouse', () => {
+it('gives the sidebar glyph the action size', () => {
   const view = render(<SidebarToggle open={false} />);
-  expect(view.getByRole('button').querySelector('svg')).toHaveClass('size-5', 'mouse:size-4');
+  expect(view.getByRole('button').querySelector('svg')).toHaveClass('size-(--vis-icon-action)');
 });

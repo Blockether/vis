@@ -37,6 +37,8 @@
 ## Companion UI
 - Controls: `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
 - Square corners everywhere on phone and desktop, including controls, panels, menus and swatches. No pills.
+- Public style variables: `src/tokens.css` only, named `--vis-<role>`, with a touch and a mouse value.
+  Icons take a role (`iconSize`), never a size.
 - Keep label weight fixed on hover, focus, press, preview and selection.
 - Icon buttons: glyph only. No background, border, box, shadow or padding on icons or toolbars.
   Use ink colour for hover, pressed and selected states. Space icons with row gap.

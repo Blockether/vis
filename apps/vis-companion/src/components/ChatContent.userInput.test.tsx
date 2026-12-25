@@ -16,7 +16,7 @@ it('renders a leading command beside a paste without changing the text', () => {
   for (const chip of chips) {
     expect(chip).toHaveClass('inline-flex', 'h-4', 'border-transparent', 'py-(--layout-pixel)', 'items-center');
     expect(chip).not.toHaveClass('mx-(--layout-hairline)');
-    expect(chip.querySelector('svg')).toHaveClass('size-3');
+    expect(chip.querySelector('svg')).toHaveClass('size-(--vis-icon-mark)');
   }
   expect(container.querySelector('[data-paste] [data-slot="inline-button"]')?.textContent).toContain('Pasted #2');
   rerender(<UserMessage>/goal check this</UserMessage>);

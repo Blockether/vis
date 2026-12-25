@@ -1,0 +1,34 @@
+/* THE PUBLIC VARIABLES of Companion. This file is the one place that sets a `--vis-*` name.
+   A name says the role of a thing, never its value. The other style files read these names
+   and keep their own variables private. Keep one section for each subject.
+
+   Two densities: a finger is the default, and `mouse` (see `index.css`) is the tight one. */
+@layer base {
+  :root {
+    /* === Icons === */
+    /* A control whose whole face is an icon: header, composer, dialog. */
+    --vis-icon-action: --spacing(5);
+    /* An icon that leads or ends a row or a menu item. */
+    --vis-icon-row: --spacing(4);
+    /* A small mark in a line of text: a chevron, a state, a chip. */
+    --vis-icon-mark: --spacing(3.5);
+
+    /* === Controls === */
+    /* The invisible reach of an icon control. */
+    --vis-touch-target: --spacing(11);
+    /* The space between two icon controls of a header. */
+    --vis-action-gap: --spacing(3);
+
+    /* === Bars === */
+    --vis-header-height: --spacing(11);
+
+    @variant mouse {
+      --vis-icon-action: --spacing(4);
+      --vis-icon-row: --spacing(3.5);
+      --vis-icon-mark: --spacing(3);
+      --vis-touch-target: --spacing(8);
+      --vis-action-gap: --spacing(2);
+      --vis-header-height: --spacing(8);
+    }
+  }
+}

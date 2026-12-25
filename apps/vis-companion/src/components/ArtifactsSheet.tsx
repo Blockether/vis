@@ -392,7 +392,7 @@ function ImageThumbnail({ box, url, failed }: { box: string; url: string | null;
             failed ? '' : 'animate-pulse motion-reduce:animate-none'
           }`}
         >
-          {failed ? <AlertIcon className={iconSize.lg} /> : null}
+          {failed ? <AlertIcon className={iconSize.action} /> : null}
         </span>
       )}
     </span>
@@ -437,7 +437,7 @@ function Thumb({
         className={`grid place-items-center bg-code text-dialog-hint ${box}`}
         aria-hidden="true"
       >
-        <MicIcon className={iconSize.lg} />
+        <MicIcon className={iconSize.action} />
       </span>
     );
   }
@@ -463,7 +463,7 @@ function Thumb({
             </span>
           </>
         ) : (
-          <PlayIcon className={iconSize.lg} />
+          <PlayIcon className={iconSize.action} />
         )}
       </span>
     );

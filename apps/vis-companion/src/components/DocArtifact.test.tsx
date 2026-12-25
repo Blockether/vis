@@ -360,7 +360,7 @@ describe('DocPreview', () => {
     const title = screen.getByRole('heading', { name: 'Visualization' });
     expect(title.closest('header')).toHaveClass('min-h-(--layout-header)', 'border-b', 'bg-panel-2', 'text-dialog-hint');
     const back = screen.getByRole('button', { name: 'Close Visualization' });
-    expect(back.querySelector('svg')).toHaveClass('size-3.5');
+    expect(back.querySelector('svg')).toHaveClass('size-(--vis-icon-row)');
     expect(title.closest('header')).not.toHaveClass('bg-dialog-title');
     expect(title).toHaveClass('type-control-detail', 'text-foreground');
     expect(document.body.textContent).not.toContain(name);

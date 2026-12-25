@@ -199,9 +199,9 @@ it('gives every bar the shared edge', () => {
   expect(readFileSync('src/layout.css', 'utf8')).toContain('--layout-gutter: var(--layout-edge);');
 });
 
-// User report: on a phone, the header icons and the title stood in a 32px strip.
-it('gives a phone header a touch height and leaves the footer rows compact', () => {
+// User report: a taller phone header must not make the footer rows taller.
+it('keeps the header height apart from the footer rows', () => {
   const css = readFileSync('src/layout.css', 'utf8');
-  expect(css).toMatch(/--layout-header: --spacing\(11\);\s+@variant mouse \{\s+--layout-header: var\(--layout-field\);/);
+  expect(css).toContain('--layout-header: var(--vis-header-height);');
   expect(css).toMatch(/@utility footer-row-height \{[^}]*height: calc\(var\(--layout-field\) - var\(--layout-pixel\)\);/);
 });

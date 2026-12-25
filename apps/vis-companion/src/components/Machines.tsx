@@ -1041,7 +1041,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
             onClick={() => setScanning(true)}
             disabled={busy}
           >
-            <ScanPairingIcon className={iconSize.lg} />
+            <ScanPairingIcon className={iconSize.action} />
           </Button>
         ) : (
           <PairLinkIcon className="size-4 shrink-0 text-dialog-hint" />
@@ -1081,7 +1081,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
             onClick={add}
             disabled={busy || !payload.trim()}
           >
-            {busy ? <Spinner variant="accent" /> : <PairIcon className={iconSize.lg} />}
+            {busy ? <Spinner variant="accent" /> : <PairIcon className={iconSize.action} />}
           </Button>
         </div>
       </div>

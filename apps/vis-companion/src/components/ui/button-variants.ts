@@ -18,7 +18,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
 // House rule: an icon control has no box. It is its glyph; ink, not fill, shows hover, and
 // the row's gap spaces it. The invisible reach keeps a 44px touch target.
 const iconBox =
-  'grid size-auto shrink-0 place-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8';
+  'grid size-auto shrink-0 place-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-(--vis-touch-target) after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""]';
 const metaBox =
   'relative inline-flex min-h-8 min-w-11 items-center gap-(--layout-xs) py-(--layout-xs) text-left face-app type-control-caption emphasis-heading casing-heading spacing-default after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none mouse:min-h-7 mouse:min-w-7 mouse:after:content-none';
 const linkBox = 'min-w-0 text-left face-app focus-visible:outline-none';
@@ -165,7 +165,7 @@ export const buttonVariants = cva('', {
       // A 44px-tall target fits the strip. Its width reaches halfway into each gap.
       class: [
         iconControlClass,
-        'grid size-4 shrink-0 place-items-center rounded-none bg-transparent p-0 [&>svg]:size-4 transition-colors duration-150 motion-reduce:transition-none after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8',
+        'grid size-(--vis-icon-action) shrink-0 place-items-center rounded-none bg-transparent p-0 [&>svg]:size-(--vis-icon-action) transition-colors duration-150 motion-reduce:transition-none after:absolute after:left-1/2 after:top-1/2 after:size-(--vis-touch-target) after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""]',
       ],
     },
     { variant: 'band', size: 'icon', class: [iconControlClass, 'group w-12 bg-transparent px-0 text-current enabled:hover:text-accent-ink mouse:w-9'] },
@@ -174,7 +174,7 @@ export const buttonVariants = cva('', {
     { variant: 'band-primary', size: 'default', class: 'bg-accent bg-clip-padding focus-visible:bg-accent-2' },
     {
       variant: 'close', size: ['icon', 'sm'],
-      class: 'size-auto justify-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8',
+      class: 'size-auto justify-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-(--vis-touch-target) after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""]',
     },
     // Keep the close mark on the same rail as the section and row chevrons.
     { variant: 'close', size: 'band', class: 'w-12 justify-items-end self-stretch [&>svg]:mr-(--layout-gutter) mouse:w-9' },

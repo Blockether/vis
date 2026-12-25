@@ -18,7 +18,7 @@ import { ChevronIcon } from '../icons';
 import { collapsibleTriggerVariants } from './collapsible-variants';
 
 // Only the button state changes. Keep the SVG and its path out of toggle renders.
-const chevronClass = `${iconSize.sm} shrink-0 [[aria-expanded=true]>&>path]:rotate-90`;
+const chevronClass = `${iconSize.mark} shrink-0 [[aria-expanded=true]>&>path]:rotate-90`;
 const leadingChevron = <ChevronIcon className={`${chevronClass} opacity-70`} />;
 const trailingMark = <ChevronIcon className={chevronClass} />;
 

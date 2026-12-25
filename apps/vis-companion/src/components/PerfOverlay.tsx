@@ -298,7 +298,7 @@ function MemoryHeading({
           </span>
         ) : (
           // Closed, the overlay is only a dot: the figures wait behind a click.
-          <DotIcon className={iconSize.sm} />
+          <DotIcon className={iconSize.mark} />
         )}
       </Button>
       {open ? (

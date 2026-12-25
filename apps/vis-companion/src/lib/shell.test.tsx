@@ -108,7 +108,7 @@ describe('the app bar', () => {
     expect(search.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const preferences = screen.getByRole('button', { name: 'Open preferences' });
     expect(bar).toContainElement(preferences);
-    expect(preferences.querySelector('svg')).toHaveClass('size-4');
+    expect(preferences.querySelector('svg')).toHaveClass('size-(--vis-icon-action)');
     view.unmount();
     view.restore();
   });

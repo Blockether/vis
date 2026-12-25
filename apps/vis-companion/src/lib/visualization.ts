@@ -25,8 +25,8 @@ export const VISUALIZATION_SHELL = `<!doctype html>
   body[data-vis-picking] * { cursor: crosshair !important; user-select: none !important; }
   html > :is([data-vis-picked], [data-vis-hover]) {
     position: fixed; pointer-events: none; z-index: 2147483647;
-    outline: 1px solid var(--vis-pick-color); outline-offset: 1px;
-    background: color-mix(in srgb, var(--vis-pick-color) 6%, transparent);
+    outline: 1px solid var(--pick-color); outline-offset: 1px;
+    background: color-mix(in srgb, var(--pick-color) 6%, transparent);
   }
   html > [data-vis-hover] { opacity: .55; }
 </style>

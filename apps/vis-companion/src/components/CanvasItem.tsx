@@ -204,7 +204,7 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
           isVideo ? 'size-9' : 'size-5'
         }`}
       >
-        <PlayIcon className={isVideo ? iconSize.md : iconSize.sm} />
+        <PlayIcon className={isVideo ? iconSize.row : iconSize.mark} />
       </span>
       <span
         className={
@@ -354,8 +354,8 @@ function FarTitle({
       aria-hidden="true"
       className={`absolute inset-0 hidden items-center overflow-hidden [[data-canvas][data-far=true]_&]:flex ${isTight ? 'gap-(--layout-gap)' : 'gap-(--layout-md)'} ${place}`}
     >
-      {card.icon && <AppIcon name={card.icon} className={`shrink-0 ${iconSize.lg} ${INK}`} />}
-      {card.tone && mark(card.tone, iconSize.lg)}
+      {card.icon && <AppIcon name={card.icon} className={`shrink-0 ${iconSize.action} ${INK}`} />}
+      {card.tone && mark(card.tone, iconSize.action)}
       <span
         className={`min-w-0 truncate emphasis-heading ${isTight ? 'type-canvas-title rhythm-canvas' : 'type-display'} ${titleClass}`}
       >

@@ -159,7 +159,7 @@ const BAND_ICON = 'ml-(--layout-gutter) size-4 shrink-0 self-center';
 function AppMark({ icon, state, className }: { icon?: LiveViewModel['icon']; state?: string; className: string }) {
   return (
     <span className={`relative grid place-items-center ${className}`}>
-      <AppIcon name={icon} className={iconSize.lg} />
+      <AppIcon name={icon} className={iconSize.action} />
       {state !== undefined && (
         <span
           role="img"

@@ -1136,9 +1136,9 @@ function LanguageLogo({ language }: { language: string }) {
   const src = logosByLanguage.get(language);
   if (!src) return null;
   return language === 'rs'
-    ? <span data-language-logo={language} aria-hidden="true" className={`${iconSize.lg} shrink-0 bg-code-result`}
+    ? <span data-language-logo={language} aria-hidden="true" className={`${iconSize.action} shrink-0 bg-code-result`}
         style={{ mask: `url("${src}") center / contain no-repeat` }} />
-    : <img data-language-logo={language} aria-hidden="true" alt="" className={`${iconSize.lg} shrink-0`} src={src} />;
+    : <img data-language-logo={language} aria-hidden="true" alt="" className={`${iconSize.action} shrink-0`} src={src} />;
 }
 
 /** The logo names the language, so the text shows only the target. */
@@ -1678,7 +1678,7 @@ function ActivityGroup({
 function OperationIcon({ row }: { row: ActivityRow }) {
   const tone = row.signal === 'mutation' ? 'text-accent-ink'
     : row.signal === 'observation' ? 'text-code-syntax-keyword' : 'text-code-syntax-special';
-  const size = `${iconSize.md} ${tone}`;
+  const size = `${iconSize.row} ${tone}`;
   if (isTestRun(row)) return <AppIcon name="checklist" className={size} />;
   if (row.presenter === 'shell') return <AppIcon name={operationIcon(row)} className={size} />;
   if (row.operation === 'grep' || row.operation === 'search') return <SearchIcon className={size} />;

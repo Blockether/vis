@@ -1,0 +1,63 @@
+import { globSync, readFileSync } from 'node:fs';
+import { expect, it } from 'vitest';
+import { iconSize } from './components/ui/classes';
+
+const tokens = readFileSync('src/tokens.css', 'utf8');
+const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], { exclude: ['**/*.test.*'] })
+  .map((file) => ({ file: file.replaceAll('\\', '/'), source: readFileSync(file, 'utf8') }));
+const values = (css: string) =>
+  new Map(Array.from(css.matchAll(/(--vis-[\w-]+): --spacing\(([\d.]+)\);/g), ([, name, value]) => [name, Number(value)]));
+const [touch, mouse] = tokens.split('@variant mouse').map(values);
+
+it('sets each public variable in tokens.css only, and uses each one', () => {
+  const names = new Set(Array.from(tokens.matchAll(/(--vis-[\w-]+):/g), ([, name]) => name));
+  const used = new Set<string>();
+  const wrong: string[] = [];
+  for (const { file, source } of sources) {
+    if (file === 'src/tokens.css') continue;
+    if (/--vis-[\w-]+['"]?\s*:|setProperty\(\s*['"]--vis-/.test(source)) wrong.push(`${file} sets a public variable`);
+    for (const [name] of source.matchAll(/--vis-[\w-]+/g)) {
+      used.add(name);
+      if (!names.has(name)) wrong.push(`${file} ${name} is not in tokens.css`);
+    }
+  }
+  expect(wrong).toEqual([]);
+  expect([...names].filter((name) => !used.has(name))).toEqual([]);
+});
+
+it('gives each size two densities, and a finger never gets the smaller one', () => {
+  expect([...mouse.keys()].sort()).toEqual([...touch.keys()].sort());
+  for (const [name, value] of touch) expect(value, name).toBeGreaterThan(mouse.get(name)!);
+});
+
+// An icon names its role. The density of the device sets its size.
+const roles = new Set<string>(Object.values(iconSize));
+function handSizes(source: string) {
+  const lucide = Array.from(source.matchAll(/import \{([^}]*)\} from 'lucide-react'/g), ([, names]) =>
+    names.split(',').map((name) => name.trim().split(' as ').at(-1)!).filter((name) => /^[A-Z]\w*$/.test(name))).flat();
+  const icon = new RegExp(String.raw`<(?:\w*Icon|ProviderMark|GitHubMark${lucide.map((name) => `|${name}`).join('')})\b[^<>]*>|\[&[>_](?:svg|\.fork-mark)\]:size-[\w.()[\]-]+`, 'g');
+  return Array.from(source.matchAll(icon), ([part]) => part.match(/\bsize-(?:\[[^\]]+\]|\([^)]+\)|[\w.]+)/g) ?? [])
+    .flat().filter((size) => !roles.has(size));
+}
+
+const SESSION = /^src\/(?:App|screens\/session\/.*|components\/(?:SessionHeader|ChatContent|TraceRow|AgentDock|AgentTeam|QueuedTurnsTray|UsageBar|ui\/button))\.tsx$/;
+/** Icons outside the session screen that still name a size. Lower it; never raise it. */
+const LEFT = 328;
+
+it('catches a hand-written icon size', () => {
+  expect(handSizes('<PlusIcon className="size-4" />')).toEqual(['size-4']);
+  expect(handSizes("import { Eye } from 'lucide-react'; <Eye className=\"mouse:size-3\" />")).toEqual(['size-3']);
+  expect(handSizes('[&_svg]:size-3.5')).toEqual(['size-3.5']);
+  expect(handSizes('<PlusIcon className="size-(--vis-icon-row)" />')).toEqual([]);
+});
+
+it('sizes the icons of the session screen by role', () => {
+  expect(sources.filter(({ file }) => SESSION.test(file))
+    .flatMap(({ file, source }) => handSizes(source).map((size) => `${file} ${size}`))).toEqual([]);
+});
+
+it('adds no hand-written icon size anywhere else', () => {
+  const rest = sources.filter(({ file }) => !SESSION.test(file) && !/^src\/(?:look|prototypes|dev)\//.test(file))
+    .flatMap(({ file, source }) => handSizes(source).map((size) => `${file} ${size}`));
+  expect(rest.length, rest.join('\n')).toBe(LEFT);
+});

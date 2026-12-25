@@ -119,7 +119,7 @@ export function OpenInMenu({
         align="end"
         className={compact ? "text-dialog-hint" :
           "w-6 text-current enabled:hover:text-accent-ink mouse:w-5"}
-        icon={<ChevronIcon open className={iconSize.sm} />}
+        icon={<ChevronIcon open className={iconSize.mark} />}
         disabled={isOpening}
         items={openers.map((opener) => ({
           id: opener.id,

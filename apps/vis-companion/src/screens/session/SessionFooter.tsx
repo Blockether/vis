@@ -166,7 +166,7 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
             className={cn(JUMP_TO_LATEST_CLASS, 'absolute bottom-full left-1/2 z-20 mb-(--layout-sm) -translate-x-1/2')}
             onClick={() => scrollToEnd('smooth')}
           >
-            <ArrowDownIcon className="size-4 mouse:size-3" />
+            <ArrowDownIcon className="size-(--vis-icon-row)" />
             {remainingMessages} {remainingMessages === 1 ? 'message' : 'messages'}
           </Button>
         )}

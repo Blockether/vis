@@ -146,7 +146,7 @@ function renderButtonContent(
   isComposer: boolean,
   children: ReactNode,
 ) {
-  if (isComposer) return <span className="relative grid place-items-center [&>svg]:size-4">{children}</span>;
+  if (isComposer) return <span className="relative grid place-items-center [&>svg]:size-(--vis-icon-action)">{children}</span>;
   if (variant === 'band' || variant === 'band-primary') {
     return (
       <span className={cn(
@@ -175,9 +175,9 @@ export const CloseButton = forwardRef<HTMLButtonElement, CloseButtonProps>(funct
   return (
     <Button ref={ref} data-slot="close-button" variant="close" size={size} aria-label={label} title={label} {...props}>
       {size === 'band-leading' ? (
-        <ChevronIcon back className="mx-(--layout-pixel) size-3.5" />
+        <ChevronIcon back className="mx-(--layout-pixel) size-(--vis-icon-row)" />
       ) : (
-        <CloseIcon className={size === 'sm' ? iconSize.sm : undefined} />
+        <CloseIcon className={size === 'sm' ? iconSize.mark : undefined} />
       )}
     </Button>
   );
@@ -209,7 +209,7 @@ export const SidebarToggle = forwardRef<HTMLButtonElement, SidebarToggleProps>(f
       }}
       {...props}
     >
-      <SidebarIcon className={iconSize.header} aria-hidden />
+      <SidebarIcon className={iconSize.action} aria-hidden />
     </Button>
   );
 });

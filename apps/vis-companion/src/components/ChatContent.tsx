@@ -332,7 +332,7 @@ const DiffBlock = memo(function DiffBlock({
     >
       {!frameless && (
         <div className="absolute right-(--layout-sm) top-(--layout-sm) z-10 bg-code">
-          <CopyButton className="[&_svg]:size-(--layout-icon)" value={value} label="Copy code" />
+          <CopyButton className="[&_svg]:size-(--vis-icon-action)" value={value} label="Copy code" />
         </div>
       )}
       <div
@@ -482,7 +482,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
           body, so a frameless block does not add a second, third, … chip. */}
       {!frameless && (
         <div className="absolute right-(--layout-sm) top-(--layout-sm) z-10 bg-code">
-          <CopyButton className="[&_svg]:size-(--layout-icon)" value={copyValue ?? source} label="Copy code" />
+          <CopyButton className="[&_svg]:size-(--vis-icon-action)" value={copyValue ?? source} label="Copy code" />
         </div>
       )}
       {/* Long lines wrap instead of scrolling sideways. Reported: scrolling a session with long
@@ -867,7 +867,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
           aria-label={checked ? 'Done' : 'Not done'}
           className={`absolute left-0 top-[0.25lh] inline-flex size-[1.5ch] items-center justify-center border border-field-edge ${checked ? 'bg-accent text-accent-foreground' : 'opacity-70'}`}
         >
-          {checked && <CheckIcon aria-hidden="true" className={iconSize.sm} />}
+          {checked && <CheckIcon aria-hidden="true" className={iconSize.mark} />}
         </span>
       ) : null,
     ol: ({ children: list, node, start }) => {
@@ -1708,7 +1708,7 @@ const ToolCard = memo(function ToolCard({
         className={`${CARD_BAND} ${isCopyable ? 'px-(--layout-sm)' : 'pl-(--layout-fixed-15) sm:pl-(--layout-fixed-17) pr-0'} list-none cursor-pointer select-none text-code-result mouse:hover:text-accent-ink [&::-webkit-details-marker]:hidden`}
       >
         <ChevronIcon
-          className="size-3 shrink-0 group-open:rotate-90 text-accent-ink"
+          className="size-(--vis-icon-mark) shrink-0 group-open:rotate-90 text-accent-ink"
         />
         {headline}
         {isCopyable && <CopyButton value={body} label="Copy result" className="shrink-0" />}
@@ -2009,7 +2009,7 @@ const BlockTrace = memo(function BlockTrace({
           )}
           {pending && (
             <span aria-label="Running" className="flex min-h-6 items-center justify-end">
-              <LoadingIcon className="size-3.5" />
+              <LoadingIcon className="size-(--vis-icon-row)" />
             </span>
           )}
         </div>
@@ -2343,7 +2343,7 @@ function RecordingTile({ client, sid, attachment, name, media }: MediaTileProps)
     >
       {failed ? (
         <span className="flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
-          <AlertIcon className="size-3" />
+          <AlertIcon className="size-(--vis-icon-mark)" />
           <span className="min-w-0 truncate">{name}</span>
         </span>
       ) : !url ? (
@@ -2374,7 +2374,7 @@ function PictureContent({ name, media, layout, galleryAt }: MediaTileProps) {
         isTile ? 'justify-center' : 'px-(--layout-sm)'
       }`}
     >
-      <AlertIcon className="size-3" />
+      <AlertIcon className="size-(--vis-icon-mark)" />
       {isTile ? null : <span className="min-w-0 truncate">{name}</span>}
     </div>
   );
@@ -2451,7 +2451,7 @@ const AttachmentTile = memo(function AttachmentTile(props: AttachmentTileProps) 
   if (!isPlayable || !iterationId) {
     return (
       <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
-        <ArrowOutIcon className="size-3" />
+        <ArrowOutIcon className="size-(--vis-icon-mark)" />
         <span className="min-w-0 truncate">{name}</span>
       </div>
     );
@@ -2783,7 +2783,7 @@ export const AttachmentRail = memo(function AttachmentRail({
       {head && (
         <div className="mt-(--layout-sm) min-w-0">
           <CollapsibleTrigger open={open} onClick={() => setOpen((current) => !current)}>
-            <ArrowOutIcon className="size-3 shrink-0 opacity-70" />
+            <ArrowOutIcon className="size-(--vis-icon-mark) shrink-0 opacity-70" />
             <span className="min-w-0 truncate">
               {head.name}
               {head.count > 1 ? ` ×${head.count}` : ''}
@@ -5393,7 +5393,7 @@ function TapTime({ date }: { date: Date }) {
 // No box: the button is its icon and the row gap spaces them. The invisible reach
 // stays inside half the 16px gap, so a tap never lands on the neighbour.
 const messageAction =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-7 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-3 [&_.fork-mark]:size-3';
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-7 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-mark) [&_.fork-mark]:size-(--vis-icon-mark)';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, base, onFork, isForking = false }: {
@@ -6257,7 +6257,7 @@ function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) 
   const Icon = status === 'Running' ? LoadingIcon : status === 'Failed' ? CircleXIcon : CircleCheckIcon;
   return (
     <span role="img" aria-label={status} title={status} className={`inline-flex shrink-0 ${councilStates[status]}`}>
-      <Icon className={iconSize.md} />
+      <Icon className={iconSize.row} />
     </span>
   );
 }
@@ -6548,7 +6548,7 @@ function InlineChip({
       onPointerLeave={leave}
     >
       {council && !sender && (
-        <span className="whitespace-nowrap group-hover/reply:underline">{replyIcon ? <ReplyIcon className="size-3.5" /> : 'in reply to '}</span>
+        <span className="whitespace-nowrap group-hover/reply:underline">{replyIcon ? <ReplyIcon className="size-(--vis-icon-row)" /> : 'in reply to '}</span>
       )}
       <InlineButton
         aria-label={replyIcon && sender ? label : undefined}
@@ -6575,7 +6575,7 @@ function InlineChip({
         className={chipFace(council, !!sender)}
       >
         {icon}
-        {replyIcon && sender ? <ReplyIcon className="size-3.5" /> : label}
+        {replyIcon && sender ? <ReplyIcon className="size-(--vis-icon-row)" /> : label}
       </InlineButton>
       {sender && <>{' '}{sender}</>}
       {hidden}
@@ -6615,7 +6615,7 @@ const HOVER_OPEN_MS = 250;
 /** Time to cross from the chip into its panel. */
 const HOVER_CLOSE_MS = 150;
 
-const CHIP_ICON = 'size-3';
+const CHIP_ICON = 'size-(--vis-icon-mark)';
 
 // A selected chip paints one band with the words: the selection colour on its box and
 // on its right margin, with no gap or second band on its own label. iOS paints its

@@ -78,7 +78,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, renderPh
   const head = teams.some((team) => currentTurn(team[0]) === runningTurnId) ? leader : undefined;
   const toggle = !mix && hasTimeline(members, head) ? (
     <Button variant="team-timeline" aria-label="Timeline" title="Timeline" aria-pressed={open && isTimeline} onClick={switchTimeline}>
-      <TimelineIcon className="size-3.5" />
+      <TimelineIcon className="size-(--vis-icon-row)" />
     </Button>
   ) : undefined;
   const dock = (
@@ -101,7 +101,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, renderPh
             variant="team-fold"
           />
           <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
-            <ChevronIcon open={open} className={`size-3 shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
+            <ChevronIcon open={open} className={`size-(--vis-icon-mark) shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
             <TeamLine agents={members} clock={clock} action={toggle} labelId={line} />
           </span>
         </div>

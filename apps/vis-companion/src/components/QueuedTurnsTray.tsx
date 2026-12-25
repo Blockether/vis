@@ -104,7 +104,7 @@ export function QueuedTurnsTray({
           <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
             <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label="Queued" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
-              <Hourglass className="size-3.5 text-white" />
+              <Hourglass className="size-(--vis-icon-row) text-white" />
               <span className="text-code-duration">Queued</span>
             </CollapsibleTrigger>
             {paused && (
@@ -119,7 +119,7 @@ export function QueuedTurnsTray({
                   void client.resumeQueue(sid).catch(report).finally(() => setResuming(false));
                 }}
               >
-                <ChevronIcon className="size-4" />
+                <ChevronIcon className="size-(--vis-icon-action)" />
               </Button>
             )}
             {/* User decision: one markable row has its own button, so this one starts at two. */}
@@ -131,7 +131,7 @@ export function QueuedTurnsTray({
                 className={`${STEER_CLASS} ml-auto`}
                 onClick={sendAllNow}
               >
-                <CornerDownRight aria-hidden="true" className="size-3.5" />
+                <CornerDownRight aria-hidden="true" className="size-(--vis-icon-row)" />
                 Steer all
               </Button>
             )}
@@ -154,7 +154,7 @@ export function QueuedTurnsTray({
                 const sendNow = running && canSendNow(item);
                 const nextStep = isMarked && (
                   <span className="inline-flex items-center gap-(--layout-compact) whitespace-nowrap face-app type-trace-copy text-ok-ink">
-                    <CheckIcon className="size-3.5" />Next step
+                    <CheckIcon className="size-(--vis-icon-row)" />Next step
                   </span>
                 );
                 const rich = hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length > 0);
@@ -219,7 +219,7 @@ export function QueuedTurnsTray({
                               .finally(() => markBusy(item.turnId, false));
                           }}
                         >
-                          {nextStep || <><CornerDownRight aria-hidden="true" className="size-3.5" />Steer</>}
+                          {nextStep || <><CornerDownRight aria-hidden="true" className="size-(--vis-icon-row)" />Steer</>}
                         </Button>
                       ) : nextStep}
                       {(sendNow || isMarked) && (
@@ -240,7 +240,7 @@ export function QueuedTurnsTray({
                             .finally(() => markBusy(item.turnId, false));
                         }}
                       >
-                        <TrashIcon className="size-3.5" />
+                        <TrashIcon className="size-(--vis-icon-row)" />
                       </Button>
                     </div>
                   </li>

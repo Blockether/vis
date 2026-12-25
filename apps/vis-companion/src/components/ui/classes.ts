@@ -1,4 +1,9 @@
-export const iconSize = { sm: 'size-3', md: 'size-3.5', lg: 'size-4', header: 'size-5 mouse:size-4' } as const;
+// The role of an icon. `tokens.css` sets the size of each role for a finger and for a mouse.
+export const iconSize = {
+  action: 'size-(--vis-icon-action)',
+  row: 'size-(--vis-icon-row)',
+  mark: 'size-(--vis-icon-mark)',
+} as const;
 
 // The button owns the whole hit area, including the ink of its icon.
 export const buttonControlClass =

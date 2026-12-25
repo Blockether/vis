@@ -1,6 +1,5 @@
 import { globSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { iconSize } from './components/ui/classes';
 
 const catalog = readFileSync('src/typography.css', 'utf8');
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
@@ -71,19 +70,6 @@ it('keeps label weight stable when controls change state', () => {
   const conditional = /\b(?:(?:is)?(?:open|previewed|selected|chosen|on|here|active|pressed|focused|hovered)|current|index === (?:selectedAt|at))\b[^?\n]*\s*(?:\?|&&)\s*['"][^'"\n]*\bemphasis-/i;
   for (const { file, source } of sources) {
     if (variant.test(source) || conditional.test(source)) violations.push(file);
-  }
-  expect(violations).toEqual([]);
-});
-
-it('keeps icon classes and parent overrides on the shared size scale', () => {
-  const allowed = new Set<string>([...Object.values(iconSize), 'size-(--layout-icon)']);
-  const violations: string[] = [];
-  for (const { file, source } of sources) {
-    for (const [part] of source.matchAll(/<(?:\w*Icon|ProviderMark|GitHubMark)\b[^<>]*>|\[&[>_](?:svg|\.fork-mark)\]:size-[\w.[\]-]+/g)) {
-      for (const [size] of part.matchAll(/\bsize-(?:\[[^\]]+\]|\([^)]+\)|[\w.]+)/g)) {
-        if (!allowed.has(size)) violations.push(`${file} ${size}`);
-      }
-    }
   }
   expect(violations).toEqual([]);
 });

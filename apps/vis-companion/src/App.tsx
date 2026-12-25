@@ -375,11 +375,11 @@ function sessionNavigation(
     <>
       <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
         className="disabled:[&_svg]:opacity-40" disabled={!previousSession} onClick={previousSession?.open}>
-        <KeyArrowIcon direction="left" className={iconSize.header} />
+        <KeyArrowIcon direction="left" className={iconSize.action} />
       </Button>
       <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
         className="disabled:[&_svg]:opacity-40" disabled={!nextSession} onClick={nextSession?.open}>
-        <KeyArrowIcon direction="right" className={iconSize.header} />
+        <KeyArrowIcon direction="right" className={iconSize.action} />
       </Button>
     </>
   );
@@ -387,14 +387,14 @@ function sessionNavigation(
     <SidebarToggle className="w-auto! mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? (
-    isScreenUp && <div className="edge-start flex shrink-0 items-center gap-(--layout-gap)">{sidebarToggle}{arrows}</div>
+    isScreenUp && <div className="edge-start flex shrink-0 items-center gap-(--layout-action-gap)">{sidebarToggle}{arrows}</div>
   ) : (
-    <div data-window-top data-tauri-drag-region className="edge-start flex shrink-0 items-center gap-(--layout-gap) window-top:pl-(--layout-sheet)">
+    <div data-window-top data-tauri-drag-region className="edge-start flex shrink-0 items-center gap-(--layout-action-gap) window-top:pl-(--layout-sheet)">
       {canSplit ? (
         sidebarToggle
       ) : (
         <Button size="icon" variant="ghost" aria-label="Back to sessions" onClick={leaveSession}>
-          <SidebarIcon className={iconSize.header} aria-hidden />
+          <SidebarIcon className={iconSize.action} aria-hidden />
         </Button>
       )}
       {arrows}
@@ -403,11 +403,11 @@ function sessionNavigation(
           title={newHere.error ?? 'New session in this project'}
           className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || newHere.isBusy} onClick={() => void startNewHere()}>
           {newHere.isBusy ? (
-            <LoadingIcon className="size-4" />
+            <LoadingIcon className="size-(--vis-icon-action)" />
           ) : newHere.error ? (
-            <AlertIcon className="size-4 text-err-ink" />
+            <AlertIcon className="size-(--vis-icon-action) text-err-ink" />
           ) : (
-            <NewSessionIcon className="size-4" />
+            <NewSessionIcon className="size-(--vis-icon-action)" />
           )}
         </Button>
       )}
@@ -428,7 +428,7 @@ function sessionNavigation(
           disabled={!sessionsMounted}
           onClick={openSearch}
         >
-          <SearchIcon className="size-3.5" />
+          <SearchIcon className="size-(--vis-icon-row)" />
         </Button>
       </div>
     </div>
@@ -795,14 +795,14 @@ function AppName({ onSettings, onMachines }: {
         className="flex min-w-0 items-center gap-(--layout-compact) type-page emphasis-heading text-white outline-none focus-visible:ring-1 focus-visible:ring-accent"
       >
         <span className="truncate">{name}</span>
-        <ChevronIcon open className="size-3.5 shrink-0 text-dialog-hint" />
+        <ChevronIcon open className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
       </Button>
       {menu && (
         <DropdownMenu open onOpenChange={() => setMenu(null)}>
           <DropdownMenuContent label={`${name} menu`} at={menu}>
             <DropdownMenuItem
               title="Preferences"
-              icon={<SettingsIcon className="size-3.5" />}
+              icon={<SettingsIcon className="size-(--vis-icon-row)" />}
               onSelect={() => {
                 setMenu(null);
                 onSettings();
@@ -833,7 +833,7 @@ function SessionActions({ onAppSettings }: { onAppSettings: () => void }) {
         title="Preferences"
         onClick={onAppSettings}
       >
-        <SettingsIcon className="size-4" />
+        <SettingsIcon className="size-(--vis-icon-action)" />
       </Button>
     </>
   );
@@ -926,7 +926,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
               {brand.links.map((link) => (
                 <Button key={`${link.label} ${link.href}`} asChild variant="external-link">
                   <a href={link.href} target="_blank" rel="noopener noreferrer" aria-label={link.label} title={link.label}>
-                    <AppIcon name={appIconName(link.icon)} className="size-4" />
+                    <AppIcon name={appIconName(link.icon)} className="size-(--vis-icon-action)" />
                   </a>
                 </Button>
               ))}
@@ -946,7 +946,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
               disabled={!canOpenApp(view)}
               onClick={() => globalApps.onOpen(view)}
             >
-              <AppIcon name={view.icon} className="size-4" />
+              <AppIcon name={view.icon} className="size-(--vis-icon-action)" />
             </Button>
           ))}
         </div>
