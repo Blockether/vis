@@ -5,7 +5,7 @@ use crate::native::host::{
 use crate::{Configured, CredentialError, Credentials, Resolved, json_request};
 use serde_json::{Map, Value};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -27,7 +27,8 @@ use vis_llm_providers::{
 
 const MAX_FILE: u64 = 1 << 20;
 const MAX_COMMAND: u64 = 65_536;
-static LOCKS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+/// One lock for each credential file. A file lock does not hold back its own process.
+static LOCKS: LazyLock<Mutex<HashMap<PathBuf, Gate>>> = LazyLock::new(Mutex::default);
 type Result<T> = std::result::Result<T, CredentialError>;
 
 pub(crate) fn adapter(id: &str) -> Option<OAuth> {
@@ -134,17 +135,9 @@ pub(crate) fn random_tag() -> Result<String> {
     ))
 }
 
-struct ProcessLock(PathBuf);
-impl Drop for ProcessLock {
-    fn drop(&mut self) {
-        if let Ok(mut locks) = LOCKS.lock() {
-            locks.remove(&self.0);
-        }
-    }
-}
 struct FileLock {
     _file: File,
-    _process: ProcessLock,
+    _process: tokio::sync::OwnedMutexGuard<()>,
 }
 async fn lock(path: PathBuf) -> Result<FileLock> {
     const WAIT: Duration = Duration::from_millis(50);
@@ -158,14 +151,16 @@ async fn lock(path: PathBuf) -> Result<FileLock> {
         } else {
             path
         };
-        loop {
-            if LOCKS.lock().map_err(unavailable)?.insert(path.clone()) {
-                break;
-            }
-            tokio::time::sleep(WAIT).await;
-        }
-        let process = ProcessLock(path.clone());
+        let turn = Arc::clone(
+            LOCKS
+                .lock()
+                .map_err(unavailable)?
+                .entry(path.clone())
+                .or_default(),
+        );
+        let process = turn.lock_owned().await;
         let file = private_create(&path, false).map_err(unavailable)?;
+        // Another process holds the file. A wait for its lock has no time limit, so ask again.
         loop {
             #[cfg(unix)]
             {

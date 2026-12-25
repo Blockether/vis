@@ -8,8 +8,9 @@ use crate::{CallContext, Error, Result};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    future::{Future, IntoFuture},
+    future::{Future, IntoFuture, poll_fn},
     pin::Pin,
+    task::Poll,
     time::{Duration, Instant},
 };
 use vis_contract::shell::{ShellStart, ShellStatus, ShellStream, ShellText, Stdin};
@@ -18,8 +19,6 @@ use vis_contract::shell::{ShellStart, ShellStatus, ShellStream, ShellText, Stdin
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(10);
 /// The gateway waits at most this long in one read.
 const READ_STEP: Duration = Duration::from_secs(10);
-/// A wait on several tasks reads them at this interval.
-const POLL: Duration = Duration::from_millis(200);
 const MAX_WAIT_TASKS: usize = 64;
 /// The most bytes in one part of a text.
 const TEXT_PART: u64 = 256 * 1024;
@@ -372,14 +371,21 @@ pub async fn wait_tasks<'a>(
             break;
         }
         let step = left.map_or(READ_STEP, |left| left.min(READ_STEP));
-        if let [only] = pending.as_mut_slice() {
-            only.refresh(step).await?;
-        } else {
-            for task in &mut pending {
-                task.refresh(Duration::ZERO).await?;
-            }
-            tokio::time::sleep(step.min(POLL)).await;
-        }
+        // Each read ends with its task. The first one ends this round.
+        let mut reads: Vec<_> = pending
+            .iter_mut()
+            .map(|task| Box::pin(task.refresh(step)))
+            .collect();
+        poll_fn(|cx| {
+            let ready = reads.iter_mut().map(|read| read.as_mut().poll(cx));
+            let mut ready = ready.filter_map(|read| match read {
+                Poll::Ready(result) => Some(result),
+                Poll::Pending => None,
+            });
+            ready.next().map_or(Poll::Pending, Poll::Ready)
+        })
+        .await?;
+        drop(reads);
         let (ended, running): (Vec<_>, Vec<_>) =
             pending.into_iter().partition(|task| !task.is_running());
         done.extend(ended);

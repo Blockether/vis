@@ -52,7 +52,6 @@ const REQUEST: Duration = Duration::from_secs(5);
 const TOOL: Duration = Duration::from_secs(2110);
 const EXTENSION_START: Duration = Duration::from_secs(30);
 const CANCEL: Duration = Duration::from_millis(250);
-const POLL: Duration = Duration::from_millis(50);
 
 /// Start a worker on a thread of this process and return its pipes.
 pub type LocalStart = Arc<dyn Fn() -> io::Result<ControlPipes> + Send + Sync>;
@@ -330,6 +329,39 @@ fn off_thread<'a, T: Send + 'static>(
     }))
 }
 
+/// A call whose future can be dropped. The writer of the call and the dropped future both
+/// come here. The second one sends the cancel, so it never goes before the call.
+struct Abandoned {
+    is_second: AtomicBool,
+    cancel: Operation,
+}
+
+impl Abandoned {
+    fn meet(&self, live: &Live) {
+        if self.is_second.swap(true, Ordering::AcqRel) && !live.aborting.load(Ordering::Acquire) {
+            drop(live.request(self.cancel.clone()));
+        }
+    }
+}
+
+/// Lives in the future of a call. An answer empties it.
+struct Owner(Option<(Arc<Live>, Arc<Abandoned>)>);
+
+impl Owner {
+    fn answered(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        if let Some((live, call)) = self.0.take() {
+            // The cancel waits for its answer, and this can be a thread of an executor.
+            drop(spares::dispatch(move || call.meet(&live)));
+        }
+    }
+}
+
 struct Worker(Arc<Live>);
 
 impl Worker {
@@ -547,33 +579,28 @@ impl Live {
 
     // The blocking reader outlives a dropped future. Cancel only its own wire call.
     fn queue(self: &Arc<Self>, op: Operation, mode: CallMode) -> RuntimeFuture<'_, Value> {
-        let owner = Arc::new(());
         let cancel = if let Operation::Call(call) = &op {
-            Some((
-                Arc::downgrade(&owner),
-                Operation::Cancel {
+            Some(Arc::new(Abandoned {
+                is_second: AtomicBool::new(false),
+                cancel: Operation::Cancel {
                     call: call.call.clone(),
                     package: call.package.clone(),
                 },
-            ))
+            }))
         } else {
             None
         };
+        let mut owner = Owner(cancel.clone().map(|call| (Arc::clone(self), call)));
         let live = Arc::clone(self);
-        let task = off_thread(move || live.request_mode(op, mode, cancel));
+        let task = off_thread(move || live.request_mode(op, mode, cancel.as_deref()));
         Box::pin(async move {
             let answer = task.await;
-            drop(owner);
+            owner.answered();
             answer
         })
     }
 
-    fn request_mode(
-        &self,
-        op: Operation,
-        mode: CallMode,
-        mut cancel: Option<(std::sync::Weak<()>, Operation)>,
-    ) -> Answer {
+    fn request_mode(&self, op: Operation, mode: CallMode, cancel: Option<&Abandoned>) -> Answer {
         let (body, id, wait, until) = {
             // Serialize admission and writes to keep request IDs in wire order.
             let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
@@ -587,14 +614,12 @@ impl Live {
         };
         let stopping = matches!(body.op, Operation::Stop {});
         drop(body);
+        if let Some(call) = cancel {
+            call.meet(self);
+        }
         loop {
-            if let Some((_, op)) = cancel.take_if(|(owner, _)| owner.strong_count() == 0)
-                && !self.aborting.load(Ordering::Acquire)
-            {
-                drop(self.request(op));
-            }
             let left = until.saturating_duration_since(Instant::now());
-            match wait.recv_timeout(left.min(POLL)) {
+            match wait.recv_timeout(left) {
                 Ok(result) => {
                     if stopping {
                         self.close(stopped());
@@ -1648,6 +1673,41 @@ mod tests {
         assert_eq!(callbacks.try_recv().unwrap(), "state-keys");
         wire_send(&mut guest, json!({"id":3,"value":"echoed"}));
         assert_eq!(work.join().unwrap().unwrap(), "echoed");
+    }
+
+    #[test]
+    fn a_dropped_call_is_cancelled_after_it_was_written() {
+        let (streams, _closed) = mpsc::channel();
+        let (live, mut guest) = pipe_pair_with(Role::Extension, Arc::new(Streams(streams)));
+        handshake(&live, &mut guest);
+        live.state.lock().unwrap().extension = Extension::Bound(BTreeSet::from(["x".into()]));
+        for (name, is_written) in [("late", true), ("early", false)] {
+            let call = Operation::Call(Call {
+                package: None,
+                call: CallId(name.into()),
+                target: "x".into(),
+                kind: CallKind::Tool,
+                arguments: Default::default(),
+                context: Default::default(),
+            });
+            // A held writer keeps the call back until its future is gone.
+            let writer = Arc::clone(&live.writer);
+            let held = (!is_written).then(|| writer.lock().unwrap());
+            let future = live.queue(call, CallMode::Root);
+            let written = is_written.then(|| wire_read(&mut guest));
+            drop(future);
+            drop(held);
+            let written = written.unwrap_or_else(|| wire_read(&mut guest));
+            assert_eq!(written["op"], "call");
+            let cancel = wire_read(&mut guest);
+            assert_eq!(
+                (&cancel["op"], &cancel["call"]),
+                (&json!("cancel"), &json!(name))
+            );
+            wire_send(&mut guest, json!({"id":cancel["id"],"value":null}));
+            wire_send(&mut guest, json!({"id":written["id"],"value":null}));
+        }
+        live.close(stopped());
     }
 
     #[test]
