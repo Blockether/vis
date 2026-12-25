@@ -2,6 +2,7 @@ import { globSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { buttonVariants } from './components/ui/button-variants';
 import { iconControlClass, iconSize } from './components/ui/classes';
+import { THEMES } from './lib/themes.generated';
 
 const tokens = readFileSync('src/tokens.css', 'utf8');
 const palettes = readFileSync('src/lib/themes.generated.css', 'utf8');
@@ -35,6 +36,28 @@ it('keeps colours in the themes, and the same names in the gateway', () => {
   const gateway = readFileSync('../../crates/gateway/vis-gateway-core/src/routes/web.rs', 'utf8');
   const accepted = /const COLORS: &str = "([^"]*)"/.exec(gateway)![1].split(' ');
   expect(accepted.map((name) => `--vis-color-${name}`).sort()).toEqual([...colours].sort());
+});
+
+// User decision: a user changes a few main colours and the rest follows.
+it('derives every colour from the main colours of a theme', () => {
+  const main = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'warning', 'link-fg'];
+  const blocks = Array.from(palettes.matchAll(/([^{}]*)\{([^{}]*)\}/g), ([, selector, body]) => ({
+    selector,
+    colours: Array.from(body.matchAll(/--vis-color-([\w-]+): ([^;]+);/g), ([, name, value]) => ({ name, value })),
+  })).filter(({ colours }) => colours.length);
+  const [shared, ...themes] = blocks;
+  expect(shared.selector).toMatch(/:root,\s*\[data-theme\]\s*$/);
+  expect(shared.colours.map(({ name }) => name).filter((name) => main.includes(name))).toEqual([]);
+  expect(themes).toHaveLength(THEMES.length);
+  for (const { selector, colours } of themes) {
+    // A bare `:root` would leak the exceptions of one theme into all of them.
+    expect(selector).not.toMatch(/:root\s*,/);
+    expect(colours.filter(({ value }) => /^#[\da-f]{6}$/i.test(value)).map(({ name }) => name), selector).toEqual(main);
+  }
+  const loose = blocks.flatMap(({ selector, colours }) => colours
+    .filter(({ name, value }) => !main.includes(name) && !value.includes('var(--vis-color-'))
+    .map(({ name }) => `${selector.trim()} ${name}`));
+  expect(loose).toEqual([]);
 });
 
 it('gives each size two densities, and a finger never gets the smaller one', () => {

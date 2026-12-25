@@ -73,8 +73,28 @@ Removing the brand theme restores each person's last theme choice.
 | Key | Value |
 |---|---|
 | `base` | Required. Choose `blockether-light`, `blockether-dark`, `high-contrast-dark`, `paper`, `solarized-dark`, `solarized-light`, `tokyonight-day`, `tokyonight-moon`, `tokyonight-night`, `tokyonight-storm`, `vis-dark`, or `vis-light`. |
-| `colors` | Use `--vis-color-*` variables and `#rrggbb` values. See `apps/vis-companion/src/lib/themes.generated.css` for names like `--vis-color-bg`, `--vis-color-fg`, `--vis-color-primary`, `--vis-color-accent`, and `--vis-color-link-fg`. On phones, `--vis-color-bg` also sets the browser bar color. |
+| `colors` | `--vis-color-*` names with `#rrggbb` values. Start with the [main colors](#main-colors). On phones, `--vis-color-bg` also sets the browser bar color. |
 | `label` | Your name for the theme. |
+
+### Main colors
+
+All other colors follow these nine. Change the ones you need.
+
+| Name | Paints |
+|---|---|
+| `--vis-color-bg` | Page |
+| `--vis-color-surface` | Panels and lists |
+| `--vis-color-fg` | Text |
+| `--vis-color-primary` | Main buttons and highlights |
+| `--vis-color-primary-fg` | Text on `primary` |
+| `--vis-color-ok` | Success |
+| `--vis-color-err` | Errors |
+| `--vis-color-warning` | Warnings |
+| `--vis-color-link-fg` | Links |
+
+If you change `bg`, change `surface` and `fg` too, so text stays readable.
+To change one part only, set its own name, such as `--vis-color-input-field-bg`.
+The full list is in `apps/vis-companion/src/lib/themes.generated.css`.
 
 ## Where to set the brand
 

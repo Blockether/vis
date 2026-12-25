@@ -38,7 +38,8 @@
 - Controls: `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
 - Square corners everywhere on phone and desktop, including controls, panels, menus and swatches. No pills.
 - Public style variables: `src/tokens.css` only, named `--vis-<role>`, with a touch and a mouse value.
-  Colours: `--vis-color-<role>`, set by each theme in `src/lib/themes.generated.css`. The gateway accepts the same names.
+  Colours: `--vis-color-<role>` in `src/lib/themes.generated.css`. The gateway accepts the same names.
+  A theme sets nine main colours. Derive all others from them with `var`, `color-mix` or `oklab(from ...)`, never a plain value.
   Icons take a role (`iconSize`), never a size.
 - Keep label weight fixed on hover, focus, press, preview and selection.
 - Icon buttons: glyph only. No background, border, box, shadow or padding on icons or toolbars.

@@ -12,7 +12,7 @@ it('uses the Companion auto palettes and primary link on the standalone page', (
   for (const [mode, css] of [['light', light], ['dark', dark]]) {
     const palette = catalog.split(`[data-theme='blockether-${mode}'] {`)[1].split('}')[0];
     const root = css.split(':root {')[1].split('}')[0];
-    for (const token of ['bg', 'fg', 'dialog-hint', 'line', 'primary', 'primary-fg', 'code-error']) {
+    for (const token of ['bg', 'fg', 'primary', 'primary-fg']) {
       const declaration = palette.split('\n').find((line) => line.trim().startsWith(`--vis-color-${token}:`));
       expect(root).toContain(declaration.trim().replace('--vis-color-', '--'));
     }
