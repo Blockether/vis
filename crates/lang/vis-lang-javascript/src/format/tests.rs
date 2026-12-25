@@ -152,3 +152,41 @@ fn every_adapter_formats_stdin_without_a_write_flag() {
         assert_eq!(argv.last().unwrap(), "with space.ts");
     }
 }
+
+#[tokio::test]
+async fn formatters_run_side_by_side_and_answer_in_order() {
+    let paths = |count: usize| (0..count).map(|n| PathBuf::from(n.to_string())).collect();
+    let number = |path: &Path| path.to_str().unwrap().parse::<usize>().unwrap();
+    // Each group waits until all its members run, so fewer jobs at a time never end.
+    let meet = tokio::sync::Barrier::new(FORMAT_JOBS);
+    let running = std::cell::Cell::new(0);
+    let done = side_by_side(paths(3 * FORMAT_JOBS), async |path| {
+        running.set(running.get() + 1);
+        assert!(running.get() <= FORMAT_JOBS);
+        meet.wait().await;
+        running.set(running.get() - 1);
+        Ok(number(&path))
+    });
+    let limit = std::time::Duration::from_secs(5);
+    let done = tokio::time::timeout(limit, done).await.unwrap().unwrap();
+    assert_eq!(done, (0..3 * FORMAT_JOBS).collect::<Vec<_>>());
+
+    // The second file fails first. The answer is still the failure of the first file.
+    let started = std::cell::RefCell::new(Vec::new());
+    let failed = side_by_side(paths(3 * FORMAT_JOBS), async |path| {
+        let number = number(&path);
+        started.borrow_mut().push(number);
+        for _ in 0..if number == 0 { 2 } else { 1 } {
+            tokio::task::yield_now().await;
+        }
+        if number > 1 {
+            return Ok(());
+        }
+        Err::<(), _>(fault(format!("file {number}")))
+    });
+    let Err(Error::Handler(error)) = failed.await else {
+        panic!("expected a failure");
+    };
+    assert_eq!(error.message, "file 0");
+    assert_eq!(*started.borrow(), (0..FORMAT_JOBS).collect::<Vec<_>>());
+}

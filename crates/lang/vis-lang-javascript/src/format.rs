@@ -7,10 +7,14 @@ use vis_lang::fs::PathExt as _;
 
 use serde::Deserialize;
 use serde_json::Value;
+use tokio::sync::Semaphore;
 use vis_extension::{CallContext, Error, Result};
-use vis_lang::{FormatResult, OneOrMany, ToolRun, line_changes};
+use vis_lang::{FormatResult, OneOrMany, ToolRun, join_all, line_changes};
 
 use crate::{check, fault, json::Manifest, runtime};
+
+/// Formatters that one call runs at the same time.
+const FORMAT_JOBS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Formatter {
@@ -250,19 +254,25 @@ pub(crate) async fn run(cx: &CallContext, base: &Path, args: &Value) -> Result<F
             result.command = formatted.command;
         }
         Input::Files(paths) => {
-            let count = paths.len();
-            let mut files = Vec::with_capacity(count);
-            for path in paths {
+            let is_single = paths.len() == 1;
+            if let Some(first) = paths.first().filter(|_| !is_single) {
+                // This remembers the version of Node, so the runs do not each ask for it.
+                launcher(cx, first).await.ok();
+            }
+            let done = side_by_side(paths, async |path| {
                 let before = vis_lang::fs::read_to_string(&path)?;
                 let formatted = invoke(cx, &path, &before).await?;
-                if count == 1 {
-                    result.command = formatted.command;
-                }
-                files.push(Change {
+                let after = formatted.out;
+                let change = Change {
                     path,
                     before,
-                    after: formatted.out,
-                });
+                    after,
+                };
+                Ok((change, formatted.command))
+            });
+            let (files, commands): (Vec<_>, Vec<_>) = done.await?.into_iter().unzip();
+            if is_single {
+                result.command = commands.into_iter().flatten().collect();
             }
             finish_files(&cwd, dry, files, &mut result)?;
         }
@@ -270,9 +280,42 @@ pub(crate) async fn run(cx: &CallContext, base: &Path, args: &Value) -> Result<F
     Ok(result)
 }
 
-async fn invoke(cx: &CallContext, file: &Path, input: &str) -> Result<ToolRun> {
+/// Do `job` for each path, [`FORMAT_JOBS`] at a time, and give the results in order.
+///
+/// The jobs start in order and none starts after a failure, so the error is the one that
+/// a run of one job after the other would give.
+async fn side_by_side<T>(
+    paths: Vec<PathBuf>,
+    job: impl AsyncFn(PathBuf) -> Result<T>,
+) -> Result<Vec<T>> {
+    let slots = Semaphore::new(FORMAT_JOBS);
+    let runs = paths.into_iter().map(async |path| {
+        // A failure closes the slots.
+        let Ok(_slot) = slots.acquire().await else {
+            return Ok(None);
+        };
+        let done = job(path).await;
+        if done.is_err() {
+            slots.close();
+        }
+        done.map(Some)
+    });
+    let done = join_all(runs).await;
+    done.into_iter().filter_map(Result::transpose).collect()
+}
+
+/// The formatter for `file`, its program, the directory to run it in and the Node to run it on.
+async fn launcher<'a>(
+    cx: &CallContext,
+    file: &'a Path,
+) -> Result<(Formatter, String, &'a Path, runtime::Launch)> {
     let (tool, bin, root) = select(existing_parent(file))?;
     let launch = runtime::launch(cx, root, "node").await?;
+    Ok((tool, bin, root, launch))
+}
+
+async fn invoke(cx: &CallContext, file: &Path, input: &str) -> Result<ToolRun> {
+    let (tool, bin, root, launch) = launcher(cx, file).await?;
     let mut run = vis_lang::run(cx, tool.argv(&bin, file))
         .cwd(root)
         .stdin(input);
