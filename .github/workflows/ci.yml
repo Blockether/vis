@@ -59,6 +59,16 @@ jobs:
           GENERATED: ${{ steps.generated.outcome }}
           PACKER: ${{ steps.packer.outcome }}
         run: python3 tools/release/license_ci.py record
+  rust-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # Until all pass on Linux. Then the single test steps of `check` go away.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+      # The `vis-agent` jobs run the tests of that crate.
+      - run: cargo test --locked --workspace --exclude vis-agent --no-fail-fast
   python-runtime:
     name: ${{ matrix.platform }} / Python ${{ matrix.python }}
     strategy:
