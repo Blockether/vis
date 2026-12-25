@@ -136,8 +136,8 @@ describe('a share that arrives with no destination', () => {
       links.receive('vis://share?file=file:///cache/PLAN.md&name=PLAN.md&type=text/markdown&at=2');
     });
 
-    expect(await screen.findByRole('button', { name: 'Hide the session list' })).toBeVisible();
-    const list = screen.getByRole('region', { name: 'Sessions' });
+    const list = await screen.findByRole('region', { name: 'Sessions' });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Show the session list' })).toBeNull());
     expect(list.parentElement).not.toHaveClass('hidden');
     expect(within(list).getByText('Sharing')).toBeVisible();
     expect(peekPendingShare()?.files?.[0].name).toBe('PLAN.md');

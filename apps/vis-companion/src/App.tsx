@@ -366,10 +366,9 @@ function sessionNavigation(
   { openSettings, setSettingsDestination }: ShellState['settings'],
   { isSidebarUp, canSplit, isScreenUp, sessionsMounted }: ShellLayout,
 ) {
-  // On a desk with the sidebar up, the toggle stands in the sidebar's top band beside the
-  // traffic lights, under it the name of the app. With the sidebar put away it moves to the
-  // pane band, and the pencil there starts a new session. The history arrows stand in the
-  // session band only.
+  // The sidebar toggle and the history arrows belong to the session view. The one exception:
+  // with the sidebar put away, the empty pane keeps the toggle that brings it back. There
+  // the pencil also starts a new session.
   const isRailUp = canSplit && isSidebarUp;
   const arrows = isScreenUp && (
     <>
@@ -387,7 +386,7 @@ function sessionNavigation(
     <SidebarToggle className="w-auto! ml-(--layout-fixed-7) mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? (
-    arrows && <div className="flex shrink-0 items-center gap-(--layout-gap) pl-(--layout-md)">{arrows}</div>
+    isScreenUp && <div className="flex shrink-0 items-center gap-(--layout-gap)">{sidebarToggle}{arrows}</div>
   ) : (
     <div data-window-top data-tauri-drag-region className={`flex shrink-0 items-center gap-(--layout-gap) window-top:pl-(--layout-sheet) ${canSplit ? '' : 'pl-(--layout-md)'}`}>
       {canSplit ? (
@@ -416,7 +415,6 @@ function sessionNavigation(
   const railTop = isRailUp && (
     <div className="shrink-0 bg-panel-2 inert:invisible" inert={searching} aria-hidden={searching || undefined}>
       <div data-window-band data-window-top data-tauri-drag-region className="flex h-[var(--rail-band)] items-center gap-(--layout-gap) pr-(--layout-lg) window-top:pl-(--layout-sheet)">
-        {sidebarToggle}
         <Button
           size="icon"
           variant="ghost"
