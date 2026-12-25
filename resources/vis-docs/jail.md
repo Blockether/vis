@@ -49,8 +49,8 @@ also get `TMP` and `TEMP`. The model sees the directory as `session_tmp`. `/tmp`
 Without the jail, sessions use the `/tmp` of the host.
 
 With Landlock, commands of a session cannot use `/dev/shm`, because all sessions would share it.
-Programs that need POSIX shared memory or semaphores fail there. In Python, `multiprocessing` `Pool`,
-`Queue` and `Lock`, and `ProcessPoolExecutor`, raise `PermissionError`. `subprocess` and threads work.
+Programs that need POSIX shared memory or semaphores fail there. `Pool`, `Queue` and
+`Lock` of `multiprocessing`, and `ProcessPoolExecutor`, raise `PermissionError`. `subprocess` and threads work.
 Use Linux with user namespaces if you need them: `/dev/shm` is private there. Approved host programs
 still get `/dev/shm` with Landlock, shared with other sessions and the host.
 

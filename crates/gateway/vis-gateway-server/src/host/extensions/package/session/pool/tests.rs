@@ -145,7 +145,7 @@ async fn two_jailed_extensions_do_not_share_temp_files() {
     let package = discover_installed(Path::new(&staged))
         .unwrap()
         .into_iter()
-        .find(|package| package.descriptor().id == "python")
+        .find(|package| package.descriptor().id == vis_config::distribution_runtime())
         .unwrap();
     let runtime = Arc::new(crate::host::runtime::interpreter::bind(package, &Value::Null).unwrap());
     // The run without a jail is the control: there the probe reaches every file.

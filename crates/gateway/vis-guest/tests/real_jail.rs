@@ -1163,12 +1163,6 @@ fn two_sessions_do_not_share_memory_files() {
     let Some(jail) = linux_jail(&works[0]) else {
         return;
     };
-    let lock =
-        "python3 -c 'import multiprocessing as m; m.Lock(); print(\"works\")' 2>&1 | tail -1";
-    eprintln!(
-        "python lock: {}",
-        session_shell(&jail, &works[0], lock).trim()
-    );
     let file = format!("/dev/shm/vis-two-sessions-{}", std::process::id());
     fs::write(&file, "canary").unwrap();
     let read = || fs::read_to_string(&file).unwrap_or_default();
